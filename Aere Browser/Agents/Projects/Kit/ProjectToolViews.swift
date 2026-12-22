@@ -42,7 +42,7 @@ extension ProjectContextView {
             } else if signIn == .waiting {
                 line = "Waiting for you to sign in…"
             } else if signIn == .wantsMore {
-                line = "Sign in again to allow what it needs"
+                line = tool.signIn?.wantsMore == true ? "Sign in again to allow what it needs" : "Sign in again to use it"
             } else if signIn == .wanted {
                 line = tool.problem == nil && tool.toolCount != nil ? "Sign in to use all of it" : "Sign in to use it"
             } else if let problem = tool.problem {

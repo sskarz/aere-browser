@@ -6,7 +6,7 @@
 
 A tool that wants a sign-in says so where the person meets it: the tool card's button becomes **Add and Sign In**, and a row, also a plugin's, says "Sign in to use it" with a **Sign In** button.
 
-**Sign In** opens the service's own page in a tab. When the person is done there, the tab closes, the project's page comes back, and Aere checks the tool. Until then the row says "Waiting for you to sign in…" with **Cancel**. Aere waits 15 minutes.
+**Sign In** opens the service's own page in a tab. When the person is done there, the tab closes, the project's page comes back, and Aere checks the tool. Until then the row says "Waiting for you to sign in…" with **Cancel**; closing the tab alone doesn't stop the waiting. Aere waits 15 minutes. The page opens only in the project's own Space, because another may have another profile, where the person is somebody else.
 
 After that the row says "signed in". Its menu has **Sign In Again…** (another account, or when the tool needs to be allowed more) and **Sign Out**. Each project has its own sign-in, so two projects can use the same service as two people.
 
@@ -25,9 +25,9 @@ The rules are MCP's authorization specification of 2026-07-28, in `ProjectToolOA
 5. **The page opens** with PKCE, a one-time `state`, and the tool's address as `resource`, so the token is for this tool only. The answer comes back to a port on this Mac that is open only while Aere waits. An answer from another service than the one asked is refused (RFC 9207).
 6. **The code becomes a sign-in**: a token that lasts a while, and mostly a renewal key.
 
-Every address on the way is `https` on the internet, or on this Mac or the home network when the tool is too. A tool on the internet can't send Aere to a machine at home.
+Every address on the way is `https` on the internet, or on this Mac or the home network when the tool is too. A tool on the internet can't send Aere to a machine at home, nor to a name only a home or office network has.
 
-**In a chat.** Aere's helper gets the token of the moment, never the renewal key, and no agent sees either. When the tool refuses the token, the helper asks Aere for the next one and sends the request again, once. Aere renews one at a time for each tool: a service gives a renewal key out once, so two renewals at once would end the sign-in. When nothing can renew it, the agent is told that the person has to sign in again, and the row asks for it. The chat goes on.
+**In a chat.** Aere's helper gets the token of the moment, never the renewal key, and no agent sees either. When the tool refuses the token, the helper asks Aere for the next one and sends the request again, once. Aere renews one at a time for each tool: a service gives a renewal key out once, so two renewals at once would end the sign-in. When the service says the sign-in is over, the agent is told that the person has to sign in again, and the row asks for it. When it only can't be reached, the agent is told to try again later, and the person stays signed in. The chat goes on either way.
 
 **When the tool wants more** than the person allowed (403, `insufficient_scope`), the row says "Sign in again to allow what it needs". The next page asks for what was allowed and what is missing.
 
@@ -38,14 +38,14 @@ Every address on the way is `https` on the internet, or on this Mac or the home 
 | The sign-in: token, renewal key, Aere's id at the service | the login Keychain, an item of its own beside the tool's keys (`ProjectToolKeyPart.signIn`) |
 | That there is one, or that one is wanted | `tools.json` (`ProjectTool.SignIn`), with no part of it |
 
-**Sign Out** takes it out of the Keychain, and tells the service when it has a way to be told (RFC 7009).
+**Sign Out** takes it out of the Keychain, and tells the service when it has a way to be told (RFC 7009). It first waits for a renewal that is under way, so none comes back afterwards. When the Keychain is locked, it says so and nothing changes.
 
 ## Rules
 
 - A page opens only when the person presses Sign In. No agent can start a sign-in, and a tool that wants one in the middle of a chat opens nothing.
 - A token goes to the address the person signed in to, and to no other: not after an edit, an update of its plugin, or a redirect to another site.
 - Tokens are never written to a file, a log, a command line, an accessibility value or an error sentence. `ProjectToolAccount` prints as its host only.
-- A key the person typed as `Authorization` wins: then there is no sign-in.
+- A key the person typed as `Authorization` wins: a sign-in the tool had goes.
 
 ## Limits
 
@@ -53,4 +53,4 @@ The specification's newer way for an app to say who it is, an address with its d
 
 ## Tests
 
-`ProjectSignInUnitTests` (what a tool may say, which addresses are allowed, what the page and the service are asked, where a sign-in is kept, when it goes, the rows) and `AgentPaneE2ETests+ProjectSignIn` (a small service in the test's server: the card, the page in a tab, the real helper with a token that runs out, Sign Out, giving up, a second project). `ProjectToolSignIn.testSignIn` stands in for the page.
+`ProjectSignInUnitTests` (what a tool may say, which addresses are allowed, what the page and the service are asked, where a sign-in is kept, when it goes, the rows) and `AgentPaneE2ETests+ProjectSignIn` (a small service in the test's server: the card, the page in a tab, the real helper with a token that runs out, Sign Out, giving up, a second project). `ProjectToolSignIn.testSignIn` stands in for the page, `testRenewal` for the service that renews.

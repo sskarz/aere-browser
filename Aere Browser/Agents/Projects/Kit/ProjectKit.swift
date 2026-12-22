@@ -50,6 +50,8 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
         /// What it said about it (`ProjectToolSignInChallenge`).
         var metadata: String?
         var scope: String?
+        /// The person is signed in, and it needs them to allow more. (Else a wish while they are signed in is over as soon as it works.)
+        var wantsMore: Bool?
     }
 
     struct Part: Codable, Equatable, Sendable {
@@ -262,7 +264,14 @@ enum ProjectKit {
         }
         // (The project may be gone, or the list changed, since the Keychain was asked.)
         var tools = self.tools(in: project)
+        var tool = tool
+        // (With a key of its own that says who asks, there is nothing to sign in to.)
+        let hasOwn = tool.keyNames.contains { $0.lowercased() == "authorization" }
+        if hasOwn { tool.signIn = nil }
         if let index = tools.firstIndex(where: { $0.id == tool.id }) {
+            // (The person may have signed in since it was read.)
+            let now = tools[index]
+            if !hasOwn, now.signIn?.isDone == true, tool.signIn?.isDone != true, now.target == tool.target, now.plugin == tool.plugin { tool.signIn = now.signIn }
             tools[index] = tool
         } else if old == nil, AereProjects.project(project) != nil {
             tools.append(tool)
@@ -276,7 +285,7 @@ enum ProjectKit {
             return saveFailure
         }
         // Another address: the sign-in was for the old one.
-        if old?.signIn != nil, tool.signIn?.isDone != true { await keys.save([:], of: tool.id, project: project, part: .signIn) }
+        if let old, old.signIn != nil, old.target != tool.target || tool.signIn == nil { await ProjectToolSignIn.forget(tool.id, in: project) }
         return nil
     }
 
@@ -303,7 +312,12 @@ enum ProjectKit {
     static func note(_ found: ProjectToolStarter.Checked, of id: UUID, in project: UUID) {
         edit(id, in: project) { tool in
             // (It started without the sign-in it couldn't start without before.)
-            if found.problem == nil, tool.problem != nil, tool.signIn?.isDone == false { tool.signIn = nil }
+            guard found.problem == nil, let signIn = tool.signIn else { return }
+            if !signIn.isDone, tool.problem != nil {
+                tool.signIn = nil
+            } else if signIn.isDone, signIn.wantsMore != true {
+                tool.signIn?.isWanted = false
+            }
         }
         note(count: found.tools.count, problem: found.problem, of: id, in: project)
         if let signIn = found.signIn { noteSignIn(signIn, of: id, in: project) }
@@ -314,7 +328,7 @@ enum ProjectKit {
         edit(id, in: project) { tool in
             guard tool.isWeb else { return }
             tool.signIn = .init(isDone: tool.signIn?.isDone ?? false, isWanted: true, metadata: wanted.metadata ?? tool.signIn?.metadata,
-                                scope: wanted.scope ?? tool.signIn?.scope)
+                                scope: wanted.scope ?? tool.signIn?.scope, wantsMore: wanted.wantsMore ? true : nil)
         }
     }
 
@@ -331,12 +345,28 @@ enum ProjectKit {
             guard tool.signIn != nil else { return }
             tool.signIn?.isDone = false
             tool.signIn?.isWanted = true
+            tool.signIn?.wantsMore = nil
         }
     }
 
-    /// It can't be signed in to: `why` says what to do instead.
+    /// Its sign-in was renewed, so it works.
+    static func noteRenewed(_ id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            if tool.signIn?.isDone == true, tool.signIn?.wantsMore != true { tool.signIn?.isWanted = false }
+        }
+    }
+
+    /// Sign Out couldn't be done: it is as it was.
+    static func noteStillSignedIn(_ signIn: ProjectTool.SignIn?, of id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            if tool.signIn?.isDone == false { tool.signIn = signIn }
+        }
+    }
+
+    /// It can't be signed in to: `why` says what to do instead. (One that the person is signed in to stays so.)
     static func noteNoSignIn(_ why: String, of id: UUID, in project: UUID) {
         edit(id, in: project) { tool in
+            guard tool.signIn?.isDone != true else { return }
             tool.signIn = nil
             tool.problem = why
             tool.startsClearProblem = true
@@ -398,7 +428,9 @@ enum ProjectKit {
     static func giveBackKeys(_ taken: TakenKeys, of id: UUID, in project: UUID) async {
         guard tool(id, in: project) != nil else { return }
         if !taken.keys.isEmpty { await keys.save(taken.keys, of: id, project: project) }
-        if !taken.signIn.isEmpty { await keys.save(taken.signIn, of: id, project: project, part: .signIn) }
+        guard !taken.signIn.isEmpty, await keys.save(taken.signIn, of: id, project: project, part: .signIn) else { return }
+        // (A chat that started in between found none.)
+        if tool(id, in: project)?.signIn?.isDone == false { noteSignedIn(id, in: project) }
     }
 
     /// The project was deleted: its tools, their keys and its skills go with it.

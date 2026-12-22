@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 @testable import AereAgentKit
 import Foundation
+import os
 import XCTest
 
 /// (Project sign-in, 2026-12-22) Signing in to a project's tool: what a tool may say about its sign-in and what Aere believes of it,
@@ -68,7 +69,8 @@ final class ProjectSignInUnitTests: AereUnitTestCase {
     func testAToolCanOnlySendAereWhereItMayGo() {
         let far = url("https://mcp.example.com/mcp"), near = url("http://localhost:8080/mcp")
         for (address, isFine) in [("https://auth.example.com/x", true), ("http://auth.example.com/x", false), ("https://192.168.1.1/admin", false),
-                                  ("https://localhost/x", false), ("https://me:pw@auth.example.com", false), ("https://auth.example.com/#x", false),
+                                  ("https://localhost/x", false), ("https://router/x", false), ("https://nas.lan/x", false), ("https://0.0.0.0/x", false),
+                                  ("https://127.1/x", false), ("https://2130706433/x", false), ("https://[::ffff:7f00:1]/x", false), ("https://8.8.8.8/x", true), ("https://me:pw@auth.example.com", false), ("https://auth.example.com/#x", false),
                                   ("file:///etc/passwd", false), ("javascript:alert(1)", false)] {
             XCTAssertEqual(ProjectToolOAuth.mayAsk(url(address), for: far), isFine, address)
         }
@@ -158,7 +160,8 @@ final class ProjectSignInUnitTests: AereUnitTestCase {
         let back = try await ProjectToolSignIn.account(for: now, at: url(tool.target), in: project)
         XCTAssertEqual(back, account)
 
-        await ProjectToolSignIn.signOut(of: tool.id, in: project)
+        let isOut = await ProjectToolSignIn.signOut(of: tool.id, in: project)
+        XCTAssertTrue(isOut)
         XCTAssertEqual(keys.count, 0)
         XCTAssertEqual(ProjectContextView.ToolItem(try XCTUnwrap(ProjectKit.tool(tool.id, in: project))).signIn, .wanted)
     }
@@ -233,13 +236,174 @@ final class ProjectSignInUnitTests: AereUnitTestCase {
         ProjectKit.setOn(false, tool.id, in: project)
         XCTAssertEqual(try item().signIn, .done, "one that is off asks for nothing")
         ProjectKit.setOn(true, tool.id, in: project)
+        ProjectKit.noteSignedOut(tool.id, in: project)
         ProjectKit.noteNoSignIn("example.com only lets in apps it knows.", of: tool.id, in: project)
         XCTAssertEqual(try item().signIn, .none)
         XCTAssertEqual(try item().line, "Couldn’t start: example.com only lets in apps it knows.")
+        // One the person is signed in to stays so, whatever another try came to.
+        ProjectKit.noteSignIn(.init(), of: tool.id, in: project)
+        ProjectKit.noteSignedIn(tool.id, in: project)
+        ProjectKit.noteNoSignIn("There is no page.", of: tool.id, in: project)
+        XCTAssertEqual(try item().signIn, .done)
+        // Signed in, but refused all the same: that is over when it works again. A wish for more isn't.
+        ProjectKit.noteSignIn(.init(), of: tool.id, in: project)
+        XCTAssertEqual(try item().line, "Sign in again to use it")
+        ProjectKit.note(.init(tools: ["read"]), of: tool.id, in: project)
+        XCTAssertEqual(try item().signIn, .done)
+        ProjectKit.noteSignIn(.init(scope: "admin", wantsMore: true), of: tool.id, in: project)
+        ProjectKit.note(.init(tools: ["read"]), of: tool.id, in: project)
+        XCTAssertEqual(try item().signIn, .wantsMore)
         // A program can't ask for one.
         let program = ProjectTool(name: "Program", target: "npx some-server")
         _ = await ProjectKit.save(program, keys: [:], in: project)
         ProjectKit.noteSignIn(.init(), of: program.id, in: project)
         XCTAssertNil(ProjectKit.tool(program.id, in: project)?.signIn)
+    }
+
+    // MARK: What goes wrong on the way
+
+    func testASiteThatCantBeReachedIsNotOneWithoutAPage() async throws {
+        do {
+            // (Nothing listens there.)
+            _ = try await ProjectToolOAuth.signIn(to: url("http://127.0.0.1:1/mcp"), challenge: nil) { _ in }
+            XCTFail("nobody is there")
+        } catch {
+            XCTAssertEqual(error as? ProjectToolSignInError, .failed("127.0.0.1’s sign-in can’t be reached right now. Try again in a little while."))
+        }
+    }
+
+    /// The service's next token, when the test lets it answer.
+    private final class SlowService {
+        var asked = 0
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func renew(_ account: ProjectToolAccount) async throws -> ProjectToolAccount {
+            asked += 1
+            await withCheckedContinuation { waiting.append($0) }
+            return try ProjectSignInUnitTests.account(at: account.address, token: "token-2", refresh: "refresh-2", lasts: 3600)
+        }
+
+        func answer() {
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+    }
+
+    private func signedIn(in project: UUID) async throws -> (ProjectTool, ProjectToolAccount) {
+        let tool = try await linear(in: project)
+        ProjectToolSignIn.testSignIn = { address in try Self.account(at: address.absoluteString, refresh: "refresh-1", lasts: 3600) }
+        try await ProjectToolSignIn.run(tool.id, in: project) { _ in }
+        let now = try XCTUnwrap(ProjectKit.tool(tool.id, in: project))
+        let account = try await ProjectToolSignIn.account(for: now, at: url(tool.target), in: project)
+        return (now, try XCTUnwrap(account))
+    }
+
+    private func wait(for condition: () -> Bool) async {
+        for _ in 0..<2_000 where !condition() { await Task.yield() }
+        XCTAssertTrue(condition())
+    }
+
+    func testARenewalThatFailsOnceLosesNothing() async throws {
+        let project = makeProject(), (tool, account) = try await signedIn(in: project), address = url(tool.target)
+        ProjectToolSignIn.testRenewal = { _ in throw ProjectToolSignInError.failed("503") }
+        do {
+            _ = try await ProjectToolSignIn.account(for: tool, at: address, in: project, refused: account.stamp)
+            XCTFail("it couldn't be renewed")
+        } catch {
+            XCTAssertEqual(error as? ProjectToolSignInError, .failed("503"))
+        }
+        XCTAssertEqual(ProjectKit.tool(tool.id, in: project)?.signIn, .init(isDone: true, isWanted: false))
+        XCTAssertEqual(keys.count, 1)
+
+        // Two chats that were refused together: one renewal for both.
+        let service = SlowService()
+        ProjectToolSignIn.testRenewal = service.renew
+        async let first = ProjectToolSignIn.account(for: tool, at: address, in: project, refused: account.stamp)
+        async let second = ProjectToolSignIn.account(for: tool, at: address, in: project, refused: account.stamp)
+        await wait { service.asked == 1 }
+        service.answer()
+        let both = try await [first?.accessToken, second?.accessToken]
+        XCTAssertEqual(both, ["token-2", "token-2"])
+        XCTAssertEqual(service.asked, 1)
+    }
+
+    func testSigningOutDuringARenewalLeavesNothingBehind() async throws {
+        let project = makeProject(), (tool, account) = try await signedIn(in: project), service = SlowService()
+        ProjectToolSignIn.testRenewal = service.renew
+        let renewal = Task { try await ProjectToolSignIn.account(for: tool, at: url(tool.target), in: project, refused: account.stamp) }
+        await wait { service.asked == 1 }
+        let out = Task { await ProjectToolSignIn.signOut(of: tool.id, in: project) }
+        await wait { ProjectKit.tool(tool.id, in: project)?.signIn?.isDone == false }
+        service.answer()
+        _ = try? await renewal.value
+        let isOut = await out.value
+        XCTAssertTrue(isOut)
+        XCTAssertEqual(keys.count, 0)
+        let after = try await ProjectToolSignIn.account(for: tool, at: url(tool.target), in: project)
+        XCTAssertNil(after)
+    }
+
+    func testAnotherAddressDuringARenewalLeavesNothingBehind() async throws {
+        let project = makeProject(), (tool, account) = try await signedIn(in: project), service = SlowService()
+        ProjectToolSignIn.testRenewal = service.renew
+        let renewal = Task { try await ProjectToolSignIn.account(for: tool, at: url(tool.target), in: project, refused: account.stamp) }
+        await wait { service.asked == 1 }
+        var moved = tool
+        moved.target = "https://other.example.com/mcp"
+        moved.signIn = .init()
+        let save = Task { [moved] in await ProjectKit.save(moved, keys: [:], in: project) }
+        await wait { ProjectKit.tool(tool.id, in: project)?.target == moved.target }
+        service.answer()
+        _ = try? await renewal.value
+        let problem = await save.value
+        XCTAssertNil(problem)
+        XCTAssertEqual(keys.count, 0)
+        XCTAssertEqual(ProjectKit.tool(tool.id, in: project)?.signIn?.isDone, false)
+    }
+
+    func testSignOutSaysWhenTheKeychainIsLocked() async throws {
+        let project = makeProject(), (tool, _) = try await signedIn(in: project)
+        keys.fails.withLock { $0 = true }
+        let isOut = await ProjectToolSignIn.signOut(of: tool.id, in: project)
+        XCTAssertFalse(isOut)
+        XCTAssertEqual(ProjectKit.tool(tool.id, in: project)?.signIn, .init(isDone: true, isWanted: false), "so the person can try again")
+        keys.fails.withLock { $0 = false }
+        let isOutNow = await ProjectToolSignIn.signOut(of: tool.id, in: project)
+        XCTAssertTrue(isOutNow)
+        XCTAssertEqual(keys.count, 0)
+    }
+
+    func testSavingAnOlderCopyKeepsASignInThatCameMeanwhile() async throws {
+        let project = makeProject(), before = try await linear(in: project)
+        ProjectToolSignIn.testSignIn = { address in try Self.account(at: address.absoluteString) }
+        try await ProjectToolSignIn.run(before.id, in: project) { _ in }
+        var older = before
+        older.name = "Our Linear"
+        var problem = await ProjectKit.save(older, keys: [:], in: project)
+        XCTAssertNil(problem)
+        XCTAssertEqual(ProjectKit.tool(before.id, in: project)?.name, "Our Linear")
+        XCTAssertEqual(ProjectKit.tool(before.id, in: project)?.signIn?.isDone, true)
+        XCTAssertEqual(keys.count, 1)
+
+        // With a key of its own that says who asks, the sign-in goes.
+        older.keyNames = ["Authorization"]
+        problem = await ProjectKit.save(older, keys: ["Authorization": "Bearer own-key"], in: project)
+        XCTAssertNil(problem)
+        XCTAssertNil(ProjectKit.tool(before.id, in: project)?.signIn)
+        let left = await keys.keys(of: before.id, project: project, part: .signIn)
+        XCTAssertEqual(left, [:])
+    }
+
+    func testUndoGivesTheSignInBackThoughAChatStartedInBetween() async throws {
+        let project = makeProject(), (tool, _) = try await signedIn(in: project)
+        let removed = try XCTUnwrap(ProjectKit.remove(tool.id, in: project))
+        let taken = await ProjectKit.takeKeys(of: tool.id, in: project)
+        XCTAssertTrue(ProjectKit.putBack(removed, in: project))
+        let early = try await ProjectToolSignIn.account(for: tool, at: url(tool.target), in: project)
+        XCTAssertNil(early)
+        await ProjectKit.giveBackKeys(taken, of: tool.id, in: project)
+        XCTAssertEqual(ProjectKit.tool(tool.id, in: project)?.signIn?.isDone, true)
+        let back = try await ProjectToolSignIn.account(for: tool, at: url(tool.target), in: project)
+        XCTAssertEqual(back?.accessToken, "token-1")
     }
 }

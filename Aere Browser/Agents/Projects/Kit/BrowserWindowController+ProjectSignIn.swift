@@ -64,10 +64,10 @@ extension BrowserWindowController {
         }
     }
 
-    /// Opens the tool's sign-in page; while it is open, stops waiting for it.
-    func signInToProjectTool(_ id: UUID) {
+    /// Opens the tool's sign-in page; while it is open, stops waiting for it (`startsAgain`: and opens another).
+    func signInToProjectTool(_ id: UUID, startsAgain: Bool = false) {
         guard let project = openProjectID, openProject?.isArchived == false, let tool = ProjectKit.tool(id, in: project) else { return }
-        if ProjectToolSignIn.isRunning(id) { return ProjectToolSignIn.cancel(id) }
+        if !startsAgain, ProjectToolSignIn.isRunning(id) { return ProjectToolSignIn.cancel(id) }
         let name = tool.plugin.flatMap { ProjectPlugins.plugin($0.id, in: project)?.name } ?? tool.name, space = currentSpace.id
         rootView.pageNotice.show("Opening \(name)’s sign-in page…", kind: .info)
         Task { @MainActor [weak self] in
@@ -76,6 +76,11 @@ extension BrowserWindowController {
             do {
                 try await ProjectToolSignIn.run(id, in: project) { [weak self] url in
                     guard let self, !self.isClosingWindow else { return ProjectToolSignIn.cancel(id) }
+                    // (Another Space may have another profile, where the person is somebody else.)
+                    guard self.currentSpace.id == space else {
+                        shown.isElsewhere = true
+                        return ProjectToolSignIn.cancel(id)
+                    }
                     self.openTab(url: url)
                     shown.tab = self.selectedItemID
                 }
@@ -95,7 +100,12 @@ extension BrowserWindowController {
                 self.closeTab(id: page)
                 if wasInFront, self.currentSpace.id == space { self.openProjectPage(project) }
             }
-            self.refreshProjectDesk()
+            if failure == nil { self.projectKitChanged(in: project, says: false) } else { self.refreshProjectDesk() }
+            // (Another try took its place.)
+            if failure == .cancelled, ProjectToolSignIn.isRunning(id) { return }
+            if shown.isElsewhere {
+                return self.rootView.pageNotice.show("\(name)’s sign-in page didn’t open, because you went to another Space. Press Sign In again.", kind: .info)
+            }
             if let failure {
                 return self.rootView.pageNotice.show(failure == .cancelled ? "You aren’t signed in to \(name)." : "\(name): \(failure.localizedDescription)",
                                                      kind: failure == .cancelled ? .info : .problem)
@@ -106,13 +116,21 @@ extension BrowserWindowController {
     }
 
     /// The tab its page is in.
-    private final class ShownPage { var tab: UUID? }
+    private final class ShownPage {
+        var tab: UUID?
+        var isElsewhere = false
+    }
 
     private func signOutOfProjectTools(_ ids: [UUID]) {
         guard let project = openProjectID, !ids.isEmpty else { return }
         Task { @MainActor [weak self] in
-            for id in ids { await ProjectToolSignIn.signOut(of: id, in: project) }
-            self?.refreshProjectDesk()
+            var isDone = true
+            for id in ids where await !ProjectToolSignIn.signOut(of: id, in: project) { isDone = false }
+            self?.projectKitChanged(in: project, says: false)
+            guard isDone else {
+                self?.rootView.pageNotice.show("You are still signed in: Aere couldn’t take it out of your Keychain. Unlock it, then try again.", kind: .problem)
+                return
+            }
             self?.rootView.pageNotice.show("Signed out. Open chats lose it when their agent next starts.", kind: .saved)
         }
     }

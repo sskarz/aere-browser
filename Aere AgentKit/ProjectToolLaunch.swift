@@ -22,6 +22,8 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
     public static let problemKey = "aereProblem"
     /// Beside it, when a sign-in would solve that (`ProjectToolSignInChallenge.object`).
     public static let signInKey = "aereSignIn"
+    /// Aere's answer to a helper that asks for the next sign-in, when the person has to sign in again.
+    public static let signInOverCode = "signInOver"
 
     /// Never prints a key (or the arguments, which may hold one).
     public var description: String {

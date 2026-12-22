@@ -212,7 +212,7 @@ nonisolated public enum ProjectToolOAuth {
     public static func renewed(_ account: ProjectToolAccount, now: Date = Date()) async throws -> ProjectToolAccount {
         let host = URL(string: account.address)?.host() ?? account.issuer
         guard let refresh = account.refreshToken else { throw ProjectToolSignInError.signedOut(host) }
-        let session = AgentOAuthHTTP.makeSession(timeout: 10)
+        let session = AgentOAuthHTTP.makeSession(timeout: 15)
         defer { session.finishTasksAndInvalidate() }
         let token: AgentTokenResponse
         do {
@@ -272,17 +272,44 @@ nonisolated public enum ProjectToolOAuth {
         guard ProjectToolLaunch.isWebAddress(url), url.user() == nil, url.password() == nil, url.fragment() == nil else { return false }
         let isNear = ProjectToolLaunch.isNearby(host: url.host() ?? "")
         if isNear, !ProjectToolLaunch.isNearby(host: server.host() ?? "") { return false }
-        return isNear || url.scheme?.lowercased() == "https"
+        if isNear { return true }
+        let there = server.host() ?? ""
+        return url.scheme?.lowercased() == "https" && (!soundsNear(url.host() ?? "") || soundsNear(there) || ProjectToolLaunch.isNearby(host: there))
+    }
+
+    /// A name that only a home or office network has, or another way to write an address of this Mac. (Not where Aere would do without
+    /// https: that is `isNearby`.)
+    private static func soundsNear(_ host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if host.contains(":") { return host == "::" || host.hasPrefix("::ffff:") }
+        let parts = host.split(separator: ".")
+        guard parts.count > 1, let last = parts.last else { return true }
+        if ["lan", "internal", "intranet", "home", "corp", "arpa"].contains(last) { return true }
+        // (A number at the end: an address, of which only four plain numbers are a usual one.)
+        guard last.allSatisfy(\.isNumber) || last.hasPrefix("0x") else { return false }
+        let numbers = parts.compactMap { UInt8($0) }
+        return numbers.count != 4 || parts.count != 4 || numbers[0] == 0 || (numbers[0] == 100 && (64...127).contains(numbers[1]))
     }
 
     static func service(for server: URL, challenge: ProjectToolSignInChallenge?, session: URLSession) async throws -> Service {
         let host = server.host() ?? "It"
         guard ProjectToolLaunch.mayReach(server), let origin = origin(of: server) else { throw ProjectToolSignInError.noPage(host) }
         var resource = canonical(server), issuer = origin, scope = challenge?.scope, listed: String?
+        // Something on the way couldn't be reached: then nothing is said about whether there is a page.
+        var isDown = false
+        func read(_ place: URL) async throws -> [String: Any]? {
+            switch try await answer(at: place, for: server, session: session) {
+            case .document(let document): return document
+            case .none: return nil
+            case .down:
+                isDown = true
+                return nil
+            }
+        }
         // The tool's own description: where it said, else where it belongs.
         let said = challenge?.metadata.flatMap { URL(string: $0) }.flatMap { mayAsk($0, for: server) ? $0 : nil }
         for place in [said].compactMap({ $0 }) + wellKnown("oauth-protected-resource", of: server) {
-            guard let document = try await read(place, for: server, session: session) else { continue }
+            guard let document = try await read(place) else { continue }
             if let named = document["resource"] as? String {
                 guard covers(named, server) else { throw ProjectToolSignInError.unsafe("\(host) describes the sign-in of another address, so Aere stopped.") }
                 resource = named
@@ -300,7 +327,7 @@ nonisolated public enum ProjectToolOAuth {
         // (With no description, the tool is its own service: servers from before there was one.)
         guard let named = URL(string: issuer) else { throw ProjectToolSignInError.noPage(host) }
         for place in servicePlaces(of: named) {
-            guard let document = try await read(place, for: server, session: session), let own = document["issuer"] as? String,
+            guard let document = try await read(place), let own = document["issuer"] as? String,
                   // It has to be about the service that was asked for. (A slash at the end is the one difference that is let through:
                   // many write their name both ways, and it names the same place.)
                   trimmed(own) == trimmed(issuer) else { continue }
@@ -319,19 +346,28 @@ nonisolated public enum ProjectToolOAuth {
                            alwaysSaysIssuer: document["authorization_response_iss_parameter_supported"] as? Bool ?? false,
                            proofs: list("token_endpoint_auth_methods_supported"))
         }
+        if isDown { throw ProjectToolSignInError.failed("\(host)’s sign-in can’t be reached right now. Try again in a little while.") }
         throw ProjectToolSignInError.noPage(host)
     }
 
-    /// A JSON object at `url`; nil: there is none.
-    private static func read(_ url: URL, for server: URL, session: URLSession) async throws -> [String: Any]? {
+    private enum Answer {
+        case document([String: Any])
+        case none
+        /// It didn't answer, or has a problem of its own.
+        case down
+    }
+
+    /// The JSON object at `url`.
+    private static func answer(at url: URL, for server: URL, session: URLSession) async throws -> Answer {
         do {
             let (data, status) = try await AgentOAuthHTTP.get(url, session: session) { mayAsk($0, for: server) }
-            guard (200..<300).contains(status) else { return nil }
-            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if status >= 500 || status == 429 { return .down }
+            guard (200..<300).contains(status), let document = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .none }
+            return .document(document)
         } catch AgentSignInError.cancelled {
             throw ProjectToolSignInError.cancelled
         } catch {
-            return nil
+            return .down
         }
     }
 

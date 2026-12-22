@@ -100,7 +100,7 @@ extension BrowserWindowController {
             self.dismissOverlay()
             if wantsSignIn {
                 self.refreshProjectDesk()
-                return self.signInToProjectTool(toolID)
+                return self.signInToProjectTool(toolID, startsAgain: true)
             }
             self.projectKitChanged(in: project)
         }

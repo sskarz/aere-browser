@@ -22,12 +22,13 @@ import Security
 /// What the bridge sends back to `aere project-tool`: what to start, or why not.
 nonisolated enum ProjectToolAnswer: Equatable, Sendable {
     case launch(ProjectToolLaunch, name: String)
-    case refused(String)
+    /// `needsSignIn`: the person has to sign in again before it goes on.
+    case refused(String, needsSignIn: Bool = false)
 
     var line: [String: Any] {
         switch self {
         case .launch(let launch, let name): ["launch": launch.object, "name": name]
-        case .refused(let why): ["error": ["code": "notAllowed", "message": why]]
+        case .refused(let why, let needsSignIn): ["error": ["code": needsSignIn ? ProjectToolLaunch.signInOverCode : "refused", "message": why]]
         }
     }
 }
@@ -76,8 +77,8 @@ enum ProjectToolStarter {
             tell(sessionID, "\(tool.name): \(why)\(signInWords)")
             return .refused(why)
         }
-        let store = ProjectKit.keys
-        guard let keys = tool.keyNames.isEmpty ? [:] : await inTime({ await store.keys(of: id, project: project) }) else {
+        let store = ProjectKit.keys, deadline = ContinuousClock.now + keyWait
+        guard let keys = tool.keyNames.isEmpty ? [:] : await inTime(deadline, { await store.keys(of: id, project: project) }) else {
             return refuse("Aere couldn't read its key from your Keychain.")
         }
         let missing = tool.keyNames.filter { (keys[$0] ?? "").isEmpty }
@@ -86,18 +87,21 @@ enum ProjectToolStarter {
         do { places = try await ProjectPlugins.places(for: tool, in: project) } catch { return refuse(error.localizedDescription) }
         guard var launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse("What it runs can't be read.") }
         do {
-            let found = await inTime { () -> Result<ProjectToolLaunch?, any Error>? in
+            let found = await inTime(deadline) { () -> Result<ProjectToolLaunch?, any Error>? in
                 do { return .success(try await signedIn(launch, tool, in: project, refused: refused)) } catch { return .failure(error) }
             }
             guard let found else { throw ProjectToolSignInError.failed("Your sign-in couldn’t be renewed in time.") }
             if let signedIn = try found.get() {
                 launch = signedIn
             } else if refused != nil {
-                return .refused("\(tool.name) wants you to sign in again.")
+                return .refused("\(tool.name) wants you to sign in again.", needsSignIn: true)
             }
         } catch {
             // (Of a tool that runs, the helper says what came of it.)
-            if refused != nil { return .refused(error.localizedDescription) }
+            if refused != nil {
+                if case ProjectToolSignInError.signedOut = error { return .refused(error.localizedDescription, needsSignIn: true) }
+                return .refused("\(tool.name): your sign-in couldn’t be renewed just now. Try again in a little while. (\(error.localizedDescription))")
+            }
             if case ProjectToolSignInError.signedOut = error { return refuse(error.localizedDescription, wantsSignIn: true) }
             return refuse(error.localizedDescription)
         }
@@ -112,12 +116,13 @@ enum ProjectToolStarter {
         return .launch(launch, name: tool.name)
     }
 
-    /// (Tests may shorten it.)
-    static var keyWait: Duration = .seconds(15)
+    /// For the keys and the sign-in together: with the time the tool then has to answer (`ProjectToolWebBridge.helloSilence`), as long as
+    /// some agents wait. (Tests may shorten it.)
+    static var keyWait: Duration = .seconds(10)
 
     /// What `work` gives, or nil when that isn't soon: macOS may be asking to unlock the Keychain while nobody is there, and the agent
     /// is waiting for its tool.
-    private static func inTime<T: Sendable>(_ work: @escaping @MainActor () async -> T?) async -> T? {
+    private static func inTime<T: Sendable>(_ deadline: ContinuousClock.Instant, _ work: @escaping @MainActor () async -> T?) async -> T? {
         await withCheckedContinuation { continuation in
             var waiting: CheckedContinuation<T?, Never>? = continuation
             func finish(_ value: T?) {
@@ -126,7 +131,7 @@ enum ProjectToolStarter {
             }
             Task { @MainActor in finish(await work()) }
             Task { @MainActor in
-                try? await Task.sleep(for: keyWait)
+                try? await Task.sleep(until: deadline, clock: .continuous)
                 finish(nil)
             }
         }
@@ -234,7 +239,7 @@ enum ProjectToolStarter {
         testEnvironment = nil
         testCheck = nil
         checkTimeout = 90
-        keyWait = .seconds(15)
+        keyWait = .seconds(10)
         checks = [:]
         told = [:]
     }

@@ -20,6 +20,8 @@ extension AgentPaneE2ETests {
             var challenge = ""
             /// The page shows a button in place of saying yes at once.
             var asks = false
+            /// It can't give out tokens just now.
+            var isDown = false
             var problems: [String] = []
         }
 
@@ -40,7 +42,9 @@ extension AgentPaneE2ETests {
         private func tool(_ request: LocalHTTPFixtureServer.RecordedRequest) -> LocalHTTPFixtureServer.HTTPResponse {
             let header = request.headers.first { $0.key.lowercased() == "authorization" }?.value ?? ""
             guard header.hasPrefix("Bearer "), state.withLock({ $0.valid.contains(String(header.dropFirst(7))) }) else {
-                return Self.json([:], status: 401, headers: ["WWW-Authenticate": "Bearer resource_metadata=\"\(base)/si/meta\", scope=\"read\""])
+                // (Many answer the request itself too, in the protocol's way.)
+                let id = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any])?["id"] ?? NSNull()
+                return Self.json(["jsonrpc": "2.0", "id": id, "error": ["code": -32001, "message": "Unauthorized: \(header)"] as [String: Any]], status: 401, headers: ["WWW-Authenticate": "Bearer resource_metadata=\"\(base)/si/meta\", scope=\"read\""])
             }
             guard let message = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any], let id = message["id"] else {
                 return .init(statusCode: 202, statusText: "Accepted", body: Data())
@@ -71,6 +75,7 @@ extension AgentPaneE2ETests {
 
         private func token(_ request: LocalHTTPFixtureServer.RecordedRequest) -> LocalHTTPFixtureServer.HTTPResponse {
             let asked = Self.form(String(decoding: request.body, as: UTF8.self))
+            if state.withLock({ $0.isDown }) { return Self.json([:], status: 503) }
             let token: String? = state.withLock { state in
                 if asked["resource"] != base + "/si/mcp" { state.problems.append("token: no resource") }
                 switch asked["grant_type"] {
@@ -204,7 +209,16 @@ extension AgentPaneE2ETests {
         _ = await mcp.initialize()
         let first = await mcp.call("look")
         XCTAssertEqual(first?.resultText, "Bearer token-1-0")
-        service.state.withLock { $0.valid = [] }
+        service.state.withLock { state in
+            state.valid = []
+            state.isDown = true
+        }
+        let refused = await mcp.call("look")
+        let why = (refused?["error"] as? [String: Any])?["message"] as? String ?? ""
+        XCTAssertTrue(why.contains("couldn’t be renewed just now"), "\(String(describing: refused))")
+        XCTAssertFalse("\(String(describing: refused))".contains("token-1"))
+        XCTAssertEqual(ProjectKit.tool(tool.id, in: space.id)?.signIn?.isWanted, false, "that says nothing about the sign-in")
+        service.state.withLock { $0.isDown = false }
         let second = await mcp.call("look")
         XCTAssertEqual(second?.resultText, "Bearer token-1-1", "renewed while the chat ran")
         XCTAssertEqual(service.state.withLock { $0.renewed }, 1)

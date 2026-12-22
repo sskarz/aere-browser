@@ -103,29 +103,47 @@ nonisolated enum HelperProjectTool {
             self.socketPath = socketPath
         }
 
-        /// This one was refused: the headers with the next, or nil. (A check's one-time key is spent, so it gets none: Aere does
-        /// that check again itself.)
-        func next() -> [String: String]? {
+        /// This one was refused: the next. (A check's one-time key is spent, so it gets none: Aere does that check again itself.)
+        func next() -> ProjectToolWebBridge.Renewal {
             lock.lock()
             defer { lock.unlock() }
-            guard case .success(let fd) = HelperSocket.connect(socketPath) else { return nil }
+            guard let answer = ask(["tool": tool, "refused": stamp], socketPath: socketPath) else {
+                return .later("Aere isn't reachable, so your sign-in couldn't be renewed. Try again in a little while.")
+            }
+            if let object = answer["launch"] as? [String: Any], case .web(_, let headers, let fresh?)? = ProjectToolLaunch(object: object) {
+                stamp = fresh
+                return .headers(headers)
+            }
+            let error = answer["error"] as? [String: Any], code = error?["code"] as? String
+            if code == ProjectToolLaunch.signInOverCode || code == "notAllowed" { return .over }
+            return .later(error?["message"] as? String ?? "Your sign-in couldn't be renewed just now. Try again in a little while.")
+        }
+    }
+
+    /// Asks Aere something about a tool that runs. Nil: it isn't there, or didn't answer.
+    private static func ask(_ question: [String: Any], socketPath: String) -> [String: Any]? {
+        let deadline = Date().addingTimeInterval(5)
+        while case .success(let fd) = HelperSocket.connect(socketPath) {
             defer { close(fd) }
             let reader = HelperLineReader(fd: fd)
-            guard HelperHello.send(fd, mode: "tool", extra: ["tool": tool, "refused": stamp]), HelperHello.answer(reader) == nil,
-                  let line = reader.nextLine(), let answer = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let object = answer["launch"] as? [String: Any], case .web(_, let headers, let fresh?)? = ProjectToolLaunch(object: object) else { return nil }
-            stamp = fresh
-            return headers
+            // (As at the start: what it says counts, also when the hello couldn't be written.)
+            _ = HelperHello.send(fd, mode: "tool", extra: question)
+            guard let refusal = HelperHello.answer(reader) else {
+                return reader.nextLine().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            }
+            guard refusal.code == "busy", Date() < deadline else {
+                return refusal.code == "unreachable" ? nil : ["error": ["code": refusal.code, "message": refusal.message]]
+            }
+            usleep(200_000)
         }
+        return nil
     }
 
     /// Aere shows why on the tool's row and in the chat. (A check's one-time key is spent: Aere reads that answer itself.)
     private static func tell(_ problem: ProjectToolWebBridge.Problem, tool id: String, socketPath: String) {
-        guard case .success(let fd) = HelperSocket.connect(socketPath) else { return }
         var extra: [String: Any] = ["tool": id, "problem": problem.why, "isOpen": problem.isOpen]
         if let signIn = problem.signIn { extra["signIn"] = signIn.object }
-        if HelperHello.send(fd, mode: "tool", extra: extra) { _ = HelperHello.answer(HelperLineReader(fd: fd)) }
-        close(fd)
+        _ = ask(extra, socketPath: socketPath)
     }
 
     private static func relay(to url: URL, headers: [String: String], renew signIn: SignIn?,

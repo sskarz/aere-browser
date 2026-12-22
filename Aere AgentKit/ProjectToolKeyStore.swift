@@ -118,8 +118,10 @@ nonisolated public final class KeychainProjectToolKeyStore: ProjectToolKeyStore,
 
     public func save(_ keys: [String: String], of tool: UUID, project: UUID, part: ProjectToolKeyPart) async -> Bool {
         guard !keys.isEmpty else {
-            _ = await run(false) { [self] in SecItemDelete(query(project, tool: tool, part: part) as CFDictionary) == errSecSuccess }
-            return true
+            return await run(true) { [self] in
+                let status = SecItemDelete(query(project, tool: tool, part: part) as CFDictionary)
+                return status == errSecSuccess || status == errSecItemNotFound
+            }
         }
         guard let value = try? JSONEncoder().encode(keys) else { return false }
         return await run(false) { [self] in

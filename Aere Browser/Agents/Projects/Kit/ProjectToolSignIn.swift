@@ -20,8 +20,11 @@ import Foundation
 enum ProjectToolSignIn {
     /// (Tests) Stands in for the whole of it.
     static var testSignIn: ((URL) async throws -> ProjectToolAccount)?
+    /// (Tests) Stands in for the service when a sign-in is renewed.
+    static var testRenewal: ((ProjectToolAccount) async throws -> ProjectToolAccount)?
 
-    private static var running: [UUID: (attempt: UUID, task: Task<ProjectToolAccount, any Error>)] = [:]
+    private typealias Attempt = Task<(made: ProjectToolAccount, old: ProjectToolAccount?), any Error>
+    private static var running: [UUID: (attempt: UUID, task: Attempt)] = [:]
     private static var renewals: [UUID: Task<ProjectToolAccount, any Error>] = [:]
     /// Renewed, but not in the Keychain: it couldn't be written, or the tool was just taken out (Undo has it then).
     private static var held: [UUID: ProjectToolAccount] = [:]
@@ -40,16 +43,17 @@ enum ProjectToolSignIn {
 
     /// Signs in to a tool of the project, from the press to the Keychain. `open` shows the page. Throws `ProjectToolSignInError`.
     static func run(_ id: UUID, in project: UUID, open: @escaping @MainActor @Sendable (URL) -> Void) async throws {
-        guard let tool = ProjectKit.tool(id, in: project), let address = await address(of: tool, in: project) else {
-            throw ProjectToolSignInError.failed("Aere couldn’t read where this tool is.")
-        }
+        guard let tool = ProjectKit.tool(id, in: project) else { throw ProjectToolSignInError.failed("This tool isn’t in the project any more.") }
         cancel(id)
         let attempt = UUID(), wanted = tool.signIn
-        let old = await account(of: id, in: project).flatMap { $0 }
-        let task = Task<ProjectToolAccount, any Error> {
-            if let testSignIn { return try await testSignIn(address) }
-            return try await ProjectToolOAuth.signIn(to: address, challenge: .init(metadata: wanted?.metadata, scope: wanted?.scope),
-                                                     keeping: old?.scope) { url in await open(url) }
+        let task = Attempt {
+            guard let address = await address(of: tool, in: project) else {
+                throw ProjectToolSignInError.failed("Aere couldn’t read where this tool is.")
+            }
+            let old = await account(of: id, in: project).flatMap { $0 }
+            if let testSignIn { return (try await testSignIn(address), old) }
+            return (try await ProjectToolOAuth.signIn(to: address, challenge: .init(metadata: wanted?.metadata, scope: wanted?.scope),
+                                                      keeping: old?.scope) { url in await open(url) }, old)
         }
         running[id] = (attempt, task)
         ProjectSpaces.changed()
@@ -57,10 +61,14 @@ enum ProjectToolSignIn {
             if running[id]?.attempt == attempt { running[id] = nil }
             ProjectSpaces.changed()
         }
-        let made = try await task.value
+        let (made, old) = try await task.value
         // (That took as long as the person took.)
         func isStill() -> Bool { ProjectKit.tool(id, in: project).map { $0.target == tool.target && $0.plugin == tool.plugin } ?? false }
         await settle(id)
+        if task.isCancelled {
+            await ProjectToolOAuth.end(made)
+            throw ProjectToolSignInError.cancelled
+        }
         guard isStill(), running[id]?.attempt == attempt else {
             await ProjectToolOAuth.end(made)
             throw ProjectToolSignInError.failed("The tool changed while you were signing in. Try again.")
@@ -78,15 +86,26 @@ enum ProjectToolSignIn {
         if let old { Task { await ProjectToolOAuth.end(old) } }
     }
 
-    /// Forgets the sign-in here, and tells the service.
-    static func signOut(of id: UUID, in project: UUID) async {
+    /// Forgets the sign-in here, and tells the service. False: it can't leave the Keychain now, so nothing changed.
+    static func signOut(of id: UUID, in project: UUID) async -> Bool {
+        let before = ProjectKit.tool(id, in: project)?.signIn
+        // (First: from here on nothing renews it, see `renewed`.)
+        ProjectKit.noteSignedOut(id, in: project)
+        if await forget(id, in: project) { return true }
+        ProjectKit.noteStillSignedIn(before, of: id, in: project)
+        return false
+    }
+
+    /// Takes the sign-in out of the Keychain, and tells the service. The tool no longer says it has one.
+    @discardableResult
+    static func forget(_ id: UUID, in project: UUID) async -> Bool {
         cancel(id)
         await settle(id)
         let old = await account(of: id, in: project).flatMap { $0 }
-        await ProjectKit.keys.save([:], of: id, project: project, part: .signIn)
+        guard await ProjectKit.keys.save([:], of: id, project: project, part: .signIn) else { return false }
         held[id] = nil
-        ProjectKit.noteSignedOut(id, in: project)
         if let old { Task { await ProjectToolOAuth.end(old) } }
+        return true
     }
 
     // MARK: Using it
@@ -105,6 +124,8 @@ enum ProjectToolSignIn {
         guard let found = await account(of: tool.id, in: project) else {
             throw ProjectToolSignInError.failed("Aere couldn’t read your sign-in from your Keychain.")
         }
+        // (Signed out of, or taken out, while the Keychain was asked.)
+        guard ProjectKit.tool(tool.id, in: project)?.signIn?.isDone == true else { return nil }
         // Never to another address than the one the person signed in to.
         guard let account = found, account.address == url.absoluteString else {
             ProjectKit.noteSignedOut(tool.id, in: project)
@@ -132,12 +153,13 @@ enum ProjectToolSignIn {
             defer { renewals[id] = nil }
             // (Another chat may have renewed it since it was read.)
             if let now = await self.account(of: id, in: project).flatMap({ $0 }), now.stamp != account.stamp { return now }
-            let fresh = try await ProjectToolOAuth.renewed(account)
-            // The old one is spent: this is the sign-in from now on, wherever it can be kept.
+            let fresh = if let testRenewal { try await testRenewal(account) } else { try await ProjectToolOAuth.renewed(account) }
+            // The old one is spent: this is the sign-in from now on, wherever it can be kept. When the person signed out or took the
+            // tool out meanwhile, whoever did that waits for this (`settle`) and finds it here.
             held[id] = fresh
-            if ProjectKit.tool(id, in: project) != nil, await ProjectKit.keys.save(fresh.fields, of: id, project: project, part: .signIn) {
-                if ProjectKit.tool(id, in: project) != nil { held[id] = nil } else { await ProjectKit.keys.save([:], of: id, project: project, part: .signIn) }
-            }
+            @MainActor func isStill() -> Bool { ProjectKit.tool(id, in: project)?.signIn?.isDone == true }
+            if isStill(), await ProjectKit.keys.save(fresh.fields, of: id, project: project, part: .signIn), isStill() { held[id] = nil }
+            ProjectKit.noteRenewed(id, in: project)
             return fresh
         }
         renewals[id] = task
@@ -145,7 +167,7 @@ enum ProjectToolSignIn {
     }
 
     /// Waits for a renewal that is on its way.
-    private static func settle(_ id: UUID) async { _ = await renewals[id]?.result }
+    private static func settle(_ id: UUID) async { while let renewal = renewals[id] { _ = await renewal.result } }
 
     // MARK: When the tool goes
 
@@ -164,5 +186,6 @@ enum ProjectToolSignIn {
         renewals = [:]
         held = [:]
         testSignIn = nil
+        testRenewal = nil
     }
 }

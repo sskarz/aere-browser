@@ -157,6 +157,8 @@ enum ProjectPlugins {
             guard ProjectKit.setTools(tools.map { tool in
                 var tool = tool
                 tool.isOn = plugin.isOn
+                // (As it is now: the person may have signed in, or out, meanwhile.)
+                if let now = ProjectKit.tool(tool.id, in: project), now.plugin?.recipe.url == tool.plugin?.recipe.url { tool.signIn = now.signIn }
                 return tool
             }, ofPlugin: plugin.id, in: project) else {
                 _ = write(old.map { old in plugins.map { $0.id == old.id ? old : $0 } } ?? plugins.filter { $0.id != plugin.id }, in: project)
@@ -182,7 +184,7 @@ enum ProjectPlugins {
                 continue
             }
             if now.keyNames.isEmpty { await ProjectKit.keys.save([:], of: gone.id, project: project) }
-            if now.signIn == nil, gone.signIn != nil { await ProjectKit.keys.save([:], of: gone.id, project: project, part: .signIn) }
+            if now.plugin?.recipe.url != gone.plugin?.recipe.url { await ProjectToolSignIn.forget(gone.id, in: project) }
         }
         return nil
     }
