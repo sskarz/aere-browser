@@ -120,7 +120,7 @@ final class FilterListManager {
     /// The plan changed (WebContentServices recompiles); status changed (the card refreshes).
     var onPlanChanged: (() -> Void)?
     var onStatusChanged: (() -> Void)?
-    /// (Page speed) A placeholder plan got its shard text, so `skippedSiteHidingShards` can now leave shards off pages.
+    /// (Page speed) A placeholder plan was replaced by the converted one: open pages get the shards its domains call for.
     var onSiteHidingDomainsChanged: (() -> Void)?
 
     init(sources: [Source], updateInterval: TimeInterval, directory: URL, settings: ContentBlockingSettings? = nil) {
@@ -451,7 +451,7 @@ final class FilterListManager {
             // The cached plan was right: keep its version (its shards are compiled or compiling), now with the shard text.
             plan = newPlan
             planIsCachePlaceholder = false
-            // (Page speed) Its site-hiding shards' domains are known now: open pages drop the ones they don't need.
+            // (Page speed) The converted plan's own site-hiding domains apply from here (the cached ones, normally the same).
             onSiteHidingDomainsChanged?()
             // Its compile may still be in flight: `didCompile` makes it .ready.
             phase = hasPendingFetch ? .downloading : (compiledPlanVersion == planVersion ? .ready : .compiling)
@@ -510,10 +510,35 @@ final class FilterListManager {
         var extendedCss: [ExtendedCssRule]
         var documentExceptions: [FilterListConverter.AdvancedExceptionRule]
         var removeParamRules: [RemoveParamRule]
+        /// (Page speed) `ShardPlan.siteHidingDomains`: known from the first page after a launch, not only once every list
+        /// has been converted again.
+        var siteHidingDomains: [String: Set<String>]
+
+        init(key: String, plan: FilterListConverter.ShardPlan) {
+            self.key = key
+            hashes = plan.hashes
+            filters = plan.filters
+            skipped = plan.skipped
+            scriptlets = plan.scriptlets
+            extendedCss = plan.extendedCss
+            documentExceptions = plan.documentExceptions
+            removeParamRules = plan.removeParamRules
+            siteHidingDomains = plan.siteHidingDomains
+        }
+
+        /// The plan this cache stands for, without the shards' text (it is in WebKit's store under the hashes).
+        var placeholderPlan: FilterListConverter.ShardPlan {
+            FilterListConverter.ShardPlan(
+                shards: Array(repeating: [], count: hashes.count), hashes: hashes,
+                filters: filters, skipped: skipped, scriptlets: scriptlets,
+                extendedCss: extendedCss, documentExceptions: documentExceptions,
+                removeParamRules: removeParamRules, siteHidingDomains: siteHidingDomains)
+        }
     }
 
     /// Bump when the converter, shard cutting or any rule type changes meaning.
-    nonisolated static let planCacheFormat = 4  // 3: top-level allowance in network shards (#1761); 4: custom lists untrusted
+    /// 3: top-level allowance in network shards (#1761); 4: custom lists untrusted; 5: the site-hiding shards' domains.
+    nonisolated static let planCacheFormat = 5
 
     nonisolated static func planCacheURL(in directory: URL) -> URL {
         directory.appendingPathComponent("plan-cache.json", isDirectory: false)
@@ -552,14 +577,11 @@ final class FilterListManager {
         cache.hashes.count <= 512
             && cache.hashes.allSatisfy { !$0.isEmpty && $0.count <= 64 && $0.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) } }
             && cache.scriptlets.allSatisfy { ScriptletCatalog.vettedNames.contains($0.name) }
+            && Set(cache.siteHidingDomains.keys).isSubset(of: cache.hashes)
     }
 
     private func installCachedPlan(_ cache: PlanCache) {
-        plan = FilterListConverter.ShardPlan(
-            shards: Array(repeating: [], count: cache.hashes.count), hashes: cache.hashes,
-            filters: cache.filters, skipped: cache.skipped, scriptlets: cache.scriptlets,
-            extendedCss: cache.extendedCss, documentExceptions: cache.documentExceptions,
-            removeParamRules: cache.removeParamRules)
+        plan = cache.placeholderPlan
         planIsCachePlaceholder = true
         placeholderFailed = false
         planVersion += 1
@@ -578,10 +600,7 @@ final class FilterListManager {
         Task.detached(priority: .utility) {
             guard let key = Self.planCacheKey(active: active, states: states, directory: directory,
                                               genericHiding: genericHiding) else { return }
-            let cache = PlanCache(key: key, hashes: plan.hashes, filters: plan.filters, skipped: plan.skipped,
-                                  scriptlets: plan.scriptlets, extendedCss: plan.extendedCss,
-                                  documentExceptions: plan.documentExceptions, removeParamRules: plan.removeParamRules)
-            guard let data = try? JSONEncoder().encode(cache) else { return }
+            guard let data = try? JSONEncoder().encode(PlanCache(key: key, plan: plan)) else { return }
             try? data.write(to: Self.planCacheURL(in: directory), options: .atomic)
         }
     }
@@ -643,8 +662,8 @@ final class FilterListManager {
     }
 
     /// (Page speed) The shards among `hashes` that hold only site-specific hiding rules (`ShardPlan.siteHidingDomains`)
-    /// none of which can apply on the page at `topURL`. Empty when that can't be told (a placeholder plan from the plan
-    /// cache has no domains; an unusual address), so then every shard is attached as before.
+    /// none of which can apply on the page at `topURL`. Empty when that can't be told (an unusual address):
+    /// then every shard is attached.
     func skippedSiteHidingShards(_ hashes: [String], topURL: URL?) -> Set<String> {
         guard let gates = plan?.siteHidingDomains, !gates.isEmpty, !hashes.isEmpty,
               let keys = FilterListConverter.siteHidingKeys(in: topURL) else { return [] }

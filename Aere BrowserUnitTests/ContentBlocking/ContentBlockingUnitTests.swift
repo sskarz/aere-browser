@@ -76,6 +76,27 @@ final class ContentBlockingUnitTests: AereUnitTestCase {
         XCTAssertNil(FilterListConverter.siteHidingKeys(in: URL(string: "https://b%C3%BCcher.example/")), "Encoded host: every shard")
     }
 
+    /// After a relaunch the plan comes from the cache: without these domains every page got every site's hiding rules until
+    /// all lists had been converted again.
+    func testThePlanCacheKeepsWhichSitesAHidingShardIsFor() throws {
+        let plan = FilterListConverter.plan(FilterListConverter.convert("""
+        [Adblock Plus 2.0]
+        ||ads.example^
+        ##.generic-ad
+        a-site.com,b-site.org##.multi-ad
+        """))
+        XCTAssertEqual(Array(plan.siteHidingDomains.values), [["a-site.com", "b-site.org"]])
+
+        let data = try JSONEncoder().encode(FilterListManager.PlanCache(key: "k", plan: plan))
+        var cache = try JSONDecoder().decode(FilterListManager.PlanCache.self, from: data)
+        XCTAssertTrue(FilterListManager.isPlausible(cache))
+        XCTAssertEqual(cache.placeholderPlan.siteHidingDomains, plan.siteHidingDomains)
+        XCTAssertTrue(FilterListManager.sameRules(cache.placeholderPlan, plan))
+
+        cache.siteHidingDomains["0123456789abcdef01234567"] = ["a-site.com"]
+        XCTAssertFalse(FilterListManager.isPlausible(cache), "Domains for a shard the cache doesn't name")
+    }
+
     func testARemovedListComesBackInItsPlaceSwitchedAsItWas() throws {
         let urls = ["a", "b", "c"].map { "https://lists.example/\($0).txt" }
         let json = String(decoding: try JSONEncoder().encode(urls), as: UTF8.self)
