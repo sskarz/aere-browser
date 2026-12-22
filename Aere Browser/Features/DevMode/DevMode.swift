@@ -204,6 +204,7 @@ extension BrowserWindowController {
         let url = devModeURL
         let active = DevMode.isActive(url: url, profileID: currentSpace.profileID, isIncognito: isIncognito)
         devMode.setActive(active)
+        if active, !AereMoveLog.isUsed(.developer) { noteMove(.developer) }
         rootView.sidebar.setDevMode(active: active, url: url)
     }
 

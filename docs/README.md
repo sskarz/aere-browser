@@ -20,6 +20,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [sidebar layout](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
 [settings tabs](features/settings-tabs.md) ·
+[Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
 [outline corners](features/outline-corners.md)
 
 **Spaces, profiles and the sidebar**

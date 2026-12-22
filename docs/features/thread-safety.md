@@ -18,13 +18,22 @@ Aere's own text and Aere's own tools (`ProjectThreadSafety`); nothing changes ho
 | A thread starts from an old version | When the real folder has uncommitted changes a new copy won't have, `start_thread` adds "~/Code/recipes has 4 uncommitted changes (a, b, c, …) that the thread's copy doesn't have: commit them first, or tell the thread about them." and the project page shows a notice. Aere never commits for the person. |
 | Things every copy shares | The skill's "Working beside other threads": no `git stash` (one stash list per repo), no switching branches, pushing or editing outside your folder unless asked, servers on a free port, check `list_threads` before using a shared machine. |
 
-## PR 2 (planned)
+## PR 2: notice it, and bring the work back
 
-Edited-files list per thread from the agents' own edit steps (ACP `locations`), overlap alerts in shared folders and
-alerts for edits outside the copy, a read-only `git merge-tree` conflict check when a thread reports done, **Bring
-In…** / **Ask t1 to Fix Conflicts** on a thread, and a launch tidy of merged `aere/…` branches.
+Aere only watches and checks: nothing an agent does is stopped, and nothing is merged without the person.
+
+| Gap | What Aere does |
+| --- | --- |
+| Two threads in one shared folder change the same file | `ProjectThreadEdits` reads each thread's own edit steps (ACP `tool_call` kinds edit / delete / move, with their `locations` and diffs; Codex `fileChange` maps to edit), counted once the step completed (a failed one changed nothing; a reopened session's replay isn't counted). When a thread changes a file another thread in the same shared folder changed in the last two hours, both rows say "Also changed by t1: Header.tsx" and the coordinator is told once per pair of threads ("changed a file t1 also changed"). A warning fades two hours after it was last seen, goes when the thread's work is brought in, and isn't shown on a resolved thread. Files changed by shell commands aren't seen (only the agent's own edit steps). `list_threads` lists each thread's last five changed files ("changed src/App.tsx, …") and the warnings. Known for this run of Aere only. |
+| A thread with its own copy edits the real folder | An edit inside one of the project's folders but outside the thread's copy (a workbench's linked folders don't count): its row says "Changed the real folder, not its copy: README.md", and the coordinator is told once per thread. |
+| Nobody knows whether a thread's branch fits | After each report from a thread with its own copy, `ProjectThreadMerge` asks git, read only (`git merge-tree --write-tree`, which changes no working file, branch or index), whether its branch merges into the branch the project's folder is on, and into each other open thread's branch; every other open copy thread of the project is checked again then too, and after each Bring In. The row and `list_threads` say "Merges cleanly into main", "Conflicts with main in README.md" or "Merges cleanly into main; conflicts with t2 in README.md" (first on the row: a conflict always, a clean merge once the thread stopped working); the coordinator gets the line only when it changes (a new commit alone doesn't). Workbench threads (several folders) aren't checked yet. |
+| Bringing the work in | The thread's menu (row, ⋯): **Bring In…** when the last check merges cleanly. It asks first ("Bring t1's work into main? Its branch aere/claude-3f2a (2 commits) is merged into main in ~/Code/recipes with a merge commit. Nothing is pushed."), refuses when the folder has uncommitted changes to tracked files or git now expects a conflict, runs `git merge --no-ff --no-overwrite-ignore` (an ignored file of the person's, like `.env`, at a path the branch adds stops it), and `git merge --abort`s if git fails; it says "Nothing was changed" only when HEAD is where it was and no merge is left half-done, and otherwise asks the person to look at the folder. The coordinator has no merge tool: what is merged is the person's call. |
+| A branch that conflicts | **Ask t2 to Fix Conflicts** (an open thread) puts "Your branch … conflicts with main in README.md. Merge main into your branch, fix the conflicts, commit, and report when it merges cleanly." in the thread's box for the person to read and send (`AgentPaneChat.suggestInBox`); a resolved thread is reopened. Aere sends nothing itself. |
+| `aere/…` branches pile up | At launch (after the copies sweep), `aere/…` branches that no copy is on and that are merged into the folder's branch are deleted with `git branch -d` (which refuses anything not merged). Squash-merged branches look unmerged to git and stay. |
 
 ## Tests
 
 `AgentPaneE2ETests+ThreadSafety` (shared plain folder, own copy named + stale start + done waits for a commit, second
-done goes through and the kept copy is said, scratch per thread) and `ProjectThreadSafetyUnitTests`.
+done goes through and the kept copy is said, scratch per thread), `AgentPaneE2ETests+ThreadMerge` (overlap in a shared
+folder, edit of the real folder, merge check + Bring In, conflicts + Ask to Fix, launch tidy), `ProjectThreadSafetyUnitTests`
+and `ProjectThreadMergeUnitTests`.

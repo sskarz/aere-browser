@@ -504,6 +504,7 @@ final class CueController {
 
     private func finishTurn(_ result: CueState) {
         set(result)
+        if case .done = result, owner?.cueIsPrivate == false { AereMoveLog.note(.voice) }
         restTimer?.cancel()
         let timer = DispatchWorkItem { [weak self] in
             guard let self, !self.state.isBusy, self.state != .off else { return }

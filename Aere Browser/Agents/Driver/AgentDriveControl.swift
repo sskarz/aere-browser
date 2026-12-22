@@ -26,6 +26,8 @@ import Observation
 @MainActor
 enum AgentWaitProbe {
     static var wakeups = 0
+    /// Tests: whether the last action's settle took the quick exit (AgentWaits' settle rule).
+    static var lastSettleWasQuick = false
 }
 
 // MARK: - The guard

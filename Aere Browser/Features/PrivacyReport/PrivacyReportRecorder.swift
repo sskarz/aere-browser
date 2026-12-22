@@ -93,6 +93,7 @@ final class PrivacyReportRecorder {
         }
         if !pending.isEmpty {
             store.addPrivacyReportCounts(pending)
+            AereMoveLog.note(.ads)
             pending = [:]
             flushCount += 1
         }

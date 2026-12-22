@@ -78,6 +78,7 @@ extension BrowserWindowController {
             return nil
         }
         guard let item = workspace.newNote(in: currentSpace) else { return nil }
+        noteMove(.note)
         selectTab(id: item.id)
         noteEditor(for: item.id).focusText()
         return item.id

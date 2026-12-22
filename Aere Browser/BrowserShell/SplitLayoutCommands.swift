@@ -138,6 +138,7 @@ extension BrowserWindowController {
             return false
         }
         selectTab(id: itemID)
+        noteMove(.split)
         return true
     }
 
@@ -159,7 +160,9 @@ extension BrowserWindowController {
             source.releaseSelection(of: id)
             source.autoPictureInPicture.forget(id)
         }
+        let wasToday = workspace.items[id]?.section == .today
         guard workspace.drop(id, on: target, in: currentSpace, foreign: foreign) else { return false }
+        if wasToday, let section = workspace.items[id]?.section, section != .today { noteMove(.pin) }
         if case .space(let spaceID) = target {
             // (2026-12-14, owner's ask) Dropped on a Space dot: the window follows the tab there, the tab selected (as
             // Move to Space does). A turn later, once the drag has wound down in the sidebar it started in.

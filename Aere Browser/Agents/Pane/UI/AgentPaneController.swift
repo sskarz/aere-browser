@@ -3726,6 +3726,8 @@ enum AgentPaneFeature {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(8))
                 _ = await sweepLeftoverCopies(madeBefore: launched)
+                // (Thread safety PR 2) Threads' branches already merged into the project's branch, with no copy on them.
+                _ = await ProjectThreadMerge.tidyMergedBranches()
             }
         }
         ProjectSpaces.install()

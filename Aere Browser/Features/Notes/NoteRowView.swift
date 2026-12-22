@@ -20,14 +20,25 @@ final class NoteRowView: GlyphItemRowView {
 }
 
 /// (2026-12-12) The sidebar row of the window's agent chat opened as a tab: the agent glyph + the agent's name.
-final class AgentChatRowView: GlyphItemRowView {
+final class AgentChatRowView: WindowTabRowView {
     init(itemID: UUID) {
         super.init(itemID: itemID, glyph: .agent, kind: "agentChat", closeLabel: "Close Chat") { _ in
             "aere.agentChatRow"
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
 
+/// The sidebar row of Learn Aere, opened as a tab.
+final class LearnRowView: WindowTabRowView {
+    init(itemID: UUID) {
+        super.init(itemID: itemID, glyph: .learn, kind: "learn", closeLabel: "Close Learn Aere") { _ in "aere.learnRow" }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+/// The row of a tab that belongs to its window alone.
+class WindowTabRowView: GlyphItemRowView {
     // Not a workspace item: it can't be dragged anywhere, a click selects it.
     override func mouseDown(with event: NSEvent) {}
     override func mouseDragged(with event: NSEvent) {}

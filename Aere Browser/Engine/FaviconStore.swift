@@ -92,6 +92,7 @@ final class FaviconStore {
     /// main actor); tabs of that origin get the icon when it arrives. The lookups asked for in one main-actor turn (a
     /// restored session makes a handle per sidebar row) are read in one background job and applied in one pass.
     func image(for url: URL?, profile: TabProfile) -> NSImage? {
+        if let icon = PracticePage.icon(for: url, profileID: profile.id) { return icon }
         guard let origin = Workspace.origin(of: url) else { return nil }
         let key = Key(profileID: profile.id, origin: origin)
         if let entry = memory[key] { return entry.image }

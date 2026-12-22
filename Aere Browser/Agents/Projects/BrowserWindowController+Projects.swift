@@ -129,6 +129,7 @@ extension BrowserWindowController {
     func createProject(_ result: ProjectSheetResult) -> AereProject {
         let project = AereProjects.create(name: result.name, icon: result.icon, folders: result.folders,
                                           coordinator: result.coordinator, profileID: currentSpace.profileID)
+        noteMove(.project)
         openProjectPage(project.id)
         rootView.pageNotice.show("\(project.name) is ready. Start a thread to put an agent to work.", kind: .saved)
         if ProjectSpaces.availableKinds == nil { lookForAvailableAgents() }
