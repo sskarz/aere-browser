@@ -1926,8 +1926,8 @@ class RealWorld(bb.Session):
         perm = self.bb("perm")
         if not (perm.get("accessibility") and perm.get("screenCapture")):
             sys.exit("this terminal lacks Screen Recording or Accessibility; see --check")
-        for need in (os.path.join(VENV, "bin", "python3"), os.path.join(VM_DIR, "visualmetrics-portable.py"),
-                     self.macmon):
+        vm = [os.path.join(VM_DIR, "visualmetrics-portable.py")] if "loads" in self.args.plan else []   # only page loads
+        for need in (os.path.join(VENV, "bin", "python3"), *vm, self.macmon):
             if not os.path.exists(need):
                 sys.exit(f"missing {need}: run --setup (and brew install macmon)")
         self.find_screen()
