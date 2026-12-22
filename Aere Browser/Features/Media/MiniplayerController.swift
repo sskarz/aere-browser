@@ -101,6 +101,8 @@ final class MiniplayerController {
     /// (2026-12-14) The miniplayer let go of its video (any way: back to the tab, ×, Minimize, the tab shown again).
     /// The media card follows it ("Close Miniplayer" turns back into Picture in Picture). Called in the next turn.
     var onDidLetGo: (() -> Void)?
+    /// The miniplayer muted or unmuted its tab: the media cards follow.
+    var onDidChangeMute: (() -> Void)?
     var hostWindowProvider: (() -> NSWindow?)?
 
     var isPresented: Bool { panel.isVisible && hostedItemID != nil }
@@ -665,25 +667,19 @@ final class MiniplayerController {
         }
     }
 
+    /// (2026-12-22, owner's report) The button mutes the tab (`setAudioMuted`), as the speaker on its sidebar row does: the
+    /// page can't see or undo that. It used to set the video's own `muted`, which players such as YouTube's put back
+    /// from their own settings a few seconds later. Unmuting also clears the video's own mute, so there is sound.
     func toggleMute() {
         guard let tab = hostedTab, !tab.isClosed, tab.webView != nil else { return }
-        let token = generation
-        if tab.state.isAudioMuted {
-            tab.setAudioMuted(false)
-            tab.state.personMutedMedia = false
-            lastMediaState.isMuted = false
-            panel.hudContainer.apply(lastMediaState)
-            tab.callInAereWorld(Self.setMutedScript, arguments: ["muted": false]) { [weak self, weak tab] result in
-                guard let self, let tab, token == self.generation, self.hostedTab === tab else { return }
-                self.applyPolledState(result, tab: tab)
-            }
-            return
-        }
-        let nextMuted = !(lastMediaState.isMuted || (tab.state.media?.isMuted ?? false))
-        lastMediaState.isMuted = nextMuted
-        tab.state.personMutedMedia = nextMuted  // (Dog-ear) their mute keeps the tab awake
+        let muted = !(lastMediaState.isMuted || tab.state.isAudioMuted)
+        tab.setAudioMuted(muted)
+        lastMediaState.isMuted = muted
         panel.hudContainer.apply(lastMediaState)
-        tab.callInAereWorld(Self.setMutedScript, arguments: ["muted": nextMuted]) { [weak self, weak tab] result in
+        onDidChangeMute?()
+        guard !muted else { return }
+        let token = generation
+        tab.callInAereWorld(Self.unmuteScript) { [weak self, weak tab] result in
             guard let self, let tab, token == self.generation, self.hostedTab === tab else { return }
             self.applyPolledState(result, tab: tab)
         }
@@ -694,6 +690,7 @@ final class MiniplayerController {
         let safeDelta = Double(delta)
         if safeDelta > 0, tab.state.isAudioMuted {
             tab.setAudioMuted(false)
+            onDidChangeMute?()
         }
         let token = generation
         tab.callInAereWorld(Self.adjustVolumeScript, arguments: ["delta": safeDelta]) { [weak self, weak tab] result in
@@ -1019,15 +1016,15 @@ final class MiniplayerController {
     })();
     """
 
-    static let setMutedScript = """
+    /// The video's own mute, cleared (only the one shown: a muted loop elsewhere on the page stays silent).
+    static let unmuteScript = """
     return (() => {
     \(videoLookupJS)
       const v = targetVideo();
       if (!v) { return null; }
-      if (window.__aereMedia && typeof window.__aereMedia.setMuted === 'function') {
-        window.__aereMedia.setMuted(muted);
-      } else {
-        v.muted = !!muted;
+      v.muted = false;
+      if (window.__aereMedia && typeof window.__aereMedia.report === 'function') {
+        window.__aereMedia.report();
       }
       return snapshot(v);
     })();

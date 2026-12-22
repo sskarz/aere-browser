@@ -576,22 +576,38 @@ extension MediaE2ETests {
         }
         XCTAssertTrue(draggedTo80, "Dragging scrub bar to 80% must seek to ~24s")
 
-        // Mute button toggles <video>.muted and accessibilityValue.
+        // (#2344) The mute button mutes the tab, which the page can't undo. This page's player unmutes its video as soon
+        // as something else mutes it, as YouTube's does.
+        _ = try await evaluateJavaScript("""
+            (() => { const v = document.getElementById('long-video'); window.pageUnmutes = 0;
+              v.addEventListener('volumechange', () => { if (v.muted) { window.pageUnmutes++; v.muted = false; } }); return 0; })()
+            """, in: wv)
+        let hostedTab = try XCTUnwrap(video as? WebKitTab)
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.tabRow.\(video.id.uuidString)", in: window) as? TabRowView)
         let muteBtnCenter = hud.muteButton.convert(
             NSPoint(x: hud.muteButton.bounds.midX, y: hud.muteButton.bounds.midY),
             to: nil
         )
         driver.clickInWindow(at: muteBtnCenter, in: panel)
-        let muted = await waitUntilAsync(timeout: 5) {
-            let domMuted = (try? await self.evaluateJavaScript("document.getElementById('long-video').muted", in: wv) as? Bool) == true
-            return domMuted && panel.muteButton.accessibilityValue() as? String == "muted"
+        let muted = await waitUntil(timeout: 5) {
+            hostedTab.state.isAudioMuted && panel.muteButton.accessibilityValue() as? String == "muted"
+                && row.muteButton.accessibilityValue() as? String == "muted"
         }
-        XCTAssertTrue(muted)
+        XCTAssertTrue(muted, "The miniplayer and the tab's row both show the mute")
+        XCTAssertFalse(row.muteButton.isHidden, "A tab muted from the miniplayer can be unmuted from its row")
+        // Some polls later (0.25 s each) it is still muted.
+        let mutedAt = auto.miniplayer.lastMediaState.currentTime
+        let polled = await waitUntil(timeout: 5) { abs(auto.miniplayer.lastMediaState.currentTime - mutedAt) > 0.8 }
+        XCTAssertTrue(polled, "It keeps playing while muted")
+        XCTAssertEqual(panel.muteButton.accessibilityValue() as? String, "muted")
+        if let bits = hostedTab.pageMutedState { XCTAssertEqual(bits & PageAudio.audioMutedBit, PageAudio.audioMutedBit) }
+        let pageUnmutes = try await evaluateJavaScript("window.pageUnmutes", in: wv) as? Int
+        XCTAssertEqual(pageUnmutes, 0, "The page never saw the mute")
 
         driver.clickInWindow(at: muteBtnCenter, in: panel)
         let unmuted = await waitUntilAsync(timeout: 5) {
             let domMuted = (try? await self.evaluateJavaScript("document.getElementById('long-video').muted", in: wv) as? Bool) == false
-            return domMuted && panel.muteButton.accessibilityValue() as? String == "unmuted"
+            return domMuted && !hostedTab.state.isAudioMuted && panel.muteButton.accessibilityValue() as? String == "unmuted"
         }
         XCTAssertTrue(unmuted)
 

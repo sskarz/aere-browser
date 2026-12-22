@@ -2009,8 +2009,6 @@ extension WebKitTab: WKNavigationDelegate {
         dialogsShownOnPage = 0
         dialogsBlocked = false
         setMedia(nil)
-        // (Dog-ear) The person's mute from Aere's media card / miniplayer was of the old page's player.
-        state.personMutedMedia = false
         if state.isReaderAvailable { state.isReaderAvailable = false }
         if state.discoveredFeedURL != nil { state.discoveredFeedURL = nil }
         // (M12c) Login-field suggestions belong to the page; a save offer belongs to the tab and stays.

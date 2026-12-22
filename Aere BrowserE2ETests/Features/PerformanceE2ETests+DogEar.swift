@@ -52,11 +52,6 @@ extension PerformanceE2ETests {
         XCTAssertTrue(mutedPlays)
         muted.setAudioMuted(true)
         XCTAssertTrue(Workspace.playsSound(muted.state), "A tab the person muted counts as playing")
-        // The same video muted by the person through Aere's media card or miniplayer isn't "silent" either.
-        let byCard = silent.state
-        byCard.personMutedMedia = true
-        XCTAssertFalse(Workspace.isSilentForSure(byCard), "Muted by the person with Aere's controls: kept")
-        byCard.personMutedMedia = false
 
         let front = try await openWebKitTab("/page-a?title=Front")
         print("DOGEAR silent video still playing once hidden: \(silent.state.media?.isPlaying == true)")
@@ -73,18 +68,6 @@ extension PerformanceE2ETests {
 
         // Memory pressure keeps its stricter rule: playing media is never cut off there.
         XCTAssertFalse(Workspace.mayUnloadUnderPressure(muted.state))
-    }
-
-    /// (Cleanup review) The person's mute from Aere's media card / miniplayer belongs to the page's player: a new page
-    /// committing in the tab clears it, as it clears the page's media.
-    func testThePersonsPlayerMuteEndsWithThePage() async throws {
-        defer { resetIdleTabHooks() }
-        dogEarSession([])
-        let tab = try await openWebKitTab("/page-a?title=Muted")
-        tab.state.personMutedMedia = true
-        tab.load(fixtureURL("/page-a?title=Next"))
-        let cleared = await waitUntil(timeout: 10) { !tab.state.personMutedMedia && !tab.state.isLoading }
-        XCTAssertTrue(cleared, "A new page starts without the old player's mute")
     }
 
     // MARK: Notifications

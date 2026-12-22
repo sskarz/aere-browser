@@ -70,6 +70,8 @@ The row binds `state.url` and `state.currentItemInitialURL` in its `ObservationL
 - It shows while the tab is audible or muted.
 - Its glyph is `speaker` or `speakerMuted`.
 - Its value is `playing` / `muted`, and its label and tooltip read "Mute Tab" / "Unmute Tab".
+- It is drawn in full ink and larger than the other row glyphs (`glyphOutset`), so it is easy to find.
+- A favorite's tile has the same speaker on a small card at its bottom right corner (`FavoriteSoundButton`, same id; `ScribbleIconButton.showSound` is shared). A click on it doesn't select the tile.
 - When it shows, the title's trailing room grows from 34 to 58 pt.
 - `TabWebState.isAudible` is false when muted. Otherwise it uses WebKit's `_isPlayingAudio` when the web view reports it (`reportsPlayingAudio`), and otherwise falls back to the page script's "media playing and not muted".
 
@@ -98,10 +100,11 @@ Without the private API, `WebKitTab.applyAudioMute` falls back to the page scrip
 
 ### The mini-player and the row mute agree (M13a QA, #201)
 
-The M5 mini-player's mute (`aere.mediaMuteButton`) sets the DOM `muted` of the element it controls. The row mute is a page mute. Since QA:
+The mini-player's mute (`aere.mediaMuteButton`), the miniplayer's and the row's are one: the tab's page mute (`setAudioMuted`; since 2026-12-22, #2344. The first two set the DOM `muted` before, which players such as YouTube's undo).
 - `BrowserWindowController.updateMediaControls` shows the mini-player as muted while the tab is page-muted, and every window refreshes its mini-player after a row / menu / Command Bar mute.
 - The mini-player's button on a page-muted tab lifts the page mute (and a DOM mute, if one is also set), so one press unmutes.
-- A tab muted only by the mini-player still shows no speaker on its row, because it isn't audible.
+- A tab muted from the mini-player or the miniplayer shows the crossed-out speaker on its row or tile, to unmute it there.
+- `BrowserWindowController.muteDidChange()` refreshes every window's mini-player after any of them.
 
 ## 3. Compact mode
 
