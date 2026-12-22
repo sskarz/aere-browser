@@ -1316,6 +1316,7 @@ final class AereAppController {
                 if !workspaces.contains(where: { $0 === controller.workspace }) { workspaces.append(controller.workspace) }
             }
             browserControllers.removeAll()
+            PracticePage.profiles = []  // (Learn Aere) a practice window that was still open
 
             let windowsToClose = Set(NSApp.windows)
             for window in windowsToClose {
