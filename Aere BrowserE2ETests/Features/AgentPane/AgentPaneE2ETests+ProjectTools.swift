@@ -202,13 +202,15 @@ extension AgentPaneE2ETests {
     }
 
     func testThePersonAddsChangesTurnsOffAndRemovesAToolInTheContextTab() async throws {
-        _ = paneRig()
+        let rig = paneRig()
         let (controller, window, space, keys) = try toolsProject("Community tools")
         ItemUndo.seconds = 60
         var frame = window.frame
         frame.size.width = 1_440
         window.setFrame(frame, display: true)
         _ = try await paneCoordinator(controller, space.id)
+        let pane = try paneView(controller)
+        pane.composer.insertText("half a message", replacementRange: pane.composer.selectedRange())
         controller.showProjectContext()
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
@@ -226,6 +228,7 @@ extension AgentPaneE2ETests {
         card.addKeyButton.performClick(nil)
         let row = try XCTUnwrap(card.keyRows.first)
         XCTAssertTrue(row.valueBox.field is NSSecureTextField, "a key shows as dots")
+        XCTAssertTrue(row.valueBox.field.clipsToBounds, "a long key stays inside its box")
         driver.typeText("DISCORD_TOKEN", into: row.nameBox.field)
         press("aere.toolCard.save", in: window)
         XCTAssertEqual(card.status, .problem("Paste the key for DISCORD_TOKEN."))
@@ -258,6 +261,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(context.toolRows.map(\.item.line), ["2 tools · this project only"])
         XCTAssertEqual(context.toolRows.map(\.item.detail), ["Runs npx · key in your Keychain"])
         XCTAssertNil(context.noToolsLine)
+        // The project's box had started before the tool was there, and nothing was sent in it: it starts again with the
+        // tool, and what is typed stays.
+        func boxIsGiven(_ names: [String]) async -> Bool {
+            await waitUntil { rig.launcher.clients.last?.sessionOptions?.projectServers.map(\.name) == names
+                && controller.agentPaneController.chat?.phase == .ready }
+        }
+        let given = await boxIsGiven([tool.serverName])
+        XCTAssertTrue(given, "\(String(describing: rig.launcher.clients.last?.sessionOptions?.projectServers))")
+        XCTAssertEqual(try paneView(controller).composer.string, "half a message")
         await paneSnapshot(window, "project-tools-row-light")
         await paneSnapshot(window, "project-tools-row-dark")
 
@@ -281,6 +293,8 @@ extension AgentPaneE2ETests {
         try press("aere.context.tools.0.switch", in: menu)
         XCTAssertEqual(ProjectKit.tools(in: space.id).map(\.isOn), [false])
         XCTAssertEqual(context.toolRows[0].item.line, "Off · chats don’t load it")
+        let taken = await boxIsGiven([])
+        XCTAssertTrue(taken, "a new chat doesn't load one that is off")
         menu = try rightClickMenu(on: context.toolRows[0])
         XCTAssertNotNil(menu.items.first { $0.title == "Turn On" })
         try press("aere.context.tools.0.switch", in: menu)

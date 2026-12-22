@@ -187,7 +187,7 @@ final class ProjectToolCard: OverlayCardView {
             self.savedName = savedName
             nameBox = ScribbleFieldBox(identifier: "aere.toolCard.key.\(index).name", placeholder: "Key name")
             valueBox = ScribbleFieldBox(identifier: "aere.toolCard.key.\(index).value",
-                                        placeholder: savedName == nil ? "Paste the key" : "Saved. Paste a new one to change it", isSecret: true)
+                                        placeholder: savedName == nil ? "Paste the key" : "Saved. Paste to replace it", isSecret: true)
             removeButton = ScribbleIconButton(glyph: .close, identifier: "aere.toolCard.key.\(index).remove", label: "Remove this key")
             removeButton.lineWidth = 1.3
             nameBox.field.stringValue = savedName ?? ""

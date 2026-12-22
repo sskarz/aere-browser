@@ -106,6 +106,12 @@ enum ScribbleLabels {
             field.cell?.isScrollable = true
             field.lineBreakMode = .byTruncatingTail
         }
+        if field is NSSecureTextField {
+            // (Play-test) A long key's dots ran out of the field and over the card beside it: AppKit neither shortens nor
+            // clips them.
+            field.lineBreakMode = .byClipping
+            field.clipsToBounds = true
+        }
         if let placeholder {
             field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
                 .font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
