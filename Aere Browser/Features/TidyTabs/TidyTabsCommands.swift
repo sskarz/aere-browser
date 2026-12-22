@@ -321,8 +321,9 @@ extension BrowserWindowController {
     }
 
     /// The undo manager Edit ▸ Undo / ⌘Z reach through the window while a tidy can be undone / redone, and only when the
-    /// first responder is neither a text editor nor a web page: those register their own edits with the window's
-    /// manager and must never put them on the tidy's stack (#715, #728).
+    /// first responder is neither a text editor nor a web page: text editors (and web views
+    /// other than a tab's, which has its own manager) register their edits with the window's manager and must never put
+    /// them on the tidy's stack (#715, #728).
     func tidyUndoManager(forResponder responder: NSResponder?) -> UndoManager? {
         let manager = tidy.undoManager
         guard manager.canUndo || manager.canRedo || manager.isUndoing || manager.isRedoing else { return nil }

@@ -197,7 +197,7 @@ Files: `AgentDriver+Actions.swift` (click / type / fill / select / key / scroll 
 
 ## Input path
 
-Every action resolves the ref in its frame, runs the **probe** in the agent world, then sends input. Clicks and keys are real `NSEvent`s delivered straight to the `WKWebView` (`mouseMoved`, `mouseDown`/`mouseUp`, `keyDown`/`keyUp`), never `CGEvent`, and each one is wrapped in `AgentInputHooks.deliveringAgentInput` so Sessions' user-input pause does not see the agent's own events. Going to the web view (as the harness's `clickDirectly`) avoids the inactive-window first-mouse gate and Aere's own shortcuts. The agent cursor is shown with `AgentMarkingHooks.showCursor`. Copy / cut / paste keys are refused (no clipboard access); Meta+A and Meta+Z run the editing actions.
+Every action resolves the ref in its frame, runs the **probe** in the agent world, then sends input. Clicks and keys are real `NSEvent`s delivered straight to the `WKWebView` (`mouseMoved`, `mouseDown`/`mouseUp`, `keyDown`/`keyUp`), never `CGEvent`, and each one is wrapped in `AgentInputHooks.deliveringAgentInput` so Sessions' user-input pause does not see the agent's own events. Going to the web view (as the harness's `clickDirectly`) avoids the inactive-window first-mouse gate and Aere's own shortcuts. The agent cursor is shown with `AgentMarkingHooks.showCursor`. Copy / cut / paste keys are refused (no clipboard access); Meta+A also selects all; Meta+Z / Meta+Shift+Z undo or redo only when the page leaves the key unused.
 
 ## Probe rules
 
@@ -269,7 +269,7 @@ New tests: `AgentDriverE2ETests+QA.swift` (isolation, refs, odd and huge pages) 
 - **#1462 Closed tabs hung or lingered.** `read` / `find` / every action on a tab that closes meanwhile now ends with `noSuchTab` (`untilTabCloses`); a page call on a closed web view never answers. `read` frees the state of closed tabs too (`purgeClosedTabs`), not only actions.
 - **#1560** QA: control, bidi and Unicode line-break characters (U+0085, U+2028, U+2029, overrides) are stripped from snapshot lines, `read-text` and the header title.
 - **#1561** QA: `Meta+` / `Shift+` (no key) and control or format characters are not keys.
-- **#1562** QA: ⌘ + a letter other than A / Z is refused with `invalidArguments`: WebKit gives an unused ⌘ key to the main menu, so ⌘N opened windows and ⌘W closed tabs even though the event went to the web view only.
+- **#1562** QA: ⌘ + a letter other than A / Z is refused with `invalidArguments`: WebKit gives an unused ⌘ key to the main menu, so ⌘N opened windows and ⌘W closed tabs even though the event went to the web view only. (2026-12-22, lesson 2333) ⌘A and ⌘Z / ⇧⌘Z given back this way are stopped before the menu; ⌘Z / ⇧⌘Z then undo or redo that page, which has an undo stack of its own (`AereWebView.undoManager`).
 - **#1563** QA: a screenshot or click on an element inside a frame below the fold failed ("no visible area" / "outside the visible page"): the frame chain is now scrolled into view.
 - Not testable here: real NSOpenPanel (never appears by design, covered by the upload policy tests), real trackpad / pointer.
 - QA note: `testQADialogsFromTimersAndNesting` leaves one slot WebKit data store behind (the test ends with page dialogs and a beforeunload handler; the session's 5 s store removal gives up, #26). The next class's `setUp` sweep removes it through the ledger; the other QA tests leave none.

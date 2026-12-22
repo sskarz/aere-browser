@@ -42,6 +42,7 @@ final class WindowsE2ETests: AereE2ETestCase {
         try await freshScenario("the second window shows another tab (#2343)") { try await self.sharedPage_comesBackWhenTheSecondWindowShowsAnotherTab() }
         try await freshScenario("a Split View in both windows (#2343)") { try await self.sharedPage_bothPanesOfASplitComeBack() }
         try await freshScenario("a page in the miniplayer waits (#2343)") { try await self.sharedPage_waitsForTheMiniplayer() }
+        try await freshScenario("a playing video another window shows doesn't pop out (#2343)") { try await self.sharedPage_aVideoAnotherWindowShowsStaysThere() }
     }
 
     // MARK: - The same tab in two windows (#2343)
@@ -100,8 +101,8 @@ final class WindowsE2ETests: AereE2ETestCase {
         second.selectTab(id: tab.id)
         let taken = await waitUntil { self.isInCard(web, second) }
         XCTAssertTrue(taken)
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertTrue(isInCard(web, second), "the first window doesn't take it from a window that shows it")
+        let stolen = await waitUntil(timeout: 0.3) { !self.isInCard(web, second) }
+        XCTAssertFalse(stolen, "the first window doesn't take it from a window that shows it")
     }
 
     func sharedPage_bothPanesOfASplitComeBack() async throws {
@@ -132,11 +133,33 @@ final class WindowsE2ETests: AereE2ETestCase {
         second.selectTab(id: a.id)
         let free = await waitUntil { web.superview == nil }
         XCTAssertTrue(free)
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertNil(web.superview, "the miniplayer has the page's video: it isn't taken")
+        let stolen = await waitUntil(timeout: 0.3) { web.superview != nil }
+        XCTAssertFalse(stolen, "the miniplayer has the page's video: it isn't taken")
         tab.isHostedInMiniplayer = false
         let back = await waitUntil { self.isInCard(web, first) }
         XCTAssertTrue(back, "it comes back when the miniplayer lets go")
+    }
+
+    func sharedPage_aVideoAnotherWindowShowsStaysThere() async throws {
+        AutoPictureInPicture.recordsInsteadOfPresenting = true
+        AereSettings.shared.setAutoPictureInPicture(true)
+        defer {
+            AereSettings.shared.setAutoPictureInPicture(false)
+            AutoPictureInPicture.recordsInsteadOfPresenting = false
+        }
+        let first = try browser
+        let a = try await openTabAndWait(fixtureURL("/page-a"))
+        let video = try await openTabAndWait(fixtureURL("/media/video"))
+        try await startMediaPlayback(of: video, button: "#play-video")
+        let canPop = await waitUntil(timeout: 8) { video.state.media?.canAutoPictureInPicture == true }
+        XCTAssertTrue(canPop)
+        let web = try webView(of: video)
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        XCTAssertTrue(isInCard(web, second))
+        first.selectTab(id: a.id)
+        let left = await waitUntil(timeout: 0.3) { !self.isInCard(web, second) }
+        XCTAssertFalse(left, "the second window keeps showing the video")
+        XCTAssertFalse(first.autoPictureInPicture.events.contains { $0.itemID == video.id && $0.kind == .enter })
     }
 
     // MARK: - From WindowRestoreSmokeE2ETests

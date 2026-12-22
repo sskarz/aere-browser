@@ -857,7 +857,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func takeBackPage(of tab: BrowserTabHandle) {
         guard let pane = rootView.container.paneMissingPage(of: tab) else { return }
         pane.show(tab: tab)
-        if let window, window.firstResponder === window, tab === selectedTab, !privateLock.isLocked {
+        if let window, window.firstResponder === window, tab === selectedTab, rootView.overlay == nil, !privateLock.isLocked {
             window.makeFirstResponder(tab.contentView)
         }
     }
