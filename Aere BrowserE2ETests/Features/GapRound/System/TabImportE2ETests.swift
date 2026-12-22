@@ -133,6 +133,157 @@ final class TabImportE2ETests: AereE2ETestCase {
         XCTAssertFalse(tabs.windows.joined().contains { $0.url?.host() == "crates.io" }, "the closed tab")
     }
 
+    /// (Real-browser import check 2026-12-21) Vivaldi 8.3 numbers Chromium's commands from 25 up two higher, after two of its
+    /// own, so a tab's group (27 there) was read as a group title, and the replay stopped before the marker: no tabs came
+    /// over. Opera 142 writes its own tab data as 255 (Chromium's marker) and ends a rewrite with 252.
+    func testVivaldiAndOperaSessionDialects() throws {
+        for dialect in [ChromiumSessionFixture.Dialect.vivaldi, .opera] {
+            var s = ChromiumSessionFixture(dialect: dialect)
+            s.setWindowType(window: 1)
+            s.ownData(1, "")
+            for (position, tab) in [Int32(10), 11, 12].enumerated() {
+                s.ownData(tab, "{}")
+                s.setTabIndex(tab: tab, index: Int32(position))
+                s.setGroup(tab: tab, group: tab == 11 ? trip : nil)
+                s.setTabWindow(window: 1, tab: tab)
+                s.navigation(tab: tab, index: 0, url: "https://t\(tab).example/", title: "T\(tab)")
+                s.selectNavigation(tab: tab, index: 0)
+            }
+            s.setPinned(tab: 10)
+            s.groupTitle(trip, "Trip ✈️")
+            let tabs = try BrowserImportFormats.chromiumTabs(s.data)
+            XCTAssertEqual(urls(tabs.pinned), ["https://t10.example/"], "\(dialect)")
+            XCTAssertEqual(tabs.windows.map { $0.map(\.title) }, [["Trip ✈️", "T12"]], "\(dialect)")
+            XCTAssertEqual(urls(tabs.windows[0][0].children), ["https://t11.example/"], "\(dialect)")
+
+            // Still being rewritten: Opera's own 255 is not the marker.
+            var rewriting = ChromiumSessionFixture(marker: false, dialect: dialect)
+            rewriting.window(1, tabs: [(1, "https://half-written.example/", "Half written")])
+            rewriting.ownData(1, "{}")
+            XCTAssertThrowsError(try BrowserImportFormats.chromiumTabs(rewriting.data), "\(dialect)") {
+                XCTAssertTrue($0 is BrowserImportFormats.IncompleteSessionError, "\(dialect)")
+            }
+        }
+    }
+
+    /// Which numbering a file uses is told by its first 25 or 27, with or without Vivaldi's own data first. A group command
+    /// for a tab whose id is 28 looks alike in both (a 32-byte struct starting with 28 reads as a pickle's size word), so
+    /// the next one decides, and with none left the file is read as Chromium's.
+    func testSessionNumberingIsToldByTheFirstGroupCommand() throws {
+        let cases: [(ChromiumSessionFixture.Dialect, [Int32])] = [
+            (.chromium, [10, 11]), (.chromium, [28, 29]), (.chromium, [28]), (.vivaldi, [10, 11]), (.vivaldi, [28, 29]),
+        ]
+        for (dialect, ids) in cases {
+            var s = ChromiumSessionFixture(dialect: dialect)
+            s.setWindowType(window: 1)
+            for (position, tab) in ids.enumerated() {
+                s.setTabIndex(tab: tab, index: Int32(position))
+                s.setGroup(tab: tab, group: trip)
+                s.setTabWindow(window: 1, tab: tab)
+                s.navigation(tab: tab, index: 0, url: "https://t\(tab).example/", title: "T\(tab)")
+                s.selectNavigation(tab: tab, index: 0)
+            }
+            s.groupTitle(trip, "Trip ✈️")
+            let tabs = try BrowserImportFormats.chromiumTabs(s.data)
+            XCTAssertEqual(tabs.windows.map { $0.map(\.title) }, [["Trip ✈️"]], "\(dialect) \(ids)")
+            XCTAssertEqual(urls(tabs.windows.first?.first?.children ?? []), ids.map { "https://t\($0).example/" },
+                           "\(dialect) \(ids)")
+        }
+    }
+
+    /// (Real-browser import check 2026-12-21) Eight imports in one sitting: from the fourth, the earlier summaries ran over
+    /// the privacy note and then off the window. The result area now stops above the note; the oldest rows drop off.
+    func testManyImportSummariesStayAboveThePrivacyNote() throws {
+        // No browsers in a roomy panel; eight browsers (two rows of tiles) in the panel of the smallest onboarding window.
+        let none: [DetectedBrowser] = []
+        let eight = [BrowserKind.chrome, .brave, .edge, .vivaldi, .opera, .chromium, .firefox, .zen].map {
+            DetectedBrowser(kind: $0, dataURL: URL(fileURLWithPath: "/tmp/aere-none"), appURL: nil, profiles: [])
+        }
+        for (browsers, size) in [(none, NSSize(width: 720, height: 520)), (eight, NSSize(width: 742, height: 408))] {
+            let panel = OnboardingImportPanel(frame: NSRect(origin: .zero, size: size))
+            panel.setBrowsers(browsers, icons: [:])
+            panel.status.state = .done("Imported 16 bookmarks and 22 history entries from Chrome. Left in Chrome: "
+                                       + "1 bookmark that isn't a web page.")
+            panel.status.earlier = (1...10).map {
+                "Imported \($0) bookmarks and 22 history entries from Browser \($0). Already here: 14 history entries. "
+                    + "Left in Browser \($0): 1 bookmark that isn't a web page."
+            }
+            panel.needsLayout = true
+            panel.layoutSubtreeIfNeeded()
+            let note = try XCTUnwrap(panel.subviews.first { $0.identifier?.rawValue == "aere.onboarding.privacyNote" })
+            let status = panel.status
+            let layout = status.textLayout(width: status.bounds.width)
+            XCTAssertGreaterThan(layout.height, status.bounds.height, "\(size): the test shows more rows than fit")
+            // What the status view draws: the newest summary always, earlier rows only where they fit its bounds.
+            let lastDrawn = layout.earlier.last { $0.maxY <= status.bounds.height + 0.5 }
+            XCTAssertLessThanOrEqual(status.frame.minY + (lastDrawn?.maxY ?? layout.current.maxY), note.frame.minY,
+                                     "\(size): a summary is drawn over the privacy note")
+            XCTAssertLessThanOrEqual(status.frame.minY + layout.current.maxY, note.frame.minY,
+                                     "\(size): the newest summary runs into the privacy note")
+            if browsers.isEmpty { XCTAssertNotNil(lastDrawn, "earlier imports still show when there is room") }
+        }
+    }
+
+    /// (Real-browser import check 2026-12-21) Chromium 162 no longer writes `Bookmarks`, only `EncryptedBookmarks2`
+    /// (Chrome 159 writes both): the bookmarks can't be read, and the summary says so. The history still comes over.
+    func testEncryptedBookmarksAreSaid() throws {
+        let home = try makeHome()
+        let (chrome, profile) = try makeChrome(in: home)
+        let plain = profile.appendingPathComponent("Bookmarks"), encrypted = profile.appendingPathComponent("EncryptedBookmarks2")
+        func date(_ url: URL, _ offset: TimeInterval) throws {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(offset)], ofItemAtPath: url.path)
+        }
+        try Data("v11 not readable".utf8).write(to: encrypted)
+        try date(plain, 0)
+        try date(encrypted, 1)
+        let both = try BrowserImporter.load(chrome)
+        XCTAssertFalse(both.bookmarksLocked, "written together: the plain file is current")
+        XCTAssertEqual(both.bookmarkCount, 4)
+
+        // The plain file stopped being written: what it has still comes over, and the summary says newer ones may be missing.
+        try date(encrypted, 3_600)
+        let stale = try BrowserImporter.load(chrome)
+        XCTAssertTrue(stale.bookmarksLocked)
+        XCTAssertEqual(stale.bookmarkCount, 4)
+        XCTAssertTrue(OnboardingWindowController.leftOut(stale).contains("newer bookmarks (Chrome keeps them encrypted)"))
+
+        try FileManager.default.removeItem(at: plain)
+        let locked = try BrowserImporter.load(chrome)
+        XCTAssertTrue(locked.bookmarksLocked)
+        XCTAssertEqual(locked.bookmarkCount, 0)
+        XCTAssertEqual(locked.history.count, 5)
+        XCTAssertEqual(OnboardingWindowController.leftOut(locked), ["the bookmarks (Chrome keeps them encrypted)"])
+
+        // Nothing else to bring: the message names the reason instead of "no bookmarks or history".
+        try FileManager.default.removeItem(at: profile.appendingPathComponent("History"))
+        XCTAssertThrowsError(try BrowserImporter.load(chrome)) {
+            XCTAssertEqual($0 as? BrowserImportError, .unreadable("Chrome's bookmarks, which it keeps encrypted"))
+        }
+    }
+
+    /// (Real-browser import check 2026-12-21) Opera 142 keeps its profile in `Default`, like Chrome; older ones keep it in the
+    /// data folder itself. Aere looked only in the data folder, so a current Opera had "no bookmarks or history".
+    func testOperaProfileInDefaultOrInTheDataFolder() throws {
+        let home = try makeHome()
+        let chrome = try home.addChrome()
+        let opera = home.root.appendingPathComponent("Library/Application Support/com.operasoftware.Opera", isDirectory: true)
+        func detected() throws -> DetectedBrowser {
+            try XCTUnwrap(BrowserImporter.detect(ImportSources(home: home.root, appLocator: { _ in nil })).first { $0.kind == .opera })
+        }
+        try FileManager.default.createDirectory(at: opera, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: chrome.appendingPathComponent("Default"), to: opera.appendingPathComponent("Default"))
+        try Data(#"{"profile":{"info_cache":{"Default":{"name":""}}}}"#.utf8).write(to: opera.appendingPathComponent("Local State"))
+        XCTAssertEqual(try detected().profiles, [BrowserProfile(id: "Default", name: "Default")])
+        XCTAssertEqual(try BrowserImporter.load(detected()).bookmarkCount, 4)
+
+        // The older layout, with an empty "Default" folder beside it.
+        try FileManager.default.removeItem(at: opera)
+        try FileManager.default.copyItem(at: chrome.appendingPathComponent("Default"), to: opera)
+        try FileManager.default.createDirectory(at: opera.appendingPathComponent("Default"), withIntermediateDirectories: true)
+        XCTAssertEqual(try detected().profiles, [BrowserProfile(id: "", name: "Default")])
+        XCTAssertEqual(try BrowserImporter.load(detected()).bookmarkCount, 4)
+    }
+
     /// History cut down by Chromium (pruned from the back, the front and the middle) still shows the right page.
     func testChromiumPrunedNavigationsShowTheRightPage() throws {
         func shown(_ build: (inout ChromiumSessionFixture) -> Void) throws -> String? {
