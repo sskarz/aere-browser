@@ -172,6 +172,19 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectToolRowView")]
         ),
         .init(
+            name: "Sign-in to a tool of a project",
+            found: "On the row of the tool, or of the plugin that brought it, in the project’s Context tab: “signed in”, or a Sign In button.",
+            made: "Sign In on the row, or Add and Sign In in the tool card: the service’s own page opens in a tab. Each project has its own.",
+            opened: nil,
+            renamed: "Sign In Again… on right-click or in its ··· menu, for another account.",
+            closed: "Cancel on the row stops a sign-in that is under way.",
+            removed: "Sign Out on right-click or in its ··· menu. It also goes with the tool, with its project, and when the tool gets another address.",
+            removal: .nothingLost(because: "Signing in again brings it back."),
+            sources: [],
+            noSource: "It is kept in the Keychain and shows as a part of its tool’s row.",
+            noRow: "It is a part of its tool’s row, whose menu and keys are the tool’s."
+        ),
+        .init(
             name: "Skill of a project (one only its chats use)",
             found: "The Skills section of the project’s Context tab.",
             made: "+ Add there, then Skill Folder…: pick the folder that holds its SKILL.md.",

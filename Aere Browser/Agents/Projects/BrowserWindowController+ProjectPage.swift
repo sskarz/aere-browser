@@ -99,6 +99,7 @@ extension BrowserWindowController {
         wireProjectPlugins(context)
         wireProjectTools(context)
         wireProjectModels(context)
+        wireProjectSignIn(context)
         wireProjectSkills(context)
         wireProjectInstructions(context)
         wireProjectSharedTools(context)

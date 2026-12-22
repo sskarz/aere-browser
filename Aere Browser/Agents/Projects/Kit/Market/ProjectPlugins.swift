@@ -121,7 +121,7 @@ enum ProjectPlugins {
         var before: [UUID: [String: String]] = [:]
         func takeBack() async {
             for (id, kept) in before {
-                if kept.isEmpty { await ProjectKit.keys.remove(tool: id, project: project) } else { await ProjectKit.keys.save(kept, of: id, project: project) }
+                await ProjectKit.keys.save(kept, of: id, project: project)
             }
         }
         for tool in tools where !tool.keyNames.isEmpty {
@@ -176,7 +176,14 @@ enum ProjectPlugins {
         }
         try? manager.removeItem(at: aside)
         download.erase()
-        for gone in had where !tools.contains(where: { $0.id == gone.id && !$0.keyNames.isEmpty }) { await ProjectKit.keys.remove(tool: gone.id, project: project) }
+        for gone in had {
+            guard let now = tools.first(where: { $0.id == gone.id }) else {
+                _ = await ProjectKit.takeKeys(of: gone.id, in: project)
+                continue
+            }
+            if now.keyNames.isEmpty { await ProjectKit.keys.save([:], of: gone.id, project: project) }
+            if now.signIn == nil, gone.signIn != nil { await ProjectKit.keys.save([:], of: gone.id, project: project, part: .signIn) }
+        }
         return nil
     }
 
@@ -196,6 +203,8 @@ enum ProjectPlugins {
             tool.toolCount = nil
             tool.problem = nil
             tool.startsClearProblem = nil
+            // (A sign-in is to one address.)
+            if tool.plugin?.recipe.url != server.recipe.url { tool.signIn = nil }
         }
         tool.plugin = .init(id: plugin.id, server: server.name, recipe: server.recipe)
         return tool

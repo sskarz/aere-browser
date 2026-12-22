@@ -55,27 +55,52 @@ enum ProjectToolStarter {
     }
 
     /// The answer to a helper that came with chat `sessionID`'s key and asks for tool `id`. `problem`: the helper started it
-    /// before and it didn't work (a web address that refused the key); there is nothing to start this time.
-    static func answer(tool id: String, problem: String? = nil, session sessionID: AgentSessionID) async -> ProjectToolAnswer {
+    /// before and it didn't work (a web address that refused the key); there is nothing to start this time. `refused`: it runs, and the
+    /// tool wouldn't have that sign-in any more; the answer has the next.
+    static func answer(tool id: String, problem: ProjectToolWebBridge.Problem? = nil, refused: String? = nil, session sessionID: AgentSessionID) async -> ProjectToolAnswer {
         guard let project = ProjectSpaces.allChats.first(where: { $0.sessionID == sessionID })?.projectSpaceID,
               let id = UUID(uuidString: id), let tool = ProjectKit.tool(id, in: project) else {
             return .refused("This tool isn't in the project any more.")
         }
         guard tool.isOn else { return .refused("\(tool.name) is turned off in this project.") }
-        func refuse(_ why: String) -> ProjectToolAnswer {
+        func refuse(_ why: String, wantsSignIn: Bool = false) -> ProjectToolAnswer {
             ProjectKit.note(count: nil, problem: why, startsClearIt: true, of: tool.id, in: project)
-            tell(sessionID, "\(tool.name) couldn't start: \(why) This chat goes on without it.")
+            tell(sessionID, "\(tool.name) couldn't start: \(why)\(wantsSignIn ? signInWords : "") This chat goes on without it.")
             return .refused("\(tool.name) couldn't start: \(why)")
         }
-        if let problem { return refuse(ProjectToolCheck.line(problem, secrets: [])) }
-        guard let keys = tool.keyNames.isEmpty ? [:] : await keysInTime(of: id, in: project) else {
+        if let problem {
+            let why = ProjectToolCheck.line(problem.why, secrets: [])
+            guard let signIn = problem.signIn, tool.isWeb else { return refuse(why) }
+            ProjectKit.noteSignIn(signIn, of: id, in: project)
+            guard problem.isOpen else { return refuse(why, wantsSignIn: true) }
+            tell(sessionID, "\(tool.name): \(why)\(signInWords)")
+            return .refused(why)
+        }
+        let store = ProjectKit.keys
+        guard let keys = tool.keyNames.isEmpty ? [:] : await inTime({ await store.keys(of: id, project: project) }) else {
             return refuse("Aere couldn't read its key from your Keychain.")
         }
         let missing = tool.keyNames.filter { (keys[$0] ?? "").isEmpty }
         guard missing.isEmpty else { return refuse("Its key \(missing[0]) is missing.") }
         let path = await environment()["PATH"], places: ProjectToolRecipe.Places?
         do { places = try await ProjectPlugins.places(for: tool, in: project) } catch { return refuse(error.localizedDescription) }
-        guard let launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse("What it runs can't be read.") }
+        guard var launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse("What it runs can't be read.") }
+        do {
+            let found = await inTime { () -> Result<ProjectToolLaunch?, any Error>? in
+                do { return .success(try await signedIn(launch, tool, in: project, refused: refused)) } catch { return .failure(error) }
+            }
+            guard let found else { throw ProjectToolSignInError.failed("Your sign-in couldn’t be renewed in time.") }
+            if let signedIn = try found.get() {
+                launch = signedIn
+            } else if refused != nil {
+                return .refused("\(tool.name) wants you to sign in again.")
+            }
+        } catch {
+            // (Of a tool that runs, the helper says what came of it.)
+            if refused != nil { return .refused(error.localizedDescription) }
+            if case ProjectToolSignInError.signedOut = error { return refuse(error.localizedDescription, wantsSignIn: true) }
+            return refuse(error.localizedDescription)
+        }
         if case .program(let command, _, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: path) == nil {
             return refuse(missingProgram(command))
         }
@@ -88,24 +113,33 @@ enum ProjectToolStarter {
     }
 
     /// (Tests may shorten it.)
-    static var keyWait: Duration = .seconds(10)
+    static var keyWait: Duration = .seconds(15)
 
-    /// The tool's keys, or nil when they can't be read, or not soon: macOS may be asking to unlock the Keychain while nobody
-    /// is there, and the agent is waiting for its tool.
-    private static func keysInTime(of id: UUID, in project: UUID) async -> [String: String]? {
-        let store = ProjectKit.keys
-        return await withCheckedContinuation { continuation in
-            var waiting: CheckedContinuation<[String: String]?, Never>? = continuation
-            func finish(_ keys: [String: String]?) {
-                waiting?.resume(returning: keys)
+    /// What `work` gives, or nil when that isn't soon: macOS may be asking to unlock the Keychain while nobody is there, and the agent
+    /// is waiting for its tool.
+    private static func inTime<T: Sendable>(_ work: @escaping @MainActor () async -> T?) async -> T? {
+        await withCheckedContinuation { continuation in
+            var waiting: CheckedContinuation<T?, Never>? = continuation
+            func finish(_ value: T?) {
+                waiting?.resume(returning: value)
                 waiting = nil
             }
-            Task { @MainActor in finish(await store.keys(of: id, project: project)) }
+            Task { @MainActor in finish(await work()) }
             Task { @MainActor in
                 try? await Task.sleep(for: keyWait)
                 finish(nil)
             }
         }
+    }
+
+    private static let signInWords = " You can in the project’s Context tab."
+
+    /// `launch` with the person's sign-in; nil: there is none, or its headers already say who asks.
+    private static func signedIn(_ launch: ProjectToolLaunch, _ tool: ProjectTool, in project: UUID, refused: String? = nil) async throws -> ProjectToolLaunch? {
+        guard case .web(let url, var headers, _) = launch, !headers.keys.contains(where: { $0.lowercased() == "authorization" }),
+              let account = try await ProjectToolSignIn.account(for: tool, at: url, in: project, refused: refused) else { return nil }
+        headers["Authorization"] = account.header
+        return .web(url: url, headers: headers, signIn: account.stamp)
     }
 
     private static var told: [AgentSessionID: Set<String>] = [:]
@@ -136,6 +170,8 @@ enum ProjectToolStarter {
         var tools: [String] = []
         /// Why it couldn't start or answer, in a sentence.
         var problem: String?
+        /// (Project sign-in) Signing in would solve it.
+        var signIn: ProjectToolSignInChallenge?
     }
 
     /// (Tests) Stands in for a real start.
@@ -143,8 +179,8 @@ enum ProjectToolStarter {
     /// A first `npx` or `uvx` start downloads the tool.
     static var checkTimeout: TimeInterval = 90
 
-    /// Starts `tool` with `keys` as an agent would, asks what it can do, and stops it again.
-    static func check(_ tool: ProjectTool, keys: [String: String], places: ProjectToolRecipe.Places? = nil) async -> Checked {
+    /// Starts `tool` with `keys` as an agent would, asks what it can do, and stops it again. `project`: whose sign-in it is reached with.
+    static func check(_ tool: ProjectTool, keys: [String: String], places: ProjectToolRecipe.Places? = nil, in project: UUID? = nil) async -> Checked {
         if let testCheck { return await testCheck(tool, keys) }
         let environment = await environment()
         guard let launch = tool.launch(keys: keys, searchPath: environment["PATH"], places: places) else {
@@ -153,6 +189,27 @@ enum ProjectToolStarter {
         if case .program(let command, _, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: environment["PATH"]) == nil {
             return Checked(problem: missingProgram(command))
         }
+        guard let project else { return await start(launch, tool, secrets: Array(keys.values), environment) }
+        // (A helper that checks can't ask for the next sign-in: its key is spent. So that is done here, once.)
+        var refused: String?, found = Checked()
+        for _ in 0..<2 {
+            let signedIn: ProjectToolLaunch?
+            do { signedIn = try await self.signedIn(launch, tool, in: project, refused: refused) } catch {
+                if case ProjectToolSignInError.signedOut = error { return Checked(problem: error.localizedDescription, signIn: found.signIn ?? .init()) }
+                return Checked(problem: error.localizedDescription)
+            }
+            guard case .web(_, let headers, let stamp?)? = signedIn, let signedIn else {
+                return refused == nil ? await start(launch, tool, secrets: Array(keys.values), environment) : found
+            }
+            found = await start(signedIn, tool, secrets: Array(keys.values) + Array(headers.values), environment)
+            guard found.signIn?.wantsMore == false else { break }
+            refused = stamp
+        }
+        return found
+    }
+
+    /// Has Aere's own helper start it, with a one-time key.
+    private static func start(_ launch: ProjectToolLaunch, _ tool: ProjectTool, secrets: [String], _ environment: [String: String]) async -> Checked {
         let helper = AgentBridgePeerRule.embeddedHelperURL
         guard let socket = AgentBridgeServer.shared.socketPath, FileManager.default.isExecutableFile(atPath: helper.path) else {
             return Checked(problem: "Agents are switched off. Turn them on in Settings ▸ AI Agents.")
@@ -167,17 +224,17 @@ enum ProjectToolStarter {
         var own = environment.filter { !$0.key.hasPrefix("AERE_") }
         own[AgentClientTokens.environmentName] = key
         own["AERE_HELPER_NO_LAUNCH"] = "1"
-        let start = AgentChatLaunch(protocolKind: .acp, executable: helper,
-                                    arguments: ["--socket", socket, "project-tool", tool.id.uuidString.lowercased()],
-                                    environment: own, workingDirectory: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
-        return await ProjectToolCheck.run(start, secrets: Array(keys.values), timeout: checkTimeout)
+        let program = AgentChatLaunch(protocolKind: .acp, executable: helper,
+                                      arguments: ["--socket", socket, "project-tool", tool.id.uuidString.lowercased()],
+                                      environment: own, workingDirectory: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+        return await ProjectToolCheck.run(program, secrets: secrets, timeout: checkTimeout)
     }
 
     static func resetForTests() {
         testEnvironment = nil
         testCheck = nil
         checkTimeout = 90
-        keyWait = .seconds(10)
+        keyWait = .seconds(15)
         checks = [:]
         told = [:]
     }
@@ -230,6 +287,7 @@ nonisolated enum ProjectToolCheck {
             ], timeout: timeout)
             if let why = hello?.object?[ProjectToolLaunch.problemKey] as? String {
                 checked.problem = line(why, secrets: secrets)
+                checked.signIn = ProjectToolSignInChallenge(object: hello?.object?[ProjectToolLaunch.signInKey])
             } else {
                 channel.notify("notifications/initialized", nil)
                 checked.tools = try await list(channel, until: deadline)
@@ -238,7 +296,8 @@ nonisolated enum ProjectToolCheck {
         } catch {
             // (The program's last words arrive a moment after it goes.)
             if case .closed = error as? AgentChatError { try? await Task.sleep(for: .milliseconds(200)) }
-            checked = .init(problem: problem(error, errors: channel.process.stderrTail, secrets: secrets, timeout: timeout))
+            checked = .init(problem: problem(error, errors: channel.process.stderrTail, secrets: secrets, timeout: timeout),
+                            signIn: (error as? AgentRPCError)?.signIn)
         }
         await channel.close()
         reader.cancel()

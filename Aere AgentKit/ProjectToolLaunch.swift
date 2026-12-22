@@ -14,16 +14,20 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
     /// `searchPath`: the person's own login PATH, where `command` is looked for (and what the program itself gets).
     /// `folder`: where it starts, for one that came in a plugin and counts on that (nil: the home folder).
     case program(command: String, arguments: [String], environment: [String: String], searchPath: String?, folder: String? = nil)
-    case web(url: URL, headers: [String: String])
+    /// `signIn`: the headers have the person's sign-in in them, and this is which one (`ProjectToolAccount.stamp`): a helper whose
+    /// token is refused names it when it asks for the next.
+    case web(url: URL, headers: [String: String], signIn: String? = nil)
 
     /// In the answer to `initialize` when the helper stands in for a tool that couldn't start: why, in a sentence.
     public static let problemKey = "aereProblem"
+    /// Beside it, when a sign-in would solve that (`ProjectToolSignInChallenge.object`).
+    public static let signInKey = "aereSignIn"
 
     /// Never prints a key (or the arguments, which may hold one).
     public var description: String {
         switch self {
         case .program(let command, _, let environment, _, _): "ProjectToolLaunch(\(command), keys: \(environment.keys.sorted()))"
-        case .web(let url, let headers): "ProjectToolLaunch(\(url.host() ?? "?"), keys: \(headers.keys.sorted()))"
+        case .web(let url, let headers, _): "ProjectToolLaunch(\(url.host() ?? "?"), keys: \(headers.keys.sorted()))"
         }
     }
 
@@ -35,8 +39,10 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
             if let searchPath { object["path"] = searchPath }
             if let folder { object["folder"] = folder }
             return object
-        case .web(let url, let headers):
-            return ["url": url.absoluteString, "headers": headers]
+        case .web(let url, let headers, let signIn):
+            var object: [String: Any] = ["url": url.absoluteString, "headers": headers]
+            if let signIn { object["signIn"] = signIn }
+            return object
         }
     }
 
@@ -46,7 +52,7 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
                             environment: object["environment"] as? [String: String] ?? [:], searchPath: object["path"] as? String,
                             folder: object["folder"] as? String)
         } else if let text = object["url"] as? String, let url = URL(string: text), Self.isWebAddress(url) {
-            self = .web(url: url, headers: object["headers"] as? [String: String] ?? [:])
+            self = .web(url: url, headers: object["headers"] as? [String: String] ?? [:], signIn: object["signIn"] as? String)
         } else {
             return nil
         }

@@ -62,6 +62,8 @@ extension BrowserWindowController {
             var made = ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
                                    isOn: tool?.isOn ?? true)
             made.origin = tool?.origin
+            // (As it is now: the person may have signed in since the card opened. A sign-in is to one address.)
+            if let now = ProjectKit.tool(toolID, in: project), now.target == made.target { made.signIn = now.signIn }
             return made
         }
         func typedKeys(_ draft: ProjectToolDraft) -> [String: String] {
@@ -78,42 +80,55 @@ extension BrowserWindowController {
                 }
                 keys.merge(kept) { typed, _ in typed }
             }
-            return await ProjectToolStarter.check(made(draft), keys: keys)
+            return await ProjectToolStarter.check(made(draft), keys: keys, in: project)
         }
         card.save = { draft, found in
             var tool = made(draft)
             tool.toolCount = found.problem == nil ? found.tools.count : nil
             tool.problem = found.problem
+            if let wanted = found.signIn {
+                tool.signIn = .init(isDone: tool.signIn?.isDone ?? false, metadata: wanted.metadata, scope: wanted.scope)
+            } else if found.problem == nil, tool.signIn?.isDone == false {
+                tool.signIn = nil
+            }
             return await ProjectKit.save(tool, keys: typedKeys(draft), in: project)
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
-        card.onSaved = { [weak self] in
+        card.onSaved = { [weak self, weak card] in
             guard let self else { return }
+            let wantsSignIn = card?.status.wantsSignIn == true
             self.dismissOverlay()
+            if wantsSignIn {
+                self.refreshProjectDesk()
+                return self.signInToProjectTool(toolID)
+            }
             self.projectKitChanged(in: project)
         }
         presentCard(card, .centered)
     }
 
-    /// "Check Again" on a row.
-    func checkProjectTool(_ id: UUID) {
+    /// "Check Again" on a row. `done`: what was done to it just before.
+    func checkProjectTool(_ id: UUID, after done: String? = nil) {
         guard let project = openProjectID, let tool = ProjectKit.tool(id, in: project) else { return }
-        rootView.pageNotice.show("Checking \(tool.name)…", kind: .info)
+        rootView.pageNotice.show(done.map { "\($0) \(tool.name). Checking its tools…" } ?? "Checking \(tool.name)…", kind: .info)
         Task { @MainActor [weak self] in
             guard let keys = await ProjectKit.keys.keys(of: id, project: project) else {
                 self?.rootView.pageNotice.show("Aere couldn't read \(tool.name)’s key from your Keychain.", kind: .problem)
                 return
             }
-            let found = await ProjectToolStarter.check(tool, keys: keys)
+            let found = await ProjectToolStarter.check(tool, keys: keys, in: project)
             // (It may have been changed or removed while it was checked.)
             guard let now = ProjectKit.tool(id, in: project), now.target == tool.target, now.keyNames == tool.keyNames else { return }
-            ProjectKit.note(count: found.tools.count, problem: found.problem, of: id, in: project)
+            ProjectKit.note(found, of: id, in: project)
             self?.refreshProjectDesk()
-            if let problem = found.problem {
+            if found.signIn != nil {
+                self?.rootView.pageNotice.show("\(tool.name) wants you to sign in.", kind: .info)
+            } else if let problem = found.problem {
                 self?.rootView.pageNotice.show("\(tool.name) couldn’t start: \(problem)", kind: .problem)
             } else {
                 let count = found.tools.count
-                self?.rootView.pageNotice.show("\(tool.name) works: \(count) \(count == 1 ? "tool" : "tools").", kind: .saved)
+                let when = done != nil && self?.hasOpenChat(in: project) == true ? " Open chats have it when their agent next starts." : ""
+                self?.rootView.pageNotice.show("\(tool.name) works: \(count) \(count == 1 ? "tool" : "tools").\(when)", kind: .saved)
             }
         }
     }

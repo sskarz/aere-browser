@@ -14,6 +14,8 @@
 //    - A server that forgot the session (404) gets a new one, once, and the request is sent again.
 //    - A request that can't be answered gets an error of its own, in words, so an agent never waits for ever.
 //    - A redirect to another site isn't followed: the key would go with it.
+//    - A sign-in that ran out (401) is renewed by Aere, once for each request, and the request is sent again: Aere alone has
+//      what renews it (`ProjectToolAccount`), so this side only ever has the token of the moment.
 //    - When `initialize` doesn't work, the agent has a server with no tools here that says why, as for a program that
 //      can't start (HelperProjectTool.swift): a tool never stops a chat.
 //
@@ -75,6 +77,15 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     public static let helloSilence: TimeInterval = 20
     public static let maxBodyBytes = 64 * 1024 * 1024
 
+    /// Something the person has to know: why it couldn't be opened, or that it wants a sign-in.
+    public struct Problem: Equatable, Sendable {
+        public var why: String
+        /// Signing in would solve it.
+        public var signIn: ProjectToolSignInChallenge?
+        /// It was open: this is about one of its calls.
+        public var isOpen = false
+    }
+
     /// What one POST carries and what came back so far. Unchecked: one owner at a time touches it (its task's delegate
     /// calls, which come in order, then the reopening queue); `isSettled` is under `lock`.
     private final class Exchange: @unchecked Sendable {
@@ -98,6 +109,12 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         /// Where the server sent the request on to, when that is followed: the same request goes there next.
         var next: URL?
         var hops = 0
+        var isRunning = false
+        /// The service's `WWW-Authenticate`.
+        var wants: String?
+        /// Which headers it went with, and whether it is on its second ones.
+        var headersCount = 0
+        var hasNewHeaders = false
         let done = DispatchSemaphore(value: 0)
 
         init(body: Data, id: Any?, isInitialize: Bool, isReopening: Bool, mayRetry: Bool) {
@@ -110,11 +127,15 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     }
 
     private let url: URL
-    private let headers: [String: String]
     private let output: @Sendable (Data) -> Void
-    /// Why the server couldn't be opened, in a sentence (once per `initialize` that failed).
-    private let failed: @Sendable (String) -> Void
+    /// Once per `initialize` that failed, and once for a sign-in that a call turned out to need.
+    private let failed: @Sendable (Problem) -> Void
+    /// The headers with the next sign-in; nil: there is none. Only for a tool the person signed in to.
+    private let renew: (@Sendable () -> [String: String]?)?
     private let lock = NSLock()
+    private var headers: [String: String]
+    private var headersCount = 0
+    private var hasAskedForSignIn = false
     private var exchanges: [Int: Exchange] = [:]
     private var sessionID: String?
     private var protocolVersion: String?
@@ -124,13 +145,16 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     private let running = DispatchGroup()
     /// One session is opened again at a time.
     private let reopening = DispatchQueue(label: "aere.project-tool.reopen")
+    private let renewing = DispatchQueue(label: "aere.project-tool.renew")
     private var session: URLSession!
 
     /// `output` gets one JSON message at a time, without a newline; it may be called from any thread, never twice at once.
-    public init(url: URL, headers: [String: String], failed: @escaping @Sendable (String) -> Void = { _ in },
+    public init(url: URL, headers: [String: String], renew: (@Sendable () -> [String: String]?)? = nil,
+                failed: @escaping @Sendable (Problem) -> Void = { _ in },
                 output: @escaping @Sendable (Data) -> Void) {
         self.url = url
         self.headers = headers
+        self.renew = renew
         self.failed = failed
         let gate = NSLock()
         self.output = { line in
@@ -184,17 +208,18 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     // MARK: Requests
 
     private func apply(to request: inout URLRequest, sessionID: String?) {
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        for (name, value) in lock.withLock({ headers }) { request.setValue(value, forHTTPHeaderField: name) }
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
         if let version = lock.withLock({ protocolVersion }) { request.setValue(version, forHTTPHeaderField: "MCP-Protocol-Version") }
     }
 
     private func start(_ exchange: Exchange, at address: URL? = nil) {
-        if exchange.hops == 0 { running.enter() }
+        if !exchange.isRunning { running.enter() }
+        exchange.isRunning = true
         var request = URLRequest(url: address ?? url, timeoutInterval: exchange.isInitialize ? Self.helloSilence : exchange.id == nil ? Self.shortSilence : Self.requestSilence)
         request.httpMethod = "POST"
         request.httpBody = exchange.body
-        exchange.sessionID = lock.withLock { sessionID }
+        (exchange.sessionID, exchange.headersCount) = lock.withLock { (sessionID, headersCount) }
         apply(to: &request, sessionID: exchange.sessionID)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
@@ -225,6 +250,7 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
                            completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         if let exchange = exchange(of: dataTask), let http = response as? HTTPURLResponse {
             exchange.status = http.statusCode
+            exchange.wants = http.value(forHTTPHeaderField: "WWW-Authenticate")
             exchange.isStream = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().hasPrefix("text/event-stream")
                 && (200..<300).contains(http.statusCode)
             if exchange.isInitialize, let id = http.value(forHTTPHeaderField: "Mcp-Session-Id"), !id.isEmpty {
@@ -262,18 +288,59 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
             }
             return
         }
+        if exchange.status == 401, renew != nil, !exchange.hasNewHeaders {
+            exchange.hasNewHeaders = true
+            renewing.async { [self] in
+                guard hasNewerHeaders(than: exchange) else { return conclude(exchange, error) }
+                exchange.received = Data()
+                exchange.status = 0
+                exchange.hops = 0
+                start(exchange)
+            }
+            return
+        }
+        conclude(exchange, error)
+    }
+
+    /// One after the other: of several requests that were refused together, the first gets the next sign-in for all.
+    private func hasNewerHeaders(than exchange: Exchange) -> Bool {
+        if lock.withLock({ headersCount > exchange.headersCount }) { return true }
+        guard let fresh = renew?() else { return false }
+        lock.withLock { headers = fresh; headersCount += 1 }
+        return true
+    }
+
+    /// Whether a sign-in is what the server wants, rather than another key than the one that was typed.
+    private func signIn(wantedBy exchange: Exchange) -> ProjectToolSignInChallenge? {
+        guard let challenge = ProjectToolSignInChallenge(status: exchange.status, header: exchange.wants) else { return nil }
+        if renew != nil { return challenge }
+        let names = lock.withLock { headers.keys.map { $0.lowercased() } }
+        return names.isEmpty || (challenge.metadata != nil && !names.contains("authorization")) ? challenge : nil
+    }
+
+    private func conclude(_ exchange: Exchange, _ error: Error?) {
         if (200..<300).contains(exchange.status), !exchange.isStream, !exchange.received.isEmpty {
             take(exchange.received, for: exchange)
         } else if exchange.status >= 400, let own = Self.errorAnswer(in: exchange.received, for: exchange.id) {
             take(own, for: exchange)
         }
+        let signIn = signIn(wantedBy: exchange)
         if exchange.id != nil, !exchange.answered, !exchange.isReopening {
-            let why = Self.why(status: exchange.status, error: error, redirect: exchange.redirect, host: url.host() ?? "",
-                               hasKey: !headers.isEmpty)
-            if exchange.isInitialize {
-                fail(exchange, why)
+            let host = url.host() ?? "", why: String
+            if let signIn {
+                why = signIn.wantsMore ? "\(host) needs you to sign in again and allow more." : "\(host) wants you to sign in\(renew == nil ? "" : " again")."
             } else {
-                write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "error": ["code": -32000, "message": why] as [String: Any]])
+                why = Self.why(status: exchange.status, error: error, redirect: exchange.redirect, host: host, hasKey: !lock.withLock { headers.isEmpty })
+            }
+            if exchange.isInitialize {
+                fail(exchange, .init(why: why, signIn: signIn))
+            } else {
+                var said: [String: Any] = ["code": -32000, "message": why]
+                if let signIn { said["data"] = [ProjectToolLaunch.signInKey: signIn.object] }
+                write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "error": said])
+                if let signIn, !lock.withLock({ () -> Bool in defer { hasAskedForSignIn = true }; return hasAskedForSignIn }) {
+                    failed(.init(why: why, signIn: signIn, isOpen: true))
+                }
             }
         }
         settle(exchange)
@@ -286,16 +353,19 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     }
 
     /// The agent's `initialize` didn't work: it gets a server with no tools that says why.
-    private func fail(_ exchange: Exchange, _ why: String) {
+    private func fail(_ exchange: Exchange, _ problem: Problem) {
+        let why = problem.why
         let first = lock.withLock { () -> Bool in defer { failure = why }; return failure == nil }
         exchange.answered = true
         let asked = (try? JSONSerialization.jsonObject(with: exchange.body)) as? [String: Any]
-        write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "result": [
+        var answer: [String: Any] = [
             "protocolVersion": (asked?["params"] as? [String: Any])?["protocolVersion"] as? String ?? "2025-06-18",
             "capabilities": ["tools": ["listChanged": false]], "serverInfo": ["name": url.host() ?? "tool", "version": "0"],
             "instructions": why, ProjectToolLaunch.problemKey: why,
-        ] as [String: Any]])
-        if first { failed(why) }
+        ]
+        if let signIn = problem.signIn { answer[ProjectToolLaunch.signInKey] = signIn.object }
+        write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "result": answer])
+        if first { failed(problem) }
     }
 
     private func answerWithout(method: String?, id: Any?, _ why: String) {
@@ -343,7 +413,7 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         // Its own "no" to `initialize`, in its own words.
         if exchange.isInitialize, !exchange.isReopening, Self.isAnswer(message, to: exchange.id), let error = message["error"] as? [String: Any] {
             let said = (error["message"] as? String).map { $0.split(whereSeparator: \.isNewline).joined(separator: " ") } ?? ""
-            fail(exchange, said.isEmpty ? "\(url.host() ?? "It") answered with an error." : String(said.prefix(300)))
+            fail(exchange, .init(why: said.isEmpty ? "\(url.host() ?? "It") answered with an error." : String(said.prefix(300))))
             return settle(exchange)
         }
         note(message, for: exchange)
@@ -389,7 +459,7 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
                 : "\(host) sends this address on to \(redirect.host() ?? "another site"). Aere doesn't follow, because the key would go there too."
         }
         switch status {
-        case 401, 403: return hasKey ? "\(host) refused the key (\(status))." : "\(host) wants you to sign in, which Aere can't do yet."
+        case 401, 403: return hasKey ? "\(host) refused the key (\(status))." : "\(host) doesn't let Aere in (\(status))."
         case 404, 405: return "There is no MCP server at this address (\(host) answered \(status))."
         case 429: return "\(host) says there were too many requests. Try again in a little while."
         case 500...: return "\(host) has a problem of its own (\(status))."

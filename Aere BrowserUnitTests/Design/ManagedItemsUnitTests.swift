@@ -163,6 +163,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// the reason is in its entry.
     private let nothingLost: Set<String> = [
         "Today tab", "Split View", "Paper Plane", "Fold", "Agent chat shown as a tab", "Agent at work", "Learn Aere",
+        "Sign-in to a tool of a project",
     ]
 
     func testEveryEntrySaysHowItIsManaged() {

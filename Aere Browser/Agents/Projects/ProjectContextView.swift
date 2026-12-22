@@ -9,10 +9,10 @@
 //    - Instructions (`aere.context.instructions`, project instructions, 2026-12-22): what the person wrote for every chat of
 //      the project, "Edit" at the right (`ProjectInstructionsRowView`, `ProjectInstructionsCard`).
 //    - From the marketplace (`aere.context.plugins`, project marketplace, 2026-12-22; only when there are any): a row per plugin
-//      the project has (`ProjectPluginRowView`: what it brings, `···` with Details…, Update…, Check Again, Turn Off, Remove).
+//      the project has (`ProjectPluginRowView`: what it brings, `···` with Details…, Update…, Check Again, Sign In…, Sign Out, Turn Off, Remove).
 //      "+ Add" here, at Tools and at Skills opens the marketplace (`ProjectMarketCard`).
 //    - Tools (`aere.context.tools`, project tools, 2026-12-22): MCP servers of this project only, "+ Add" at the right; a row
-//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Turn Off, Remove). Under them "From
+//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Sign In…, Sign Out, Turn Off, Remove). Under them "From
 //      your agents' own settings" opens a switch for each server the agents have everywhere (`ProjectSharedToolsBox`).
 //    - Skills (`aere.context.skills`, project skills, 2026-12-22): the same for the project's own skills (`ProjectSkillRowView`:
 //      Open, Show in Finder, Turn Off, Remove).
@@ -103,6 +103,11 @@ final class ProjectContextView: FlippedDrawnView {
     var onCheckPlugin: ((String) -> Void)?
     var onSwitchPlugin: ((String, Bool) -> Void)?
     var onRemovePlugin: ((String) -> Void)?
+    // (Project sign-in)
+    var onSignInTool: ((UUID) -> Void)?
+    var onSignOutTool: ((UUID) -> Void)?
+    var onSignInPlugin: ((String) -> Void)?
+    var onSignOutPlugin: ((String) -> Void)?
     // (Project tools)
     var onMoveBackTool: ((UUID) -> Void)?
     var onAddTool: (() -> Void)?
@@ -347,6 +352,8 @@ final class ProjectContextView: FlippedDrawnView {
                 row.onUpdate = { [weak self] in self?.onUpdatePlugin?(id) }
                 row.onCheck = { [weak self] in self?.onCheckPlugin?(id) }
                 row.onSwitch = { [weak self] isOn in self?.onSwitchPlugin?(id, isOn) }
+                row.onAction = { [weak self] in self?.onSignInPlugin?(id) }
+                row.onSignOut = { [weak self] in self?.onSignOutPlugin?(id) }
                 pluginsSection.addSubview(row)
                 return row
             }
@@ -367,6 +374,8 @@ final class ProjectContextView: FlippedDrawnView {
                 row.onCheck = { [weak self] in self?.onCheckTool?(id) }
                 row.onSwitch = { [weak self] isOn in self?.onSwitchTool?(id, isOn) }
                 row.onMoveBack = { [weak self] in self?.onMoveBackTool?(id) }
+                row.onAction = { [weak self] in self?.onSignInTool?(id) }
+                row.onSignOut = { [weak self] in self?.onSignOutTool?(id) }
                 toolsSection.addSubview(row)
                 return row
             }

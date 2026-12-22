@@ -26,16 +26,25 @@ extension ProjectContextView {
         var isWeb = false
         /// The agents it can go back to (empty: it was made here).
         var origin: [AgentPaneAgentKind] = []
+        var signIn = SignInLook.none
 
+        @MainActor
         init(_ tool: ProjectTool) {
             id = tool.id
             name = tool.name
             isOn = tool.isOn
             isWeb = tool.isWeb
             origin = tool.origin?.agents ?? []
-            hasProblem = tool.isOn && tool.problem != nil
+            signIn = SignInLook([tool])
+            hasProblem = tool.isOn && tool.problem != nil && signIn != .waiting || signIn == .wanted || signIn == .wantsMore
             if !tool.isOn {
                 line = "Off · chats don’t load it"
+            } else if signIn == .waiting {
+                line = "Waiting for you to sign in…"
+            } else if signIn == .wantsMore {
+                line = "Sign in again to allow what it needs"
+            } else if signIn == .wanted {
+                line = tool.problem == nil && tool.toolCount != nil ? "Sign in to use all of it" : "Sign in to use it"
             } else if let problem = tool.problem {
                 line = "Couldn’t start: \(problem)"
             } else if let count = tool.toolCount {
@@ -50,7 +59,7 @@ extension ProjectContextView {
                 place = "Runs " + ((ProjectToolDraft.words(tool.target)?.first ?? "a program") as NSString).lastPathComponent
             }
             let keys = tool.keyNames.count
-            detail = keys == 0 ? place : "\(place) · \(keys == 1 ? "key" : "\(keys) keys") in your Keychain"
+            detail = (keys == 0 ? place : "\(place) · \(keys == 1 ? "key" : "\(keys) keys") in your Keychain") + (tool.signIn?.isDone == true ? " · signed in" : "")
         }
     }
 }
@@ -60,6 +69,7 @@ final class ProjectToolRowView: ProjectKitItemView {
     var onCheck: (() -> Void)?
     var onSwitch: ((Bool) -> Void)?
     var onMoveBack: (() -> Void)?
+    var onSignOut: (() -> Void)?
 
     init(item: ProjectContextView.ToolItem, identifier: String) {
         self.item = item
@@ -71,7 +81,8 @@ final class ProjectToolRowView: ProjectKitItemView {
 
     func apply(_ item: ProjectContextView.ToolItem) {
         self.item = item
-        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle))
+        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle,
+                   action: item.signIn.action))
     }
 
     override func rowMenu() -> ItemMenu {
@@ -82,6 +93,7 @@ final class ProjectToolRowView: ProjectKitItemView {
         let isOn = item.isOn
         menu.own = [.action(.init("Check Again", "\(baseID).check", isEnabled: isOn) { [weak self] in self?.onCheck?() }),
                     .action(.init(isOn ? "Turn Off" : "Turn On", "\(baseID).switch") { [weak self] in self?.onSwitch?(!isOn) })]
+        menu.own.insert(contentsOf: signInItems(item.signIn, onSignOut: { [weak self] in self?.onSignOut?() }), at: 1)
         if !item.origin.isEmpty {
             menu.own.append(.action(.init("Move Back to \(ProjectSharedTools.names(item.origin))", "\(baseID).moveBack") { [weak self] in self?.onMoveBack?() }))
         }
@@ -124,6 +136,8 @@ final class ProjectToolCard: OverlayCardView {
         case checking
         case works([String])
         case failed(String)
+        /// It is there, and wants the person to sign in: that comes when it is in the project.
+        case signIn(String, ProjectToolSignInChallenge)
         /// Something in the card is wrong or missing.
         case problem(String)
 
@@ -134,9 +148,12 @@ final class ProjectToolCard: OverlayCardView {
             case .checking: "checking"
             case .works: "works"
             case .failed: "failed"
+            case .signIn: "signIn"
             case .problem: "problem"
             }
         }
+
+        var wantsSignIn: Bool { if case .signIn = self { true } else { false } }
     }
 
     let nameBox = ScribbleFieldBox(identifier: "aere.toolCard.name", placeholder: "Name, like Discord")
@@ -253,6 +270,7 @@ final class ProjectToolCard: OverlayCardView {
             let count = tools.count
             statusLabel.stringValue = "It works: \(count) \(count == 1 ? "tool" : "tools") found."
         case .failed(let why): statusLabel.stringValue = why
+        case .signIn(let why, _): statusLabel.stringValue = "\(why) Its page opens in a tab."
         case .problem(let why): statusLabel.stringValue = why
         }
         if case .works(let tools) = status { statusLabel.toolTip = tools.prefix(40).joined(separator: ", ") } else { statusLabel.toolTip = nil }
@@ -262,7 +280,8 @@ final class ProjectToolCard: OverlayCardView {
         statusLabel.setAccessibilityValue(status.value)
         setBusy(status == .checking)
         let failed = if case .failed = status { true } else { false }
-        saveButton.title = failed ? (isEdit ? "Save Anyway" : "Add Anyway") : (isEdit ? "Save" : "Add to Project")
+        saveButton.title = status.wantsSignIn ? (isEdit ? "Save and Sign In" : "Add and Sign In")
+            : failed ? (isEdit ? "Save Anyway" : "Add Anyway") : (isEdit ? "Save" : "Add to Project")
         saveButton.setAccessibilityLabel(saveButton.title)
         checkButton.title = checked == nil ? "Check" : "Check Again"
         checkButton.setAccessibilityLabel(checkButton.title)
@@ -290,6 +309,7 @@ final class ProjectToolCard: OverlayCardView {
         switch status {
         case .works(let tools): finish(draft, .init(tools: tools))
         case .failed(let why): finish(draft, .init(problem: why))
+        case .signIn(let why, let challenge): finish(draft, .init(problem: why, signIn: challenge))
         case .idle, .checking, .problem: run(thenSave: true)
         }
     }
@@ -306,7 +326,11 @@ final class ProjectToolCard: OverlayCardView {
             let found = await check(draft)
             guard let self, !Task.isCancelled else { return }
             self.checked = draft
-            self.show(found.problem.map { Status.failed($0) } ?? .works(found.tools))
+            if let problem = found.problem, let signIn = found.signIn {
+                self.show(.signIn(problem, signIn))
+            } else {
+                self.show(found.problem.map { Status.failed($0) } ?? .works(found.tools))
+            }
             if thenSave, found.problem == nil { self.finish(draft, found) }
         }
     }

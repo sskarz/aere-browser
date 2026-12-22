@@ -16,6 +16,7 @@ final class ProjectPluginRowView: ProjectKitItemView {
     var onSwitch: ((Bool) -> Void)?
     var onCheck: (() -> Void)?
     var onUpdate: (() -> Void)?
+    var onSignOut: (() -> Void)?
 
     init(item: ProjectContextView.PluginItem, identifier: String) {
         self.item = item
@@ -27,7 +28,8 @@ final class ProjectPluginRowView: ProjectKitItemView {
 
     func apply(_ item: ProjectContextView.PluginItem) {
         self.item = item
-        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle))
+        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle,
+                   action: item.signIn.action))
     }
 
     override func rowMenu() -> ItemMenu {
@@ -38,6 +40,7 @@ final class ProjectPluginRowView: ProjectKitItemView {
         let isOn = item.isOn
         if item.hasUpdate { menu.own.append(.action(.init("Update…", "\(baseID).update") { [weak self] in self?.onUpdate?() })) }
         if item.hasTools { menu.own.append(.action(.init("Check Again", "\(baseID).check", isEnabled: isOn) { [weak self] in self?.onCheck?() })) }
+        menu.own += signInItems(item.signIn, onSignOut: { [weak self] in self?.onSignOut?() })
         menu.own.append(.action(.init(isOn ? "Turn Off" : "Turn On", "\(baseID).switch") { [weak self] in self?.onSwitch?(!isOn) }))
         return menu
     }
@@ -53,13 +56,15 @@ extension ProjectContextView {
         var hasProblem = false
         var hasTools = false
         var hasUpdate = false
+        var signIn = SignInLook.none
 
         @MainActor
         init(_ plugin: ProjectPlugin, in project: UUID) {
             let tools = ProjectPlugins.tools(of: plugin.id, in: project)
             // (Only what the marketplace said when it was last open: nothing is asked for a row.)
             hasUpdate = ProjectMarketplace.shared.update(for: plugin) != nil
-            let words = ProjectPluginWords.row(plugin, tools: tools, hasUpdate: hasUpdate)
+            signIn = SignInLook(tools)
+            let words = ProjectPluginWords.row(plugin, tools: tools, hasUpdate: hasUpdate, isSigningIn: signIn == .waiting)
             id = plugin.id
             name = plugin.name
             isOn = plugin.isOn
@@ -180,10 +185,10 @@ extension BrowserWindowController {
         card.load()
     }
 
-    private func checkProjectPlugin(_ id: String) {
+    func checkProjectPlugin(_ id: String, after done: String? = nil) {
         guard let project = openProjectID, let plugin = ProjectPlugins.plugin(id, in: project),
               !ProjectPlugins.tools(of: id, in: project).isEmpty else { return }
-        checkProjectPlugin(Self.listing(of: plugin), in: project, after: nil)
+        checkProjectPlugin(Self.listing(of: plugin), in: project, after: done)
     }
 
     /// Starts each of its tools as an agent would, and says how it went. `done`: what was done to it just before.
@@ -197,25 +202,26 @@ extension BrowserWindowController {
         }
         rootView.pageNotice.show("\(did.map { $0 + " " } ?? "")Checking \(did == nil ? "\(plugin.name)’s" : "its") tools…", kind: .info)
         Task { @MainActor [weak self] in
-            var problem: String?, count = 0
+            var problem: String?, count = 0, wantsSignIn = false
             for tool in tools {
                 var found = ProjectToolStarter.Checked(problem: "Aere couldn't read its key from your Keychain.")
                 if let keys = tool.keyNames.isEmpty ? [:] : await ProjectKit.keys.keys(of: tool.id, project: project) {
                     do {
-                        found = await ProjectToolStarter.check(tool, keys: keys, places: try await ProjectPlugins.places(for: tool, in: project))
+                        found = await ProjectToolStarter.check(tool, keys: keys, places: try await ProjectPlugins.places(for: tool, in: project), in: project)
                     } catch {
                         found = .init(problem: error.localizedDescription)
                     }
                 }
                 // (It may have been updated or removed while it was checked.)
                 guard ProjectKit.tool(tool.id, in: project)?.plugin == tool.plugin else { return }
-                ProjectKit.note(count: found.tools.count, problem: found.problem, of: tool.id, in: project)
-                problem = problem ?? found.problem
+                ProjectKit.note(found, of: tool.id, in: project)
+                if found.signIn != nil { wantsSignIn = true } else { problem = problem ?? found.problem }
                 count += found.tools.count
             }
             guard let self else { return }
             self.refreshProjectDesk()
             if let problem { return self.rootView.pageNotice.show("\(plugin.name)’s tools couldn’t start: \(problem)", kind: .problem) }
+            if wantsSignIn { return self.rootView.pageNotice.show("\(did.map { $0 + " " } ?? "")\(plugin.name) wants you to sign in.", kind: .info) }
             let when = done != nil && self.hasOpenChat(in: project) ? " Open chats have it when their agent next starts." : ""
             self.rootView.pageNotice.show("\(plugin.name) works: \(count) \(count == 1 ? "tool" : "tools").\(when)", kind: .saved)
         }
@@ -228,8 +234,8 @@ extension BrowserWindowController {
             return rootView.pageNotice.show("\(plugin.name) wasn’t removed. \(ProjectKit.saveFailure)", kind: .problem)
         }
         let keys = Task {
-            var taken: [UUID: [String: String]] = [:]
-            for tool in removed.tools where !tool.keyNames.isEmpty { taken[tool.id] = await ProjectKit.takeKeys(of: tool.id, in: project) }
+            var taken: [UUID: ProjectKit.TakenKeys] = [:]
+            for tool in removed.tools where !tool.keyNames.isEmpty || tool.signIn != nil { taken[tool.id] = await ProjectKit.takeKeys(of: tool.id, in: project) }
             return taken
         }
         projectKitChanged(in: project, says: false)  // (the Undo note stands there)

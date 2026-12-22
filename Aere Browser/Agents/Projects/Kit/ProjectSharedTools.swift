@@ -191,6 +191,10 @@ enum ProjectSharedTools {
         made.origin = .init(name: tool.name, agents: tool.agents)
         let keys = tool.owners[0].server.keys
         let checked = await ProjectToolStarter.check(made, keys: keys)
+        // (Its agents have a sign-in of their own, which taking it out of their settings could end.)
+        if checked.signIn != nil {
+            throw AgentToolsFailure("It wants a sign-in, which can’t move. Its agents keep it. To have it here, use Set Up a Tool… and sign in.")
+        }
         if let problem = checked.problem { throw AgentToolsFailure("It didn’t start from here, so it stays where it is: \(problem)") }
         made.toolCount = checked.tools.count
         // (That took a while: only what was tried is taken out.)

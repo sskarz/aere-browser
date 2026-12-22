@@ -159,7 +159,8 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
   row per plugin the project has (`aere.context.plugins.N`; `docs/features/project-marketplace.md`). "+ Add" here, at Tools and
   at Skills opens the marketplace (`aere.market`).
 - **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load, and
-  a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`).
+  a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`). A tool or a
+  plugin that wants the person to sign in has a button on its row (`aere.context.tools.N.action`; `docs/features/project-sign-in.md`).
 - **Skills** (`aere.context.skills`, "+ Add" `aere.context.skills.add`, 2026-12-22): skills only this project's chats load, a
   row each (`aere.context.skills.N`; `docs/features/project-skills.md`).
 - **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)

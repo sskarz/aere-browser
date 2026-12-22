@@ -1,8 +1,8 @@
 # The marketplace for a project's tools and skills
 
-(2026-12-22, part 4 of 4, after [a project's own tools](project-tools.md), [skills](project-skills.md) and [instructions](project-instructions.md). Sanskar's pick: "Add once, for every agent".) Claude Code, Codex and Antigravity each have a marketplace of plugins: tools (MCP servers), skills and more in one folder. Aere shows them as one. A person picks a plugin once, and every agent in that project has what it can use of it. Other projects, and chats of none, never load it.
+(2026-12-22, part 4 of 5, after [a project's own tools](project-tools.md), [skills](project-skills.md) and [instructions](project-instructions.md). Sanskar's pick: "Add once, for every agent".) Claude Code, Codex and Antigravity each have a marketplace of plugins: tools (MCP servers), skills and more in one folder. Aere shows them as one. A person picks a plugin once, and every agent in that project has what it can use of it. Other projects, and chats of none, never load it.
 
-Not read yet: Antigravity's catalog. Not possible yet: a service that needs a sign-in page (OAuth). Its row says so.
+Not read yet: Antigravity's catalog. A service that needs a sign-in gets a **Sign In** button on the plugin's row ([how](project-sign-in.md)).
 
 ## For the person
 
@@ -60,7 +60,7 @@ Agents get a read-only copy, never the project's own files. No agent's settings 
 | What a plugin's program saves (`${CLAUDE_PLUGIN_DATA}`) | `~/.aere/plugin-data/<project>/<id>`; it goes with the plugin |
 | Marketplaces the person added | `<storage folder>/Project Kits/marketplaces.json` |
 
-An update keeps the plugin's keys, whether it is on, and the names agents know its tools by. A server the new version doesn't have goes, with its keys. When anything can't be saved, the version that was there stays, with its keys.
+An update keeps the plugin's keys and its sign-in (while the address stays the same), whether it is on, and the names agents know its tools by. A server the new version doesn't have goes, with its keys. When anything can't be saved, the version that was there stays, with its keys.
 
 ## Rules
 

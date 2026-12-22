@@ -18,12 +18,16 @@ class ProjectKitItemView: KeyedItemView {
         var isOn: Bool
         var hasProblem: Bool
         var glyph: ScribbleGlyph
+        /// (Project sign-in) What it needs of the person now, as a button on the row: "Sign In".
+        var action: String?
     }
 
     /// An archived project's: it can only be taken out.
     var isReadOnly = false
     let baseID: String
     let moreButton: ScribbleIconButton
+    let actionButton: ProjectTextLinkButton
+    var onAction: (() -> Void)?
     private var look: Look?
     private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
     private let lineLabel = ScribbleLabels.body("", size: 11.5)
@@ -35,6 +39,7 @@ class ProjectKitItemView: KeyedItemView {
     init(itemID: String, kind: String, identifier: String, optionsLabel: String) {
         baseID = identifier
         moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: optionsLabel)
+        actionButton = ProjectTextLinkButton(title: "", identifier: identifier + ".action", size: 12)
         super.init(itemID: itemID, kind: kind)
         ScribbleLabels.identify(self, identifier, label: "")
         setAccessibilityElement(true)
@@ -47,7 +52,9 @@ class ProjectKitItemView: KeyedItemView {
         moreButton.action = #selector(morePressed)
         moreButton.lineWidth = 1.3
         itemMenu = { [weak self] in self?.rowMenu() ?? ItemMenu() }
-        [nameLabel, lineLabel, detailLabel, moreButton].forEach(addSubview)
+        actionButton.isHidden = true
+        actionButton.onPress = { [weak self] in self?.onAction?() }
+        [nameLabel, lineLabel, detailLabel, actionButton, moreButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -59,11 +66,25 @@ class ProjectKitItemView: KeyedItemView {
         lineLabel.stringValue = look.line
         lineLabel.textColor = (look.hasProblem ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
         detailLabel.stringValue = look.detail
+        let action = isReadOnly ? nil : look.action
+        actionButton.isHidden = action == nil
+        if let action, actionButton.title != action { actionButton.title = action }
         setAccessibilityLabel(look.name)
         setAccessibilityValue("\(look.line), \(look.detail)")
         toolTip = look.hasProblem ? look.line : nil
         needsLayout = true
         needsDisplay = true
+    }
+
+    /// The menu's lines about the sign-in of a row that has one.
+    func signInItems(_ look: ProjectContextView.SignInLook, onSignOut: @escaping () -> Void) -> [ItemMenu.Entry] {
+        func press(_ title: String) -> ItemMenu.Entry { .action(.init(title, "\(baseID).signIn") { [weak self] in self?.onAction?() }) }
+        switch look {
+        case .none: return []
+        case .wanted: return [press("Sign In…")]
+        case .waiting: return [press("Cancel Sign-In")]
+        case .wantsMore, .done: return [press("Sign In Again…"), .action(.init("Sign Out", "\(baseID).signOut", onSignOut))]
+        }
     }
 
     /// (Each kind of row has its own.)
@@ -100,7 +121,9 @@ class ProjectKitItemView: KeyedItemView {
         let x: CGFloat = 36
         let right = bounds.width - 34
         moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
-        nameLabel.frame = NSRect(x: x, y: 5, width: right - x - 4, height: 18)
+        let action = actionButton.isHidden ? 0 : actionButton.preferredWidth
+        actionButton.frame = NSRect(x: right - action, y: 3, width: action, height: 22)
+        nameLabel.frame = NSRect(x: x, y: 5, width: max(0, right - x - 4 - action), height: 18)
         lineLabel.frame = NSRect(x: x, y: 23, width: right - x - 4, height: 15)
         detailLabel.frame = NSRect(x: x, y: 39, width: right - x - 4, height: 14)
     }

@@ -1,6 +1,6 @@
 # A project's own skills
 
-(2026-12-22, part 2 of 4, after [a project's own tools](project-tools.md); part 3 is [its instructions](project-instructions.md), part 4 [the marketplace](project-marketplace.md).) A project can have skills of its own: folders with a SKILL.md that teach agents a task, like writing a release post the usual way. Only that project's chats load them, whichever agent runs the chat. Chats of other projects, and of none, are never told about them.
+(2026-12-22, part 2 of 5, after [a project's own tools](project-tools.md); part 3 is [its instructions](project-instructions.md), part 4 [the marketplace](project-marketplace.md).) A project can have skills of its own: folders with a SKILL.md that teach agents a task, like writing a release post the usual way. Only that project's chats load them, whichever agent runs the chat. Chats of other projects, and of none, are never told about them.
 
 ## For the person
 

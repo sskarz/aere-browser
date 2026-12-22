@@ -109,9 +109,11 @@ nonisolated enum ProjectPluginWords {
     // MARK: In the Context tab
 
     /// Its row's two lines, and whether something is wrong.
-    static func row(_ plugin: ProjectPlugin, tools: [ProjectTool], hasUpdate: Bool) -> (line: String, detail: String, hasProblem: Bool) {
-        let detail = "From \(plugin.market.name) · this project only"
+    static func row(_ plugin: ProjectPlugin, tools: [ProjectTool], hasUpdate: Bool, isSigningIn: Bool = false) -> (line: String, detail: String, hasProblem: Bool) {
+        let detail = "From \(plugin.market.name) · this project only" + (tools.contains { $0.signIn?.isDone == true } ? " · signed in" : "")
         guard plugin.isOn else { return ("Off · chats don’t load it", detail, false) }
+        if isSigningIn { return ("Waiting for you to sign in…", detail, false) }
+        if tools.contains(where: { $0.signIn?.isWanted == true }) { return ("Sign in to use \(tools.count == 1 ? "it" : "all of it")", detail, true) }
         if let tool = tools.first(where: { $0.problem != nil }), let problem = tool.problem {
             return ("Its tools couldn’t start: \(problem)", detail, true)
         }

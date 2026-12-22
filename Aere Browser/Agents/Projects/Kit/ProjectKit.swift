@@ -36,9 +36,21 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
     var startsClearProblem: Bool?
     /// (Part 3) The agents it was moved here from, to move it back; nil: it was made here.
     var origin: Origin?
+    /// (Project sign-in) It wants the person to sign in, or they did; nil: it never asked.
+    var signIn: SignIn?
     /// (Project marketplace) The plugin it came with (`ProjectPlugin.id`), what that one calls it, and how it starts. Such a tool is
     /// turned on, changed and removed with its plugin.
     var plugin: Part?
+
+    struct SignIn: Codable, Equatable, Sendable {
+        /// The person's sign-in is in the Keychain (`ProjectToolSignIn`).
+        var isDone = false
+        /// It wants one, or another that allows more.
+        var isWanted = true
+        /// What it said about it (`ProjectToolSignInChallenge`).
+        var metadata: String?
+        var scope: String?
+    }
 
     struct Part: Codable, Equatable, Sendable {
         var id: String
@@ -263,6 +275,8 @@ enum ProjectKit {
             if old == nil { await keys.remove(tool: tool.id, project: project) } else if let kept { await keys.save(kept, of: tool.id, project: project) }
             return saveFailure
         }
+        // Another address: the sign-in was for the old one.
+        if old?.signIn != nil, tool.signIn?.isDone != true { await keys.save([:], of: tool.id, project: project, part: .signIn) }
         return nil
     }
 
@@ -285,10 +299,54 @@ enum ProjectKit {
         }
     }
 
+    /// What a check found.
+    static func note(_ found: ProjectToolStarter.Checked, of id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            // (It started without the sign-in it couldn't start without before.)
+            if found.problem == nil, tool.problem != nil, tool.signIn?.isDone == false { tool.signIn = nil }
+        }
+        note(count: found.tools.count, problem: found.problem, of: id, in: project)
+        if let signIn = found.signIn { noteSignIn(signIn, of: id, in: project) }
+    }
+
+    /// The tool wants a sign-in, or one that allows more.
+    static func noteSignIn(_ wanted: ProjectToolSignInChallenge, of id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            guard tool.isWeb else { return }
+            tool.signIn = .init(isDone: tool.signIn?.isDone ?? false, isWanted: true, metadata: wanted.metadata ?? tool.signIn?.metadata,
+                                scope: wanted.scope ?? tool.signIn?.scope)
+        }
+    }
+
+    static func noteSignedIn(_ id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            tool.signIn = .init(isDone: true, isWanted: false, metadata: tool.signIn?.metadata, scope: tool.signIn?.scope)
+            tool.problem = nil
+            tool.startsClearProblem = nil
+        }
+    }
+
+    static func noteSignedOut(_ id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            guard tool.signIn != nil else { return }
+            tool.signIn?.isDone = false
+            tool.signIn?.isWanted = true
+        }
+    }
+
+    /// It can't be signed in to: `why` says what to do instead.
+    static func noteNoSignIn(_ why: String, of id: UUID, in project: UUID) {
+        edit(id, in: project) { tool in
+            tool.signIn = nil
+            tool.problem = why
+            tool.startsClearProblem = true
+        }
+    }
+
     /// A chat's agent is starting it.
     static func noteStart(of id: UUID, in project: UUID) {
         edit(id, in: project) { tool in
-            guard tool.startsClearProblem == true else { return }
+            guard tool.startsClearProblem == true, tool.signIn?.isWanted != true else { return }
             tool.problem = nil
             tool.startsClearProblem = nil
         }
@@ -326,19 +384,26 @@ enum ProjectKit {
     /// A removed tool's keys leave the Keychain at once, so none is left behind if Aere quits before Undo is over; Undo has
     /// them only in memory, to save again (`giveBackKeys`).
     /// Keys that can't be read now (a locked Keychain) stay there: Undo has them again, and they go with the project.
-    static func takeKeys(of id: UUID, in project: UUID) async -> [String: String] {
-        guard let taken = await keys.keys(of: id, project: project) else { return [:] }
+    static func takeKeys(of id: UUID, in project: UUID) async -> TakenKeys {
+        guard let taken = await keys.keys(of: id, project: project), let signIn = await ProjectToolSignIn.take(id, in: project) else { return .init() }
         await keys.remove(tool: id, project: project)
-        return taken
+        return .init(keys: taken, signIn: signIn)
     }
 
-    static func giveBackKeys(_ taken: [String: String], of id: UUID, in project: UUID) async {
-        guard !taken.isEmpty, tool(id, in: project) != nil else { return }
-        await keys.save(taken, of: id, project: project)
+    struct TakenKeys: Equatable, Sendable {
+        var keys: [String: String] = [:]
+        var signIn: [String: String] = [:]
+    }
+
+    static func giveBackKeys(_ taken: TakenKeys, of id: UUID, in project: UUID) async {
+        guard tool(id, in: project) != nil else { return }
+        if !taken.keys.isEmpty { await keys.save(taken.keys, of: id, project: project) }
+        if !taken.signIn.isEmpty { await keys.save(taken.signIn, of: id, project: project, part: .signIn) }
     }
 
     /// The project was deleted: its tools, their keys and its skills go with it.
     static func forget(_ project: UUID) {
+        tools(in: project).forEach { ProjectToolSignIn.cancel($0.id) }
         loaded[project] = []
         ProjectSkills.forgetCopies(of: project)
         ProjectPlugins.forget(project)
@@ -375,6 +440,7 @@ enum ProjectKit {
         loaded = [:]
         keys = makeKeyStore()
         ProjectToolStarter.resetForTests()
+        ProjectToolSignIn.resetForTests()
         ProjectSkills.resetForTests()
         ProjectPlugins.resetForTests()
         ProjectMarketplace.shared.resetForTests()

@@ -1,6 +1,6 @@
 # A project's own tools
 
-(2026-12-22, part 1 of 4; its own skills are in [project-skills.md](project-skills.md), its instructions in [project-instructions.md](project-instructions.md), the marketplace in [project-marketplace.md](project-marketplace.md).) A project can have MCP servers of its own, a Discord one for example. Only that project's chats load them. A chat of another project, or of none, is never told about them, so they cost it no context.
+(2026-12-22, part 1 of 5; its own skills are in [project-skills.md](project-skills.md), its instructions in [project-instructions.md](project-instructions.md), the marketplace in [project-marketplace.md](project-marketplace.md), signing in to a tool in [project-sign-in.md](project-sign-in.md).) A project can have MCP servers of its own, a Discord one for example. Only that project's chats load them. A chat of another project, or of none, is never told about them, so they cost it no context.
 
 ## For the person
 
@@ -8,7 +8,7 @@ The project's **Context tab ▸ Tools ▸ + Add** opens the [marketplace](projec
 
 Chats read the list when their agent starts. New chats have a change at once; an open chat has it the next time its agent starts, and a notice says so.
 
-Web addresses that need a sign-in page (OAuth) are not supported yet: only a key in a header.
+A web address takes a key in a header, or [a sign-in on the service's page](project-sign-in.md).
 
 ## How a tool reaches an agent
 
@@ -47,7 +47,7 @@ One tool moves at a time.
 
 **Undo**, or **Move Back to …** in the row's menu, does the reverse: each agent's own `mcp add`, then it leaves the project. It is all or nothing, and it never replaces a server that has taken the name since, nor goes on when the settings can't be read. What a failed command printed is shown without the keys. The key is on that command's line for the moment it runs, as when the person types it in Terminal.
 
-Some can't move, and the card says why: one with a setting only its agent understands (a timeout, a working folder, Codex's `bearer_token_env_var`), one that connects by SSE, and one whose text the agent fills in (`${TOKEN}`). A tool with a web address and a key can't go back to Codex, whose command has no option for it. Aere refuses before it changes anything.
+Some can't move, and the card says why: one with a setting only its agent understands (a timeout, a working folder, Codex's `bearer_token_env_var`), one that connects by SSE, one that wants the person to sign in, and one whose text the agent fills in (`${TOKEN}`). A tool with a web address and a key can't go back to Codex, whose command has no option for it. Aere refuses before it changes anything.
 
 The lists are read when they are opened, from the agents' own files (Codex: `codex mcp list --json`), and start no server. Not in them: servers of one folder (`.mcp.json`, a project's config), a plugin's, and the ones connected on claude.ai.
 
@@ -57,7 +57,7 @@ The lists are read when they are opened, from the agents' own files (Codex: `cod
 |---|---|
 | The list: names, commands or addresses, key **names**, the agents a tool came from | `<storage folder>/Project Kits/<project>/tools.json` (0600) |
 | The agents' own tools that are off here, by name | `shared.json` beside it |
-| The keys | the login Keychain, one item per tool, service `….project-tools.<project>`; no Touch ID, because chats start tools while the person is away |
+| The keys | the login Keychain, one item per tool, service `….project-tools.<project>`; no Touch ID, because chats start tools while the person is away. A sign-in is an item of its own |
 
 Removing a tool takes its keys out of the Keychain at once; Undo has them in memory for its few seconds. Deleting the project removes all of it: its folder is renamed to `<project>.deleted` until the Keychain is done, so a quit in between is finished at the next launch.
 
