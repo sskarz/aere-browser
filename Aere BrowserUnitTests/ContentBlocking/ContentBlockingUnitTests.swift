@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import Foundation
 import JavaScriptCore
+import WebKit
 import XCTest
 
 /// (Unit tier) Filter-list rules without WebKit: the list detail text and site-hiding shards. From
