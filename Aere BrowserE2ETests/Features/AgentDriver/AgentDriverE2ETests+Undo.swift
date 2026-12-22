@@ -70,10 +70,15 @@ extension AgentDriverE2ETests {
             });
             """)
         _ = try await agentDriver.type(id(tab), ref: editor, text: "kept", submit: false)
+        let before = AgentInput.takenBackCount
         _ = try await agentDriver.key(id(tab), "Meta+Z")
         let handled = try await pageString("String(__own)", in: tab)
         XCTAssertEqual(handled, "1")
-        try await Task.sleep(for: .milliseconds(200))  // an absence: a stray undo would have landed by now
+        // Keys come back in order: once ⌘A (unused here) has, a stray ⌘Z would have too, and been counted.
+        _ = try await agentDriver.key(id(tab), "Meta+A")
+        let cameBack = await waitUntil(timeout: 5) { AgentInput.takenBackCount > before }
+        XCTAssertTrue(cameBack)
+        XCTAssertEqual(AgentInput.takenBackCount, before + 1, "only ⌘A came back")
         let text = try await editorText(tab)
         XCTAssertEqual(text, "kept", "the page used the key, so WebKit's undo stays out of it")
     }
@@ -94,6 +99,11 @@ extension AgentDriverE2ETests {
     func testMetaZUndoesItsOwnPageNotTheLastEditedOne() async throws {
         let first = try await openEditor("/qa/undo-first")
         let second = try await openEditor("/qa/undo-second")
+        // Side by side: real input needs a window, and WebKit forgets a page's undo when it leaves its window.
+        try browser.selectTab(id: first.tab.id)
+        XCTAssertTrue(try browser.addToSplit(second.tab.id))
+        let shown = await waitUntil(timeout: 5) { first.tab.webView?.window != nil && second.tab.webView?.window != nil }
+        XCTAssertTrue(shown, "both pages are on screen")
         _ = try await agentDriver.type(id(first.tab), ref: first.editor, text: "first page", submit: false)
         _ = try await agentDriver.type(id(second.tab), ref: second.editor, text: "second page", submit: false)
         let undone = try await press("Meta+Z", until: "start", in: first.tab)
@@ -112,10 +122,9 @@ extension AgentDriverE2ETests {
         for _ in 0..<6 {
             guard webView.undoManager?.canUndo == true else { break }
             XCTAssertTrue(webView.tryToPerform(Selector(("undo:")), with: nil))
-            try await Task.sleep(for: .milliseconds(50))
         }
-        let text = try await editorText(tab)
-        XCTAssertEqual(text, "start")
+        let undone = await waitUntilAsync { (try? await self.editorText(tab)) == "start" }
+        XCTAssertTrue(undone, "the typing is undone")
         XCTAssertFalse(webView.validateUserInterfaceItem(item), "nothing left to undo")
     }
 }

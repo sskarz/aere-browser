@@ -169,7 +169,7 @@ enum AgentInput {
         objc_setAssociatedObject(event, &claimKey, Claim(command: command, webView: webView), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         guard resendMonitor == nil else { return }
         resendMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { takeBack(event) ? nil : event }
+            MainActor.assumeIsolated { takeBack(event) } ? nil : event
         }
     }
 
