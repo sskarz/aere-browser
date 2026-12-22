@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import WebKit
 import XCTest
 @testable import Aere_Browser
 

@@ -172,7 +172,7 @@ extension AgentDriverE2ETests {
         let knob = try actRef("\"Volume\"", in: text), end = try actRef("\"Loud\"", in: text)
         _ = try await agentDriver.drag(id(tab), ref: knob, to: end, place: nil)
         let value = try await pageString("document.getElementById('knob').getAttribute('aria-valuenow')", in: tab)
-        XCTAssertGreaterThan(Int(value ?? "") ?? 0, 200, "the page saw the mouse reach the target")
+        XCTAssertGreaterThan(Int(value) ?? 0, 200, "the page saw the mouse reach the target")
         let held = try await pageString("String(held)", in: tab)
         XCTAssertEqual(held, "false", "the button was let go")
     }
