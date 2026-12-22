@@ -853,6 +853,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         privateLock.isLocked || isShowingAgentChat || isShowingLearn || ((selectedEaselID != nil || selectedNoteID != nil) && peek == nil)
     }
 
+    /// (#2343) `tab` is in this window's card but its page isn't: another window took it, and nothing shows it now.
+    func isMissingPage(of tab: BrowserTabHandle) -> Bool { rootView.container.paneMissingPage(of: tab) != nil }
+
+    /// (#2343) Puts the page back in the card. The keyboard went with it: it comes back too, unless something else has it.
+    func takeBackPage(of tab: BrowserTabHandle) {
+        guard let pane = rootView.container.paneMissingPage(of: tab) else { return }
+        pane.show(tab: tab)
+        if let window, window.firstResponder === window, tab === selectedTab, rootView.overlay == nil, !privateLock.isLocked {
+            window.makeFirstResponder(tab.contentView)
+        }
+    }
+
     /// Detaches the window from its tabs (they stay in the Workspace).
     func deselectAll() {
         windowTabs.noteLeavingSelection()
