@@ -49,9 +49,9 @@ nonisolated enum RemoteLoginOrigin {
     }
 
     private static func text<Address>(_ address: Address, _ family: Int32) -> String {
-        var address = address
         var name = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-        guard inet_ntop(family, &address, &name, socklen_t(name.count)) != nil else { return "" }
+        let written = withUnsafeBytes(of: address) { inet_ntop(family, $0.baseAddress, &name, socklen_t(name.count)) != nil }
+        guard written else { return "" }
         return String(cString: name)
     }
 
