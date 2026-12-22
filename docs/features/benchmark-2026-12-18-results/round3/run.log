@@ -50,3 +50,7 @@
 2026-12-22 08:47:29 start power-r1: free memory 82 %, swap 0.25M
 2026-12-22 09:42:24 end power-r1 exit 0
 2026-12-22 09:42:34 waiting: paused by /tmp/bench-night/PAUSE
+2026-12-22 09:58:56 start tabops-r2: free memory 78 %, swap 0.25M
+2026-12-22 10:26:36 end tabops-r2 exit 0
+2026-12-22 10:27:37 start memory-r2: free memory 82 %, swap 0.25M
+2026-12-22 10:59:15 end memory-r2 exit 0
