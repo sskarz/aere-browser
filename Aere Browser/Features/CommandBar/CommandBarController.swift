@@ -46,6 +46,8 @@ struct CommandBarSuggestion: Equatable {
         case openArtifact(UUID, beside: Bool)
         /// (Project Spaces, step 2) Start a thread with this agent; `task` is its first message (empty: just open it).
         case startThread(AgentPaneAgentKind, task: String)
+        /// (Tips from Cue) "how do I split the screen": Cue's card points at the real thing.
+        case showMove(AereMove)
         /// (Front door) Pick a folder, make it a project, and start this agent there as its first thread.
         case startThreadInNewProject(AgentPaneAgentKind, task: String)
         /// (Agents redesign PR 3) Open a project's page.
@@ -98,7 +100,7 @@ struct CommandBarSuggestion: Equatable {
                             notes: [NoteHit] = [], askDestination: AskAIDestination? = nil,
                             meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil,
                             webSuggestions: [String] = [], agentsAvailable: Bool = true,
-                            openedName: URL? = nil) -> [CommandBarSuggestion] {
+                            openedName: URL? = nil, moves: [AereMove] = []) -> [CommandBarSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows. (Play-test 2026-12-12) Not while
         // agents are off or in a private window, where those rows can only say so: "@github" + Return searches, and the
@@ -205,6 +207,8 @@ struct CommandBarSuggestion: Equatable {
             results.append(CommandBarSuggestion(kind: .search, title: query, subtitle: "Search \(engine)",
                                                 action: .open(searchURL)))
         }
+        // (Tips from Cue) "how do I take a screenshot": the moves that answer it, under the search as every answer is.
+        results += moves.map { CommandBarSuggestion(kind: .command, title: $0.title, subtitle: "Show me", action: .showMove($0)) }
         // (2026-12-13) A word like `readme.md` or `node.js` is searched first; the address it could also be is one row
         // down. A visited site of that exact name is the top site instead (above), so it opens.
         if top == nil, openedName == nil, let address = searchFirst {
@@ -948,6 +952,10 @@ final class CommandBarController: NSObject {
     var webSuggestionsAllowed: () -> Bool = { true }
     /// (Decisions 2026-12-13) The remembered address of a name searched first (`jira.acme`) this profile opened before.
     var openedNameProvider: (String) -> URL? = { _ in nil }
+    /// (Tips from Cue) Aere's own moves that answer a "how do I…".
+    var movesProvider: (String) -> [AereMove] = { _ in [] }
+    /// The bar is about to go, with this text in it.
+    var willDismiss: ((String) -> Void)?
 
     /// (#486) The bar is up and not on its way out (a dismissed bar fades for 0.1 s, takes no clicks and counts as gone).
     var isVisible: Bool { panel.isVisible && !isDismissing }
@@ -1074,6 +1082,7 @@ final class CommandBarController: NSObject {
         answers = nil
         generation += 1
         guard !isDismissing, panel.isVisible || panel.parent != nil else { return }
+        willDismiss?(input.stringValue)
         // The picture on screen now is where the fade starts (the bar may still be coming in).
         let fromOpacity = card.layer?.presentation()?.opacity ?? 1
         let fromTransform = card.layer?.presentation()?.transform
@@ -1229,7 +1238,7 @@ final class CommandBarController: NSObject {
                                                            askDestination: askProvider(text), meaning: meaningHits,
                                                            answers: answers, webSuggestions: webSuggestions.results,
                                                            agentsAvailable: agentsAvailableProvider(),
-                                                           openedName: openedNameProvider(text))
+                                                           openedName: openedNameProvider(text), moves: movesProvider(text))
             suggestions = ArtifactCommandRows.adding(artifactRowsProvider(text), to: suggestions)
         }
         // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.

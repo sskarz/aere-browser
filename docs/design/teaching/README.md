@@ -4,13 +4,13 @@ Approved by the owner on 2026-12-21, from an interactive mockup (its source is i
 
 1. **Five quick moves**, offered on the setup's last page and in Help. Built: [learn-aere.md](../../features/learn-aere.md).
 2. **Learn Aere**, a page of all 42 moves that can be opened any time. Built: same page.
-3. **Tips at the right moment**, key tags and hover tips. The next change; the rules below are what was approved.
+3. **Tips at the right moment**, key tags and hover tips. Built: [tips.md](../../features/tips.md); the rules below are what was approved.
 
 ## The one motion
 
 A red ink line circles the thing the card is about, runs to the card and becomes its red rule. The card tips in and Cue looks over its top at the thing. When the person has done it, Cue hops and a red stamp lands on the card. Reduce Motion: everything fades in, already drawn. Nothing ever waits for the motion.
 
-## Tips at the right moment (not built yet)
+## Tips at the right moment
 
 | Tip | It shows when |
 |---|---|

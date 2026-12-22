@@ -163,10 +163,12 @@ extension BrowserWindowController {
 
     // MARK: Show me
 
-    /// "Show Me in My Tabs": the page goes and Cue's card points at the real thing here.
-    func showMe(_ move: AereMove) {
-        leaveLearn()
+    /// "Show Me in My Tabs": the page goes and Cue's card points at the real thing here. `isAnswer`: it answers a "how do I…" of
+    /// the Command Bar, so there is no page to go back to.
+    func showMe(_ move: AereMove, isAnswer: Bool = false) {
+        if isShowingLearn || !isAnswer { leaveLearn() }
         endShowMe()
+        yieldTip()
         learn.shown = move
         if move != .hide || rootView.isSidebarCollapsed { rootView.setSidebarCollapsed(false, animated: true) }
         let act = learnAction(of: move)
@@ -180,12 +182,17 @@ extension BrowserWindowController {
             self.learn.cards?.leave { act() }
         }
         layer.onOther = { [weak self] in
+            if isAnswer {
+                _ = self?.closeShowMe()
+                return
+            }
             self?.endShowMe()
             self?.showLearn(move)
         }
         layer.onClose = { [weak self] in _ = self?.closeShowMe() }
         layer.show(CueCard(title: move.title, text: move.steps.prefix(2).joined(separator: " "), keys: move.keys,
-                           button: act == nil ? "Got It" : "Do It for Me", other: "Back"),
+                           button: act == nil ? "Got It" : isAnswer ? "Do It Now" : "Do It for Me",
+                           other: !isAnswer ? "Back" : act == nil ? nil : "Close"),
                    target: { [weak self] in self?.learnTarget(of: move) },
                    way: { [weak self] in move == .split ? self?.splitGlide(of: self?.tabToDrag) : nil })
         learn.observer = NotificationCenter.default.addObserver(forName: AereMoveLog.didUseNotification, object: nil, queue: .main) { [weak self] note in

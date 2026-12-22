@@ -492,7 +492,15 @@ final class SectionHeaderView: NSView {
 
 // MARK: - New Tab row
 
-final class NewTabRowButton: NSButton {
+final class NewTabRowButton: NSButton, HoverTipped {
+    /// (Tips from Cue) A hover tip instead of the plain tooltip; VoiceOver keeps the words.
+    var hasHoverTip = false {
+        didSet {
+            guard hasHoverTip, let words = toolTip else { return }
+            setAccessibilityHelp(words)
+            toolTip = nil
+        }
+    }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
 

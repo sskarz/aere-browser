@@ -202,6 +202,16 @@ final class AereSettingsPaneView: SettingsFormView {
             },
             button("replayOnboardingButton", "Welcome tour", "Replay") { Self.app.presentOnboarding(replay: true) },
         ]),
+        ("Learning Aere", [
+            SettingsRowSpec(label: "Tips from Cue", control: .menu(
+                identifier: "aere.settings.tipsMode", choices: TipsMode.allCases.map { ($0.rawValue, $0.label) },
+                selected: { Self.settings.tipsMode.rawValue },
+                set: { raw in TipsMode(rawValue: raw).map { Self.settings.setTipsMode($0) } }),
+                notes: [note("tipsNote", "A card when Aere has an easier way, and a tag that shows a shortcut.")], tutorial: .cueTips),
+            button("showTipsAgainButton", "Show all tips again", "Show Again", notes: [SettingsNote { "Also the ones you said Not Now to." }],
+                   isEnabled: { AereTips.book.hasHistory }) { AereTips.showAllAgain() },
+            button("learnAereButton", "Everything Aere can do", "Learn Aere") { Self.app.showLearn() },
+        ]),
         ("Backups", [
             onOff("autoBackupToggle", "Back up Aere every day", { Self.settings.backupsAutomatic }, { Self.settings.setBackupsAutomatic($0) },
                   notes: [SettingsNote("aere.settings.backupStatusLabel") { SystemServices.backupStatusText }]),

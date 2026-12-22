@@ -298,6 +298,8 @@ protocol WorkspaceObserver: AnyObject {
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool
     /// A tab's media state changed (mini-player); cheaper than a full workspaceDidChange.
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID)
+    /// (Tips from Cue) A new page came up in a tab this window shows.
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID)
     /// (M16d) The pointer is over a link (nil: none) in a tab this window shows, with these modifier keys.
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID)
     /// (M16d) "Preview Link" from a link's context menu in a tab this window shows.
@@ -309,6 +311,7 @@ protocol WorkspaceObserver: AnyObject {
 }
 
 extension WorkspaceObserver {
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID) {}
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool { false }
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
@@ -3460,6 +3463,7 @@ extension Workspace: TabHost {
         guard let item = items[tab.id], item.tab === tab else { return }
         let zoom = pageZoom(for: tab.state.url, profileID: item.webDataProfileID)
         if tab.pageZoom != zoom { tab.pageZoom = zoom }
+        windowShowing(tab)?.workspace(self, pageCameIn: tab.id)
     }
 
     func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? {

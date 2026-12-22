@@ -370,6 +370,8 @@ final class CueCardView: FlippedDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    /// (Tips from Cue) Right-clicking Cue's card is where tips are turned off.
+    override func menu(for event: NSEvent) -> NSMenu? { AereTips.menu() }
 
     @objc private func goPressed() { onGo?() }
     @objc private func otherPressed() { onOther?() }
@@ -691,9 +693,11 @@ final class CueCardLayer: NSView {
         ghost.glide(shownWay, after: delay)
     }
 
-    /// Done: Cue is glad and the stamp lands; the card goes after a moment.
-    func celebrate(staying: TimeInterval = 1.7, then: @escaping () -> Void) {
-        guard let cardView, let peek, !isCelebrating else { return }
+    /// Done: Cue is glad and the stamp lands; the card goes after a moment. `saying`: what the card says now instead.
+    func celebrate(saying last: CueCard? = nil, staying: TimeInterval = 1.7, then: @escaping () -> Void) {
+        guard !isCelebrating else { return }
+        if let last { turn(to: last) }
+        guard let cardView, let peek else { return }
         isCelebrating = true
         peek.isHappy = true
         let stamp = LearnStampView(frame: Self.stampFrame(paperFrame))
@@ -711,6 +715,20 @@ final class CueCardLayer: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + (AereLaunchOptions.current.isXCTestHost ? 0.05 : staying)) { [weak self] in
             guard let self, self.turn == turn else { return }
             leave(then: then)
+        }
+    }
+
+    /// The same card with other words, where it is.
+    private func turn(to card: CueCard) {
+        guard let old = cardView else { return }
+        let view = CueCardView(card)
+        view.onClose = { [weak self] in self?.onClose?() }
+        replaceSubview(old, with: view)
+        cardView = view
+        place()
+        if ToastMotion.plan(for: self) != nil {
+            layoutSubtreeIfNeeded()
+            play(view, "opacity", from: 0.4, to: 1, 0.2, CAMediaTimingFunction(name: .easeOut))
         }
     }
 

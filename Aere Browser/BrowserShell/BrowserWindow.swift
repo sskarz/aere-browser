@@ -101,6 +101,9 @@ final class BrowserWindow: NSWindow {
     /// Returns true if Cue used the event (Esc while it is busy; Return / Esc while it asks).
     var cueEventHandler: ((NSEvent) -> Bool)?
     var tabSwitcherKeyHandler: ((NSEvent) -> Bool)?
+    /// (Tips from Cue) Sees every key-down, click and scroll first and takes none; and the shortcuts pressed as keys.
+    var inputObserver: ((NSEvent) -> Void)?
+    var keyObserver: ((BrowserShortcut) -> Void)?
 
     /// (M16b QA) The undo manager of something the window itself can undo (Tidy Tabs), for the responder chain's Edit ▸
     /// Undo / ⌘Z; asked with the current first responder. NSWindow ignores `windowWillReturnUndoManager` once it has
@@ -155,7 +158,9 @@ final class BrowserWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown { inputObserver?(event) }
         if let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
+            keyObserver?(shortcut)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -199,6 +204,7 @@ final class BrowserWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if !isReplayingScroll, [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel].contains(event.type) { inputObserver?(event) }
         if event.type == .flagsChanged || event.type == .keyDown || event.type == .leftMouseDown
             || event.type == .rightMouseDown, cueEventHandler?(event) == true { return }
         if event.type == .flagsChanged { tabSwitcherFlagsHandler?(event.modifierFlags) }
@@ -225,6 +231,7 @@ final class BrowserWindow: NSWindow {
         // into focus navigation or text editing.
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
            let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
+            keyObserver?(shortcut)
             return
         }
         super.sendEvent(event)

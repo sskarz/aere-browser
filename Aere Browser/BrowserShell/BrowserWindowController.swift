@@ -80,6 +80,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     /// (Learn Aere) The Learn Aere tab, Cue's card and the five moves (BrowserWindowController+Learn).
     let learn = LearnWindowState()
+    /// (Tips from Cue) What was noticed here and the tip that waits or shows (BrowserWindowController+Tips).
+    let tips = TipWindowState()
     let commandBar = CommandBarController()
     /// (M16d) ⇧-hover link previews and the link menu's "Preview Link".
     private(set) lazy var linkPreviews = LinkPreviewController(browser: self)
@@ -262,6 +264,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         tabSwitcher.owner = self
         startCue()
+        startTips()
         window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
         window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }
@@ -364,6 +367,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if workspace.isIncognito, !workspace.isPractice { PrivateLockController.shared.register(self) }
         commandBar.onCommit = { [weak self] suggestion, mode in self?.commit(suggestion, mode: mode) }
         commandBar.onDismiss = { [weak self] in self?.focusSelectedContent() }
+        if !workspace.isIncognito {
+            commandBar.movesProvider = { [weak self] text in self?.commandBar.mode == .splitPane ? [] : AereMove.answers(to: text) }
+        }
 
         // Built only when the card first shows no tab (a restored window that opens on a tab never makes it).
         let isIncognito = workspace.isIncognito && !workspace.isPractice
@@ -594,6 +600,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
         let staysOnLearn = isShowingLearn
+        if !staysOnLearn { tipClosed(item) }
         windowTabs.close(id)
         if staysOnLearn { keepLearnInFront() }
         reloadSidebar()
@@ -1038,7 +1045,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // (Learn Aere) Cue's card, then the open move or the search; a card over the window closes before them.
         if rootView.overlay == nil {
-            if closeShowMe() { return true }
+            if closeShowMe() || closeTip() { return true }
             if isShowingLearn, learnPage.escape() { return true }
         }
         // (M12f) Esc in a card's form (an address, a password, a Flight Path, a profile's name) goes back to the list; a
@@ -1100,6 +1107,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         workspace.setPageZoom(next, for: url, profileID: profileID)
         rootView.zoomIndicator.show(zoom: next)
+        tipZoomed(direction)
     }
 
     /// ⇧⌘R: the page's article in a Reader card (only when the page looks like one).
@@ -1511,6 +1519,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         linkPreviews.previewFromMenu(url, tabID: itemID)
     }
 
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID) { tipPageCame(in: itemID) }
+
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID) {
         if workspace.items[itemID]?.tab?.state.media?.isPlaying == true {
             mediaRecency.removeAll { $0 == itemID }
@@ -1861,6 +1871,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent monitor hides while the person looks at that agent's page, and comes back after.
         AgentMonitorController.shared.selectionDidChange()
         updateMediaControls()
+        tipSelected()
         autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
         // (2026-12-14) A pop-out that just started shows on the card (Close Miniplayer) at once.
@@ -2013,6 +2024,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             deleteProject(id)
         case .command(let command):
             run(command)
+        case .showMove(let move):
+            showMe(move, isAnswer: true)
         case .siteSearch:
             break  // (M13b) Handled inside the Command Bar (it enters "Search <site>" mode).
         case .askAI(let destination):
@@ -3333,6 +3346,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         rootView.dismissOverlay()
         endTidy()
         endTidyTitles()
+        endTips()
         endLearn()
         // (M15a QA, #309) A Space-look fade still running ends with the window (its timer would outlive it).
         rootView.colorTransition.finish()

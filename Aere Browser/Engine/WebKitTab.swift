@@ -1352,6 +1352,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         return webView.fullscreenState != .notInFullscreen
     }
 
+    /// The page uses the camera or the microphone.
+    var isRecording: Bool {
+        guard !isClosed, let webView else { return false }
+        return webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none
+    }
+
     /// The address changed and the host hasn't heard of it.
     private var hasUnreportedMove = false
 

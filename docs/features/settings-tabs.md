@@ -37,7 +37,7 @@ Colours and sizes are in `Design/AereTheme+Settings.swift` and `SettingsMetrics`
 
 ## The pictures
 
-- `SettingsTutorial` (28): title, caption, steps. The steps name the real shortcut, also after it was changed.
+- `SettingsTutorial` (29): title, caption, steps. The steps name the real shortcut, also after it was changed.
 - `Pictures/SettingsPictureKit.swift` is the drawing kit: small windows, tabs, pointers and keys as Core Animation layers in a 320 × 190 space. A part says where it stands in the finished picture and how it moves (`PictureMoment`). `SettingsPictures+Browser/+Web/+Help.swift` draw the 28.
 - `SettingsPicturePanel` is 212 pt high whatever it says: if it grew, the rows would move away from the pointer. It shows the page's first picture, then that of the row the pointer rests on for 0.12 s, the keyboard is on, or whose play mark was pressed. A row without a picture leaves it alone; a page without any has no panel.
 - **Nothing runs when nobody can see it.** Core Animation plays the loop, so Aere has no timer or display link. The animations are taken off when the window is closed, hidden or covered, or the page has no panel, and held by the pause button (`aere.settings.picture.pause`).
