@@ -73,8 +73,14 @@ extension AgentPaneE2ETests {
         // Picked in a thread's own box: that thread only.
         first.setOption("model", value: "fable")
         _ = await waitUntil(timeout: 5) { self.model(first) == "fable" && first.changingOption == nil }
+        _ = await waitUntil(timeout: 3) { ProjectChatStore.record(first.projectKey)?.pickedModel == "fable" }
+        XCTAssertEqual(ProjectChatStore.record(first.projectKey)?.pickedModel, "fable", "saved, so it is still its model after a relaunch")
         let second = try await startModelsThread(controller, space, "Write the docs")
         XCTAssertEqual(model(second), "sonnet")
+        first.setPickedModel(nil)
+        first.takeProjectModel()
+        _ = await waitUntil(timeout: 5) { self.model(first) == "sonnet" }
+        XCTAssertEqual(model(first), "sonnet", "back to the project's")
         // Picked in the coordinator's own box: the project's setting.
         coordinator.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 5) { ProjectModels.picked(.coordinator, .claude, in: space) == "opus" }
@@ -91,6 +97,33 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.send("Go on", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && self.model(coordinator) == "opus-6" }
         XCTAssertEqual(model(coordinator), "opus-6", "the newer one the agent lists now")
+    }
+
+    /// Two changes in a row: the second came while the agent was still taking the first, and was lost.
+    func testTheLastOfTwoQuickModelChangesWins() async throws {
+        let (_, controller, _, space, coordinator) = try await modelsProject()
+        _ = await waitUntil(timeout: 5) { self.model(coordinator) == "opus" && coordinator.changingOption == nil }
+        controller.pickProjectModel("haiku", for: .coordinator, .claude, in: space)
+        controller.pickProjectModel("sonnet", for: .coordinator, .claude, in: space)
+        _ = await waitUntil(timeout: 5) { self.model(coordinator) == "sonnet" }
+        XCTAssertEqual(model(coordinator), "sonnet")
+        XCTAssertEqual(ProjectModels.picked(.coordinator, .claude, in: space), "sonnet")
+    }
+
+    /// Try again used to carry the failed chat's model over the project's setting.
+    func testTryAgainUsesTheProjectsModelAsItIsNow() async throws {
+        let (rig, controller, _, space, coordinator) = try await modelsProject()
+        XCTAssertTrue(coordinator.send("Plan the site", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && coordinator.entries.count >= 2 && self.model(coordinator) == "opus" }
+        XCTAssertTrue(coordinator.rest())
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        XCTAssertTrue(coordinator.send("Go on", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.hasFailed }
+        rig.launcher.startErrorsByKind = [:]
+        controller.pickProjectModel("haiku", for: .coordinator, .claude, in: space)
+        controller.agentPaneController.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space).map { $0 !== coordinator && self.model($0) == "haiku" } ?? false }
+        XCTAssertEqual(ProjectSpaces.coordinator(in: space).flatMap(model), "haiku")
     }
 
     /// A model picked while the chat rests (its agent's program closed) used to be dropped without a word.

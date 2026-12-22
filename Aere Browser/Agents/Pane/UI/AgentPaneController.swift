@@ -2460,6 +2460,8 @@ final class AgentPaneController {
         return items
     }
 
+    static let projectModelID = "aere.agentPane.option.projectModel"
+
     private func modelMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
         guard let option = chat?.modelOption, !option.choices.isEmpty else {
@@ -2475,6 +2477,11 @@ final class AgentPaneController {
             menuChoices[id] = (option.id, choice.value)
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
                                            isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+        }
+        // (Project models) A thread on a model of its own can go back to the project's.
+        if let chat, chat.projectSpaceID != nil, !chat.isCoordinator, chat.pickedModel != nil {
+            items.append(AgentPaneMenuItem(kind: .choice, id: Self.projectModelID, title: "Same as the project's threads",
+                                           isEnabled: chat.changingOption == nil))
         }
         // (Project models) In a project the pick is the project's coordinator's, or this one thread's.
         items.append(.note(chat?.projectSpaceID == nil ? "Your pick is kept for \(chat?.choice.displayName ?? "this agent")'s next chats."
@@ -2745,7 +2752,9 @@ final class AgentPaneController {
         let byCoordinator = failed.startedByCoordinator
         let number = failed.projectThreadNumber
         // (Review) Its own settings (model, Plan or ask-before-edits mode, thinking) go with it, not Settings' defaults.
-        let picks = failed.shownPicks
+        // (Project models) Not a project chat's model: the project (or the thread's own pick) says it, as it is now.
+        let modelID = failed.projectSpaceID == nil ? nil : failed.modelOption?.id
+        let picks = failed.shownPicks.filter { $0.key != modelID }
         // It leaves the window but its folder stays until the next chat has it (a resumed session works on in its own
         // copy: closing first could clean that copy away under it). A project chat's record is saved with its session.
         let index = chats.firstIndex { $0 === failed } ?? chats.count
@@ -2791,7 +2800,7 @@ final class AgentPaneController {
             return
         }
         endSetAside(failed)
-        next.pickedModel = failed.pickedModel
+        if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let files { next.attachments.adopt(files) }
         if !words.isEmpty || !next.attachments.pending.isEmpty {
@@ -3260,6 +3269,12 @@ final class AgentPaneController {
             }
             if item.id.hasPrefix("aere.agentPane.command.") {
                 fillCommand(String(item.id.dropFirst("aere.agentPane.command.".count)))
+                return
+            }
+            if item.id == Self.projectModelID {
+                chat?.setPickedModel(nil)
+                chat?.takeProjectModel()
+                pane.closeMenu()
                 return
             }
             if let pick = menuChoices[item.id] {

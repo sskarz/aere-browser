@@ -59,6 +59,11 @@ enum ProjectModels {
         ProjectSpaces.changed()
     }
 
+    /// The agent refused `value`: the setting goes back to what it was, unless it was changed again meanwhile.
+    static func putBack(_ before: String?, insteadOf value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
+        if picked(role, kind, in: project) == value { pick(before, for: role, kind, in: project) }
+    }
+
     /// What Automatic is now, from the agent's model setting. Nil: this agent has no Automatic, or lists nothing to pick.
     static func automatic(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, from option: AgentChatConfigOption) -> String? {
         guard hasAutomatic(kind), let pair = AgentModelPairing.automatic(from: option) else { return nil }

@@ -25,6 +25,8 @@ extension BrowserWindowController {
     }
 
     func projectModelRows(for project: AereProject) -> [ProjectModelsView.Row] {
+        // The Threads menu lists the agents set up here: look once if nobody has yet.
+        if ProjectSpaces.availableKinds == nil, ProjectSpaces.availableKindsCheckedAt == nil { lookForAvailableAgents() }
         guard let kind = modelAgent(of: project) else { return [] }
         return ProjectModelRole.allCases.map { ProjectModels.row($0, kind, in: project.id) }
     }
@@ -78,9 +80,12 @@ extension BrowserWindowController {
     }
 
     func pickProjectModel(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
+        let before = ProjectModels.picked(role, kind, in: project)
         ProjectModels.pick(value, for: role, kind, in: project)
         // The coordinator takes it at once; threads when they start or wake.
-        if role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind { chat.takeProjectModel() }
+        if role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind {
+            chat.takeProjectModel { ProjectModels.putBack(before, insteadOf: value, for: role, kind, in: project) }
+        }
         refreshProjectDesk()
     }
 }

@@ -37,7 +37,7 @@ in Aere has to change.
 - A pick stays when newer models come out. If the agent stops offering it, Automatic takes over and the row says so.
 - The coordinator takes a change at once. Threads take the project's model when they start or wake.
 - The coordinator's own model chip changes the same setting. A thread's chip changes only that thread
-  (`ProjectChatRecord.pickedModel`).
+  (`ProjectChatRecord.pickedModel`); its menu's "Same as the project's threads" goes back.
 - Neither changes the model remembered for chats outside projects.
 
 ## Tests
