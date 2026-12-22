@@ -1,0 +1,337 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import XCTest
+
+/// (Your Machines) One app plays both Macs: the line between them is a pair of functions instead of `ssh`, everything else is
+/// the real thing: the handshake, the Allow question, the project list, the chats and what is pressed. Bug class: a device that
+/// gets in without being allowed or stays in after it was removed, a message lost or sent twice when the line drops, an answer
+/// that reaches the wrong question, a guide that leaves a half-made Mac or a working key behind.
+extension AgentPaneE2ETests {
+    /// `ssh … aere attach`, without either.
+    final class PairedPipe: RemotePipe {
+        var onLine: ((Data) -> Void)?
+        var onErrorText: ((String) -> Void)?
+        var onEnd: ((Int32, String) -> Void)?
+        private var connection: RemoteHostConnection?
+        private var isOver = false
+        /// What the host says is lost from now on, as when the line drops before it is noticed.
+        var dropsAnswers = false
+        private(set) var sent: [Data] = []
+
+        func start() {
+            connection = RemoteHost.shared.open(caller: nil, send: { [weak self] line in
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard let self, !self.isOver, !self.dropsAnswers else { return }
+                    self.onLine?(line)
+                } }
+            }, close: { [weak self] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.end(0, "") } }
+            })
+        }
+        func send(_ line: Data) {
+            guard !isOver else { return }
+            sent.append(line)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.connection?.receive(line) } }
+        }
+        func close() {
+            guard !isOver else { return }
+            isOver = true
+            connection?.closed()
+        }
+        /// The line breaks, or the other side hung up.
+        func end(_ code: Int32, _ text: String) {
+            guard !isOver else { return }
+            close()
+            onEnd?(code, text)
+        }
+    }
+
+    final class Pipes { var all: [PairedPipe] = [] }
+
+    /// A project with its coordinator on "the other Mac", sharing switched on.
+    private func machinesRig() async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        paneUseProjectChatFolder()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-machines-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        RemoteSetupHost.homeOverride = home
+        RemoteSetupHost.hostKeyOverride = "ssh-ed25519 " + (Data([0, 0, 0, 11]) + Data("ssh-ed25519".utf8) + Data([0, 0, 0, 32]) + Data(repeating: 7, count: 32)).base64EncodedString()
+        RemoteMac.nameOverride = "Mac mini"
+        let delay = RemoteAllowCardView.answerGuardDelay
+        RemoteAllowCardView.answerGuardDelay = 0
+        RemoteHost.shared.setSharing(true)
+        let pipes = Pipes()
+        RemoteMachines.pipeOverride = { _ in
+            let pipe = PairedPipe()
+            pipes.all.append(pipe)
+            return pipe
+        }
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                RemoteShareGuide.shown?.view.onClose?()
+                RemoteJoinGuide.shown?.view.onClose?()
+                RemoteMachines.shared.resetForTests()
+                RemoteHost.shared.resetForTests()
+                RemoteSetupHost.shared.resetForTests()
+                RemoteMac.resetForTests()
+                RemoteChecks.override = nil
+                RemoteGuideLinks.onOpen = nil
+                RemoteAllowCardView.answerGuardDelay = delay
+                ProjectSpaces.resetForTests()
+                try? FileManager.default.removeItem(at: home)
+            }
+        }
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace.id
+        paneMakeProject(controller, space, folders: [], name: "Field Notes")
+        ProjectSides.set(.agents, for: space)
+        AgentPaneLastAgent.save(.claude)
+        let coordinator = try await paneCoordinator(controller, space, message: "Plan the site")
+        return (rig, controller, window, space, coordinator, pipes)
+    }
+
+    /// Adds "the other Mac" and lets it in.
+    private func addMachine() async throws -> (RemoteMachine, RemoteMachineLink) {
+        let machine = RemoteMachine(name: "mini", address: "mini")
+        RemoteMachines.shared.add(machine, link: nil)
+        let link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        let asking = try XCTUnwrap(RemoteHost.shared.asking, "a new device has to be allowed")
+        _ = await waitUntil(timeout: 5) { link.state == .waiting(code: asking.code) }
+        XCTAssertEqual(link.state, .waiting(code: asking.code), "both show the same number")
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: asking.code))
+        _ = await waitUntil(timeout: 5) { link.isOn && link.projects != nil }
+        XCTAssertTrue(link.isOn)
+        return (machine, link)
+    }
+
+    private func transcript(_ link: RemoteMachineLink, _ chat: UUID) -> String {
+        link.chats[chat]?.entries.map { String(describing: $0) }.joined(separator: "\n") ?? ""
+    }
+
+    func testAProjectOnAnotherMacIsOpenedReadAndWrittenTo() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        XCTAssertEqual(RemoteMachines.shared.machine(machine.id)?.name, "Mac mini", "it is called what it calls itself")
+        XCTAssertEqual(link.shownProjects.map(\.name), ["Field Notes"])
+
+        // Its row is under its own heading, and opens its page in the place of this Mac's.
+        window.layoutIfNeeded()
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.machine.0", in: window))
+        let rows = controller.rootView.sidebar.projectSection.machineViews
+        XCTAssertEqual(rows.map(\.rows.count), [1])
+        rows[0].rows[0].onSelect?()
+        XCTAssertTrue(controller.isShowingRemoteProject)
+        XCTAssertFalse(controller.showsProjectPage, "this Mac's own page is away")
+        window.layoutIfNeeded()
+        XCTAssertEqual((driver.findView(identifier: "aere.remote.page.machine", in: window) as? NSTextField)?.stringValue, "On Mac mini")
+        let key = coordinator.projectKey
+        _ = await waitUntil(timeout: 5) { link.chats[key] != nil }
+        XCTAssertTrue(transcript(link, key).contains("Plan the site"), "what was said there is here")
+        await paneSnapshot(window, "machines-page-light")
+
+        // A message goes there once, and its answer comes back.
+        let page = controller.remotePage
+        driver.typeText("Add a page about ferns", into: page.coordinator.composerCard.textView)
+        page.coordinator.composerCard.sendButton.performClick(nil)
+        _ = await waitUntil(timeout: 8) { self.transcript(link, key).contains("You said: Add a page about ferns") }
+        XCTAssertTrue(transcript(link, key).contains("You said: Add a page about ferns"))
+        XCTAssertEqual(coordinator.entries.filter { String(describing: $0).contains("Add a page about ferns") && !String(describing: $0).contains("You said") }.count, 1)
+        XCTAssertEqual(page.coordinator.composerCard.textView.string, "")
+
+        // ⌘W puts it away; the project there goes on.
+        XCTAssertTrue(controller.perform(.closeTab))
+        XCTAssertFalse(controller.isShowingRemoteProject)
+        XCTAssertNotNil(AereProjects.project(space))
+        XCTAssertTrue(link.isOn)
+    }
+
+    func testAQuestionThereIsAnsweredFromHere() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
+        let (machine, _) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
+        let chat = controller.remotePage.coordinator
+        _ = await waitUntil(timeout: 5) { chat.card != nil }
+        let card = try XCTUnwrap(chat.card)
+        await paneSnapshot(window, "machines-ask-light")
+        card.onAnswer?("allow")
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { String(describing: $0).contains("Answer: allow") } && chat.card == nil }
+        XCTAssertTrue(coordinator.entries.contains { String(describing: $0).contains("Answer: allow") })
+        XCTAssertNil(coordinator.pendingPermission)
+        XCTAssertNil(chat.card)
+    }
+
+    /// The host did it, but the line dropped before it could say so: the same press goes again and is done once.
+    func testAMessageOnABrokenLineArrivesOnce() async throws {
+        let (_, controller, _, space, coordinator, pipes) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        let first = try XCTUnwrap(pipes.all.last)
+        first.dropsAnswers = true
+        var answers: [String?] = []
+        link.press({ .send(id: $0, project: space, chat: coordinator.projectKey, text: "Only once") }) { answers.append($0) }
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { String(describing: $0).contains("You said: Only once") } }
+        XCTAssertEqual(answers.count, 0)
+        first.end(255, "Connection closed by 10.0.0.4 port 22")
+        XCTAssertFalse(link.isOn)
+        XCTAssertNotNil(link.staleSince, "what is shown is old now")
+        link.connect()
+        _ = await waitUntil(timeout: 5) { answers.count == 1 }
+        XCTAssertEqual(answers, [nil], "it says that it arrived")
+        XCTAssertNil(RemoteHost.shared.asking, "a device that was allowed isn't asked about again")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(coordinator.entries.filter { String(describing: $0).contains("You said: Only once") }.count, 1)
+    }
+
+    func testARemovedDeviceIsOutAtOnce() async throws {
+        let (_, controller, window, space, _, _) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        let device = try XCTUnwrap(RemoteHost.shared.devices.first)
+        RemoteHost.shared.remove(device.id)
+        _ = await waitUntil(timeout: 5) { link.state == .trouble(.removed) }
+        XCTAssertEqual(link.state, .trouble(.removed))
+        window.layoutIfNeeded()
+        XCTAssertTrue(controller.isShowingRemoteProject, "the page stays to be read")
+        XCTAssertTrue(controller.remotePage.banner.hasText)
+        // It has to ask again, and No is no.
+        link.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        let asking = try XCTUnwrap(RemoteHost.shared.asking)
+        RemoteHost.shared.answer(allow: false, code: asking.code)
+        _ = await waitUntil(timeout: 5) { link.state == .trouble(.denied) }
+        XCTAssertEqual(link.state, .trouble(.denied))
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    func testNothingComesInWithSharingOff() async throws {
+        _ = try await machinesRig()
+        RemoteHost.shared.setSharing(false)
+        let machine = RemoteMachine(name: "mini", address: "mini")
+        RemoteMachines.shared.add(machine, link: nil)
+        let link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))
+        _ = await waitUntil(timeout: 5) { link.state == .trouble(.sharingOff) }
+        XCTAssertEqual(link.state, .trouble(.sharingOff))
+        XCTAssertNil(RemoteHost.shared.asking)
+    }
+
+    // MARK: The setup guide
+
+    private var authorizedKeys: String { (try? String(contentsOf: RemoteSetupHost.file, encoding: .utf8)) ?? "" }
+
+    /// Both halves, from "Set Up This Mac" to the projects in the sidebar.
+    func testTheGuideConnectsTwoMacs() async throws {
+        let (_, controller, window, _, _, _) = try await machinesRig()
+        RemoteHost.shared.setSharing(false)
+        try FileManager.default.createDirectory(at: RemoteSetupHost.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "ssh-ed25519 AAAAsomebody me@elsewhere\n".write(to: RemoteSetupHost.file, atomically: true, encoding: .utf8)
+        var opened: [String] = []
+        RemoteGuideLinks.onOpen = { opened.append($0.absoluteString) }
+
+        // The other Mac: what is missing can be pressed, and the link comes by itself once it is all there.
+        RemoteChecks.override = RemoteChecks(login: .off, staysAwake: true, agent: "Claude Code", tailscale: .missing)
+        RemoteShareGuide.show(in: window)
+        let host = try XCTUnwrap(RemoteShareGuide.shown)
+        _ = await waitUntil(timeout: 5) { host.checks != nil }
+        let hostWindow = try XCTUnwrap(host.view.window)
+        XCTAssertNil(RemoteSetupHost.shared.link)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.host.loginButton", in: hostWindow))
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertTrue(opened.first?.contains("Services_RemoteLogin") ?? false)
+        saveSnapshot(window: hostWindow, "machines-guide-host-checks")
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: "Claude Code", tailscale: .missing)
+        _ = await waitUntil(timeout: 6) { RemoteSetupHost.shared.hasOpenLink && self.driver.findView(identifier: "aere.guide.host.copy", in: hostWindow) != nil }
+        let link = try XCTUnwrap(RemoteSetupHost.shared.link)
+        XCTAssertTrue(RemoteHost.shared.isSharing)
+        XCTAssertTrue(authorizedKeys.hasPrefix("ssh-ed25519 AAAAsomebody me@elsewhere\nrestrict,expiry-time="), "the person's own keys stay first and whole")
+        saveSnapshot(window: hostWindow, "machines-guide-host-link")
+        hostWindow.sheetParent?.endSheet(hostWindow)
+
+        // This Mac.
+        RemoteJoinGuide.show(in: window)
+        let guide = try XCTUnwrap(RemoteJoinGuide.shown)
+        let guideWindow = try XCTUnwrap(guide.view.window)
+        saveSnapshot(window: guideWindow, "machines-guide-join-ask")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.home", in: guideWindow))
+        XCTAssertEqual(guide.page, .other)
+        guide.take("hello")
+        XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.problem", in: guideWindow), "it says what is wrong and stays")
+        saveSnapshot(window: guideWindow, "machines-guide-join-other")
+        guide.take("Here it is:\n" + link.text)
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && guide.link?.state == .waiting(code: RemoteHost.shared.asking?.code ?? "") }
+        let asking = try XCTUnwrap(RemoteHost.shared.asking)
+        XCTAssertTrue(asking.usedSetupLink)
+        XCTAssertEqual((driver.findView(identifier: "aere.guide.join.code", in: guideWindow) as? NSTextField)?.stringValue, asking.code)
+        XCTAssertEqual(host.page, .allow(code: asking.code), "the guide there asks too")
+        saveSnapshot(window: guideWindow, "machines-guide-join-code")
+        XCTAssertEqual(RemoteMachines.shared.list, [], "not in the list before it is allowed")
+        RemoteHost.shared.answer(allow: true, code: asking.code)
+        _ = await waitUntil(timeout: 5) { guide.page == .done }
+        XCTAssertEqual(guide.page, .done)
+        XCTAssertEqual(host.page, .done(name: "Mac mini"))
+        XCTAssertEqual(RemoteMachines.shared.list.map(\.name), ["Mac mini"])
+        let lines = authorizedKeys.split(separator: "\n")
+        XCTAssertEqual(lines.count, 2, "the link's key is out, this Mac's own is in")
+        XCTAssertTrue(lines.last?.contains(" aere-device-") ?? false)
+        XCTAssertFalse(authorizedKeys.contains("expiry-time"))
+        guard case .success(let secret?) = await RemoteMac.keys.secret(RemoteKeyName.ssh(RemoteMachines.shared.list[0].id)), let key = RemoteSSHKey(secret: secret) else {
+            return XCTFail("this Mac keeps its key")
+        }
+        XCTAssertTrue(authorizedKeys.contains(key.publicLine))
+        saveSnapshot(window: guideWindow, "machines-guide-join-done")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.close", in: guideWindow))
+        XCTAssertNil(RemoteJoinGuide.shown)
+        XCTAssertEqual(controller.rootView.sidebar.projectSection.machineViews.count, 1)
+
+        // Taken off there, its key goes too, and only its own.
+        RemoteHost.shared.remove(try XCTUnwrap(RemoteHost.shared.devices.first).id)
+        XCTAssertEqual(authorizedKeys, "ssh-ed25519 AAAAsomebody me@elsewhere\n")
+    }
+
+    func testLeavingTheGuideLeavesNothingBehind() async throws {
+        let (_, _, window, _, _, _) = try await machinesRig()
+        guard case .success(let link) = await RemoteSetupHost.shared.makeLink(tailscale: []) else { return XCTFail("no link") }
+        RemoteJoinGuide.show(in: window)
+        let guide = try XCTUnwrap(RemoteJoinGuide.shown)
+        // For anywhere, a link that only works at home is said before it is used.
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: nil, tailscale: .on(["book.tail1.ts.net"]))
+        guide.pick(.away)
+        _ = await waitUntil(timeout: 5) { guide.page == .other }
+        guide.take(link.text)
+        let guideWindow = try XCTUnwrap(guide.view.window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.homeOnly", in: guideWindow))
+        XCTAssertNil(guide.link)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.homeOnly", in: guideWindow))
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.close", in: guideWindow))
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking == nil }
+        XCTAssertNil(RemoteHost.shared.asking, "the question there goes with it")
+        XCTAssertEqual(RemoteMachines.shared.list, [])
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    func testYourMachinesInSettings() async throws {
+        _ = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        let page = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
+        XCTAssertEqual(page.machineRows.map(\.name), ["Mac mini"])
+        XCTAssertEqual(page.machineRows.first?.notes.first?.stringValue, "Connected. mini")
+        XCTAssertEqual(page.deviceRows.count, 1)
+        page.rowSet.toggles["aere.settings.machines.shares"]?.performClick(nil)
+        XCTAssertFalse(RemoteHost.shared.isSharing)
+        _ = await waitUntil(timeout: 5) { link.state == .trouble(.sharingOff) }
+        XCTAssertTrue(page.machineRows.first?.notes.first?.stringValue.contains("doesn\u{2019}t open its projects") ?? false)
+        RemoteSettings.testName = "Studio"
+        RemoteSettings.rename(machine, in: nil)
+        RemoteSettings.testName = nil
+        XCTAssertEqual(page.machineRows.map(\.name), ["Studio"])
+        RemoteMachines.shared.remove(machine.id)
+        XCTAssertEqual(page.machineRows.count, 0)
+        XCTAssertNil(RemoteMachines.shared.link(machine.id))
+    }
+}

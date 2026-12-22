@@ -55,14 +55,18 @@ enum AgentBridgeFeature {
             try AgentBridgeServer.shared.start(path: path)
             lastStartError = nil
             RemoteAwake.shared.follow()
+            RemoteSetupHost.shared.cleanUpAtLaunch()
         } catch {
             lastStartError = "\(error)"
             log.error("Agent socket didn't start: \(String(describing: error), privacy: .public)")
         }
+        // (Your Machines) The other Macs in the list. Needs no socket of this one.
+        RemoteMachines.shared.follow()
     }
 
     static func stop() {
         RemoteHost.shared.endAll(.agentsOff)
+        RemoteMachines.shared.follow()
         RemoteAwake.shared.follow()
         AgentBridgeServer.shared.stop()
         AgentBridgeCLI.shared.closeAll()
@@ -76,6 +80,7 @@ enum AgentBridgeFeature {
     static func resetForTests() {
         RemoteHost.shared.resetForTests()
         RemoteSetupHost.shared.resetForTests()
+        RemoteMachines.shared.resetForTests()
         AgentBridgeServer.shared.resetForTests()
         AgentBridgeCLI.shared.resetForTests()
         AgentBridgeConsent.shared.resetForTests()

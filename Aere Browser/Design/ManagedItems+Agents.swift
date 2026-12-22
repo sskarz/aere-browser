@@ -262,6 +262,32 @@ nonisolated extension ManagedItems {
             sources: [.row("AgentsActiveSessionsSection.Row"), .row("AgentPaneExternalRow")]
         ),
         .init(
+            name: "Another Mac",
+            found: "Settings ▸ Your Machines; its name on the Agents side of the sidebar, over its projects.",
+            made: "Add a Machine… in Settings ▸ Your Machines, a guide.",
+            opened: "Click one of its projects in the sidebar.",
+            renamed: "Rename… in its Options menu, or on right-click in the sidebar.",
+            closed: "⌘W or ⌘[ on its project’s page.",
+            removed: "Remove… in its Options menu, or on right-click in the sidebar.",
+            removal: .confirm(because: "The key made for it goes, so it has to be set up again. Nothing on that Mac changes."),
+            sources: [],
+            noSource: "Kept in this Mac’s settings; its rows are the ones every Settings page has.",
+            noRow: "Its row has an Options menu, and the same menu is on right-click in the sidebar."
+        ),
+        .init(
+            name: "Mac that may open this one’s projects",
+            found: "Settings ▸ Your Machines, “Allowed on this Mac”.",
+            made: "It asks, and you press Allow.",
+            opened: nil,
+            renamed: nil,
+            closed: nil,
+            removed: "Remove… on its row.",
+            removal: .confirm(because: "It is cut off at once and has to be allowed again."),
+            sources: [],
+            noSource: "Kept in this Mac’s settings; its rows are the ones every Settings page has.",
+            noRow: "A line with one button."
+        ),
+        .init(
             name: "Activity log",
             found: "Settings ▸ AI Agents, “Activity log”.",
             made: "Aere writes down what agents do.",

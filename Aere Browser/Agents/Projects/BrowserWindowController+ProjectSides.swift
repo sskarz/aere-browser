@@ -41,6 +41,7 @@ extension BrowserWindowController {
     /// threads under its row.
     func openProjectPage(_ id: UUID?) {
         guard projectSide != nil else { return }
+        leaveRemoteProject()
         AereProjects.setOpenProject(id, in: currentSpace.id)
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
         let pane = agentPaneController
@@ -59,6 +60,9 @@ extension BrowserWindowController {
     func setProjectSide(_ side: ProjectSide) {
         guard projectSide != nil else { return }
         let space = currentSpace.id
+        // (Your Machines) ⌘J and back shows another Mac's project again.
+        let remoteOpen = side == .agents && remote.space == space ? remote.open : nil
+        defer { if let remoteOpen { openRemoteProject(remoteOpen.project, on: remoteOpen.machine, thread: remoteOpen.thread) } }
         ProjectSides.set(side, for: space)
         if side == .tabs {
             if hasAgentPaneController { agentPaneController.leaveDesk() }

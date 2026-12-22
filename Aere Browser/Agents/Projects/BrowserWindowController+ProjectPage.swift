@@ -151,7 +151,7 @@ extension BrowserWindowController {
 
     /// The window shows a project's page (its header and panel).
     var showsProjectPage: Bool {
-        openProjectID != nil && projectDeskStorage?.showsThreads == true && showsProjectDesk && projectDeskStorage?.superview != nil
+        !isShowingRemoteProject && openProjectID != nil && projectDeskStorage?.showsThreads == true && showsProjectDesk && projectDeskStorage?.superview != nil
     }
 
     /// The open project's thread open in the panel (nil: the panel shows its list, or no project's page).

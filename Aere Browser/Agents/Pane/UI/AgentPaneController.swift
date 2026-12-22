@@ -372,7 +372,7 @@ final class AgentPaneController {
 
     /// The pane's chat is in view (its window's chat side, or the panel, shows it).
     var isChatInView: Bool {
-        guard let browser, isOpen, browser.window?.isVisible ?? false else { return false }
+        guard let browser, isOpen, browser.window?.isVisible ?? false, !browser.isShowingRemoteProject else { return false }
         if isThreadPane { return browser.isShowingAgentChat && view.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false }
         if isDesk, browser.projectDeskStorage?.showsOnlyPanel == true { return false }
         return !isInTab || browser.isShowingAgentChat

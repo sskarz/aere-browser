@@ -69,15 +69,20 @@ final class RemoteSetupHost {
         RemoteHost.shared.changed()
     }
 
+    /// Aere quit or crashed while a link was open: its key ran out or soon will, and its line goes now.
+    func cleanUpAtLaunch() {
+        if link == nil { withdrawLink() }
+    }
+
     /// The device that came in with the link, after the person allowed it, says which key it will use from now on.
     func register(_ key: String, device: String) -> String? {
         guard hasOpenLink else { return "The setup link ran out. Make a new one on that Mac." }
         guard let helper = Self.helperPath(), let line = RemoteAuthorizedKeys.line(key: key, helperPath: helper, device: device) else {
             return "That Mac couldn't remember this one."
         }
-        let isWritten = Self.edit { 
+        let isWritten = Self.edit {
             RemoteAuthorizedKeys.adding(Self.asBytes(line), to: RemoteAuthorizedKeys.removingSetup(from: RemoteAuthorizedKeys.removing(device: device, from: $0)))
-         }
+        }
         guard isWritten else { return "That Mac couldn't remember this one." }
         // It worked once: that was it.
         withdrawLink()

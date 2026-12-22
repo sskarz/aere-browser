@@ -1,0 +1,370 @@
+//
+//  RemoteProjectView.swift
+//  Aere Browser
+//
+//  (Your Machines, step 1, 2026-12-22) A project that lives on another Mac, as a page of this window: its header with
+//  "On Mac mini", its coordinator's chat, and its threads beside it; a thread opens in the list's place. While that Mac can't
+//  be reached everything stays readable under a line that says how old it is.
+//
+//    `aere.remote.page`, `.machine` ("On Mac mini"), `.needsYou`, `.threads` (narrow windows), `.threadList`,
+//    `.row.<n>`, `.back`, `.banner`, `.banner.help`
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+
+final class RemoteProjectView: FlippedDrawnView {
+    struct Shown: Equatable {
+        var machine: UUID
+        var project: UUID
+        /// The thread open in the list's place.
+        var thread: UUID?
+    }
+
+    private(set) var shown: Shown?
+    let coordinator = RemoteChatView(isThread: false)
+    let thread = RemoteChatView(isThread: true)
+    let list = RemoteThreadList(frame: .zero)
+    let banner = RemoteBannerView(frame: .zero)
+    private let stamp = ProjectIconView(frame: .zero)
+    private let nameLabel = NSTextField(labelWithString: "")
+    let machineLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary, weight: .medium)
+    private let threadLabel = NSTextField(labelWithString: "")
+    private let threadLogo = AgentBrandLogoView(logo: nil, size: 18)
+    let backButton = ScribbleIconButton(glyph: .back, identifier: "aere.remote.back", label: "Back to the threads")
+    private(set) var threadsButton: ScribbleNSButton!
+    /// A narrow window shows the chat or the panel, not both.
+    private var showsPanelInNarrow = false
+    var onOpenLink: ((URL) -> Void)?
+    var onNotice: ((String) -> Void)?
+    var onHelp: ((RemoteTroubleText.Help, UUID) -> Void)?
+    /// Another thread is open, or none.
+    var onThread: (() -> Void)?
+
+    static let headerHeight: CGFloat = 52
+    static let panelWidth: CGFloat = 400
+    static let narrow: CGFloat = 760
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.remote.page", label: "Project on another Mac")
+        nameLabel.font = AereTheme.nsTitleFont(size: 17, weight: .semibold)
+        nameLabel.textColor = AereTheme.Swatch.ink.nsColor
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        ScribbleLabels.identify(nameLabel, "aere.remote.page.name")
+        ScribbleLabels.identify(machineLabel, "aere.remote.page.machine")
+        machineLabel.lineBreakMode = .byTruncatingTail
+        threadLabel.font = AereTheme.nsBodyFont(size: 14, weight: .semibold)
+        threadLabel.textColor = AereTheme.Swatch.ink.nsColor
+        threadLabel.lineBreakMode = .byTruncatingTail
+        ScribbleLabels.identify(threadLabel, "aere.remote.page.threadTitle")
+        backButton.target = self
+        backButton.action = #selector(backPressed)
+        backButton.toolTip = "Back to the threads (Esc)"
+        threadsButton = ScribbleNSButton.flat("Threads", identifier: "aere.remote.page.threads", target: self, action: #selector(threadsPressed))
+        list.onOpen = { [weak self] id in self?.openThread(id) }
+        for chat in [coordinator, thread] {
+            chat.onOpenThread = { [weak self] id in self?.openThread(id) }
+            chat.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+            chat.onNotice = { [weak self] text in self?.onNotice?(text) }
+        }
+        banner.onHelp = { [weak self] help in
+            guard let self, let machine = self.shown?.machine else { return }
+            self.onHelp?(help, machine)
+        }
+        [coordinator, list, thread, banner, stamp, nameLabel, machineLabel, threadsButton, backButton, threadLogo, threadLabel].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: What it shows
+
+    func show(_ new: Shown?) {
+        if new?.project != shown?.project || new?.machine != shown?.machine { showsPanelInNarrow = false }
+        shown = new
+        refresh()
+    }
+
+    private var link: RemoteMachineLink? { shown.flatMap { RemoteMachines.shared.link($0.machine) } }
+
+    func refresh() {
+        guard let shown else {
+            coordinator.show(nil, link: nil)
+            thread.show(nil, link: nil)
+            return
+        }
+        let link = link, machine = RemoteMachines.shared.machine(shown.machine), project = link?.project(shown.project)
+        let name = machine?.name ?? "that Mac"
+        stamp.icon = RemoteIn.icon(project?.icon)
+        nameLabel.stringValue = project?.name ?? "This project isn\u{2019}t there any more"
+        machineLabel.stringValue = "On \(name)"
+        machineLabel.toolTip = "This project\u{2019}s agents and files are on \(name)."
+        setAccessibilityLabel("\(nameLabel.stringValue), on \(name)")
+        coordinator.show(project == nil ? nil : .init(machine: shown.machine, project: shown.project, chat: project?.coordinator?.id, isCoordinator: true), link: link)
+        let open = shown.thread.flatMap { id in project?.threads.first { $0.id == id } }
+        thread.show(shown.thread.map { .init(machine: shown.machine, project: shown.project, chat: $0, isCoordinator: false) }, link: link)
+        let title = open.map { [$0.label, $0.title].compactMap { $0 }.joined(separator: " \u{00B7} ") }
+        threadLabel.stringValue = title ?? (shown.thread == nil ? "Threads" : "Thread")
+        threadLogo.logo = open.flatMap { AgentBrandLogo.forAgent($0.agent) }
+        list.show(project?.threads ?? [])
+        let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
+        threadsButton.title = waiting > 0 ? "Threads \u{00B7} \(waiting) need you" : "Threads"
+        banner.show(link: link, name: name, usesOwnKey: machine?.ownKey != nil)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    func openThread(_ id: UUID?) {
+        guard var next = shown, next.thread != id else {
+            if id != nil { showsPanelInNarrow = true; needsLayout = true }
+            return
+        }
+        if let id {
+            // The coordinator's own chat is here already.
+            guard link?.project(next.project)?.coordinator?.id != id else { return }
+            guard link?.project(next.project)?.threads.contains(where: { $0.id == id }) == true else {
+                onNotice?("That thread isn\u{2019}t on \(link?.name ?? "that Mac") any more.")
+                return
+            }
+        }
+        let hadKeyboard = thread.hasKeyboard
+        next.thread = id
+        shown = next
+        if id != nil { showsPanelInNarrow = true }
+        refresh()
+        layoutSubtreeIfNeeded()
+        if id != nil { thread.focus() } else if hadKeyboard { coordinator.focus() }
+        onThread?()
+    }
+
+    /// Esc, ⌘[: the innermost thing closes. False: nothing was open.
+    func back() -> Bool {
+        if shown?.thread != nil { openThread(nil); return true }
+        if isNarrow, showsPanelInNarrow { threadsPressed(); return true }
+        return false
+    }
+
+    @objc private func backPressed() { _ = back() }
+    @objc private func threadsPressed() {
+        showsPanelInNarrow.toggle()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if !showsPanelInNarrow { coordinator.focus() }
+    }
+
+    /// "Field Notes, on Mac mini", for the window.
+    var title: String { nameLabel.stringValue.isEmpty ? "Aere" : "\(nameLabel.stringValue), \(machineLabel.stringValue.replacingOccurrences(of: "On ", with: "on ", options: .anchored))" }
+
+    func focus() { shown?.thread != nil && !thread.isHidden ? thread.focus() : coordinator.focus() }
+
+    // MARK: Layout
+
+    private var isNarrow: Bool { bounds.width < Self.narrow }
+    private var panelX: CGFloat { isNarrow ? 0 : bounds.width - Self.panelWidth }
+
+    override func layout() {
+        super.layout()
+        let header = Self.headerHeight
+        let showsPanel = !isNarrow || showsPanelInNarrow, showsChat = !isNarrow || !showsPanelInNarrow
+        let chatRight = isNarrow ? bounds.width : panelX
+        stamp.frame = NSRect(x: 20, y: 15, width: 22, height: 22)
+        threadsButton.isHidden = !isNarrow || showsPanelInNarrow
+        let buttonWidth = threadsButton.isHidden ? 0 : ceil(threadsButton.intrinsicContentSize.width)
+        if !threadsButton.isHidden { threadsButton.frame = NSRect(x: chatRight - 16 - buttonWidth, y: 13, width: buttonWidth, height: 26) }
+        let room = max(40, chatRight - 52 - 20 - buttonWidth)
+        let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
+        nameLabel.frame = NSRect(x: 52, y: 14, width: nameWidth, height: 24)
+        machineLabel.frame = NSRect(x: 52 + nameWidth + 10, y: 19, width: max(0, room - nameWidth - 10), height: 16)
+        for view in [stamp, nameLabel, machineLabel] as [NSView] { view.isHidden = !showsChat }
+        var top = header
+        banner.isHidden = !banner.hasText
+        if banner.hasText {
+            let height = banner.height(forWidth: bounds.width)
+            banner.frame = NSRect(x: 0, y: top, width: bounds.width, height: height)
+            top += height
+        }
+        coordinator.isHidden = !showsChat
+        coordinator.frame = NSRect(x: 0, y: top, width: chatRight, height: max(0, bounds.height - top))
+        let isThreadOpen = shown?.thread != nil
+        backButton.isHidden = !showsPanel || (!isThreadOpen && !isNarrow)
+        threadLogo.isHidden = !showsPanel || threadLogo.logo == nil
+        threadLabel.isHidden = !showsPanel
+        list.isHidden = !showsPanel || isThreadOpen
+        thread.isHidden = !showsPanel || !isThreadOpen
+        guard showsPanel else { return }
+        var x = panelX + 12
+        if !backButton.isHidden { backButton.frame = NSRect(x: x, y: 12, width: 28, height: 28); x += 34 }
+        if !threadLogo.isHidden { threadLogo.frame = NSRect(x: x, y: 17, width: 18, height: 18); x += 26 }
+        threadLabel.frame = NSRect(x: x, y: 17, width: max(0, bounds.width - x - 16), height: 18)
+        let panel = NSRect(x: panelX, y: top, width: bounds.width - panelX, height: max(0, bounds.height - top))
+        list.frame = panel
+        thread.frame = panel
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fill(bounds)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        if !isNarrow {
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fill(NSRect(x: panelX, y: 0, width: bounds.width - panelX, height: bounds.height))
+            ctx.move(to: CGPoint(x: panelX + 0.5, y: 0))
+            ctx.addLine(to: CGPoint(x: panelX + 0.5, y: bounds.height))
+        }
+        ctx.move(to: CGPoint(x: 0, y: Self.headerHeight - 0.5))
+        ctx.addLine(to: CGPoint(x: bounds.width, y: Self.headerHeight - 0.5))
+        ctx.strokePath()
+    }
+}
+
+/// The threads of a project on another Mac: the threads panel's own headings and rows, to look at and open.
+final class RemoteThreadList: FlippedView {
+    private let scroll = NSScrollView()
+    private let document = FlippedView()
+    private let empty = SettingsText.wrapping(ScribbleLabels.body("Threads the coordinator starts show up here.", size: 12.5))
+    private(set) var rows: [ProjectThreadsRowView] = []
+    private var headings: [ProjectThreadsHeadingView] = []
+    private var threads: [RemoteThread] = []
+    private var folded: Set<ProjectThreadsModel.Group> = [.resolved]
+    /// Headings and rows from top to bottom.
+    private var pieces: [NSView] = []
+    /// The questions whose ring was drawn already.
+    private var ringed: Set<String> = []
+    var onOpen: ((UUID) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.remote.page.threadList", label: "Threads")
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.documentView = document
+        empty.alignment = .center
+        [scroll, empty].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(_ threads: [RemoteThread]) {
+        guard threads != self.threads || pieces.isEmpty else { return }
+        self.threads = threads
+        rebuild()
+    }
+
+    private func rebuild() {
+        pieces.forEach { $0.removeFromSuperview() }
+        pieces = []
+        var oldRows = rows
+        rows = []
+        headings = []
+        let model = ProjectThreadsModel(rows: threads.map { RemoteIn.row($0, isSelected: false) })
+        for group in ProjectThreadsModel.Group.allCases {
+            let inGroup = model.rows(in: group)
+            guard !inGroup.isEmpty else { continue }
+            let heading = ProjectThreadsHeadingView(), isFolded = folded.contains(group)
+            heading.configure(group: group, count: inGroup.count, folded: isFolded)
+            heading.onPress = { [weak self] in
+                guard let self else { return }
+                self.folded.formSymmetricDifference([group])
+                self.rebuild()
+            }
+            headings.append(heading)
+            pieces.append(heading)
+            guard !isFolded else { continue }
+            for row in inGroup {
+                let view = oldRows.popLast() ?? ProjectThreadsRowView()
+                var ring = ProjectThreadsRowView.Ring.none
+                if row.group == .needsYou { ring = ringed.insert(row.question ?? row.id.key.uuidString).inserted ? .play : .still }
+                view.configure(row, identifier: "aere.remote.page.row.\(rows.count)", query: "", ring: ring)
+                view.onOpen = { [weak self] in self?.onOpen?(row.id.key) }
+                rows.append(view)
+                pieces.append(view)
+            }
+        }
+        pieces.forEach(document.addSubview)
+        empty.isHidden = !threads.isEmpty
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        scroll.frame = bounds
+        let width = scroll.contentSize.width
+        var y: CGFloat = 6
+        for piece in pieces {
+            let height = (piece as? ProjectThreadsRowView).map { ProjectThreadsRowView.height(for: $0.row, width: width) } ?? 32
+            piece.frame = NSRect(x: 0, y: y, width: width, height: height)
+            y += height
+        }
+        document.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 12, scroll.contentSize.height))
+        empty.frame = NSRect(x: 30, y: 60, width: max(0, bounds.width - 60), height: 40)
+    }
+}
+
+/// "Mac mini isn't reachable · This is how it looked at 4:12 PM."
+final class RemoteBannerView: FlippedDrawnView {
+    private let label = SettingsText.wrapping(ScribbleLabels.body("", size: 12.5, swatch: .ink))
+    private(set) var button: ScribbleNSButton!
+    private var help: RemoteTroubleText.Help = .tryAgain
+    var onHelp: ((RemoteTroubleText.Help) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.remote.page.banner")
+        ScribbleLabels.identify(label, "aere.remote.page.banner.text")
+        button = ScribbleNSButton.flat("Try Again", identifier: "aere.remote.page.banner.help", target: self, action: #selector(pressed))
+        [label, button].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var hasText: Bool { !label.stringValue.isEmpty }
+    var text: String { label.stringValue }
+
+    func show(link: RemoteMachineLink?, name: String, usesOwnKey: Bool) {
+        var text = "", next: RemoteTroubleText.Help?
+        let since = link?.staleSince.map { " This is how it looked at \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))." } ?? ""
+        switch link?.state {
+        case .on: break
+        case .waiting(let code): text = "\(name) asks its person to allow this Mac. Both show \(code)."
+        case .connecting(let isAgain): text = (isAgain ? "Connecting to \(name) again\u{2026}" : "Connecting to \(name)\u{2026}") + since
+        case .trouble(let trouble):
+            let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesOwnKey)
+            text = words.title + "." + since + (since.isEmpty ? " " + words.detail : trouble.triesAgain ? " Its agents may still be working." : " " + words.detail)
+            next = words.help
+        case .off, nil: text = "\(name) isn\u{2019}t connected."; next = .tryAgain
+        }
+        label.stringValue = text
+        help = next ?? .tryAgain
+        button.isHidden = next == nil
+        button.title = help.title
+        needsLayout = true
+    }
+
+    @objc private func pressed() { onHelp?(help) }
+
+    private var buttonWidth: CGFloat { button.isHidden ? 0 : ceil(button.intrinsicContentSize.width) + 12 }
+
+    func height(forWidth width: CGFloat) -> CGFloat { max(40, SettingsText.height(label, max(60, width - 40 - buttonWidth)) + 20) }
+
+    override func layout() {
+        super.layout()
+        let width = max(60, bounds.width - 40 - buttonWidth), height = SettingsText.height(label, width)
+        label.frame = NSRect(x: 20, y: floor((bounds.height - height) / 2), width: width, height: height)
+        if !button.isHidden { button.frame = NSRect(x: bounds.width - 20 - buttonWidth + 12, y: floor((bounds.height - 26) / 2), width: buttonWidth - 12, height: 26) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setFillColor(AereTheme.Swatch.rowPicked.cgColor(dark: dark))
+        ctx.fill(bounds)
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.fill(NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
+    }
+}

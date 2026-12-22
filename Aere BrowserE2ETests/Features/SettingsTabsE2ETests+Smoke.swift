@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 extension SettingsTabsE2ETests {
-    private var tabIDs: [String] { ["about", "general", "appearance", "tabs", "search", "shortcuts", "privacy", "passwords", "media", "websites", "ai", "agents"] }
+    private var tabIDs: [String] { ["about", "general", "appearance", "tabs", "search", "shortcuts", "privacy", "passwords", "media", "websites", "ai", "agents", "machines"] }
 
     /// Every `aere.settings.*` id of the plain pages, and the section each belongs in.
     private var placement: [String: String] {
