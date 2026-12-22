@@ -49,6 +49,8 @@ The agreed state is in the tables `sync_records` and `sync_state` (schema 33), w
 
 ## Tests
 
-`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same.
+`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same. That last one runs 6 sequences; `AERE_SEQUENCES` and `AERE_FIRST_SEED` run more or others.
+
+`Aere BrowserE2ETests/Features/Sync/SyncE2ETests` checks the Sync page and every card in a real window, light and dark, against another Mac that is only a ledger. Its pictures are in `docs/pr-screenshots/sync/`.
 
 By hand, two copies of the Dev app on one Mac: start each with `--ui-testing --ui-testing-storage-id=<its own> --sync-practice-cloud=<one folder for both> --sync-mac-name=<its name>`.
