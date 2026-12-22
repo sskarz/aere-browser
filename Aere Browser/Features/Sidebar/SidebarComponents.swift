@@ -1393,6 +1393,7 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
             self.setAccessibilityLabel(title)
             self.toolTip = title
             if self.muteButton.showSound(audible: state.isAudible, muted: state.isAudioMuted) { self.needsLayout = true }
+            self.updateAccessibilityValue()
             // (2026-12-10) The count in the page's own title (not a tidied override), none in incognito.
             let count = self.tab.profile.isIncognito ? nil : UnreadCount.parse(title: state.title)
             if self.unreadBadge.setCount(count) {
@@ -1403,10 +1404,12 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
         }
     }
 
-    /// "selected" and "unread N" for VoiceOver (the badge is a child, and the tile is read as one button).
+    /// "selected", "unread N" and "playing sound" / "muted" for VoiceOver (the tile is read as one button; its menu mutes).
     private func updateAccessibilityValue() {
         let unread = unreadBadge.text.isEmpty ? nil : "unread \(unreadBadge.text)"
-        setAccessibilityValue([isSelected ? "selected" : nil, unread].compactMap { $0 }.joined(separator: ", "))
+        let sound = tab.state.isAudioMuted ? "muted" : (tab.state.isAudible ? "playing sound" : nil)
+        let value = [isSelected ? "selected" : nil, unread, sound].compactMap { $0 }.joined(separator: ", ")
+        if accessibilityValue() as? String != value { setAccessibilityValue(value) }
     }
 
     override func layout() {

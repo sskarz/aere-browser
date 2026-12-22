@@ -991,6 +991,7 @@ final class MediaE2ETests: AereE2ETestCase {
         let muted = await waitUntil { audio.state.isAudioMuted && tile.muteButton.accessibilityValue() as? String == "muted" }
         XCTAssertTrue(muted)
         assertPageMuted(audio, "Muted from the tile")
+        XCTAssertEqual(tile.accessibilityValue() as? String, "muted", "VoiceOver hears it on the tile")
         XCTAssertEqual(browser.selectedTabID, other.id, "The speaker doesn't select the favorite")
         saveSnapshot(of: browser.rootView.sidebar, "favorite-speaker-muted")
 

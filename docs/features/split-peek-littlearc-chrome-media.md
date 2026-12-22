@@ -246,7 +246,7 @@ All fixtures are generated in code. No binary files are checked in.
 | | `testReaderShowsTheArticleOnlyAndIsDisabledElsewhere` | article extraction, disabled on non-article pages, snapshot `m5-reader` |
 | | `testDownloadsPopoverShowsProgressCancelsRevealsAndClears` | progress, cancel removes the partial file, reveal recorded, clear, snapshot `m5-downloads` |
 | | `testSitePermissionDecisionsAreRememberedRevocableAndInspectorIsRequested` | simulated camera/mic requests → prompt → remembered → no prompt next time; revoke; zoom reset; ⌥⌘I recorded; snapshot `m5-site-permissions` |
-| `MediaSmokeE2ETests` | `testMiniPlayerFollowsABackgroundTabControlsItJumpsAndGoesAwayWithTheTab` | background audio keeps playing, bar shows only for undisplayed tabs, play/pause, DOM mute, title jumps, closing the tab hides it, snapshot `m5-media-controls` |
+| `MediaSmokeE2ETests` | `testMiniPlayerFollowsABackgroundTabControlsItJumpsAndGoesAwayWithTheTab` | background audio keeps playing, bar shows only for undisplayed tabs, play/pause, mute (the tab's, shown on its row too), title jumps, closing the tab hides it, snapshot `m5-media-controls` |
 | | `testPictureInPictureFromTheMiniPlayer` | PiP button only for video, enter (`ok`, page sees `enterpictureinpicture`), exit button, `disablepictureinpicture` hides the button and is refused |
 
 ---

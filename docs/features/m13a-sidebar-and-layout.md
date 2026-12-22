@@ -311,7 +311,7 @@ Checked and fine: a redirect-landed home through hibernate/wake and relaunch; mu
 ## Gaps and risks
 
 - **Private WebKit API.** Page mute and `_isPlayingAudio` are private API, guarded and with a fallback. The fallback (DOM `muted`, main frame only) is not exercised by the suite, because the private API is present.
-- **Two mutes.** The mini-player's DOM mute and the row's page mute are still two mechanisms; QA made the mini-player show and lift a page mute (see 2), but a mini-player-only mute shows no row speaker.
+- **One mute.** The row, the tile, the mini-player and the miniplayer all set the tab's page mute (#2344). A page that mutes its own video is separate: it shows no row speaker, and Aere's Unmute lifts it.
 - **QA did not test (and why):**
   - Muting a tab whose video is in Picture in Picture: a PiP window would appear on the owner's desktop.
   - Little Arc isn't a mute target (it has no row, and View ▸ Mute targets the main window's tab); not built.
