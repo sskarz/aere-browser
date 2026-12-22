@@ -351,6 +351,36 @@ extension MotionE2ETests {
         return total == 0 ? 1 : Double(white) / Double(total)
     }
 
+    /// (Perf 2026-12) A tab opened just now shows at once (no paint grace, no fade over the old page); going back to a
+    /// tab already seen still crossfades, and so does a tab that was put to sleep.
+    func aBrandNewTabLandsAtOnceButSwitchingBackBlends() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let a = try await openTabAndWait(fixtureURL("/page-a"))
+        AereMotion.finishAll()
+        let started = container.tabBlendsStarted, fresh = container.freshTabsShownWithoutBlend
+        let b = try browser.openTab(url: fixtureURL("/page-b"))
+        XCTAssertEqual(browser.selectedTab?.id, b.id)
+        XCTAssertFalse(container.hasTabBlend, "a brand-new tab is not held under the old page")
+        XCTAssertNil(container.blendGhostWebView)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1, accuracy: 0.01, "the new tab is fully shown at once")
+        XCTAssertEqual(container.tabBlendsStarted, started)
+        XCTAssertEqual(container.freshTabsShownWithoutBlend, fresh + 1)
+        XCTAssertTrue(await waitForLoad(of: b))
+        AereMotion.finishAll()
+        browser.selectTab(id: a.id)
+        XCTAssertTrue(container.hasTabBlend, "going back to a tab already seen still crossfades")
+        XCTAssertEqual(container.tabBlendsStarted, started + 1)
+        AereMotion.finishAll()
+        browser.selectTab(id: b.id)
+        XCTAssertTrue(container.hasTabBlend, "the new tab, once seen, crossfades like any other")
+        AereMotion.finishAll()
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1)
+        XCTAssertEqual(container.tabBlendsStarted, container.tabBlendsFinished)
+    }
+
     func rapidSwitchingNeverPilesUpGhosts() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser

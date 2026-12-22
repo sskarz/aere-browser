@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import Foundation
+import JavaScriptCore
 import XCTest
 
 /// (Unit tier) Filter-list rules without WebKit: the list detail text and site-hiding shards. From
@@ -89,5 +90,44 @@ final class ContentBlockingUnitTests: AereUnitTestCase {
         XCTAssertTrue(settings.putBack(first), "Already back")
         XCTAssertEqual(settings.customFilterListURLs, urls)
         XCTAssertEqual(settings.listOverrides[urls[1]], false)
+    }
+
+    // MARK: Page speed 2026-12-18 (the page scripts' run schedules)
+
+    /// A JavaScript syntax check without running the script (JavaScriptCore parses a function it never calls).
+    private func syntaxError(in source: String) -> String? {
+        let context = JSContext()!
+        var message: String?
+        context.exceptionHandler = { _, exception in message = exception?.toString() }
+        context.evaluateScript("(function () {\n" + source + "\n})")
+        return message
+    }
+
+    /// The procedural-selector script parses, runs at most once per animation frame with a cost-based spacing, and only
+    /// watches text changes when a rule needs them; a page with style rules only gets the light observer.
+    func testExtendedCssScriptIsThrottledAndParses() throws {
+        let proc = ExtendedCssRule(rawContent: "example.test#?#div:has-text(Ad)", selector: "div:has-text(Ad)", style: nil,
+                                   isException: false, isExtended: true, permittedDomains: ["example.test"],
+                                   restrictedDomains: [], pathRegex: nil)
+        let style = ExtendedCssRule(rawContent: "example.test##.x:style(color: red)", selector: ".x", style: "color: red",
+                                    isException: false, isExtended: false, permittedDomains: ["example.test"],
+                                    restrictedDomains: [], pathRegex: nil)
+        let source = try XCTUnwrap(ExtendedCssEngine.userScript(for: [proc, style])?.source)
+        XCTAssertNil(syntaxError(in: source))
+        XCTAssertTrue(source.contains("requestAnimationFrame"))
+        XCTAssertTrue(source.contains("lastCost * 8"))
+        XCTAssertTrue(source.contains("characterData: watchesText"))
+        XCTAssertFalse(source.contains("characterData: true"), "text changes are watched only for text rules")
+        XCTAssertFalse(source.contains("}, 0);"), "no re-run after every mutation batch")
+    }
+
+    /// The cookie-banner script parses; ordinary sub-frames only probe (0, 1.2, 3.5, 6.5 s) and the test schedule
+    /// scales those probes with everything else.
+    func testCookieBannerScriptProbesSubFramesAndItsTestScheduleScalesTheProbes() throws {
+        XCTAssertNil(syntaxError(in: CookieBannerScript.source))
+        XCTAssertTrue(CookieBannerScript.source.contains("const FRAME_PROBES = [1200, 2300, 3000];"))
+        let scaled = try XCTUnwrap(CookieBannerScript.testSource(timeScale: 0.2), "the test schedule's targets are all in the script")
+        XCTAssertNil(syntaxError(in: scaled))
+        XCTAssertTrue(scaled.contains("const FRAME_PROBES = [240, 460, 600];"))
     }
 }

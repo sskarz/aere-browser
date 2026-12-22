@@ -97,7 +97,11 @@ final class WebViewHostContainerView: NSView {
         finishTabBlend()
         landSplitCollapse()
         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
-        let outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
+        // (Perf 2026-12) A brand-new tab lands at once, as in Safari and Chrome: holding it under the old page for the
+        // paint grace and then fading it in kept a fresh tab off screen ~60-80 ms longer than the page needed.
+        let freshTab = tab.map(isBrandNewTab) ?? false
+        if let tab { noteShown(tab) }
+        let outgoing = (suppressNextTabBlend || freshTab) ? nil : outgoingPageForBlend(to: tab)
         removeEasel()
         showPrimary(tab)
         if isTransitioning { paintBackdrop() }
@@ -494,6 +498,26 @@ final class WebViewHostContainerView: NSView {
         var timeout: DispatchWorkItem?
     }
     private var tabBlend: TabBlend?
+    /// Tabs this card has shown full-card at least once (perf: a tab seen for the first time skips the blend).
+    private var shownTabIDs = Set<UUID>()
+    /// Tab switches that skipped the blend because the tab was brand new (tests).
+    private(set) var freshTabsShownWithoutBlend = 0
+
+    /// A tab the person has never looked at in this card, with nothing to go Back to and not asleep: one just opened
+    /// (⌘T, a link opened in a new tab). A restored or woken tab is not new, so its switch keeps the blend that
+    /// covers its first paint.
+    private func isBrandNewTab(_ tab: BrowserTabHandle) -> Bool {
+        guard !shownTabIDs.contains(tab.id) else { return false }
+        let state = tab.state
+        return !state.isHibernated && !state.canGoBack
+    }
+
+    private func noteShown(_ tab: BrowserTabHandle) {
+        if isBrandNewTab(tab), primaryPane.hostedTab != nil { freshTabsShownWithoutBlend += 1 }
+        // Bounded: ids of long-closed tabs are dropped, which only means such a tab, if it came back, would blend.
+        if shownTabIDs.count > 4_096 { shownTabIDs.removeAll(keepingCapacity: true) }
+        shownTabIDs.insert(tab.id)
+    }
     /// Tab-switch blends started / finished (tests).
     private(set) var tabBlendsStarted = 0
     private(set) var tabBlendsFinished = 0
