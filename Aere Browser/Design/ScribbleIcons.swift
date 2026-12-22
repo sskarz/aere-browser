@@ -737,7 +737,7 @@ nonisolated enum ScribbleGlyph: String {
 /// (M15b) Not final: `ExtensionToolbarButton` adds a badge.
 /// (#1033) Setters redraw only when the value changed: a tab switch sets every header button's state, and equal
 /// values used to redraw 8–9 buttons per switch.
-class ScribbleIconButton: ScribbleDrawnButton {
+class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     var glyph: ScribbleGlyph { didSet { if glyph != oldValue { needsDisplay = true } } }
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
     var glyphColor: AereTheme.Swatch = .ink { didSet { if glyphColor != oldValue { needsDisplay = true } } }
@@ -771,9 +771,30 @@ class ScribbleIconButton: ScribbleDrawnButton {
     /// (a finished download's "Show in Finder", Play / Pause, Mute / Unmute, Cancel / Close) kept showing its first
     /// label on hover. A tooltip set on purpose to something else (with a shortcut, say) is left alone.
     override func setAccessibilityLabel(_ label: String?) {
-        let mirrored = toolTip == nil || toolTip == accessibilityLabel()
+        let words = hasHoverTip ? hoverWords : toolTip, mirrored = words == nil || words == accessibilityLabel()
         super.setAccessibilityLabel(label)
         if mirrored { toolTip = label }
+    }
+
+    /// (Tips from Cue) Its words show in a hover tip: the plain tooltip stays away, whoever sets it, and VoiceOver keeps them.
+    var hasHoverTip = false {
+        didSet {
+            guard hasHoverTip, !oldValue else { return }
+            let words = super.toolTip
+            toolTip = words
+        }
+    }
+    private(set) var hoverWords: String?
+
+    override var toolTip: String? {
+        get { super.toolTip }
+        set {
+            guard hasHoverTip else { return super.toolTip = newValue }
+            if super.toolTip != nil { super.toolTip = nil }
+            guard newValue != hoverWords else { return }
+            hoverWords = newValue
+            setAccessibilityHelp(newValue)
+        }
     }
 
     override var isFlipped: Bool { true }

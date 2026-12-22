@@ -44,6 +44,7 @@ extension AereAppController {
 
     /// The practice window folds itself away and the person's own window is back.
     private func endFiveMoves(_ outcome: PracticeWalk.Outcome, practice: BrowserWindowController?, home: BrowserWindowController?) {
+        AereTips.book.rest(until: Date().addingTimeInterval(TipBook.afterFiveMoves))
         let front = home.flatMap { home in browserControllers.contains { $0 === home } ? home : nil }
         let show = { [weak self] in
             guard let browser = front ?? self?.orderedBrowserControllers.first(where: { !$0.isIncognito }) ?? self?.openBrowserWindow() else { return }

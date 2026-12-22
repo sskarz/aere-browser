@@ -50,6 +50,7 @@ extension PictureKit {
         case .handoff: handoff()
         case .reduceMotion: lessMotion()
         case .smoothScrolling: smoothScrolling()
+        case .cueTips: cueTips(isAsleep: AereSettings.shared.tipsMode == .off)
         }
     }
 

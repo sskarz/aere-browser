@@ -267,6 +267,9 @@ final class ItemDeleteConfirm: NSObject {
         return AereLaunchOptions.current.isXCTestHost || popover?.isShown == true
     }
 
+    /// Whether a question waits for its answer in `window`.
+    static func isAsking(in window: NSWindow) -> Bool { last.map { $0.isOpen && $0.host?.window === window } ?? false }
+
     /// Esc while the window, not the popover, has the keyboard: closes only the question. False: none is up in `window`.
     static func escape(in window: NSWindow?) -> Bool {
         guard let last, last.isOpen, let window, last.host?.window === window else { return false }

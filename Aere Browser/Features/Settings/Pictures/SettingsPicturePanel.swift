@@ -160,7 +160,10 @@ final class SettingsPictureStage: NSView {
         }
         observe(NSWindow.didChangeOcclusionStateNotification, window) { $0.resume() }
         observe(NSWindow.willCloseNotification, window) { $0.isClosing = true; $0.update() }
-        observe(AereSettings.didChangeNotification, nil) { $0.update() }
+        observe(AereSettings.didChangeNotification, nil) {
+            // (Tips from Cue) Cue falls asleep, or wakes up, with its switch.
+            if $0.tutorial == .cueTips { $0.redraw() } else { $0.update() }
+        }
         resume()
     }
 

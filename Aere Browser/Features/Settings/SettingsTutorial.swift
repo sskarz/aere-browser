@@ -13,6 +13,7 @@ enum SettingsTutorial: String, CaseIterable {
     case sidebarSide, tabSleep, archive, floatingVideo, flightPaths, cookieBanners, cleanLinks, adBlocking, privateLock, searchKeywords
     case searchSuggestions, findTabs, searchByMeaning, groupTabs, tabTitles, linkPreviews, askPage, summary, nameDownloads, suggestSpace
     case voiceControl, agentTab, agentMonitor, developerBar, spotlight, handoff, reduceMotion, smoothScrolling
+    case cueTips
 
     var title: String { words.title }
     /// One or two sentences: what it does.
@@ -166,6 +167,12 @@ enum SettingsTutorial: String, CaseIterable {
              "The page you’re reading here is ready to open on your iPhone or iPad.",
              ["Keep both devices near each other, signed in to the same Apple Account.",
               "Tap the browser icon in the iPhone’s app switcher."])
+        case .cueTips:
+            ("Tips from Cue",
+             "When Aere has an easier way, Cue holds up a card. Two a day at most in your first week, then one.",
+             ["Do it from the card, or press Not Now. A second Not Now is for good.",
+              "Key tags show a shortcut beside something you click a lot.",
+              "Only counts and dates are kept, on this Mac."])
         case .reduceMotion:
             ("Less movement",
              "Things fade in place instead of sliding, bouncing or flying.",

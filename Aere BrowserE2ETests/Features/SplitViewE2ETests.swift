@@ -120,6 +120,7 @@ final class SplitViewE2ETests: AereE2ETestCase {
         driver.sendKeyEquivalent(characters: "+", modifierFlags: [.control, .shift], keyCode: 24, in: window)
         XCTAssertNotNil(commandBarPanel())
         XCTAssertEqual(browser.commandBar.mode, .splitPane)
+        XCTAssertFalse(browser.commandBar.suggestions.contains { [.switchTab(a.id), .switchTab(b.id)].contains($0.action) }, "Both are on the page")
         try typeInCommandBar(fixtureURL("/split/pane-c").absoluteString)
         try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
         let three = await waitUntil { split.panes.count == 3 }

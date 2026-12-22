@@ -91,11 +91,19 @@ struct ClosedItemsStack: Equatable {
     /// removed. What still has a place belongs to the profile of that place (`currentProfile`): a deleted folder to its
     /// Space's, a pinned note or Sketchbook to its row's. Either may have changed since it was closed.
     mutating func pop(profileID: UUID, currentProfile: (ClosedItem) -> UUID? = { _ in nil }) -> Entry? {
-        guard let index = entries.lastIndex(where: { entry in
+        lastIndex(profileID: profileID, currentProfile: currentProfile).map { entries.remove(at: $0) }
+    }
+
+    /// What `pop` would take.
+    func last(profileID: UUID, currentProfile: (ClosedItem) -> UUID? = { _ in nil }) -> Entry? {
+        lastIndex(profileID: profileID, currentProfile: currentProfile).map { entries[$0] }
+    }
+
+    private func lastIndex(profileID: UUID, currentProfile: (ClosedItem) -> UUID?) -> Int? {
+        entries.lastIndex { entry in
             guard let profile = currentProfile(entry.item) ?? entry.profileID else { return true }
             return profile == profileID
-        }) else { return nil }
-        return entries.remove(at: index)
+        }
     }
 
     /// The pages of `profileID` closed at or after `since` (nil: all) go. A page is in the history of the profile it was closed

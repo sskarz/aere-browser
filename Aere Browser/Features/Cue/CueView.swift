@@ -172,6 +172,7 @@ final class CueMascotView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onPress?() }
+    override func menu(for event: NSEvent) -> NSMenu? { AereTips.menu() }
     override func accessibilityPerformPress() -> Bool {
         onPress?()
         return true

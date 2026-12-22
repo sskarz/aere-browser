@@ -255,7 +255,7 @@ enum AereMove: String, CaseIterable {
     private var otherWords: String {
         switch self {
         case .goAnywhere: "new tab search address url open website command bar"
-        case .split: "split view two pages compare multitask window tile"
+        case .split: "split screen view two pages tabs compare multitask window tile"
         case .group: "group tabs folders organise organize tidy sort clean up"
         case .capture: "screenshot screen shot snip image copy picture"
         case .hide: "sidebar hide full screen focus space bigger"
@@ -305,6 +305,32 @@ enum AereMove: String, CaseIterable {
         guard !words.isEmpty else { return true }
         let text = " " + Self.searchWords(([title, caption, otherWords, group.title] + steps).joined(separator: " ")).joined(separator: " ")
         return words.allSatisfy { text.contains(" " + $0) }
+    }
+
+    /// The moves that answer `question`, best first: only a real question ("how do I…", "how to…", "where is…"), and only when
+    /// most of what it asks about is in a move's name or words.
+    static func answers(to question: String) -> [AereMove] {
+        let plain = question.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        let all = plain.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let openings = [["how", "do", "i"], ["how", "to"], ["how", "can", "i"], ["how", "do", "you"], ["can", "i"], ["can", "aere"], ["does", "aere"], ["where", "is"], ["where", "are"]]
+        guard let opening = openings.first(where: { all.starts(with: $0) }) else { return [] }
+        let idle: Set = ["a", "an", "the", "my", "in", "on", "of", "is", "it", "to", "and", "or", "with", "for", "at", "from", "aere", "browser",
+                         "make", "get", "rid", "stop", "use", "turn", "see", "put", "one", "some", "this", "that", "i", "me", "do"]
+        let words = all.dropFirst(opening.count).filter { !idle.contains($0) && $0.count > 1 }
+        guard !words.isEmpty else { return [] }
+        let found: [(move: AereMove, score: Double, order: Int)] = allCases.enumerated().compactMap { order, move in
+            let named = searchWords(move.title + " " + move.otherWords), told = searchWords(move.caption + " " + move.steps.joined(separator: " "))
+            // ("folders" is folder; "sidebar" isn't side.)
+            func has(_ list: [String], _ word: String) -> Bool {
+                list.contains { $0.hasPrefix(word) || ($0.count >= 4 && word.hasPrefix($0) && ["s", "es", "d", "ed", "er", "ing"].contains(String(word.dropFirst($0.count)))) }
+            }
+            let strong = words.count { has(named, $0) }, weak = words.count { !has(named, $0) && has(told, $0) }
+            guard strong > 0, Double(strong + weak) >= Double(words.count) * 0.6 else { return nil }
+            return (move, Double(strong) + Double(weak) * 0.3, order)
+        }
+        guard let best = found.map(\.score).max() else { return [] }
+        // One clear answer stands alone; near ones come with it.
+        return found.filter { $0.score >= best * 0.75 }.sorted { ($1.score, $0.order) < ($0.score, $1.order) }.prefix(3).map(\.move)
     }
 
     /// Lower-case words without marks, and without the ones that only make it a question ("how do I…").
