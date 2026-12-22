@@ -69,6 +69,8 @@ struct AgentPaneEntry: Equatable {
     /// (Codex's questions) An `.agent` message whose questions are on a card, or were answered on one: the transcript leaves
     /// it out (the card, then "You answered", says it). Only while Aere runs.
     var isOnCard = false
+    /// (Codex's questions) A `.user` message that went into a running turn from a card: no turn began with it.
+    var joinedTurn = false
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -1301,12 +1303,14 @@ final class AgentPaneChat {
     }
 
     /// The newest message to the agent that isn't an answer to its own questions.
-    var newestMessage: AgentPaneEntry? { entries.last(where: Self.startsTurn) }
+    var newestMessage: AgentPaneEntry? {
+        entries.last { if case .user = $0.kind { $0.from != Self.codexAnswerSource } else { false } }
+    }
 
-    /// A message a turn began with. (Codex's questions) Not an answer to them: it lands in the middle of a turn, whose steps
-    /// before it go on.
+    /// A message a turn began with. (Codex's questions) Not an answer that went into the middle of one: the steps before it
+    /// go on.
     static func startsTurn(_ entry: AgentPaneEntry) -> Bool {
-        if case .user = entry.kind { entry.from != codexAnswerSource } else { false }
+        if case .user = entry.kind { !entry.joinedTurn } else { false }
     }
 
     /// (2026-12-17, forwarded messages) When the person last wrote in this chat themselves (not forwarded), while Aere
@@ -2691,7 +2695,7 @@ final class AgentPaneChat {
         guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else { return }
         guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: raw) }
         // Here, where the person gave them: the agent may write on before it says it took them.
-        let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource)
+        let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource, joinsTurn: true)
         Task { [weak self] in
             let outcome = await client.steer([.text(raw)])
             guard let self, outcome != .joinedTurn else { return }
@@ -2710,12 +2714,14 @@ final class AgentPaneChat {
     /// A row about the person's answer. The agent may be in the middle of a sentence (it waited for nobody): the row then
     /// goes above the text being written, not through it. Returns its id.
     @discardableResult
-    private func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil) -> Int {
+    private func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
         revealAll()
+        finishActivity()
         let isWriting = entries.last?.isStreaming == true && !replyIsWhole
         appendEntry(kind)
         let end = entries.count - 1
         entries[end].from = from
+        entries[end].joinedTurn = joinsTurn
         let id = entries[end].id
         if isWriting {
             entries.swapAt(end - 1, end)
@@ -4208,6 +4214,12 @@ final class AgentPaneChat {
             keepUnsent(persons.map(\.text))
             queuedMessages.removeAll { Self.isThePersons($0.from) && $0.forward == nil }
         }
+        // (Codex's questions) The person's answers have no row to point at: they are named.
+        let waiting = queuedMessages.count
+        queuedMessages.removeAll { $0.from == Self.codexAnswerSource }
+        if queuedMessages.count < waiting {
+            appendEntry(.notice(text: "Your answer wasn't sent: this chat stopped.", isProblem: true))
+        }
         guard !queuedMessages.isEmpty else { return }
         let count = queuedMessages.count
         let first = queuedMessages.first?.from
@@ -4215,8 +4227,7 @@ final class AgentPaneChat {
         let from = first == Self.forwardedSource ? "the coordinator (your forwarded message)" : first
         forgetQueuedForwards()
         queuedMessages = []
-        let what = first == Self.codexAnswerSource && count == 1 ? "Your answer"
-            : count == 1 ? (from.map { "The message from \($0)" } ?? "A waiting message")
+        let what = count == 1 ? (from.map { "The message from \($0)" } ?? "A waiting message")
                               : "\(count) waiting messages" + (from.map { " from \($0)" } ?? "")
         appendEntry(.notice(text: "\(what) \(count == 1 ? "wasn't" : "weren't") sent: this chat stopped.", isProblem: true))
     }

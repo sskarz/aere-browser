@@ -138,6 +138,8 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let running = await until { chat.workingLabel != "waiting for you" && chat.pendingPermission != nil && chat.entries.count == 3 }
         XCTAssertTrue(running, "it works on: \(chat.workingLabel)")
         answer()
+        let row = chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.isRunning } else { nil } }
+        XCTAssertEqual(row, [false], "the row above the answer isn't the open one any more")
         agent.say(.toolCallUpdate(tool(.completed)))
         agent.say(.asked(codexQuestions("call_2")))
         agent.say(.messageChunk("I'll wait for your pick."))
@@ -186,6 +188,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let sent = await until { agent.prompts.count == 2 }
         XCTAssertTrue(sent)
         XCTAssertEqual(agent.prompts.last, form.reply([["#general"], nil]))
+        XCTAssertNil(ProjectInbox.lastWords(of: chat), "a turn of its own: the question isn't what it said last")
         XCTAssertEqual(answered(chat).count, 1)
         XCTAssertEqual(chat.title, "First")
         XCTAssertEqual(userTexts(chat), ["First", "Re: Which channel?\n#general"])
@@ -238,6 +241,28 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(waits)
         XCTAssertEqual(chat.queuedMessages.last?.raw, agent.steers.first)
         XCTAssertEqual(notices(chat), [])
+        agent.say(.exited(1))
+        let failed = await until { chat.hasFailed }
+        XCTAssertTrue(failed)
+        XCTAssertTrue(notices(chat).contains("Your answer wasn't sent: this chat stopped."), "\(notices(chat))")
+        XCTAssertTrue(notices(chat).contains { $0.hasPrefix("\(AgentPaneChat.maxQueuedMessages) waiting messages") }, "\(notices(chat))")
+    }
+
+    /// A chat whose agent ended: what was asked and not answered is text again.
+    func testAFailedChatShowsItsOpenQuestionsAsText() async throws {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.say(.asked(codexQuestions()))
+        let shown = await until { chat.pendingPermission != nil }
+        XCTAssertTrue(shown)
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "choice.1")
+        agent.say(.exited(nil))
+        let failed = await until { chat.hasFailed }
+        XCTAssertTrue(failed)
+        XCTAssertNil(chat.pendingPermission)
+        XCTAssertTrue(chat.localQuestions.isEmpty)
+        XCTAssertFalse(chat.entries.contains(where: \.isOnCard))
+        XCTAssertEqual(answered(chat), [])
     }
 
     /// More questions than may wait are the agent's message, as before; so are those of an agent that ended.
