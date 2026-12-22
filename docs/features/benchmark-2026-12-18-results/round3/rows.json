@@ -1,5 +1,5 @@
 {
- "written": "2026-12-22T08:46:26",
+ "written": "2026-12-22T09:42:35",
  "browsers": [
   "aere",
   "safari",
@@ -1056,6 +1056,454 @@
      "median": 45.8,
      "min": 45.8,
      "max": 45.8,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "power-idle-visible",
+   "label": "Power, idle, window in view (Mac above idle)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "n": 1
+    },
+    "chrome": {
+     "median": 82,
+     "min": 82,
+     "max": 82,
+     "n": 1
+    },
+    "firefox": {
+     "median": -22,
+     "min": -22,
+     "max": -22,
+     "n": 1
+    },
+    "zen": {
+     "median": 1024,
+     "min": 1024,
+     "max": 1024,
+     "n": 1
+    },
+    "helium": {
+     "median": 74,
+     "min": 74,
+     "max": 74,
+     "n": 1
+    },
+    "ardia": {
+     "median": -76,
+     "min": -76,
+     "max": -76,
+     "n": 1
+    },
+    "dia": {
+     "median": 554,
+     "min": 554,
+     "max": 554,
+     "n": 1
+    },
+    "aside": {
+     "median": 363,
+     "min": 363,
+     "max": 363,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "power-idle-hidden",
+   "label": "Power, idle, window minimized (Mac above idle)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 55,
+     "min": 55,
+     "max": 55,
+     "n": 1
+    },
+    "chrome": {
+     "median": 138,
+     "min": 138,
+     "max": 138,
+     "n": 1
+    },
+    "firefox": {
+     "median": -67,
+     "min": -67,
+     "max": -67,
+     "n": 1
+    },
+    "zen": {
+     "median": -145,
+     "min": -145,
+     "max": -145,
+     "n": 1
+    },
+    "helium": {
+     "median": 37,
+     "min": 37,
+     "max": 37,
+     "n": 1
+    },
+    "ardia": {
+     "median": 62,
+     "min": 62,
+     "max": 62,
+     "n": 1
+    },
+    "dia": {
+     "median": 177,
+     "min": 177,
+     "max": 177,
+     "n": 1
+    },
+    "aside": {
+     "median": 168,
+     "min": 168,
+     "max": 168,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "power-scroll",
+   "label": "Power, scrolling (Mac above idle)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 789,
+     "min": 789,
+     "max": 789,
+     "n": 1
+    },
+    "chrome": {
+     "median": 501,
+     "min": 501,
+     "max": 501,
+     "n": 1
+    },
+    "firefox": {
+     "median": 575,
+     "min": 575,
+     "max": 575,
+     "n": 1
+    },
+    "zen": {
+     "median": 2632,
+     "min": 2632,
+     "max": 2632,
+     "n": 1
+    },
+    "helium": {
+     "median": 915,
+     "min": 915,
+     "max": 915,
+     "n": 1
+    },
+    "ardia": {
+     "median": 505,
+     "min": 505,
+     "max": 505,
+     "n": 1
+    },
+    "dia": {
+     "median": 1151,
+     "min": 1151,
+     "max": 1151,
+     "n": 1
+    },
+    "aside": {
+     "median": 1047,
+     "min": 1047,
+     "max": 1047,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "power-switch",
+   "label": "Power, switching tabs (Mac above idle)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 1739,
+     "min": 1739,
+     "max": 1739,
+     "n": 1
+    },
+    "chrome": {
+     "median": 1013,
+     "min": 1013,
+     "max": 1013,
+     "n": 1
+    },
+    "firefox": {
+     "median": 1261,
+     "min": 1261,
+     "max": 1261,
+     "n": 1
+    },
+    "zen": {
+     "median": 1983,
+     "min": 1983,
+     "max": 1983,
+     "n": 1
+    },
+    "helium": {
+     "median": 1047,
+     "min": 1047,
+     "max": 1047,
+     "n": 1
+    },
+    "ardia": {
+     "median": 1861,
+     "min": 1861,
+     "max": 1861,
+     "n": 1
+    },
+    "dia": {
+     "median": 1849,
+     "min": 1849,
+     "max": 1849,
+     "n": 1
+    },
+    "aside": {
+     "median": 1985,
+     "min": 1985,
+     "max": 1985,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "energy-idle-visible",
+   "label": "Browser energy, idle, window in view (ri_energy)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 1.6,
+     "min": 1.6,
+     "max": 1.6,
+     "n": 1
+    },
+    "chrome": {
+     "median": 9.5,
+     "min": 9.5,
+     "max": 9.5,
+     "n": 1
+    },
+    "firefox": {
+     "median": 2.5,
+     "min": 2.5,
+     "max": 2.5,
+     "n": 1
+    },
+    "zen": {
+     "median": 76.7,
+     "min": 76.7,
+     "max": 76.7,
+     "n": 1
+    },
+    "helium": {
+     "median": 79.1,
+     "min": 79.1,
+     "max": 79.1,
+     "n": 1
+    },
+    "ardia": {
+     "median": 3.1,
+     "min": 3.1,
+     "max": 3.1,
+     "n": 1
+    },
+    "dia": {
+     "median": 5.5,
+     "min": 5.5,
+     "max": 5.5,
+     "n": 1
+    },
+    "aside": {
+     "median": 13.8,
+     "min": 13.8,
+     "max": 13.8,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "energy-idle-hidden",
+   "label": "Browser energy, idle, window minimized (ri_energy)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 0.3,
+     "min": 0.3,
+     "max": 0.3,
+     "n": 1
+    },
+    "chrome": {
+     "median": 39.2,
+     "min": 39.2,
+     "max": 39.2,
+     "n": 1
+    },
+    "firefox": {
+     "median": 12.6,
+     "min": 12.6,
+     "max": 12.6,
+     "n": 1
+    },
+    "zen": {
+     "median": 0.4,
+     "min": 0.4,
+     "max": 0.4,
+     "n": 1
+    },
+    "helium": {
+     "median": 0.2,
+     "min": 0.2,
+     "max": 0.2,
+     "n": 1
+    },
+    "ardia": {
+     "median": 0.1,
+     "min": 0.1,
+     "max": 0.1,
+     "n": 1
+    },
+    "dia": {
+     "median": 1.0,
+     "min": 1.0,
+     "max": 1.0,
+     "n": 1
+    },
+    "aside": {
+     "median": 1.6,
+     "min": 1.6,
+     "max": 1.6,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "energy-scroll",
+   "label": "Browser energy, scrolling (ri_energy)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 19.1,
+     "min": 19.1,
+     "max": 19.1,
+     "n": 1
+    },
+    "chrome": {
+     "median": 16.5,
+     "min": 16.5,
+     "max": 16.5,
+     "n": 1
+    },
+    "firefox": {
+     "median": 42.4,
+     "min": 42.4,
+     "max": 42.4,
+     "n": 1
+    },
+    "zen": {
+     "median": 109.5,
+     "min": 109.5,
+     "max": 109.5,
+     "n": 1
+    },
+    "helium": {
+     "median": 20.4,
+     "min": 20.4,
+     "max": 20.4,
+     "n": 1
+    },
+    "ardia": {
+     "median": 115.7,
+     "min": 115.7,
+     "max": 115.7,
+     "n": 1
+    },
+    "dia": {
+     "median": 19.2,
+     "min": 19.2,
+     "max": 19.2,
+     "n": 1
+    },
+    "aside": {
+     "median": 23.1,
+     "min": 23.1,
+     "max": 23.1,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "energy-switch",
+   "label": "Browser energy, switching tabs (ri_energy)",
+   "unit": "mW",
+   "browsers": {
+    "aere": {
+     "median": 17.5,
+     "min": 17.5,
+     "max": 17.5,
+     "n": 1
+    },
+    "chrome": {
+     "median": 29.7,
+     "min": 29.7,
+     "max": 29.7,
+     "n": 1
+    },
+    "firefox": {
+     "median": 34.8,
+     "min": 34.8,
+     "max": 34.8,
+     "n": 1
+    },
+    "zen": {
+     "median": 80.7,
+     "min": 80.7,
+     "max": 80.7,
+     "n": 1
+    },
+    "helium": {
+     "median": 41.9,
+     "min": 41.9,
+     "max": 41.9,
+     "n": 1
+    },
+    "ardia": {
+     "median": 63.7,
+     "min": 63.7,
+     "max": 63.7,
+     "n": 1
+    },
+    "dia": {
+     "median": 112.3,
+     "min": 112.3,
+     "max": 112.3,
+     "n": 1
+    },
+    "aside": {
+     "median": 73.0,
+     "min": 73.0,
+     "max": 73.0,
      "n": 1
     }
    },
