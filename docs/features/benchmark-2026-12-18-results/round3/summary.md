@@ -11,8 +11,15 @@ Launch rows count every launch; new tab, switch and new window count each run's 
 | Cold launch → page painted (link opened from another app) (ms) | 525.2 (525.1–529.7, n=3) | 956.4 (936.3–972.8, n=3) | 766.5 (564.6–782.9, n=3) | 1068.5 (1064.3–1088.8, n=3) | 1227.6 (1174.3–1265.3, n=3) | 777.9 (765.9–946.9, n=3) | 1894.3 (1873.8–1912.8, n=3) | 1356.9 (1349.5–1371.2, n=3) | 2390.8 (2385.4–2395.5, n=3) |
 | Cold launch → window on screen (ms) | 487 (425.8–529.7, n=6) | 956.4 (936.3–972.8, n=3) | 526.45 (469.2–782.9, n=6) | 1078.65 (913.9–1133.9, n=6) | 1214.2 (1174.3–1227.6, n=3) | 638.35 (496.8–946.9, n=6) | 1212.2 (548.5–1912.8, n=6) | 1356.9 (1349.5–1371.2, n=3) | 2269.55 (2111–2395.5, n=6) |
 | Cold launch → restored tab painted (ms) | 456.7 (442.3–481.9, n=3) | – (Safari runs on the owner's own profile and restores its last session only with Settings > ) | 475.6 (469.2–488.3, n=3) | 1089.2 (913.9–1133.9, n=3) | – (the restored tab did not paint within 20 s) | 502.7 (496.8–510.8, n=3) | 549.2 (548.5–550.6, n=3) | – (the restored tab did not paint within 20 s) | 2112.4 (2111–2153.7, n=3) |
+| New tab → first paint (ms) | 159.9 (159.9–159.9, n=1) | 184.3 (184.3–184.3, n=1) | 89.6 (89.6–89.6, n=1) | – | – | 92 (92–92, n=1) | 152.8 (152.8–152.8, n=1) | – | 90.7 (90.7–90.7, n=1) |
+| Tab switch → shown (ms) | 79.6 (79.6–79.6, n=1) | 102.3 (102.3–102.3, n=1) | 70.7 (70.7–70.7, n=1) | – | – | 73.4 (73.4–73.4, n=1) | 92.5 (92.5–92.5, n=1) | – | 75.6 (75.6–75.6, n=1) |
+| New window → first paint (ms) | 159.7 (159.7–159.7, n=1) | 189.3 (189.3–189.3, n=1) | 88.7 (88.7–88.7, n=1) | – | – | 90.9 (90.9–90.9, n=1) | 170.2 (170.2–170.2, n=1) | – | 109.5 (109.5–109.5, n=1) |
 | x: cold launch (link) → page's own FCP (ms) | 423.6 (414.2–424.6, n=3) | 868.4 (850.5–884.1, n=3) | 715.2 (529.3–720.2, n=3) | 1006.6 (995.4–1019.4, n=3) | 1131.9 (1115.6–1155.3, n=3) | 769.8 (732.2–926.1, n=3) | 1869.6 (1863.3–1891.3, n=3) | 1320.7 (1316.7–1323.4, n=3) | 2347.3 (2344.6–2370.6, n=3) |
 | x: cold launch (restore) → page's own FCP (ms) | 402.8 (388.5–416.7, n=3) | – | 445.5 (432.4–455.5, n=3) | 1039.3 (858.3–1081.9, n=3) | – | 453.4 (450.2–458.7, n=3) | 554.9 (530.1–556.4, n=3) | – | 2084.3 (2070.6–2142.2, n=3) |
+| x: new tab, Return → page's own FCP (ms) | 88.3 (88.3–88.3, n=1) | 114.2 (114.2–114.2, n=1) | 72.1 (72.1–72.1, n=1) | – | – | 78.2 (78.2–78.2, n=1) | 66.5 (66.5–66.5, n=1) | – | 83.4 (83.4–83.4, n=1) |
+| x: ⌘T → new tab shown (ms) | – (never left the screen) | 144.7 (144.7–144.7, n=1) | 90.5 (90.5–90.5, n=1) | – | – | 91.3 (91.3–91.3, n=1) | 86.3 (86.3–86.3, n=1) | – | 94.7 (94.7–94.7, n=1) |
+| x: tab switch → visibilitychange + 2 rAF (page clock) (ms) | 60 (60–60, n=1) | 91.9 (91.9–91.9, n=1) | 33.7 (33.7–33.7, n=1) | – | – | 38 (38–38, n=1) | 34.8 (34.8–34.8, n=1) | – | 35.5 (35.5–35.5, n=1) |
+| x: ⌘N → new window on screen (ms) | 2411.6 (2411.6–2411.6, n=1) | 189.4 (189.4–189.4, n=1) | 141.7 (141.7–141.7, n=1) | – | – | 119.3 (119.3–119.3, n=1) | 116.3 (116.3–116.3, n=1) | – | 129.7 (129.7–129.7, n=1) |
 
 ## Runs not fully valid
 
@@ -22,3 +29,8 @@ Launch rows count every launch; new tab, switch and new window count each run's 
 - launch r1 dia : PARTIAL: launch-window #1: window never seen
 - launch r1 dia : PARTIAL: launch-window #1: window never seen
 - launch r1 zen : PARTIAL: launch-window #1: window never seen
+- tabops r1 firefox : INVALID: error: RuntimeError("no key of ('cmd+1', 'cmd+2', 'cmd+3', 'cmd+4') shows firefox-84185-735154000-t2")
+- tabops r1 zen : INVALID: error: RuntimeError("no key of ('cmd+1', 'cmd+2', 'cmd+3', 'cmd+4') shows zen-84185-178969000-t2")
+- tabops r1 helium : PARTIAL: switch #3: recording clock off by 101 ms
+- tabops r1 dia : INVALID: error: RuntimeError("no key of ('cmd+1', 'cmd+2', 'cmd+3', 'cmd+4') shows dia-84185-448586000-t1")
+- tabops r1 aere : PARTIAL: newwindow #1: recording clock unchecked (no flash seen); newwindow-ui #1: recording clock unchecked (no flash seen); newwindow #2: recording clock unchecked (no flash seen); newwindow-ui #2: recording clock unchecked (no flash seen); newwindow #3: recording clock unchecked (no flash seen); newwindow
