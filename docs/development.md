@@ -461,12 +461,13 @@ tools/make-aere-browser-dmg.sh
 
 Once, in the Apple developer account (owner): make the container `iCloud.com.sanskarthapa.Aere-Browser`, and turn on iCloud (with CloudKit, that container) and Push Notifications for the App IDs `com.sanskarthapa.Aere-Browser` and `com.sanskarthapa.Aere-Browser.dev`.
 
-A build that syncs with real iCloud (add `-allowProvisioningUpdates` the first time):
+A Dev build that syncs with real iCloud:
 
 ```bash
-xcodebuild -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -allowProvisioningUpdates \
-  AERE_ENTITLEMENTS="Aere Browser/Aere_Browser+Sync.entitlements" build
+tools/install-dev.sh --sync            # ~/Applications/Aere Browser Dev.app
 ```
+
+It asks Apple for a provisioning profile, checks that the profile allows what the app was signed for, and prints the Macs it runs on. Another Mac has to be registered in the developer account first (Devices ▸ +, macOS, its *Provisioning UDID* from System Information ▸ Hardware); if it is missing from the list afterwards, delete the old profile in `~/Library/Developer/Xcode/UserData/Provisioning Profiles` and build again. Both Macs need the same Apple Account in System Settings, with iCloud on.
 
 It uses CloudKit's Development database. A release needs `AERE_ICLOUD_ENVIRONMENT=Production AERE_PUSH_ENVIRONMENT=production`, the schema deployed to Production in the CloudKit console, and a Developer ID provisioning profile embedded in the app. `tools/make-aere-browser-dmg.sh` does **not** do that yet; it must also check the profile and open the finished app before anything is published.
 
