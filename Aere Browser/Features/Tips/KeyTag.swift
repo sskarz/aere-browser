@@ -57,7 +57,7 @@ final class KeyTagView: FlippedDrawnView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    var fittingWidth: CGFloat { 9 + caps.size.width + 7 + ceil(label.intrinsicContentSize.width) + 12 + 3 }
+    var fittingWidth: CGFloat { 9 + caps.size.width + 7 + TipPaper.width(of: label) + 10 + 3 }
 
     /// Beside `place`, on the side with room; over it when it is as wide as the sidebar.
     static func frame(width: CGFloat, beside place: NSRect, in bounds: NSRect) -> NSRect {
@@ -101,7 +101,7 @@ final class KeyTagView: FlippedDrawnView {
         super.layout()
         let size = caps.size
         caps.frame = NSRect(x: 9, y: (bounds.height - 3 - size.height) / 2, width: size.width, height: size.height)
-        label.frame = NSRect(x: caps.frame.maxX + 7, y: (bounds.height - 3 - 18) / 2, width: ceil(label.intrinsicContentSize.width) + 2, height: 18)
+        label.frame = NSRect(x: caps.frame.maxX + 7, y: (bounds.height - 3 - 18) / 2, width: TipPaper.width(of: label), height: 18)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -112,6 +112,9 @@ final class KeyTagView: FlippedDrawnView {
 
 /// The small paper of a key tag and a hover tip.
 enum TipPaper {
+    /// What `label` needs to say all of its words: its intrinsic width leaves out the cell's 2 pt a side ("does this t…").
+    static func width(of label: NSTextField) -> CGFloat { ceil(label.fittingSize.width) }
+
     static func draw(_ ctx: CGContext, in bounds: NSRect, dark: Bool) {
         let paper = CGRect(x: 0.8, y: 0.8, width: bounds.width - 4.6, height: bounds.height - 4.6)
         ScribbleTexture.fillChecker(ctx, area: CGPath(roundedRect: paper.offsetBy(dx: 3, dy: 3), cornerWidth: 8, cornerHeight: 8, transform: nil),

@@ -88,8 +88,8 @@ enum AereTips {
     static var pause: TimeInterval = 1
     static var stay: TimeInterval = 12
 
-    static func mode(_ settings: AereSettings = .shared) -> TipsMode {
-        AereLaunchOptions.current.isXCTestHost && !isOnInTests ? .off : settings.tipsMode
+    static func mode(_ settings: AereSettings? = nil) -> TipsMode {
+        AereLaunchOptions.current.isXCTestHost && !isOnInTests ? .off : (settings ?? .shared).tipsMode
     }
 
     static var book: TipBook {

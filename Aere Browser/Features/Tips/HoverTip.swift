@@ -126,7 +126,7 @@ final class HoverTipView: FlippedDrawnView {
 
     private var size: NSSize {
         let keys = caps.size.width
-        let words = 11 + ceil(label.intrinsicContentSize.width) + 2 + (keys > 0 ? 9 + keys : 0) + 11 + 4
+        let words = 11 + TipPaper.width(of: label) + (keys > 0 ? 9 + keys : 0) + 11 + 4
         guard stage != nil else { return NSSize(width: words, height: Self.line + 4) }
         return NSSize(width: max(words, Self.picture.width + 12 + 4), height: Self.line + Self.picture.height + 8 + 4)
     }
@@ -178,7 +178,7 @@ final class HoverTipView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        label.frame = NSRect(x: 11, y: (Self.line - 18) / 2, width: ceil(label.intrinsicContentSize.width) + 2, height: 18)
+        label.frame = NSRect(x: 11, y: (Self.line - 18) / 2, width: TipPaper.width(of: label), height: 18)
         let keys = caps.size
         caps.frame = NSRect(x: bounds.width - 4 - 11 - keys.width, y: (Self.line - keys.height) / 2, width: keys.width, height: keys.height)
         stage?.frame = NSRect(x: ((bounds.width - 4 - Self.picture.width) / 2).rounded(), y: Self.line, width: Self.picture.width, height: Self.picture.height)

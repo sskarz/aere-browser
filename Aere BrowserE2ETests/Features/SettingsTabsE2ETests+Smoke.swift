@@ -20,7 +20,8 @@ extension SettingsTabsE2ETests {
             "about": "versionLabel buildLabel autoUpdateToggle autoInstallToggle autoUpdateNote checkForUpdatesButton offerBugReportsToggle "
                 + "bugReportsNote reportBugButton",
             "general": "defaultBrowserButton defaultBrowserNote importButton profilesButton replayOnboardingButton autoBackupToggle "
-                + "backupStatusLabel backupNowButton restoreBackupButton handoffToggle spotlightToggle spotlightOpenTabsToggle",
+                + "backupStatusLabel backupNowButton restoreBackupButton handoffToggle spotlightToggle spotlightOpenTabsToggle "
+                + "tipsMode tipsNote showTipsAgainButton learnAereButton",
             "appearance": "sidebarOnRightToggle resetSidebarWidthButton showEaselButtonToggle reduceMotionToggle refreshRateToggle",
             "tabs": "archiveTodayAfter tabSleep tabSleepNote tabSleepKeptNote flightPathsButton readingListRemoveAfterReadingToggle",
             "search": "searchEngine searchSuggestionsToggle searchSuggestionsNote ai.askProvider ai.askNote ai.askCustomTemplate ai.askProblem",

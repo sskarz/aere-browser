@@ -9,6 +9,8 @@ import XCTest
 final class TipsE2ETests: AereE2ETestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
+        // The pictures are "-light" at night too.
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         AereTips.isOnInTests = true
         AereTips.pause = 0.1
         AereTips.stay = 30
@@ -34,6 +36,17 @@ final class TipsE2ETests: AereE2ETestCase {
     private func assertNoCard(_ why: String, in browser: BrowserWindowController, file: StaticString = #filePath, line: UInt = #line) async {
         let came = await waitUntil(timeout: 0.7) { browser.cueCards.isShowing }
         XCTAssertFalse(came, "\(why): \(browser.cueCards.card?.title ?? "")", file: file, line: line)
+    }
+
+    /// Every word is there, none ends in "…".
+    private func assertWordsFit(in view: NSView, file: StaticString = #filePath, line: UInt = #line) {
+        view.layoutSubtreeIfNeeded()
+        let labels = view.subviews.compactMap { $0 as? NSTextField }
+        XCTAssertFalse(labels.isEmpty, file: file, line: line)
+        for label in labels {
+            XCTAssertGreaterThanOrEqual(label.frame.width, label.fittingSize.width, "“\(label.stringValue)” is cut short", file: file, line: line)
+            XCTAssertTrue(view.bounds.contains(label.frame), "“\(label.stringValue)” is on the paper", file: file, line: line)
+        }
     }
 
     /// Two tabs, back and forth.
@@ -203,6 +216,7 @@ final class TipsE2ETests: AereE2ETestCase {
         window.layoutIfNeeded()
         saveSnapshot(window: window, "tip-key-tag-light")
         let tag = try XCTUnwrap(browser.tips.keyTag)
+        assertWordsFit(in: tag)
         XCTAssertNil(tag.hitTest(NSPoint(x: tag.frame.midX, y: tag.frame.midY)))
         let gone = await waitUntil(timeout: 4) { browser.tips.keyTag == nil }
         XCTAssertTrue(gone)
@@ -231,6 +245,7 @@ final class TipsE2ETests: AereE2ETestCase {
         let bubble = try XCTUnwrap(area.bubble)
         XCTAssertEqual(bubble.tip.words, "Tucks the sidebar away")
         XCTAssertNil(bubble.stage)
+        assertWordsFit(in: bubble)
         bubble.grow()
         window.layoutIfNeeded()
         XCTAssertEqual(bubble.stage?.move, .hide)
@@ -242,6 +257,7 @@ final class TipsE2ETests: AereE2ETestCase {
         for area in browser.tips.hovers where area.view?.isHiddenOrHasHiddenAncestor == false {
             area.show()
             XCTAssertFalse(area.bubble?.tip.words.isEmpty ?? true)
+            assertWordsFit(in: try XCTUnwrap(area.bubble))
             area.leave()
         }
     }
