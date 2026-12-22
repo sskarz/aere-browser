@@ -5,14 +5,20 @@ import Foundation
 /// of a little-endian uint16 size, a uint8 id and the contents, plain structs or a "pickle" (uint32 payload size, then
 /// 4-byte-aligned fields). Tests build Chrome, Brave, Edge… sessions with it instead of shipping binary files.
 nonisolated struct ChromiumSessionFixture {
+    /// Who writes the file. Vivaldi 8.3 has two commands of its own at 25 and 26, so Chromium's from 25 up move up by two;
+    /// Opera 142 ends a rewrite with 252 and uses 255 for its own tab data (both seen in real files, 2026-12-21).
+    enum Dialect { case chromium, vivaldi, opera }
+
     private(set) var bytes: [UInt8]
+    private let dialect: Dialect
 
     /// `marker`: the command (255) Chromium writes once a rewrite is complete; a format 3 file without it is skipped.
-    init(version: Int32 = 3, marker: Bool = true) {
+    init(version: Int32 = 3, marker: Bool = true, dialect: Dialect = .chromium) {
         bytes = []
+        self.dialect = dialect
         Self.append(int32: 0x5353_4E53, to: &bytes)
         Self.append(int32: version, to: &bytes)
-        if marker && version != 1 { command(255, []) }
+        if marker && version != 1 { command(dialect == .opera ? 252 : 255, []) }
     }
 
     var data: Data { Data(bytes) }
@@ -47,7 +53,20 @@ nonisolated struct ChromiumSessionFixture {
     /// Any command: size (contents + the id byte), id, contents.
     mutating func command(_ id: UInt8, _ contents: [UInt8]) {
         let size = contents.count + 1
-        bytes += [UInt8(size & 255), UInt8(size >> 8 & 255), id] + contents
+        let written = dialect == .vivaldi && (25..<252).contains(id) ? id + 2 : id
+        bytes += [UInt8(size & 255), UInt8(size >> 8 & 255), written] + contents
+    }
+
+    /// The browser's own data about a window or tab (a pickle: id, text), as Vivaldi (25) and Opera (255) write it.
+    mutating func ownData(_ target: Int32, _ text: String) {
+        var body: [UInt8] = []
+        Self.append(int32: target, to: &body)
+        Self.append(string: text, to: &body)
+        var contents: [UInt8] = []
+        Self.append(int32: Int32(body.count), to: &contents)
+        contents += body
+        let size = contents.count + 1
+        bytes += [UInt8(size & 255), UInt8(size >> 8 & 255), dialect == .opera ? 255 : 25] + contents
     }
 
     private mutating func ints(_ id: UInt8, _ values: Int32...) {

@@ -52,6 +52,8 @@ async function launch(loadFlag) {
     `--user-data-dir=${resolve(userDataDir)}`, `--remote-debugging-port=${port}`, '--enable-unsafe-extension-debugging',
     ...(loadFlag ? [`--load-extension=${extension}`] : []), '--no-first-run', '--no-default-browser-check',
     '--disable-sync', '--password-store=basic',
+    // macOS: never read or add a "<Browser> Safe Storage" entry in the person's own Keychain.
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
     ...(process.env.AERE_FILL_EXTRA_ARGS ?? '').split(' ').filter(Boolean), 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   browser.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
@@ -109,7 +111,31 @@ const result = await send('Runtime.evaluate', {
 if (result.exceptionDetails) {
   console.error('fill failed: ' + JSON.stringify(result.exceptionDetails).slice(0, 2000));
 }
-console.log(JSON.stringify({ browser: version.Browser, ...(result.result?.value ?? {}) }, null, 2));
+const filled = result.result?.value ?? {};
+// The browser's Back (chrome.tabs.goBack) skips pages an extension opened that nobody clicked in, so it refuses here:
+// go back to the exact history entry over DevTools instead.
+for (const spec of plan.windows.flatMap((w) => w.tabs).filter((t) => t.back)) {
+  const tab = filled.tabs?.find((t) => t.url === spec.then);
+  if (!tab) continue;
+  try {
+    const { targetInfos } = await send('Target.getTargets');
+    const target = targetInfos.find((t) => t.type === 'page' && t.url === spec.then);
+    const page = (await send('Target.attachToTarget', { targetId: target.targetId, flatten: true })).sessionId;
+    const { currentIndex, entries } = await send('Page.getNavigationHistory', {}, page);
+    await send('Page.navigateToHistoryEntry', { entryId: entries[currentIndex - 1].id }, page);
+    for (let i = 0; i < 40; i++) {
+      const now = await send('Page.getNavigationHistory', {}, page);
+      tab.url = now.entries[now.currentIndex].url;
+      tab.title = now.entries[now.currentIndex].title;
+      if (now.currentIndex === currentIndex - 1) break;
+      await sleep(250);
+    }
+    if (tab.url !== spec.then) filled.report = filled.report.filter((line) => !line.startsWith('back:'));
+  } catch (e) {
+    filled.report.push(`back over DevTools: ${e.message}`);
+  }
+}
+console.log(JSON.stringify({ browser: version.Browser, ...filled }, null, 2));
 
 // Let the session service write, then quit like ⌘Q (Browser.close closes every window and saves the session).
 await sleep(3000);

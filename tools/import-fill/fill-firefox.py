@@ -9,7 +9,7 @@ Firefox's own privileged APIs (PlacesUtils for bookmarks, keywords and backdated
 tabs, tab groups and a saved group, the login manager for FAKE logins). Prints what the browser reports it has open
 as JSON, then quits it normally so it writes sessionstore.jsonlz4. Standard library only.
 """
-import json, os, plistlib, socket, subprocess, sys, time
+import atexit, json, os, plistlib, socket, subprocess, sys, time
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 zen = '--zen' in sys.argv
@@ -42,12 +42,21 @@ with open(os.path.join(profile, 'user.js'), 'w') as f:
         'datareporting.policy.dataSubmissionEnabled': False, 'toolkit.telemetry.reportingpolicy.firstRun': False,
         'browser.aboutwelcome.enabled': False, 'trailhead.firstrun.didSeeAboutWelcome': True,
         'browser.tabs.groups.enabled': True, 'signon.rememberSignons': True,
+        'browser.warnOnQuit': False, 'dom.disable_beforeunload': True, 'browser.tabs.warnOnClose': False, 'browser.tabs.warnOnCloseOtherTabs': False,
         'app.update.auto': False, 'app.update.enabled': False,
     }.items():
         f.write(f'user_pref({json.dumps(key)}, {json.dumps(value)});\n')
 
 proc = subprocess.Popen([binary, '-profile', profile, '-no-remote', '-marionette', '-remote-allow-system-access'],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env={
+                            **os.environ,
+                            # Newer builds (Zen 1.27) read this instead of -remote-allow-system-access.
+                            'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS': '1',
+                            # macOS: the browser's own home is the test home too, so it never makes or reads the real
+                            # ~/Library/Application Support/Firefox (and doesn't quit when macOS refuses it that folder).
+                            'CFFIXED_USER_HOME': home,
+                        })
+atexit.register(lambda: proc.poll() is None and proc.kill())  # a failed fill never leaves the browser running
 
 
 class Marionette:
@@ -119,9 +128,13 @@ for (const url of plan.history) {
 }
 win.gBrowser.removeTab(visitor);
 
-const LoginInfo = Components.Constructor('@mozilla.org/login-manager/loginInfo;1', Ci.nsILoginInfo, 'init');
 for (const l of plan.logins) {
-  await step(`login ${l.url}`, () => Services.logins.addLoginAsync(new LoginInfo(l.url, l.url, null, l.username, l.password, '', '')));
+  await step(`login ${l.url}`, () => {
+    // Components.Constructor fails in Marionette's sandbox (NS_ERROR_XPC_UNEXPECTED).
+    const info = Cc['@mozilla.org/login-manager/loginInfo;1'].createInstance(Ci.nsILoginInfo);
+    info.init(l.url, l.url, null, l.username, l.password, '', '');
+    return Services.logins.addLoginAsync(info);
+  });
 }
 
 if (exportTo) {
@@ -131,6 +144,7 @@ if (exportTo) {
   });
 }
 if (zen && win.gZenWorkspaces) {
+  await win.gZenWorkspaces.promiseInitialized;
   await step('zen workspace', async () => {
     const ws = win.gZenWorkspaces;
     report.push(`zen workspaces API: ${Object.getOwnPropertyNames(Object.getPrototypeOf(ws)).filter((n) => /workspace/i.test(n)).join(', ')}`);
@@ -139,7 +153,8 @@ if (zen && win.gZenWorkspaces) {
 }
 
 const windows = [];
-for (const [index, spec] of plan.windows.entries()) {
+// Zen's windows mirror each other's tabs: one window there.
+for (const [index, spec] of (zen ? plan.windows.slice(0, 1) : plan.windows).entries()) {
   let w = win;
   if (index > 0) {
     w = win.OpenBrowserWindow();
@@ -157,18 +172,33 @@ for (const [index, spec] of plan.windows.entries()) {
       if (t.back) { tab.linkedBrowser.goBack(); await sleep(1200); await loaded(tab.linkedBrowser); }
     }
     if (t.pinned) w.gBrowser.pinTab(tab);
-    if (t.group !== undefined) {
+    if (t.group !== undefined && zen) {  // Zen has pinned folders instead of tab groups
+      await step(`zen folder ${t.group}`, async () => {
+        const folder = groups.get(t.group);
+        if (folder) { w.gBrowser.pinTab(tab); folder.addTabs([tab]); }
+        else groups.set(t.group, w.gZenFolders.createFolder([tab], { label: t.group || 'Unnamed', renameFolder: false }));
+      });
+    } else if (t.group !== undefined) {
       await step(`group ${t.group}`, async () => {
-        if (groups.has(t.group)) w.gBrowser.moveTabToGroup(tab, groups.get(t.group));
+        const group = groups.get(t.group);
+        if (group?.addTabs) group.addTabs([tab]);  // Firefox 162 has no gBrowser.moveTabToGroup
+        else if (group) w.gBrowser.moveTabToGroup(tab, group);
         else groups.set(t.group, w.gBrowser.addTabGroup([tab], { label: t.group, color: 'blue' }));
       });
     }
     if (t.close) { await sleep(800); w.gBrowser.removeTab(tab); }
   }
-  for (const b of blanks) if (w.gBrowser.tabs.length > 1) w.gBrowser.removeTab(b);
+  // Not in Zen: closing its special blank tab leaves a tab with no browser, and Zen can then neither save nor quit.
+  if (!zen) for (const b of blanks) if (w.gBrowser.tabs.length > 1) w.gBrowser.removeTab(b);
   windows.push(w);
 }
-if (plan.savedGroup) {
+if (zen) {
+  await step('zen essential', async () => {
+    const tab = win.gBrowser.addTab(plan.savedGroup.tabs[0], { triggeringPrincipal: system });
+    await sleep(800); await loaded(tab.linkedBrowser);
+    win.gZenPinnedTabManager.addToEssentials(tab);
+  });
+} else if (plan.savedGroup) {
   await step('saved group', async () => {
     const tabs = [];
     for (const url of plan.savedGroup.tabs) { const t = win.gBrowser.addTab(url, { triggeringPrincipal: system }); tabs.push(t); }
@@ -183,13 +213,19 @@ await sleep(3000);
 const open = [];
 for (const w of Services.wm.getEnumerator('navigator:browser')) {
   for (const t of w.gBrowser.tabs) {
-    open.push({ pinned: t.pinned, group: t.group?.label ?? null, url: t.linkedBrowser.currentURI.spec, title: t.label,
-                container: t.userContextId });
+    if (!t.linkedBrowser) continue;  // Zen's empty placeholder tab
+    open.push({ pinned: t.pinned, essential: t.hasAttribute('zen-essential') || undefined, group: t.group?.label ?? null, url: t.linkedBrowser.currentURI.spec, title: t.label,
+                container: t.userContextId, workspace: t.getAttribute('zen-workspace-id') ?? undefined });
   }
 }
 let saved = [];
 try { saved = SessionStore.getSavedTabGroups().map((g) => ({ name: g.name, tabs: g.tabs.length })); } catch (e) { report.push(`saved groups: ${e}`); }
-return { report, open, saved, zenWorkspaces: zen ? String(typeof win.gZenWorkspaces) : undefined };
+let zenWorkspaces;
+if (zen) await step('zen workspaces', async () => {
+  const list = win.gZenWorkspaces.getWorkspaces?.() ?? (await win.gZenWorkspaces._workspaces?.())?.workspaces;
+  zenWorkspaces = list?.map((s) => ({ uuid: s.uuid, name: s.name })) ?? 'unknown API';
+});
+return { report, open, saved, zenWorkspaces };
 '''
 
 m = Marionette(port)
@@ -197,7 +233,7 @@ m.call('WebDriver:NewSession', {'capabilities': {'alwaysMatch': {'acceptInsecure
 m.call('Marionette:SetContext', {'value': 'chrome'})
 m.call('WebDriver:SetTimeouts', {'script': 900000})
 result = m.call('WebDriver:ExecuteScript', {'script': 'return (async () => {' + FILL + '})();', 'args': [plan, zen, os.path.join(home, ('zen' if zen else 'firefox') + '-logins-export.csv')]})
-print(json.dumps(result.get('value', result), indent=2, ensure_ascii=False))
+print(json.dumps(result.get('value', result), indent=2, ensure_ascii=False), flush=True)
 time.sleep(3)
 try:
     m.call('Marionette:Quit', {'flags': ['eAttemptQuit']})

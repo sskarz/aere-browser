@@ -26,6 +26,8 @@ How it works:
 - Prints what `chrome.tabs.query` reports, so you can compare it with what Aere shows.
 - Quits normally and lists the session files with their headers. Chrome 158+ writes `Sessions/` (format 3) and `Sessions_Encrypted/` (format 5).
 - The user-data-dir must be under /tmp. Needs Node 22+.
+- On macOS it passes `--use-mock-keychain`, so the browser never reads or adds its key in your Keychain.
+- Vivaldi and Opera refuse tab groups. Dia is skipped: it needs a login.
 
 Data folders, relative to the test home (what Aere looks for):
 
@@ -56,7 +58,9 @@ How it works:
   - the login manager: fake logins.
 - Exports the logins with Firefox's own `LoginExport` to `<test home>/firefox-logins-export.csv`, for Tools ▸ Import Passwords….
 - Quits normally, so `sessionstore.jsonlz4` is written.
-- With `--zen`, it reports Zen's workspace API and tries to make a workspace.
+- Sets `CFFIXED_USER_HOME` to the test home, so the browser never touches the real `~/Library`.
+- With `--zen`: one window, a second workspace, pinned folders instead of tab groups, and an essential.
+- `MOZ_HEADLESS=1` fills without opening windows.
 
 ## Then import
 
