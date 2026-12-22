@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.44)</title>
+            <pubDate>Tue, 22 Dec 2026 06:32:33 +0000</pubDate>
+            <sparkle:version>1009</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.44</link>
+            <description sparkle:format="markdown"><![CDATA[A new Settings window with search and moving pictures; Learn Aere and tips from Cue; Split View on a spring; the Command Bar searches first; faster agent actions; Report a Bug sends straight from Aere.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.44/Aere-Browser-1.0.0-1009.dmg" length="30645350" type="application/octet-stream" sparkle:edSignature="8d2/lJvGqwPWFJATUryHtsxIVV4ABLKYOB2H5OiMkn7JAQt0IohLKMObojYc3HsdxHilNCn79ULJMlYxGsShBA=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.43)</title>
             <pubDate>Sat, 19 Dec 2026 12:23:09 +0000</pubDate>
             <sparkle:version>998</sparkle:version>
@@ -102,17 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Sign agents in without Terminal, threads show your own words, and almost everything in Library, Settings and the Agents side can be renamed, removed and undone.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.35/Aere-Browser-1.0.0-949.dmg" length="26842854" type="application/octet-stream" sparkle:edSignature="ZFMQG6G7V78gbC1FQOj8uutMpYQBwuonxYboGlYEdaIWnSrdkcU/PkFdEMjFYu2IYWA3ZTEdK0TaY1uvq6RGDQ=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.34)</title>
-            <pubDate>Thu, 17 Dec 2026 02:49:01 +0000</pubDate>
-            <sparkle:version>940</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.34</link>
-            <description sparkle:format="markdown"><![CDATA[Agent projects work like Claude Projects: threads open in the panel, resolve themselves, and answers link to threads and pull requests. Plus a usage meter for agent chats, sidebar keys, and Undo for more things.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.34/Aere-Browser-1.0.0-940.dmg" length="25056977" type="application/octet-stream" sparkle:edSignature="nn+Fhfmi2yC5G7XTxLhji/dB9lJPs8vN6KjgQMZNNdVdKTjUd85c0VF7bReYBm+oTQwAIpSfwC2bh1hLsaFMDA=="/>
         </item>
     </channel>
 </rss>
