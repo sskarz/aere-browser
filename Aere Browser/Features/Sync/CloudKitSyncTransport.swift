@@ -40,6 +40,12 @@ final class CloudKitSyncTransport: SyncTransport {
     private var network: NWPathMonitor?
     private var isOffline = false
     private var refusal: SyncProblem?
+    /// Records iCloud wouldn't take. They wait for the next `syncNow`: the engine goes on asking as long as there is something
+    /// to send, so putting them back at once would never end.
+    private var held: Set<String> = []
+    private var account = ""
+    /// Something couldn't be fetched this time, so what came isn't everything.
+    private var isFetchIncomplete = false
 
     init() { container = CKContainer(identifier: Self.containerID) }
 
@@ -50,7 +56,7 @@ final class CloudKitSyncTransport: SyncTransport {
             switch try await container.accountStatus() {
             case .available:
                 let id = try await container.userRecordID()
-                return .success(SHA256.hash(data: Data(id.recordName.utf8)).map { String(format: "%02x", $0) }.joined())
+                return .success(Self.account(id))
             case .noAccount: return .failure(.init(problem: .signedOut))
             case .restricted: return .failure(.init(problem: .notAllowed))
             case .couldNotDetermine, .temporarilyUnavailable: return .failure(.init(problem: .failed("iCloud isn’t ready yet.")))
@@ -59,6 +65,10 @@ final class CloudKitSyncTransport: SyncTransport {
         } catch {
             return .failure(.init(problem: Self.problem(error)))
         }
+    }
+
+    private static func account(_ id: CKRecord.ID) -> String {
+        SHA256.hash(data: Data(id.recordName.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     static func problem(_ error: any Error) -> SyncProblem {
@@ -99,8 +109,9 @@ final class CloudKitSyncTransport: SyncTransport {
 
     // MARK: Engine
 
-    func start(state: Data?) {
+    func start(state: Data?, account: String) {
         stop()
+        self.account = account
         let saved = state.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) }
         let engine = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: saved, delegate: self))
         self.engine = engine
@@ -113,6 +124,8 @@ final class CloudKitSyncTransport: SyncTransport {
         }
         network.start(queue: .global(qos: .utility))
         self.network = network
+        // The engine asks when macOS finds it convenient, which can be a long time.
+        Task { [weak self] in await self?.syncNow() }
     }
 
     func stop() {
@@ -121,6 +134,8 @@ final class CloudKitSyncTransport: SyncTransport {
         network = nil
         isOffline = false
         refusal = nil
+        held = []
+        isFetchIncomplete = false
     }
 
     private func networkChanged(isOffline: Bool) {
@@ -136,13 +151,14 @@ final class CloudKitSyncTransport: SyncTransport {
     func changesAreWaiting() {
         guard let engine, let owner else { return }
         let known = Set(engine.state.pendingRecordZoneChanges)
-        let new = owner.recordsToSend().map { CKSyncEngine.PendingRecordZoneChange.saveRecord(recordID($0.name)) }.filter { !known.contains($0) }
+        let new = owner.recordsToSend().filter { !held.contains($0.name) }.map { CKSyncEngine.PendingRecordZoneChange.saveRecord(recordID($0.name)) }.filter { !known.contains($0) }
         if !new.isEmpty { engine.state.add(pendingRecordZoneChanges: new) }
     }
 
     func syncNow() async {
         guard let engine else { return }
         refusal = nil
+        held = []
         do {
             try await engine.fetchChanges()
             changesAreWaiting()
@@ -193,7 +209,7 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
         var changes: [(place: Int, change: CKSyncEngine.PendingRecordZoneChange)] = []
         var stale: [CKSyncEngine.PendingRecordZoneChange] = []
         for change in syncEngine.state.pendingRecordZoneChanges where context.options.scope.contains(change) {
-            guard case .saveRecord(let id) = change, let place = waiting[id.recordName]?.place else {
+            guard case .saveRecord(let id) = change, !held.contains(id.recordName), let place = waiting[id.recordName]?.place else {
                 stale.append(change)
                 continue
             }
@@ -212,11 +228,12 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
         case .stateUpdate(let update):
             if let data = try? JSONEncoder().encode(update.stateSerialization) { owner.transportState(data) }
         case .accountChange(let change):
-            switch change.changeType {
-            // Also what the engine says the first time it runs. `SyncCenter` knows whose copy it is.
-            case .signIn: owner.transportAccountChanged()
-            case .signOut, .switchAccounts: owner.transportAccountChanged()
-            @unknown default: owner.transportAccountChanged()
+            // The engine says who is there the first time it runs, too, and has let go of what waited.
+            if case .signIn(let user) = change.changeType, Self.account(user) == account {
+                syncEngine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+                changesAreWaiting()
+            } else {
+                owner.transportAccountChanged()
             }
         case .fetchedDatabaseChanges(let changes):
             for deletion in changes.deletions where deletion.zoneID.zoneName == Self.zoneID.zoneName {
@@ -227,13 +244,16 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             // Aere marks a record as deleted and keeps it, so nothing deletes one. If something did, this Mac's goes back.
             let gone = changes.deletions.map(\.recordID.recordName)
             if !gone.isEmpty { owner.transportMissing(gone) }
+        case .willFetchChanges: isFetchIncomplete = false
+        case .didFetchRecordZoneChanges(let fetched):
+            if let error = fetched.error, error.code != .zoneNotFound, error.code != .userDeletedZone { isFetchIncomplete = true }
         case .didFetchChanges:
-            owner.transportIsUpToDate()
+            if !isFetchIncomplete { owner.transportIsUpToDate() }
         case .sentRecordZoneChanges(let sent):
             sentRecords(sent, owner)
         case .sentDatabaseChanges(let sent):
             if let failure = sent.failedZoneSaves.first { refuse(Self.problem(failure.error)) }
-        case .willFetchChanges, .willFetchRecordZoneChanges, .didFetchRecordZoneChanges, .willSendChanges, .didSendChanges: break
+        case .willFetchRecordZoneChanges, .willSendChanges, .didSendChanges: break
         @unknown default: break
         }
     }
@@ -249,13 +269,19 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             case .serverRecordChanged:
                 if let record = failure.error.serverRecord { newer.append(Self.read(record)) } else { missing.append(failure.record.recordID.recordName) }
             case .zoneNotFound, .userDeletedZone:
+                // It was there before: another Mac deleted the copy, and that hasn't been fetched yet.
+                if failure.record.recordChangeTag != nil {
+                    return owner.transportCloudIsGone(failure.error.userInfo[CKErrorUserDidResetEncryptedDataKey] == nil ? .deleted : .reset)
+                }
                 engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
                 missing.append(failure.record.recordID.recordName)
             case .unknownItem: missing.append(failure.record.recordID.recordName)
-            case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited, .notAuthenticated, .operationCancelled:
+            case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited, .notAuthenticated, .operationCancelled,
+                 .batchRequestFailed:
                 break  // the engine tries again by itself
             default:
                 Self.log.error("a record wasn't saved: \(failure.error.code.rawValue, privacy: .public)")
+                held.insert(failure.record.recordID.recordName)
                 refuse(Self.problem(failure.error))
             }
         }

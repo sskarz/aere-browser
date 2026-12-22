@@ -96,6 +96,7 @@ final class PracticeSyncTransport: SyncTransport {
     private let interval: TimeInterval?
     private var timer: Timer?
     private var isRunning = false
+    private var startedAs = ""
     private var place = Place()
 
     private struct Place: Codable, Equatable {
@@ -117,9 +118,10 @@ final class PracticeSyncTransport: SyncTransport {
         return cloud.changes(since: 0).records
     }
 
-    func start(state: Data?) {
+    func start(state: Data?, account: String) {
         stop()
         isRunning = true
+        startedAs = account
         place = state.flatMap { try? JSONDecoder().decode(Place.self, from: $0) } ?? Place()
         guard let interval else { return }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
@@ -145,7 +147,7 @@ final class PracticeSyncTransport: SyncTransport {
     /// One turn: what came, then what waits.
     func exchange() {
         guard isRunning, let owner else { return }
-        if isSignedOut { return owner.transportAccountChanged() }
+        if isSignedOut || accountID != startedAs { return owner.transportAccountChanged() }
         owner.transportProblem(isOffline ? .offline : nil)
         guard !isOffline else { return }
         receive()

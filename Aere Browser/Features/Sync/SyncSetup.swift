@@ -28,6 +28,8 @@ final class SyncSetup {
         Task {
             do { try await body() } catch SyncCenter.TurnOnError.noBackup {
                 message = "Sync is still off, because Aere couldn’t make a backup of this Mac first. Nothing was changed."
+            } catch SyncCenter.TurnOnError.accountChanged {
+                message = "Sync is still off, because the Apple Account changed. Nothing was changed. Try again."
             } catch {
                 message = "Sync couldn’t be turned on. Nothing was changed. Try again in a moment."
             }
@@ -61,7 +63,13 @@ final class SyncSetup {
         guard let center = SyncCenter.shared else { return }
         work { [self] in
             guard let problem = await center.deleteCloudCopy() else { return }
-            message = "The copy in iCloud is still there. \(SyncText.lines(problem).title)."
+            let words = "The copy in iCloud is still there. \(SyncText.lines(problem).title)."
+            message = words
+            // Then the line says again what sync is doing.
+            Task {
+                try? await Task.sleep(for: .seconds(20))
+                if message == words { message = nil }
+            }
         }
     }
 

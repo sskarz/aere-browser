@@ -280,7 +280,8 @@ final class AirTrafficControl {
     /// (Sync) The rules as another Mac left them, in order. One whose pattern isn't valid here is left out.
     func replaceRules(_ new: [ATCRuleRecord]) {
         let valid = new.compactMap { rule in
-            (try? Self.validated(rule.pattern, kind: rule.kind)).map { pattern in
+            // One that is here already stays, whatever the check says today.
+            rules.contains(rule) ? rule : (try? Self.validated(rule.pattern, kind: rule.kind)).map { pattern in
                 var rule = rule
                 rule.pattern = pattern
                 return rule

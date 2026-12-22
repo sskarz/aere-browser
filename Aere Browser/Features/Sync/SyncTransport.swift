@@ -43,8 +43,8 @@ protocol SyncTransport: AnyObject {
     func account() async -> Result<String, SyncAccountError>
     /// Everything in iCloud, without starting anything. Empty when Aere never put anything there.
     func everything() async throws -> [SyncCloudRecord]
-    /// Begins to listen and to send, from where `state` left off (nil: from the start).
-    func start(state: Data?)
+    /// Begins to listen and to send, from where `state` left off (nil: from the start), as long as `account` is signed in.
+    func start(state: Data?, account: String)
     func stop()
     /// Something waits to be sent (`SyncTransportOwner.recordsToSend`).
     func changesAreWaiting()
@@ -71,6 +71,7 @@ protocol SyncTransportOwner: AnyObject {
     /// To keep with the records received so far, for the next `start`.
     func transportState(_ state: Data)
     func transportProblem(_ problem: SyncProblem?)
+    /// Someone signed in or out, or it isn't sure who is there. Nothing more may come or go until the owner starts it again.
     func transportAccountChanged()
     func transportCloudIsGone(_ how: SyncCloudGone)
 }

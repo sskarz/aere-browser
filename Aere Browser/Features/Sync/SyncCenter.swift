@@ -77,8 +77,10 @@ final class SyncCenter {
     private var engineState: Data?
     /// Everything iCloud had when this launch asked first has arrived.
     private(set) var isUpToDate = false
-    /// iCloud belongs to someone else now, or nobody: changes are noted and wait.
-    private var isPaused = false
+    /// The account was checked and the transport runs. Until then changes are noted and wait.
+    private var isConnected = false
+    private var checks = 0
+    private var retry: Task<Void, Never>?
     private var isLeaving = false
     private var isApplying = false
     private var found: (account: String, records: [SyncCloudRecord])?
@@ -152,7 +154,7 @@ final class SyncCenter {
             if wasOn {
                 isOn = true
                 begin()
-                checkAccount()
+                await checkAccount()
             }
         }
         changed()
@@ -160,7 +162,11 @@ final class SyncCenter {
 
     /// The app quits: what changed in the last moments is noted, and goes out next time.
     func close() {
-        if isOn { noteChanges() }
+        if isOn {
+            // A name typed a moment ago is written with a delay; without it the next launch would take it for one removed.
+            TabTitleCenter.center(for: workspace).flush()
+            noteChanges()
+        }
         end()
         noticePresenter = nil
     }
@@ -168,7 +174,6 @@ final class SyncCenter {
     private func begin() {
         isUpToDate = false
         noteChanges()
-        if !isPaused { transport.start(state: engineState) }
         let center = NotificationCenter.default
         func watch(_ name: Notification.Name, _ object: AnyObject?, _ body: @escaping (SyncCenter) -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
@@ -185,12 +190,27 @@ final class SyncCenter {
         // A tab's name isn't announced to everyone; leaving the app is a good moment to look.
         watch(NSApplication.didResignActiveNotification, nil) { $0.somethingChanged() }
         hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.somethingChanged() }
+            MainActor.assumeIsolated { self?.askNow() }
         }
     }
 
-    private func end() {
+    private func connect(_ account: String) {
+        guard isOn, !isConnected else { return }
+        isConnected = true
+        retry?.cancel()
+        transport.start(state: engineState, account: account)
+    }
+
+    private func disconnect() {
+        isConnected = false
         transport.stop()
+    }
+
+    private func end() {
+        disconnect()
+        checks += 1
+        retry?.cancel()
+        retry = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         pending?.cancel()
@@ -358,36 +378,42 @@ final class SyncCenter {
         return ledger
     }
 
-    enum TurnOnError: Error { case nothingFound, noBackup }
+    enum TurnOnError: Error { case nothingFound, noBackup, accountChanged }
 
     /// Turns it on with what `look` found. `way` says what becomes of this Mac's things when iCloud has some.
     func turnOn(_ way: SyncJoin.Way = .keepBoth) async throws {
         guard !isOn, let found else { throw TurnOnError.nothingFound }
-        let isResuming = found.account == accountID && !ledger.records.isEmpty && !found.records.isEmpty
         let hasThings = Self.ledger(mac: "", found.records).records.values.contains { $0.kind != nil && $0.kind != .mac && $0.isAlive }
-        if !isResuming, hasThings, await !backUp() { throw TurnOnError.noBackup }
+        let isResuming = found.account == accountID && !ledger.records.isEmpty && hasThings
+        if !found.records.isEmpty, await !backUp() { throw TurnOnError.noBackup }
+        // Someone else may have signed in while the question was up.
+        guard case .success(found.account) = await transport.account() else { throw TurnOnError.accountChanged }
         guard !isOn else { return }
         self.found = nil
         accountID = found.account
         offReason = nil
         problem = nil
-        isPaused = false
         isOn = true
+        engineState = nil
         if isResuming {
-            // It was on here before: both sides say what changed since.
+            // It was on here before: both sides say what changed since. The copy may have been deleted and made again meanwhile.
+            let there = Set(found.records.map(\.name))
+            for record in ledger.records.values where record.server != nil && !there.contains(record.name) { ledger.forgetServer(name: record.name) }
+            noteChanges()
+            for record in found.records { ledger.merge(name: record.name, payload: record.payload, server: record.server) }
             ledger.write(macRecord, ["removed": nil], now: now())
         } else {
             macID = UUID().uuidString
-            engineState = nil
             store.forgetSync()
             ledger = Self.ledger(mac: macID, found.records)
             if hasThings { join(way) }
         }
         var state: [String: Data?] = [StateKey.isOn: Data("1".utf8), StateKey.mac: Data(macID.utf8), StateKey.account: Data(found.account.utf8),
                                       StateKey.machine: Data(machine.utf8), StateKey.parts: try? JSONEncoder().encode(parts), StateKey.offReason: nil]
-        if !isResuming { state[StateKey.engine] = .some(nil) }
+        state[StateKey.engine] = .some(nil)
         save(state)
         begin()
+        connect(found.account)
         changed()
     }
 
@@ -418,13 +444,13 @@ final class SyncCenter {
         noteChanges()
         ledger.delete(macRecord, now: now())
         // The person doesn't wait for a bad connection.
-        let telling = Task { await transport.syncNow() }
-        let limit = Task {
-            try? await Task.sleep(for: .seconds(5))
-            telling.cancel()
+        var isTold = false
+        let telling = Task {
+            await transport.syncNow()
+            isTold = true
         }
-        await telling.value
-        limit.cancel()
+        for _ in 0..<50 where !isTold { try? await Task.sleep(for: .milliseconds(100)) }
+        telling.cancel()
         isLeaving = false
         guard isOn else { return }
         leave(nil)
@@ -433,7 +459,6 @@ final class SyncCenter {
     private func leave(_ reason: OffReason?) {
         end()
         isOn = false
-        isPaused = false
         problem = nil
         offReason = reason
         save([StateKey.isOn: Data("0".utf8), StateKey.offReason: reason.map { Data($0.rawValue.utf8) }])
@@ -444,7 +469,6 @@ final class SyncCenter {
     private func forget(reason: OffReason?) {
         end()
         isOn = false
-        isPaused = false
         problem = nil
         accountID = nil
         engineState = nil
@@ -467,8 +491,15 @@ final class SyncCenter {
 
     /// Deletes the copy in iCloud. Every Mac keeps what it has, and sync is off everywhere.
     func deleteCloudCopy() async -> SyncProblem? {
+        if let accountID {
+            // Not the copy of whoever is signed in now.
+            switch await transport.account() {
+            case .success(let account): if account != accountID { return .otherAccount }
+            case .failure(let error): return error.problem
+            }
+        }
         do { try await transport.deleteEverything() } catch {
-            if isOn, !isPaused { transport.start(state: engineState) }
+            if isOn, isConnected, let accountID { transport.start(state: engineState, account: accountID) }
             return (error as? SyncAccountError)?.problem ?? CloudKitSyncTransport.problem(error)
         }
         forget(reason: nil)
@@ -478,35 +509,42 @@ final class SyncCenter {
     // MARK: Account
 
     private func appBecameActive() {
-        if isPaused { return checkAccount() }
-        guard now().timeIntervalSince(lastAsked) > 60 else { return }
-        lastAsked = now()
-        Task { await transport.syncNow() }
+        guard !isConnected || now().timeIntervalSince(lastAsked) > 60 else { return }
+        askNow()
     }
 
-    /// Someone may have signed out, or in as someone else. Nothing of one person's goes to another.
-    private func checkAccount() {
-        Task {
-            let answer = await transport.account()
-            guard isOn else { return }
-            switch answer {
-            case .success(let account) where account == accountID:
-                guard isPaused else { return }
-                isPaused = false
-                transport.start(state: engineState)
-                transportProblem(nil)
-            case .success: pause(.otherAccount)
-            // Not knowing isn't being signed out.
-            case .failure(let error) where error.problem == .signedOut || error.problem == .notAllowed: pause(error.problem)
-            case .failure: break
+    private func askNow() {
+        guard isOn else { return }
+        noteChanges()
+        lastAsked = now()
+        Task { if isConnected { await transport.syncNow() } else { await checkAccount() } }
+    }
+
+    /// Someone may have signed out, or in as someone else. Nothing of one person's goes to another: the transport runs only
+    /// after the answer was the account this Mac syncs with.
+    private func checkAccount() async {
+        checks += 1
+        let check = checks
+        let answer = await transport.account()
+        guard isOn, check == checks else { return }
+        switch answer {
+        case .success(let account) where account == accountID:
+            transportProblem(nil)
+            connect(account)
+        case .success:
+            disconnect()
+            transportProblem(.otherAccount)
+        case .failure(let error):
+            disconnect()
+            transportProblem(error.problem)
+            // Nobody signed in: the next look is when Aere comes to the front. Not knowing isn't being signed out.
+            guard error.problem != .signedOut, error.problem != .notAllowed else { return }
+            retry?.cancel()
+            retry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(60))
+                if !Task.isCancelled { await self?.checkAccount() }
             }
         }
-    }
-
-    private func pause(_ problem: SyncProblem) {
-        isPaused = true
-        transport.stop()
-        transportProblem(problem)
     }
 
     /// Starts over with the account that is signed in now: `look` and `turnOn` ask what to do with this Mac's things.
@@ -517,12 +555,12 @@ final class SyncCenter {
 
 extension SyncCenter: SyncTransportOwner {
     func recordsToSend() -> [SyncCloudRecord] {
-        guard isOn else { return [] }
+        guard isOn, isConnected else { return [] }
         return ledger.waiting.compactMap { ledger.records[$0] }.map { SyncCloudRecord(name: $0.name, payload: $0.payload, server: $0.server) }
     }
 
     func transportReceived(_ records: [SyncCloudRecord]) {
-        guard isOn else { return }
+        guard isOn, isConnected else { return }
         // What the person did before these came is theirs, and later than what it answers.
         noteChanges()
         for record in records { ledger.merge(name: record.name, payload: record.payload, server: record.server) }
@@ -531,7 +569,7 @@ extension SyncCenter: SyncTransportOwner {
     }
 
     func transportIsUpToDate() {
-        guard isOn else { return }
+        guard isOn, isConnected else { return }
         isUpToDate = true
         carryOut()
     }
@@ -565,7 +603,11 @@ extension SyncCenter: SyncTransportOwner {
         changed()
     }
 
-    func transportAccountChanged() { if isOn { checkAccount() } }
+    func transportAccountChanged() {
+        guard isOn else { return }
+        disconnect()
+        Task { await checkAccount() }
+    }
 
     func transportCloudIsGone(_ how: SyncCloudGone) {
         guard isOn else { return }

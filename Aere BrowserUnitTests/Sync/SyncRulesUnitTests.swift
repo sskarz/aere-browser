@@ -102,4 +102,90 @@ final class SyncRulesUnitTests: AereUnitTestCase {
         XCTAssertEqual(folders.count, 2)
         XCTAssertEqual(folders.filter { $0["parent"] == nil }.count, 1)
     }
+
+    // MARK: Found in review
+
+    private func item(_ fields: [String: String?], _ ms: Int64) -> SyncPayload {
+        var payload = SyncPayload()
+        for (field, value) in fields { payload.set(field, value, stamp(ms)) }
+        return payload
+    }
+
+    /// A profile, two Spaces X and Y, folder G in X, and tab T in G whose record still names Y.
+    private func movedTab() -> (ledger: SyncLedger, y: String, folder: String, tab: String) {
+        let profile = UUID().uuidString, x = UUID().uuidString, y = UUID().uuidString, folder = UUID().uuidString, tab = UUID().uuidString
+        var ledger = SyncLedger(mac: "a")
+        ledger.merge(name: "profile.\(profile)", payload: item(["name": "Me"], 1), server: nil)
+        for (id, name) in [(x, "X"), (y, "Y")] { ledger.merge(name: "space.\(id)", payload: item(["name": name, "profile": profile], 1), server: nil) }
+        ledger.merge(name: "item.\(folder)", payload: item(["type": "folder", "section": "pinned", "space": x, "parent": nil, "title": "G"], 1), server: nil)
+        ledger.merge(name: "item.\(tab)", payload: item(["type": "tab", "section": "pinned", "space": y, "parent": folder, "title": "T", "url": "https://t.example/"], 1), server: nil)
+        return (ledger, y, folder, tab)
+    }
+
+    func testASpaceThatATabOnlyUsedToBeInCanBeDeleted() {
+        var (ledger, y, folder, tab) = movedTab()
+        ledger.delete("space.\(y)", now: Date())
+        ledger.settle(now: Date())
+        XCTAssertFalse(ledger.records["space.\(y)"]!.isAlive)
+        // The folder it is in is wanted, though.
+        ledger.delete("item.\(folder)", now: Date())
+        ledger.settle(now: Date())
+        XCTAssertTrue(ledger.records["item.\(folder)"]!.isAlive)
+        // As a Favorite it isn't in the folder any more.
+        ledger.write("item.\(tab)", ["section": "favorite"], now: Date())
+        ledger.delete("item.\(folder)", now: Date())
+        ledger.settle(now: Date())
+        XCTAssertFalse(ledger.records["item.\(folder)"]!.isAlive)
+    }
+
+    /// A Mac made from a copy of this one sends its Space under the id that was matched with another one here.
+    func testACopiedMacsThingsDoNotTakeThePlaceOfThisOnes() {
+        let profile = UUID().uuidString, mine = UUID().uuidString, theirs = UUID().uuidString
+        var ledger = SyncLedger(mac: "a")
+        ledger.merge(name: "profile.\(profile)", payload: item(["name": "Me"], 1), server: nil)
+        ledger.merge(name: "space.\(theirs)", payload: item(["name": "Home", "profile": profile], 1), server: nil)
+        let entities = [SyncEntity(kind: .profile, id: profile, fields: ["name": "Me"], list: "profile"),
+                        SyncEntity(kind: .space, id: mine, fields: ["name": "Home", "profile": profile], list: "space")]
+        ledger.match(entities[0], with: "profile.\(profile)")
+        ledger.match(entities[1], with: "space.\(theirs)")
+        ledger.merge(name: "space.\(mine)", payload: item(["name": "Old Home", "profile": profile], 1), server: nil)
+        ledger.observe(entities, parts: [.sidebar], now: Date())
+        XCTAssertTrue(ledger.records["space.\(theirs)"]!.isAlive)
+        XCTAssertEqual(ledger.record(.space, id: mine)?.name, "space.\(theirs)")
+        XCTAssertEqual(ledger.plan([.sidebar]).puts.filter { $0.kind == .space && $0["name"] == "Old Home" }.count, 1)
+    }
+
+    func testADamagedStampCannotHangAere() {
+        var (ledger, _, folder, _) = movedTab()
+        var payload = ledger.records["item.\(folder)"]!.payload
+        payload.gone = .init(seen: SyncStamp(ms: SyncStamp.maxMs, mac: "z"), at: SyncStamp(ms: SyncStamp.maxMs, mac: "z"))
+        ledger.merge(name: "item.\(folder)", payload: payload, server: nil)
+        ledger.settle(now: Date())
+        XCTAssertFalse(ledger.records["item.\(folder)"]!.isAlive)
+    }
+
+    func testDeletedTabsLoseTheirWordsAfterAMonth() {
+        var (ledger, _, _, tab) = movedTab()
+        let start = Date()
+        ledger.delete("item.\(tab)", now: start)
+        ledger.settle(now: start.addingTimeInterval(29 * 86_400))
+        XCTAssertEqual(ledger.records["item.\(tab)"]?.payload["url"], "https://t.example/")
+        ledger.settle(now: start.addingTimeInterval(31 * 86_400))
+        let payload = ledger.records["item.\(tab)"]!.payload
+        XCTAssertFalse(payload.hasWords)
+        XCTAssertTrue(payload.isDeleted)
+        let revision = ledger.revision
+        ledger.settle(now: start.addingTimeInterval(40 * 86_400))
+        XCTAssertEqual(ledger.revision, revision)
+    }
+
+    func testARecordOfANewerAereIsLeftAlone() throws {
+        let payload = try XCTUnwrap(SyncPayload.decode(Data(#"{"v":2,"f":[1,2,3]}"#.utf8)))
+        XCTAssertTrue(payload.needsNewerAere)
+        var (ledger, _, _, tab) = movedTab()
+        ledger.write("item.\(tab)", ["title": "Mine"], now: Date())
+        ledger.merge(name: "item.\(tab)", payload: payload, server: nil)
+        XCTAssertFalse(ledger.waiting.contains("item.\(tab)"))
+        XCTAssertTrue(ledger.plan([.sidebar]).removals.isEmpty)
+    }
 }

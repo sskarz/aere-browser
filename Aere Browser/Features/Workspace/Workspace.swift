@@ -3483,7 +3483,8 @@ extension Workspace {
             item.spaceID = new.section == .favorite ? nil : new.spaceID
             item.parentID = new.parentID
             item.title = new.title
-            if let url = new.url, item.url != url {
+            // (This Mac's address may have a user name and password, which don't sync.)
+            if let url = new.url, item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) != url {
                 item.url = url
                 // A tab that isn't open starts at the new address; one that is stays on its page.
                 if item.tab?.isLoaded != true, !selectedItemIDs.contains(item.id) {
