@@ -137,9 +137,33 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectInstructionsRowView")]
         ),
         .init(
+            name: "Plugin of a project (tools and skills from a marketplace)",
+            found: "From the marketplace, in the project’s Context tab.",
+            made: "+ Add at Tools, Skills or From the marketplace: pick one, then Add to Project.",
+            opened: "Click its row, or Details… on right-click or in its ··· menu: what is in it, its keys, and Update when there is a new version.",
+            renamed: nil,
+            closed: nil,
+            removed: "Remove from Project on right-click or in its ··· menu, or ⌫. Its keys leave the Keychain with it, and it goes with its project. Turn Off keeps it.",
+            removal: .undo,
+            sources: [.row("ProjectPluginRowView")]
+        ),
+        .init(
+            name: "Marketplace the person added",
+            found: "The marketplace’s own menu of marketplaces (“All marketplaces ▾”).",
+            made: "Another Marketplace… in the marketplace takes a GitHub repository.",
+            opened: "Pick it in that menu: only its plugins show.",
+            renamed: nil,
+            closed: nil,
+            removed: "Remove owner/name in that menu. What projects have from it stays.",
+            removal: .undo,
+            sources: [],
+            noSource: "Kept in marketplaces.json beside the projects’ kits; a line of the marketplace’s menu.",
+            noRow: "It is a line of a menu."
+        ),
+        .init(
             name: "Tool of a project (an MCP server only its chats use)",
             found: "The Tools section of the project’s Context tab.",
-            made: "+ Add there: Set Up a Tool… takes its name, the command it runs or its web address, and its keys. Move Here takes one from the agents’ own settings.",
+            made: "+ Add there, then Your Own Tool…: Set Up a Tool… takes its name, the command it runs or its web address, and its keys. Move Here takes one from the agents’ own settings.",
             opened: "Click its row, or Edit… on right-click or in its ··· menu: it opens in the tool card.",
             renamed: "In the tool card.",
             closed: nil,
@@ -150,7 +174,7 @@ nonisolated extension ManagedItems {
         .init(
             name: "Skill of a project (one only its chats use)",
             found: "The Skills section of the project’s Context tab.",
-            made: "+ Add there: pick the folder that holds its SKILL.md.",
+            made: "+ Add there, then Skill Folder…: pick the folder that holds its SKILL.md.",
             opened: "Click its row, or Open on right-click or in its ··· menu: its SKILL.md opens in your editor. Show in Finder shows its files.",
             renamed: "By the name in its SKILL.md.",
             closed: nil,

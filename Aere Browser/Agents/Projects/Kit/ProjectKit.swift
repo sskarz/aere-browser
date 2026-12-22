@@ -36,6 +36,15 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
     var startsClearProblem: Bool?
     /// (Part 3) The agents it was moved here from, to move it back; nil: it was made here.
     var origin: Origin?
+    /// (Project marketplace) The plugin it came with (`ProjectPlugin.id`), what that one calls it, and how it starts. Such a tool is
+    /// turned on, changed and removed with its plugin.
+    var plugin: Part?
+
+    struct Part: Codable, Equatable, Sendable {
+        var id: String
+        var server: String
+        var recipe: ProjectToolRecipe
+    }
 
     struct Origin: Codable, Equatable, Sendable {
         /// What it is called in their settings.
@@ -43,7 +52,7 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
         var agents: [AgentPaneAgentKind]
     }
 
-    var isWeb: Bool { AgentToolsDraft(name: "", commandOrURL: target, scope: .project).isURL }
+    var isWeb: Bool { plugin?.recipe.isWeb ?? AgentToolsDraft(name: "", commandOrURL: target, scope: .project).isURL }
 
     /// What agents know the server by: "discord_3f9a". Part of its id is in it, so two tools called the same, or the
     /// person's own global server of that name, are never taken for each other (Codex merges the settings of servers with one
@@ -73,9 +82,11 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
         return out
     }
 
-    /// What to start, with its keys filled in. Nil: what was typed can't be read as a command or an address.
-    func launch(keys: [String: String], searchPath: String?) -> ProjectToolLaunch? {
+    /// What to start, with its keys filled in. Nil: what was typed can't be read as a command or an address. `places`: where the
+    /// files of the plugin it came with are.
+    func launch(keys: [String: String], searchPath: String?, places: ProjectToolRecipe.Places? = nil) -> ProjectToolLaunch? {
         let keys = keys.filter { keyNames.contains($0.key) }
+        if let plugin { return plugin.recipe.launch(keys: keys, places: places, searchPath: searchPath) }
         if isWeb {
             guard let url = URL(string: target), ProjectToolLaunch.isWebAddress(url) else { return nil }
             return .web(url: url, headers: keys)
@@ -126,7 +137,7 @@ nonisolated struct ProjectToolDraft: Equatable, Sendable {
         if others.contains(where: { $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame }) {
             return "This project already has a tool called \(trimmedName)."
         }
-        if others.count >= Self.maxTools { return "A project can have \(Self.maxTools) tools of its own." }
+        if others.count(where: { $0.plugin == nil }) >= Self.maxTools { return "A project can have \(Self.maxTools) tools of its own." }
         if trimmedTarget.isEmpty { return "Type the command it runs, or its web address." }
         if trimmedTarget.count > 4000 || trimmedTarget.contains(where: \.isNewline) { return "Type the command on one line." }
         if isWeb {
@@ -255,6 +266,12 @@ enum ProjectKit {
         return nil
     }
 
+    /// (Project marketplace) The tools of plugin `plugin` are these from now on, in place of the ones it had. False when that
+    /// couldn't be saved.
+    static func setTools(_ tools: [ProjectTool], ofPlugin plugin: String, in project: UUID) -> Bool {
+        write(self.tools(in: project).filter { $0.plugin?.id != plugin } + tools, in: project)
+    }
+
     static func setOn(_ isOn: Bool, _ id: UUID, in project: UUID) { edit(id, in: project) { $0.isOn = isOn } }
 
     static func setOrigin(_ origin: ProjectTool.Origin, of id: UUID, in project: UUID) { edit(id, in: project) { $0.origin = origin } }
@@ -324,6 +341,7 @@ enum ProjectKit {
     static func forget(_ project: UUID) {
         loaded[project] = []
         ProjectSkills.forgetCopies(of: project)
+        ProjectPlugins.forget(project)
         // The folder's name says it is deleted until the Keychain is done: Aere may quit first (`finishForgetting`).
         let folder = folder(for: project), gone = folder.appendingPathExtension(deletedExtension)
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
@@ -358,5 +376,7 @@ enum ProjectKit {
         keys = makeKeyStore()
         ProjectToolStarter.resetForTests()
         ProjectSkills.resetForTests()
+        ProjectPlugins.resetForTests()
+        ProjectMarketplace.shared.resetForTests()
     }
 }

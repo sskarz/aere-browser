@@ -1,0 +1,72 @@
+# The marketplace for a project's tools and skills
+
+(2026-12-22, part 4 of 4, after [a project's own tools](project-tools.md), [skills](project-skills.md) and [instructions](project-instructions.md). Sanskar's pick: "Add once, for every agent".) Claude Code, Codex and Antigravity each have a marketplace of plugins: tools (MCP servers), skills and more in one folder. Aere shows them as one. A person picks a plugin once, and every agent in that project has what it can use of it. Other projects, and chats of none, never load it.
+
+Not read yet: Antigravity's catalog. Not possible yet: a service that needs a sign-in page (OAuth). Its row says so.
+
+## For the person
+
+**+ Add** in the project's Context tab (at Tools, Skills or From the marketplace) opens **Add to <project>**: search, five kinds, and a menu to see one marketplace only. Popular leaves out what is only in Claude Code's wider directory (thousands, many hardly used); typing looks through all of them.
+
+A card opens the plugin's details. Aere fetches its files first, so the card shows what is in it and not only what its maker says:
+
+- what it brings, and what each agent has of it;
+- where its tools are: the web address they connect to, or the program they run on this Mac;
+- whether a script runs by itself in Claude Code's chats, and what it runs (**See what it runs**);
+- its keys, each with who gets it. They go to the Keychain.
+
+**Add to Project** adds it at once, then checks its tools in the background and says how it went. Its row (**From the marketplace**, above Tools) has **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
+
+Under the list, for what isn't in any marketplace: **Your Own Tool…** and **Skill Folder…** (parts 1 and 2), and **Another Marketplace…**, which takes a GitHub repository with a `marketplace.json`. The menu of marketplaces removes one again.
+
+Aere says a change is for new chats, and for an open one when its agent next starts, as with tools.
+
+## Where the lists come from
+
+| Marketplace | How Aere reads it |
+|---|---|
+| Claude Code | `.claude-plugin/marketplace.json` of `anthropics/claude-plugins-official`, and, when Claude Code is installed, `claude plugin list --available --json` (how often each was installed, and the wider directory) |
+| Codex | `plugin/list` of `codex app-server`, when Codex is installed. Its entries are folders on this Mac |
+| One the person added | the same file in that repository |
+
+They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. Anyone can put any name in the wider directory, so one from there joins a card only when its files are in the same repository; else it is a card of its own.
+
+## What is fetched, and how it is read
+
+`ProjectPluginDownload.fetch` takes the archive of the listed commit from `codeload.github.com` (or copies the folder on this Mac). `ProjectPluginArchive` unpacks only the plugin's folder, with its own reader: no path or link may lead outside, and there are limits on size and number of files. Nothing in it runs.
+
+`ProjectPluginContents.read` finds, in Claude Code's, Codex's and Antigravity's ways of writing a plugin: skills, MCP servers, commands, helper agents, scripts that run by themselves (hooks) and language servers. A plugin without a manifest is what its marketplace says it is (`complete`).
+
+A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why.
+
+## What each agent has
+
+| Part | Claude Code | Codex, Antigravity, OpenCode |
+|---|---|---|
+| MCP servers | tools of the project, through Aere's helper ([how](project-tools.md#how-a-tool-reaches-an-agent)): one key for all four, never in an agent's files | the same |
+| Skills | with the plugin | with the project's skills ([how](project-skills.md#how-a-skill-reaches-an-agent)); `${CLAUDE_PLUGIN_ROOT}` in their text becomes the real folder |
+| Commands, helper agents, scripts, language servers | the whole folder as a plugin of that chat: `_meta.claudeCode.options.plugins`, with `skipMcpDiscovery` so its servers don't start twice | they have no way to take them |
+
+Agents get a read-only copy, never the project's own files. No agent's settings are changed, and nothing is installed in one: `claude plugin list` in Terminal looks the same before and after.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| The project's plugins | `<storage folder>/Project Kits/<project>/plugins.json` (0600), their files in `plugins/<id>/` |
+| Their servers | tools of the project (`tools.json`, `ProjectTool.plugin`), with their keys in the Keychain like any other's |
+| What a plugin's program saves (`${CLAUDE_PLUGIN_DATA}`) | `~/.aere/plugin-data/<project>/<id>`; it goes with the plugin |
+| Marketplaces the person added | `<storage folder>/Project Kits/marketplaces.json` |
+
+An update keeps the plugin's keys, whether it is on, and the names agents know its tools by. A server the new version doesn't have goes, with its keys. When anything can't be saved, the version that was there stays.
+
+## Rules
+
+- Only a person's press adds, updates or removes a plugin. No agent can: no MCP tool or command reaches `ProjectPlugins`.
+- Nothing from a plugin runs before it is added.
+- What is asked of the network: the list of a marketplace and a plugin's archive, from GitHub, with no account and no word of the project.
+- 20 plugins in a project, 10 servers in a plugin, 80 MB for an archive, 50 MB and 2,000 files for a plugin.
+
+## Tests
+
+`ProjectMarketplaceUnitTests` (the catalogs, one list out of several, archives good and bad, what is read from a plugin, blanks, adding, updating, Undo, words) and `AgentPaneE2ETests+ProjectMarketplace` (finding, adding, updating, turning off and removing one in the app, and what its next chat is given). They use their own lists (`ProjectMarketplace.testLists`) and archives (`ProjectPluginDownload.testArchive`).

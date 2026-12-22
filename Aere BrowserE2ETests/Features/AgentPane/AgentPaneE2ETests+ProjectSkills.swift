@@ -116,11 +116,13 @@ extension AgentPaneE2ETests {
         let bare = try makeSkill("bare", in: base, description: nil), good = try makeSkill("release-post", in: base)
         BrowserWindowController.testPickedSkills = { [bare] }
         press("aere.context.skills.add", in: window)
+        press("aere.market.ownSkill", in: window)
         let refused = await waitUntil { controller.rootView.pageNotice.message?.hasPrefix("Its SKILL.md needs a name and a description") == true }
         XCTAssertTrue(refused, controller.rootView.pageNotice.message ?? "no notice")
         XCTAssertTrue(context.skillRows.isEmpty)
         BrowserWindowController.testPickedSkills = { [good] }
         press("aere.context.skills.add", in: window)
+        press("aere.market.ownSkill", in: window)
         let added = await waitUntil { context.skillRows.count == 1 }
         XCTAssertTrue(added)
         XCTAssertNil(context.noSkillsLine)
@@ -161,6 +163,7 @@ extension AgentPaneE2ETests {
         let own = try makeSkill("everywhere", in: AgentToolsServices.home.appendingPathComponent(".claude/skills", isDirectory: true))
         BrowserWindowController.testPickedSkills = { [own] }
         press("aere.context.skills.add", in: window)
+        press("aere.market.ownSkill", in: window)
         let both = await waitUntil { context.skillRows.count == 2 }
         XCTAssertTrue(both)
         XCTAssertEqual(context.skillRows.map(\.detail), ["Claude Code and OpenCode have it in every chat anyway", "This project only"])

@@ -24,6 +24,8 @@ import Foundation
 /// What a chat's project has of its own beside its tools, ready for the agent that is about to start.
 nonisolated struct ProjectChatKit: Equatable, Sendable {
     var skills: ProjectSkillCopy?
+    /// (Project marketplace) Its plugins, whole, for Claude Code.
+    var plugins: [URL] = []
     var instructions: String?
     /// The same words in a file, for an agent that reads them from one (OpenCode).
     var instructionsFile: URL?

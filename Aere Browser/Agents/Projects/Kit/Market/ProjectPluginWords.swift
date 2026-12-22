@@ -1,0 +1,106 @@
+//
+//  ProjectPluginWords.swift
+//  Aere Browser
+//
+//  (Project marketplace, 2026-12-22) What Aere says about a plugin, from what is really in its files: what it brings, what each
+//  agent has of it, what it runs, and where its keys go.
+//
+
+import Foundation
+
+nonisolated enum ProjectPluginWords {
+    private static func count(_ number: Int, _ one: String, _ many: String? = nil) -> String { "\(number) \(number == 1 ? one : many ?? one + "s")" }
+
+    private static func list(_ parts: [String]) -> String { parts.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) }
+
+    /// What only Claude Code has a use for.
+    private static func extras(_ contents: ProjectPluginContents) -> [String] {
+        var parts: [String] = []
+        if !contents.commands.isEmpty { parts.append(count(contents.commands.count, "command")) }
+        if !contents.agents.isEmpty { parts.append(count(contents.agents.count, "helper agent")) }
+        if contents.hasLanguageServers { parts.append("code checking") }
+        return parts
+    }
+
+    /// "Tools, 4 skills and 6 commands"
+    static func brings(_ contents: ProjectPluginContents) -> String {
+        var parts = contents.servers.isEmpty ? [] : ["tools"]
+        if !contents.skills.isEmpty { parts.append(count(contents.skills.count, "skill")) }
+        parts += extras(contents)
+        if parts.isEmpty, !contents.hooks.isEmpty { parts.append(count(contents.hooks.count, "script")) }
+        let words = list(parts)
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// Each agent, and what it has of the plugin in this project.
+    static func agents(_ contents: ProjectPluginContents) -> [(name: String, has: String)] {
+        let shared = [contents.servers.isEmpty ? nil : "tools", contents.skills.isEmpty ? nil : "skills"].compactMap { $0 }
+        let hasMore = !extras(contents).isEmpty || !contents.hooks.isEmpty
+        func words(_ parts: [String]) -> String {
+            let text = parts.isEmpty ? "nothing: it is made for Claude Code" : list(parts)
+            return text.prefix(1).uppercased() + text.dropFirst()
+        }
+        let others = words(shared)
+        return [("Claude Code", hasMore ? "Everything" : others), ("Codex", others), ("Antigravity", others), ("OpenCode", others)]
+    }
+
+    /// Where its tools are: "Connects to mcp.notion.com", "Runs npx on this Mac".
+    static func places(_ contents: ProjectPluginContents) -> String {
+        var hosts: [String] = [], programs: [String] = []
+        for server in contents.servers {
+            if let url = server.recipe.url {
+                let host = URL(string: ProjectToolRecipe.filled(url, keys: [:], places: nil))?.host() ?? "a web address"
+                if !hosts.contains(host) { hosts.append(host) }
+            } else {
+                let program = server.recipe.command ?? ""
+                let words = program.contains("/") || program.contains("$") ? "a program of its own" : program
+                if !programs.contains(words) { programs.append(words) }
+            }
+        }
+        var parts: [String] = []
+        if !hosts.isEmpty { parts.append("connects to \(list(hosts))") }
+        if !programs.isEmpty { parts.append("runs \(list(programs)) on this Mac") }
+        let words = parts.joined(separator: ", ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// When its scripts run by themselves: "Each time a chat starts and before a tool is used."
+    static func scripts(_ contents: ProjectPluginContents) -> String? {
+        guard !contents.hooks.isEmpty else { return nil }
+        let known = ["SessionStart": "when a chat starts", "SessionEnd": "when a chat ends", "UserPromptSubmit": "when you send a message",
+                     "PreToolUse": "before the agent does something", "PostToolUse": "after the agent does something", "Stop": "when the agent finishes",
+                     "SubagentStop": "when a helper agent finishes", "PreCompact": "before a long chat is shortened", "Notification": "when the agent needs you"]
+        var times: [String] = []
+        for hook in contents.hooks {
+            let time = known[hook.event] ?? "at other times"
+            if !times.contains(time) { times.append(time) }
+        }
+        return "In Claude Code chats of this project, \(list(times))."
+    }
+
+    /// Where the key called `name` goes: "Sent to api.githubcopilot.com", "Given to npx".
+    static func use(of name: String, in contents: ProjectPluginContents) -> String {
+        let users = contents.servers.filter { $0.recipe.keyNames.contains(name) }.map { server in
+            server.recipe.url.map { URL(string: ProjectToolRecipe.filled($0, keys: [:], places: nil))?.host() ?? "its web address" }
+                ?? ((server.recipe.command ?? "its program") as NSString).lastPathComponent
+        }
+        return users.isEmpty ? "" : "Only \(list(Array(Set(users)).sorted())) gets it."
+    }
+
+    // MARK: In the Context tab
+
+    /// Its row's two lines, and whether something is wrong.
+    static func row(_ plugin: ProjectPlugin, tools: [ProjectTool], hasUpdate: Bool) -> (line: String, detail: String, hasProblem: Bool) {
+        let detail = "From \(plugin.market.name) · this project only"
+        guard plugin.isOn else { return ("Off · chats don’t load it", detail, false) }
+        if let tool = tools.first(where: { $0.problem != nil }), let problem = tool.problem {
+            return ("Its tools couldn’t start: \(problem)", detail, true)
+        }
+        var line = brings(plugin.contents)
+        let counts = tools.compactMap(\.toolCount)
+        if !counts.isEmpty, counts.count == tools.count, line.hasPrefix("Tools") {
+            line = count(counts.reduce(0, +), "tool") + line.dropFirst("Tools".count)
+        }
+        return (hasUpdate ? "\(line) · update available" : line, detail, false)
+    }
+}

@@ -73,9 +73,10 @@ enum ProjectToolStarter {
         }
         let missing = tool.keyNames.filter { (keys[$0] ?? "").isEmpty }
         guard missing.isEmpty else { return refuse("Its key \(missing[0]) is missing.") }
-        let path = await environment()["PATH"]
-        guard let launch = tool.launch(keys: keys, searchPath: path) else { return refuse("What it runs can't be read.") }
-        if case .program(let command, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: path) == nil {
+        let path = await environment()["PATH"], places: ProjectToolRecipe.Places?
+        do { places = try await ProjectPlugins.places(for: tool, in: project) } catch { return refuse(error.localizedDescription) }
+        guard let launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse("What it runs can't be read.") }
+        if case .program(let command, _, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: path) == nil {
             return refuse(missingProgram(command))
         }
         // (Everything above waited: the chat may have ended, or the tool been removed or turned off meanwhile.)
@@ -143,13 +144,13 @@ enum ProjectToolStarter {
     static var checkTimeout: TimeInterval = 90
 
     /// Starts `tool` with `keys` as an agent would, asks what it can do, and stops it again.
-    static func check(_ tool: ProjectTool, keys: [String: String]) async -> Checked {
+    static func check(_ tool: ProjectTool, keys: [String: String], places: ProjectToolRecipe.Places? = nil) async -> Checked {
         if let testCheck { return await testCheck(tool, keys) }
         let environment = await environment()
-        guard let launch = tool.launch(keys: keys, searchPath: environment["PATH"]) else {
+        guard let launch = tool.launch(keys: keys, searchPath: environment["PATH"], places: places) else {
             return Checked(problem: "What it runs can't be read.")
         }
-        if case .program(let command, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: environment["PATH"]) == nil {
+        if case .program(let command, _, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: environment["PATH"]) == nil {
             return Checked(problem: missingProgram(command))
         }
         let helper = AgentBridgePeerRule.embeddedHelperURL

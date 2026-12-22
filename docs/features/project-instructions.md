@@ -1,6 +1,6 @@
 # A project's instructions
 
-(2026-12-22, part 3 of 3, after [a project's own tools](project-tools.md) and [skills](project-skills.md).) The person can write what every chat in a project should know: how to talk, what to check before posting, what never to touch. Each chat of that project gets it when its agent starts, whichever agent runs it. Chats of other projects, and of none, never do.
+(2026-12-22, part 3 of 4, after [a project's own tools](project-tools.md) and [skills](project-skills.md).) The person can write what every chat in a project should know: how to talk, what to check before posting, what never to touch. Each chat of that project gets it when its agent starts, whichever agent runs it. Chats of other projects, and of none, never do.
 
 ## For the person
 

@@ -155,6 +155,9 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 
 - **Instructions** (`aere.context.instructions`, "Edit" `aere.context.instructions.edit`, 2026-12-22): what the person wrote for
   every chat of the project, sent to its agents word for word (`docs/features/project-instructions.md`).
+- **From the marketplace** (`aere.context.plugins`, "+ Add" `aere.context.plugins.add`, 2026-12-22; only when there are any): a
+  row per plugin the project has (`aere.context.plugins.N`; `docs/features/project-marketplace.md`). "+ Add" here, at Tools and
+  at Skills opens the marketplace (`aere.market`).
 - **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load, and
   a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`).
 - **Skills** (`aere.context.skills`, "+ Add" `aere.context.skills.add`, 2026-12-22): skills only this project's chats load, a

@@ -168,6 +168,7 @@ extension AgentPaneE2ETests {
 
         // Move Here: one that fails says why in its row; then it is the project's.
         press("aere.context.tools.add", in: window)
+        press("aere.market.ownTool", in: window)
         let card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectAddToolCard)
         let shown = await waitUntil { card.rows.count == 3 }
         XCTAssertTrue(shown, card.note.stringValue)

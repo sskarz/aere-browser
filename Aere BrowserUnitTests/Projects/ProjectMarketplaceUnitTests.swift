@@ -1,0 +1,443 @@
+//
+//  ProjectMarketplaceUnitTests.swift
+//  Aere BrowserUnitTests
+//
+//  (Project marketplace, 2026-12-22) The agents' catalogs as one list, a plugin's archive and what is read from it, and a
+//  project's plugins: added, changed, turned off, removed, and what each agent is given of them. No network, no agents.
+//
+
+import AereAgentKit
+import Foundation
+import XCTest
+@testable import Aere_Browser
+
+@MainActor
+final class ProjectMarketplaceUnitTests: AereUnitTestCase {
+    private var root = URL(fileURLWithPath: "/")
+    private var keys = InMemoryProjectToolKeyStore()
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-market-tests-\(UUID().uuidString)", isDirectory: true)
+        root = folder
+        keys = InMemoryProjectToolKeyStore()
+        ProjectKit.folderOverride = folder.appendingPathComponent("Kits", isDirectory: true)
+        ProjectKit.keys = keys
+        addTeardownBlock {
+            MainActor.assumeIsolated { ProjectKit.resetForTests() }
+            ProjectPluginDownload.testArchive = nil
+            ProjectSkillCopies.erase(folder)
+        }
+    }
+
+    private func project() -> UUID {
+        let project = AereProjects.create(name: "Market \(UUID().uuidString)", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        addTeardownBlock { MainActor.assumeIsolated { AereProjects.delete(project.id) } }
+        return project.id
+    }
+
+    @discardableResult
+    private func write(_ files: [String: String], in name: String) throws -> URL {
+        let folder = root.appendingPathComponent(name, isDirectory: true)
+        for (path, text) in files {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        return folder
+    }
+
+    private func json(_ text: String) -> Data { Data(text.utf8) }
+    private let commit = String(repeating: "a1", count: 20), later = String(repeating: "b2", count: 20)
+
+    private func offer(_ repo: String, _ path: String = "", ref: String? = nil, market: ProjectMarket = .claude) -> ProjectPluginListing.Offer {
+        .init(market: market, source: .init(repo: repo, ref: ref, path: path))
+    }
+
+    private func listing(_ id: String, _ offers: [ProjectPluginListing.Offer]) -> ProjectPluginListing {
+        .init(id: id, name: ProjectPluginCatalog.title(id), offers: offers)
+    }
+
+    // MARK: Catalogs
+
+    func testAMarketplaceFileIsRead() throws {
+        let list = ProjectPluginCatalog.file(json("""
+        {"name": "m", "metadata": {"pluginRoot": "./plugins"}, "plugins": [
+          {"name": "in-repo", "source": "./in-repo", "description": "One\\n two", "category": "design", "author": {"name": "Acme"}},
+          {"name": "elsewhere", "displayName": "Else Where", "source": {"source": "git-subdir", "url": "https://github.com/acme/tools.git", "path": "a/b", "ref": "main", "sha": "\(commit)"}},
+          {"name": "hub", "source": {"source": "github", "repo": "acme/hub", "ref": "v2"}, "homepage": "javascript:alert(1)"},
+          {"name": "npm", "source": {"source": "npm", "package": "x"}},
+          {"name": "out", "source": "../../etc"},
+          {"name": "gitlab", "source": {"source": "url", "url": "https://gitlab.com/a/b.git"}},
+          {"name": "aere", "source": "./x"}
+        ]}
+        """), market: .claude, repo: "acme/market")
+        XCTAssertEqual(list.map(\.id), ["in-repo", "elsewhere", "hub"])
+        XCTAssertEqual(list[0].offers[0].source, .init(repo: "acme/market", path: "plugins/in-repo"))
+        XCTAssertEqual(list[0].summary, "One two")
+        XCTAssertEqual(list[0].kind, .design)
+        XCTAssertEqual(list[0].maker, "Acme")
+        XCTAssertEqual(list[1].name, "Else Where")
+        XCTAssertEqual(list[1].offers[0].source, .init(repo: "acme/tools", ref: commit, path: "a/b"))
+        XCTAssertEqual(list[2].offers[0].source, .init(repo: "acme/hub", ref: "v2"))
+        XCTAssertNil(list[2].homepage, "only a web page can be opened")
+        XCTAssertEqual(ProjectPluginCatalog.file(json("nonsense"), market: .claude, repo: "a/b"), [])
+    }
+
+    func testAGitHubAddressIsRead() {
+        for (address, repo) in ["https://github.com/a/b.git": "a/b", "git@github.com:a/b.git": "a/b", "a/b": "a/b", "https://github.com/a/b/": "a/b",
+                                "git+https://github.com/a/b.c": "a/b.c"] {
+            XCTAssertEqual(ProjectPluginSource.repo(address), repo, address)
+        }
+        for address in ["https://gitlab.com/a/b", "https://github.com.evil.com/a/b", "a", "a/b/c", "a/..", "https://github.com/a/b?x=1", "file:///a/b", "../b"] {
+            XCTAssertNil(ProjectPluginSource.repo(address), address)
+        }
+    }
+
+    func testCodexAnswerIsRead() throws {
+        let answer = try XCTUnwrap(JSONSerialization.jsonObject(with: json("""
+        {"marketplaces": [
+          {"name": "openai-api-curated", "plugins": [
+            {"name": "game-studio", "localVersion": "0.1.2", "source": {"type": "local", "path": "/x/game-studio"}, "installPolicy": "AVAILABLE",
+             "interface": {"displayName": "Game Studio", "shortDescription": "Make games", "developerName": "OpenAI", "category": "Developer Tools", "logo": "/x/logo.png"}},
+            {"name": "remote", "source": {"type": "remote"}}, {"name": "off", "source": {"type": "local", "path": "/x/off"}, "installPolicy": "NOT_AVAILABLE"}]},
+          {"name": "mine", "plugins": [{"name": "own", "source": {"type": "git", "url": "https://github.com/me/own", "sha": "\(commit)"}}]}]}
+        """)) as? [String: Any])
+        let list = ProjectPluginCatalog.codexList(answer)
+        XCTAssertEqual(list.map(\.name), ["Game Studio", "Own"])
+        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2")])
+        XCTAssertEqual(list[0].kind, .coding)
+        XCTAssertEqual(list[0].logo, "/x/logo.png")
+        XCTAssertEqual(list[1].markets, [.own("codex", "mine")])
+    }
+
+    func testOnePluginInSeveralMarketplacesIsOneCard() throws {
+        let file = [listing("notion", [offer("anthropics/claude-plugins-official", "external/notion")])]
+        let command = ProjectPluginCatalog.claudeList(json("""
+        {"available": [
+          {"name": "notion", "marketplaceName": "claude-plugins-official", "source": "./external/notion", "installCount": 12, "description": "For the agent"},
+          {"name": "notion", "marketplaceName": "anthropic-plugin-directory", "source": {"source": "url", "url": "https://github.com/someone/else.git", "sha": "\(commit)"}},
+          {"name": "mine", "marketplaceName": "my-team", "source": {"source": "url", "url": "https://github.com/team/mine.git", "sha": "\(commit)"}}]}
+        """))
+        let codex = [ProjectPluginListing(id: "notion", name: "Notion", summary: "For people", maker: "Notion",
+                                          offers: [.init(market: .codex, source: .init(repo: nil, path: "/x/notion"), version: "1")])]
+        let cards = ProjectPluginCatalog.merged([codex, command, file])
+        XCTAssertEqual(cards.map(\.id), ["notion", "mine", "notion@someone/else"], "anyone can call theirs notion in the wider directory")
+        XCTAssertEqual(cards[0].markets, [.claude, .codex])
+        XCTAssertEqual(cards[0].installs, 12)
+        XCTAssertEqual(cards[0].maker, "Notion")
+        XCTAssertEqual(cards[0].from, "From Claude Code, Codex")
+        XCTAssertEqual(cards[1].from, "From my-team")
+    }
+
+    func testFindingOne() {
+        var figma = listing("figma", [offer("a/figma")]), linear = listing("linear", [offer("a/linear")]), other = listing("boards", [offer("b/b", market: .directory)])
+        figma.kind = .design
+        figma.installs = 10
+        linear.installs = 900
+        linear.kind = .work
+        other.summary = "Works with Figma"
+        let cards = [other, figma, linear]
+        func names(_ typed: String, _ filter: ProjectPluginCatalog.Filter = .popular, _ market: ProjectMarket? = nil) -> [String] {
+            ProjectPluginCatalog.found(cards, typed: typed, filter: filter, market: market).map(\.id)
+        }
+        XCTAssertEqual(names(""), ["linear", "figma"])
+        XCTAssertEqual(names("", .kind(.design)), ["figma"])
+        XCTAssertEqual(names("FIGMA", .kind(.work)), ["figma", "boards"], "typing looks through all of them")
+        XCTAssertEqual(names("", .popular, .directory), ["boards"])
+        XCTAssertEqual(names("nothing like it"), [])
+    }
+
+    // MARK: Archives
+
+    /// A tar as `git archive` makes it: a comment with the commit, and everything under one folder.
+    private func archive(_ entries: [(path: String, kind: String, text: String)], commit: String? = nil) throws -> URL {
+        func block(_ name: String, kind: String, size: Int, link: String = "") -> Data {
+            var header = [UInt8](repeating: 0, count: 512)
+            func put(_ text: String, at place: Int) { for (index, byte) in text.utf8.enumerated() { header[place + index] = byte } }
+            put(name, at: 0)
+            put(kind == "0x" ? "0000755" : "0000644", at: 100)
+            put(String(repeating: "0", count: 11 - String(size, radix: 8).count) + String(size, radix: 8), at: 124)
+            put(String(kind.prefix(1)), at: 156)
+            put(link, at: 157)
+            put("ustar", at: 257)
+            put("        ", at: 148)
+            let sum = header.reduce(0) { $0 + Int($1) }
+            put(String(repeating: "0", count: 6 - String(sum, radix: 8).count) + String(sum, radix: 8) + "\0 ", at: 148)
+            return Data(header)
+        }
+        func padded(_ data: Data) -> Data { data + Data(count: (512 - data.count % 512) % 512) }
+        var tar = Data()
+        func record(_ key: String, _ value: String) -> Data {
+            let rest = " \(key)=\(value)\n"
+            let length = (1...).first { $0 == rest.utf8.count + String($0).count } ?? 0
+            return Data("\(length)\(rest)".utf8)
+        }
+        if let commit {
+            let words = record("comment", commit)
+            tar += block("pax_global_header", kind: "g", size: words.count) + padded(words)
+        }
+        tar += block("tools-1/", kind: "5", size: 0)
+        for entry in entries {
+            var name = "tools-1/" + entry.path
+            if name.utf8.count > 99 {
+                let words = record("path", name)
+                tar += block("long", kind: "x", size: words.count) + padded(words)
+                name = "short"
+            }
+            let data = entry.kind == "2" ? Data() : Data(entry.text.utf8)
+            tar += block(name, kind: entry.kind, size: data.count, link: entry.kind == "2" ? entry.text : "") + padded(data)
+        }
+        tar += Data(count: 1024)
+        let file = root.appendingPathComponent("\(UUID().uuidString).tar")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try tar.write(to: file)
+        let gzip = Process()
+        gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+        gzip.arguments = [file.path]
+        try gzip.run()
+        gzip.waitUntilExit()
+        return file.appendingPathExtension("gz")
+    }
+
+    private func files(_ folder: URL) -> [String] { (FileManager.default.enumerator(atPath: folder.path)?.compactMap { $0 as? String } ?? []).sorted() }
+
+    func testOnlyThePluginComesOutOfAnArchive() throws {
+        let long = "p/one/" + String(repeating: "deep/", count: 25) + "end.md"
+        let made = try archive([("README.md", "0", "no"), ("p/", "5", ""), ("p/one/", "5", ""), ("p/one/a.md", "0", "hello"), ("p/one/run.sh", "0x", "#!/bin/sh"),
+                                ("p/one/.git/config", "0", "no"), (long, "0", "far"), ("p/one/in", "2", "a.md"), ("p/one/out", "2", "../two/b.md"),
+                                ("p/one/abs", "2", "/etc/passwd"), ("p/one/../two/up.md", "0", "no"), ("p/onemore/c.md", "0", "no")], commit: commit)
+        let target = root.appendingPathComponent("out", isDirectory: true)
+        XCTAssertEqual(try ProjectPluginArchive.unpack(made, path: "p/one", to: target), commit)
+        XCTAssertEqual(files(target).filter { !$0.hasPrefix("deep") }, ["a.md", "in", "run.sh"])
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent(String(long.dropFirst(6))), encoding: .utf8), "far")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: target.appendingPathComponent("run.sh").path))
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("in"), encoding: .utf8), "hello")
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(made, path: "nowhere", to: root.appendingPathComponent("out2")))
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(made, path: "../x", to: root.appendingPathComponent("out3")))
+    }
+
+    func testABrokenOrHugeArchiveIsRefused() throws {
+        let made = try archive([("a.md", "0", String(repeating: "x", count: 4000))])
+        let half = root.appendingPathComponent("half.gz")
+        try Data(contentsOf: made).prefix(60).write(to: half)
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(half, path: "", to: root.appendingPathComponent("o1")))
+        let many = try archive((0...ProjectPluginArchive.maxFiles).map { ("f\($0)", "0", "") })
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(many, path: "", to: root.appendingPathComponent("o2"))) {
+            XCTAssertEqual($0.localizedDescription, ProjectPluginArchive.tooBig.message)
+        }
+    }
+
+    // MARK: What a plugin has
+
+    private let skill = "---\nname: release-notes\ndescription: Writes release notes\n---\nRun ${CLAUDE_PLUGIN_ROOT}/scripts/go.sh"
+
+    func testAPluginIsRead() throws {
+        let folder = try write([
+            ".claude-plugin/plugin.json": #"{"name": "acme", "version": "1.2", "mcpServers": {"extra": {"command": "./bin/server", "cwd": "."}}}"#,
+            ".mcp.json": #"{"mcpServers": {"web": {"type": "http", "url": "https://mcp.acme.com/mcp", "headers": {"Authorization": "Bearer ${ACME_TOKEN}"}}, "old": {"type": "sse", "url": "https://x.y/sse"}, "plain": {"type": "http", "url": "http://acme.com/mcp"}}}"#,
+            "skills/release/SKILL.md": skill, "skills/none/README.md": "x", "skills/nameless/SKILL.md": "no front matter",
+            "commands/ship.md": "x", "commands/README.md": "x", "agents/tester.md": "x",
+            "hooks/hooks.json": #"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}"#,
+        ], in: "acme")
+        let contents = ProjectPluginContents.read(folder)
+        XCTAssertEqual(contents.name, "acme")
+        XCTAssertEqual(contents.version, "1.2")
+        XCTAssertEqual(contents.skills.map(\.id), ["release-notes"])
+        XCTAssertEqual(contents.skills.map(\.path), ["skills/release"])
+        XCTAssertEqual(contents.servers.map(\.name), ["web", "extra"])
+        XCTAssertEqual(contents.keyNames, ["ACME_TOKEN"])
+        XCTAssertEqual(contents.unusable.keys.sorted(), ["old", "plain"])
+        XCTAssertEqual(contents.commands, ["ship"])
+        XCTAssertEqual(contents.agents, ["tester"])
+        XCTAssertEqual(contents.hooks, [.init(event: "SessionStart", command: "echo hi")])
+        XCTAssertEqual(try JSONDecoder().decode(ProjectPluginContents.self, from: JSONEncoder().encode(contents)), contents)
+    }
+
+    func testAPluginWithoutAManifestIsWhatItsMarketplaceSays() throws {
+        let folder = try write(["skills/pdf/SKILL.md": skill, "skills/other/SKILL.md": skill.replacingOccurrences(of: "release-notes", with: "other")], in: "shared")
+        try ProjectPluginDownload.complete(folder, with: #"{"name": "docs", "skills": ["./skills/pdf"]}"#)
+        let contents = ProjectPluginContents.read(folder)
+        XCTAssertEqual(contents.name, "docs")
+        XCTAssertEqual(contents.skills.map(\.path), ["skills/pdf"])
+    }
+
+    func testARecipesBlanksAreFilledInWhenItStarts() throws {
+        var recipe = ProjectToolRecipe(command: "./bin/server", arguments: ["--root", "${CLAUDE_PLUGIN_ROOT}", "--mode=${MODE:-fast}", "$HOME", "${not ok}"],
+                                       environment: ["KEY": "${ACME_KEY}", "DB": "${CLAUDE_PLUGIN_DATA}/db"], folder: "app")
+        XCTAssertEqual(recipe.keyNames, ["ACME_KEY"])
+        let places = ProjectToolRecipe.Places(root: "/p", data: "/d")
+        XCTAssertEqual(recipe.launch(keys: ["ACME_KEY": "s"], places: places, searchPath: "/bin"), .program(
+            command: "/p/app/bin/server", arguments: ["--root", "/p", "--mode=fast", "$HOME", "${not ok}"],
+            environment: ["KEY": "s", "DB": "/d/db", "CLAUDE_PLUGIN_ROOT": "/p", "CLAUDE_PLUGIN_DATA": "/d"], searchPath: "/bin", folder: "/p/app"))
+        recipe.command = "../../bin/sh"
+        XCTAssertNil(recipe.launch(keys: [:], places: places, searchPath: nil), "not outside the plugin")
+        recipe.command = "node"
+        recipe.folder = "../.."
+        XCTAssertNil(recipe.launch(keys: [:], places: places, searchPath: nil))
+        let web = ProjectToolRecipe(url: "https://${HOST:-a.com}/mcp", headers: ["Authorization": "Bearer ${T}"])
+        XCTAssertEqual(web.launch(keys: ["T": "s"], places: nil, searchPath: nil), .web(url: try XCTUnwrap(URL(string: "https://a.com/mcp")), headers: ["Authorization": "Bearer s"]))
+        XCTAssertNil(ProjectToolRecipe(url: "http://${H}/mcp").launch(keys: ["H": "a.com"], places: nil, searchPath: nil), "never in the open")
+        for launch in [try XCTUnwrap(ProjectToolRecipe(command: "a", folder: "").launch(keys: [:], places: places, searchPath: nil))] {
+            XCTAssertEqual(ProjectToolLaunch(object: launch.object), launch)
+        }
+    }
+
+    // MARK: A project's plugins
+
+    private func plugin(_ version: String = "1", extra: [String: String] = [:]) throws -> [(path: String, kind: String, text: String)] {
+        let files = [".claude-plugin/plugin.json": #"{"name": "acme", "version": "\#(version)"}"#,
+                     ".mcp.json": #"{"api": {"type": "http", "url": "https://mcp.acme.com/mcp", "headers": {"X-Key": "${ACME_TOKEN}"}}, "local": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/run"}}"#,
+                     "skills/release/SKILL.md": skill, "scripts/go.sh": "echo go"].merging(extra) { _, new in new }
+        return files.sorted { $0.key < $1.key }.map { ($0.key, "0", $0.value) }
+    }
+
+    private func fetched(_ entries: [(path: String, kind: String, text: String)], commit: String) async throws -> ProjectPluginDownload {
+        let made = try archive(entries, commit: commit)
+        ProjectPluginDownload.testArchive = { url in
+            XCTAssertEqual(url.absoluteString, "https://codeload.github.com/acme/acme/tar.gz/HEAD")
+            return made
+        }
+        return try await ProjectPluginDownload.fetch(offer("acme/acme"))
+    }
+
+    func testAPluginIsAddedOnceForEveryAgent() async throws {
+        let project = project(), other = self.project(), card = listing("acme", [offer("acme/acme")])
+        let download = try await fetched(plugin(), commit: commit)
+        XCTAssertEqual(download.source.ref, commit)
+        let failure = await ProjectPlugins.add(download, from: card.offers[0], of: card, keys: ["ACME_TOKEN": "secret-1"], to: project)
+        XCTAssertNil(failure)
+        let tools = ProjectKit.tools(in: project)
+        XCTAssertEqual(tools.map(\.name), ["Acme api", "Acme local"])
+        XCTAssertEqual(tools.map(\.keyNames), [["ACME_TOKEN"], []])
+        let saved = await keys.keys(of: tools[0].id, project: project)
+        XCTAssertEqual(saved, ["ACME_TOKEN": "secret-1"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: download.folder.deletingLastPathComponent().path), "nothing is left in the temporary folder")
+        for file in files(ProjectKit.folder(for: project)) {
+            let text = (try? String(contentsOf: ProjectKit.folder(for: project).appendingPathComponent(file), encoding: .utf8)) ?? ""
+            XCTAssertFalse(text.contains("secret-1"), "\(file) has the key")
+        }
+
+        // Claude Code: the whole plugin, read-only. The others: its skills, with the plugin's place filled in.
+        let folders = await ProjectPlugins.folders(in: project)
+        let whole = try XCTUnwrap(folders.folders.first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: whole.appendingPathComponent(".claude-plugin/plugin.json").path))
+        let claude = try await ProjectSkills.copy(for: .claude, in: project)
+        XCTAssertNil(claude, "its skills are in the plugin")
+        for kind in [AgentPaneAgentKind.codex, .opencode, .antigravity] {
+            let copied = try await ProjectSkills.copy(for: kind, in: project)
+            let copy = try XCTUnwrap(copied)
+            let text = try String(contentsOf: copy.skills.appendingPathComponent("release-notes/SKILL.md"), encoding: .utf8)
+            XCTAssertTrue(text.contains("Run \(whole.path)/scripts/go.sh"), text)
+            let again = try await ProjectSkills.copy(for: kind, in: project)
+            XCTAssertEqual(again, copied)
+        }
+        let places = try await ProjectPlugins.places(for: tools[1], in: project)
+        XCTAssertEqual(places?.root, whole.path)
+        XCTAssertEqual(tools[1].launch(keys: [:], searchPath: nil, places: places)?.object["command"] as? String, whole.path + "/bin/run")
+
+        XCTAssertTrue(ProjectPlugins.plugins(in: other).isEmpty)
+        XCTAssertFalse(ProjectSkills.hasSkills(in: other))
+
+        ProjectPlugins.setOn(false, "acme", in: project)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.isOn), [false, false])
+        XCTAssertFalse(ProjectSkills.hasSkills(in: project))
+    }
+
+    func testAnUpdateKeepsTheKeysAndTheNames() async throws {
+        let project = project()
+        var card = listing("acme", [offer("acme/acme")])
+        let first = try await fetched(plugin(), commit: commit)
+        var failure = await ProjectPlugins.add(first, from: card.offers[0], of: card, keys: ["ACME_TOKEN": "secret-1"], to: project)
+        XCTAssertNil(failure)
+        ProjectPlugins.setOn(false, "acme", in: project)
+        let before = ProjectKit.tools(in: project)
+        let plugin = try XCTUnwrap(ProjectPlugins.plugin(listing: "acme", in: project))
+        XCTAssertFalse(plugin.isOlder(than: card.offers[0]), "a marketplace that doesn't say can't be older or newer")
+        card.offers[0].source.ref = later
+        XCTAssertTrue(plugin.isOlder(than: card.offers[0]))
+
+        let servers = #"{"api": {"type": "http", "url": "https://mcp.acme.com/v2", "headers": {"X-Key": "${ACME_TOKEN}"}}, "new": {"command": "npx"}}"#
+        let second = try await fetched(self.plugin("2", extra: [".mcp.json": servers]), commit: later)
+        failure = await ProjectPlugins.add(second, from: card.offers[0], of: card, keys: [:], to: project)
+        XCTAssertNil(failure)
+        let after = ProjectKit.tools(in: project)
+        XCTAssertEqual(after.map(\.plugin?.server), ["api", "new"])
+        XCTAssertEqual(after[0].id, before[0].id)
+        XCTAssertEqual(after.map(\.isOn), [false, false], "still off")
+        let kept = await keys.keys(of: after[0].id, project: project)
+        XCTAssertEqual(kept, ["ACME_TOKEN": "secret-1"])
+        XCTAssertEqual(ProjectPlugins.plugins(in: project).map(\.version), ["2"])
+        XCTAssertEqual(ProjectPlugins.plugins(in: project).first?.isOlder(than: card.offers[0]), false)
+        let left = try FileManager.default.contentsOfDirectory(atPath: ProjectPlugins.folder(for: project).path)
+        XCTAssertEqual(left, ["acme"])
+    }
+
+    func testRemovingCanBeUndone() async throws {
+        let project = project(), card = listing("acme", [offer("acme/acme")])
+        let download = try await fetched(plugin(), commit: commit)
+        let failure = await ProjectPlugins.add(download, from: card.offers[0], of: card, keys: ["ACME_TOKEN": "s"], to: project)
+        XCTAssertNil(failure)
+        let tools = ProjectKit.tools(in: project)
+        let removed = try XCTUnwrap(ProjectPlugins.remove("acme", in: project))
+        XCTAssertTrue(ProjectKit.tools(in: project).isEmpty)
+        XCTAssertFalse(ProjectSkills.hasSkills(in: project))
+        XCTAssertTrue(ProjectPlugins.putBack(removed, in: project))
+        XCTAssertEqual(ProjectKit.tools(in: project), tools)
+        XCTAssertTrue(ProjectSkills.hasSkills(in: project))
+        let again = try XCTUnwrap(ProjectPlugins.remove("acme", in: project))
+        ProjectPlugins.finish(again, in: project)
+        let folder = ProjectPlugins.folder(for: project)
+        let isEmpty = await waitUntil { (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true }
+        XCTAssertTrue(isEmpty)
+        XCTAssertFalse(ProjectPlugins.putBack(again, in: project), "its files are gone")
+    }
+
+    func testAPluginThatCantBeSavedChangesNothing() async throws {
+        let project = project(), card = listing("acme", [offer("acme/acme")])
+        let download = try await fetched(plugin(), commit: commit)
+        AereProjects.delete(project)
+        let failure = await ProjectPlugins.add(download, from: card.offers[0], of: card, keys: ["ACME_TOKEN": "s"], to: project)
+        XCTAssertNotNil(failure)
+        XCTAssertTrue(ProjectPlugins.plugins(in: project).isEmpty)
+        XCTAssertTrue(ProjectKit.tools(in: project).isEmpty)
+        download.erase()
+    }
+
+    // MARK: Words
+
+    func testWhatAPluginBringsIsSaidInWords() {
+        let web = ProjectToolRecipe(url: "https://mcp.acme.com/mcp", headers: ["X-Key": "${ACME_TOKEN}"])
+        let program = ProjectToolRecipe(command: "/opt/tools/run", environment: ["OTHER": "${OTHER}"])
+        var contents = ProjectPluginContents()
+        contents.servers = [.init(name: "api", recipe: web), .init(name: "local", recipe: program)]
+        XCTAssertEqual(ProjectPluginWords.use(of: "ACME_TOKEN", in: contents), "Only mcp.acme.com gets it.")
+        XCTAssertEqual(ProjectPluginWords.use(of: "OTHER", in: contents), "Only run gets it.")
+        XCTAssertEqual(ProjectPluginWords.use(of: "NOBODY", in: contents), "")
+        XCTAssertEqual(ProjectPluginWords.places(contents), "Connects to mcp.acme.com, runs a program of its own on this Mac")
+        XCTAssertNil(ProjectPluginWords.scripts(contents))
+        contents.hooks = [.init(event: "SessionStart", command: "a"), .init(event: "SessionStart", command: "b"), .init(event: "Stop", command: "c"),
+                          .init(event: "SomethingNew", command: "d")]
+        XCTAssertEqual(ProjectPluginWords.scripts(contents), "In Claude Code chats of this project, when a chat starts, when the agent finishes, and at other times.")
+        contents.skills = [.init(id: "release", name: "release", summary: "", path: "skills/release")]
+        contents.commands = ["ship"]
+        XCTAssertEqual(ProjectPluginWords.agents(contents).map { "\($0.name): \($0.has)" },
+                       ["Claude Code: Everything", "Codex: Tools and skills", "Antigravity: Tools and skills", "OpenCode: Tools and skills"])
+    }
+
+    func testTheRowSaysHowItIs() {
+        var plugin = ProjectPlugin(id: "acme", name: "Acme", listing: "acme", market: .claude, source: .init(repo: "acme/acme"), contents: ProjectPluginContents())
+        let recipe = ProjectToolRecipe(url: "https://mcp.acme.com/mcp")
+        plugin.contents.servers = [.init(name: "api", recipe: recipe)]
+        plugin.contents.skills = [.init(id: "release", name: "release", summary: "", path: "skills/release")]
+        var tool = ProjectTool(name: "Acme", target: recipe.target)
+        tool.toolCount = 3
+        XCTAssertEqual(ProjectPluginWords.row(plugin, tools: [tool], hasUpdate: false).line, "3 tools and 1 skill")
+        XCTAssertEqual(ProjectPluginWords.row(plugin, tools: [tool], hasUpdate: true).line, "3 tools and 1 skill · update available")
+        tool.problem = "It refused the key."
+        XCTAssertTrue(ProjectPluginWords.row(plugin, tools: [tool], hasUpdate: true).hasProblem)
+        plugin.isOn = false
+        XCTAssertEqual(ProjectPluginWords.row(plugin, tools: [tool], hasUpdate: false).line, "Off · chats don’t load it")
+        XCTAssertEqual(ProjectPluginWords.row(plugin, tools: [tool], hasUpdate: false).detail, "From Claude Code · this project only")
+    }
+}

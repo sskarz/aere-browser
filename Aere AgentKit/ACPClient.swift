@@ -209,16 +209,19 @@ public actor ACPClient: AgentChatClient {
     }
 
     /// What `session/new` and `session/load` carry beside the folder and the servers: Claude Code's background feed, and
-    /// (2026-12-22) the project's own instructions and the servers it goes without, each only for an agent that has a way to
-    /// take them.
+    /// (2026-12-22) the project's own instructions, its plugins and the servers it goes without, each only for an agent that has a
+    /// way to take them.
     private func addExtras(_ options: AgentChatSessionOptions, to params: inout [String: Any]) {
         var meta: [String: Any] = [:]
         if reportsBackgroundWork {
             var claude: [String: Any] = ["emitRawSDKMessages": Self.backgroundFeed]
-            if !options.hiddenServers.isEmpty {
-                // For this session only, on top of the person's own settings.
-                claude["options"] = ["settings": ["deniedMcpServers": options.hiddenServers.map { ["serverName": $0] }]]
+            // For this session only, on top of the person's own settings and plugins.
+            var own: [String: Any] = [:]
+            if !options.hiddenServers.isEmpty { own["settings"] = ["deniedMcpServers": options.hiddenServers.map { ["serverName": $0] }] }
+            if !options.pluginFolders.isEmpty {
+                own["plugins"] = options.pluginFolders.map { ["type": "local", "path": $0.path, "skipMcpDiscovery": true] as [String: Any] }
             }
+            if !own.isEmpty { claude["options"] = own }
             meta["claudeCode"] = claude
         }
         if let words = options.projectInstructions, !words.isEmpty {

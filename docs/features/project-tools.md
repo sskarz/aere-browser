@@ -1,10 +1,10 @@
 # A project's own tools
 
-(2026-12-22, part 1 of 3; its own skills are in [project-skills.md](project-skills.md), its instructions in [project-instructions.md](project-instructions.md).) A project can have MCP servers of its own, a Discord one for example. Only that project's chats load them. A chat of another project, or of none, is never told about them, so they cost it no context.
+(2026-12-22, part 1 of 4; its own skills are in [project-skills.md](project-skills.md), its instructions in [project-instructions.md](project-instructions.md), the marketplace in [project-marketplace.md](project-marketplace.md).) A project can have MCP servers of its own, a Discord one for example. Only that project's chats load them. A chat of another project, or of none, is never told about them, so they cost it no context.
 
 ## For the person
 
-The project's **Context tab ▸ Tools ▸ + Add** lists the tools the person's agents already have, each with **Move Here** ([below](#the-agents-own-tools)). **Set Up a Tool…** opens a card for a new one: a name, the command it runs or its web address, and its keys. **Add to Project** first tries the tool ("It works: 14 tools found."). When it doesn't work the card says why, and **Add Anyway** adds it all the same. Each row says what the tool is and whether it works; its `···` or right-click has **Edit…**, **Check Again**, **Turn Off** and **Remove from Project** (with Undo).
+The project's **Context tab ▸ Tools ▸ + Add** opens the [marketplace](project-marketplace.md), made of the agents' own. A tool that isn't in it: **Your Own Tool…** lists the tools the person's agents already have, each with **Move Here** ([below](#the-agents-own-tools)). **Set Up a Tool…** opens a card for a new one: a name, the command it runs or its web address, and its keys. **Add to Project** first tries the tool ("It works: 14 tools found."). When it doesn't work the card says why, and **Add Anyway** adds it all the same. Each row says what the tool is and whether it works; its `···` or right-click has **Edit…**, **Check Again**, **Turn Off** and **Remove from Project** (with Undo).
 
 Chats read the list when their agent starts. New chats have a change at once; an open chat has it the next time its agent starts, and a notice says so.
 
@@ -77,7 +77,7 @@ What this doesn't do: once a tool runs, its key is in that program's environment
 
 Check runs a program in the person's login environment. In a chat it gets what the agent passes on to its MCP servers, plus the login PATH and its keys; Codex passes on little. A tool that needs another variable (a proxy, say) should have it as one of its keys.
 
-20 tools in a project, 6 keys in a tool. A project's tools come on top of the agents' own, but for the ones turned off in the project.
+20 tools of the person's own in a project (a plugin's come on top), 6 keys in a tool. A project's tools come on top of the agents' own, but for the ones turned off in the project.
 
 ## Tests
 

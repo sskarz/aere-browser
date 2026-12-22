@@ -391,7 +391,7 @@ extension BrowserWindowController {
         context.onMoveBackTool = { [weak self] id in self?.moveProjectToolBack(id) }
     }
 
-    /// "+ Add" in the Tools section.
+    /// "Your Own Tool…" in the marketplace.
     func addProjectTool() {
         guard let project = openProject, !project.isArchived else { return }
         let id = project.id

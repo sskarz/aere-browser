@@ -103,6 +103,10 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// have it in `additionalDirectories`, OpenCode in its environment.
     public var skillsFolder: URL?
 
+    /// (Project marketplace, 2026-12-22) The project's plugins, a folder each, for an agent that loads a plugin from a folder for
+    /// one session (Claude Code). Their MCP servers are in `projectServers`: the agent is told to leave the ones in them alone.
+    public var pluginFolders: [URL] = []
+
     /// (Project instructions, 2026-12-22, Sanskar's pick "Build all three") What the person wrote for every chat of this
     /// project, sent word for word through the agent's own way of adding to its instructions; Aere adds nothing to it. The
     /// person's exception to "no injected prompts": only words they typed in the project's Context tab. Nil outside a project.

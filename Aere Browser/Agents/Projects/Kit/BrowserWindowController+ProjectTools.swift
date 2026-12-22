@@ -12,7 +12,7 @@ import Foundation
 
 extension BrowserWindowController {
     func wireProjectTools(_ context: ProjectContextView) {
-        context.onAddTool = { [weak self] in self?.addProjectTool() }
+        context.onAddTool = { [weak self] in self?.showProjectMarket() }
         context.onEditTool = { [weak self] id in self?.editProjectTool(id) }
         context.onCheckTool = { [weak self] id in self?.checkProjectTool(id) }
         context.onSwitchTool = { [weak self] id, isOn in

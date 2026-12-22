@@ -222,6 +222,7 @@ extension AgentPaneE2ETests {
 
         // + Add: what is missing is said in the card; a tool that doesn't work isn't added by the first press.
         press("aere.context.tools.add", in: window)
+        press("aere.market.ownTool", in: window)
         XCTAssertTrue(controller.rootView.overlay?.card is ProjectAddToolCard, "a new one, or one of the agents' own")
         press("aere.addToolCard.new", in: window)
         let card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectToolCard)

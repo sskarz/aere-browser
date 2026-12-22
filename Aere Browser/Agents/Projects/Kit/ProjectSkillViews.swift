@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Project skills, 2026-12-22) The Context tab's Skills section: a row per skill of the project, and what its menu and
-//  "+ Add" do. Everything here is a press of the person's; no agent can reach it.
+//  the marketplace's "Skill Folder…" do. Everything here is a press of the person's; no agent can reach it.
 //
 
 import AppKit
@@ -57,7 +57,7 @@ extension BrowserWindowController {
     static var testOpenedSkill: ((URL) -> Void)?
 
     func wireProjectSkills(_ context: ProjectContextView) {
-        context.onAddSkill = { [weak self] in self?.pickProjectSkills() }
+        context.onAddSkill = { [weak self] in self?.showProjectMarket() }
         context.onOpenSkill = { [weak self] id in self?.openProjectSkill(id) }
         context.onShowSkillInFinder = { [weak self] id in
             guard let project = self?.openProjectID, AgentPaneController.testRevealsInFinder else { return }
@@ -75,7 +75,8 @@ extension BrowserWindowController {
         context.onRemoveSkill = { [weak self] id in self?.removeProjectSkill(id) }
     }
 
-    private func pickProjectSkills() {
+    /// "Skill Folder…" in the marketplace.
+    func pickProjectSkills() {
         guard let project = openProjectID, openProject?.isArchived == false else { return }
         if let pick = Self.testPickedSkills { return addProjectSkills(pick(), to: project) }
         guard !isTesting, let window else { return }

@@ -12,7 +12,8 @@ import Foundation
 
 nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConvertible {
     /// `searchPath`: the person's own login PATH, where `command` is looked for (and what the program itself gets).
-    case program(command: String, arguments: [String], environment: [String: String], searchPath: String?)
+    /// `folder`: where it starts, for one that came in a plugin and counts on that (nil: the home folder).
+    case program(command: String, arguments: [String], environment: [String: String], searchPath: String?, folder: String? = nil)
     case web(url: URL, headers: [String: String])
 
     /// In the answer to `initialize` when the helper stands in for a tool that couldn't start: why, in a sentence.
@@ -21,7 +22,7 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
     /// Never prints a key (or the arguments, which may hold one).
     public var description: String {
         switch self {
-        case .program(let command, _, let environment, _): "ProjectToolLaunch(\(command), keys: \(environment.keys.sorted()))"
+        case .program(let command, _, let environment, _, _): "ProjectToolLaunch(\(command), keys: \(environment.keys.sorted()))"
         case .web(let url, let headers): "ProjectToolLaunch(\(url.host() ?? "?"), keys: \(headers.keys.sorted()))"
         }
     }
@@ -29,9 +30,10 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
     /// The wire form (`{"launch": …}`).
     public var object: [String: Any] {
         switch self {
-        case .program(let command, let arguments, let environment, let searchPath):
+        case .program(let command, let arguments, let environment, let searchPath, let folder):
             var object: [String: Any] = ["command": command, "arguments": arguments, "environment": environment]
             if let searchPath { object["path"] = searchPath }
+            if let folder { object["folder"] = folder }
             return object
         case .web(let url, let headers):
             return ["url": url.absoluteString, "headers": headers]
@@ -41,7 +43,8 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
     public init?(object: [String: Any]) {
         if let command = object["command"] as? String, !command.isEmpty {
             self = .program(command: command, arguments: object["arguments"] as? [String] ?? [],
-                            environment: object["environment"] as? [String: String] ?? [:], searchPath: object["path"] as? String)
+                            environment: object["environment"] as? [String: String] ?? [:], searchPath: object["path"] as? String,
+                            folder: object["folder"] as? String)
         } else if let text = object["url"] as? String, let url = URL(string: text), Self.isWebAddress(url) {
             self = .web(url: url, headers: object["headers"] as? [String: String] ?? [:])
         } else {

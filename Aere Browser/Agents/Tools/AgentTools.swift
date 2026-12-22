@@ -463,7 +463,7 @@ nonisolated enum AgentToolsCLI {
         }
         try? out.close()
         try? err.close()
-        let output = String(decoding: ((try? Data(contentsOf: outURL)) ?? Data()).prefix(2_000_000), as: UTF8.self)
+        let output = String(decoding: ((try? Data(contentsOf: outURL)) ?? Data()).prefix(20_000_000), as: UTF8.self)
         let errors = String(decoding: ((try? Data(contentsOf: errURL)) ?? Data()).prefix(200_000), as: UTF8.self)
         return AgentToolsRunResult(status: timedOut ? nil : process.terminationStatus, output: Self.plain(output),
                                    errors: Self.plain(errors), timedOut: timedOut)

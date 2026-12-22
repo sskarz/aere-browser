@@ -1,10 +1,10 @@
 # A project's own skills
 
-(2026-12-22, part 2 of 3, after [a project's own tools](project-tools.md); part 3 is [its instructions](project-instructions.md).) A project can have skills of its own: folders with a SKILL.md that teach agents a task, like writing a release post the usual way. Only that project's chats load them, whichever agent runs the chat. Chats of other projects, and of none, are never told about them.
+(2026-12-22, part 2 of 4, after [a project's own tools](project-tools.md); part 3 is [its instructions](project-instructions.md), part 4 [the marketplace](project-marketplace.md).) A project can have skills of its own: folders with a SKILL.md that teach agents a task, like writing a release post the usual way. Only that project's chats load them, whichever agent runs the chat. Chats of other projects, and of none, are never told about them.
 
 ## For the person
 
-The project's **Context tab ▸ Skills ▸ + Add** opens a file panel: pick the folder that holds the SKILL.md (hidden folders show, because agents keep theirs in places like `~/.claude/skills`). Aere copies it. What was picked stays as it is.
+The project's **Context tab ▸ Skills ▸ + Add** opens the [marketplace](project-marketplace.md). **Skill Folder…** there opens a file panel: pick the folder that holds the SKILL.md (hidden folders show, because agents keep theirs in places like `~/.claude/skills`). Aere copies it. What was picked stays as it is.
 
 Each row shows the skill's name and description. A click opens its SKILL.md in the person's editor. The `···` menu or right-click has **Open**, **Show in Finder**, **Turn Off** and **Remove from Project** (it goes to the Trash, with Undo).
 

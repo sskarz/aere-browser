@@ -126,7 +126,7 @@ enum ProjectSkills {
     }
 
     /// Whether a chat of the project has any to load.
-    static func hasSkills(in project: UUID) -> Bool { !usable(in: project).isEmpty }
+    static func hasSkills(in project: UUID) -> Bool { !usable(in: project).isEmpty || ProjectPlugins.hasFiles(in: project) }
 
     private static func usable(in project: UUID) -> [String] { read(in: project).filter { $0.isOn && $0.problem == nil }.map(\.id) }
 
@@ -236,24 +236,34 @@ enum ProjectSkills {
 
     /// The project's skills that are on, as `kind` reads them. Nil when there is none, or the agent can't be given any.
     static func copy(for kind: AgentPaneAgentKind, in project: UUID) async throws -> ProjectSkillCopy? {
-        let names = usable(in: project)
-        guard !names.isEmpty, let layout = ProjectSkillCopies.Layout(kind) else { return nil }
-        let master = folder(for: project), home = copies.appendingPathComponent(project.uuidString, isDirectory: true)
-        let made = try await Task.detached(priority: .userInitiated) {
-            try ProjectSkillCopies.make(names, from: master, layout: layout, in: home)
+        guard let layout = ProjectSkillCopies.Layout(kind) else { return nil }
+        let master = folder(for: project), home = home(of: project)
+        var sources = usable(in: project).map {
+            ProjectSkillCopies.Source(name: $0, folder: master.appendingPathComponent($0, isDirectory: true))
+        }
+        let own = Set(sources.map(\.name))
+        // (Project marketplace) Claude Code is given whole plugins, with the skills in them.
+        if kind != .claude { sources += try await ProjectPlugins.skills(in: project).filter { !own.contains($0.name) } }
+        guard !sources.isEmpty else { return nil }
+        let made = try await Task.detached(priority: .userInitiated) { [sources] in
+            try ProjectSkillCopies.make(sources, layout: layout, in: home)
         }.value
-        if made.leftOut != leftOut[project] ?? [:] {
-            leftOut[project] = made.leftOut
+        let left = made.leftOut.filter { own.contains($0.key) }
+        if left != leftOut[project] ?? [:] {
+            leftOut[project] = left
             ProjectSpaces.changed()
         }
         return made.copy
     }
 
+    /// Where the project's copies are.
+    static func home(of project: UUID) -> URL { copies.appendingPathComponent(project.uuidString, isDirectory: true) }
+
     /// The project was deleted (`ProjectKit.forget` takes its own files).
     static func forgetCopies(of project: UUID) {
         shown[project] = nil
         leftOut[project] = nil
-        let home = copies.appendingPathComponent(project.uuidString, isDirectory: true)
+        let home = home(of: project)
         Task.detached(priority: .utility) { ProjectSkillCopies.forget(home) }
     }
 

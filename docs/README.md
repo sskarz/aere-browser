@@ -102,6 +102,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [a project's own tools (MCP servers only its chats load)](features/project-tools.md) ·
 [a project's own skills](features/project-skills.md) ·
 [a project's instructions](features/project-instructions.md) ·
+[the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

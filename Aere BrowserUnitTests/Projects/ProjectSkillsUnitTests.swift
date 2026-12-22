@@ -99,7 +99,7 @@ final class ProjectSkillsUnitTests: AereUnitTestCase {
         try FileManager.default.createSymbolicLink(atPath: tricky.path + "/a/b/c/up", withDestinationPath: "../../..")
         try FileManager.default.createSymbolicLink(atPath: tricky.path + "/zz", withDestinationPath: "a/b/c/up/../../secret")
         await check(tricky, "tricky has a link to something outside it (zz).")
-        let many = Dictionary(uniqueKeysWithValues: (0...ProjectSkillCopies.maxFiles).map { ("f\($0)", "") })
+        let many = Dictionary(uniqueKeysWithValues: (0...ProjectSkillCopies.Limits.skill.files).map { ("f\($0)", "") })
         await check(try makeSkill("many", files: many), "many has more than 500 files in it.")
         XCTAssertEqual(ProjectSkills.skills(in: project), [])
         XCTAssertEqual(names(in: ProjectSkills.folder(for: project)), [], "nothing is left of the ones that failed")

@@ -49,8 +49,8 @@ nonisolated enum HelperProjectTool {
             HelperMCP.fallback(error?["message"] as? String ?? "Aere closed the connection before the tool could start.", tool: name)
         }
         switch launch {
-        case .program(let command, let arguments, let environment, let searchPath):
-            become(command, arguments, environment, searchPath: searchPath, name: name)
+        case .program(let command, let arguments, let environment, let searchPath, let folder):
+            become(command, arguments, environment, searchPath: searchPath, folder: folder, name: name)
         case .web(let url, let headers):
             relay(to: url, headers: headers) { why in tell(why, tool: id, socketPath: socketPath) }
         }
@@ -58,7 +58,8 @@ nonisolated enum HelperProjectTool {
 
     // MARK: A program
 
-    private static func become(_ command: String, _ arguments: [String], _ keys: [String: String], searchPath: String?, name: String) -> Never {
+    private static func become(_ command: String, _ arguments: [String], _ keys: [String: String], searchPath: String?, folder: String?,
+                               name: String) -> Never {
         guard let program = ProjectToolLaunch.program(command, searchPath: searchPath) else {
             HelperMCP.fallback("\(name) couldn't start: there is no program called \(command) on this Mac.", tool: name)
         }
@@ -67,9 +68,10 @@ nonisolated enum HelperProjectTool {
         var environment = HelperEnvironment.values.filter { !$0.key.hasPrefix("AERE_") }
         if let searchPath { environment["PATH"] = searchPath }
         environment.merge(keys) { _, key in key }
-        // Always the home folder, as in Aere's own check: a program that looks around where it starts (`npx` reads the
-        // folder's package.json and .npmrc) must not pick up what a project's files or its agent put there.
-        _ = chdir(NSHomeDirectory())
+        // Never the agent's folder, as in Aere's own check: a program that looks around where it starts (`npx` reads the
+        // folder's package.json and .npmrc) must not pick up what a project's files or its agent put there. The home folder,
+        // or for a plugin's program the plugin's own (a read-only copy).
+        if folder.map({ chdir($0) }) != 0 { _ = chdir(NSHomeDirectory()) }
         // Everything but the three standard descriptors closes with the exec.
         for fd in 3..<Int32(getdtablesize() > 4096 ? 4096 : getdtablesize()) { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
         var argv: [UnsafeMutablePointer<CChar>?] = ([command] + arguments).map { strdup($0) } + [nil]

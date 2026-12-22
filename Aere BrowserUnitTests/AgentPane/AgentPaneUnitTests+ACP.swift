@@ -286,6 +286,7 @@ extension AgentPaneUnitTests {
             var options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: scratch.folder)
             options.projectInstructions = words
             options.hiddenServers = ["GitHub"]
+            options.pluginFolders = [URL(fileURLWithPath: "/tmp/acme plugin")]
             if resume { _ = try await client.loadSession(session, cwd: scratch.folder.path, options: options) } else { session = try await client.newSession(options) }
             try await ask(client, "extras")
             let seen = await waitUntil { log.text.contains("extras: ") }
@@ -301,8 +302,9 @@ extension AgentPaneUnitTests {
             XCTAssertEqual(prompt["mode"] as? String, "append", "beside the agent's own, never instead")
             XCTAssertEqual((prompt["content"] as? [[String: Any]])?.map { $0["text"] as? String }, [words])
             let meta = (claude["meta"] as? [String: Any])?["claudeCode"] as? [String: Any]
-            let settings = (meta?["options"] as? [String: Any])?["settings"] as? [String: Any]
+            let own = meta?["options"] as? [String: Any], settings = own?["settings"] as? [String: Any]
             XCTAssertEqual(settings?["deniedMcpServers"] as? [[String: String]], [["serverName": "GitHub"]])
+            XCTAssertEqual(own?["plugins"] as? [NSDictionary], [["type": "local", "path": "/tmp/acme plugin", "skipMcpDiscovery": true]])
             XCTAssertEqual((meta?["emitRawSDKMessages"] as? [Any])?.count, 2, "and what it told Aere before")
         }
 

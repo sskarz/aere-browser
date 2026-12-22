@@ -3979,6 +3979,11 @@ final class AgentPaneChat {
             }
         }
         guard hasSkills else { return kit }
+        if choice.kind == .claude {
+            let plugins = await ProjectPlugins.folders(in: project)
+            kit.plugins = plugins.folders
+            for plugin in plugins.failed { sayAboutKit("The plugin \(plugin.name) was left out: \(plugin.why)") }
+        }
         do {
             kit.skills = try await ProjectSkills.copy(for: choice.kind, in: project)
             for skill in ProjectSkills.skills(in: project) where skill.isLeftOut {
@@ -3999,6 +4004,7 @@ final class AgentPaneChat {
                 sayAboutKit("This version of \(choice.displayName) can't take the project's instructions. Update it to use them here.")
             }
         }
+        options.pluginFolders = kit.plugins
         guard let skills = kit.skills else { return }
         options.skillsFolder = skills.skills
         guard ProjectSkillCopies.readsExtraRoots(choice.kind) else { return }

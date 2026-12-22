@@ -1,0 +1,310 @@
+//
+//  ProjectPluginCard.swift
+//  Aere Browser
+//
+//  (Project marketplace, 2026-12-22) One plugin, before it is added and after: what its maker says, and what Aere found in its
+//  files (they are fetched when the card opens; nothing in them has run): what it brings, what each agent has of it, where its
+//  tools are, whether a script runs by itself, and the keys it needs. "Add to Project" puts it in this project only.
+//
+
+import AppKit
+import Foundation
+
+final class ProjectPluginCard: OverlayCardView {
+    enum State: Equatable {
+        case loading
+        /// It can't be fetched, or has nothing agents can use.
+        case failed(String)
+        case ready
+        case saving
+    }
+
+    /// What the button at the right does.
+    enum Purpose: Equatable {
+        case add
+        case update
+        /// It is in the project as it is: only its keys can be changed.
+        case added
+    }
+
+    private(set) var state = State.loading
+    private(set) var purpose: Purpose
+    private(set) var contents: ProjectPluginContents?
+    private let listing: ProjectPluginListing
+    private let savedKeys: Set<String>
+    private let byLabel: NSTextField
+    private let scroll = NSScrollView()
+    private let document = FlippedView()
+    private var lines: [(heading: NSTextField?, text: NSTextField)] = []
+    private(set) var keyBoxes: [(name: String, label: NSTextField, box: ScribbleFieldBox, use: NSTextField)] = []
+    private let keyHint = ScribbleLabels.body("Kept in your Keychain, for this project only. It stays out of your chats and the project’s folder.", size: 11.5)
+    let statusLabel = ScribbleLabels.body("", size: 12.5)
+    let pageButton: ProjectTextLinkButton
+    let scriptsButton = ProjectTextLinkButton(title: "See what it runs", identifier: "aere.pluginCard.scripts", size: 11.5)
+    private(set) var saveButton: ScribbleNSButton!
+    private(set) var cancelButton: ScribbleNSButton!
+    private(set) var retryButton: ScribbleNSButton!
+    private var showsScripts = false
+    private var task: Task<Void, Never>?
+
+    /// Fetches it, and answers with what is in it. Throws, in a sentence.
+    var fetch: (() async throws -> ProjectPluginContents)?
+    /// Adds or updates it, or saves its keys, and puts the card away. Why it couldn't, or nil.
+    var save: (([String: String]) async -> String?)?
+    var onOpenPage: ((URL) -> Void)?
+    /// The card is gone: what was fetched for it goes.
+    var onGone: (() -> Void)?
+
+    /// `known`: what is in it, when the project has it already (nothing is fetched unless there is an update).
+    init(listing: ProjectPluginListing, purpose: Purpose, known: ProjectPluginContents? = nil, savedKeys: Set<String> = [], backTitle: String) {
+        self.listing = listing
+        self.purpose = purpose
+        self.savedKeys = savedKeys
+        let maker = listing.maker.map { "By \($0) · " } ?? ""
+        byLabel = ScribbleLabels.body("\(maker)\(listing.from)", size: 12.5)
+        let page = listing.homepage ?? listing.offers.first?.source.page
+        pageButton = ProjectTextLinkButton(title: "Open its page", identifier: "aere.pluginCard.page", size: 11.5)
+        super.init(identifier: "aere.pluginCard", title: listing.name)
+        ScribbleLabels.identify(statusLabel, "aere.pluginCard.status")
+        for label in [statusLabel, keyHint] { wrap(label, lines: 4) }
+        byLabel.lineBreakMode = .byTruncatingTail
+        byLabel.toolTip = byLabel.stringValue
+        pageButton.isHidden = page == nil
+        pageButton.onPress = { [weak self] in page.map { self?.onOpenPage?($0) } }
+        scriptsButton.onPress = { [weak self] in
+            guard let self else { return }
+            self.showsScripts.toggle()
+            self.scriptsButton.title = self.showsScripts ? "Hide what it runs" : "See what it runs"
+            self.showContents()
+        }
+        saveButton = .make("Add to Project", identifier: "aere.pluginCard.save", style: .primary, target: self, action: #selector(saveClicked))
+        cancelButton = .make(backTitle, identifier: "aere.pluginCard.cancel", target: self, action: #selector(cancelClicked))
+        retryButton = .make("Try Again", identifier: "aere.pluginCard.retry", target: self, action: #selector(retryClicked))
+        onSubmit = { [weak self] in self?.saveClicked() }
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = document
+        ([byLabel, pageButton, scroll, statusLabel, saveButton, cancelButton, retryButton] as [NSView]).forEach(addSubview)
+        contents = known
+        showContents()
+        show(known == nil || purpose == .update ? .loading : .ready)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func wrap(_ label: NSTextField, lines: Int) {
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = lines
+        label.cell?.wraps = true
+    }
+
+    /// Fetches it, once it is on screen.
+    func load() {
+        guard state == .loading, let fetch else { return }
+        task = Task { @MainActor [weak self] in
+            do {
+                let contents = try await fetch()
+                guard let self, !Task.isCancelled else { return }
+                self.contents = contents
+                self.showContents()
+                self.show(.ready)
+                if let first = self.keyBoxes.first(where: { !self.savedKeys.contains($0.name) }) { self.focus(first.box.field) }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.show(.failed(error.localizedDescription))
+            }
+        }
+    }
+
+    // MARK: What is in it
+
+    private func showContents() {
+        let typed = Dictionary(keyBoxes.map { ($0.name, $0.box.field.stringValue) }, uniquingKeysWith: { first, _ in first })
+        document.subviews.forEach { $0.removeFromSuperview() }
+        lines = []
+        keyBoxes = []
+        func add(_ heading: String?, _ text: String, id: String, swatch: AereTheme.Swatch = .ink, most: Int = 6) {
+            guard !text.isEmpty else { return }
+            let label = ScribbleLabels.body(text, size: 13, swatch: swatch), title = heading.map { ScribbleLabels.body($0, size: 13, swatch: .ink, weight: .semibold) }
+            wrap(label, lines: most)
+            label.isSelectable = id == "script"
+            ScribbleLabels.identify(label, "aere.pluginCard.\(id)", label: heading.map { "\($0): \(text)" } ?? text)
+            title?.setAccessibilityElement(false)
+            [title, label].compactMap { $0 }.forEach(document.addSubview)
+            lines.append((title, label))
+        }
+        add(nil, listing.summary, id: "summary", most: 12)
+        if let contents {
+            add("Brings", ProjectPluginWords.brings(contents), id: "brings")
+            for (index, agent) in ProjectPluginWords.agents(contents).enumerated() { add(agent.name, agent.has, id: "agent.\(index)", swatch: .inkSecondary) }
+            add("Its tools", ProjectPluginWords.places(contents), id: "places")
+            for (index, server) in contents.unusable.sorted(by: { $0.key < $1.key }).enumerated() {
+                add("Left out", "\(server.key): \(server.value)", id: "unusable.\(index)", swatch: .inkSecondary)
+            }
+            if let scripts = ProjectPluginWords.scripts(contents) {
+                add("Runs a script by itself", scripts, id: "scripts", swatch: .warningText)
+                document.addSubview(scriptsButton)
+                if showsScripts { add(nil, contents.hooks.map { "\($0.event): \($0.command)" }.joined(separator: "\n"), id: "script", swatch: .inkSecondary, most: 40) }
+            }
+            for (index, name) in contents.keyNames.enumerated() {
+                let isSaved = savedKeys.contains(name)
+                let box = ScribbleFieldBox(identifier: "aere.pluginCard.key.\(index)", placeholder: isSaved ? "Saved. Paste a new one to change it" : "Paste the key", isSecret: true)
+                box.field.stringValue = typed[name] ?? ""
+                box.field.delegate = self
+                box.field.setAccessibilityLabel(name)
+                let label = ScribbleLabels.body(name, size: 12.5, swatch: .ink, weight: .medium), use = ScribbleLabels.body(ProjectPluginWords.use(of: name, in: contents), size: 11.5)
+                [label, box, use].forEach(document.addSubview)
+                keyBoxes.append((name, label, box, use))
+            }
+            if !keyBoxes.isEmpty { document.addSubview(keyHint) }
+        }
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    private var typedKeys: [String: String] {
+        Dictionary(keyBoxes.map { ($0.name, $0.box.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) }, uniquingKeysWith: { first, _ in first })
+            .filter { !$0.value.isEmpty }
+    }
+
+    func show(_ state: State, problem: String? = nil) {
+        self.state = state
+        let words: String = switch state {
+        case .loading: purpose == .update ? "Fetching the new version…" : "Fetching it to see what is inside…"
+        case .failed(let why): why
+        case .saving: "Saving…"
+        case .ready: problem ?? ""
+        }
+        let isBad = if case .failed = state { true } else { problem != nil }
+        statusLabel.stringValue = words
+        statusLabel.textColor = (isBad ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
+        statusLabel.setAccessibilityLabel(words)
+        let title = switch purpose {
+        case .add: "Add to Project"
+        case .update: "Update"
+        case .added: "Save"
+        }
+        saveButton.title = title
+        saveButton.setAccessibilityLabel(title)
+        saveButton.isHidden = purpose == .added && keyBoxes.isEmpty
+        saveButton.isEnabled = state == .ready
+        keyBoxes.forEach { $0.box.field.isEditable = state != .saving }
+        retryButton.isHidden = if case .failed = state { false } else { true }
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if state == .ready, !statusLabel.stringValue.isEmpty { show(.ready) }
+    }
+
+    @objc private func cancelClicked() { onCancel?() }
+
+    @objc private func retryClicked() {
+        show(.loading)
+        load()
+    }
+
+    @objc func saveClicked() {
+        guard state == .ready, !saveButton.isHidden, let save else { return }
+        let keys = typedKeys
+        let draft = keyBoxes.map { ProjectToolDraft.Key(name: $0.name, value: keys[$0.name]) }
+        if let missing = draft.first(where: { $0.value == nil && !savedKeys.contains($0.name) }) { return show(.ready, problem: "Paste the key for \(missing.name).") }
+        if let bad = keys.first(where: { $0.value.count > 8000 || $0.value.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } }) {
+            return show(.ready, problem: "The key for \(bad.key) has a line break or another hidden character in it. Paste it again.")
+        }
+        if purpose == .added, keys.isEmpty { return cancelClicked() }
+        show(.saving)
+        task = Task { @MainActor [weak self] in
+            if let why = await save(keys) { self?.show(.ready, problem: why) }
+        }
+    }
+
+    /// Typed keys don't stay in the fields. What is being saved is saved.
+    override func overlayDidDismiss() {
+        if state != .saving { task?.cancel() }
+        keyBoxes.forEach { $0.box.field.stringValue = "" }
+        onGone?()
+        onGone = nil
+    }
+
+    // MARK: Layout
+
+    private static let column: CGFloat = 128
+
+    private func height(of label: NSTextField, width: CGFloat) -> CGFloat {
+        label.stringValue.isEmpty ? 0 : ceil(label.sizeThatFits(NSSize(width: width, height: 2000)).height)
+    }
+
+    /// Lays out what is in the scrolling part (or only measures it).
+    @discardableResult
+    private func layoutDocument(width: CGFloat, apply: Bool) -> CGFloat {
+        var y: CGFloat = 0
+        func put(_ view: NSView, _ x: CGFloat, _ width: CGFloat, _ height: CGFloat) { if apply { view.frame = NSRect(x: x, y: y, width: width, height: height) } }
+        for line in lines {
+            let x = line.heading == nil ? 0 : Self.column
+            let isScripts = line.text.identifier?.rawValue == "aere.pluginCard.scripts"
+            if isScripts, let heading = line.heading {
+                put(heading, 0, width, 17)
+                y += 19
+                let height = height(of: line.text, width: width)
+                put(line.text, 0, width, height)
+                y += height + 2
+                put(scriptsButton, -4, scriptsButton.preferredWidth, 20)
+                y += 30
+                continue
+            }
+            let height = max(17, height(of: line.text, width: width - x))
+            if let heading = line.heading { put(heading, 0, Self.column - 8, 17) }
+            put(line.text, x, width - x, height)
+            y += height + (line.heading == nil ? 14 : 7)
+        }
+        if !keyBoxes.isEmpty { y += 8 }
+        for key in keyBoxes {
+            put(key.label, 0, width, 17)
+            y += 20
+            put(key.box, 0, width - 4, 38)
+            y += 41
+            put(key.use, 0, width, 15)
+            y += 24
+        }
+        if !keyBoxes.isEmpty {
+            let height = height(of: keyHint, width: width)
+            put(keyHint, 0, width, height)
+            y += height + 4
+        }
+        return y
+    }
+
+    private var fixedHeight: CGFloat { 16 + titleLabel.fittingSize.height + 10 + 20 + 14 + 12 + 40 + Self.padding + AereTheme.shadowOffset + 2 }
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        let width = min(540, maxWidth), inner = width - AereTheme.shadowOffset - 2 - 2 * Self.padding
+        let status = height(of: statusLabel, width: inner)
+        return NSSize(width: width, height: fixedHeight + layoutDocument(width: inner, apply: false) + (status == 0 ? 0 : status + 10))
+    }
+
+    override func layout() {
+        super.layout()
+        let r = contentRect
+        var y = r.minY - 4
+        let page = pageButton.isHidden ? 0 : pageButton.preferredWidth
+        byLabel.frame = NSRect(x: r.minX, y: y, width: r.width - page - 6, height: 18)
+        pageButton.frame = NSRect(x: r.maxX - page, y: y - 2, width: page, height: 22)
+        y += 32
+        let foot = r.maxY - 38, status = height(of: statusLabel, width: r.width)
+        let bottom = foot - (status == 0 ? 0 : status + 10) - 8
+        scroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: max(20, bottom - y))
+        let height = layoutDocument(width: r.width, apply: true)
+        document.frame = NSRect(x: 0, y: 0, width: r.width, height: max(height, scroll.contentSize.height))
+        statusLabel.frame = NSRect(x: r.minX, y: foot - status - 10, width: r.width, height: status)
+        var x = r.maxX
+        for button in [saveButton, retryButton, cancelButton] as [ScribbleNSButton] where !button.isHidden {
+            let size = button.intrinsicContentSize
+            button.frame = NSRect(x: x - size.width, y: foot, width: size.width, height: size.height)
+            x -= size.width + 8
+        }
+    }
+}

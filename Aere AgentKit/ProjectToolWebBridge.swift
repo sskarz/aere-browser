@@ -268,7 +268,8 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
             take(own, for: exchange)
         }
         if exchange.id != nil, !exchange.answered, !exchange.isReopening {
-            let why = Self.why(status: exchange.status, error: error, redirect: exchange.redirect, host: url.host() ?? "")
+            let why = Self.why(status: exchange.status, error: error, redirect: exchange.redirect, host: url.host() ?? "",
+                               hasKey: !headers.isEmpty)
             if exchange.isInitialize {
                 fail(exchange, why)
             } else {
@@ -381,14 +382,14 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     }
 
     /// Why a request got no answer, in a sentence for the agent (and, in "Check", for the person).
-    static func why(status: Int, error: Error?, redirect: URL?, host: String) -> String {
+    static func why(status: Int, error: Error?, redirect: URL?, host: String, hasKey: Bool = true) -> String {
         if let redirect {
             // (Never the address itself: some have a key in them.)
             return redirect.host()?.lowercased() == host.lowercased() ? "\(host) sends this address on to another one of its own. Use that one instead."
                 : "\(host) sends this address on to \(redirect.host() ?? "another site"). Aere doesn't follow, because the key would go there too."
         }
         switch status {
-        case 401, 403: return "\(host) refused the key (\(status))."
+        case 401, 403: return hasKey ? "\(host) refused the key (\(status))." : "\(host) wants you to sign in, which Aere can't do yet."
         case 404, 405: return "There is no MCP server at this address (\(host) answered \(status))."
         case 429: return "\(host) says there were too many requests. Try again in a little while."
         case 500...: return "\(host) has a problem of its own (\(status))."

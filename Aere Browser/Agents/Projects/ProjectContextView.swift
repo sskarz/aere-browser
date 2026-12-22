@@ -8,6 +8,9 @@
 //
 //    - Instructions (`aere.context.instructions`, project instructions, 2026-12-22): what the person wrote for every chat of
 //      the project, "Edit" at the right (`ProjectInstructionsRowView`, `ProjectInstructionsCard`).
+//    - From the marketplace (`aere.context.plugins`, project marketplace, 2026-12-22; only when there are any): a row per plugin
+//      the project has (`ProjectPluginRowView`: what it brings, `···` with Details…, Update…, Check Again, Turn Off, Remove).
+//      "+ Add" here, at Tools and at Skills opens the marketplace (`ProjectMarketCard`).
 //    - Tools (`aere.context.tools`, project tools, 2026-12-22): MCP servers of this project only, "+ Add" at the right; a row
 //      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Turn Off, Remove). Under them "From
 //      your agents' own settings" opens a switch for each server the agents have everywhere (`ProjectSharedToolsBox`).
@@ -38,6 +41,8 @@ final class ProjectContextView: FlippedDrawnView {
         var project: UUID?
         /// (Project instructions) "" when there are none.
         var instructions = ""
+        /// (Project marketplace) What was added from a marketplace.
+        var plugins: [PluginItem] = []
         /// (Project tools) The project's own MCP servers.
         var tools: [ToolItem] = []
         /// (Project tools, part 3) The agents' own servers that are off here: their names, by agent.
@@ -91,6 +96,13 @@ final class ProjectContextView: FlippedDrawnView {
     // (Project instructions)
     var onEditInstructions: (() -> Void)?
     var onDeleteInstructions: (() -> Void)?
+    // (Project marketplace)
+    var onAddPlugin: (() -> Void)?
+    var onOpenPlugin: ((String) -> Void)?
+    var onUpdatePlugin: ((String) -> Void)?
+    var onCheckPlugin: ((String) -> Void)?
+    var onSwitchPlugin: ((String, Bool) -> Void)?
+    var onRemovePlugin: ((String) -> Void)?
     // (Project tools)
     var onMoveBackTool: ((UUID) -> Void)?
     var onAddTool: (() -> Void)?
@@ -139,12 +151,18 @@ final class ProjectContextView: FlippedDrawnView {
     private let noInstructions = ScribbleLabels.body("Nothing yet. Write what every chat in this project should know, and each "
                                                      + "agent gets it word for word.", size: 12.5)
     let writeInstructionsButton = ProjectTextLinkButton(title: "Write instructions", identifier: "aere.context.instructions.write")
+    private let pluginsSection = FlippedView()
+    private let pluginsHeading = ProjectContextView.heading("From the marketplace")
+    let addPluginButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.plugins.add")
+    private(set) var pluginRows: [ProjectPluginRowView] = []
+    private let noPlugins = ScribbleLabels.body("", size: 12.5)
     private let toolsSection = FlippedView()
     private let toolsHeading = ProjectContextView.heading("Tools")
     let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add")
     private(set) var toolRows: [ProjectToolRowView] = []
-    private let noTools = ScribbleLabels.body("Nothing yet. Add a tool (an MCP server), like Discord or a calendar, that only "
-                                              + "this project’s chats use.", size: 12.5)
+    private let noTools = ScribbleLabels.body(ProjectContextView.noToolsWords, size: 12.5)
+    private static let noToolsWords = "Nothing yet. Add a tool, like Discord or a calendar, from your agents’ marketplaces or your own. "
+        + "Only this project’s chats use it."
     let sharedTools = ProjectSharedToolsBox()
     private let skillsSection = FlippedView()
     private let skillsHeading = ProjectContextView.heading("Skills")
@@ -190,6 +208,7 @@ final class ProjectContextView: FlippedDrawnView {
         setAccessibilityElement(false)
         ScribbleLabels.identify(instructionsSection, "aere.context.instructions", label: "Instructions")
         ScribbleLabels.identify(noInstructions, "aere.context.instructions.empty", label: noInstructions.stringValue)
+        ScribbleLabels.identify(pluginsSection, "aere.context.plugins", label: "From the marketplace")
         ScribbleLabels.identify(toolsSection, "aere.context.tools", label: "Tools")
         ScribbleLabels.identify(noTools, "aere.context.tools.empty", label: noTools.stringValue)
         ScribbleLabels.identify(skillsSection, "aere.context.skills", label: "Skills")
@@ -201,7 +220,7 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noMemory, "aere.context.memory.empty", label: noMemory.stringValue)
         ScribbleLabels.identify(tidyLabel, "aere.context.memory.tidy", label: "Background tidy")
         tidyLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        for section in [instructionsSection, toolsSection, skillsSection, foldersSection, allowedSection, memorySection, aboutSection] {
+        for section in [instructionsSection, pluginsSection, toolsSection, skillsSection, foldersSection, allowedSection, memorySection, aboutSection] {
             section.setAccessibilityElement(true)
             section.setAccessibilityRole(.group)
         }
@@ -217,6 +236,7 @@ final class ProjectContextView: FlippedDrawnView {
         for button in [editInstructionsButton, writeInstructionsButton] { button.onPress = { [weak self] in self?.onEditInstructions?() } }
         instructionsRow.onDelete = { [weak self] in self?.onDeleteInstructions?() }
         sharedTools.onResize = { [weak self] in self?.needsLayout = true }
+        addPluginButton.onPress = { [weak self] in self?.onAddPlugin?() }
         addToolButton.onPress = { [weak self] in self?.onAddTool?() }
         addSkillButton.onPress = { [weak self] in self?.onAddSkill?() }
         addFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
@@ -239,6 +259,7 @@ final class ProjectContextView: FlippedDrawnView {
         scroll.documentView = document
         addSubview(scroll)
         [instructionsHeading, editInstructionsButton, instructionsRow, noInstructions, writeInstructionsButton].forEach(instructionsSection.addSubview)
+        [pluginsHeading, addPluginButton].forEach(pluginsSection.addSubview)
         [toolsHeading, addToolButton, noTools, sharedTools].forEach(toolsSection.addSubview)
         [skillsHeading, addSkillButton, noSkills].forEach(skillsSection.addSubview)
         [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
@@ -246,7 +267,7 @@ final class ProjectContextView: FlippedDrawnView {
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
         [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
          tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
-        [instructionsSection, toolsSection, skillsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
+        [instructionsSection, pluginsSection, toolsSection, skillsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -263,7 +284,7 @@ final class ProjectContextView: FlippedDrawnView {
         self.model = model
         keyed.update {
             showRows(model)
-            return (model.instructions.isEmpty ? [] : [instructionsRow]) + toolRows + skillRows + folderRows + allowedRows + memoryRows
+            return (model.instructions.isEmpty ? [] : [instructionsRow]) + pluginRows + toolRows + skillRows + folderRows + allowedRows + memoryRows
         }
         let hasInstructions = !model.instructions.isEmpty
         instructionsRow.isHidden = !hasInstructions
@@ -273,6 +294,11 @@ final class ProjectContextView: FlippedDrawnView {
         instructionsSection.setAccessibilityValue(model.instructions)
         sharedTools.isHidden = model.isArchived
         sharedTools.apply(project: model.project, off: model.sharedOff)
+        pluginsSection.isHidden = model.plugins.isEmpty
+        addPluginButton.isHidden = model.isArchived
+        pluginsSection.setAccessibilityValue("\(model.plugins.count)")
+        noTools.stringValue = model.plugins.isEmpty ? Self.noToolsWords : "None of your own."
+        noTools.setAccessibilityLabel(noTools.stringValue)
         noTools.isHidden = !model.tools.isEmpty
         addToolButton.isHidden = model.isArchived
         toolsSection.setAccessibilityValue("\(model.tools.count)")
@@ -311,6 +337,26 @@ final class ProjectContextView: FlippedDrawnView {
     private func showRows(_ model: Model) {
         instructionsRow.show(model.instructions)
         instructionsRow.onOpen = model.isArchived ? nil : { [weak self] in self?.onEditInstructions?() }
+        // (Project marketplace)
+        if pluginRows.map(\.itemID) != model.plugins.map(\.id) {
+            pluginRows.forEach { $0.removeFromSuperview() }
+            pluginRows = model.plugins.enumerated().map { index, item in
+                let row = ProjectPluginRowView(item: item, identifier: "aere.context.plugins.\(index)")
+                let id = item.id
+                row.onDelete = { [weak self] in self?.onRemovePlugin?(id) }
+                row.onUpdate = { [weak self] in self?.onUpdatePlugin?(id) }
+                row.onCheck = { [weak self] in self?.onCheckPlugin?(id) }
+                row.onSwitch = { [weak self] isOn in self?.onSwitchPlugin?(id, isOn) }
+                pluginsSection.addSubview(row)
+                return row
+            }
+        }
+        for (row, item) in zip(pluginRows, model.plugins) {
+            let id = item.id
+            row.isReadOnly = model.isArchived
+            row.onOpen = model.isArchived ? nil : { [weak self] in self?.onOpenPlugin?(id) }
+            row.apply(item)
+        }
         // (Project tools) Rows are kept while the same tools are shown, so a redraw doesn't lose the keyboard's place.
         if toolRows.map(\.itemID) != model.tools.map(\.id.uuidString) {
             toolRows.forEach { $0.removeFromSuperview() }
@@ -447,7 +493,7 @@ final class ProjectContextView: FlippedDrawnView {
 
     // MARK: Layout
 
-    /// The Tools or the Skills section, inside its own view; how high it is.
+    /// The marketplace's, the Tools or the Skills section, inside its own view; how high it is.
     private func layOutKit(_ heading: NSTextField, _ add: ProjectTextLinkButton, empty: NSTextField, rows: [ProjectKitItemView],
                            width: CGFloat) -> CGFloat {
         heading.frame = NSRect(x: 0, y: 4, width: width - 80, height: 16)
@@ -492,6 +538,13 @@ final class ProjectContextView: FlippedDrawnView {
         }
         instructionsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
         y += sy + 22
+
+        // From the marketplace.
+        if !pluginsSection.isHidden {
+            sy = layOutKit(pluginsHeading, addPluginButton, empty: noPlugins, rows: pluginRows, width: inner)
+            pluginsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+            y += sy + 22
+        }
 
         // Tools.
         sy = layOutKit(toolsHeading, addToolButton, empty: noTools, rows: toolRows, width: inner)
