@@ -877,8 +877,8 @@ extension PerfAndDeadCodeE2ETests {
 
     // MARK: Settings row labels
 
-    /// The 11 toggle-row labels built by `rowLabel`: text, 13 pt medium ink body font, truncating tail, laid out inside
-    /// the pane in both Light and Dark; the semibold "Search with" label is unchanged.
+    /// The 11 toggle-row labels: text, 13 pt medium ink body font, wrapping (PR 232), laid out inside the pane in both
+    /// Light and Dark; the "Search with" label has the same weight.
     func testFeaturesQASettingsRowLabels() throws {
         let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 560, height: 1400), group: .all)
         pane.layoutSubtreeIfNeeded()
@@ -897,13 +897,14 @@ extension PerfAndDeadCodeE2ETests {
             guard let label = matches.first else { continue }
             XCTAssertEqual(label.font, AereTheme.nsBodyFont(size: 13, weight: .medium), text)
             XCTAssertEqual(featuresResolved(label.textColor), featuresResolved(AereTheme.Swatch.ink.nsColor), text)
-            XCTAssertEqual(label.lineBreakMode, .byTruncatingTail, text)
+            // (PR 232) Settings row labels wrap rather than cut off.
+            XCTAssertEqual(label.lineBreakMode, .byWordWrapping, text)
             XCTAssertFalse(label.isEditable)
             XCTAssertGreaterThan(label.frame.height, 8, text)
             XCTAssertTrue(pane.bounds.insetBy(dx: -1, dy: -1).contains(label.frame), "\(text) is inside the pane: \(label.frame)")
         }
         let search = try XCTUnwrap(all.first { $0.stringValue == "Search with" })
-        XCTAssertEqual(search.font, AereTheme.nsBodyFont(size: 13, weight: .semibold))
+        XCTAssertEqual(search.font, AereTheme.nsBodyFont(size: 13, weight: .medium), "(PR 232) every row label has the same weight")
         // Every Settings tab's pane builds the labels it shows, with the same look.
         for group in AereSettingsPaneView.Group.allCases where group != .all {
             let tabPane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 560, height: 900), group: group)
