@@ -78,16 +78,20 @@ struct CommandBarSuggestion: Equatable {
     }
 
     static let maxRows = 9
+    /// How many pages found by meaning the bar asks for: more than the 3 it shows, as most are dropped (`sharesSubject`).
+    static let meaningFetchLimit = 30
     /// (Project Spaces, step 2) The window's Space is a project ("New thread" instead of "New chat"). Set by the bar
     /// before it asks for rows.
     static var agentThreadsInProject = false
     /// (PR 3) The window profile's projects: a name match offers "Open project", and "project" lists them.
     static var projects: [(id: UUID, name: String, icon: ProjectIcon)] = []
 
-    /// Suggestions for `text`, in this order: matching app commands (M6), open the address (or the visited site the text
-    /// starts), search the web, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes
-    /// and history ranked by frecency (cleaned by `HistorySuggestions`; history the bar already offers as a tab or pinned
-    /// item is dropped). Empty input lists the open tabs.
+    /// Suggestions for `text`, in this order: app commands the text names (M6), open the address (or the visited site the
+    /// text starts), search the web, Ask AI, commands the text only mentions, a question's answers from the user's own tabs
+    /// and History, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes and history
+    /// ranked by frecency (cleaned by `HistorySuggestions`; history the bar already offers as a tab or pinned item is
+    /// dropped). (Owner, 2026-12-21) What was typed as a search is searched first: only a command's name, an address or the
+    /// start of a visited site sits above the search. Empty input lists the open tabs.
     static func suggestions(for text: String, entries: [Entry], spaces: [(id: UUID, name: String)],
                             history: [HistoryHit], searchTemplate: String,
                             commands: [AppCommand] = [], siteSearches: [SiteSearchEngine] = [],
@@ -110,9 +114,9 @@ struct CommandBarSuggestion: Equatable {
             }
         }
         var results: [CommandBarSuggestion] = []
-        // App commands come first when the text starts one of their keywords ("air", "atc", "boo…"), or is one
-        // followed by more words ("air traffic control rules"). (M12d) Only whole words count there: "printables.com"
-        // or "languagetool.org" is an address, not Print or Translate Page (#139).
+        // App commands come first when the text starts one of their names or keywords ("air", "atc", "boo…"). A keyword
+        // followed by more words ("history of rome") is a search: those commands sit under it. (M12d) Only whole words
+        // count there: "printables.com" or "languagetool.org" is an address, not Print or Translate Page (#139).
         let lowered = query.lowercased()
         func startsWith(_ keyword: String) -> Bool {
             guard lowered.hasPrefix(keyword) else { return false }
@@ -128,6 +132,7 @@ struct CommandBarSuggestion: Equatable {
         // plural, then titles the text starts, then keywords it starts, then a keyword + more words; `allCases` order
         // breaks ties.
         let folded = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let mentionRank = 5
         func rank(_ command: AppCommand) -> Int? {
             let title = command.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             if title == folded { return 0 }
@@ -144,8 +149,11 @@ struct CommandBarSuggestion: Equatable {
                 return nil
             }
             if title.hasPrefix(folded) { return 3 }
-            if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
-            if command.keywords.contains(where: startsWith) { return 5 }
+            let begun = command.keywords.filter { $0.hasPrefix(lowered) }
+            // (2026-12-21) One everyday word that only opens a longer alias is a search: "the" is not Edit Space Colour
+            // ("theme colour"), "some" not Report a Bug ("something went wrong"). "hist" and "clear hist" still are names.
+            if begun.contains(where: { !$0.contains(" ") }) || (!begun.isEmpty && lowered.contains(" ")) { return 4 }
+            if !begun.isEmpty || command.keywords.contains(where: startsWith) { return mentionRank }
             return nil
         }
         let ranked = commands.enumerated().compactMap { index, command in rank(command).map { (command, $0, index) } }
@@ -153,19 +161,9 @@ struct CommandBarSuggestion: Equatable {
         func commandRow(_ command: AppCommand) -> CommandBarSuggestion {
             CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open", action: .command(command))
         }
-        // (2026-12-13) "yt cats": a site-search keyword, a space and words searches that site straight away (no Tab).
-        // It goes above the commands the text matches loosely ("w" + words is not Write a Note), but below a command whose
-        // exact title or exact alias is the whole text, which still runs.
-        if let row = siteSearchRow(for: query, in: siteSearches) {
-            results += ranked.filter { $0.1 <= 1 }.map { commandRow($0.0) }
-            results.append(row)
-            results += ranked.filter { $0.1 > 1 }.map { commandRow($0.0) }
-        } else {
-            results += ranked.map { commandRow($0.0) }
-        }
         // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
         // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
-        // address the user visits it at, as the first row (Firefox's origin autofill; HistorySuggestions.swift).
+        // address the user visits it at, above the search (Firefox's origin autofill; HistorySuggestions.swift).
         let pages = HistorySuggestions.clean(history)
         var offered = Set<String>()
         // (2026-12-13) A word searched first (`deploy.sh`) opens first only when History has that exact site, never one
@@ -175,13 +173,29 @@ struct CommandBarSuggestion: Equatable {
             guard let searchFirst else { return top }
             return HistorySuggestions.site(of: top.url) == HistorySuggestions.site(of: searchFirst) ? top : nil
         }
-        if let top {
+        // (2026-12-21) Only what the text names, or starts to name, may sit above the search: a command, or a visited site.
+        // A command the text merely mentions ("canvas login") goes under it.
+        let exact = ranked.filter { $0.1 <= 1 }.map { commandRow($0.0) }
+        let started = ranked.filter { $0.1 > 1 && $0.1 < mentionRank }.map { commandRow($0.0) }
+        // (2026-12-13) "yt cats": a site-search keyword, a space and words searches that site straight away (no Tab).
+        // It goes above the commands the text matches loosely ("w" + words is not Write a Note), but below a command whose
+        // exact title or exact alias is the whole text, which still runs.
+        if let row = siteSearchRow(for: query, in: siteSearches) {
+            results += exact + [row] + started
+        } else if let top {
             var address = top.url.absoluteString
             if address.hasSuffix("/") { address.removeLast() }
-            results.append(CommandBarSuggestion(kind: .address, title: address, subtitle: "Open",
-                                                action: .open(top.url), pageURL: top.url))
+            let row = CommandBarSuggestion(kind: .address, title: address, subtitle: "Open", action: .open(top.url),
+                                           pageURL: top.url)
             offered.insert(HistorySuggestions.pageKey(top.url))
-        } else if let url = AddressResolver.url(from: query) ?? openedName {
+            // (2026-12-21) "git" opens a visited github.com, not New Feed Folder from GitHub (whose alias it starts), and so
+            // does "github", an alias too: the site has that very name. Any other whole name still runs its command.
+            let named = HistorySuggestions.site(of: top.url).hasPrefix(lowered + ".") && ranked.first?.1 != 0
+            results += named ? [row] + exact + started : exact + [row] + started
+        } else {
+            results += exact + started
+        }
+        if top == nil, let url = AddressResolver.url(from: query) ?? openedName {
             // (Decisions 2026-12-13) `openedName`: a name searched first that this profile opened before opens first.
             results.append(CommandBarSuggestion(kind: .address, title: url.absoluteString, subtitle: "Open",
                                                 action: .open(url)))
@@ -209,6 +223,9 @@ struct CommandBarSuggestion: Equatable {
             results.append(CommandBarSuggestion(kind: .askAI, title: ask.question, subtitle: "Ask \(ask.providerName)",
                                                 action: .askAI(ask)))
         }
+        results += ranked.filter { $0.1 >= mentionRank }.map { commandRow($0.0) }
+        // (2026-12-21) Leading answers go here, under everything made from the typed text itself.
+        let answersStart = results.count
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         func matches(_ title: String, _ url: URL?) -> Bool {
             let haystack = (title + " " + (url?.absoluteString ?? "")).lowercased()
@@ -275,9 +292,14 @@ struct CommandBarSuggestion: Equatable {
                                                 pageURL: hit.url))
         }
         // (M16d) Up to 3 pages found by meaning, under the text matches (only when text matching found fewer than 3).
+        // (2026-12-21) Only pages that also share a word of the subject: by the score alone, "do i need to pay for …" listed
+        // old searches about something else.
         if pages.count < 3 {
-            for hit in meaning.prefix(3) where !offered.contains(HistorySuggestions.pageKey(hit.url))
-                && !HistorySuggestions.isPassThrough(hit) {
+            let related = meaning.filter {
+                !offered.contains(HistorySuggestions.pageKey($0.url)) && !HistorySuggestions.isPassThrough($0)
+                    && MeaningMatch.sharesSubject(query, title: $0.title, url: $0.url)
+            }
+            for hit in related.prefix(3) {
                 guard results.count < maxRows + maxWebSuggestionRows else { break }
                 offered.insert(HistorySuggestions.pageKey(hit.url))
                 let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
@@ -288,8 +310,10 @@ struct CommandBarSuggestion: Equatable {
                 results.append(row)
             }
         }
-        // (AI extras) Answers about the user's own tabs / History: above everything for a clear question with a confident
-        // answer, else just above the history rows. A row the bar already shows (same tab, same page) is not shown twice.
+        // (AI extras) Answers about the user's own tabs / History: right under the search and Ask rows for a clear question
+        // with a confident answer, else just above the history rows. (Owner, 2026-12-21) Never above the search: "do i need
+        // to pay for …" has a question's shape too, and one shared word with an open tab made Return open that tab. A row
+        // the bar already shows (same tab, same page) is not shown twice.
         if let answers, !answers.rows.isEmpty, siteSearches.allSatisfy({ $0.keyword != lowered }),
            siteSearchRow(for: query, in: siteSearches) == nil {
             let ids = Set(answers.rows.compactMap { row -> UUID? in
@@ -304,7 +328,7 @@ struct CommandBarSuggestion: Equatable {
             let shown: Set<String> = Set(results.compactMap { $0.pageURL.map(Self.key) })
             if answers.leads {
                 results.removeAll { [.tab, .pinned, .favorite, .history].contains($0.kind) && same($0) }
-                results.insert(contentsOf: answers.rows, at: 0)
+                results.insert(contentsOf: answers.rows, at: answersStart)
             } else {
                 let shownIDs = Set(results.compactMap { row -> UUID? in
                     if case .switchTab(let id) = row.action { return id }

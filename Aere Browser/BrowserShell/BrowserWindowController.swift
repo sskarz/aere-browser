@@ -325,7 +325,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             commandBar.meaningProvider = { [weak self] text in
                 // (QA) With AI or History search off the index is not even built (touching `historyIndex` builds it).
                 guard let self, AereSettings.shared.aiFeatureEnabled(.historySearch) else { return [] }
-                return await self.workspace.historyIndex?.search(profileID: self.currentSpace.profileID, text: text, limit: 3) ?? []
+                return await self.workspace.historyIndex?.search(profileID: self.currentSpace.profileID, text: text,
+                                                                 limit: CommandBarSuggestion.meaningFetchLimit) ?? []
             }
             commandBar.noteProvider = { [weak self] text in await self?.searchNotes(text) ?? [] }
         }
