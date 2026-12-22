@@ -32,6 +32,8 @@ extension AgentPaneE2ETests {
         let first = try await questionCard(pane, "Which channel?")
         XCTAssertTrue(pane.composerCard.isHidden, "the question stands where the message box was")
         XCTAssertEqual(first.sheetsBehind, 2)
+        XCTAssertEqual(first.positionLabel.stringValue, "1 of 3")
+        XCTAssertGreaterThanOrEqual(first.positionLabel.frame.width, first.positionLabel.intrinsicContentSize.width, "not cut off")
         XCTAssertEqual(first.choices.map(\.title), ["#releases", "#general"], "Recommended is a tag, not part of the label")
         XCTAssertTrue(first.choices[0].isRecommended)
         XCTAssertEqual(first.choices[0].detail, "Only release news")

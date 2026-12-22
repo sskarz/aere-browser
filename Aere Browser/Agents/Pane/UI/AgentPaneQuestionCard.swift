@@ -48,7 +48,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private let logo: AgentBrandLogoView
     private let askerLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), selectable: false)
     private let topicLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
-    private let positionLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary, selectable: false)
+    let positionLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary, selectable: false)
     private let questionLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
     private let hintLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     private(set) var choices: [AgentQuestionChoiceButton] = []
@@ -472,7 +472,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         var x = left, end = right
         if question.position != nil {
             let side: CGFloat = 24, middle = y + (Self.headerHeight - side) / 2
-            let width = ceil(positionLabel.attributedStringValue.size().width) + 6
+            let width = ceil(positionLabel.intrinsicContentSize.width) + 4
             forwardButton.frame = NSRect(x: end - side + 4, y: middle, width: side, height: side)
             positionLabel.frame = NSRect(x: forwardButton.frame.minX - width, y: y + 6, width: width, height: 16)
             backButton.frame = NSRect(x: positionLabel.frame.minX - side, y: middle, width: side, height: side)
