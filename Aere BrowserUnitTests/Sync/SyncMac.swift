@@ -54,7 +54,11 @@ final class SyncMac {
     func readNames() async throws {
         let titles = TabTitleCenter.center(for: workspace)
         titles.sync()
-        for _ in 0..<500 where !Set(workspace.visibleProfiles.map(\.id)).isSubset(of: titles.loadedProfiles) { try await Task.sleep(for: .milliseconds(5)) }
+        // Their files are read one after the other on this queue; each then tells the main actor.
+        for _ in 0..<20 where !Set(workspace.visibleProfiles.map(\.id)).isSubset(of: titles.loadedProfiles) {
+            await withCheckedContinuation { done in TabTitleIO.queue.async { Task { @MainActor in done.resume() } } }
+        }
+        XCTAssertTrue(Set(workspace.visibleProfiles.map(\.id)).isSubset(of: titles.loadedProfiles), "the names of the tabs were not read")
     }
 
     func quit() {
