@@ -54,3 +54,7 @@ throwaway profiles or launch arguments, so there is nothing to put back in the o
 AI agent round: [`agents/agent-round.md`](agents/agent-round.md). Aere there is a Dev-flavor copy of beta 44 (5e09dfb) with
 PR 211 (e9445bc) merged, whose switch allows the task's own site in advance; Ardia is a copy of 0.2.52. Both were driven
 by Claude Code with the same model and effort. One try per task, so single results can be luck.
+
+Aside is 2.0.2651.161, driven through its own command line (`aside exec`) with its own agent and default model, so that
+column compares whole products, not browsers on one model. Aere's workspace task was run a second time after the crash;
+the table shows the first try and the note covers both.
