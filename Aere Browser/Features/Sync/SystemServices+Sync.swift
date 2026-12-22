@@ -15,7 +15,7 @@ extension SystemServices {
             if SyncCenter.shared != nil { SyncCenter.setShared(nil) }
             return
         }
-        let name = app.launchOptions.isUITesting ? syncArgument("--sync-mac-name=", arguments) : nil
+        let name = syncArgument("--sync-mac-name=", arguments)
         let center = SyncCenter(workspace: workspace, settings: .shared, store: store, transport: transport, macName: name ?? SyncCenter.thisMacName) {
             if case .success = await BackupCenter.shared.performBackup() { true } else { false }
         }
@@ -27,17 +27,18 @@ extension SystemServices {
         if SyncCenter.shared?.workspace === app.workspace { SyncCenter.setShared(nil) }
     }
 
-    /// iCloud, or in a test session the pretend one of `--sync-practice-cloud=<folder>`.
+    /// iCloud, or in a Dev build the pretend one of `--sync-practice-cloud=<folder>`. A test session never has the real one.
     private static func syncTransport(_ options: AereLaunchOptions, _ arguments: [String]) -> (any SyncTransport)? {
-        if options.isUITesting {
-            guard let folder = syncArgument("--sync-practice-cloud=", arguments) else { return nil }
+        if let folder = syncArgument("--sync-practice-cloud=", arguments) {
             let cloud = PracticeCloud(file: URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent("cloud.json"))
             return PracticeSyncTransport(cloud: cloud, interval: 1)
         }
-        return CloudKitSyncTransport.isAvailable ? CloudKitSyncTransport() : nil
+        return !options.isUITesting && CloudKitSyncTransport.isAvailable ? CloudKitSyncTransport() : nil
     }
 
+    /// The app people use ignores these, like every switch that points its data somewhere else (`AereLaunchOptions.parse`).
     private static func syncArgument(_ prefix: String, _ arguments: [String]) -> String? {
-        arguments.last { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.flatMap { $0.isEmpty ? nil : $0 }
+        guard AereBuildIdentity.current.isDev else { return nil }
+        return arguments.last { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }

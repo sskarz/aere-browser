@@ -55,4 +55,4 @@ The agreed state is in the tables `sync_records` and `sync_state` (schema 33), w
 
 `Aere BrowserE2ETests/Features/Sync/SyncE2ETests` checks the Sync page and every card in a real window, light and dark, against another Mac that is only a ledger. Its pictures are in `docs/pr-screenshots/sync/`.
 
-By hand, two copies of the Dev app on one Mac: start each with `--ui-testing --ui-testing-storage-id=<its own> --sync-practice-cloud=<one folder for both> --sync-mac-name=<its name>`.
+By hand, on one Mac: two copies of the Dev app from two worktrees, so that each has its own bundle id and data (`tools/playtest/pt build` in both), each started with `--sync-practice-cloud=<one folder for both> --sync-mac-name=<its name>`. Not with `--ui-testing` (`pt start --test`): such a copy gives the focus away and takes no real keys.
