@@ -7,6 +7,12 @@ import XCTest
 /// and its red line go, and the steps of the five quick moves. The windows are in `LearnE2ETests`.
 @MainActor
 final class LearnUnitTests: AereUnitTestCase {
+    /// The classes before this one use moves too, and the whole target shares one app.
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        UnitTestDefaults.remove([AereMoveLog.key])
+    }
+
     override func tearDownWithError() throws {
         UnitTestDefaults.remove([AereMoveLog.key])
         try super.tearDownWithError()
