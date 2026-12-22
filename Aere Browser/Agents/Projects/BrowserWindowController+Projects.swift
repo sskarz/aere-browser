@@ -47,7 +47,7 @@ extension BrowserWindowController {
             guard let self else { return }
             self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
         }
-        commandBar.agentThreadsInProjectProvider = { [weak self] in self?.openProjectID != nil }
+        commandBar.agentThreadsInProjectProvider = { [weak self] in self?.projectInFront != nil }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -312,7 +312,8 @@ extension BrowserWindowController {
 
     // MARK: "@agent" from the Command Bar
 
-    /// Starts a thread (in a project Space) or a chat with `kind`; `task` is its first message (empty: the composer waits).
+    /// Starts a thread (on a project's page) or a plain chat (anywhere else) with `kind`; `task` is its first message
+    /// (empty: the composer waits).
     func startAgentThread(_ kind: AgentPaneAgentKind, task: String) {
         guard !isIncognito else {
             rootView.pageNotice.show("Agents aren't available in private windows.", kind: .problem)
@@ -323,7 +324,12 @@ extension BrowserWindowController {
             return
         }
         let pane = agentPaneController
-        let project = openProject
+        let project = projectInFront
+        if let project, project.isArchived {
+            // (2026-12-22) It started a plain chat in the archived project's folder.
+            rootView.pageNotice.show("\(project.name) is archived. Unarchive it to start a thread.", kind: .problem)
+            return
+        }
         let space = currentSpace
         // (Agents redesign PR 2) The pane opens for this thread: no new chat box of its own meanwhile.
         pane.holdNewChatBox()
@@ -339,18 +345,17 @@ extension BrowserWindowController {
             }
             let first: (text: String, from: String?)? = task.isEmpty ? nil : (task, nil)
             if let project, let current = AereProjects.project(project.id), !current.isArchived {
-                // (Flip side) A thread lives on the Agents side: there its chat fills the window.
-                // (Review) Only while that project is still on screen (the person may have moved on during the wait).
-                if self.currentSpace.id == space.id, self.openProjectID == project.id {
-                    if self.projectSide == .tabs { self.setProjectSide(.agents) }
-                    self.openAgentPaneForProject()
-                }
+                // (Review) Only while that project is still on screen (the person may have moved on during the wait: to
+                // another Space, or (2026-12-22) to their tabs).
+                if self.currentSpace.id == space.id, self.projectInFront?.id == project.id { pane.openAsDesk() }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
+                let isStillHere = self.currentSpace.id == space.id && self.projectInFront?.id == project.id
+                // An empty thread nobody would see isn't started.
+                guard isStillHere || first != nil else { return }
                 // (2026-12-18, thread safety) A thread's own scratch folder is made now that it starts (a project with no
                 // folder): an agent can't start in a folder that isn't there.
                 AereProjects.makeThreadScratch(place)
                 // (2026-12-16, review) Out of sight if the person moved on: it never opens its project in another Space.
-                let isStillHere = self.currentSpace.id == space.id && self.openProjectID == project.id
                 if isStillHere { pane.replaceEmptyNewChat() }
                 if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first),
                                   shows: isStillHere) == nil {

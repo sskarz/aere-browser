@@ -396,6 +396,11 @@ final class AgentPaneController {
             if isInTab, !browser.isShowingAgentChat { browser.showAgentChatTab() }
             return true
         }
+        // (2026-12-22) Beside a page the pane is the person's own chats: a project's chat left in it by the Agents side gives
+        // way to their newest plain chat, or a new one (`show` still brings a particular chat up).
+        if !asDesk, chat?.projectSpaceID != nil, currentProjectSpaceID == nil {
+            chat = chats.last { $0.projectSpaceID == nil }
+        }
         let pane = view ?? makeView()
         view = pane
         AgentPaneButton.noteOpened()
@@ -558,14 +563,17 @@ final class AgentPaneController {
 
     /// "Ask a question, or describe a job…" (on a project's page: "…for <project>").
     var newChatPlaceholder: String {
-        if let name = browser?.openProject?.name, !name.isEmpty {
+        if let name = currentProject?.name, !name.isEmpty {
             return "Ask a question, or describe a job for \(name)…"
         }
         return "Ask a question, or describe a job…"
     }
 
-    /// (Agents redesign PR 3) The project open on the window's Agents side: its new chats are the project's threads.
-    var currentProjectSpaceID: UUID? { browser?.openProjectID }
+    /// (2026-12-22) The project whose page this pane is (the desk; the threads panel's pane goes with its host's): its new
+    /// chats are the project's. Nil beside a web page or as the person's tab, whatever project the Space has open and
+    /// whichever side another window shows: + there is always a plain chat.
+    var currentProject: AereProject? { (host ?? self).isDesk ? browser?.projectInFront : nil }
+    var currentProjectSpaceID: UUID? { currentProject?.id }
 
     /// Puts the focus in the message field (when the chat shows one).
     func focusComposer() {
@@ -932,7 +940,7 @@ final class AgentPaneController {
             guard self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
                   AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
                   self.threadBoxRequested || !self.coordinatorIsElsewhere,
-                  self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project.id != self.browser?.openProjectID,
+                  self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project.id != self.currentProjectSpaceID,
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
             else { return }
             self.autoStarts += 1
@@ -1109,11 +1117,13 @@ final class AgentPaneController {
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
             return nil
         }
-        // (Project Spaces, step 2) A new chat in a project Space is a thread of the project: it works in the project's
+        // (Project Spaces, step 2) A new chat on a project's page is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
+        // (2026-12-22) Only on that project's page (`currentProject`): with the Tabs side showing, the Space still remembers
+        // which project was open, and + in the pane used to add a stray thread to it.
         // (PR 97 review) The project has a saved coordinator chat (or its saved chats aren't read yet): that chat comes
         // back, never a second coordinator.
-        if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
+        if project == nil, resume == nil, workplace == nil, let current = currentProject, !threadBoxRequested,
            isNewChatBox, firstMessage == nil, ProjectSpaces.coordinator(in: current.id) == nil,
            !ProjectChatStore.isLoaded || ProjectChatStore.coordinatorRecord(in: current.id) != nil {
             dropCarriedAttachments()  // (Nightly M1) a box's carried files never go to another chat
@@ -1122,11 +1132,11 @@ final class AgentPaneController {
         }
         // (Agent experience PR A, review L5) An archived project is read-only: no new coordinator or thread starts in it
         // (its saved coordinator chat above still comes back, to read).
-        if project == nil, resume == nil, workplace == nil, browser?.openProject?.isArchived == true {
+        if project == nil, resume == nil, workplace == nil, currentProject?.isArchived == true {
             dropCarriedAttachments()
             return nil
         }
-        if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
+        if project == nil, resume == nil, workplace == nil, let current = currentProject, !threadBoxRequested,
            ProjectSpaces.coordinator(in: current.id) == nil, ProjectChatStore.coordinatorRecord(in: current.id) == nil,
            let place = ProjectCoordinator.workplace(for: current) {
             // (PR 4) The project's page is its coordinator chat: the box is the coordinator, with the project's agent.
@@ -1135,7 +1145,7 @@ final class AgentPaneController {
             return startChat(picked, model: model, workplace: place, project: AgentProjectStart(spaceID: current.id, isCoordinator: true),
                              firstMessage: firstMessage, shows: shows, isNewChatBox: isNewChatBox)
         }
-        if project == nil, resume == nil, workplace == nil, let current = browser?.openProject {
+        if project == nil, resume == nil, workplace == nil, let current = currentProject {
             threadBoxRequested = false
             // A picked "In this folder" counts once it knows the folder (while it still looks, the folder's own mode).
             // Only a one-folder project has the choice.
@@ -1155,7 +1165,7 @@ final class AgentPaneController {
                 guard let self else { return }
                 // (2026-12-16, review) The person closed the project, or went to another Space, meanwhile: an empty box
                 // isn't started any more, and a thread with a message starts out of sight. Neither opens the project again.
-                let isStillHere = self.browser?.openProjectID == current.id && self.browser?.currentSpace.id == space
+                let isStillHere = self.currentProjectSpaceID == current.id && self.browser?.currentSpace.id == space
                 guard self.mayStillStart(isNewChatBox: isNewChatBox), isStillHere || !isNewChatBox else {
                     if isNewChatBox { self.dropCarriedAttachments() }
                     if !isStillHere, self.chat == nil, self.choicesLoaded { self.scheduleAutoStart() }
@@ -1175,7 +1185,7 @@ final class AgentPaneController {
         // (Review) The picker still shows a project's folder after a switch to an ordinary Space: go back to the
         // remembered folder first, so a chat here never works in the project without being one of its threads.
         if workplace == nil, resume == nil { leaveProjectFolderOutsideProjects() }
-        if project == nil, browser?.openProject == nil { threadBoxRequested = false }  // (2026-12-16, review) no project to be a thread of
+        if project == nil, currentProject == nil { threadBoxRequested = false }  // (2026-12-16, review) no project to be a thread of
         // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
         // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
         if workplace == nil, resume == nil, workplacePickerIsChecking, let folder = nextWorkplace.folder {
@@ -1602,10 +1612,10 @@ final class AgentPaneController {
     /// Where the next chat works: the project's folder in a project Space, else the folder picked last (when it is
     /// still there). (2026-12-16) The header line shows it; + ▸ Folder changes it.
     private func refreshWorkplace() {
-        // (Project Spaces, step 2) In a project Space new chats are its threads: they work in the project's folder (once
-        // per Space it is set for; the person can still pick another mode). Back in an ordinary Space the folder picked
+        // (Project Spaces, step 2) On a project's page new chats are its threads: they work in the project's folder (once
+        // per Space it is set for; the person can still pick another mode). Anywhere else the folder picked
         // last comes back.
-        if let project = browser?.openProject {
+        if let project = currentProject {
             // (Nightly review B10) This runs on every project change in every window: a folder the picker already shows
             // is looked at off the main thread (`ProjectFolderPresence`); only a new one, or one seen missing, is stat'ed.
             if let folder = project.singleFolder,
@@ -1714,7 +1724,7 @@ final class AgentPaneController {
     /// Whether the picker has found out what its folder is (tests).
     /// (Review) Outside a project Space, "Work in" goes back to the remembered folder if it still shows a project's.
     func leaveProjectFolderOutsideProjects() {
-        guard pickerProjectSpaceID != nil, browser?.openProject == nil else { return }
+        guard pickerProjectSpaceID != nil, currentProject == nil else { return }
         pickerProjectSpaceID = nil
         pickerProjectFolder = nil
         pickerProjectMode = nil
@@ -2845,8 +2855,8 @@ final class AgentPaneController {
         if openMenuName == "history" { reopenMenu("history") }
     }
 
-    /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's in
-    /// a project Space) whose agent is ready, newest first; five at most (more when more chats are open).
+    /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's on
+    /// its page) whose agent is ready, newest first; five at most (more when more chats are open).
     private func refreshRecent() {
         guard let pane = view else { return }
         var items: [AgentPaneRecentItem] = []

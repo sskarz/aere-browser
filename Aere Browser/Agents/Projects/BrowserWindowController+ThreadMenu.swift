@@ -23,8 +23,11 @@ extension BrowserWindowController {
         case .live(let key):
             guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) else { return nil }
             let ref = ObjectIdentifier(chat)
-            menu.open = [.init("Open", "aere.menu.thread.open") { [weak self] in self?.openProjectThread(ref) },
-                         .init("Open in a Tab", "aere.menu.thread.openInTab") { [weak self] in self?.openThreadInTab(ref) }]
+            menu.open = [.init("Open", "aere.menu.thread.open") { [weak self] in self?.openProjectThread(ref) }]
+            // (2026-12-22) Not for one nobody wrote in: an empty box on the Tabs side becomes a plain chat.
+            if !chat.isNewChat {
+                menu.open.append(.init("Open in a Tab", "aere.menu.thread.openInTab") { [weak self] in self?.openThreadInTab(ref) })
+            }
             if ProjectCoordinator.isResolved(chat) {
                 // (2026-12-16) A resolved thread shown to be read: back among the project's threads (no agent starts
                 // until it's written to).
