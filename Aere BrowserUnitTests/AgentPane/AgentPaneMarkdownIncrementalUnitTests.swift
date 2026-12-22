@@ -34,6 +34,14 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
     tilde code
     ~~~
     ---
+    ```markdown
+    # Setup
+
+    ```json
+    {}
+    ```
+    More words.
+    ```
     Done.
 
     """
@@ -61,7 +69,7 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
 
     func testRandomMarkdown() {
         let pieces = ["word ", "é ", "\n", "\n\n", "- item", "  cont", "1. num", "> q", "```", "~~~", "| a | b |", "|---|---|", "x|y",
-                      "# head", "---", "**b", "`c", "\r\n", "\t", "- [ ] t"]
+                      "```md\n", "```json\n", "\n```\n", "# head", "---", "**b", "`c", "\r\n", "\t", "- [ ] t"]
         var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ bound: Int) -> Int {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407

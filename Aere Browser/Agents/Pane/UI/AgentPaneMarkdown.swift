@@ -50,6 +50,53 @@ nonisolated enum AgentPaneMarkdownBlock: Equatable {
     }
 }
 
+/// An open code block's fences, read line by line (the parser and `AgentPaneStreamingMarkdown` read them the same way).
+///
+/// (2026-12-22) Agents often put a Markdown text with its own code blocks in a ```markdown block, with three backticks for
+/// both. Read by the book, the inner block's closing fence ends the outer one: the rest of the text is drawn outside the
+/// box, and the outer block's own closing fence opens a new, empty one. So in a Markdown (or plain text) block a fence
+/// with a language opens a block inside it, and the next bare fence closes that one. Only what came before a line
+/// decides how it is read, so a streaming answer never changes its mind.
+nonisolated struct AgentPaneCodeFence {
+    let language: String
+    private var levels: [(run: String, nests: Bool)]
+
+    /// The character the fences are made of.
+    var mark: Character { levels[0].run.first ?? "`" }
+
+    /// The block `trimmed` (a line without the spaces around it) opens; nil when it isn't a fence.
+    init?(opening trimmed: String) {
+        guard trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~"), let mark = trimmed.first else { return nil }
+        let run = String(trimmed.prefix { $0 == mark })
+        language = Self.language(trimmed.dropFirst(run.count))
+        levels = [(run, Self.nests(language))]
+    }
+
+    /// Reads the block's next line; true when it closes the block.
+    mutating func closes(_ trimmed: String) -> Bool {
+        guard let level = levels.last, trimmed.hasPrefix(level.run) else { return false }
+        let mark = mark
+        let info = trimmed.drop { $0 == mark }
+        if info.isEmpty {
+            levels.removeLast()
+            return levels.isEmpty
+        }
+        // "```json" opens a block in this one; "```npm i``` first" is words with code in them.
+        if level.nests, !info.contains(mark) {
+            levels.append((String(trimmed.prefix { $0 == mark }), Self.nests(Self.language(info))))
+        }
+        return false
+    }
+
+    private static func language(_ info: Substring) -> String {
+        info.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+    }
+
+    private static func nests(_ language: String) -> Bool {
+        ["markdown", "md", "mdx", "text", "txt"].contains(language.lowercased())
+    }
+}
+
 nonisolated enum AgentPaneMarkdownParser {
     /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists). `wholeTables` (an artifact's
     /// doc): every column and row is kept, and a short row stays short; else a table stops at 12 columns and 200 rows.
@@ -147,19 +194,19 @@ nonisolated enum AgentPaneMarkdownParser {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             // Fenced code (``` or ~~~); an unclosed fence runs to the end (still streaming).
-            if let fence = fenceMarker(trimmed) {
+            if var fence = AgentPaneCodeFence(opening: trimmed) {
                 flushAll()
-                let language = String(trimmed.dropFirst(fence.count)).trimmingCharacters(in: .whitespaces)
-                    .split(separator: " ").first.map(String.init) ?? ""
                 var body: [String] = []
                 index += 1
                 while index < lines.count {
-                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
-                    if candidate.hasPrefix(fence), candidate.allSatisfy({ $0 == fence.first }) { break }
+                    if fence.closes(lines[index].trimmingCharacters(in: .whitespaces)) { break }
                     body.append(lines[index])
                     index += 1
                 }
-                blocks.append(.code(language: String(language.prefix(24)), text: body.joined(separator: "\n")))
+                // A block with nothing in it (a fence left over at the end of an answer) would be an empty box.
+                if body.contains(where: { !$0.allSatisfy(\.isWhitespace) }) {
+                    blocks.append(.code(language: String(fence.language.prefix(24)), text: body.joined(separator: "\n")))
+                }
                 index += 1
                 continue
             }
@@ -266,14 +313,6 @@ nonisolated enum AgentPaneMarkdownParser {
             if i < lines.count - 1 { out += hard ? "\n" : " " }
         }
         return out
-    }
-
-    private static func fenceMarker(_ trimmed: String) -> String? {
-        for marker in ["```", "~~~"] where trimmed.hasPrefix(marker) {
-            let run = trimmed.prefix { $0 == marker.first }
-            return String(run)
-        }
-        return nil
     }
 
     private static func heading(_ trimmed: String) -> AgentPaneMarkdownBlock? {
