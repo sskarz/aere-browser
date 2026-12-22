@@ -49,7 +49,7 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
     private func check(_ texts: [String], file: StaticString = #filePath, line: UInt = #line) {
         var parser = AgentPaneMarkdownParser.Incremental()
         for text in texts {
-            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text), text.debugDescription, file: file, line: line)
+            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text, finished: false), text.debugDescription, file: file, line: line)
         }
     }
 
@@ -96,7 +96,7 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
         while end < long.endIndex {
             end = long.index(end, offsetBy: 20, limitedBy: long.endIndex) ?? long.endIndex
             let text = String(long[..<end])
-            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text))
+            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text, finished: false))
             whole += AgentPaneMarkdownParser.parse(text).count
         }
         XCTAssertLessThan(parser.parsedBlocks * 10, whole, "only the end is parsed again")
