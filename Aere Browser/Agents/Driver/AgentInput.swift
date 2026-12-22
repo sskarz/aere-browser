@@ -109,8 +109,8 @@ enum AgentInput {
         return ["c", "x", "v"].contains(key.name.lowercased())
     }
 
-    /// One key press (down, up) to the web view. ⌘A also selects all (a plain key event doesn't reach the Edit menu's
-    /// actions); ⌘Z / ⇧⌘Z undo or redo when the page leaves the key unused (`takeBack`).
+    /// One key press (down, up) to the web view. ⌘A also selects all; ⌘Z / ⇧⌘Z undo or redo when the page leaves the key
+    /// unused (`takeBack`).
     static func press(_ key: Key, in webView: WKWebView) {
         guard let window = webView.window else { return }
         AgentInputHooks.deliveringAgentInput {
@@ -173,25 +173,23 @@ enum AgentInput {
         }
     }
 
-    /// True when `event` is an agent's ⌘ key coming back unused: it goes no further, and ⌘Z / ⇧⌘Z undo or redo in the
-    /// agent's window (its pages share one undo manager). A page that handles ⌘Z itself (most rich-text editors) never gets here, so nothing is undone twice.
+    /// Tests: how many agent keys came back unused and were stopped here.
+    private(set) static var takenBackCount = 0
+
+    /// True when `event` is an agent's ⌘ key coming back unused: it goes no further, and ⌘Z / ⇧⌘Z undo or redo the agent's
+    /// own page. A page that handles ⌘Z itself (most rich-text editors) never gets here, so nothing is undone twice.
     private static func takeBack(_ event: NSEvent) -> Bool {
         guard let claim = objc_getAssociatedObject(event, &claimKey) as? Claim else { return false }
-        if let webView = claim.webView, claim.command != .selectAll, hasKeyboard(webView) {
+        takenBackCount += 1
+        // `AereWebView` has an undo manager of its own; any other view's is its window's, with the user's edits in it.
+        if claim.command != .selectAll, let webView = claim.webView as? AereWebView {
             runUndo(claim.command, on: webView.undoManager)
         }
         return true
     }
 
-    /// The web view (or a view in it) is still its window's first responder: the window's undo manager is then the pages'
-    /// one, not the sidebar's (`BrowserWindow.undoManagerProvider`).
-    private static func hasKeyboard(_ webView: WKWebView) -> Bool {
-        (webView.window?.firstResponder as? NSView)?.isDescendant(of: webView) == true
-    }
-
-    /// Undo or redo through the undo manager WebKit registers a page's edits with. `WKWebView` has no `undo:` / `redo:`
-    /// (sending them raised an exception, lesson 2333), and `UndoManager` raises when asked inside a nested group or an
-    /// undo, so those are left alone. Returns whether it ran.
+    /// Undo or redo through `manager`, only when it can't raise (`UndoManager` does when asked inside a nested group or an
+    /// undo): an exception through a Swift task crashes Aere later (lesson 2333). Returns whether it ran.
     @discardableResult
     static func runUndo(_ command: EditCommand, on manager: UndoManager?) -> Bool {
         guard let manager, manager.groupingLevel <= 1, !manager.isUndoing, !manager.isRedoing else { return false }

@@ -51,6 +51,8 @@ extension AgentDriverE2ETests {
         // Nothing left to redo: a key like any other.
         let nothing = await agentErrorOf("nothing to redo") { try await self.agentDriver.key(self.id(tab), "Meta+Shift+Z") }
         XCTAssertNil(nothing)
+        let still = try await editorText(tab)
+        XCTAssertEqual(still, "second draft")
         XCTAssertFalse(AgentInputHooks.isDeliveringAgentInput, "the press ended normally")
 
         // The crash came from the next main-actor timer.
@@ -74,5 +76,46 @@ extension AgentDriverE2ETests {
         try await Task.sleep(for: .milliseconds(200))  // an absence: a stray undo would have landed by now
         let text = try await editorText(tab)
         XCTAssertEqual(text, "kept", "the page used the key, so WebKit's undo stays out of it")
+    }
+
+    /// A key the page doesn't use never gets as far as the Edit menu, which acts on whatever the user is typing in.
+    func testUnusedCommandKeysStopBeforeTheEditMenu() async throws {
+        let (tab, editor) = try await openEditor("/qa/undo-menu")
+        _ = try await agentDriver.click(id(tab), ref: editor)
+        for key in ["Meta+A", "Meta+Z", "Meta+Shift+Z"] {
+            let before = AgentInput.takenBackCount
+            _ = try await agentDriver.key(id(tab), key)
+            let stopped = await waitUntil(timeout: 5) { AgentInput.takenBackCount == before + 1 }
+            XCTAssertTrue(stopped, "\(key) was taken back once")
+        }
+    }
+
+    /// Two pages edited in turn: ⌘Z in the first undoes the first, though the second was edited last.
+    func testMetaZUndoesItsOwnPageNotTheLastEditedOne() async throws {
+        let first = try await openEditor("/qa/undo-first")
+        let second = try await openEditor("/qa/undo-second")
+        _ = try await agentDriver.type(id(first.tab), ref: first.editor, text: "first page", submit: false)
+        _ = try await agentDriver.type(id(second.tab), ref: second.editor, text: "second page", submit: false)
+        let undone = try await press("Meta+Z", until: "start", in: first.tab)
+        XCTAssertEqual(undone, "start")
+        let other = try await editorText(second.tab)
+        XCTAssertEqual(other, "second page", "another page's edit is left alone")
+    }
+
+    /// The user's Edit ▸ Undo with a page focused goes through the same responder chain and undoes that page.
+    func testEditUndoStillUndoesAFocusedPage() async throws {
+        let (tab, editor) = try await openEditor("/qa/undo-user")
+        _ = try await agentDriver.type(id(tab), ref: editor, text: "typed", submit: false)
+        let webView = try XCTUnwrap(tab.webView)
+        let item = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "")
+        XCTAssertTrue(webView.validateUserInterfaceItem(item), "Edit ▸ Undo is on")
+        for _ in 0..<6 {
+            guard webView.undoManager?.canUndo == true else { break }
+            XCTAssertTrue(webView.tryToPerform(Selector(("undo:")), with: nil))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let text = try await editorText(tab)
+        XCTAssertEqual(text, "start")
+        XCTAssertFalse(webView.validateUserInterfaceItem(item), "nothing left to undo")
     }
 }
