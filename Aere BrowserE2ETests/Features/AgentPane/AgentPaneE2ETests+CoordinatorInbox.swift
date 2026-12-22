@@ -703,22 +703,82 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !recording.currentNotes.contains(asked.identifier) }
         XCTAssertFalse(recording.currentNotes.contains(asked.identifier))
 
-        // Back: one catch-up card in the coordinator chat; the digest goes.
+        // Back: one line in the coordinator chat, with the threads' titles (AI is off); the digest goes.
+        _ = await waitUntil(timeout: 5) { one.phase == .ready && !one.isBusy }
         ProjectInbox.isAppActive = { true }
         ProjectInbox.cameBack()
-        let catchUps = inboxCards(coordinator).filter { if case .catchUp = $0.kind { true } else { false } }
-        XCTAssertEqual(catchUps.count, 1)
-        guard case .catchUp(let lines, let since)? = catchUps.first?.kind else { return XCTFail() }
-        XCTAssertEqual(since, "10m")
-        XCTAssertTrue(lines.contains { $0.hasPrefix("t1 · Piece one started") }, "\(lines)")
-        XCTAssertTrue(lines.contains { $0.hasPrefix("t2 · Piece two finished") }, "\(lines)")
+        XCTAssertEqual(awayLines(coordinator).count, 1)
+        let summary = try XCTUnwrap(awayLines(coordinator).first)
+        XCTAssertEqual(summary.away, "10 min")
+        XCTAssertEqual(Set(summary.parts.map(\.name)), ["t1 · Piece one", "t2 · Piece two"])
+        XCTAssertTrue(summary.parts.allSatisfy { $0.state == .paused && $0.phrase == nil }, summary.text)
         XCTAssertFalse(recording.currentNotes.contains(digest.identifier), "the digest goes on return")
+        XCTAssertEqual(AwaySummaries.pendingCount, 0, "AI is off: the model is never asked")
 
         // A short absence: no card.
         ProjectInbox.wentAway(at: Date().addingTimeInterval(-5))
-        ProjectInbox.noteAway(space.id, "t1 reported: tiny")
+        ProjectInbox.noteAway(space.id, .reported, thread: one, words: "tiny")
         ProjectInbox.cameBack()
-        XCTAssertEqual(inboxCards(coordinator).filter { if case .catchUp = $0.kind { true } else { false } }.count, 1)
+        XCTAssertEqual(awayLines(coordinator).count, 1)
+    }
+
+    private func awayLines(_ chat: AgentPaneChat) -> [AwaySummary] {
+        inboxCards(chat).compactMap { if case .away(let summary) = $0.kind { summary } else { nil } }
+    }
+
+    /// (2026-12-22) With on-device AI, "While you were away" says what each thread worked on: one small request per thread,
+    /// made while the person is away. How a thread stands is Aere's to say; each phrase opens its thread.
+    func testAwayLineSaysWhatTheThreadsWorkedOn() async throws {
+        _ = paneRig()
+        enableAI()
+        fakeAI.respond(to: .awayPhrase) { request in
+            let asked = request.untrusted.first { $0.label == "first request" }?.text ?? ""
+            if asked.contains("toolbar") { return .json(#"{"phrase": "Redrawing the toolbar icons."}"#) }
+            if asked.contains("footer") { return .json(#"{"phrase": "The agent did some things"}"#) }
+            return .json(#"{"phrase": "fixing the export button"}"#)
+        }
+        let (controller, _, space) = try inboxProject("away-ai-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        ProjectInbox.isAppActive = { false }
+        ProjectInbox.wentAway(at: Date().addingTimeInterval(-600))
+
+        let done = try await startPersonThread(controller, space.id, task: "Redraw the toolbar icons")
+        let vague = try await startPersonThread(controller, space.id, task: "Tidy the footer")
+        _ = await waitUntil(timeout: 8) { [done, vague].allSatisfy { $0.phase == .ready && $0.entries.count >= 2 } }
+        ProjectCoordinator.reported(done, text: "All icons are redrawn.")
+        let busy = try await startPersonThread(controller, space.id, task: "Fix the export button [slow]")
+        _ = await waitUntil(timeout: 8) { busy.isBusy }
+        // Every thread was asked about, each with its own words only, and its answer is in.
+        _ = await waitUntil(timeout: 8) {
+            let asked = self.fakeAI.requests.filter { $0.taskID == AITask.awayPhrase.id }
+            return ["toolbar", "footer", "export"].allSatisfy { word in asked.contains { $0.rendered.contains(word) } } && AwaySummaries.pendingCount == 0
+        }
+        let requests = fakeAI.requests.filter { $0.taskID == AITask.awayPhrase.id }
+        XCTAssertFalse(requests.isEmpty)
+        for request in requests {
+            XCTAssertEqual(request.kind, .automatic)
+            XCTAssertEqual(["toolbar", "footer", "export"].filter { request.rendered.contains($0) }.count, 1, "one thread per request")
+            XCTAssertLessThan(request.estimatedInputTokens, 1500)
+        }
+
+        ProjectInbox.isAppActive = { true }
+        ProjectInbox.cameBack()
+        let summary = try XCTUnwrap(awayLines(coordinator).first)
+        XCTAssertEqual(summary.text, "Reported back after redrawing the toolbar icons. Paused: Tidy the footer. Still fixing the export button.",
+                       "an answer that isn't a phrase leaves the title")
+        XCTAssertEqual(AwaySummaries.pendingCount, 0)
+
+        // On the page: a phrase opens its thread.
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 5) { controller.agentPaneController.view?.transcript.awayRows.isEmpty == false }
+        let row = try XCTUnwrap(controller.agentPaneController.view?.transcript.awayRows.last)
+        row.layoutSubtreeIfNeeded()
+        XCTAssertTrue(row.line.shownText.hasPrefix("Reported back after redrawing the toolbar icons."), row.line.shownText)
+        XCTAssertTrue(try XCTUnwrap(row.line.links.first).accessibilityPerformPress())
+        _ = await waitUntil(timeout: 5) { controller.agentPaneController.panelThread === done }
+        XCTAssertTrue(controller.agentPaneController.panelThread === done)
+        busy.cancel()
+        _ = await waitUntil(timeout: 5) { !busy.isBusy }
     }
 
     /// (Review) A thread whose agent dies mid-turn gets a Failed card and a note; away, a reported turn still digests.

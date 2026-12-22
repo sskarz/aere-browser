@@ -72,7 +72,12 @@ Most harnesses have a question tool. Aere now renders the harness's own question
 
 While Aere isn't the active app (`NSApplication.didResignActive`), routine events (a thread started, reported, finished or failed) are collected per project:
 - **One notification** per project once none of its threads is working any more: "<Project>: N updates from its threads while you were away." It is replaced, not repeated, and removed on return. Muted projects get none.
-- **One catch-up card** (`.catchUp`, "WHILE YOU WERE AWAY · 2h") in each project's coordinator chat on return, listing the events. It only appears after at least `minAway` (60 s) away.
+- **One line on return** (`.away(AwaySummary)`, "WHILE YOU WERE AWAY · 2 H", 2026-12-22) in each project's coordinator chat, after at least `minAway` (60 s) away: "**Finished** redrawing the toolbar icons. **Still** fixing the export button. +5 more". Cards in chats saved before then (`.catchUp`, a list of events) are still drawn.
+  - **How a thread stands is Aere's to say** (`AwaySummary.State`, from its real state on return): Waiting for you, Ran into a problem, Finished (only when resolved), Reported back, Paused (its turn ended without a report), Still. Threads alike are said together, in that order. Threads at work or waiting are in the line even without news of their own.
+  - **What it worked on is Apple's on-device model's** (`AwaySummaries`, `AIFeature.awaySummary`: on when AI is on, held back by the battery rule). One request per thread, never per project: title (80 characters), first message (500), newest message (300) and the start of its last words (700), so about 700 tokens however long the chat is or however many threads there are (the smallest context is 4,096). Threads' words are data blocks, never instructions.
+  - **Made ahead**, from 45 s away (`prepareAfter`): when a thread starts, reports, ends or asks, and once for those at work. The card is whole when it appears and never changes; what isn't ready by then is dropped.
+  - **Checked** (`AwayPhrase.accept`): one short phrase that starts with an "-ing" word, shares a word with the thread, and has no number or name the thread didn't. Otherwise, and without AI, the thread's title stands there: "**Finished:** Redraw the icons."
+  - **Always one line** (`AwaySummaryRow`): as many threads as fit, then "+5 more", which opens the list of threads. Each phrase or title opens its thread. Only a chat too narrow for the first one wraps.
 - **Questions still notify at once**, permissions and decisions alike: "t3 · … needs you". The notification goes away when the question is answered. This uses `AgentAttentionSystem.postNote/removeNote`.
 
 ## Tests
@@ -81,10 +86,11 @@ While Aere isn't the active app (`NSApplication.didResignActive`), routine event
   - cards wait for the coordinator, come before the first message, and are saved 0600;
   - the ended card and the note (labelled, fenced, never the person's word);
   - batching, held while busy, the limit without the person, switching it off;
-  - away mode (digest, question notification, catch-up, short absence);
+  - away mode (digest, question notification, the line with titles, with the model's phrases, short absence);
   - the inbox and reports surviving a restart, removed when the project is deleted;
   - question cards in the pane and the coordinator chat (choice, own words);
   - `ask_person` only for agents without their own question tool, kept across turns, the answer as the person's message.
+- Unit `AwaySummaryUnitTests.swift`: the line's words, what the model reads (fixed size) and may answer, how many threads fit.
 - Unit `AgentPaneUnitTests+Questions.swift`, against the fake agent's real process: Claude Code-style form elicitation (capability offered, one card at a time, consts, Other, cancel, decline), Codex request_user_input, and form parsing of every field kind.
 - `paneUseProjectChatFolder` gives tests their own inbox folder, and sets `batchDelay` to an hour so notes don't add turns to other tests.
 

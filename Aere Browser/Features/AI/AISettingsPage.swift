@@ -29,7 +29,7 @@ final class AISettingsPageView: SettingsFormView {
         var groups: [(title: String, features: [AIFeature])] = [
             ("When you ask", [.tidyTabs, .tidyTitles, .summarise, .askPage, .linkPreview, .askTabsHistory]),
             ("History", [.historySearch, .historyPageText]),
-            ("Automatically · only when plugged in or above 50 % battery", [.tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
+            ("Automatically · only when plugged in or above 50 % battery", [.awaySummary, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
             ("Experimental", [.voiceControl]),
         ]
         let placed = Set(groups.flatMap(\.features))
@@ -106,7 +106,7 @@ final class AISettingsPageView: SettingsFormView {
         case .linkPreview: .linkPreviews
         case .askTabsHistory: .findTabs
         case .historySearch: .searchByMeaning
-        case .historyPageText: nil
+        case .historyPageText, .awaySummary: nil
         case .tidyDownloads: .nameDownloads
         case .spaceSuggest: .suggestSpace
         case .voiceControl: .voiceControl
@@ -128,6 +128,7 @@ final class AISettingsPageView: SettingsFormView {
         case .tidyDownloads: ("Name downloads", "Renames finished downloads readably; Undo keeps the original.")
         case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")
         case .voiceControl: ("Cue voice control", "Hold ⌃⌥ and say a command: “new tab”, “switch to Work”, “open github.com”. Speech stays on this Mac.")
+        case .awaySummary: ("While you were away", "Says in a few words what a project’s threads worked on. Off, you see their titles.")
         }
     }
 

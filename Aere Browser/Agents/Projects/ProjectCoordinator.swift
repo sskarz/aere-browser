@@ -56,7 +56,9 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         /// (Coordinator inbox) A thread's turn ended without a `report` while the person wasn't watching it: its last
         /// words, so nothing a thread finished goes unseen. `how`: "Finished", "Failed" or "Hit its limit".
         case ended(thread: UUID?, from: String, text: String, how: String)
-        /// (Away mode) What happened in the project's threads while Aere was in the background: one line each.
+        /// (Away mode, 2026-12-22) What the project's threads worked on while Aere was in the background, in one line.
+        case away(AwaySummary)
+        /// (Away mode before 2026-12-22, in saved chats) The same as a list, one line for each event.
         case catchUp(lines: [String], away: String)
         /// (Decision cards) A thread's own question to the person ("Needs you · <thread>"): a button per choice and
         /// Skip when one choice answers it, else "Answer in thread"; View thread. `answer` says how it ended (nil: it
@@ -80,7 +82,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .catchUp, .artifact, .projectServers: nil
+        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers: nil
         }
     }
 
@@ -744,7 +746,7 @@ enum ProjectCoordinator {
         // (Coordinator inbox) Never dropped: kept until the coordinator chat is there.
         ProjectInbox.post(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
                                                              agent: thread.choice.kind, title: title)), in: project)
-        ProjectInbox.noteAway(project, "\(ProjectSpaces.threadID(of: thread).map { "\($0) · " } ?? "")\(title) started")
+        ProjectInbox.noteAway(project, .started, thread: thread)
     }
 
     /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent.
@@ -753,7 +755,7 @@ enum ProjectCoordinator {
         ProjectInbox.post(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)), in: project)
         ProjectInbox.tellCoordinator(about: thread, what: "reported", text: text)
         thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
-        ProjectInbox.noteAway(project, "\(threadLabel(thread)) reported: \(AgentAttentionCaption.singleLine(text, limit: 140))")
+        ProjectInbox.noteAway(project, .reported, thread: thread, words: text)
     }
 
     // MARK: Saving

@@ -323,6 +323,12 @@ extension AgentPaneController {
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
+        case .away:
+            if action == AwaySummaryRow.moreAction {
+                browser?.showThreadsList()
+            } else if action.hasPrefix(AwaySummaryRow.threadAction) {
+                openThread(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count))))
+            }
         case .catchUp, .reportedBack:
             break
         case .projectServers:

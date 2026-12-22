@@ -47,12 +47,15 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
     /// (Cue, 2026-12-18) Talk to Aere: hold ⌃⌥ (or click Cue) and say a command. Experimental: off by default even
     /// when AI is on (docs/features/cue-voice.md).
     case voiceControl
+    /// (2026-12-22) The "While you were away" line on a project's page says in a few words what each thread worked on.
+    /// Automatic (the battery rule holds), yet on with AI: without it the same line has the threads' titles.
+    case awaySummary
 
     var id: String { rawValue }
 
     var kind: AIWorkKind {
         switch self {
-        case .historyPageText, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest: .automatic
+        case .historyPageText, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest, .awaySummary: .automatic
         case .tidyTabs, .summarise, .askPage, .linkPreview, .historySearch, .tidyTitles, .askTabsHistory, .voiceControl: .userStarted
         }
     }
@@ -60,8 +63,8 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
     /// Experimental features start off even though the person starts them.
     var isExperimental: Bool { self == .voiceControl }
 
-    /// Automatic and experimental features start off; user-started ones are on as soon as AI is on.
-    var defaultOn: Bool { kind == .userStarted && !isExperimental }
+    /// Automatic and experimental features start off; user-started ones, and the away line, are on as soon as AI is on.
+    var defaultOn: Bool { self == .awaySummary || kind == .userStarted && !isExperimental }
 
     /// The `UserDefaults` key of this feature's switch.
     var defaultsKey: String { "aere.ai.feature.\(rawValue)" }
@@ -80,6 +83,7 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
         case .askTabsHistory: "Find tabs and History from the Command Bar"
         case .spaceSuggest: "Suggest a better Space for new tabs (on power or battery ≥ 50 %)"
         case .voiceControl: "Cue voice control (experimental)"
+        case .awaySummary: "Sum up what project threads did while you were away (on power or battery ≥ 50 %)"
         }
     }
 }
