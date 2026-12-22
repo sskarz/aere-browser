@@ -77,7 +77,7 @@ nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
         case .safari: ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
         case .chrome: ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary"]
         case .arc: ["company.thebrowser.Browser"]
-        // Dia (The Browser Company, Chromium-based); not installed on the dev Mac, so the ids are unconfirmed (#1224).
+        // Dia (The Browser Company, Chromium-based; company.thebrowser.dia confirmed on Dia 1.62.2, 2026-12-21).
         case .dia: ["company.thebrowser.dia", "company.thebrowser.dia.beta"]
         case .brave: ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.dev", "com.brave.Browser.nightly"]
         case .edge: ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
@@ -211,6 +211,11 @@ nonisolated struct BrowserImportPayload: Sendable {
     /// (Tab import 2026-12-19) The browser keeps its open tabs encrypted with its own key (newer Chromium session
     /// files), so they stayed behind.
     var tabsLocked = false
+    /// (Real-browser import check 2026-12-21) The same for bookmarks: Chromium 162 writes only `EncryptedBookmarks2`. With
+    /// bookmarks brought over as well, only newer ones are missing (the plain file stopped being written).
+    var bookmarksLocked = false
+    /// With `bookmarksLocked`: an older plain `Bookmarks` file was read, so only newer bookmarks stayed behind.
+    var olderBookmarksRead = false
 
     var bookmarkCount: Int { bookmarks.reduce(0) { $0 + $1.linkCount } }
     var pinnedCount: Int { spaces.reduce(0) { $0 + $1.pinned.reduce(0) { $0 + $1.linkCount } } }
@@ -298,10 +303,15 @@ nonisolated enum BrowserImporter {
         return nil
     }
 
-    /// Profiles listed in Chromium's `Local State` (`profile.info_cache`), else a `Default` folder. Opera keeps
-    /// one profile in the data folder itself (`flat`).
+    /// Profiles listed in Chromium's `Local State` (`profile.info_cache`), else a `Default` folder. Older Opera versions keep
+    /// one profile in the data folder itself (`flat`); Opera 142 has a `Default` folder like the others (real-browser import
+    /// check 2026-12-21), told apart by the files in it.
     static func chromiumProfiles(at root: URL, flat: Bool) -> [BrowserProfile] {
-        if flat { return [BrowserProfile(id: "", name: "Default")] }
+        if flat {
+            let folder = root.appendingPathComponent("Default", isDirectory: true)
+            guard ["Preferences", "History", "Bookmarks"].contains(where: { isRegularFile(folder.appendingPathComponent($0)) })
+            else { return [BrowserProfile(id: "", name: "Default")] }
+        }
         var profiles: [BrowserProfile] = []
         if let data = readSmallFile(root.appendingPathComponent("Local State")),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -414,6 +424,9 @@ nonisolated enum BrowserImporter {
             try loadSafari(folder: browser.dataURL, into: &payload, scratch: scratch, now: now)
         }
         if payload.isEmpty {
+            if payload.bookmarksLocked {
+                throw BrowserImportError.unreadable("\(payload.source)'s bookmarks, which it keeps encrypted")
+            }
             if let problem = payload.problems.first { throw BrowserImportError.unreadable(problem) }
             throw BrowserImportError.nothingFound(browser.kind.displayName)
         }
@@ -437,15 +450,24 @@ nonisolated enum BrowserImporter {
                                      now: Date) throws {
         let fm = FileManager.default
         let bookmarksURL = folder.appendingPathComponent("Bookmarks")
-        if fm.fileExists(atPath: bookmarksURL.path) {
+        let hasPlain = fm.fileExists(atPath: bookmarksURL.path)
+        var readPlain = false
+        if hasPlain {
             do {
                 let data = try readFile(bookmarksURL)
                 payload.setBookmarks(try BrowserImportFormats.chromiumBookmarks(data))
+                readPlain = true
             } catch let error as BrowserImportError {
                 throw error
             } catch {
                 payload.problems.append("bookmarks")
             }
+        }
+        // Chromium 159 writes the bookmarks twice, plain and encrypted with the browser's Keychain key; 162 only encrypted
+        // (seen 2026-12-21). When the plain file is gone or was left behind (over ten minutes older), say so.
+        if let encrypted = newestRegularFile(["EncryptedBookmarks2", "EncryptedBookmarks"].map(folder.appendingPathComponent)) {
+            payload.bookmarksLocked = !hasPlain || modified(bookmarksURL) < modified(encrypted).addingTimeInterval(-600)
+            payload.olderBookmarksRead = payload.bookmarksLocked && readPlain
         }
         let historyURL = folder.appendingPathComponent("History")
         if fm.fileExists(atPath: historyURL.path) {
@@ -492,6 +514,8 @@ nonisolated enum BrowserImporter {
             payload.bookmarks = chromium.bookmarks
             payload.nonWebBookmarksLeftOut = chromium.nonWebBookmarksLeftOut
             payload.bookmarksPastLimit = chromium.bookmarksPastLimit
+            payload.bookmarksLocked = chromium.bookmarksLocked
+            payload.olderBookmarksRead = chromium.olderBookmarksRead
         }
     }
 

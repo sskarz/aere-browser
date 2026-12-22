@@ -357,6 +357,30 @@ nonisolated enum BrowserImportFormats {
         }
     }
 
+    /// (Real-browser import check 2026-12-21) Whether a session file numbers its commands as Vivaldi 8.3 does: two commands
+    /// of its own at 25 and 26, and Chromium's from 25 up two higher. Told by the first 25 or 27: Chromium's 25 is a plain
+    /// struct and its 27 a pickle (whose first word is the size of the rest); Vivaldi's 25 is a pickle and its 27 that
+    /// struct. Going by the pickle's size word, not the struct's size, keeps this right if Chromium's struct ever grows.
+    private static func hasVivaldiNumbering(_ bytes: [UInt8]) -> Bool {
+        var offset = 8
+        var commands = 0
+        while offset + 2 <= bytes.count, commands < maxSessionCommands {
+            let size = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
+            let end = offset + 2 + size
+            guard size >= 1, end <= bytes.count else { return false }
+            let id = bytes[offset + 2]
+            if id == 25 || id == 27 {
+                var body = SessionBytes(bytes, from: offset + 3, to: end)
+                let isPickle = body.uint32().map { Int($0) == size - 5 } ?? false
+                // A 32-byte struct whose first word (a tab's id) happens to be 28 reads like a pickle: the next one decides.
+                if !isPickle || size != 33 { return (id == 25) == isPickle }
+            }
+            offset = end
+            commands += 1
+        }
+        return false
+    }
+
     /// (Tab import 2026-12-19) A Chromium session file (`<profile>/Sessions/Session_<time>`, older browsers
     /// `Current Session`), the "SNSS" command log Chrome, Brave, Edge, Vivaldi, Opera and Chromium keep their windows in.
     /// Replays the commands the way Chromium's own session restore does (components/sessions/core/
@@ -410,14 +434,19 @@ nonisolated enum BrowserImportFormats {
         var offset = 8
         var commands = 0
         var sawMarker = false
+        let vivaldi = hasVivaldiNumbering(bytes)
         replay: while offset + 2 <= bytes.count, commands < maxSessionCommands {
             let size = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
             guard size >= 1, offset + 2 + size <= bytes.count else { break }
-            let id = bytes[offset + 2]
+            var id = bytes[offset + 2]
             let start = offset + 3
             let end = offset + 2 + size
             offset = end
             commands += 1
+            if vivaldi, (25..<252).contains(id) {
+                if id < 27 { continue } // Vivaldi's own.
+                id -= 2
+            }
             var fields = SessionBytes(bytes, from: start, to: end)
             switch id {
             case 0: // SetTabWindow {window, tab}
@@ -474,8 +503,9 @@ nonisolated enum BrowserImportFormats {
                 guard var pickle = SessionBytes.pickle(bytes, from: start, to: end), let high = pickle.uint64(),
                       let low = pickle.uint64(), let title = pickle.string16() else { break replay }
                 groupTitles[groupKey(high, low)] = title
-            case 255: // The marker the browser writes once a rewrite is complete.
-                sawMarker = true
+            case 252, 255: // The marker the browser writes once a rewrite is complete, always empty: 255, in Opera 252
+                // (whose 255 is its own data about a tab).
+                if start == end { sawMarker = true }
             default:
                 continue // Window bounds, selected tab, app names, user agents …: nothing Aere brings over.
             }

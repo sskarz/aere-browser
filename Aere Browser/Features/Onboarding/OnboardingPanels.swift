@@ -192,6 +192,9 @@ final class OnboardingImportPanel: NSView {
 
     // MARK: Layout
 
+    /// The result area's least height (the progress bar and three rows), so the panel doesn't jump as results come in.
+    private static let minimumStatusHeight: CGFloat = 64 + 22 * 3
+
     override func layout() {
         super.layout()
         let width = bounds.width
@@ -200,7 +203,7 @@ final class OnboardingImportPanel: NSView {
         let gap: CGFloat = 14
         let perRow = max(1, min(5, Int((width + gap) / (tileSize.width + gap))))
         // Laid out from y = 0, then the whole block is moved down to sit in the middle of the free space
-        // between the caption and the privacy note (the result area keeps a fixed height, so nothing jumps
+        // between the caption and the privacy note (the result area keeps at least a fixed height, so nothing jumps
         // when the progress bar turns into a summary or the Full Disk Access card).
         var placed: [NSView] = []
         if !hasDetected {
@@ -245,19 +248,26 @@ final class OnboardingImportPanel: NSView {
         let statusWidth = min(560, width)
         let cardHeight = permissionCard.height(forWidth: statusWidth)
         permissionCard.frame = NSRect(x: (width - statusWidth) / 2, y: y, width: statusWidth, height: cardHeight)
+        privacyNote.preferredMaxLayoutWidth = min(620, width)
+        let noteHeight = privacyNote.fittingSize.height
+        let free = bounds.height - noteHeight - 24
+
         // The result area: the progress bar / summary, then earlier imports listed underneath.
         // (K4 play-test) Tall enough for what it shows: a long summary wraps and pushes the earlier rows down.
-        let statusHeight = max(64 + 22 * 3, status.height(forWidth: statusWidth))
+        // (Real-browser import check 2026-12-21) But never past the privacy note: after several imports in one sitting
+        // the oldest summaries ran over the note and the page dots. The status view draws only the rows that fit, newest
+        // first, so the oldest ones drop off instead.
+        // At least the newest summary, even in a short window: only the earlier rows give way.
+        let currentOnly = status.textLayout(width: statusWidth).current.maxY + 4
+        let statusHeight = min(max(Self.minimumStatusHeight, status.height(forWidth: statusWidth)),
+                               max(currentOnly, free - y))
         status.frame = NSRect(x: (width - statusWidth) / 2, y: y, width: statusWidth, height: statusHeight)
         placed += [permissionCard, status]
         y += max(cardHeight, statusHeight)
 
-        privacyNote.preferredMaxLayoutWidth = min(620, width)
-        let noteHeight = privacyNote.fittingSize.height
         privacyNote.frame = NSRect(x: (width - min(620, width)) / 2, y: bounds.height - noteHeight - 2,
                                    width: min(620, width), height: noteHeight)
 
-        let free = bounds.height - noteHeight - 24
         let dy = max(0, ((free - y) / 2).rounded())
         if dy > 0 { for view in placed { view.frame.origin.y += dy } }
     }

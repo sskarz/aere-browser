@@ -7,7 +7,7 @@
 
 <p align="center">
   <b>Spaces, vertical tabs, Split View and Peek, on system WebKit, drawn like a sketchbook.</b><br>
-  <sub>macOS 26+ · Swift · WebKit · GPLv3 · <i>beta</i></sub>
+  <sub>macOS 26+ · Swift · WebKit · GPLv3 · <i>beta</i> · <a href="https://discord.gg/uMwEbeAF6b">Discord</a></sub>
 </p>
 
 <p align="center">
@@ -101,6 +101,8 @@ open "/tmp/aere-dd/Build/Products/Debug/Aere Browser Dev.app"
 ## Contributing
 
 Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/development.md`](docs/development.md) (layout, build, tests, conventions, architecture). Tests run inside the app, behind your windows, through `tools/e2e.sh`.
+
+For questions, feedback and discussion, join the [Aere Discord](https://discord.gg/uMwEbeAF6b) — the official community for all Aere products.
 
 The documentation index is [`docs/README.md`](docs/README.md). Security issues: see [`SECURITY.md`](SECURITY.md).
 
