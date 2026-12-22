@@ -26,8 +26,19 @@ final class ProjectMarketplace {
     private(set) var isLoading = false
     /// Marketplaces that couldn't be read this time.
     private(set) var failed: [ProjectMarket] = []
-    /// The cards that are on screen now.
-    var onChange: (() -> Void)?
+    /// The marketplaces that are open, one in a window.
+    private var watchers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
+
+    /// `changed` is called for every change while `owner` is there.
+    func watch(_ owner: AnyObject, _ changed: @escaping () -> Void) {
+        watchers.removeAll { $0.owner() == nil || $0.owner() === owner }
+        watchers.append(({ [weak owner] in owner }, changed))
+    }
+
+    private func tell() {
+        watchers.removeAll { $0.owner() == nil }
+        watchers.forEach { $0.changed() }
+    }
 
     /// (Tests) The lists to use instead of asking anyone.
     static var testLists: [[ProjectPluginListing]]?
@@ -42,7 +53,13 @@ final class ProjectMarketplace {
 
     /// The version of `plugin` its own marketplace has now, when that is another one than the project's.
     func update(for plugin: ProjectPlugin) -> ProjectPluginListing.Offer? {
-        listing(plugin.listing)?.offers.first { $0.market == plugin.market && plugin.isOlder(than: $0) }
+        listing(of: plugin)?.offers.first { plugin.isOlder(than: $0) }
+    }
+
+    /// The card of a plugin a project has: by where its files are from, for another may have its name by now.
+    func listing(of plugin: ProjectPlugin) -> ProjectPluginListing? {
+        func isIts(_ listing: ProjectPluginListing) -> Bool { listing.offers.contains { $0.source.isSamePlace(as: plugin.source) } }
+        return listing(plugin.listing).flatMap { isIts($0) ? $0 : nil } ?? listings.first(where: isIts)
     }
 
     /// Every marketplace something came from, in their order.
@@ -53,17 +70,17 @@ final class ProjectMarketplace {
     func load(again: Bool = false) {
         if let lists = Self.testLists {
             listings = ProjectPluginCatalog.merged(lists)
-            onChange?()
+            tell()
             return
         }
         guard !isLoading, again || readAt.map({ Date().timeIntervalSince($0) > Self.keptFor }) ?? true else { return }
         isLoading = true
         failed = []
-        onChange?()
+        tell()
         task = Task { @MainActor [weak self] in
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await self?.read("claude", .claude) { try await Self.file(of: ProjectPluginCatalog.claudeRepo, market: .claude) } }
-                group.addTask { await self?.read("claude-list", nil) { try await Self.claudeList() } }
+                group.addTask { await self?.read("claude-list", .directory) { try await Self.claudeList() } }
                 group.addTask { await self?.read("codex", .codex) { try await Self.codexList() } }
                 for repo in Self.added { group.addTask { await self?.read("github:" + repo, .repo(repo)) { try await Self.file(of: repo, market: .repo(repo)) } } }
             }
@@ -71,17 +88,17 @@ final class ProjectMarketplace {
             self.isLoading = false
             // (With nothing read, opening it again tries again.)
             self.readAt = self.listings.isEmpty ? nil : Date()
-            self.onChange?()
+            self.tell()
         }
     }
 
-    private func read(_ key: String, _ market: ProjectMarket?, _ ask: @Sendable () async throws -> [ProjectPluginListing]?) async {
+    private func read(_ key: String, _ market: ProjectMarket, _ ask: @Sendable () async throws -> [ProjectPluginListing]?) async {
         do {
             guard let list = try await ask() else { return }
             lists[key] = list
         } catch {
             // (An older list is better than none.)
-            if let market, lists[key] == nil { failed.append(market) }
+            if lists[key] == nil { failed.append(market) }
         }
         await show()
     }
@@ -92,7 +109,7 @@ final class ProjectMarketplace {
         // (Another list may have come in meanwhile, and shows both.)
         guard all.count == lists.count else { return }
         listings = merged
-        onChange?()
+        tell()
     }
 
     // MARK: Asking
@@ -172,7 +189,8 @@ final class ProjectMarketplace {
 
     /// Adds the marketplace at `typed` ("owner/name", or its page on GitHub). Why it couldn't, in a sentence, or nil.
     func add(_ typed: String) async -> String? {
-        guard let repo = ProjectPluginSource.repo(typed.split(separator: "#").first.map(String.init) ?? "") else {
+        if typed.contains("#") { return "Leave out what follows the #: Aere reads a repository as it is now." }
+        guard let repo = ProjectPluginSource.repo(typed) else {
             return "Type a repository on GitHub, like owner/name."
         }
         if repo.lowercased() == ProjectPluginCatalog.claudeRepo { return "Claude Code’s own marketplace is here already." }
@@ -189,12 +207,22 @@ final class ProjectMarketplace {
         }
     }
 
-    /// Its plugins stay in the projects that have them.
-    func remove(_ repo: String) {
-        guard Self.write(Self.added.filter { $0 != repo }) else { return }
-        lists["github:" + repo] = nil
+    /// Its plugins stay in the projects that have them. What Undo does, and whether it could; nil: it couldn't be removed.
+    func remove(_ repo: String) -> (() -> Bool)? {
+        let added = Self.added
+        guard let index = added.firstIndex(of: repo), Self.write(added.filter { $0 != repo }) else { return nil }
+        let list = lists.removeValue(forKey: "github:" + repo)
         failed.removeAll { $0 == .repo(repo) }
         Task { await show() }
+        return {
+            var now = Self.added
+            guard !now.contains(where: { $0.lowercased() == repo.lowercased() }) else { return false }
+            now.insert(repo, at: min(index, now.count))
+            guard Self.write(now) else { return false }
+            if let list { self.lists["github:" + repo] = list } else { self.readAt = nil }
+            Task { await self.show() }
+            return true
+        }
     }
 
     func resetForTests() {
@@ -205,6 +233,6 @@ final class ProjectMarketplace {
         failed = []
         isLoading = false
         readAt = nil
-        onChange = nil
+        watchers = []
     }
 }

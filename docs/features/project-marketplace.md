@@ -12,7 +12,7 @@ A card opens the plugin's details. Aere fetches its files first, so the card sho
 
 - what it brings, and what each agent has of it;
 - where its tools are: the web address they connect to, or the program they run on this Mac;
-- whether a script runs by itself in Claude Code's chats, and what it runs (**See what it runs**);
+- whether anything runs by itself in Claude Code's chats, and what (**See what it runs**, all of it, never cut);
 - its keys, each with who gets it. They go to the Keychain.
 
 **Add to Project** adds it at once, then checks its tools in the background and says how it went. Its row (**From the marketplace**, above Tools) has **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
@@ -29,15 +29,17 @@ Aere says a change is for new chats, and for an open one when its agent next sta
 | Codex | `plugin/list` of `codex app-server`, when Codex is installed. Its entries are folders on this Mac |
 | One the person added | the same file in that repository |
 
-They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. Anyone can put any name in the wider directory, so one from there joins a card only when its files are in the same repository; else it is a card of its own.
+They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. That goes for the agents' own, chosen lists. In the wider directory and in a marketplace the person added, anyone can use any name, so one from there joins a card only when its files are in the same repository; else it is a card of its own, with its repository in its id. A project's plugin is matched to its card by where its files are from (`ProjectPluginSource.isSamePlace`), never by name, so an update can't come from someone else.
 
 ## What is fetched, and how it is read
 
-`ProjectPluginDownload.fetch` takes the archive of the listed commit from `codeload.github.com` (or copies the folder on this Mac). `ProjectPluginArchive` unpacks only the plugin's folder, with its own reader: no path or link may lead outside, and there are limits on size and number of files. Nothing in it runs.
+`ProjectPluginDownload.fetch` takes the archive of the listed commit from `codeload.github.com` (or copies the folder on this Mac). `ProjectPluginArchive` unpacks only the plugin's folder, with its own reader: no path or link may lead outside, an archive that isn't whole is refused, and there are limits on size and number of files. Nothing in it runs.
 
 `ProjectPluginContents.read` finds, in Claude Code's, Codex's and Antigravity's ways of writing a plugin: skills, MCP servers, commands, helper agents, scripts that run by themselves (hooks) and language servers. A plugin without a manifest is what its marketplace says it is (`complete`).
 
-A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why.
+What runs without anyone asking is shown before the plugin is added: hooks with their arguments, monitors, mods (`modules` in `hooks.json`), language servers, scripts named above the text of a skill, command or helper agent, and the programs in `bin`. When one of those lists is there and can't be read, the plugin is refused. Each list is written again as Aere understood it, so an agent can't read another meaning in it. This list of kinds is Claude Code's as of 2.1.355 ([its reference](https://code.claude.com/docs/en/plugins/manifest-reference)); a new kind has to be added to `ProjectPluginContents`.
+
+A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; `${HOME}` and the like with this Mac's; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why.
 
 ## What each agent has
 
@@ -58,7 +60,7 @@ Agents get a read-only copy, never the project's own files. No agent's settings 
 | What a plugin's program saves (`${CLAUDE_PLUGIN_DATA}`) | `~/.aere/plugin-data/<project>/<id>`; it goes with the plugin |
 | Marketplaces the person added | `<storage folder>/Project Kits/marketplaces.json` |
 
-An update keeps the plugin's keys, whether it is on, and the names agents know its tools by. A server the new version doesn't have goes, with its keys. When anything can't be saved, the version that was there stays.
+An update keeps the plugin's keys, whether it is on, and the names agents know its tools by. A server the new version doesn't have goes, with its keys. When anything can't be saved, the version that was there stays, with its keys.
 
 ## Rules
 

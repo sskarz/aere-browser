@@ -62,6 +62,12 @@ nonisolated struct ProjectPluginSource: Codable, Hashable, Sendable {
     /// A commit's whole name: what is there never changes.
     var isFixed: Bool { ref?.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
 
+    /// Whether it is the same plugin's, in whichever version.
+    func isSamePlace(as other: ProjectPluginSource) -> Bool {
+        repo?.lowercased() == other.repo?.lowercased()
+            && path.split(separator: "/").filter { $0 != "." } == other.path.split(separator: "/").filter { $0 != "." }
+    }
+
     /// "owner/name" from the ways a marketplace writes a GitHub address; nil for anything else.
     static func repo(_ address: String) -> String? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -99,7 +105,7 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
         var market: ProjectMarket
         var source: ProjectPluginSource
         var version: String?
-        /// What the marketplace says is in it, as a plugin's own manifest would, for one whose files have none ("strict": false).
+        /// What the marketplace says is in it, as a plugin's own manifest would, for one whose files have none.
         var manifest: String?
     }
 
@@ -188,8 +194,9 @@ nonisolated enum ProjectPluginCatalog {
         guard let slug = words(plugin["name"]), let source = source(plugin["source"], repo: repo, base: base) else { return nil }
         let maker = words((plugin["author"] as? [String: Any])?["name"]) ?? words(plugin["author"])
         var manifest: String?
-        if plugin["strict"] as? Bool == false {
-            let parts = plugin.filter { ["name", "description", "version", "skills", "commands", "agents", "hooks", "mcpServers", "lspServers"].contains($0.key) }
+        let kinds: Set<String> = ["skills", "commands", "agents", "hooks", "mcpServers", "lspServers"]
+        if plugin["strict"] as? Bool == false || plugin.keys.contains(where: kinds.contains) {
+            let parts = plugin.filter { ["name", "description", "version"].contains($0.key) || kinds.contains($0.key) }
             manifest = (try? JSONSerialization.data(withJSONObject: parts, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
         }
         var made = made(slug, name: words(plugin["displayName"]), summary: words(plugin["description"]), maker: maker,
@@ -249,8 +256,9 @@ nonisolated enum ProjectPluginCatalog {
 
     // MARK: One list
 
-    /// All of them as one: plugins called the same are one card. In the wider directory anyone can call theirs "notion", so
-    /// one from there joins a card only when its files are in the same repository; else it is a card of its own.
+    /// All of them as one: what the agents' own, chosen lists call the same is one card. In the wider directory, and in a
+    /// marketplace a person added, anyone can call theirs "notion". So one from there joins a card only when its files are in
+    /// the same repository; else it is a card of its own, with its repository in its id whatever the order of the lists.
     static func merged(_ lists: [[ProjectPluginListing]]) -> [ProjectPluginListing] {
         var order: [String] = [], cards: [String: ProjectPluginListing] = [:]
         let all = lists.flatMap { $0 }.enumerated().sorted {
@@ -259,21 +267,26 @@ nonisolated enum ProjectPluginCatalog {
         }.map(\.element)
         for listing in all {
             var listing = listing
-            if let card = cards[listing.id] {
-                let offer = listing.offers[0]
-                let isSame = offer.market != .directory || card.offers.contains { $0.source.repo?.lowercased() == offer.source.repo?.lowercased() }
-                if isSame {
-                    cards[listing.id] = joined(card, listing)
-                    continue
+            let offer = listing.offers[0], isChosen = [.claude, .codex, .antigravity].contains(offer.market), slug = listing.id
+            let place = (offer.source.repo ?? offer.market.rawValue).lowercased()
+            // Its name; its name and repository; and, for two that one repository calls alike, where in it.
+            for (index, id) in [slug, "\(slug)@\(place)", "\(slug)@\(place)/\(offer.source.path)"].enumerated() {
+                guard let card = cards[id] else {
+                    if index == 0, !isChosen { continue }
+                    listing.id = id
+                    cards[id] = listing
+                    order.append(id)
+                    break
                 }
-                listing.id += "@" + (offer.source.repo ?? offer.market.rawValue).lowercased()
-                if let other = cards[listing.id] {
-                    cards[listing.id] = joined(other, listing)
-                    continue
+                let own = card.offers.first { $0.market == offer.market }
+                let isSame = if let own { own.source.isSamePlace(as: offer.source) } else {
+                    index == 0 && isChosen || offer.source.repo != nil && card.offers.contains { $0.source.repo?.lowercased() == offer.source.repo?.lowercased() }
+                }
+                if isSame {
+                    cards[id] = joined(card, listing)
+                    break
                 }
             }
-            cards[listing.id] = listing
-            order.append(listing.id)
         }
         return order.compactMap { cards[$0] }
     }

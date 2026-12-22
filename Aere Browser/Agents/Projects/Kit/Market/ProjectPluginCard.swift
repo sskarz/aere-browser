@@ -4,7 +4,7 @@
 //
 //  (Project marketplace, 2026-12-22) One plugin, before it is added and after: what its maker says, and what Aere found in its
 //  files (they are fetched when the card opens; nothing in them has run): what it brings, what each agent has of it, where its
-//  tools are, whether a script runs by itself, and the keys it needs. "Add to Project" puts it in this project only.
+//  tools are, whether something runs by itself, and the keys it needs. "Add to Project" puts it in this project only.
 //
 
 import AppKit
@@ -33,7 +33,7 @@ final class ProjectPluginCard: OverlayCardView {
     private let listing: ProjectPluginListing
     private let savedKeys: Set<String>
     private let byLabel: NSTextField
-    private let scroll = NSScrollView()
+    private let listScroll = NSScrollView()
     private let document = FlippedView()
     private var lines: [(heading: NSTextField?, text: NSTextField)] = []
     private(set) var keyBoxes: [(name: String, label: NSTextField, box: ScribbleFieldBox, use: NSTextField)] = []
@@ -45,6 +45,8 @@ final class ProjectPluginCard: OverlayCardView {
     private(set) var cancelButton: ScribbleNSButton!
     private(set) var retryButton: ScribbleNSButton!
     private var showsScripts = false
+    /// Its new version couldn't be fetched.
+    private var isUpdateMissing = false
     private var task: Task<Void, Never>?
 
     /// Fetches it, and answers with what is in it. Throws, in a sentence.
@@ -81,12 +83,13 @@ final class ProjectPluginCard: OverlayCardView {
         cancelButton = .make(backTitle, identifier: "aere.pluginCard.cancel", target: self, action: #selector(cancelClicked))
         retryButton = .make("Try Again", identifier: "aere.pluginCard.retry", target: self, action: #selector(retryClicked))
         onSubmit = { [weak self] in self?.saveClicked() }
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.documentView = document
-        ([byLabel, pageButton, scroll, statusLabel, saveButton, cancelButton, retryButton] as [NSView]).forEach(addSubview)
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        listScroll.scrollerStyle = .overlay
+        listScroll.documentView = document
+        let parts: [NSView] = [byLabel, pageButton, listScroll, statusLabel, saveButton, cancelButton, retryButton]
+        parts.forEach(addSubview)
         contents = known
         showContents()
         show(known == nil || purpose == .update ? .loading : .ready)
@@ -113,7 +116,11 @@ final class ProjectPluginCard: OverlayCardView {
                 if let first = self.keyBoxes.first(where: { !self.savedKeys.contains($0.name) }) { self.focus(first.box.field) }
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                self.show(.failed(error.localizedDescription))
+                // The project's own version is still there, and its keys can be changed.
+                guard self.purpose == .update, self.contents != nil else { return self.show(.failed(error.localizedDescription)) }
+                self.purpose = .added
+                self.isUpdateMissing = true
+                self.show(.ready, problem: "The new version: \(error.localizedDescription)")
             }
         }
     }
@@ -144,9 +151,9 @@ final class ProjectPluginCard: OverlayCardView {
                 add("Left out", "\(server.key): \(server.value)", id: "unusable.\(index)", swatch: .inkSecondary)
             }
             if let scripts = ProjectPluginWords.scripts(contents) {
-                add("Runs a script by itself", scripts, id: "scripts", swatch: .warningText)
+                add("Runs things by itself", scripts, id: "runs", swatch: .warningText)
                 document.addSubview(scriptsButton)
-                if showsScripts { add(nil, contents.hooks.map { "\($0.event): \($0.command)" }.joined(separator: "\n"), id: "script", swatch: .inkSecondary, most: 40) }
+                if showsScripts { add(nil, ProjectPluginWords.runs(contents), id: "script", swatch: .inkSecondary, most: 0) }
             }
             for (index, name) in contents.keyNames.enumerated() {
                 let isSaved = savedKeys.contains(name)
@@ -191,7 +198,7 @@ final class ProjectPluginCard: OverlayCardView {
         saveButton.isHidden = purpose == .added && keyBoxes.isEmpty
         saveButton.isEnabled = state == .ready
         keyBoxes.forEach { $0.box.field.isEditable = state != .saving }
-        retryButton.isHidden = if case .failed = state { false } else { true }
+        retryButton.isHidden = if case .failed = state { false } else { !isUpdateMissing || state != .ready }
         superview?.needsLayout = true
         needsLayout = true
     }
@@ -203,6 +210,10 @@ final class ProjectPluginCard: OverlayCardView {
     @objc private func cancelClicked() { onCancel?() }
 
     @objc private func retryClicked() {
+        if isUpdateMissing {
+            isUpdateMissing = false
+            purpose = .update
+        }
         show(.loading)
         load()
     }
@@ -235,7 +246,7 @@ final class ProjectPluginCard: OverlayCardView {
     private static let column: CGFloat = 128
 
     private func height(of label: NSTextField, width: CGFloat) -> CGFloat {
-        label.stringValue.isEmpty ? 0 : ceil(label.sizeThatFits(NSSize(width: width, height: 2000)).height)
+        label.stringValue.isEmpty ? 0 : ceil(label.sizeThatFits(NSSize(width: width, height: 100_000)).height)
     }
 
     /// Lays out what is in the scrolling part (or only measures it).
@@ -245,7 +256,7 @@ final class ProjectPluginCard: OverlayCardView {
         func put(_ view: NSView, _ x: CGFloat, _ width: CGFloat, _ height: CGFloat) { if apply { view.frame = NSRect(x: x, y: y, width: width, height: height) } }
         for line in lines {
             let x = line.heading == nil ? 0 : Self.column
-            let isScripts = line.text.identifier?.rawValue == "aere.pluginCard.scripts"
+            let isScripts = line.text.accessibilityIdentifier() == "aere.pluginCard.runs"
             if isScripts, let heading = line.heading {
                 put(heading, 0, width, 17)
                 y += 19
@@ -296,9 +307,9 @@ final class ProjectPluginCard: OverlayCardView {
         y += 32
         let foot = r.maxY - 38, status = height(of: statusLabel, width: r.width)
         let bottom = foot - (status == 0 ? 0 : status + 10) - 8
-        scroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: max(20, bottom - y))
+        listScroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: max(20, bottom - y))
         let height = layoutDocument(width: r.width, apply: true)
-        document.frame = NSRect(x: 0, y: 0, width: r.width, height: max(height, scroll.contentSize.height))
+        document.frame = NSRect(x: 0, y: 0, width: r.width, height: max(height, listScroll.contentSize.height))
         statusLabel.frame = NSRect(x: r.minX, y: foot - status - 10, width: r.width, height: status)
         var x = r.maxX
         for button in [saveButton, retryButton, cancelButton] as [ScribbleNSButton] where !button.isHidden {

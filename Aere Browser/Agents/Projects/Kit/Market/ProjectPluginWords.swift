@@ -69,13 +69,32 @@ nonisolated enum ProjectPluginWords {
         guard !contents.hooks.isEmpty else { return nil }
         let known = ["SessionStart": "when a chat starts", "SessionEnd": "when a chat ends", "UserPromptSubmit": "when you send a message",
                      "PreToolUse": "before the agent does something", "PostToolUse": "after the agent does something", "Stop": "when the agent finishes",
-                     "SubagentStop": "when a helper agent finishes", "PreCompact": "before a long chat is shortened", "Notification": "when the agent needs you"]
+                     "SubagentStop": "when a helper agent finishes", "PreCompact": "before a long chat is shortened", "Notification": "when the agent needs you",
+                     ProjectPluginContents.Hook.monitor: "all the time a chat is open", ProjectPluginContents.Hook.module: "all the time a chat is open",
+                     ProjectPluginContents.Hook.languageServer: "when the agent works on code",
+                     ProjectPluginContents.Hook.inUse: "while one of its skills or helper agents is used",
+                     ProjectPluginContents.Hook.programs: "when the agent runs a command by one of its names"]
         var times: [String] = []
         for hook in contents.hooks {
             let time = known[hook.event] ?? "at other times"
             if !times.contains(time) { times.append(time) }
         }
         return "In Claude Code chats of this project, \(list(times))."
+    }
+
+    /// All of it, a line each: "SessionStart: node start.js".
+    static func runs(_ contents: ProjectPluginContents) -> String {
+        contents.hooks.map { hook in
+            let when = switch hook.event {
+            case ProjectPluginContents.Hook.monitor: "Beside every chat"
+            case ProjectPluginContents.Hook.module: "Inside Claude Code"
+            case ProjectPluginContents.Hook.languageServer: "Code checking"
+            case ProjectPluginContents.Hook.inUse: "Scripts of its own, in"
+            case ProjectPluginContents.Hook.programs: "A command called"
+            default: hook.event
+            }
+            return "\(when): \(hook.command)"
+        }.joined(separator: "\n")
     }
 
     /// Where the key called `name` goes: "Sent to api.githubcopilot.com", "Given to npx".

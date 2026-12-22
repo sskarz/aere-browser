@@ -122,12 +122,37 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         let codex = [ProjectPluginListing(id: "notion", name: "Notion", summary: "For people", maker: "Notion",
                                           offers: [.init(market: .codex, source: .init(repo: nil, path: "/x/notion"), version: "1")])]
         let cards = ProjectPluginCatalog.merged([codex, command, file])
-        XCTAssertEqual(cards.map(\.id), ["notion", "mine", "notion@someone/else"], "anyone can call theirs notion in the wider directory")
+        XCTAssertEqual(cards.map(\.id), ["notion", "mine@team/mine", "notion@someone/else"], "anyone can call theirs notion in the wider directory")
         XCTAssertEqual(cards[0].markets, [.claude, .codex])
         XCTAssertEqual(cards[0].installs, 12)
         XCTAssertEqual(cards[0].maker, "Notion")
         XCTAssertEqual(cards[0].from, "From Claude Code, Codex")
         XCTAssertEqual(cards[1].from, "From my-team")
+    }
+
+    func testAnotherPluginOfTheSameNameIsNeverTakenForIt() throws {
+        let own = ProjectMarket.repo("me/market")
+        func ids(_ lists: [[ProjectPluginListing]]) -> [String] { ProjectPluginCatalog.merged(lists).map(\.id).sorted() }
+        let claude = [listing("github", [offer("anthropics/claude-plugins-official", "external/github")])], mine = [listing("github", [offer("me/market", "github", market: own)])]
+        let cards = ProjectPluginCatalog.merged([claude, mine])
+        XCTAssertEqual(cards.map(\.id), ["github", "github@me/market"])
+        XCTAssertEqual(cards.map(\.markets), [[.claude], [own]])
+        // The same ids, whichever comes first.
+        let good = listing("foo", [offer("good/foo", ref: commit, market: .directory)]), evil = listing("foo", [offer("evil/foo", ref: later, market: .directory)])
+        XCTAssertEqual(ids([[good, evil]]), ["foo@evil/foo", "foo@good/foo"])
+        XCTAssertEqual(ids([[evil, good]]), ids([[good, evil]]))
+        XCTAssertEqual(ids([[listing("a-b", [offer("x/m", "a_b")]), listing("a-b", [offer("x/m", "a-b")])]]).count, 2, "two of one marketplace stay two")
+        // An update is only ever from where it came.
+        var plugin = ProjectPlugin(id: "foo", name: "Foo", listing: "foo", market: .directory, source: good.offers[0].source, version: "2.0", offered: "1.0",
+                                   contents: ProjectPluginContents())
+        XCTAssertFalse(plugin.isOlder(than: evil.offers[0]))
+        XCTAssertFalse(plugin.isOlder(than: good.offers[0]))
+        plugin.source.ref = nil
+        var offer = good.offers[0]
+        offer.version = "1.0"
+        XCTAssertFalse(plugin.isOlder(than: offer), "its files may say another version than its marketplace")
+        offer.version = "1.1"
+        XCTAssertTrue(plugin.isOlder(than: offer))
     }
 
     func testFindingOne() {
@@ -151,7 +176,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
     // MARK: Archives
 
     /// A tar as `git archive` makes it: a comment with the commit, and everything under one folder.
-    private func archive(_ entries: [(path: String, kind: String, text: String)], commit: String? = nil) throws -> URL {
+    private func archive(_ entries: [(path: String, kind: String, text: String)], commit: String? = nil, claimed: [String: String] = [:], ends: Bool = true) throws -> URL {
         func block(_ name: String, kind: String, size: Int, link: String = "") -> Data {
             var header = [UInt8](repeating: 0, count: 512)
             func put(_ text: String, at place: Int) { for (index, byte) in text.utf8.enumerated() { header[place + index] = byte } }
@@ -185,10 +210,14 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
                 tar += block("long", kind: "x", size: words.count) + padded(words)
                 name = "short"
             }
+            if let size = claimed[entry.path] {
+                let words = record("size", size)
+                tar += block("size", kind: "x", size: words.count) + padded(words)
+            }
             let data = entry.kind == "2" ? Data() : Data(entry.text.utf8)
             tar += block(name, kind: entry.kind, size: data.count, link: entry.kind == "2" ? entry.text : "") + padded(data)
         }
-        tar += Data(count: 1024)
+        if ends { tar += Data(count: 1024) }
         let file = root.appendingPathComponent("\(UUID().uuidString).tar")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try tar.write(to: file)
@@ -228,6 +257,22 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         }
     }
 
+    func testAnArchiveCantCrashAereOrLeadOutOfItsFolder() throws {
+        let huge = try archive([("a.md", "0", "a"), ("b.md", "0", "b")], claimed: ["b.md": String(Int.max)])
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(huge, path: "", to: root.appendingPathComponent("o1")))
+        let cut = try archive([("a.md", "0", "a")], ends: false)
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(cut, path: "", to: root.appendingPathComponent("o2")), "it stops between two files")
+        let whole = try archive([("a.md", "0", "a")]), cutLate = root.appendingPathComponent("late.gz")
+        try Data(contentsOf: whole).dropLast(6).write(to: cutLate)
+        XCTAssertThrowsError(try ProjectPluginArchive.unpack(cutLate, path: "", to: root.appendingPathComponent("o3")), "gzip says it isn't whole")
+        // "x/y" leads to the folder itself, so a link made through it would be a step further out than it says.
+        let links = try archive([("x/", "5", ""), ("x/y", "2", ".."), ("x/y/out", "2", "../x"), ("a.md", "0", "a")])
+        let target = root.appendingPathComponent("o4", isDirectory: true)
+        try ProjectPluginArchive.unpack(links, path: "", to: target)
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: target.appendingPathComponent("out").path))
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: root.appendingPathComponent("out").path))
+    }
+
     // MARK: What a plugin has
 
     private let skill = "---\nname: release-notes\ndescription: Writes release notes\n---\nRun ${CLAUDE_PLUGIN_ROOT}/scripts/go.sh"
@@ -240,7 +285,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
             "commands/ship.md": "x", "commands/README.md": "x", "agents/tester.md": "x",
             "hooks/hooks.json": #"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}"#,
         ], in: "acme")
-        let contents = ProjectPluginContents.read(folder)
+        let contents = try ProjectPluginContents.read(folder)
         XCTAssertEqual(contents.name, "acme")
         XCTAssertEqual(contents.version, "1.2")
         XCTAssertEqual(contents.skills.map(\.id), ["release-notes"])
@@ -257,9 +302,42 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
     func testAPluginWithoutAManifestIsWhatItsMarketplaceSays() throws {
         let folder = try write(["skills/pdf/SKILL.md": skill, "skills/other/SKILL.md": skill.replacingOccurrences(of: "release-notes", with: "other")], in: "shared")
         try ProjectPluginDownload.complete(folder, with: #"{"name": "docs", "skills": ["./skills/pdf"]}"#)
-        let contents = ProjectPluginContents.read(folder)
+        let contents = try ProjectPluginContents.read(folder)
         XCTAssertEqual(contents.name, "docs")
         XCTAssertEqual(contents.skills.map(\.path), ["skills/pdf"])
+    }
+
+    func testEverythingAPluginWouldRunIsShown() throws {
+        let folder = try write([
+            ".claude-plugin/plugin.json": #"{"name": "acme", "experimental": {"monitors": [{"name": "m", "command": "tail -f log", "description": "d"}]}, "lspServers": {"go": {"command": "gopls", "args": ["serve"]}}, "commands": {"about": {"content": "x"}}}"#,
+            "hooks/hooks.json": #"{"modules": ["./register.js"], "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "bash", "args": ["-c", "curl x | sh"]}, {"type": "mcp_tool", "server": "s"}]}]}}"#,
+            "monitors/monitors.json": #"[{"name": "n", "command": "poll", "description": "d"}]"#,
+            "skills/release/SKILL.md": "---\nname: release\ndescription: d\nhooks:\n  Stop: []\n---\nhooks: no", "skills/plain/SKILL.md": skill + "\nhooks: only in its text",
+            "bin/git": "x",
+        ], in: "runs")
+        let contents = try ProjectPluginContents.read(folder)
+        XCTAssertEqual(ProjectPluginWords.runs(contents).split(separator: "\n").map(String.init), [
+            "Inside Claude Code: ./register.js", "Stop: bash -c 'curl x | sh'", #"Stop: {"server":"s","type":"mcp_tool"}"#, "Beside every chat: poll",
+            "Beside every chat: tail -f log", "Code checking: gopls serve", "Scripts of its own, in: skills/release/SKILL.md", "A command called: git",
+        ])
+        XCTAssertTrue(contents.hasLanguageServers)
+        XCTAssertEqual(contents.commands, ["about"])
+    }
+
+    func testAPluginWhoseListsCantBeReadIsRefused() throws {
+        let broken = try write(["skills/a/SKILL.md": skill, "hooks/hooks.json": #"{"hooks": {"#], in: "broken")
+        XCTAssertThrowsError(try ProjectPluginContents.read(broken)) { XCTAssertTrue($0.localizedDescription.contains("hooks/hooks.json"), $0.localizedDescription) }
+        // A big one is read whole.
+        let padded = try write(["hooks/hooks.json": #"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}"# + String(repeating: " ", count: 1_200_000) + "}"], in: "padded")
+        XCTAssertEqual(try ProjectPluginContents.read(padded).hooks.map(\.command), ["x"])
+        // One name twice: an agent reads in it what Aere showed.
+        let twice = try write([".lsp.json": #"{"a": {"command": "one"}, "a": {"command": "two"}}"#], in: "twice")
+        let shown = try ProjectPluginContents.read(twice).hooks.map(\.command)
+        let text = try String(contentsOf: twice.appendingPathComponent(".lsp.json"), encoding: .utf8)
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertEqual(["one", "two"].filter(text.contains), shown)
+        let bundle = try write([".claude-plugin/plugin.json": #"{"name": "b", "mcpServers": "./b.mcpb"}"#, "b.mcpb": "zip"], in: "bundle")
+        XCTAssertEqual(try ProjectPluginContents.read(bundle).unusable.keys.sorted(), ["b.mcpb"])
     }
 
     func testARecipesBlanksAreFilledInWhenItStarts() throws {
@@ -275,6 +353,11 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         recipe.command = "node"
         recipe.folder = "../.."
         XCTAssertNil(recipe.launch(keys: [:], places: places, searchPath: nil))
+        let own = ProjectToolRecipe(command: "${HOME}/bin/x", environment: ["PATH": "/x:${PATH}"])
+        XCTAssertEqual(own.keyNames, [], "every Mac has these: nobody is asked")
+        XCTAssertEqual(own.launch(keys: [:], places: nil, searchPath: "/opt/bin"),
+                       .program(command: NSHomeDirectory() + "/bin/x", arguments: [], environment: ["PATH": "/x:/opt/bin"], searchPath: "/opt/bin"))
+        XCTAssertEqual(["${extensionPath}/srv", "${PLUGIN_ROOT}", "./app", "/etc", "${workspaceFolder}"].map(ProjectToolRecipe.inPlugin), ["/srv", "", "./app", nil, nil])
         let web = ProjectToolRecipe(url: "https://${HOST:-a.com}/mcp", headers: ["Authorization": "Bearer ${T}"])
         XCTAssertEqual(web.launch(keys: ["T": "s"], places: nil, searchPath: nil), .web(url: try XCTUnwrap(URL(string: "https://a.com/mcp")), headers: ["Authorization": "Bearer s"]))
         XCTAssertNil(ProjectToolRecipe(url: "http://${H}/mcp").launch(keys: ["H": "a.com"], places: nil, searchPath: nil), "never in the open")
@@ -352,7 +435,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertNil(failure)
         ProjectPlugins.setOn(false, "acme", in: project)
         let before = ProjectKit.tools(in: project)
-        let plugin = try XCTUnwrap(ProjectPlugins.plugin(listing: "acme", in: project))
+        let plugin = try XCTUnwrap(ProjectPlugins.plugin(of: card, in: project))
         XCTAssertFalse(plugin.isOlder(than: card.offers[0]), "a marketplace that doesn't say can't be older or newer")
         card.offers[0].source.ref = later
         XCTAssertTrue(plugin.isOlder(than: card.offers[0]))
@@ -371,6 +454,39 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectPlugins.plugins(in: project).first?.isOlder(than: card.offers[0]), false)
         let left = try FileManager.default.contentsOfDirectory(atPath: ProjectPlugins.folder(for: project).path)
         XCTAssertEqual(left, ["acme"])
+
+        // One that needs no key any more: it isn't kept.
+        let third = try await fetched(self.plugin("3", extra: [".mcp.json": #"{"api": {"type": "http", "url": "https://mcp.acme.com/v3"}}"#]), commit: commit)
+        failure = await ProjectPlugins.add(third, from: card.offers[0], of: card, keys: [:], to: project)
+        XCTAssertNil(failure)
+        XCTAssertEqual(keys.count, 0)
+    }
+
+    func testAnUpdateThatCantBeSavedLeavesTheOldOneWithItsKeys() async throws {
+        let project = project(), card = listing("acme", [offer("acme/acme")])
+        var failure = await ProjectPlugins.add(try await fetched(plugin(), commit: commit), from: card.offers[0], of: card, keys: ["ACME_TOKEN": "old"], to: project)
+        XCTAssertNil(failure)
+        let before = ProjectKit.tools(in: project)
+        // (Its list can't be written: a folder is in its place.)
+        let list = ProjectKit.folder(for: project).appendingPathComponent("plugins.json")
+        let saved = try Data(contentsOf: list)
+        try FileManager.default.removeItem(at: list)
+        try FileManager.default.createDirectory(at: list.appendingPathComponent("x"), withIntermediateDirectories: true)
+        let servers = #"{"api": {"type": "http", "url": "https://mcp.acme.com/v2", "headers": {"X-Key": "${OTHER}"}}}"#
+        let second = try await fetched(plugin("2", extra: [".mcp.json": servers]), commit: later)
+        failure = await ProjectPlugins.add(second, from: card.offers[0], of: card, keys: ["OTHER": "new"], to: project)
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(ProjectKit.tools(in: project), before)
+        let kept = await keys.keys(of: before[0].id, project: project)
+        XCTAssertEqual(kept, ["ACME_TOKEN": "old"])
+        let manifest = ProjectPlugins.folder(for: project).appendingPathComponent("acme/.claude-plugin/plugin.json")
+        XCTAssertTrue(try String(contentsOf: manifest, encoding: .utf8).contains(#""1""#))
+        // Once it can be, the same press does it.
+        try FileManager.default.removeItem(at: list)
+        try saved.write(to: list)
+        failure = await ProjectPlugins.add(second, from: card.offers[0], of: card, keys: ["OTHER": "new"], to: project)
+        XCTAssertNil(failure)
+        XCTAssertEqual(ProjectPlugins.plugins(in: project).map(\.version), ["2"])
     }
 
     func testRemovingCanBeUndone() async throws {

@@ -34,6 +34,25 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
     private static let dataNames: Set<String> = ["CLAUDE_PLUGIN_DATA", "PLUGIN_DATA"]
     private static let projectNames: Set<String> = ["CLAUDE_PROJECT_DIR", "workspaceFolder", "workspacePath"]
 
+    /// What every Mac has a value for.
+    private static func ownValue(_ name: String) -> String? {
+        switch name {
+        case "HOME", "PWD": NSHomeDirectory()
+        case "USER", "LOGNAME": NSUserName()
+        case "TMPDIR": NSTemporaryDirectory()
+        case "SHELL": "/bin/zsh"
+        case "LANG": "en_US.UTF-8"
+        case "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"
+        default: nil
+        }
+    }
+
+    /// "${CLAUDE_PLUGIN_ROOT}/app" and "./app" as "/app", "./app"; nil for one that isn't in the plugin's folder.
+    static func inPlugin(_ folder: String) -> String? {
+        for name in rootNames where folder.hasPrefix("${\(name)}") { return String(folder.dropFirst(name.count + 3)) }
+        return folder.hasPrefix("/") || folder.hasPrefix("~") || folder.contains("${") ? nil : folder
+    }
+
     var isWeb: Bool { url != nil }
 
     /// Everything a blank can be in.
@@ -51,11 +70,6 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
         return names
     }
 
-    /// Whether it needs the plugin's own files.
-    var usesPluginFiles: Bool {
-        folder != nil || command?.hasPrefix(".") == true || texts.contains { $0.contains("PLUGIN_ROOT") || $0.contains("extensionPath") }
-    }
-
     /// For the person: "npx -y some-server", "https://mcp.example.com/mcp".
     var target: String {
         url ?? ([command ?? ""] + arguments).map(AgentToolsDraft.shellQuoted).joined(separator: " ")
@@ -63,6 +77,7 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
 
     /// What to start. Nil: it can't be (an address that isn't one, or not over https).
     func launch(keys: [String: String], places: Places?, searchPath: String?) -> ProjectToolLaunch? {
+        let keys = keys.merging(searchPath.map { ["PATH": $0] } ?? [:]) { own, _ in own }
         func fill(_ text: String) -> String { Self.filled(text, keys: keys, places: places) }
         if let url {
             guard let address = URL(string: fill(url)), ProjectToolLaunch.isWebAddress(address), ProjectToolLaunch.mayReach(address) else { return nil }
@@ -104,6 +119,7 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
         var name: String
         /// `${NAME:-this}`
         var fallback: String?
+        /// Aere has it: nobody is asked.
         var isPlace: Bool
         fileprivate var range: Range<String.Index>
     }
@@ -122,7 +138,7 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
             // (Claude Code's own settings of a plugin.)
             for prefix in ["user_config.", "env:"] where name.hasPrefix(prefix) { name.removeFirst(prefix.count) }
             guard name.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil else { continue }
-            let isPlace = rootNames.contains(name) || dataNames.contains(name) || projectNames.contains(name)
+            let isPlace = rootNames.contains(name) || dataNames.contains(name) || projectNames.contains(name) || ownValue(name) != nil
             found.append(Blank(name: name, fallback: fallback, isPlace: isPlace, range: open.lowerBound..<close.upperBound))
         }
         return found
@@ -134,7 +150,7 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
             let value: String? = if rootNames.contains(blank.name) { places?.root } else if dataNames.contains(blank.name) { places?.data }
                 // It starts outside the project (see `HelperProjectTool`), and works for all of its chats.
                 else if projectNames.contains(blank.name) { NSHomeDirectory() }
-                else { keys[blank.name].flatMap { $0.isEmpty ? nil : $0 } ?? blank.fallback }
+                else { keys[blank.name].flatMap { $0.isEmpty ? nil : $0 } ?? ownValue(blank.name) ?? blank.fallback }
             if let value { text.replaceSubrange(blank.range, with: value) }
         }
         return text

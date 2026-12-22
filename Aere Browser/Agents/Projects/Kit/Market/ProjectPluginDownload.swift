@@ -54,7 +54,7 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
                 // (Throws for a link that leads out of it.)
                 _ = try ProjectSkillCopies.entries(of: folder, limits: .plugin)
                 if let manifest { try complete(folder, with: manifest) }
-                return ProjectPluginContents.read(folder)
+                return try ProjectPluginContents.read(folder)
             }
             guard !contents.isEmpty else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
             return ProjectPluginDownload(folder: folder, source: source, contents: contents)
@@ -68,7 +68,7 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
     /// the others' are taken out.
     static func complete(_ folder: URL, with manifest: String) throws {
         let manager = FileManager.default, data = Data(manifest.utf8)
-        guard !ProjectPluginContents.manifests.contains(where: { manager.fileExists(atPath: folder.appendingPathComponent($0).path) }),
+        guard !manager.fileExists(atPath: folder.appendingPathComponent(ProjectPluginContents.manifests[0]).path),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         let file = folder.appendingPathComponent(ProjectPluginContents.manifests[0])
         try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

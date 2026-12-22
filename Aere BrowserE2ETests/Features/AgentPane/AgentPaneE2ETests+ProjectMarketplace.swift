@@ -174,11 +174,7 @@ extension AgentPaneE2ETests {
         controller.undoToasts.last?.onUndo?()
         XCTAssertEqual(ProjectPlugins.plugins(in: space.id).map(\.name), ["Acme"])
         XCTAssertEqual(context.pluginRows.count, 1)
-        var hasKey = false
-        for _ in 0..<200 where !hasKey {
-            hasKey = await keys.keys(of: tool.id, project: space.id) == ["ACME_TOKEN": "secret-token"]
-            if !hasKey { await Task.yield() }
-        }
+        let hasKey = await waitUntilAsync { await keys.keys(of: tool.id, project: space.id) == ["ACME_TOKEN": "secret-token"] }
         XCTAssertTrue(hasKey)
     }
 

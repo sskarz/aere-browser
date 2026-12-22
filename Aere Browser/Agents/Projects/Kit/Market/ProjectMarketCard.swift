@@ -107,7 +107,7 @@ final class ProjectMarketCard: OverlayCardView {
     private let subtitle = ScribbleLabels.body("Tools and skills from your agents’ own marketplaces. Only this project’s chats will have what you add.", size: 12.5)
     private(set) var kindButtons: [ScribbleNSButton] = []
     let marketButton = ScribbleMenuButton(identifier: "aere.market.filter", title: "All marketplaces ▾")
-    private let scroll = NSScrollView()
+    private let listScroll = NSScrollView()
     private let document = FlippedView()
     private(set) var items: [ProjectMarketItemView] = []
     let statusLabel = ScribbleLabels.body("", size: 12.5)
@@ -125,7 +125,7 @@ final class ProjectMarketCard: OverlayCardView {
     private(set) var isAddingMarket = false
 
     private let market: ProjectMarketplace
-    private let added: () -> Set<String>
+    private let isAdded: (ProjectPluginListing) -> Bool
     private(set) var filter = ProjectPluginCatalog.Filter.popular
     private(set) var picked: ProjectMarket?
     private var limit = ProjectMarketCard.step
@@ -133,7 +133,8 @@ final class ProjectMarketCard: OverlayCardView {
     private var search: Task<Void, Never>?
     private var adding: Task<Void, Never>?
 
-    var onOpen: ((ProjectPluginListing) -> Void)?
+    /// A card, and the marketplace that is picked.
+    var onOpen: ((ProjectPluginListing, ProjectMarket?) -> Void)?
     var onOwnTool: (() -> Void)?
     var onOwnSkill: (() -> Void)?
 
@@ -147,15 +148,15 @@ final class ProjectMarketCard: OverlayCardView {
     }
 
     var place: Place {
-        .init(typed: searchBox.field.stringValue, filter: filter, picked: picked, limit: limit, scrolled: scroll.contentView.bounds.minY)
+        .init(typed: searchBox.field.stringValue, filter: filter, picked: picked, limit: limit, scrolled: listScroll.contentView.bounds.minY)
     }
 
     private var scrollAfterShow: CGFloat?
 
-    /// `added`: the cards whose plugins the project has.
-    init(project: String, market: ProjectMarketplace, place: Place = Place(), added: @escaping () -> Set<String>) {
+    /// `isAdded`: whether the project has it.
+    init(project: String, market: ProjectMarketplace, place: Place = Place(), isAdded: @escaping (ProjectPluginListing) -> Bool) {
         self.market = market
-        self.added = added
+        self.isAdded = isAdded
         super.init(identifier: "aere.market", title: "Add to \(project)")
         titleLabel.lineBreakMode = .byTruncatingTail
         filter = place.filter
@@ -188,19 +189,22 @@ final class ProjectMarketCard: OverlayCardView {
         }
         ScribbleLabels.identify(statusLabel, "aere.market.status")
         ScribbleLabels.identify(repoStatus, "aere.market.repo.status")
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.documentView = document
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        listScroll.scrollerStyle = .overlay
+        listScroll.documentView = document
         document.addSubview(moreButton)
         moreButton.onPress = { [weak self] in
             guard let self else { return }
             self.limit += Self.step
             self.showItems()
         }
-        ([searchBox, subtitle] + kindButtons + [marketButton, statusLabel, scroll, footHint, ownButton, skillButton, anotherButton, repoBox, repoAdd,
-                                               repoCancel, repoStatus, closeButton] as [NSView]).forEach(addSubview)
+        // (Typed: without it Swift takes some of these for `Any`.)
+        let parts: [NSView] = [searchBox, subtitle, marketButton, statusLabel, listScroll, footHint, ownButton, skillButton, anotherButton, repoBox,
+                               repoAdd, repoCancel, repoStatus, closeButton]
+        parts.forEach(addSubview)
+        kindButtons.forEach(addSubview)
         onSubmit = { [weak self] in self?.submitted() }
         showForm(false)
         showFilter()
@@ -228,12 +232,12 @@ final class ProjectMarketCard: OverlayCardView {
     }
 
     private func showItems() {
-        let shown = Array(found.prefix(limit)), added = added()
+        let shown = Array(found.prefix(limit)), added = Set(found.prefix(limit).filter(isAdded).map(\.id))
         if items.map(\.listing) != shown || items.map({ $0.accessibilityValue() as? String == "added" }) != shown.map({ added.contains($0.id) }) {
             items.forEach { $0.removeFromSuperview() }
             items = shown.enumerated().map { index, listing in
                 let item = ProjectMarketItemView(listing: listing, isAdded: added.contains(listing.id), identifier: "aere.market.item.\(index)")
-                item.onOpen = { [weak self] in self?.onOpen?(listing) }
+                item.onOpen = { [weak self] in self?.onOpen?(listing, self?.picked) }
                 document.addSubview(item, positioned: .below, relativeTo: moreButton)
                 return item
             }
@@ -250,8 +254,8 @@ final class ProjectMarketCard: OverlayCardView {
         layoutSubtreeIfNeeded()
         if let place = scrollAfterShow, !items.isEmpty {
             scrollAfterShow = nil
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(place, max(0, document.frame.height - scroll.contentSize.height))))
-            scroll.reflectScrolledClipView(scroll.contentView)
+            listScroll.contentView.scroll(to: NSPoint(x: 0, y: min(place, max(0, document.frame.height - listScroll.contentSize.height))))
+            listScroll.reflectScrolledClipView(listScroll.contentView)
         }
     }
 
@@ -305,13 +309,10 @@ final class ProjectMarketCard: OverlayCardView {
 
     /// At once: its name is all there is to type again. What projects have from it stays theirs.
     private func removeMarket(_ repo: String) {
-        market.remove(repo)
+        guard let undo = market.remove(repo) else { return }
         if picked == .repo(repo) { picked = nil }
-        ItemUndoToast.show("Removed the marketplace \(repo)", in: window) { [weak self] in
-            guard let self else { return false }
-            Task { if await self.market.add(repo) != nil { self.refresh() } }
-            return true
-        }
+        // (It works with this card closed, too.)
+        ItemUndoToast.show("Removed the marketplace \(repo)", in: window, undo: undo)
     }
 
     // MARK: Your own
@@ -378,7 +379,14 @@ final class ProjectMarketCard: OverlayCardView {
 
     private func submitted() {
         if isAddingMarket { return repoAddPressed() }
-        if let first = items.first, !searchBox.field.stringValue.isEmpty { first.onOpen?() }
+        // The first of what was typed, not of what was there before it.
+        let typed = searchBox.field.stringValue
+        guard !typed.isEmpty, let search else { return }
+        Task { @MainActor [weak self] in
+            await search.value
+            guard let self, !search.isCancelled, self.window != nil, self.searchBox.field.stringValue == typed else { return }
+            self.items.first?.onOpen?()
+        }
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -406,25 +414,30 @@ final class ProjectMarketCard: OverlayCardView {
         y += 28
         searchBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 38)
         y += 48
-        var x = r.minX
         let menu = min(marketButton.intrinsicContentSize.width, 220), height = marketButton.intrinsicContentSize.height
+        marketButton.frame = NSRect(x: r.maxX - menu, y: y, width: menu, height: height)
+        // (A narrow window has no room for all of them beside the menu: the others go under it.)
+        var x = r.minX, end = r.maxX - menu - 8
         for button in kindButtons {
             let size = button.intrinsicContentSize
-            // (A narrow window has no room for all of them beside the menu.)
-            button.isHidden = x + size.width > r.maxX - menu - 8
+            if x > r.minX, x + size.width > end {
+                x = r.minX
+                end = r.maxX
+                y += height + 6
+            }
             button.frame = NSRect(x: x, y: y + (height - size.height) / 2, width: size.width, height: size.height)
             x += size.width + 6
         }
-        marketButton.frame = NSRect(x: r.maxX - menu, y: y, width: menu, height: height)
         y += height + 10
         if !statusLabel.stringValue.isEmpty {
-            statusLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
-            y += 24
+            let height = min(36, ceil(statusLabel.sizeThatFits(NSSize(width: r.width, height: 60)).height))
+            statusLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: height)
+            y += height + 6
         } else {
             statusLabel.frame = .zero
         }
         let foot = r.maxY - 40
-        scroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: max(60, foot - 14 - y))
+        listScroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: max(60, foot - 14 - y))
         layoutItems()
         if isAddingMarket {
             let add = repoAdd.intrinsicContentSize, cancel = repoCancel.intrinsicContentSize
@@ -446,7 +459,7 @@ final class ProjectMarketCard: OverlayCardView {
     }
 
     private func layoutItems() {
-        let width = scroll.contentSize.width - 4, gap: CGFloat = 10
+        let width = listScroll.contentSize.width - 4, gap: CGFloat = 10
         let columns = max(1, Int((width + gap) / (260 + gap))), side = floor((width - CGFloat(columns - 1) * gap) / CGFloat(columns))
         for (index, item) in items.enumerated() {
             item.frame = NSRect(x: CGFloat(index % columns) * (side + gap), y: CGFloat(index / columns) * (ProjectMarketItemView.height + gap), width: side,
@@ -457,6 +470,6 @@ final class ProjectMarketCard: OverlayCardView {
             moreButton.frame = NSRect(x: (width - moreButton.preferredWidth) / 2, y: bottom, width: moreButton.preferredWidth, height: 24)
             bottom += 30
         }
-        document.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(bottom, scroll.contentSize.height))
+        document.frame = NSRect(x: 0, y: 0, width: listScroll.contentSize.width, height: max(bottom, listScroll.contentSize.height))
     }
 }

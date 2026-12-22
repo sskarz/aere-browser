@@ -28,10 +28,19 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         var recipe: ProjectToolRecipe
     }
 
-    /// A script that runs without anyone asking for it.
+    /// Something that runs without anyone asking for it.
     struct Hook: Codable, Equatable, Sendable {
-        /// Claude Code's name for when: "SessionStart".
+        /// Claude Code's name for when ("SessionStart"), or one of these.
         var event: String
+        /// A program that runs along with every chat (a monitor).
+        static let monitor = "Monitor"
+        /// Code of its own inside Claude Code (a mod).
+        static let module = "Module"
+        static let languageServer = "LanguageServer"
+        /// A skill, command or helper agent with scripts of its own.
+        static let inUse = "InUse"
+        /// Programs an agent's commands find before the Mac's own of that name (`bin`).
+        static let programs = "Programs"
         var command: String
     }
 
@@ -58,7 +67,10 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
 
     // MARK: Reading
 
-    static func read(_ folder: URL) -> ProjectPluginContents {
+    /// Everything in `folder` an agent would load or run. Throws, in a sentence, when there is a list of it that Aere can't
+    /// read: the person is to see all that would run before they add it. Each list is written again as Aere understood it, so
+    /// that an agent can't read another meaning in it (a name that is there twice, say).
+    static func read(_ folder: URL) throws -> ProjectPluginContents {
         let reader = Reader(root: folder)
         let manifest = manifests.lazy.compactMap { reader.object($0) }.first ?? [:]
         var contents = ProjectPluginContents()
@@ -66,10 +78,18 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         contents.version = (manifest["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         contents.skills = reader.skills(["skills"] + words(manifest["skills"]))
         contents.commands = reader.texts(["commands"] + words(manifest["commands"]))
+        contents.commands += (manifest["commands"] as? [String: Any] ?? [:]).keys.sorted().filter { !contents.commands.contains($0) }
         contents.agents = reader.texts(["agents"] + words(manifest["agents"]))
-        contents.hooks = reader.hooks(manifest["hooks"])
-        contents.hasLanguageServers = reader.exists(".lsp.json") || manifest["lspServers"] != nil
+        let experimental = manifest["experimental"] as? [String: Any] ?? [:]
+        let languages = reader.languageServers(manifest["lspServers"])
+        contents.hooks = reader.hooks(manifest["hooks"]) + reader.monitors(experimental["monitors"] ?? manifest["monitors"]) + languages
+            + reader.ownScripts() + reader.programs()
+        contents.hasLanguageServers = !languages.isEmpty
         reader.servers(manifest["mcpServers"], into: &contents)
+        if let name = reader.unreadable.first {
+            throw AgentToolsFailure("Aere can’t read \(name) in it, so it can’t show you everything it would run. It wasn’t added.")
+        }
+        try reader.writeAgain()
         return contents
     }
 
@@ -78,21 +98,48 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
     /// "a" or ["a", "b"].
     private static func words(_ value: Any?) -> [String] { (value as? String).map { [$0] } ?? value as? [String] ?? [] }
 
-    private struct Reader {
+    private final class Reader {
         let root: URL
         private var manager: FileManager { .default }
+        /// Lists that are there and can't be read.
+        private(set) var unreadable: [String] = []
+        private var lists: [URL: Any] = [:]
+
+        init(root: URL) { self.root = root }
 
         /// A place in the plugin; nil for one outside it.
         func place(_ path: String) -> URL? {
             ProjectToolRecipe.path(path, in: root.path).map { URL(fileURLWithPath: $0) }
         }
 
-        func exists(_ path: String) -> Bool { place(path).map { manager.fileExists(atPath: $0.path) } ?? false }
+        /// What is in a list at `path`; nil when there is none.
+        func list(_ path: String) -> Any? {
+            guard let file = place(path), manager.fileExists(atPath: file.path) else { return nil }
+            if let list = lists[file] { return list }
+            guard let data = try? Data(contentsOf: file), let list = try? JSONSerialization.jsonObject(with: data) else {
+                if !unreadable.contains(path) { unreadable.append(path) }
+                return nil
+            }
+            lists[file] = list
+            return list
+        }
 
-        func object(_ path: String) -> [String: Any]? {
-            guard let file = place(path), let size = (try? manager.attributesOfItem(atPath: file.path))?[.size] as? NSNumber, size.intValue < 1_000_000,
-                  let data = try? Data(contentsOf: file) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        func object(_ path: String) -> [String: Any]? { list(path) as? [String: Any] }
+
+        func writeAgain() throws {
+            for (file, list) in lists {
+                try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file)
+            }
+        }
+
+        /// The objects of `value` (one, a list of them, or files with one), after those in `files`.
+        private func objects(_ files: [String], _ value: Any?) -> [[String: Any]] {
+            var found = files.compactMap(object)
+            for value in value as? [Any] ?? [value as Any] {
+                if let path = value as? String { object(path).map { found.append($0) } }
+                if let object = value as? [String: Any] { found.append(object) }
+            }
+            return found
         }
 
         private func isFolder(_ url: URL) -> Bool {
@@ -146,36 +193,74 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
         // MARK: Hooks
 
         func hooks(_ manifest: Any?) -> [Hook] {
-            var sources = ["hooks/hooks.json", "hooks.json"].compactMap(object)
-            for value in manifest as? [Any] ?? [manifest as Any] {
-                if let path = value as? String { object(path).map { sources.append($0) } }
-                if let object = value as? [String: Any] { sources.append(object) }
-            }
             var found: [Hook] = []
-            for source in sources {
+            func add(_ hook: Hook) { if !found.contains(hook) { found.append(hook) } }
+            for source in objects(["hooks/hooks.json", "hooks.json"], manifest) {
+                for path in ProjectPluginContents.words(source["modules"]) { add(Hook(event: Hook.module, command: path)) }
                 let events = source["hooks"] as? [String: Any] ?? source
                 for (event, groups) in events.sorted(by: { $0.key < $1.key }) {
                     for group in groups as? [[String: Any]] ?? [] {
-                        for hook in group["hooks"] as? [[String: Any]] ?? [group] {
-                            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else { continue }
-                            let made = Hook(event: event, command: runs)
-                            if !found.contains(made) { found.append(made) }
-                        }
+                        for hook in group["hooks"] as? [[String: Any]] ?? [group] { add(Hook(event: event, command: line(hook))) }
                     }
                 }
             }
             return found
         }
 
+        /// What it runs, as in Terminal; one Aere has no words for, as it is written.
+        private func line(_ hook: [String: Any]) -> String {
+            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else {
+                return (try? JSONSerialization.data(withJSONObject: hook, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "?"
+            }
+            return ([runs] + (hook["args"] as? [Any] ?? []).map { AgentToolsDraft.shellQuoted("\($0)") }).joined(separator: " ")
+        }
+
+        /// Programs that run beside every chat.
+        func monitors(_ manifest: Any?) -> [Hook] {
+            var entries = list("monitors/monitors.json") as? [Any] ?? []
+            for value in manifest as? [Any] ?? [manifest as Any] {
+                if let path = value as? String { entries += list(path) as? [Any] ?? [] } else { entries.append(value) }
+            }
+            var found: [Hook] = []
+            for entry in entries.compactMap({ $0 as? [String: Any] }) {
+                let hook = Hook(event: Hook.monitor, command: line(entry))
+                if !found.contains(hook) { found.append(hook) }
+            }
+            return found
+        }
+
+        func languageServers(_ manifest: Any?) -> [Hook] {
+            objects([".lsp.json"], manifest).flatMap { source in
+                ((source["lspServers"] as? [String: Any]) ?? source).sorted { $0.key < $1.key }.compactMap { $0.value as? [String: Any] }
+                    .map { Hook(event: Hook.languageServer, command: line($0)) }
+            }
+        }
+
+        /// Skills, commands and helper agents that say, above their text, that scripts run while they are used.
+        func ownScripts() -> [Hook] {
+            let files = (manager.enumerator(atPath: root.path)?.compactMap { $0 as? String } ?? []).filter { $0.lowercased().hasSuffix(".md") }.sorted()
+            return files.compactMap { path in
+                guard let data = try? Data(contentsOf: root.appendingPathComponent(path)) else { return nil }
+                let lines = String(decoding: data, as: UTF8.self).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                guard lines.first?.trimmingCharacters(in: .whitespaces).hasSuffix("---") == true else { return nil }
+                let top = lines.dropFirst().prefix { !$0.hasPrefix("---") }
+                guard top.contains(where: { $0.range(of: "(^|[{,\\s\"'])hooks[\"']?\\s*:", options: .regularExpression) != nil }) else { return nil }
+                return Hook(event: Hook.inUse, command: path)
+            }
+        }
+
+        func programs() -> [Hook] {
+            guard let bin = place("bin"), isFolder(bin) else { return [] }
+            return names(in: bin).map { Hook(event: Hook.programs, command: $0) }
+        }
+
         // MARK: Servers
 
         func servers(_ manifest: Any?, into contents: inout ProjectPluginContents) {
-            var sources = [".mcp.json", "mcp_config.json"].compactMap(object)
-            for value in manifest as? [Any] ?? [manifest as Any] {
-                if let path = value as? String { object(path).map { sources.append($0) } }
-                if let object = value as? [String: Any] { sources.append(object) }
-            }
-            for source in sources {
+            let bundles = (manifest as? [Any] ?? [manifest as Any]).compactMap { $0 as? String }.filter { !$0.lowercased().hasSuffix(".json") }
+            for bundle in bundles { contents.unusable[(bundle as NSString).lastPathComponent] = "It’s a bundle, which Aere can’t open." }
+            let others = (manifest as? [Any])?.filter { ($0 as? String).map { !bundles.contains($0) } ?? true } ?? (bundles.isEmpty ? manifest : nil)
+            for source in objects([".mcp.json", "mcp_config.json"], others) {
                 for (name, entry) in ((source["mcpServers"] as? [String: Any]) ?? source).sorted(by: { $0.key < $1.key }) {
                     guard let entry = entry as? [String: Any], !contents.servers.contains(where: { $0.name == name }) else { continue }
                     guard contents.servers.count < ProjectPluginContents.maxServers else {
@@ -214,8 +299,10 @@ nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
             recipe.arguments = entry["args"] as? [String] ?? []
             recipe.environment = texts(entry["env"]).filter { !$0.key.hasPrefix("AERE_") }
             recipe.folder = entry["cwd"] as? String
-            if recipe.folder?.hasPrefix("${CLAUDE_PLUGIN_ROOT}") == true {
-                recipe.folder = String(recipe.folder?.dropFirst("${CLAUDE_PLUGIN_ROOT}".count) ?? "")
+            if let folder = recipe.folder {
+                // From the plugin's own folder; one from the chat's is left out (see `HelperProjectTool`).
+                recipe.folder = ProjectToolRecipe.inPlugin(folder)
+                if recipe.folder == nil, !folder.hasPrefix("${") { return .failure(.init("It starts in a folder Aere can’t find.")) }
             }
             return .success(recipe)
         }

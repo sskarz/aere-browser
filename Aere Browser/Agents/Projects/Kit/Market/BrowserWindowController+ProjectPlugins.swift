@@ -80,8 +80,7 @@ extension BrowserWindowController {
         context.onSwitchPlugin = { [weak self] id, isOn in
             guard let self, let project = self.openProjectID else { return }
             ProjectPlugins.setOn(isOn, id, in: project)
-            self.refreshProjectDesk()
-            self.sayWhenKitApplies(in: project)
+            self.projectKitChanged(in: project)
         }
         context.onRemovePlugin = { [weak self] id in self?.removeProjectPlugin(id) }
     }
@@ -90,19 +89,18 @@ extension BrowserWindowController {
     func showProjectMarket(at place: ProjectMarketCard.Place = .init()) {
         guard let project = openProject, !project.isArchived else { return }
         let id = project.id, market = ProjectMarketplace.shared
-        let card = ProjectMarketCard(project: project.name, market: market, place: place) { Set(ProjectPlugins.plugins(in: id).map(\.listing)) }
-        card.onCancel = { [weak self] in self?.dismissOverlay() }
+        let card = ProjectMarketCard(project: project.name, market: market, place: place) { listing in ProjectPlugins.plugin(of: listing, in: id) != nil }
         card.onOwnTool = { [weak self] in self?.addProjectTool() }
         card.onOwnSkill = { [weak self] in
             self?.dismissOverlay()
             self?.pickProjectSkills()
         }
-        card.onOpen = { [weak self, weak card] listing in
+        card.onOpen = { [weak self, weak card] listing, picked in
             let place = card?.place ?? .init()
-            self?.showProjectPlugin(listing) { [weak self] in self?.showProjectMarket(at: place) }
+            self?.showProjectPlugin(listing, from: picked) { [weak self] in self?.showProjectMarket(at: place) }
         }
         presentCard(card, .centered)
-        market.onChange = { [weak self, weak card] in
+        market.watch(card) { [weak self, weak card] in
             card?.refresh()
             // (A row may say "update available" now.)
             self?.refreshProjectDesk()
@@ -114,18 +112,22 @@ extension BrowserWindowController {
     /// A row's plugin, from the marketplace as it was last read; one that is gone from there still opens, with what it has.
     private func openProjectPlugin(_ id: String) {
         guard let project = openProjectID, let plugin = ProjectPlugins.plugin(id, in: project) else { return refreshProjectDesk() }
-        let listing = ProjectMarketplace.shared.listing(plugin.listing)
-            ?? ProjectPluginListing(id: plugin.listing, name: plugin.name, summary: plugin.summary,
-                                    offers: [.init(market: plugin.market, source: plugin.source, version: plugin.version)])
-        showProjectPlugin(listing, back: nil)
+        showProjectPlugin(ProjectMarketplace.shared.listing(of: plugin) ?? Self.listing(of: plugin), back: nil)
     }
 
-    /// `back`: what Back does; nil: there is nothing behind it, and it closes.
-    private func showProjectPlugin(_ listing: ProjectPluginListing, back: (() -> Void)?) {
+    /// A card made of what the project knows of it.
+    private static func listing(of plugin: ProjectPlugin) -> ProjectPluginListing {
+        .init(id: plugin.listing, name: plugin.name, summary: plugin.summary,
+              offers: [.init(market: plugin.market, source: plugin.source, version: plugin.offered)])
+    }
+
+    /// `from`: the marketplace whose version to add, when one is picked. `back`: what Back does; nil: there is nothing behind it,
+    /// and it closes.
+    private func showProjectPlugin(_ listing: ProjectPluginListing, from picked: ProjectMarket? = nil, back: (() -> Void)?) {
         guard let project = openProjectID, openProject?.isArchived == false else { return }
-        let plugin = ProjectPlugins.plugin(listing: listing.id, in: project)
+        let plugin = ProjectPlugins.plugin(of: listing, in: project)
         let update = plugin.flatMap { ProjectMarketplace.shared.update(for: $0) }
-        guard let offer = update ?? listing.offers.first(where: { $0.market == plugin?.market }) ?? listing.offers.first else { return }
+        guard let offer = update ?? listing.offers.first(where: { $0.market == plugin?.market ?? picked }) ?? listing.offers.first else { return }
         let saved = Set(plugin.map { ProjectPlugins.tools(of: $0.id, in: project).flatMap(\.keyNames) } ?? [])
         let card = ProjectPluginCard(listing: listing, purpose: plugin == nil ? .add : update != nil ? .update : .added, known: plugin?.contents,
                                      savedKeys: saved, backTitle: back == nil ? "Close" : "Back")
@@ -142,8 +144,8 @@ extension BrowserWindowController {
         }
         // (The person may close the card while it saves: then it says how it went at the top of the page.)
         card.save = { [weak self, weak card] keys in
-            let why: String?
-            if let download = fetched {
+            let why: String?, download = fetched
+            if let download {
                 why = await ProjectPlugins.add(download, from: offer, of: listing, keys: keys, to: project)
                 if why == nil { fetched = nil }
             } else if let plugin {
@@ -160,37 +162,40 @@ extension BrowserWindowController {
                 return why
             }
             if isOpen { self?.dismissOverlay() }
-            self?.refreshProjectDesk()
-            self?.checkProjectPlugin(listing: listing.id, in: project)
+            self?.projectKitChanged(in: project, says: false)
+            self?.checkProjectPlugin(listing, in: project, after: plugin == nil ? "Added" : download == nil ? "Saved the key of" : "Updated")
             return nil
         }
         card.onGone = { [weak card] in
             // (While it is being added, its files are on their way into the project.)
             if card?.state != .saving { fetched?.erase() }
         }
-        card.onCancel = { [weak self] in if let back { back() } else { self?.dismissOverlay() } }
         card.onOpenPage = { [weak self] url in
             self?.dismissOverlay()
             self?.openTab(url: url)
         }
         presentCard(card, .centered)
+        // (After it: showing a card makes its Cancel close it.)
+        if let back { card.onCancel = back }
         card.load()
     }
 
     private func checkProjectPlugin(_ id: String) {
-        guard let project = openProjectID, let plugin = ProjectPlugins.plugin(id, in: project) else { return }
-        checkProjectPlugin(listing: plugin.listing, in: project)
+        guard let project = openProjectID, let plugin = ProjectPlugins.plugin(id, in: project),
+              !ProjectPlugins.tools(of: id, in: project).isEmpty else { return }
+        checkProjectPlugin(Self.listing(of: plugin), in: project, after: nil)
     }
 
-    /// Starts each of its tools as an agent would, and says how it went.
-    private func checkProjectPlugin(listing: String, in project: UUID) {
-        guard let plugin = ProjectPlugins.plugin(listing: listing, in: project) else { return }
-        let tools = ProjectPlugins.tools(of: plugin.id, in: project)
-        guard !tools.isEmpty else {
-            if !sayWhenKitApplies(in: project) { rootView.pageNotice.show("\(plugin.name) is in this project now.", kind: .saved) }
-            return
+    /// Starts each of its tools as an agent would, and says how it went. `done`: what was done to it just before.
+    private func checkProjectPlugin(_ listing: ProjectPluginListing, in project: UUID, after done: String?) {
+        guard let plugin = ProjectPlugins.plugin(of: listing, in: project) else { return }
+        let tools = ProjectPlugins.tools(of: plugin.id, in: project), did = done.map { "\($0) \(plugin.name)." }
+        // (Nothing of one that is off is started.)
+        guard plugin.isOn, !tools.isEmpty else {
+            if plugin.isOn, sayWhenKitApplies(in: project) { return }
+            return rootView.pageNotice.show("\(did ?? "")\(plugin.isOn ? "" : " It is still off.")", kind: .saved)
         }
-        rootView.pageNotice.show("\(plugin.name) is in this project now. Checking its tools…", kind: .info)
+        rootView.pageNotice.show("\(did.map { $0 + " " } ?? "")Checking \(did == nil ? "\(plugin.name)’s" : "its") tools…", kind: .info)
         Task { @MainActor [weak self] in
             var problem: String?, count = 0
             for tool in tools {
@@ -208,12 +213,11 @@ extension BrowserWindowController {
                 problem = problem ?? found.problem
                 count += found.tools.count
             }
-            self?.refreshProjectDesk()
-            if let problem {
-                self?.rootView.pageNotice.show("\(plugin.name)’s tools couldn’t start: \(problem)", kind: .problem)
-            } else {
-                self?.rootView.pageNotice.show("\(plugin.name) works: \(count) \(count == 1 ? "tool" : "tools").", kind: .saved)
-            }
+            guard let self else { return }
+            self.refreshProjectDesk()
+            if let problem { return self.rootView.pageNotice.show("\(plugin.name)’s tools couldn’t start: \(problem)", kind: .problem) }
+            let when = done != nil && self.hasOpenChat(in: project) ? " Open chats have it when their agent next starts." : ""
+            self.rootView.pageNotice.show("\(plugin.name) works: \(count) \(count == 1 ? "tool" : "tools").\(when)", kind: .saved)
         }
     }
 
@@ -228,11 +232,14 @@ extension BrowserWindowController {
             for tool in removed.tools where !tool.keyNames.isEmpty { taken[tool.id] = await ProjectKit.takeKeys(of: tool.id, in: project) }
             return taken
         }
-        refreshProjectDesk()
+        projectKitChanged(in: project, says: false)  // (the Undo note stands there)
         ItemUndoToast.show("Removed \(removed.plugin.name) from the project", in: window,
                            failure: AereProjects.project(project) == nil ? "The project is gone" : "Already deleted") { [weak self] in
             guard ProjectPlugins.putBack(removed, in: project) else { return false }
-            Task { for (tool, taken) in await keys.value { await ProjectKit.giveBackKeys(taken, of: tool, in: project) } }
+            Task { @MainActor [weak self] in
+                for (tool, taken) in await keys.value { await ProjectKit.giveBackKeys(taken, of: tool, in: project) }
+                self?.projectKitChanged(in: project, says: false)  // (with its keys: an agent that starts now needs them)
+            }
             self?.refreshProjectDesk()
             return true
         }

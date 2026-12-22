@@ -31,6 +31,8 @@ nonisolated struct ProjectPlugin: Codable, Equatable, Identifiable, Sendable {
     var market: ProjectMarket
     var source: ProjectPluginSource
     var version: String?
+    /// The version its marketplace said it was, which needn't be the one in its files.
+    var offered: String?
     var contents: ProjectPluginContents
     var isOn = true
 
@@ -39,11 +41,12 @@ nonisolated struct ProjectPlugin: Codable, Equatable, Identifiable, Sendable {
         !contents.skills.isEmpty || !contents.commands.isEmpty || !contents.agents.isEmpty || !contents.hooks.isEmpty || contents.hasLanguageServers
     }
 
-    /// Whether `offer` is another version of it than this one. A marketplace that says neither which commit nor which version
-    /// can't be told: then no.
+    /// Whether `offer` is another version of it than this one: never what a marketplace has under its name from somewhere
+    /// else. One that says neither which commit nor which version can't be told: then no.
     func isOlder(than offer: ProjectPluginListing.Offer) -> Bool {
+        guard offer.market == market, offer.source.isSamePlace(as: source) else { return false }
         if offer.source.isFixed, source.isFixed { return offer.source.ref != source.ref }
-        if let new = offer.version, let own = version { return new != own }
+        if let new = offer.version, let offered { return new != offered }
         return false
     }
 }
@@ -52,7 +55,7 @@ nonisolated struct ProjectPlugin: Codable, Equatable, Identifiable, Sendable {
 enum ProjectPlugins {
     static let maxPlugins = 20
 
-    private struct File: Codable { var plugins: [ProjectPlugin] }
+    private nonisolated struct File: Codable { var plugins: [ProjectPlugin] }
     private static var loaded: [UUID: [ProjectPlugin]] = [:]
 
     static func folder(for project: UUID) -> URL { ProjectKit.folder(for: project).appendingPathComponent("plugins", isDirectory: true) }
@@ -76,8 +79,10 @@ enum ProjectPlugins {
 
     static func plugin(_ id: String, in project: UUID) -> ProjectPlugin? { plugins(in: project).first { $0.id == id } }
 
-    /// The one that came from card `listing` of the marketplace.
-    static func plugin(listing: String, in project: UUID) -> ProjectPlugin? { plugins(in: project).first { $0.listing == listing } }
+    /// The one the project has of card `listing` of the marketplace: by where its files are from, not by what it's called.
+    static func plugin(of listing: ProjectPluginListing, in project: UUID) -> ProjectPlugin? {
+        plugins(in: project).first { plugin in listing.offers.contains { $0.source.isSamePlace(as: plugin.source) } }
+    }
 
     static func tools(of id: String, in project: UUID) -> [ProjectTool] { ProjectKit.tools(in: project).filter { $0.plugin?.id == id } }
 
@@ -86,7 +91,9 @@ enum ProjectPlugins {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         do {
             try FileManager.default.createDirectory(at: ProjectKit.folder(for: project), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try encoder.encode(File(plugins: plugins)).write(to: file(for: project), options: .atomic)
+            let url = file(for: project)
+            try encoder.encode(File(plugins: plugins)).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             return false
         }
@@ -101,18 +108,22 @@ enum ProjectPlugins {
     /// ones typed for it. Why it couldn't, in a sentence, or nil.
     static func add(_ download: ProjectPluginDownload, from offer: ProjectPluginListing.Offer, of listing: ProjectPluginListing, keys: [String: String],
                     to project: UUID) async -> String? {
-        let old = plugin(listing: listing.id, in: project)
+        let old = plugin(of: listing, in: project)
         guard old != nil || plugins(in: project).count < maxPlugins else { return "A project can have \(maxPlugins) plugins." }
         var plugin = ProjectPlugin(id: old?.id ?? freeID(for: listing, in: project), name: listing.name, summary: listing.summary, listing: listing.id,
                                    market: offer.market, source: download.source, version: download.contents.version ?? offer.version,
-                                   contents: download.contents, isOn: old?.isOn ?? true)
+                                   offered: offer.version, contents: download.contents, isOn: old?.isOn ?? true)
         let had = tools(of: plugin.id, in: project)
         let tools = plugin.contents.servers.map { server in
             tool(server, of: plugin, keeping: had.first { $0.plugin?.server == server.name })
         }
         // Keys first: a plugin whose keys can't be saved isn't added. One key may be for several of its servers.
-        var saved: [UUID] = []
-        func takeBack() async { for id in saved { await ProjectKit.keys.remove(tool: id, project: project) } }
+        var before: [UUID: [String: String]] = [:]
+        func takeBack() async {
+            for (id, kept) in before {
+                if kept.isEmpty { await ProjectKit.keys.remove(tool: id, project: project) } else { await ProjectKit.keys.save(kept, of: id, project: project) }
+            }
+        }
         for tool in tools where !tool.keyNames.isEmpty {
             let isNew = !had.contains { $0.id == tool.id }
             guard let kept = isNew ? [:] : await ProjectKit.keys.keys(of: tool.id, project: project) else {
@@ -121,20 +132,20 @@ enum ProjectPlugins {
             }
             let all = kept.merging(keys) { _, new in new }.filter { tool.keyNames.contains($0.key) }
             guard all != kept else { continue }
+            before[tool.id] = kept
             guard await ProjectKit.keys.save(all, of: tool.id, project: project) else {
                 await takeBack()
                 return ProjectKit.keyFailure
             }
-            if isNew { saved.append(tool.id) }
         }
         // (The project may be gone, or the plugin added or removed, since the Keychain was asked.)
-        guard AereProjects.project(project) != nil, self.plugin(listing: listing.id, in: project)?.id == old?.id else {
+        guard AereProjects.project(project) != nil, self.plugin(of: listing, in: project)?.id == old?.id else {
             await takeBack()
             return "This project’s plugins changed meanwhile. Try again."
         }
         plugin.isOn = self.plugin(plugin.id, in: project)?.isOn ?? true
         let place = folder(for: project).appendingPathComponent(plugin.id, isDirectory: true)
-        let aside = folder(for: project).appendingPathComponent(".old-\(UUID().uuidString)", isDirectory: true)
+        let aside = folder(for: project).appendingPathComponent(".old-\(run)-\(UUID().uuidString)", isDirectory: true)
         let manager = FileManager.default
         do {
             try manager.createDirectory(at: folder(for: project), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -152,7 +163,8 @@ enum ProjectPlugins {
                 throw CocoaError(.fileWriteUnknown)
             }
         } catch {
-            // As it was.
+            // As it was, and what was fetched is there for another try.
+            if !manager.fileExists(atPath: download.folder.path), manager.fileExists(atPath: place.path) { try? manager.moveItem(at: place, to: download.folder) }
             if manager.fileExists(atPath: aside.path) {
                 try? manager.removeItem(at: place)
                 try? manager.moveItem(at: aside, to: place)
@@ -164,7 +176,7 @@ enum ProjectPlugins {
         }
         try? manager.removeItem(at: aside)
         download.erase()
-        for gone in had where !tools.contains(where: { $0.id == gone.id }) { await ProjectKit.keys.remove(tool: gone.id, project: project) }
+        for gone in had where !tools.contains(where: { $0.id == gone.id && !$0.keyNames.isEmpty }) { await ProjectKit.keys.remove(tool: gone.id, project: project) }
         return nil
     }
 
@@ -211,6 +223,9 @@ enum ProjectPlugins {
 
     // MARK: Removing
 
+    /// This run of Aere, in the names of what waits for its Undo.
+    private static let run = String(UUID().uuidString.prefix(8))
+
     /// A plugin that was taken out, for Undo. Its files wait beside the others; the next launch takes any that were left.
     struct Removed: Sendable {
         let plugin: ProjectPlugin
@@ -222,7 +237,7 @@ enum ProjectPlugins {
     static func remove(_ id: String, in project: UUID) -> Removed? {
         var plugins = plugins(in: project)
         guard let index = plugins.firstIndex(where: { $0.id == id }) else { return nil }
-        let aside = folder(for: project).appendingPathComponent(".removed-\(UUID().uuidString)", isDirectory: true)
+        let aside = folder(for: project).appendingPathComponent(".removed-\(run)-\(UUID().uuidString)", isDirectory: true)
         let removed = Removed(plugin: plugins.remove(at: index), index: index, tools: tools(of: id, in: project), aside: aside)
         guard ProjectKit.setTools([], ofPlugin: id, in: project) else { return nil }
         guard write(plugins, in: project) else {
@@ -236,7 +251,7 @@ enum ProjectPlugins {
     static func putBack(_ removed: Removed, in project: UUID) -> Bool {
         var plugins = plugins(in: project)
         let place = folder(for: project).appendingPathComponent(removed.plugin.id, isDirectory: true)
-        guard AereProjects.project(project) != nil, !plugins.contains(where: { $0.id == removed.plugin.id || $0.listing == removed.plugin.listing }),
+        guard AereProjects.project(project) != nil, !plugins.contains(where: { $0.id == removed.plugin.id || $0.source.isSamePlace(as: removed.plugin.source) }),
               (try? FileManager.default.moveItem(at: removed.aside, to: place)) != nil else { return false }
         plugins.insert(removed.plugin, at: min(removed.index, plugins.count))
         guard write(plugins, in: project), ProjectKit.setTools(removed.tools, ofPlugin: removed.plugin.id, in: project) else {
@@ -260,12 +275,26 @@ enum ProjectPlugins {
 
     /// At launch: what was removed or replaced just before Aere quit.
     static func tidy() {
-        let root = ProjectKit.folder(for: UUID()).deletingLastPathComponent()
+        let root = ProjectKit.folder(for: UUID()).deletingLastPathComponent(), run = run
+        let data = dataHome(of: UUID()).deletingLastPathComponent()
         Task.detached(priority: .utility) {
             let manager = FileManager.default
+            // (What their programs saved: listed first, so that one added meanwhile isn't taken for one that is gone.)
+            let saved = ((try? manager.contentsOfDirectory(atPath: data.path)) ?? []).filter { UUID(uuidString: $0) != nil }.map { project in
+                (project, (try? manager.contentsOfDirectory(atPath: data.appendingPathComponent(project).path)) ?? [])
+            }
+            for (project, ids) in saved {
+                let list = root.appendingPathComponent(project).appendingPathComponent("plugins.json")
+                let file = try? Data(contentsOf: list)
+                // (A list that is there and can't be read says nothing.)
+                guard file != nil || !manager.fileExists(atPath: list.path) else { continue }
+                let plugins = file.map { try? JSONDecoder().decode(File.self, from: $0).plugins.map(\.id) } ?? []
+                guard let plugins else { continue }
+                for id in ids where !plugins.contains(id) { try? manager.removeItem(at: data.appendingPathComponent(project).appendingPathComponent(id)) }
+            }
             for project in (try? manager.contentsOfDirectory(atPath: root.path)) ?? [] {
                 let plugins = root.appendingPathComponent(project).appendingPathComponent("plugins", isDirectory: true)
-                for name in (try? manager.contentsOfDirectory(atPath: plugins.path)) ?? [] where name.hasPrefix(".removed-") || name.hasPrefix(".old-") {
+                for name in (try? manager.contentsOfDirectory(atPath: plugins.path)) ?? [] where (name.hasPrefix(".removed-") || name.hasPrefix(".old-")) && !name.contains("-\(run)-") {
                     try? manager.removeItem(at: plugins.appendingPathComponent(name))
                 }
             }
@@ -331,9 +360,10 @@ enum ProjectPlugins {
     /// Where the files of the plugin `tool` came with are, for its start. Nil for a tool of the person's own.
     static func places(for tool: ProjectTool, in project: UUID) async throws -> ProjectToolRecipe.Places? {
         guard let part = tool.plugin else { return nil }
-        let data = data(of: part.id, in: project).path
-        guard part.recipe.usesPluginFiles else { return .init(root: folder(for: project).appendingPathComponent(part.id).path, data: data) }
         guard let plugin = plugin(part.id, in: project) else { throw AgentToolsFailure("The plugin it came with is gone.") }
-        return .init(root: try await copy(of: plugin, in: project).path, data: data)
+        let root = try await copy(of: plugin, in: project).path
+        // (Removed while it was copied: nothing is made for it.)
+        guard self.plugin(part.id, in: project) != nil else { throw AgentToolsFailure("The plugin it came with is gone.") }
+        return .init(root: root, data: data(of: plugin.id, in: project).path)
     }
 }

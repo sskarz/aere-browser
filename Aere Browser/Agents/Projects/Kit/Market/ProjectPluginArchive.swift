@@ -35,7 +35,12 @@ nonisolated enum ProjectPluginArchive {
             try? reader.close()
         }
         var stream = Stream(handle: reader)
-        return try unpack(&stream, path: path, to: target)
+        let commit = try unpack(&stream, path: path, to: target)
+        // (What follows the end is empty; gzip says whether what it was given was whole.)
+        while try stream.next(1 << 16) != nil {}
+        gzip.waitUntilExit()
+        guard gzip.terminationStatus == 0 else { throw broken }
+        return commit
     }
 
     private struct Stream {
@@ -78,7 +83,8 @@ nonisolated enum ProjectPluginArchive {
         let manager = FileManager.default, wanted = try parts(wanted)
         var commit: String?, extra: [String: String] = [:], links: [(path: [String], to: String)] = []
         var files = 0, bytes = 0, found = false
-        while let header = try stream.next(512) {
+        while true {
+            guard let header = try stream.next(512) else { throw broken }
             // (The end: two empty blocks.)
             guard header.contains(where: { $0 != 0 }) else { break }
             guard isWhole(header) else { throw broken }
@@ -102,6 +108,7 @@ nonisolated enum ProjectPluginArchive {
                 guard let size = Int(text), size >= 0 else { throw broken }
                 return size
             } ?? size
+            guard realSize <= maxStream else { throw tooBig }
             let rest = (512 - realSize % 512) % 512
             let prefix = text(header[345..<500])
             let name = said["path"] ?? (prefix.isEmpty ? "" : prefix + "/") + text(header[0..<100])
@@ -149,8 +156,12 @@ nonisolated enum ProjectPluginArchive {
         guard found else { throw AgentToolsFailure("The plugin isn’t where its marketplace says it is.") }
         for link in links where ProjectSkillCopies.stays(link.to, from: link.path.joined(separator: "/")) {
             let place = target.appendingPathComponent(link.path.joined(separator: "/"))
+            // (Nor is one made through another, or in the place of something.)
+            func kind(_ count: Int) -> FileAttributeType? {
+                (try? manager.attributesOfItem(atPath: target.appendingPathComponent(link.path.prefix(count).joined(separator: "/")).path))?[.type] as? FileAttributeType
+            }
+            guard kind(link.path.count) == nil, (1..<link.path.count).allSatisfy({ [nil, .typeDirectory].contains(kind($0)) }) else { continue }
             try manager.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard (try? manager.attributesOfItem(atPath: place.path)) == nil else { continue }
             try manager.createSymbolicLink(atPath: place.path, withDestinationPath: link.to)
         }
         return commit
