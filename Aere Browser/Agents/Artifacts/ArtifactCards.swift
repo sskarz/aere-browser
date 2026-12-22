@@ -233,7 +233,7 @@ enum ArtifactCards {
         card.isFromThread = true
         ProjectInbox.postArtifact(card, in: project)
         ProjectInbox.tellCoordinator(artifact: noteLine(card), in: project)
-        ProjectInbox.noteAway(project, "\(card.by) \(card.state == .updated ? "updated" : "made") \(card.handle) · \(card.title)")
+        ProjectInbox.noteAway(project, .artifact, thread: chat)
     }
 
     /// "- t3 made a4 · Pricing page (page, v1)". The title is the thread's words: one line, and the note goes inside

@@ -34,6 +34,14 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
     tilde code
     ~~~
     ---
+    ```markdown
+    # Setup
+
+    ```json
+    {}
+    ```
+    More words.
+    ```
     Done.
 
     """
@@ -41,7 +49,7 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
     private func check(_ texts: [String], file: StaticString = #filePath, line: UInt = #line) {
         var parser = AgentPaneMarkdownParser.Incremental()
         for text in texts {
-            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text), text.debugDescription, file: file, line: line)
+            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text, finished: false), text.debugDescription, file: file, line: line)
         }
     }
 
@@ -61,7 +69,7 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
 
     func testRandomMarkdown() {
         let pieces = ["word ", "é ", "\n", "\n\n", "- item", "  cont", "1. num", "> q", "```", "~~~", "| a | b |", "|---|---|", "x|y",
-                      "# head", "---", "**b", "`c", "\r\n", "\t", "- [ ] t"]
+                      "```md\n", "```json\n", "\n```\n", "# head", "---", "**b", "`c", "\r\n", "\t", "- [ ] t"]
         var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ bound: Int) -> Int {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -88,7 +96,7 @@ final class AgentPaneMarkdownIncrementalUnitTests: AereUnitTestCase {
         while end < long.endIndex {
             end = long.index(end, offsetBy: 20, limitedBy: long.endIndex) ?? long.endIndex
             let text = String(long[..<end])
-            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text))
+            XCTAssertEqual(parser.parse(text), AgentPaneMarkdownParser.parse(text, finished: false))
             whole += AgentPaneMarkdownParser.parse(text).count
         }
         XCTAssertLessThan(parser.parsedBlocks * 10, whole, "only the end is parsed again")

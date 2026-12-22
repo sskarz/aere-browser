@@ -56,7 +56,9 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         /// (Coordinator inbox) A thread's turn ended without a `report` while the person wasn't watching it: its last
         /// words, so nothing a thread finished goes unseen. `how`: "Finished", "Failed" or "Hit its limit".
         case ended(thread: UUID?, from: String, text: String, how: String)
-        /// (Away mode) What happened in the project's threads while Aere was in the background: one line each.
+        /// (Away mode, 2026-12-22) What the project's threads worked on while Aere was in the background, in one line.
+        case away(AwaySummary)
+        /// (Away mode before 2026-12-22, in saved chats) The same as a list, one line for each event.
         case catchUp(lines: [String], away: String)
         /// (Decision cards) A thread's own question to the person ("Needs you · <thread>"): a button per choice and
         /// Skip when one choice answers it, else "Answer in thread"; View thread. `answer` says how it ended (nil: it
@@ -68,6 +70,18 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         /// "Use these servers" / "Don't", asked before the agent starts, as Claude Code asks in Terminal. `answer`:
         /// "used" / "declined" (nil: it still waits).
         case projectServers(folder: String, servers: [ClaudeProjectServer], answer: String?)
+        /// (Question card) In the chat that asked: what the person answered to `agent`'s questions, once all were asked.
+        case answered(agent: String, answers: [Answered])
+    }
+
+    /// One question and its answer, as the "You answered" card shows it.
+    struct Answered: Equatable, Codable, Sendable {
+        var topic: String
+        /// What was picked or typed. Empty and not skipped: an answer that is never shown (a secret, an MCP server's form).
+        var words: [String]
+        var isSkipped: Bool
+
+        var line: String { isSkipped ? "Skipped" : words.isEmpty ? "Answered (not shown)" : words.joined(separator: " · ") }
     }
 
     var id = UUID()
@@ -80,8 +94,18 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .catchUp, .artifact, .projectServers: nil
+        case .reportedBack, .plan, .away, .catchUp, .artifact, .projectServers, .answered: nil
         }
+    }
+
+    /// The card once `key` was deleted for good; nil: nothing of it is left.
+    func without(thread key: UUID) -> AgentPaneCard? {
+        guard thread != key else { return nil }
+        guard case .away(var summary) = kind else { return self }
+        summary.parts.removeAll { $0.thread == key }
+        var card = self
+        card.kind = .away(summary)
+        return summary.parts.isEmpty ? nil : card
     }
 
     var isWaiting: Bool {
@@ -135,6 +159,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     /// Sessions this chat had before this one (its coordinator's agent was switched, or an agent couldn't reopen its own):
     /// they are deleted with it. Optional: chats saved before this was kept have none.
     var earlierSessions: [Session]?
+    /// (Project models) The model the person picked in this thread's own box; nil: the project's model for threads.
+    var pickedModel: String?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -336,9 +362,9 @@ enum ProjectChatStore {
 enum ProjectCoordinator {
     static let allowedKey = "aere.projects.allowedWithoutAsking"
 
-    /// A deleted project's settings: its "without asking" rules.
+    /// A deleted project's settings: its "without asking" rules and its models.
     static func forget(_ projectID: UUID) {
-        for key in [allowedKey] {
+        for key in [allowedKey, ProjectModels.key] {
             guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[projectID.uuidString] != nil else { continue }
             all[projectID.uuidString] = nil
             AereSettings.shared.defaults.set(all, forKey: key)
@@ -667,6 +693,7 @@ enum ProjectCoordinator {
         answers[key] = switch optionKind {
         case "answer": said.map { "Answered: \(AgentAttentionCaption.singleLine($0, limit: 80))" } ?? "Answered"
         case "skipped": "Skipped"
+        case "back": "Went back a question"
         case "allow_once": "Allowed once"
         case "allow_always": "Allowed"
         case "reject_once", "reject_always": "Denied"
@@ -744,7 +771,7 @@ enum ProjectCoordinator {
         // (Coordinator inbox) Never dropped: kept until the coordinator chat is there.
         ProjectInbox.post(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
                                                              agent: thread.choice.kind, title: title)), in: project)
-        ProjectInbox.noteAway(project, "\(ProjectSpaces.threadID(of: thread).map { "\($0) · " } ?? "")\(title) started")
+        ProjectInbox.noteAway(project, .started, thread: thread)
     }
 
     /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent.
@@ -753,7 +780,7 @@ enum ProjectCoordinator {
         ProjectInbox.post(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)), in: project)
         ProjectInbox.tellCoordinator(about: thread, what: "reported", text: text)
         thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
-        ProjectInbox.noteAway(project, "\(threadLabel(thread)) reported: \(AgentAttentionCaption.singleLine(text, limit: 140))")
+        ProjectInbox.noteAway(project, .reported, thread: thread, words: text)
     }
 
     // MARK: Saving
@@ -786,6 +813,7 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
+        record.pickedModel = chat.pickedModel
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
         let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }
@@ -907,6 +935,7 @@ enum ProjectCoordinator {
         answers = [:]
         pendingSaves = []
         AereSettings.shared.defaults.removeObject(forKey: allowedKey)
+        ProjectModels.resetForTests()
         ProjectMessageGuard.resetForTests()
     }
 }

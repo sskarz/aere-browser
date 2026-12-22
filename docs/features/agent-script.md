@@ -24,6 +24,8 @@ JS
 
 Each call returns the command's text (`{json: true}`: the parsed JSON). A failed call throws an `Error` with `.exitCode` (1 tool error, 2 not allowed, 3 Aere unreachable, 64 usage) and `.code` (`staleRef`, `notAllowed`, …); a usage error's message is just its first line.
 
+(2026-12-22) Also: `aere.hover`, `aere.drag(ref, ontoRef, {before: true})`, `aere.act(name, args)`, `sleep(ms)` and `setTimeout` (both wait right there: there is no event loop), command-line options as words, and an element's name where a ref goes. See [agent-reach.md](agent-reach.md).
+
 ## Output and exit codes
 
 - `print(...)` / `console.log(...)` lines, then the returned value (strings as they are, anything else as JSON), at most 20,000 characters (the rest is cut with a note). All of it goes to stdout inside one `<untrusted nonce="…">` fence, since it carries page text.

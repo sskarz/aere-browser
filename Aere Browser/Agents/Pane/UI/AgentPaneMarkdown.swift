@@ -50,11 +50,64 @@ nonisolated enum AgentPaneMarkdownBlock: Equatable {
     }
 }
 
+/// An open code block's fences, read line by line (the parser and `AgentPaneStreamingMarkdown` read them the same way).
+///
+/// (2026-12-22) Agents often put a Markdown text with its own code blocks in a ```markdown block, with three backticks for
+/// both. Read by the book, the inner block's closing fence ends the outer one: the rest of the text is drawn outside the
+/// box, and the outer block's own closing fence opens a new, empty one. So in a block of Markdown, plain text or no named
+/// language, a fence with a language opens a block inside it, and the next bare fence closes that one. When the fences
+/// don't pair up that way by the end of a finished answer, the answer is read by the book from that block on.
+nonisolated struct AgentPaneCodeFence {
+    let language: String
+    private var levels: [(run: String, nests: Bool)]
+    /// A block was opened inside this one.
+    private(set) var hasInner = false
+
+    /// The character the fences are made of.
+    var mark: Character { levels[0].run.first ?? "`" }
+
+    /// The block `trimmed` (a line without the spaces around it) opens; nil when it isn't a fence.
+    /// `byTheBook`: no block opens inside it (CommonMark).
+    init?(opening trimmed: String, byTheBook: Bool = false) {
+        guard trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~"), let mark = trimmed.first else { return nil }
+        let run = String(trimmed.prefix { $0 == mark })
+        language = Self.language(trimmed.dropFirst(run.count))
+        levels = [(run, !byTheBook && Self.nests(language))]
+    }
+
+    /// Reads the block's next line; true when it closes the block.
+    mutating func closes(_ trimmed: String) -> Bool {
+        guard let level = levels.last, trimmed.hasPrefix(level.run) else { return false }
+        let mark = mark
+        let info = trimmed.drop { $0 == mark }
+        if info.isEmpty {
+            levels.removeLast()
+            return levels.isEmpty
+        }
+        // "```json" opens a block in this one; "```npm i``` first" and "``` ends it" are words.
+        if level.nests, info.first?.isLetter == true, !info.contains(mark) {
+            hasInner = true
+            levels.append((String(trimmed.prefix { $0 == mark }), Self.nests(Self.language(info))))
+        }
+        return false
+    }
+
+    private static func language(_ info: Substring) -> String {
+        info.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+    }
+
+    private static func nests(_ language: String) -> Bool {
+        ["", "markdown", "md", "mdx", "text", "txt", "plaintext"].contains(language.lowercased())
+    }
+}
+
 nonisolated enum AgentPaneMarkdownParser {
     /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists). `wholeTables` (an artifact's
     /// doc): every column and row is kept, and a short row stays short; else a table stops at 12 columns and 200 rows.
-    static func parse(_ text: String, wholeTables: Bool = false) -> [AgentPaneMarkdownBlock] {
-        parse(lines: text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"), wholeTables: wholeTables)
+    /// `finished`: no more text is coming, so a block whose inner blocks never paired up is read by the book.
+    static func parse(_ text: String, wholeTables: Bool = false, finished: Bool = true) -> [AgentPaneMarkdownBlock] {
+        parse(lines: text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"), wholeTables: wholeTables,
+              finished: finished)
     }
 
     /// (Perf, n6) A place to start parsing again: at the line starting at `start` (UTF-8 offset in the text, "\r\n" made
@@ -68,8 +121,8 @@ nonisolated enum AgentPaneMarkdownParser {
 
     /// (Perf, n6) Parses an answer that grows (a streaming one, drawn again on every reveal frame): the blocks before the
     /// last place where nothing was open and the text is still the same are kept, and only the text from there is
-    /// parsed again. The blocks are always `parse(text)`'s: parsing from a line where no paragraph, list or quote is open
-    /// only reads that line and the ones after it.
+    /// parsed again. The blocks are always `parse(text, finished: false)`'s: parsing from a line where no paragraph, list
+    /// or quote is open only reads that line and the ones after it.
     struct Incremental {
         private var text = ""
         private var blocks: [AgentPaneMarkdownBlock] = []
@@ -95,7 +148,7 @@ nonisolated enum AgentPaneMarkdownParser {
             let utf8 = normalized.utf8
             let lines = normalized[utf8.index(utf8.startIndex, offsetBy: from)...].components(separatedBy: "\n")
             let base = next.count
-            let parsed = AgentPaneMarkdownParser.parse(lines: lines, wholeTables: false) { restart in
+            let parsed = AgentPaneMarkdownParser.parse(lines: lines, wholeTables: false, finished: false) { restart in
                 nextRestarts.append(Restart(start: from + restart.start, end: from + restart.end, blocks: base + restart.blocks))
             }
             parsedBlocks += parsed.count
@@ -109,7 +162,8 @@ nonisolated enum AgentPaneMarkdownParser {
 
     /// `lines` (the text split at "\n"); `restart` hears of each place parsing could start again (offsets from the
     /// first line).
-    static func parse(lines: [String], wholeTables: Bool, restart: ((Restart) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
+    static func parse(lines: [String], wholeTables: Bool, finished: Bool,
+                      restart: ((Restart) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
         var blocks: [AgentPaneMarkdownBlock] = []
         var lineStart = 0
         var lineStartIndex = 0
@@ -117,6 +171,7 @@ nonisolated enum AgentPaneMarkdownParser {
         var list: [AgentPaneMarkdownListItem] = []
         var quote: [String] = []
         var index = 0
+        var byTheBook = false
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
@@ -147,19 +202,26 @@ nonisolated enum AgentPaneMarkdownParser {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             // Fenced code (``` or ~~~); an unclosed fence runs to the end (still streaming).
-            if let fence = fenceMarker(trimmed) {
+            if var fence = AgentPaneCodeFence(opening: trimmed, byTheBook: byTheBook) {
                 flushAll()
-                let language = String(trimmed.dropFirst(fence.count)).trimmingCharacters(in: .whitespaces)
-                    .split(separator: " ").first.map(String.init) ?? ""
                 var body: [String] = []
                 index += 1
                 while index < lines.count {
-                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
-                    if candidate.hasPrefix(fence), candidate.allSatisfy({ $0 == fence.first }) { break }
+                    if fence.closes(lines[index].trimmingCharacters(in: .whitespaces)) { break }
                     body.append(lines[index])
                     index += 1
                 }
-                blocks.append(.code(language: String(language.prefix(24)), text: body.joined(separator: "\n")))
+                if finished, fence.hasInner, index >= lines.count {
+                    // Not a block with blocks inside after all. From here on every fence is read by the book, so a
+                    // text is read again once at most.
+                    byTheBook = true
+                    index -= body.count + 1
+                    continue
+                }
+                // A block with nothing in it (a fence left over at the end of an answer) would be an empty box.
+                if body.contains(where: { !$0.allSatisfy(\.isWhitespace) }) {
+                    blocks.append(.code(language: String(fence.language.prefix(24)), text: body.joined(separator: "\n")))
+                }
                 index += 1
                 continue
             }
@@ -266,14 +328,6 @@ nonisolated enum AgentPaneMarkdownParser {
             if i < lines.count - 1 { out += hard ? "\n" : " " }
         }
         return out
-    }
-
-    private static func fenceMarker(_ trimmed: String) -> String? {
-        for marker in ["```", "~~~"] where trimmed.hasPrefix(marker) {
-            let run = trimmed.prefix { $0 == marker.first }
-            return String(run)
-        }
-        return nil
     }
 
     private static func heading(_ trimmed: String) -> AgentPaneMarkdownBlock? {
@@ -1381,6 +1435,8 @@ final class AgentPaneMarkdownView: FlippedView {
             if !isStreaming, linkContext != nil, !source.isEmpty { redrawLinks() }
         }
     }
+    /// What is drawn was read as an answer with more to come.
+    private var drawnUnfinished = false
     /// (2026-12-16) The links were drawn again and the height may have changed (the row measures itself again).
     var onRedrawn: (() -> Void)?
     private var linkObserver: NSObjectProtocol?
@@ -1393,10 +1449,12 @@ final class AgentPaneMarkdownView: FlippedView {
     var fadesNewText = false
 
     func show(_ markdown: String) {
-        guard markdown != source else { return }
+        // The end of the stream can change how the same text is read (`AgentPaneMarkdownParser.parse`, `finished`).
+        guard markdown != source || (drawnUnfinished && !isStreaming) else { return }
         source = markdown
+        drawnUnfinished = isStreaming
         // (Perf, n6) A streaming answer grows by a few words a frame: only its end is parsed again.
-        let blocks = parser.parse(markdown)
+        let blocks = isStreaming ? parser.parse(markdown) : AgentPaneMarkdownParser.parse(markdown)
         var next: [Segment] = []
         var run: [AgentPaneMarkdownBlock] = []
         for block in blocks {

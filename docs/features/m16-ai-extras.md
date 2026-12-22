@@ -16,6 +16,7 @@ XCTest host uses `FakeAIEngine` / `FakePageEmbedder`. AI features never wake a t
 | `tidyTitlesAutomatic` | `aere.settings.ai.feature.tidyTitlesAutomatic` / `aere.ai.feature.tidyTitlesAutomatic` | automatic | off |
 | `tidyDownloads` | `aere.settings.ai.feature.tidyDownloads` / `aere.ai.feature.tidyDownloads` | automatic | off |
 | `askTabsHistory` | `aere.settings.ai.feature.askTabsHistory` / `aere.ai.feature.askTabsHistory` | user-started | on |
+| `awaySummary` (2026-12-22, `coordinator-inbox.md` §5) | `aere.settings.ai.feature.awaySummary` / `aere.ai.feature.awaySummary` | automatic | on |
 
 ## Tidy Tab Titles
 

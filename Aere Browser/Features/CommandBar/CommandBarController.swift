@@ -82,7 +82,7 @@ struct CommandBarSuggestion: Equatable {
     static let maxRows = 9
     /// How many pages found by meaning the bar asks for: more than the 3 it shows, as most are dropped (`sharesSubject`).
     static let meaningFetchLimit = 30
-    /// (Project Spaces, step 2) The window's Space is a project ("New thread" instead of "New chat"). Set by the bar
+    /// (Project Spaces, step 2) A project's page is in front ("New thread" instead of "New chat"). Set by the bar
     /// before it asks for rows.
     static var agentThreadsInProject = false
     /// (PR 3) The window profile's projects: a name match offers "Open project", and "project" lists them.
@@ -895,7 +895,7 @@ final class CommandBarController: NSObject {
     var spacesProvider: () -> [(id: UUID, name: String)] = { [] }
     /// (M6) App commands the window offers (Air Traffic Control, content blocking, …).
     var commandsProvider: () -> [AppCommand] = { [] }
-    /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
+    /// (Project Spaces, step 2) Whether a project's page is in front (the @agent rows say "thread").
     var agentThreadsInProjectProvider: () -> Bool = { false }
     /// (PR 3) The window profile's projects (Open project rows).
     /// (Agent experience PR C) "Open artifact" rows for the typed text (none in a private window).

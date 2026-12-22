@@ -149,7 +149,8 @@ extension BrowserWindowController {
         let state = rootView.sidebar.dragState
         let foreign = state?.isForeign == true
         let source = foreign ? state?.sourceSidebar?.window?.windowController as? BrowserWindowController : nil
-        guard workspace.canDrop(id, on: target, in: currentSpace, foreign: foreign) else { return false }
+        guard !staysInAgentTabs(id, droppedOn: target, foreign: foreign),
+              workspace.canDrop(id, on: target, in: currentSpace, foreign: foreign) else { return false }
         if foreign, source !== self, let source {
             // (M15a QA, #308) The tab leaves the source window but stays on screen here: the source must not pop its
             // video out into picture in picture (this window never would put it back). Forgotten before and after
@@ -172,6 +173,9 @@ extension BrowserWindowController {
             }
         } else if foreign, source !== self {
             selectTab(id: id)
+        } else {
+            // An agent's tab dragged out of Pinned or a folder lands in "Agent tabs": the folder opens, so it isn't lost.
+            openAgentTabsFolder(ifHolding: id)
         }
         return true
     }

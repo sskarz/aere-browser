@@ -1,0 +1,53 @@
+# Agents do more with fewer calls (2026-12-22)
+
+Asked for by Sanskar: agents driving Aere should do at least as well as in other AI browsers. In the benchmark of 2026-12-22 (the same eight graded tasks, Claude Code) Aere passed 5 of 8 and used about twice the calls Ardia did. The recordings showed why: things on the page that had no ref, looking a ref up before every click, actions that didn't exist, and replies that made the agent ask again. Aere changes only its own tools and page view, never how an agent works.
+
+## What a read reaches
+
+| Was missing | Now |
+|---|---|
+| Buttons and links inside a heading | listed under the heading with their refs (a heading's link to itself is left out) |
+| Cards and rows that are only draggable, spreadsheet cells, focusable tiles | a ref each (`e12`), marked `draggable` when they are |
+| A page still saying "Loading…" | the read waits for the content, up to 1.5 s, once per address (`awaitContent`) |
+| `find` with words that aren't side by side | lines with all of the words, else some of them; the header says "0 exact matches" |
+| Folded lists when everything is needed | `read --mode full` folds and cuts nothing |
+
+## Naming an element
+
+Where a ref goes, what the element is called works too: `Save`, `button "Save"`, `"Edit" in "Order 1042"`, and for a field its label. `AgentDriver+Naming.swift` matches it against the same tree a read shows (`locate` in `AgentSnapshotScript.swift`).
+
+- **One match or nothing happens.** Only the whole name counts (`Send` isn't "Don't send"), and the words after `in` must stand in the thing's own row, card or section, as whole words, never in a neighbour's. Several matches are an error that lists them with their refs; none is an error with the closest ones. Nothing is guessed.
+- **Safety is unchanged.** The session turns the name into a ref *before* it checks anything (`AgentSession+Naming.swift`), so grants, frame checks, password / card / code fields and the audit log see a ref as always. The page itself is authorized first (blocked pages, watch mode, the site's card), since the answer to a wrong name quotes the page. Only frames the session may already read are looked at. The audit log never keeps a name (page text): a call refused before its name became a ref is logged as "(by name)".
+- **In a batch** every name is looked up first. One that nothing has yet (an earlier step opens the dialog) stays a name, and is looked up when its step runs, in the page's own frame only. By then the page may be another one (a click opened the checkout), so the session runs all its checks again: before the search and with the element that was found. The driver's own check still refuses a secret field.
+
+## New actions
+
+- `click --double`, `hover`, and `drag <ref> <onto ref> [--before|--after]` (level: act, both ends checked). An element with HTML5 drag and drop gets the page's own drag events; anything else a real press, small moves and a release (`AgentDriver+Mouse.swift`); a list that makes its items draggable only when pressed (SortableJS) gets the page's own events after that. The button always comes up again, also when the person takes over halfway.
+- `type --append` adds at the end; `type --replace "old words"` changes only those words, which must be in the field exactly once.
+
+## Fewer round trips
+
+- `browser_act navigate` answers with the page, unless reading it would take a second question to the person. A call before there is a tab answers `noSuchTab` with what the person has open.
+- An action that changed most of a small page (up to 8,000 characters) answers with the whole page instead of no change list.
+- `browser_act screenshot` puts the picture in the answer (`inline: false` for the link).
+- Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before, except for text files (below).
+- `aere script` takes the shapes agents write: `read("--mode", "text")`, `aere.act("click", ["b7"])`, `sleep(ms)`, `setTimeout`, `.catch` on an answer. `fetch` stays unavailable and says what to use.
+
+## Text files on allowed sites
+
+(Sanskar's call, 2026-12-22.) `navigate` to a CSV, TSV, plain text, Markdown or JSON address the site sends as a download shows it in the tab as text, when the session may read that site (`AgentSafety.showsAsText`, asked by `WebKitTab`'s response policy). WebKit locks an attachment it displays (no script runs in it, the agent's included), so `AgentTextFile` takes the bytes of the same request and loads them as plain text under the file's address. They pass through a temporary file that is deleted at once; nothing reaches Downloads and no card comes up. At most 10 MB; when the tab goes somewhere else or the person takes over first, the file is dropped. Reloading the address (also when a sleeping tab wakes) is a download again, which asks. Everything else is a download as before and asks: files a page starts itself (the reply names the address to open instead), other file types, and HTML, XML or SVG sent as a file, which would run as one of the site's pages.
+
+A text file is read line by line: the first 100 lines (6,000 characters), then `401 lines, showing 100 (more: x1)`; `read x1` or `--mode text` gives all of it (up to 200,000 characters), and `find` searches its lines (`filePre` in `AgentSnapshotScript.swift`).
+
+## Checkouts
+
+(Sanskar's call, 2026-12-22.) A shop's checkout asks the person for every order; see `m18-agent-safety.md` "Checkouts".
+
+## Tests
+
+`AgentDriverE2ETests+Reach`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
+
+## Limits
+
+- A drag between two frames works only for pages that follow the mouse, not for HTML5 drag and drop.
+- An element that needs more than one row of context to be told apart still needs a ref.

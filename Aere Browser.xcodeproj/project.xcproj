@@ -50,7 +50,21 @@
       ],
     },
     { "kind": "folder", "path": "Aere AgentKit", "target-membership": [ "AereAgentKit" ] },
-    { "kind": "folder", "path": "aere", "target-membership": [ "aere" ] },
+    {
+      "kind": "folder",
+      "path": "aere",
+      "target-membership": [
+        "aere",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "aere",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    },
     { "kind": "folder", "path": "Aere BrowserE2ETests", "target-membership": [ "Aere BrowserE2ETests" ] },
     { "kind": "folder", "path": "Aere BrowserUnitTests", "target-membership": [ "Aere BrowserUnitTests" ] },
     {
@@ -220,6 +234,7 @@
         "DEVELOPMENT_TEAM": "UK7W47N4TX",
         "ENABLE_HARDENED_RUNTIME": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "aere/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "aere",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",

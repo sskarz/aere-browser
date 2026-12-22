@@ -33,7 +33,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
         if let fence = openFence {
             // Code streams as it comes; only a line that may be the closing fence waits.
             let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, let mark = fence.first, trimmed.allSatisfy({ $0 == mark }) {
+            if !trimmed.isEmpty, trimmed.allSatisfy({ $0 == fence.mark }) {
                 return lines.joined(separator: "\n") + "\n"
             }
             return text
@@ -80,15 +80,14 @@ nonisolated enum AgentPaneStreamingMarkdown {
     // MARK: Blocks
 
     /// The fence still open after `lines` (complete lines), as `AgentPaneMarkdownParser` reads fences.
-    private static func openFence(in lines: [String]) -> String? {
-        var open: String?
+    private static func openFence(in lines: [String]) -> AgentPaneCodeFence? {
+        var open: AgentPaneCodeFence?
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let fence = open {
-                if trimmed.hasPrefix(fence), trimmed.allSatisfy({ $0 == fence.first }) { open = nil }
-            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let mark = trimmed.first!
-                open = String(trimmed.prefix { $0 == mark })
+            if open != nil {
+                if open!.closes(trimmed) { open = nil }
+            } else {
+                open = AgentPaneCodeFence(opening: trimmed)
             }
         }
         return open

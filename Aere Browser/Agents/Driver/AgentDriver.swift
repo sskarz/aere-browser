@@ -354,7 +354,7 @@ final class AgentDriver: AgentDriving {
     /// `.staleRef` with the nearest current match as the next step.
     func resolve(_ ref: AgentRef, in tab: WebKitTab) async throws -> (frame: AgentFrameHandle, localRef: String) {
         guard let parsed = Self.parse(ref) else {
-            throw AgentError(code: .invalidArguments, message: "\(ref) isn't a ref.",
+            throw AgentError(code: .invalidArguments, message: "\(AgentUntrustedText.line(ref.rawValue, limit: 80)) isn't a ref.",
                              nextStep: "Use a ref from the last read, like b7 or f2b4.")
         }
         let handle: AgentFrameHandle
@@ -481,6 +481,7 @@ final class AgentDriver: AgentDriving {
     private func joinedSnapshot(_ tab: WebKitTab, state: AgentDriverTabState, mode: AgentSnapshotMode,
                                 ref: AgentRef? = nil) async throws -> String {
         var options: [String: Any] = ["mode": mode == .interactive ? "interactive" : "overview"]
+        if mode == .full { options["fold"] = false; options["cut"] = false }
         var handle = AgentFrameHandle.main
         if let ref {
             let resolved = try await resolve(ref, in: tab)
@@ -491,6 +492,8 @@ final class AgentDriver: AgentDriving {
             return line
         }
         guard let top = try await frameSnapshot(handle, in: tab, state: state, options: options) else { return "" }
+        // (2026-12-22) The page went on to a checkout while it was read.
+        if let block = AgentDriveGuard.pageBlock?(tab) { throw block }
         guard top.text.contains(Self.frameMarkerPrefix) else { return top.text }
         let children = await childSnapshots(in: tab, state: state, options: options)
         return Self.expand(top.plain, children: children.mapValues(\.plain))
@@ -659,6 +662,8 @@ final class AgentDriver: AgentDriving {
                 try ensureGranted(resolved.frame, ref: ref, tab: tab, state: state)
                 let text = try await callAgent("""
                     const el = __aereAgent.element(args.ref);
+                    const file = __aereAgent.fileText(args.ref);
+                    if (file !== null) return file;
                     return el ? __aereAgent.internal.normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 200000) : null;
                     """, in: tab, frame: resolved.frame, arguments: ["ref": resolved.localRef]) as? String
                 body = text ?? ""
@@ -672,15 +677,29 @@ final class AgentDriver: AgentDriving {
         if let line = mainPlaceholder(tab, state: state) {
             body = line  // (Integration) the page's own frame isn't granted: nothing of it is read
         } else if mode == .text {
+            await awaitContent(tab)
             body = try await pageText(tab)
         } else if mode == .overview, let speculative = await speculativeOverviewBody(tab, state: state) {
             body = speculative  // (Actions) the snapshot computed after the last action; the page hasn't changed since
             lastReadWasSpeculative = true
         } else {
             lastReadWasSpeculative = false
+            await awaitContent(tab)
             body = try await joinedSnapshot(tab, state: state, mode: mode)
         }
         return await answer(body, tab: tab, state: state, mode: mode)
+    }
+
+    /// (2026-12-22) A page that says it is still loading ("Loading…", a busy region, a spinner) gets up to
+    /// `contentWait` seconds more before it is first read at an address: the read would only have shown the "Loading…".
+    /// Once per address, in the main frame; a page that isn't loading answers at once.
+    static let contentWait: TimeInterval = 1.5
+
+    func awaitContent(_ tab: WebKitTab) async {
+        _ = try? await raced(tab, timeout: Self.contentWait + 1) {
+            try await self.callAgent("return await __aereAgent.awaitContent(args.ms);", in: tab,
+                                     arguments: ["ms": Self.contentWait * 1000])
+        }
     }
 
     /// The last overview read came from the speculative snapshot (tests and `AGENT-METRIC`).
@@ -690,6 +709,8 @@ final class AgentDriver: AgentDriving {
     private(set) var lastReadMilliseconds: Double = 0
 
     private func pageText(_ tab: WebKitTab) async throws -> String {
+        // (2026-12-22) A text file (a CSV export, say) line by line, not as an article.
+        if let file = try? await callAgent("return __aereAgent.fileText();", in: tab, frame: .main) as? String { return file }
         guard let text = await tab.extractAIPageText() else { return "(no readable text)" }
         return text.text + (text.wasCapped ? "\n(text cut at \(AIPageTextExtraction.maxCharacters) characters)" : "")
     }
@@ -718,6 +739,7 @@ final class AgentDriver: AgentDriving {
         handles += state.frames.values.sorted { $0.id < $1.id }.map { AgentFrameHandle(id: $0.id, info: $0.info) }
         var lines: [String] = []
         var total = 0
+        var loose = ""
         var placeholders: [String] = []
         for handle in handles {
             // (Integration) Frames the user didn't grant are not searched; each shows as one placeholder line.
@@ -742,12 +764,25 @@ final class AgentDriver: AgentDriving {
                                  nextStep: "Fix the /regex/ or search for plain text.")
             }
             if handle.id == 0 { state.refFloor = max(state.refFloor, (answer?["counter"] as? Int) ?? 0) }
-            total += (answer?["total"] as? Int) ?? 0
+            // (2026-12-22) A frame without the whole phrase answers with the lines that hold its words: kept only while no
+            // frame has the phrase itself.
+            let looseHere = (answer?["loose"] as? String) ?? ""
+            let found = (answer?["total"] as? Int) ?? 0
+            guard found > 0 else { continue }
+            if looseHere.isEmpty, !loose.isEmpty { lines = []; total = 0; loose = "" }
+            else if !looseHere.isEmpty, total > 0, loose != looseHere {
+                guard looseHere == "all", loose == "some" else { continue }
+                lines = []; total = 0
+            }
+            loose = looseHere
+            total += found
             if let text = answer?["text"] as? String, !text.isEmpty { lines += text.split(separator: "\n").map(String.init) }
         }
         let shown = min(lines.count, 40)
         let quoted = trimmed.replacingOccurrences(of: "\"", with: "\\\"")
-        var head = "find \"\(quoted)\" r\(state.revision): \(total) match\(total == 1 ? "" : "es")"
+        var head = "find \"\(quoted)\" r\(state.revision): "
+        if loose.isEmpty { head += "\(total) match\(total == 1 ? "" : "es")" }
+        else { head += "0 exact matches, \(total) with \(loose == "all" ? "all" : "some") of the words" }
         if total > shown { head += ", showing \(shown) (narrow the query to see others)" }
         let text = ([head] + lines.prefix(shown) + placeholders).joined(separator: "\n")
         return AgentSnapshot(text: text, revision: state.revision, mode: .overview, baseRevision: nil)
@@ -783,8 +818,13 @@ final class AgentDriver: AgentDriving {
         return text.count > 100_000 ? String(text.prefix(100_000)) + "…" : text
     }
 
-    /// What actions call after acting: the diff from the last overview read the agent saw to now (nil when the full
-    /// snapshot would be shorter, or nothing was read in this document yet), and the revision now.
+    /// The longest page (UTF-8 bytes) an action's reply carries whole when a list of changes would be longer than the page.
+    nonisolated static let wholePageLimit = 8_000
+
+    /// What actions call after acting: the diff from the last overview read the agent saw to now, and the revision now.
+    /// (2026-12-22) When the full snapshot would be shorter than the diff, or nothing was read in this document yet, that
+    /// snapshot itself, up to `wholePageLimit` (its text begins with the `page r8 …` line, not `r7 Δ r8`): the reply used
+    /// to say nothing then, so every click that opened a dialog or a page cost a read more. nil when it is longer.
     func snapshotDiff(tab: WebKitTab) async throws -> (diff: String?, revision: Int) {
         guard let state = states[tab.id] else {
             throw AgentError(code: .notAllowed, message: "The tab isn't attached.", nextStep: "Read the page first.")
@@ -792,11 +832,15 @@ final class AgentDriver: AgentDriving {
         let body = try await joinedSnapshot(tab, state: state, mode: .overview)
         guard let previous = state.lastBody[.overview], let previousRevision = state.lastRevision[.overview] else {
             let reply = await answer(body, tab: tab, state: state, mode: .overview)
-            return (nil, reply.revision)
+            return (Self.wholePage(reply), reply.revision)
         }
         if previous == body { return ("r\(previousRevision) Δ r\(previousRevision): no changes", previousRevision) }
         let reply = await answer(body, tab: tab, state: state, mode: .overview)
-        return (reply.baseRevision != nil ? reply.text : nil, reply.revision)
+        return (reply.baseRevision != nil ? reply.text : Self.wholePage(reply), reply.revision)
+    }
+
+    private static func wholePage(_ snapshot: AgentSnapshot) -> String? {
+        snapshot.text.utf8.count <= wholePageLimit ? snapshot.text : nil
     }
 }
 

@@ -27,9 +27,10 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line; ⌘V of files or a picture
-/// attaches them instead of pasting text, and (2026-12-17) ⌘V of long text (a terminal's output, a log) folds into a
-/// "Pasted text" chip, like Claude Code's `[Pasted text #1 +42 lines]`: the agent still gets every word.
+/// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line (in a list, the next item:
+/// `ListContinuation`); ⌘V of files or a picture attaches them instead of pasting text, and (2026-12-17) ⌘V of long text
+/// (a terminal's output, a log) folds into a "Pasted text" chip, like Claude Code's `[Pasted text #1 +42 lines]`: the
+/// agent still gets every word.
 final class AgentPaneComposerTextView: NSTextView {
     var onSubmit: (() -> Void)?
     /// ↓ in the empty field: to the Recent chats under it (false: there are none).
@@ -122,7 +123,7 @@ final class AgentPaneComposerTextView: NSTextView {
             return
         }
         if isReturn, modifiers == .shift || modifiers == .option {
-            insertNewlineIgnoringFieldEditor(nil)
+            insertNewlineContinuingList()
             return
         }
         if event.keyCode == 125, modifiers.isEmpty, string.isEmpty, !hasMarkedText(), onLeaveDown?() == true { return }
@@ -184,11 +185,33 @@ final class AgentPaneComposerTextView: NSTextView {
     /// the pasteboard has text, so the menu (and ⌘V with it) was off and `paste(_:)` was never called. A picture or
     /// files turn it on when this field can attach them.
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        pasteAttaches(item.action) || super.validateUserInterfaceItem(item)
+        if let canRun = validateUndo(item) { return canRun }
+        return pasteAttaches(item.action) || super.validateUserInterfaceItem(item)
     }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        pasteAttaches(menuItem.action) || super.validateMenuItem(menuItem)
+        if let canRun = validateUndo(menuItem) { return canRun }
+        return pasteAttaches(menuItem.action) || super.validateMenuItem(menuItem)
+    }
+
+    // MARK: Undo
+
+    /// (2026-12-22) The box's own undo stack. The window's is shared by its other text fields and pages: when the box goes on
+    /// to another chat its steps are dropped (`AgentPaneController.fillBox`), and only its own may be.
+    private let boxUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? { boxUndoManager }
+
+    /// Edit ▸ Undo / Redo with the box focused (the window's go to the window's own manager).
+    @objc func undo(_ sender: Any?) { if boxUndoManager.canUndo { boxUndoManager.undo() } }
+    @objc func redo(_ sender: Any?) { if boxUndoManager.canRedo { boxUndoManager.redo() } }
+
+    /// Whether Undo / Redo can run now (nil: another command).
+    private func validateUndo(_ item: any NSValidatedUserInterfaceItem) -> Bool? {
+        let isUndo = item.action == #selector(undo(_:))
+        guard isUndo || item.action == #selector(redo(_:)) else { return nil }
+        (item as? NSMenuItem)?.title = isUndo ? boxUndoManager.undoMenuItemTitle : boxUndoManager.redoMenuItemTitle
+        return isUndo ? boxUndoManager.canUndo : boxUndoManager.canRedo
     }
 
     /// Paste is on because what's on the pasteboard attaches (tests: `pasteboardOverride`).
@@ -490,6 +513,8 @@ final class AgentPaneComposerView: FlippedDrawnView {
     let hint = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10), swatch: .inkFaint, selectable: false)
     private(set) var fileChips: [AgentPaneFileChip] = []
     private(set) var tokens: [AgentPaneTokenView] = []
+    /// Something waits in the box: words, files, or a picked selection.
+    var hasContent: Bool { !textView.string.isEmpty || !fileChips.isEmpty || !tokens.isEmpty }
     var onRemoveFile: ((UUID) -> Void)? { didSet { fileChips.forEach { $0.onRemove = onRemoveFile } } }
     var onRemoveToken: ((AgentPaneChipKind) -> Void)?
     var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }

@@ -126,6 +126,17 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectFolderRowView")]
         ),
         .init(
+            name: "Tool of a project (an MCP server only its chats use)",
+            found: "The Tools section of the project’s Context tab.",
+            made: "+ Add there: its name, the command it runs or its web address, and its keys.",
+            opened: "Click its row, or Edit… on right-click or in its ··· menu: it opens in the tool card.",
+            renamed: "In the tool card.",
+            closed: nil,
+            removed: "Remove from Project on right-click or in its ··· menu, or ⌫. Its keys leave the Keychain with it, and it goes with its project. Turn Off keeps it.",
+            removal: .undo,
+            sources: [.row("ProjectToolRowView")]
+        ),
+        .init(
             name: "What a project’s agents may do without asking",
             found: "The project’s Context tab.",
             made: "“Always allow in this project” when an agent asks.",

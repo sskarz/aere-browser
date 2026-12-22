@@ -64,12 +64,14 @@ enum ProjectDeletion {
         var keepers: Set<AgentPaneAgentKind> = []
         /// (Project memory) Notes in its memory.
         var memoryNotes = 0
+        /// (Project tools) Tools of its own.
+        var tools = 0
 
         /// Something wouldn't come back with Undo, or the person has copies to decide on.
         var asks: Bool { working > 0 || coordinatorWorks || unsaved > 0 || !copies.isEmpty }
 
         static func == (a: Summary, b: Summary) -> Bool {
-            a.memoryNotes == b.memoryNotes && a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
+            a.memoryNotes == b.memoryNotes && a.tools == b.tools && a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
                 && a.working == b.working && a.copies == b.copies && a.artifacts?.count == b.artifacts?.count
                 && a.artifacts?.bytes == b.artifacts?.bytes
         }
@@ -88,6 +90,7 @@ enum ProjectDeletion {
                 lines.append("\(artifacts.count) \(artifacts.count == 1 ? "artifact" : "artifacts") (\(size))")
             }
             if memoryNotes > 0 { lines.append(memoryNotes == 1 ? "Its memory (1 note)" : "Its memory (\(memoryNotes) notes)") }
+            if tools > 0 { lines.append(tools == 1 ? "Its 1 tool and that tool's keys" : "Its \(tools) tools and their keys") }
             switch allowedRules {
             case 0: lines.append("Its reports")
             case 1: lines.append("Its reports and the 1 thing threads may do without asking")
@@ -147,6 +150,7 @@ enum ProjectDeletion {
                               allowedRules: ProjectCoordinator.allowedKinds(in: projectID).count, working: 0, copies: copies,
                               artifacts: artifacts)
         summary.memoryNotes = ProjectMemoryTool.items(for: projectID).filter { !$0.isIndex }.count
+        summary.tools = ProjectKit.tools(in: projectID).count
         return lookedAtAgain(summary)
     }
 
@@ -631,7 +635,7 @@ enum ProjectDeletion {
     }
 
     /// Dictionaries keyed by project id that go with it (PR C adds its shelf keys).
-    static var perProjectKeys: [String] = ["aere.projects.shelfFolded", ProjectSpaces.lastThreadNumberKey]
+    static var perProjectKeys: [String] = ["aere.projects.shelfFolded", ProjectSpaces.lastThreadNumberKey, ProjectModels.key]
 
     // MARK: Threads
 
@@ -784,10 +788,19 @@ enum ProjectDeletion {
     private static func forgetCards(ofThread key: UUID, label: String?, in projectID: UUID) {
         ProjectSpaces.removeReports(ofThread: key, in: projectID)
         ProjectInbox.forget(thread: key, label: label, in: projectID)
-        if let coordinator = ProjectSpaces.coordinator(in: projectID) { coordinator.endCardsAside(of: key, back: false) }
-        if var record = ProjectChatStore.coordinatorRecord(in: projectID), record.entries.contains(where: { $0.card?.thread == key }) {
-            record.entries.removeAll { $0.card?.thread == key }
-            ProjectChatStore.save(record)
+        if let coordinator = ProjectSpaces.coordinator(in: projectID) {
+            coordinator.endCardsAside(of: key, back: false)
+            coordinator.forgetAwayParts(of: key)
+        }
+        if var record = ProjectChatStore.coordinatorRecord(in: projectID) {
+            let old = record.entries
+            record.entries = old.compactMap { entry in
+                guard let card = entry.card else { return entry }
+                var entry = entry
+                entry.card = card.without(thread: key)
+                return entry.card == nil ? nil : entry
+            }
+            if record.entries != old { ProjectChatStore.save(record) }
         }
     }
 

@@ -17,9 +17,10 @@
 //    close together go as one message, and only while the coordinator is idle; never a transcript (it reads a thread
 //    with read_thread when it wants more). The person can switch this off per project. After `maxNotesWithoutPerson`
 //    notes with nothing from the person, more wait until the person writes (no agent loops through notes).
-//  - **Away mode.** While Aere is in the background, routine events are collected and one "While you were away" card
-//    goes into each project's coordinator chat on return; one summary notification goes out when a project's threads
-//    have all stopped working. A thread's question (permission or decision) still notifies right away.
+//  - **Away mode.** While Aere is in the background, routine events are collected and one "While you were away" card,
+//    one line on what the threads worked on (`AwaySummary`), goes into each project's coordinator chat on return; one
+//    summary notification goes out when a project's threads have all stopped working. A thread's question (permission
+//    or decision) still notifies right away.
 //  - **Saved.** Kept cards, waiting notes and the project's reports are written to `<storage>/Project Inbox/` (one file
 //    per project, readable only by the person's account) and read at launch.
 //
@@ -208,7 +209,7 @@ enum ProjectInbox {
         case .stopped: "ended its turn without a report; a command it started in the background was stopped before it ended"
         }
         tellCoordinator(about: chat, what: how == "Failed" ? "failed" : what, text: shown)
-        noteAway(project, "\(ProjectCoordinator.threadLabel(chat)) \(how == "Failed" ? "failed" : "finished"): \(AgentAttentionCaption.singleLine(shown, limit: 140))")
+        noteAway(project, how == "Failed" ? .failed : .ended, thread: chat)
         awayDigestIfQuiet(project)
     }
 
@@ -371,39 +372,51 @@ enum ProjectInbox {
     /// Tests pretend Aere is in front (true) or not.
     static var isAppActive: () -> Bool = testHost ? { true } : { NSApp.isActive }
     private(set) static var awaySince: Date?
-    private static var awayLines: [UUID: [String]] = [:]
+    private static var awayNews: [UUID: [AwaySummaries.News]] = [:]
+    /// News kept per project (the oldest go past this).
+    private static let maxNews = 200
     private static var digested: Set<UUID> = []
     private static var notified: Set<String> = []
 
     /// Something routine happened in `project` while Aere was in the background: kept for the catch-up card.
-    static func noteAway(_ project: UUID, _ line: String) {
+    /// `words`: the thread's report, when that is what happened.
+    static func noteAway(_ project: UUID, _ event: AwaySummaries.News.Event, thread: AgentPaneChat, words: String? = nil) {
         guard awaySince != nil || !isAppActive() else { return }
-        if awaySince == nil { awaySince = Date() }
-        var list = awayLines[project] ?? []
-        list.append(AgentAttentionCaption.singleLine(line, limit: 200))
-        if list.count > 30 { list.removeFirst(list.count - 30) }
-        awayLines[project] = list
+        if awaySince == nil { wentAway() }
+        var list = awayNews[project] ?? []
+        list.append(.init(thread: thread.projectKey, event: event))
+        if list.count > maxNews { list.removeFirst(list.count - maxNews) }
+        awayNews[project] = list
+        if event != .artifact { AwaySummaries.prepare(thread, words: words) }
+    }
+
+    /// A thread got something to do while Aere is in the background: its phrase is made while it works.
+    static func turnStarted(_ chat: AgentPaneChat) {
+        guard awaySince != nil, chat.projectSpaceID != nil, !chat.isCoordinator else { return }
+        AwaySummaries.prepare(chat)
     }
 
     static func wentAway(at date: Date = Date()) {
         awaySince = date
-        awayLines = [:]
+        awayNews = [:]
         digested = []
+        AwaySummaries.wentAway(at: date)
     }
 
     /// Aere is in front again: each project that had news gets one "While you were away" card.
     static func cameBack(at date: Date = Date()) {
         defer {
             awaySince = nil
-            awayLines = [:]
+            awayNews = [:]
+            AwaySummaries.reset()
             for project in digested { AgentAttentionSignals.system.removeNote(identifier: digestID(project)) }
             digested = []
         }
         guard let since = awaySince, date.timeIntervalSince(since) >= minAway else { return }
-        let away = AgentsSideRowView.ago(since)
-        for (project, lines) in awayLines where !lines.isEmpty && AereProjects.project(project) != nil {
-            let shown = lines.count > 12 ? Array(lines.suffix(11)) + ["and \(lines.count - 11) earlier"] : lines
-            post(AgentPaneCard(kind: .catchUp(lines: shown, away: away)), in: project)
+        let away = AwaySummary.duration(date.timeIntervalSince(since))
+        for (project, news) in awayNews where AereProjects.project(project) != nil {
+            guard let summary = AwaySummaries.summary(of: project, news: news, away: away) else { continue }
+            post(AgentPaneCard(kind: .away(summary)), in: project)
         }
     }
 
@@ -412,12 +425,12 @@ enum ProjectInbox {
     /// Away, and none of the project's threads is working any more: one notification says how much happened.
     static func awayDigestIfQuiet(_ project: UUID) {
         guard awaySince != nil || !isAppActive(), !ProjectSpaces.isMuted(project),
-              let lines = awayLines[project], !lines.isEmpty,
+              let news = awayNews[project], !news.isEmpty,
               !ProjectSpaces.threads(in: project).contains(where: { $0.isBusy || $0.isWorkingInBackground }),
               let name = AereProjects.project(project)?.name else { return }
         digested.insert(project)
         AgentAttentionSignals.system.postNote(identifier: digestID(project), title: AgentAttentionCaption.singleLine(name, limit: 60),
-                                              body: "\(lines.count) update\(lines.count == 1 ? "" : "s") from its threads while you were away.")
+                                              body: "\(news.count) update\(news.count == 1 ? "" : "s") from its threads while you were away.")
     }
 
     /// A thread's question waits for the person: while Aere is in the background, a notification right away.
@@ -425,7 +438,10 @@ enum ProjectInbox {
         let key = "\(thread.projectKey.uuidString)|\(requestID)"
         guard !notified.contains(key), let project = thread.projectSpaceID else { return }
         notified.insert(key)
-        guard !isAppActive(), !ProjectSpaces.isMuted(project) else { return }
+        guard !isAppActive() else { return }
+        // It may say nothing more before the person is back: its phrase is made now.
+        if awaySince != nil { AwaySummaries.prepare(thread) }
+        guard !ProjectSpaces.isMuted(project) else { return }
         AgentAttentionSignals.system.postNote(identifier: "aere.project.question.\(key)",
                                               title: AgentAttentionCaption.singleLine("\(ProjectCoordinator.threadLabel(thread)) needs you", limit: 60),
                                               body: AgentAttentionCaption.singleLine(what, limit: 100))
@@ -524,7 +540,7 @@ enum ProjectInbox {
 
     /// (Managing things) A thread was deleted for good: what was kept about it for the coordinator goes with it.
     static func forget(thread key: UUID, label: String?, in project: UUID) {
-        kept[project]?.removeAll { $0.thread == key }
+        kept[project] = kept[project]?.compactMap { $0.without(thread: key) }
         if let label, let lines = notes[project] {
             let left = lines.filter { !isLine($0, about: label) }
             notes[project] = left.contains { !$0.hasPrefix("- (older") } ? left : nil
@@ -562,7 +578,8 @@ enum ProjectInbox {
         pendingSaves = []
         forgotten = []
         awaySince = nil
-        awayLines = [:]
+        awayNews = [:]
+        AwaySummaries.reset()
         digested = []
         notified = []
         maxNotesWithoutPerson = 6

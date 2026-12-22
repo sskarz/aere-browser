@@ -56,7 +56,8 @@ nonisolated enum AgentBridgeFormat {
                 text = String(text[..<marker.lowerBound]) + " →\n" + untrusted(String(text[text.index(before: marker.upperBound)...]))
             }
             if let diff = reply.diff, !diff.isEmpty {
-                text += "\nchanges\(reply.revision.map { " (now r\($0))" } ?? ""):\n" + untrusted(diff)
+                // (2026-12-22) The whole page when it changed so much that a list of changes would be longer.
+                text += "\n\(diff.hasPrefix("page r") ? "the page" : "changes")\(reply.revision.map { " (now r\($0))" } ?? ""):\n" + untrusted(diff)
             }
             return [.text(text)]
         case .snapshot(let snapshot):

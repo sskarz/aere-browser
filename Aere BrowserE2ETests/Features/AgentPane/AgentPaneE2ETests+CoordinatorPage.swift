@@ -379,6 +379,121 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === plain)
     }
 
+    // MARK: + beside a page
+
+    /// Sanskar's report: with a project open on the Agents side, + in the agent pane beside a web page made a thread of
+    /// that project. Beside a page every new chat is a plain one; a thread starts only from the project's own page.
+    func testPlusBesideAPageIsAPlainChatWhileAProjectIsOpen() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("plus-plain")
+        let folder = try XCTUnwrap(AereProjects.project(space.id)?.folders.first?.url)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        controller.setProjectSide(.tabs)
+        XCTAssertEqual(controller.openProjectID, space.id, "the Space remembers its open project")
+        XCTAssertFalse(controller.commandBar.agentThreadsInProjectProvider(), "\"@claude\" offers a new chat here")
+
+        // The pane opens on a new chat of the person's, not on the coordinator the Agents side left in it.
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = await waitUntil(timeout: 8) { panes.chat !== coordinator && panes.chat?.phase == .ready }
+        let first = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(panes.isInTab, "beside the page")
+        XCTAssertNil(first.projectSpaceID)
+        XCTAssertFalse(try paneView(controller).composer.placeholder.contains("plus-plain"))
+        try await paneSend("A plain question", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+
+        // +
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 8) { panes.chat !== first && panes.chat?.phase == .ready }
+        let second = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(second === first)
+        XCTAssertNil(second.projectSpaceID, "a plain chat")
+        XCTAssertNotEqual(second.workplace.folder, folder, "not in the project's folder")
+        try await paneSend("Another plain question", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty, "the project has no thread")
+
+        // "@claude …" from the Command Bar, with the person's tabs in front.
+        let clients = rig.launcher.clients.count
+        controller.startAgentThread(.claude, task: "And a third")
+        let sent = await waitUntil(timeout: 8) {
+            rig.launcher.clients.count > clients && rig.launcher.clients.last?.prompts.count == 1 && panes.chat !== second
+        }
+        XCTAssertTrue(sent)
+        XCTAssertNil(panes.chat?.projectSpaceID)
+        XCTAssertEqual(controller.projectSide, .tabs)
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty)
+
+        // The project's page is as it was, and its own + still starts a thread.
+        controller.setProjectSide(.agents)
+        assertPage(controller, window, space.id, "back on the Agents side")
+        XCTAssertTrue(panes.chat === coordinator)
+        controller.newProjectThread()
+        _ = await waitUntil(timeout: 8) { panes.chat !== coordinator && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.projectSpaceID, space.id)
+        XCTAssertFalse(panes.chat?.isCoordinator ?? true, "a thread")
+    }
+
+    /// (Review) An empty box beside a page in one Space, then a switch to a Space on its project's page: the box became the
+    /// coordinator while still beside the page, and ⌘J left it there.
+    func testAnEmptyBoxCarriedToAProjectsSpaceNeverBringsItsCoordinatorBesideAPage() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("carried-box")
+        ProjectSides.set(.agents, for: space.id)
+        let other = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Other"), theme: .blue,
+                                                         profileID: controller.currentSpace.profileID)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                controller.switchToSpace(space.id)
+                try? controller.workspace.deleteSpace(other.id)
+            }
+        }
+        controller.switchToSpace(other.id)
+        ProjectSides.set(.tabs, for: other.id)
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = await waitUntil(timeout: 8) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        XCTAssertFalse(panes.isInTab, "beside the page")
+
+        controller.switchToSpace(space.id)
+        _ = await waitUntil(timeout: 8) { panes.isDesk && panes.chat?.isCoordinator == true }
+        assertPage(controller, window, space.id, "the project's Space")
+        controller.setProjectSide(.tabs)
+        XCTAssertFalse(panes.isOpen && panes.chat?.projectSpaceID != nil, "no coordinator beside a page")
+        if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready && panes.chat?.projectSpaceID == nil }
+        XCTAssertNotNil(panes.chat)
+        XCTAssertNil(panes.chat?.projectSpaceID)
+    }
+
+    /// (Review) Two windows on one Space: the other one flips it to Agents with the project open. This one's pane is still
+    /// beside its page, so its empty box and its + stay plain.
+    func testAPaneBesideAPageStaysPlainWhenAnotherWindowOpensTheProject() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try coordinatorPageProject("two-windows")
+        _ = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        controller.setProjectSide(.tabs)
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        addTeardownBlock { MainActor.assumeIsolated { second.window?.close() } }
+        second.showedFirstProjectPage = true
+        if second.currentSpaceID != space.id { second.switchToSpace(space.id) }
+        let other = second.agentPaneController
+        XCTAssertTrue(other.open(animated: false))
+        _ = await waitUntil(timeout: 8) { other.chat?.isNewChat == true && other.chat?.phase == .ready }
+
+        controller.setProjectSide(.agents)
+        let joined = await waitUntil(timeout: 1.5) { other.chats.contains { $0.projectSpaceID != nil } }
+        XCTAssertFalse(joined, "the empty box stays a plain one")
+        XCTAssertFalse(other.isDesk)
+        let box = other.chat
+        try XCTUnwrap(other.view?.newChatButton).performClick(nil)
+        _ = await waitUntil(timeout: 8) { other.chat !== box && other.chat?.phase == .ready }
+        XCTAssertNotNil(other.chat)
+        XCTAssertNil(other.chat?.projectSpaceID, "+ there is a plain chat too")
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty)
+    }
+
     // MARK: After a relaunch
 
     /// What the pane's transcript draws, row by row.
