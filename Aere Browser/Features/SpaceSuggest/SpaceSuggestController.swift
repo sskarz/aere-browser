@@ -449,6 +449,7 @@ final class SpaceSuggestController: WorkspaceObserver {
         // The same profile: the tab (and its live web view) simply changes Space; nothing reloads.
         workspace.moveToSpace(id, spaceID: target.id)
         movedCount += 1
+        AereMoveLog.note(.betterSpace, in: window)
         if let window { showMovedToast(in: window, tabID: id, host: host, from: from, to: target) }
     }
 

@@ -594,6 +594,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             return
         }
         workspace.extensions.add(record)
+        AereMoveLog.note(.extensions)
         rebuildStoreUserScripts()
     }
 
@@ -983,7 +984,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
 
     /// The windows a controller's extensions see: its profile's, or (the private controller) the incognito ones.
     func browserWindows(for controller: WKWebExtensionController) -> [BrowserWindowController] {
-        if controller === privateController { return AereAppController.shared.browserControllers.filter(\.isIncognito) }
+        if controller === privateController {
+            return AereAppController.shared.browserControllers.filter { $0.isIncognito && !$0.workspace.isPractice }
+        }
         guard let profileID = profileID(of: controller) else { return [] }
         return windows(for: profileID)
     }

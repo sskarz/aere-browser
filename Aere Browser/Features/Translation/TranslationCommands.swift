@@ -96,7 +96,9 @@ extension BrowserWindowController {
         case .sameLanguage, .unknownLanguage, .nothingToTranslate, .failed, .downloadFailed:
             let message = tab.state.translation.message
             if !message.isEmpty { rootView.pageNotice.show(message, kind: .problem) }
-        case .translated, .alreadyTranslated, .noPage, .cancelled:
+        case .translated:
+            noteMove(.translate)
+        case .alreadyTranslated, .noPage, .cancelled:
             break
         }
     }

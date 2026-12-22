@@ -310,7 +310,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func wake() {
         guard webView == nil, !isClosed, let engine else { return }
         installWebView(configuration: engine.makeConfiguration(for: self))
-        if let saved = savedInteractionState {
+        // (Learn Aere) A practice page is written by the app; WebKit would ask the network for its saved one.
+        if let url = state.url, PracticePage.isPractice(url, profileID: profile.id) {
+            savedInteractionState = nil
+            load(url)
+        } else if let saved = savedInteractionState {
             savedInteractionState = nil
             isRestoringSession = true
             restoreDidCommit = false
@@ -659,6 +663,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             var request = URLRequest(url: url)
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             firstLoadHeaderNames = Set(headers.keys)
+            // (Learn Aere) The pages of the practice window are Aere's own.
+            if let html = PracticePage.html(for: url, profileID: profile.id) {
+                webView.loadSimulatedRequest(request, responseHTML: html)
+                return
+            }
             let navigation = webView.load(request)
             privacyNavigation.userDidLoad(url, navigation: navigation, tab: self)
         }
@@ -749,6 +758,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             recoverFromCrash()
         } else if let failed = state.navigationFailure?.failingURL, webView.url == nil || state.navigationFailure != nil {
             load(failed)
+        } else if let url = webView.url, PracticePage.isPractice(url, profileID: profile.id) {
+            load(url)
         } else {
             webView.reload()
         }
@@ -773,7 +784,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         state.isCrashed = false
         state.navigationFailure = nil
         guard let webView else { return wake() }
-        if webView.url != nil {
+        if let url = webView.url ?? state.url, PracticePage.isPractice(url, profileID: profile.id) {
+            load(url)
+        } else if webView.url != nil {
             webView.reload()
         } else if let url = userInitiatedURL {
             load(url)
@@ -901,6 +914,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         case "icons":
             // (M9) Untrusted page text: bounded count and lengths; FaviconStore only fetches http(s).
             guard let pageURL = webView?.url ?? state.url, let raw = body["icons"] as? [[String: Any]] else { return }
+            // (Learn Aere) A practice page asks the network for nothing, its icon included (`PracticePage.icon`).
+            guard !PracticePage.isPractice(pageURL, profileID: profile.id) else { return }
             let icons = raw.prefix(16).compactMap { entry -> DeclaredIcon? in
                 guard let href = entry["href"] as? String, !href.isEmpty, href.utf8.count <= 2048 else { return nil }
                 func text(_ key: String) -> String { String((entry[key] as? String ?? "").prefix(64)) }

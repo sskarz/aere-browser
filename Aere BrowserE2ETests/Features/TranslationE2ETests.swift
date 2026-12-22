@@ -986,7 +986,7 @@ final class TranslationE2ETests: AereE2ETestCase {
                     if prefix.last == " " { continue }
                     // (2026-12-13) The page tools (Zoom In, Find on Page, …) start with everyday words and match by prefix only
                     // once the text goes past its first word ("zoom" and "find" stay searches; CommandBarCommandsE2ETests).
-                    if AppCommand.pageToolCommands.contains(command), !prefix.contains(" "), prefix != phrase { continue }
+                    if AppCommand.everydayWordCommands.contains(command), !prefix.contains(" "), prefix != phrase { continue }
                     // (Play-test 2026-12-12) The search row always keeps its place, so a prefix that fills the card with
                     // higher-ranked commands ("re") may leave a later one off; it is found by typing one more letter.
                     let list = found(prefix)
@@ -998,7 +998,7 @@ final class TranslationE2ETests: AereE2ETestCase {
                     }
                 }
                 // What the user may type after a whole keyword.
-                if !AppCommand.pageToolCommands.contains(command), !found(phrase + " now").contains(command) { missing.append("\(command.rawValue) ← \"\(phrase) now\"") }
+                if !AppCommand.everydayWordCommands.contains(command), !found(phrase + " now").contains(command) { missing.append("\(command.rawValue) ← \"\(phrase) now\"") }
             }
         }
         XCTAssertTrue(missing.isEmpty, "Not found by what was typed:\n" + missing.prefix(40).joined(separator: "\n"))

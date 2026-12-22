@@ -342,6 +342,8 @@ final class Workspace {
     let store: AereStore?
     let engine: TabEngine
     let isIncognito: Bool
+    /// (Learn Aere) The practice window's (`Workspace.practice`).
+    private(set) var isPractice = false
     /// Idle time before the idle sweep puts a background tab to sleep (0 = never). The launch's value until the app
     /// applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
     private(set) var hibernationThreshold: TimeInterval
@@ -604,6 +606,19 @@ final class Workspace {
         let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
         return Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
                          hibernationThreshold: hibernationThreshold, archiveThreshold: 0)
+    }
+
+    /// (Learn Aere) The practice window's workspace: throwaway like a private one (nothing of it is saved), one Space.
+    static func practice(engine: TabEngine) -> Workspace {
+        let now = Date()
+        let profile = ProfileRecord(id: UUID(), name: "Practice", dataStoreID: nil, sortOrder: 0, createdAt: now)
+        let space = SpaceRecord(id: UUID(), name: "Practice", profileID: profile.id, theme: SpaceTheme.green.rawValue,
+                                sortOrder: 0, selectedItemID: nil, createdAt: now)
+        let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
+        let workspace = Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
+                                  hibernationThreshold: 0, archiveThreshold: 0)
+        workspace.isPractice = true
+        return workspace
     }
 
     private func ensureDefaults() {
@@ -2882,6 +2897,7 @@ final class Workspace {
             }
             guard isWanted(), let tab = mayStillSleep(item) else { return completion(false) }
             self.hibernate(item, tab)
+            if !self.isIncognito { AereMoveLog.note(.sleep) }
             TabSleepLog.slept(item.id, rule: rule)
             completion(true)
         }
@@ -2947,6 +2963,7 @@ final class Workspace {
             item.section == .today && (item.kind == .tab || item.kind == .easel || item.kind == .note) && !selected.contains(item.id)
                 && now.timeIntervalSince(max(item.lastActiveAt, clockStart)) >= archiveThreshold
         }
+        if !stale.isEmpty { AereMoveLog.note(.archive) }
         for item in stale {
             if let tab = item.tab, tab.isLoaded {
                 tab.checkCanHibernate { [weak self] allowed in

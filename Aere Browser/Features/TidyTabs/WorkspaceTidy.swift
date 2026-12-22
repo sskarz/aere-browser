@@ -63,7 +63,7 @@ extension Workspace {
     /// Easels and Notes, tabs in a Split View, tabs with no address (a new tab) or `about:` pages. Pinned tabs and
     /// Favorites aren't Today items. Never wakes a tab.
     func tidyCandidates(in space: Space) -> [TidyCandidate] {
-        guard !isIncognito else { return [] }
+        guard !isIncognito || isPractice else { return [] }
         let split = Set(splitGroups.filter { $0.spaceID == space.id }.flatMap(\.itemIDs))
         var result: [TidyCandidate] = []
         for entry in todayTree(in: space, visibleOnly: false) {

@@ -294,6 +294,7 @@ extension BrowserWindowController {
         let session = pageAI.ask ?? makeAskSession(for: tab)
         rootView.showAskCard(session.view)
         session.ask(question, about: tab)
+        noteMove(.ask)
     }
 
     private func makeAskSession(for tab: WebKitTab) -> AskSession {
