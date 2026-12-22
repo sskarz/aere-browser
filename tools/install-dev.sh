@@ -72,22 +72,7 @@ if [[ "$id" != "$EXPECTED_ID" || "$flavor" != "dev" ]]; then
 fi
 codesign --verify --deep --strict "$APP"
 "$ROOT/tools/check-no-coverage.sh" "$APP"
-if (( sync )); then
-  # macOS doesn't start an app whose profile doesn't allow what it was signed for, so look before it replaces anything.
-  profile="$(mktemp -t aere-profile)" signed="$(mktemp -t aere-signed)"
-  trap 'rm -f "$profile" "$signed"' EXIT
-  security cms -D -i "$APP/Contents/embedded.provisionprofile" -o "$profile" || { echo "error: no provisioning profile in the app" >&2; exit 1; }
-  codesign -d --entitlements - --xml "$APP" > "$signed" 2>/dev/null
-  value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
-  container="iCloud.com.sanskarthapa.Aere-Browser"
-  [[ "$(value "$signed" com.apple.developer.icloud-container-identifiers)" == *"$container"* ]] || { echo "error: the app isn't signed for $container" >&2; exit 1; }
-  [[ "$(value "$profile" Entitlements:com.apple.developer.icloud-container-identifiers)" == *"$container"* ]] || { echo "error: the profile doesn't allow $container" >&2; exit 1; }
-  [[ "$(value "$profile" Entitlements:com.apple.developer.icloud-services)" == *[*]* || "$(value "$profile" Entitlements:com.apple.developer.icloud-services)" == *CloudKit* ]] \
-    || { echo "error: the profile doesn't allow CloudKit" >&2; exit 1; }
-  [[ -n "$(value "$profile" Entitlements:com.apple.developer.aps-environment)" ]] || { echo "error: the profile doesn't allow push" >&2; exit 1; }
-  echo "==> Sync build: until $(value "$profile" ExpirationDate), on the Macs with these provisioning UDIDs:"
-  value "$profile" ProvisionedDevices | sed '1d;$d'
-fi
+(( ! sync )) || /usr/bin/python3 "$ROOT/tools/sync-signing.py" check "$APP"
 
 TARGET="$DEST/$NAME.app"
 if pgrep -f "$TARGET/Contents/MacOS/" >/dev/null 2>&1; then

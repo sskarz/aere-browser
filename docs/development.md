@@ -146,6 +146,7 @@ browser/
 │   ├── unit.sh                      # THE way to run unit tests: scheme "Aere Browser Unit", -only-testing "Aere BrowserUnitTests[/…]" only, parallel, bundle suffix .unit, ai-guard, derived-data lock, removes its hosts' leftovers; `--quick` after every change, with tools/props (docs/features/unit-tier.md)
 │   ├── nightly.sh                   # The 1 AM run: full E2E suite, random sequences, unit tier, one sanitizer; `--install` schedules it, `--status` shows the last report
 │   ├── install-dev.sh               # Optimized "Aere Browser Dev.app" (Release config, AERE_FLAVOR=dev) → ~/Applications (or --dest <dir>); never launches it
+│   ├── sync-signing.py              # What a release with Sync is signed for, and whether an app's provisioning profile allows it ("Sync")
 │   ├── check-no-coverage.sh         # Fails if any Mach-O file in an .app has coverage counters (__llvm_prf_cnts); run by install-dev.sh and the dmg script
 │   ├── check-private-api.py         # Fails when the app uses a private API name that isn't in private-api.txt (tools/unit.sh runs it first); `--list` prints every name and its files
 │   ├── check-managed-items.sh       # Fails when a stored table, sidebar row kind, Library section or list row type has no entry in `ManagedItems` (tools/unit.sh runs it and its `--self-test` first); `--list` prints all it finds
@@ -469,7 +470,14 @@ tools/install-dev.sh --sync            # ~/Applications/Aere Browser Dev.app
 
 It asks Apple for a provisioning profile, checks that the profile allows what the app was signed for, and prints the Macs it runs on. Another Mac has to be registered in the developer account first (Devices ▸ +, macOS, its *Provisioning UDID* from System Information ▸ Hardware); if it is missing from the list afterwards, delete the old profile in `~/Library/Developer/Xcode/UserData/Provisioning Profiles` and build again. Both Macs need the same Apple Account in System Settings, with iCloud on.
 
-It uses CloudKit's Development database. A release needs `AERE_ICLOUD_ENVIRONMENT=Production AERE_PUSH_ENVIRONMENT=production`, the schema deployed to Production in the CloudKit console, and a Developer ID provisioning profile embedded in the app. `tools/make-aere-browser-dmg.sh` does **not** do that yet; it must also check the profile and open the finished app before anything is published.
+A Dev build uses CloudKit's Development database, a release the Production one: they share nothing.
+
+**A release with Sync.** `AERE_SYNC_PROFILE=<file> tools/make-aere-browser-dmg.sh`. The script puts the profile into the app, signs the app for iCloud and push, checks that the two fit (`tools/sync-signing.py`) and asks the finished app for its version: macOS doesn't start one whose profile doesn't fit, and neither notarization nor Gatekeeper notices. Without `AERE_SYNC_PROFILE` a release has no Sync. Before the first one, the owner:
+
+1. Makes the profile: developer account ▸ Profiles ▸ +, *Developer ID* under Distribution, App ID `com.sanskarthapa.Aere-Browser`, the *Developer ID Application* certificate the build Mac signs with. It is a file to keep on the build Mac, not in the repository; it isn't secret, and it doesn't run out for many years.
+2. Deploys the schema, once a Dev build has synced (that makes the record type `AereRecord` in Development): [CloudKit console](https://icloud.developer.apple.com) ▸ CloudKit Database ▸ the container ▸ Deploy Schema Changes. **This can't be taken back**: what is in Production can grow, but not be removed. It should show one record type with one encrypted field, `payload`.
+
+A later release without `AERE_SYNC_PROFILE` hides Sync again for everyone. What is in people's iCloud stays there.
 
 ### Test slots (parallel E2E runs)
 
