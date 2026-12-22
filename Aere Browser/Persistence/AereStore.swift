@@ -806,7 +806,7 @@ nonisolated final class AereStore: @unchecked Sendable {
         // SQL in AereStore+Sync.swift.
         { db in
             try db.execute("""
-            CREATE TABLE sync_records (
+            CREATE TABLE IF NOT EXISTS sync_records (
                 name TEXT PRIMARY KEY,
                 local_id TEXT NOT NULL,
                 payload BLOB NOT NULL,
@@ -815,7 +815,7 @@ nonisolated final class AereStore: @unchecked Sendable {
                 server BLOB,
                 needs_upload INTEGER NOT NULL
             );
-            CREATE TABLE sync_state (
+            CREATE TABLE IF NOT EXISTS sync_state (
                 key TEXT PRIMARY KEY,
                 value BLOB NOT NULL
             );

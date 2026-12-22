@@ -68,8 +68,11 @@ final class SyncMac {
         store.close()
     }
 
-    func relaunch() async throws {
+    /// `meanwhile` gets the closed database.
+    func relaunch(_ meanwhile: (SQLiteConnection) throws -> Void = { _ in }) async throws {
         quit()
+        store.close()
+        try meanwhile(try SQLiteConnection(url: folder.appendingPathComponent("aere.sqlite")))
         try await launch()
     }
 

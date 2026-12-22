@@ -290,6 +290,24 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertNotNil(b.item("news"))
     }
 
+    /// Bug class: a database whose version was set back has the tables of the later steps already. Such a step has to pass over
+    /// them, or Aere can't open the database at all.
+    func testADatabaseWhoseVersionWasSetBackOpensAndKeepsWhatSyncKnows() async throws {
+        let (a, b) = try await pair()
+        a.pin("bread")
+        rounds()
+        let known = await a.store.syncRecords().count
+        XCTAssertGreaterThan(known, 1)
+        try await a.relaunch { try $0.execute("PRAGMA user_version = \(AereStore.schemaVersion - 1)") }
+        let after = await a.store.syncRecords().count
+        XCTAssertEqual(after, known)
+        XCTAssertTrue(a.center.isOn)
+        a.pin("news")
+        rounds()
+        assertSame()
+        XCTAssertNotNil(b.item("news"))
+    }
+
     func testAnAddressKeepsItsSignInHere() async throws {
         let (a, b) = try await pair()
         let item = a.workspace.openTab(url: URL(string: "http://admin:pw@router.example/")!, in: a.home, after: nil, load: false)
