@@ -123,7 +123,7 @@ extension BrowserWindowController {
             let commits = "\(ahead) commit\(ahead == 1 ? "" : "s")"
             let question = "Bring \(source.label)'s work into \(target)? Its branch \(source.branch) (\(commits)) is merged into \(target) "
                 + "in \(ProjectSpaces.shortPath(source.root)) with a merge commit. Nothing is pushed."
-            ItemDeleteConfirm.ask(question, identifier: "aere.thread.bringIn", deleteTitle: "Bring In", at: place) { [weak self] in
+            ItemDeleteConfirm.ask(question, identifier: "aere.thread.bringIn", deleteTitle: "Bring In", destructive: false, at: place) { [weak self] in
                 Task { @MainActor [weak self] in
                     let result = await ProjectThreadMerge.bringIn(source)
                     self?.saidBringIn(result, source: source, key: id.key, chat: chat)
@@ -139,6 +139,10 @@ extension BrowserWindowController {
             ProjectThreadMerge.forget(key)
             rootView.pageNotice.show("Brought \(source.label)'s \(commits) commit\(commits == 1 ? "" : "s") into \(target) in \(where_).", kind: .saved)
             if let chat { ProjectInbox.tellCoordinator(about: chat, what: "had its work brought into \(target) by the person", text: source.branch) }
+            // (Play-test, PR 235) The folder's branch moved: the other threads' lines are checked against it again.
+            if let space = chat?.projectSpaceID ?? ProjectChatStore.record(key)?.projectID {
+                Task { await ProjectThreadMerge.recheckThreads(in: space, except: key) }
+            }
         case .nothingToBring:
             ProjectThreadMerge.forget(key)
             rootView.pageNotice.show("There's nothing new on \(source.branch) to bring in.", kind: .info)

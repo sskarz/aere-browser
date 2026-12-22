@@ -166,11 +166,14 @@ extension AgentPaneE2ETests {
         _ = await projectCall(try projectMCP(one), "report", ["text": "Rewritten."])
         _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: one.projectKey) != nil }
         XCTAssertEqual(ProjectThreadMerge.check(of: one.projectKey)?.line, "Merges cleanly into main; conflicts with t2 in README.md")
+        // (Play-test, PR 235) t2, which hasn't reported, is checked again too: its line names the clash with t1 at once.
+        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: two.projectKey) != nil }
+        XCTAssertEqual(ProjectThreadMerge.check(of: two.projectKey)?.line, "Merges cleanly into main; conflicts with t1 in README.md")
 
         // main moved on in the real folder: t2 conflicts with it too.
         try commit("# Main's own\n", to: "README.md", in: git, message: "Main's README")
         _ = await projectCall(try projectMCP(two), "report", ["text": "Shortened."])
-        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: two.projectKey) != nil }
+        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: two.projectKey)?.conflicts.isEmpty == false }
         let check = try XCTUnwrap(ProjectThreadMerge.check(of: two.projectKey))
         XCTAssertEqual(check.line, "Conflicts with main in README.md; conflicts with t1 in README.md")
         let row = ProjectThreadsModel.build(for: space.id, shown: nil).rows.first { $0.threadID == "t2" }

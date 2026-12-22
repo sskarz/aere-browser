@@ -159,7 +159,22 @@ enum ProjectThreadMerge {
         return check
     }
 
-    /// After a thread reported: its check again; the row, list_threads and (when it changed) the coordinator get it.
+    /// After a thread reported: its check again, and (play-test, PR 235) every other open copy thread's of the project,
+    /// whose clash with this one's new commits (or with a branch just brought in) would else stay unsaid.
+    static func recheck(_ chat: AgentPaneChat, andOthers: Bool) async {
+        await recheck(chat)
+        guard andOthers, let space = chat.projectSpaceID else { return }
+        await recheckThreads(in: space, except: chat.projectKey)
+    }
+
+    /// Every open copy thread of `space` checked again (after Bring In moved the folder's branch).
+    static func recheckThreads(in space: UUID, except key: UUID? = nil) async {
+        for other in ProjectSpaces.activeThreads(in: space) where other.projectKey != key && source(of: other) != nil {
+            await recheck(other)
+        }
+    }
+
+    /// One thread's check again; the row, list_threads and (when it changed) the coordinator get it.
     static func recheck(_ chat: AgentPaneChat) async {
         guard let source = source(of: chat), let space = chat.projectSpaceID else { return }
         let key = chat.projectKey

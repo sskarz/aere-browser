@@ -203,13 +203,13 @@ struct ProjectThreadsModel: Equatable {
         return "Resolved · " + note
     }
 
-    /// (2026-12-18, thread safety PR 2) A row's line with what Aere noticed: a file another thread also changed or the real
-    /// folder changed (first), a conflict (first), or that its branch merges cleanly (last, once it stopped working).
+    /// (2026-12-18, thread safety PR 2) A row's line with what Aere noticed, first (the row shows two lines): a file another
+    /// thread also changed or the real folder changed, a conflict, or (once it stopped working) that its branch merges cleanly.
     @MainActor static func withSafetyMarks(_ line: String, of key: UUID, working: Bool, resolved: Bool = false) -> String {
         var line = line
         if let check = ProjectThreadMerge.check(of: key) {
             let clean = check.conflicts.isEmpty && check.others.isEmpty
-            if !clean { line = check.line + " · " + line } else if !working { line += " · " + check.line }
+            if !clean || !working { line = check.line + " · " + line }
         }
         // A resolved thread's warnings are over (its work is checked or brought in from here).
         if !resolved, let alert = ProjectThreadEdits.alert(of: key) { line = alert + " · " + line }
