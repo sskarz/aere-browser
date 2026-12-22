@@ -215,7 +215,8 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
     }
 
     private static func machines() async -> [Found] {
-        let names = await Task.detached { RemoteGuideLinks.sshHosts() }.value
+        let isUITesting = AereLaunchOptions.current.isUITesting
+        let names = isUITesting ? [] : await Task.detached { RemoteGuideLinks.sshHosts() }.value
         var found = names.map { Found(title: $0, note: "From your SSH settings.", address: $0) }
         if RemoteChecks.override == nil, let answer = await RemoteCommand.tailscale(["status", "--json"]) {
             for machine in RemoteSSH.tailscaleMachines(inStatus: answer.output) where !names.contains(machine.address) {
@@ -413,9 +414,9 @@ enum RemoteGuideLinks {
         return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
     }
 
-    /// The names in the person's `~/.ssh/config`.
+    /// The names in the person's `~/.ssh/config`. Off the main thread, so the caller checks for a UI test session.
     nonisolated static func sshHosts() -> [String] {
-        guard !AereBuildIdentity.isTestProcess, !AereLaunchOptions.current.isUITesting else { return [] }
+        guard !AereBuildIdentity.isTestProcess else { return [] }
         let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh", isDirectory: true)
         func text(_ url: URL) -> String? { (try? Data(contentsOf: url)).map { String(decoding: $0.prefix(200_000), as: UTF8.self) } }
         guard let config = text(folder.appendingPathComponent("config")) else { return [] }

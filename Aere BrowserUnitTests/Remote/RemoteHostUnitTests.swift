@@ -35,7 +35,7 @@ final class RemoteHostUnitTests: XCTestCase {
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let isJoined = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { name in
-                bind(server, name, length) == 0 && listen(server, 1) == 0 && getsockname(server, name, &length) == 0 && connect(client, name, length) == 0
+                Darwin.bind(server, name, length) == 0 && listen(server, 1) == 0 && getsockname(server, name, &length) == 0 && connect(client, name, length) == 0
             }
         }
         XCTAssertTrue(isJoined)
