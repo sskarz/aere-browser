@@ -1,0 +1,76 @@
+2026-12-21 22:32:52 aere 1.0.0 running: no
+2026-12-21 22:32:52 safari 27.3 running: 11674
+2026-12-21 22:32:52 chrome 159.0.8154.113 running: 74218
+2026-12-21 22:32:52 firefox 162.0.1 running: 74274
+2026-12-21 22:32:52 zen 1.27.1b running: 74399
+2026-12-21 22:32:52 helium 0.23.4.1 running: 74458
+2026-12-21 22:32:52 ardia 0.2.52 running: 74535
+2026-12-21 22:32:52 dia 1.62.2 running: 71191
+2026-12-21 22:32:52 aside 2.0.2651.161 running: 73469
+2026-12-21 22:32:52 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-21 22:32:52 load { 2.57 2.55 3.49 } free memory 71 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-21 22:32:52 quiet: a system dialog is on screen
+2026-12-21 22:40:02 aere 1.0.0 running: no
+2026-12-21 22:40:03 safari 27.3 running: 11674
+2026-12-21 22:40:03 chrome 159.0.8154.113 running: 74218
+2026-12-21 22:40:03 firefox 162.0.1 running: 74274
+2026-12-21 22:40:03 zen 1.27.1b running: 74399
+2026-12-21 22:40:03 helium 0.23.4.1 running: 74458
+2026-12-21 22:40:03 ardia 0.2.52 running: 74535
+2026-12-21 22:40:03 dia 1.62.2 running: 71191
+2026-12-21 22:40:03 aside 2.0.2651.161 running: 73469
+2026-12-21 22:40:03 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-21 22:40:03 load { 5.07 3.89 3.69 } free memory 68 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-21 22:40:03 quiet: a system dialog is on screen
+2026-12-21 22:40:03 quit safari (pid 11674): {"ok":true}
+2026-12-21 22:40:03 quit chrome (pid 74218): {"ok":true}
+2026-12-21 22:40:04 quit firefox (pid 74274): {"ok":true}
+2026-12-21 22:40:04 quit zen (pid 74399): {"ok":true}
+2026-12-21 22:40:04 quit helium (pid 74458): {"ok":true}
+2026-12-21 22:40:04 quit ardia (pid 74535): {"ok":true}
+2026-12-21 22:40:04 quit dia (pid 71191): {"ok":true}
+2026-12-21 22:40:04 quit aside (pid 73469): {"ok":true}
+2026-12-21 22:40:05 all browsers are closed
+2026-12-21 22:40:05 waiting: load 4
+2026-12-21 22:41:36 NOTE preflight-launch: a system prompt is on screen (this row sends no keys or clicks)
+2026-12-21 22:41:37 start preflight-launch: free memory 77 %, swap 0.25M
+2026-12-21 22:41:39 end preflight-launch exit 1
+2026-12-21 22:41:39 a system prompt is on screen: the tab-key proof waits; run preflight again once it is gone
+2026-12-21 22:41:39 read /tmp/aere-bench/new-mini/preflight-*/summary.md before starting run
+2026-12-21 22:41:52 aere 1.0.0 running: no
+2026-12-21 22:41:52 safari 27.3 running: no
+2026-12-21 22:41:52 chrome 159.0.8154.113 running: no
+2026-12-21 22:41:52 firefox 162.0.1 running: no
+2026-12-21 22:41:52 zen 1.27.1b running: no
+2026-12-21 22:41:52 helium 0.23.4.1 running: no
+2026-12-21 22:41:52 ardia 0.2.52 running: no
+2026-12-21 22:41:52 dia 1.62.2 running: no
+2026-12-21 22:41:52 aside 2.0.2651.161 running: no
+2026-12-21 22:41:52 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-21 22:41:52 load { 1.63 3.06 3.39 } free memory 77 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-21 22:41:52 quiet: a system dialog is on screen
+2026-12-21 22:41:53 all browsers are closed
+2026-12-21 22:42:54 NOTE preflight-launch: a system prompt is on screen (this row sends no keys or clicks)
+2026-12-21 22:42:54 start preflight-launch: free memory 77 %, swap 0.25M
+2026-12-21 22:55:42 end preflight-launch exit 0
+2026-12-21 22:55:42 a system prompt is on screen: the tab-key proof waits; run preflight again once it is gone
+2026-12-21 22:55:42 read /tmp/aere-bench/new-mini/preflight-*/summary.md before starting run
+2026-12-21 22:55:58 aere 1.0.0 running: no
+2026-12-21 22:55:58 safari 27.3 running: no
+2026-12-21 22:55:58 chrome 159.0.8154.113 running: no
+2026-12-21 22:55:58 firefox 162.0.1 running: no
+2026-12-21 22:55:59 zen 1.27.1b running: no
+2026-12-21 22:55:59 helium 0.23.4.1 running: no
+2026-12-21 22:55:59 ardia 0.2.52 running: no
+2026-12-21 22:55:59 dia 1.62.2 running: no
+2026-12-21 22:55:59 aside 2.0.2651.161 running: no
+2026-12-21 22:55:59 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-21 22:55:59 load { 4.87 3.53 3.10 } free memory 79 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-21 22:55:59 quiet: a system dialog is on screen
+2026-12-21 22:56:00 all browsers are closed
+2026-12-21 22:56:00 waiting: load 4
+2026-12-21 22:57:31 NOTE launch-r1: a system prompt is on screen (this row sends no keys or clicks)
+2026-12-21 22:57:31 start launch-r1: free memory 79 %, swap 0.25M
+2026-12-21 23:07:32 end launch-r1 exit 0
+2026-12-21 23:08:32 NOTE speedometer-r1: a system prompt is on screen (this row sends no keys or clicks)
+2026-12-21 23:08:33 start speedometer-r1: free memory 81 %, swap 0.25M

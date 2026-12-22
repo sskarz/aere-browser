@@ -1,0 +1,295 @@
+{
+ "written": "2026-12-22T03:13:49",
+ "browsers": [
+  "aere",
+  "safari",
+  "chrome",
+  "firefox",
+  "zen",
+  "helium",
+  "ardia",
+  "dia",
+  "aside"
+ ],
+ "method": "docs/features/benchmark-2026-12-18-plan.md (Ardia-comparable rows)",
+ "rows": [
+  {
+   "id": "launch-link",
+   "label": "Cold launch \u2192 page painted (link opened from another app)",
+   "unit": "ms",
+   "browsers": {
+    "aere": {
+     "median": 531.0,
+     "min": 531.0,
+     "max": 531.0,
+     "n": 1
+    },
+    "safari": {
+     "median": 937.6,
+     "min": 937.6,
+     "max": 937.6,
+     "n": 1
+    },
+    "chrome": {
+     "median": 545.4,
+     "min": 545.4,
+     "max": 545.4,
+     "n": 1
+    },
+    "firefox": {
+     "median": 1016.7,
+     "min": 1016.7,
+     "max": 1016.7,
+     "n": 1
+    },
+    "zen": {
+     "median": 1157.6,
+     "min": 1157.6,
+     "max": 1157.6,
+     "n": 1
+    },
+    "helium": {
+     "median": 599.7,
+     "min": 599.7,
+     "max": 599.7,
+     "n": 1
+    },
+    "ardia": {
+     "median": 1633.9,
+     "min": 1633.9,
+     "max": 1633.9,
+     "n": 1
+    },
+    "dia": {
+     "median": 1174.1,
+     "min": 1174.1,
+     "max": 1174.1,
+     "n": 1
+    },
+    "aside": {
+     "median": 10699.3,
+     "min": 10699.3,
+     "max": 10699.3,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "launch-window",
+   "label": "Cold launch \u2192 window on screen",
+   "unit": "ms",
+   "browsers": {
+    "aere": {
+     "median": 491.45,
+     "min": 451.9,
+     "max": 531.0,
+     "n": 2
+    },
+    "safari": {
+     "median": 937.6,
+     "min": 937.6,
+     "max": 937.6,
+     "n": 1
+    },
+    "chrome": {
+     "median": 515.0,
+     "min": 484.6,
+     "max": 545.4,
+     "n": 2
+    },
+    "firefox": {
+     "median": 999.5,
+     "min": 982.3,
+     "max": 1016.7,
+     "n": 2
+    },
+    "zen": {
+     "median": 1123.6,
+     "min": 1123.6,
+     "max": 1123.6,
+     "n": 1
+    },
+    "helium": {
+     "median": 552.45,
+     "min": 505.2,
+     "max": 599.7,
+     "n": 2
+    },
+    "ardia": {
+     "median": 1097.45,
+     "min": 561.0,
+     "max": 1633.9,
+     "n": 2
+    },
+    "dia": {
+     "median": 1174.1,
+     "min": 1174.1,
+     "max": 1174.1,
+     "n": 1
+    },
+    "aside": {
+     "median": 6409.25,
+     "min": 2136.8,
+     "max": 10681.7,
+     "n": 2
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "launch-restore",
+   "label": "Cold launch \u2192 restored tab painted",
+   "unit": "ms",
+   "browsers": {
+    "aere": {
+     "median": 468.7,
+     "min": 468.7,
+     "max": 468.7,
+     "n": 1
+    },
+    "chrome": {
+     "median": 484.6,
+     "min": 484.6,
+     "max": 484.6,
+     "n": 1
+    },
+    "firefox": {
+     "median": 982.3,
+     "min": 982.3,
+     "max": 982.3,
+     "n": 1
+    },
+    "helium": {
+     "median": 505.2,
+     "min": 505.2,
+     "max": 505.2,
+     "n": 1
+    },
+    "ardia": {
+     "median": 561.0,
+     "min": 561.0,
+     "max": 561.0,
+     "n": 1
+    },
+    "aside": {
+     "median": 2136.8,
+     "min": 2136.8,
+     "max": 2136.8,
+     "n": 1
+    }
+   },
+   "notes": {
+    "safari": "Safari runs on the owner's own profile and restores its last session only with Settings > General > Safari opens with: All windows from last session; the harness never changes a setting, so this row is not measured",
+    "zen": "the restored tab did not paint within 20 s",
+    "dia": "the restored tab did not paint within 20 s"
+   }
+  },
+  {
+   "id": "launch-link-fcp",
+   "label": "x: cold launch (link) \u2192 page's own FCP",
+   "unit": "ms",
+   "browsers": {
+    "aere": {
+     "median": 418.0,
+     "min": 418.0,
+     "max": 418.0,
+     "n": 1
+    },
+    "safari": {
+     "median": 856.2,
+     "min": 856.2,
+     "max": 856.2,
+     "n": 1
+    },
+    "chrome": {
+     "median": 515.0,
+     "min": 515.0,
+     "max": 515.0,
+     "n": 1
+    },
+    "firefox": {
+     "median": 969.1,
+     "min": 969.1,
+     "max": 969.1,
+     "n": 1
+    },
+    "zen": {
+     "median": 1058.1,
+     "min": 1058.1,
+     "max": 1058.1,
+     "n": 1
+    },
+    "helium": {
+     "median": 560.0,
+     "min": 560.0,
+     "max": 560.0,
+     "n": 1
+    },
+    "ardia": {
+     "median": 1624.9,
+     "min": 1624.9,
+     "max": 1624.9,
+     "n": 1
+    },
+    "dia": {
+     "median": 1123.9,
+     "min": 1123.9,
+     "max": 1123.9,
+     "n": 1
+    },
+    "aside": {
+     "median": 10663.2,
+     "min": 10663.2,
+     "max": 10663.2,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "launch-restore-fcp",
+   "label": "x: cold launch (restore) \u2192 page's own FCP",
+   "unit": "ms",
+   "browsers": {
+    "aere": {
+     "median": 419.5,
+     "min": 419.5,
+     "max": 419.5,
+     "n": 1
+    },
+    "chrome": {
+     "median": 438.2,
+     "min": 438.2,
+     "max": 438.2,
+     "n": 1
+    },
+    "firefox": {
+     "median": 929.8,
+     "min": 929.8,
+     "max": 929.8,
+     "n": 1
+    },
+    "helium": {
+     "median": 464.0,
+     "min": 464.0,
+     "max": 464.0,
+     "n": 1
+    },
+    "ardia": {
+     "median": 552.7,
+     "min": 552.7,
+     "max": 552.7,
+     "n": 1
+    },
+    "aside": {
+     "median": 2107.0,
+     "min": 2107.0,
+     "max": 2107.0,
+     "n": 1
+    }
+   },
+   "notes": {}
+  }
+ ]
+}
