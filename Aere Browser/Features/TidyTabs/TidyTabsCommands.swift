@@ -159,7 +159,8 @@ extension BrowserWindowController {
         let space = currentSpace
         // More tabs than the calls can cover (10 calls of 40): the first (newest) ones are tidied, and the notice says so;
         // before, the run failed whole with "Couldn't tidy these tabs" (QA finding).
-        let everyCandidate = workspace.tidyCandidates(in: space)
+        let agentTabs = Set(ProjectSpaces.agentTabs(for: space, in: self).ids)
+        let everyCandidate = workspace.tidyCandidates(in: space, excluding: agentTabs)
         let limit = TidyTabsPlanner.maxTabsPerCall * TidyTabsPlanner.maxCalls
         let candidates = Array(everyCandidate.prefix(limit))
         tidy.truncatedFrom = everyCandidate.count > limit ? everyCandidate.count : nil
@@ -258,8 +259,9 @@ extension BrowserWindowController {
         }
         // Tabs opened, closed, moved or excluded while the model worked: the plan is for a sidebar that is gone. A title or
         // host that changed (a page finished loading) is not a structure change: the ids are the stamp (#710).
+        let candidateIDs = candidates.map(\.item.id)
         guard workspace.tidyStampIsCurrent(stamp), currentSpaceID == space.id,
-              workspace.tidyCandidates(in: space).prefix(candidates.count).map(\.item.id) == candidates.map(\.item.id) else {
+              workspace.tidyCandidates(in: space).map(\.item.id).filter(Set(candidateIDs).contains) == candidateIDs else {
             end(.changedMeanwhile, batches: outcome.batches)
             rootView.pageNotice.show("Your tabs changed while tidying. Nothing moved.", kind: .problem)
             return

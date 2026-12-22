@@ -63,7 +63,9 @@ extension BrowserWindowController {
         if side == .tabs {
             if hasAgentPaneController { agentPaneController.leaveDesk() }
             // A tab of the thread in front stays in front (it is now in the open "Agent tabs" folder).
-            if let selectedItemID, ProjectSpaces.chat(owningTab: selectedItemID) != nil { agentTabsFolderExpanded = true }
+            if let selectedItemID, ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selectedItemID) {
+                agentTabsFolderExpanded = true
+            }
         } else {
             let pane = agentPaneController
             pane.openAsDesk()
@@ -152,9 +154,9 @@ extension BrowserWindowController {
 
     // MARK: The Tabs side's "Agent tabs" folder
 
-    /// The folder row and (when open) the agent tabs under it, for the Tabs side's Today. None when no agent opened a tab.
-    func agentTabsFolderRows(for space: Space) -> [SidebarContent.PinnedRow] {
-        let (ids, _) = ProjectSpaces.agentTabs(for: space, in: self)
+    /// The folder row and (when open) the agent tabs under it (`ids`, `ProjectSpaces.agentTabs`), for the Tabs side's Today.
+    /// None when no agent opened a tab.
+    func agentTabsFolderRows(_ ids: [UUID], in space: Space) -> [SidebarContent.PinnedRow] {
         guard !ids.isEmpty else { return [] }
         // (Review) That Space's own state: the swipe preview builds a neighbouring Space's rows too.
         let expanded = agentTabsFolderOpenIn.contains(space.id)
@@ -170,6 +172,27 @@ extension BrowserWindowController {
             rows.append(.init(id: id, kind: .tab(tab), depth: 1))
         }
         return rows
+    }
+
+    /// The selection moved to an agent's tab by any path (the tab in front closed, a Space came back): the folder opens, so
+    /// the selected row is in sight. Only when it moves: the person can close the folder over the selected tab.
+    func openAgentTabsFolderForNewSelection() {
+        guard projectSide == .tabs, let selected = selectedItemID,
+              agentTabsFolderLastSelection[currentSpaceID] != selected else { return }
+        agentTabsFolderLastSelection[currentSpaceID] = selected
+        if ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selected) { agentTabsFolderExpanded = true }
+    }
+
+    /// An agent's tab dropped loose in Today would stay in the "Agent tabs" folder, so that drop isn't offered. Pinned,
+    /// Favorites, a folder of the person's and another Space take it.
+    func staysInAgentTabs(_ id: UUID, droppedOn target: SidebarDropTarget) -> Bool {
+        let isLoose: Bool = switch target {
+        case .section(let section, _): section == .today
+        case .before(let anchor), .after(let anchor):
+            workspace.items[anchor].map { $0.section == .today && $0.parentID == nil } ?? false
+        case .intoFolder, .space: false
+        }
+        return isLoose && ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id)
     }
 
     func toggleAgentTabsFolder() {

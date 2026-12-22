@@ -76,6 +76,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         get { agentTabsFolderOpenIn.contains(currentSpaceID) }
         set { if newValue { agentTabsFolderOpenIn.insert(currentSpaceID) } else { agentTabsFolderOpenIn.remove(currentSpaceID) } }
     }
+    /// The tab each Space had selected when its sidebar was last built (`openAgentTabsFolderForNewSelection`).
+    var agentTabsFolderLastSelection: [UUID: UUID] = [:]
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     /// (Learn Aere) The Learn Aere tab, Cue's card and the five moves (BrowserWindowController+Learn).
@@ -437,7 +439,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M9) Drag and drop. (M15a) Also from other windows, into the page card and out of the app.
         sidebar.canDrop = { [weak self] id, target in
             guard let self else { return false }
-            return self.workspace.canDrop(id, on: target, in: self.currentSpace,
+            return !self.staysInAgentTabs(id, droppedOn: target)
+                && self.workspace.canDrop(id, on: target, in: self.currentSpace,
                                           foreign: self.rootView.sidebar.dragState?.isForeign == true)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
@@ -550,7 +553,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         learn.isFront = false
         windowTabs.select(id)
         // (Flip side) An agent's tab selected on the Tabs side opens the "Agent tabs" folder it sits in.
-        if projectSide == .tabs, ProjectSpaces.chat(owningTab: id) != nil {
+        if projectSide == .tabs, ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id) {
             agentTabsFolderExpanded = true
         }
         reloadSidebar()
@@ -1732,6 +1735,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M15b) New, moved tabs → tabs.onCreated / onMoved.
         AereAppController.shared.contentServices?.extensions.syncTabs(of: self)
         let space = currentSpace
+        openAgentTabsFolderForNewSelection()
         var content = sidebarContent(for: space)
         content.profileName = currentProfile?.name ?? ""
         content.selectedID = isShowingAgentChat ? agentChatRowID : isShowingLearn ? learn.rowID : selectedItemID
@@ -1778,11 +1782,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Project Spaces, step 2) A project's agent tabs sit with their thread, not in Today. (Flip side) On the Tabs
         // side they are tucked into one "Agent tabs" folder at the top of Today.
         content.project = ProjectSpaces.sectionModel(for: space, in: self)
-        let threadTabs = content.project == nil ? [] : ProjectSpaces.threadTabIDs(for: space, in: self)
-        if content.project?.side == .tabs { content.today += agentTabsFolderRows(for: space) }
+        // (2026-12-22) One list for both, whatever data the tabs use: a tab in both places has one row view, which is drawn
+        // at the second and leaves a row's gap at the first.
+        let folded = ProjectSpaces.agentTabs(for: space, in: self).ids
+        let foldedIDs = Set(folded)
+        if content.project?.side == .tabs { content.today += agentTabsFolderRows(folded, in: space) }
         content.today += workspace.todayTree(in: space).compactMap { entry in
             let item = entry.item
-            if item.kind == .tab, item.dataProfileID != nil, threadTabs.contains(item.id) { return nil }
+            if foldedIDs.contains(item.id) { return nil }
             switch item.kind {
             case .easel: return .init(id: item.id, kind: .easel(name: item.title), depth: entry.depth)
             case .note: return .init(id: item.id, kind: .note(name: item.title), depth: entry.depth)
