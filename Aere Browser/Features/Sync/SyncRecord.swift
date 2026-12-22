@@ -120,7 +120,7 @@ nonisolated struct SyncPayload: Equatable, Sendable {
     static let orderField = "order"
 
     /// Goes up only for a change an older Aere would get wrong. New fields and kinds don't need it.
-    static let currentVersion = 1
+    nonisolated static let currentVersion = 1
     var version = currentVersion
     var fields: [String: SyncField] = [:]
 
@@ -154,6 +154,17 @@ nonisolated struct SyncPayload: Equatable, Sendable {
 
     mutating func delete(_ stamp: SyncStamp) { gone = Gone(seen: lastStamp, at: stamp) }
 
+    /// What a deleted thing said.
+    private static let words = ["url", "title", "name", "keyword", "template", "pattern"]
+    var hasWords: Bool { Self.words.contains { self[$0] != nil } }
+
+    /// Only that it was deleted stays. After this an older change on a Mac that was away doesn't bring it back.
+    mutating func forgetWords(_ stamp: SyncStamp) {
+        guard let gone else { return }
+        for field in Self.words where self[field] != nil { set(field, nil, stamp) }
+        self.gone = Gone(seen: max(stamp, gone.seen), at: gone.at)
+    }
+
     func merged(with other: SyncPayload) -> SyncPayload {
         var result = self
         result.version = max(version, other.version)
@@ -175,6 +186,12 @@ extension SyncPayload: Codable {
     nonisolated init(from decoder: any Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         version = try box.decode(Int.self, forKey: .version)
+        // Whatever a newer Aere made of the rest, this one leaves the record alone.
+        if version > Self.currentVersion {
+            gone = try? box.decodeIfPresent(Gone.self, forKey: .gone)
+            fields = (try? box.decode([String: SyncField].self, forKey: .fields)) ?? [:]
+            return
+        }
         gone = try box.decodeIfPresent(Gone.self, forKey: .gone)
         if let stamps = gone, stamps.seen.ms < 0 || stamps.at.ms < 0 || max(stamps.seen.ms, stamps.at.ms) > SyncStamp.maxMs {
             throw DecodingError.dataCorruptedError(forKey: .gone, in: box, debugDescription: "time out of range")

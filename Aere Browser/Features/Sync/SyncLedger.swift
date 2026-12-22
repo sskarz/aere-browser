@@ -96,7 +96,7 @@ nonisolated struct SyncLedger: Sendable {
     private mutating func put(_ record: SyncRecord, saving: Bool = true) {
         if saving, records[record.name] == record { return }
         if let kind = record.kind {
-            if let old = records[record.name], old.localID != record.localID { names[kind]?[old.localID] = nil }
+            if let old = records[record.name], old.localID != record.localID, names[kind]?[old.localID] == record.name { names[kind]?[old.localID] = nil }
             names[kind, default: [:]][record.localID] = record.name
         }
         records[record.name] = record
@@ -104,6 +104,14 @@ nonisolated struct SyncLedger: Sendable {
             unsaved.insert(record.name)
             revision += 1
         }
+    }
+
+    /// Takes this Mac's id from another record that has it: a Mac whose files were copied from this one sends things under ids
+    /// that were matched with something else here.
+    private mutating func free(_ kind: SyncKind, _ localID: String, for name: String) {
+        guard let holder = names[kind]?[localID], holder != name, var record = records[holder] else { return }
+        record.localID = UUID().uuidString
+        put(record)
     }
 
     mutating func takeUnsaved() -> [SyncRecord] {
@@ -239,15 +247,23 @@ nonisolated struct SyncLedger: Sendable {
             // Something in it can't be read. It stays as it is in iCloud, and this Mac's own copy goes there again.
             if var record = records[name] {
                 record.server = server
+                record.needsUpload = !record.payload.needsNewerAere
                 put(record)
             }
             return false
         }
-        var record = records[name] ?? SyncRecord(name: name, localID: SyncKind.parse(name)?.id ?? name, payload: SyncPayload(version: payload.version))
+        var record: SyncRecord
+        if let known = records[name] {
+            record = known
+        } else {
+            let own = SyncKind.parse(name)
+            let isTaken = own.map { names[$0.kind]?[$0.id] != nil } ?? false
+            record = SyncRecord(name: name, localID: isTaken ? UUID().uuidString : own?.id ?? name, payload: SyncPayload(version: payload.version))
+        }
         record.payload = record.payload.merged(with: payload)
         record.server = server
         // What was changed here and iCloud doesn't have goes out again.
-        record.needsUpload = record.payload != payload
+        record.needsUpload = record.payload != payload && !record.payload.needsNewerAere
         put(record)
         return true
     }
@@ -276,20 +292,31 @@ nonisolated struct SyncLedger: Sendable {
     /// Decides what every Mac has to decide the same way once both sides' changes are in: a Space someone still put a tab in
     /// isn't deleted, and two Spaces with one name get two.
     mutating func settle(now: Date) {
-        var changed = true
-        while changed {
-            changed = false
-            for record in records.values where record.isAlive {
-                guard let kind = record.kind, kind == .item || kind == .space else { continue }
-                for (field, target) in kind.references {
-                    guard let id = record.payload[field], var holder = records[target.recordName(id)], holder.payload.isDeleted else { continue }
-                    holder.payload.set(SyncPayload.backField, "1", clock.stamp(after: holder.payload, now: now))
-                    holder.needsUpload = true
-                    put(holder)
-                    changed = true
-                }
+        // Only what an item really is in counts (`wanted`): a tab that was moved into a folder may still name the Space it was in.
+        while true {
+            let named = records.values.filter { $0.isAlive && $0.kind == .item && $0.payload["section"] != "favorite" }.compactMap { $0.payload["parent"] }
+            var isAnyBack = false
+            for id in Set(named) {
+                guard let folder = records[SyncKind.item.recordName(id)], folder.payload["type"] == "folder", folder.payload["section"] != "favorite" else { continue }
+                if revive(folder.name, now: now) { isAnyBack = true }
+            }
+            if !isAnyBack { break }
+        }
+        let folders = aliveFolders
+        var spaces = Set<String>(), profiles = Set<String>()
+        for record in records.values where record.isAlive && record.kind == .item {
+            if record.payload["section"] == "favorite" {
+                if let profile = record.payload["profile"] { profiles.insert(profile) }
+            } else if let space = (holders(record, folders).last ?? record).payload["space"] {
+                spaces.insert(space)
             }
         }
+        for id in spaces { revive(SyncKind.space.recordName(id), now: now) }
+        for record in records.values where record.isAlive && record.kind == .space {
+            if let profile = record.payload["profile"] { profiles.insert(profile) }
+        }
+        for id in profiles { revive(SyncKind.profile.recordName(id), now: now) }
+        forgetOldWords(now: now)
         for kind in [SyncKind.profile, .space] {
             let alive = records.values.filter { $0.kind == kind && $0.isAlive }.sorted { $0.name < $1.name }
             var taken = Set(alive.compactMap { $0.payload["name"]?.lowercased() })
@@ -308,32 +335,62 @@ nonisolated struct SyncLedger: Sendable {
         }
     }
 
+    /// Whether it was deleted and is back.
+    @discardableResult
+    private mutating func revive(_ name: String, now: Date) -> Bool {
+        guard var record = records[name], record.payload.isDeleted, !record.payload.needsNewerAere else { return false }
+        record.payload.set(SyncPayload.backField, "1", clock.stamp(after: record.payload, now: now))
+        guard !record.payload.isDeleted else { return false }
+        record.needsUpload = true
+        put(record)
+        return true
+    }
+
+    /// As long as the Library keeps deleted tabs, Put It Back and a Mac that was away can want them again. Then their addresses
+    /// and names go from iCloud. (A profile stays on the Macs that have it.)
+    static let keepsDeletedFor: TimeInterval = 30 * 86_400
+
+    private mutating func forgetOldWords(now: Date) {
+        let limit = Int64((now.timeIntervalSince1970 - Self.keepsDeletedFor) * 1000)
+        for var record in records.values where record.payload.isDeleted && !record.isHere && !record.payload.needsNewerAere && record.kind != .profile {
+            guard let gone = record.payload.gone, gone.at.ms < limit, record.payload.hasWords else { continue }
+            record.payload.forgetWords(clock.stamp(after: record.payload, now: now))
+            record.needsUpload = true
+            put(record)
+        }
+    }
+
+    private var aliveFolders: Set<String> {
+        Set(records.values.lazy.filter { $0.isAlive && $0.kind == .item && $0.payload["type"] == "folder" }.map(\.name))
+    }
+
+    /// The folders around an item, from the nearest. Two Macs can have put two folders into each other: the chain ends
+    /// where it would start over, at the same folder on every Mac.
+    private func holders(_ record: SyncRecord, _ folders: Set<String>) -> [SyncRecord] {
+        var chain: [SyncRecord] = []
+        var names: [String] = [record.name]
+        var current = record
+        while let parent = current.payload["parent"].map(SyncKind.item.recordName), folders.contains(parent), let next = records[parent],
+              next.payload["section"] != "favorite" {
+            if let start = names.firstIndex(of: parent) {
+                // A ring: its first folder by name is the one at the top.
+                let ring = Array(names[start...])
+                let top = ring.min()!
+                guard let cut = names.firstIndex(of: top) else { break }
+                return Array(chain.prefix(cut))
+            }
+            chain.append(next)
+            names.append(parent)
+            current = next
+        }
+        return chain
+    }
+
     /// How things should be on this Mac, with this Mac's ids. Leaves out what can't be shown yet (a tab whose Space hasn't
     /// arrived).
     private func wanted(_ parts: Set<SyncPart>) -> [SyncEntity] {
         let alive = records.values.filter { $0.isAlive && ($0.kind?.part.map(parts.contains) ?? false) }
-        let folders = Set(alive.lazy.filter { $0.kind == .item && $0.payload["type"] == "folder" }.map(\.name))
-        /// The folders around an item, from the nearest. Two Macs can have put two folders into each other: the chain ends
-        /// where it would start over, at the same folder on every Mac.
-        func holders(_ record: SyncRecord) -> [SyncRecord] {
-            var chain: [SyncRecord] = []
-            var names: [String] = [record.name]
-            var current = record
-            while let parent = current.payload["parent"].map(SyncKind.item.recordName), folders.contains(parent), let next = records[parent],
-                  next.payload["section"] != "favorite" {
-                if let start = names.firstIndex(of: parent) {
-                    // A ring: its first folder by name is the one at the top.
-                    let ring = Array(names[start...])
-                    let top = ring.min()!
-                    guard let cut = names.firstIndex(of: top) else { break }
-                    return Array(chain.prefix(cut))
-                }
-                chain.append(next)
-                names.append(parent)
-                current = next
-            }
-            return chain
-        }
+        let folders = aliveFolders
         var result: [(entity: SyncEntity, depth: Int, place: String, name: String)] = []
         for record in alive {
             guard let kind = record.kind else { continue }
@@ -353,7 +410,7 @@ nonisolated struct SyncLedger: Sendable {
                     fields["parent"] = .some(nil)
                     list = "favorite|\(localID(.profile, profile))"
                 } else {
-                    let around = holders(record)
+                    let around = holders(record, folders)
                     // What is in a folder is in the folder's Space, wherever another Mac put the folder.
                     guard let space = (around.last ?? record).payload["space"], isAlive(.space, space) else { continue }
                     fields["space"] = space
@@ -470,6 +527,8 @@ nonisolated struct SyncLedger: Sendable {
 
     /// `entity` and the record in iCloud are the same thing. iCloud's version wins.
     mutating func match(_ entity: SyncEntity, with name: String) {
+        guard records[name] != nil else { return }
+        free(entity.kind, entity.id, for: name)
         guard var record = records[name] else { return }
         record.localID = entity.id
         record.isHere = true

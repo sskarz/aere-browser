@@ -339,15 +339,18 @@ final class BackupCenter {
                                 message: (BackupError.notFound(pending.backup).errorDescription ?? "") + " Nothing was changed."))
             return
         }
+        // (Sync) iCloud must not undo the restore, also when Aere ends in the middle of it.
+        AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
         do {
             let outcome = try BackupFiles.restore(backup: folder, storageRoot: storageRoot, backupsRoot: options.backupsRoot, now: Date())
             applySettings(from: folder, replacedFolder: outcome.replacedFolder, manifest: outcome.manifest)
-            // (Sync) After the settings, which start over: iCloud must not undo the restore.
+            // (Again: the settings started over.)
             AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
             let when = outcome.manifest.created.formatted(date: .abbreviated, time: .shortened)
             center.queue(Notice(title: "Backup restored",
                                 message: "Aere is showing your data from \(when). What you had before is kept in “\(outcome.replacedFolder.lastPathComponent)” next to your backups."))
         } catch {
+            AereSettings.shared.defaults.removeObject(forKey: SyncCenter.restoredKey)
             let why = (error as? BackupError)?.errorDescription ?? error.localizedDescription
             center.queue(Notice(title: "Backup not restored", message: why + (why.contains("not changed") ? "" : " Your current data was not changed.")))
         }

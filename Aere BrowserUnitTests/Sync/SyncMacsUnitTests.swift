@@ -250,6 +250,56 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(b.center.offReason, .backupRestored)
     }
 
+    // MARK: Found in review
+
+    func testAnotherAccountsCopyIsNeitherTakenNorDeleted() async throws {
+        let (a, _) = try await pair()
+        a.transport.accountID = "someone else"
+        let problem = await a.center.deleteCloudCopy()
+        XCTAssertEqual(problem, .otherAccount)
+        XCTAssertFalse(cloud.changes(since: 0).records.isEmpty)
+        try await a.relaunch()
+        // Someone else signs in between the question and the answer.
+        let c = try await mac("Third Mac")
+        _ = await c.center.look()
+        c.transport.accountID = "someone else"
+        do {
+            try await c.center.turnOn()
+            XCTFail("turned on for another account")
+        } catch SyncCenter.TurnOnError.accountChanged {}
+        XCTAssertFalse(c.center.isOn)
+    }
+
+    func testTurningOnAgainAfterTheCopyWasMadeAnewSendsEverything() async throws {
+        let (a, b) = try await pair()
+        ["bread", "news"].forEach { a.pin($0) }
+        rounds()
+        await a.center.turnOff()
+        let problem = await b.center.deleteCloudCopy()
+        XCTAssertNil(problem)
+        _ = b.workspace.delete(try XCTUnwrap(b.item("news")).id)
+        try await b.turnOn()
+        let backups = a.backups
+        try await a.turnOn()
+        rounds()
+        assertSame()
+        XCTAssertTrue(a.center.isOn)
+        XCTAssertEqual(a.backups, backups + 1)
+        XCTAssertNotNil(b.item("news"))
+    }
+
+    func testAnAddressKeepsItsSignInHere() async throws {
+        let (a, b) = try await pair()
+        let item = a.workspace.openTab(url: URL(string: "http://admin:pw@router.example/")!, in: a.home, after: nil, load: false)
+        a.workspace.pin(item.id)
+        rounds()
+        XCTAssertNil(b.item("router")?.url?.password)
+        TabTitleCenter.center(for: b.workspace).setName("Router", of: try XCTUnwrap(b.item("router")).id)
+        rounds()
+        assertSame()
+        XCTAssertEqual(a.item("router")?.url?.password, "pw")
+    }
+
     /// Three Macs, a few hundred random changes, connections that come and go: in the end all of them show the same.
     /// `AERE_FIRST_SEED=7 AERE_SEQUENCES=40 tools/unit.sh -only-testing:…` runs others.
     func testRandomChangesEndUpTheSameEverywhere() async throws {

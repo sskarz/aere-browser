@@ -126,7 +126,10 @@ extension Workspace {
             }
         }
         // Names are kept by profile, and a tab may have changed its profile. A window sees to it too, when there is one.
-        TabTitleCenter.center(for: self).sync()
+        let titles = TabTitleCenter.center(for: self)
+        titles.sync()
+        // Written at once: the names are taken as agreed from here on.
+        if plan.puts.contains(where: { $0.kind == .item && $0.fields["name"] != nil }) { titles.flush() }
     }
 }
 

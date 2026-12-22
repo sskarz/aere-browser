@@ -23,7 +23,7 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 - **A Space deleted elsewhere** goes, with a card that says so and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
 - **No connection, iCloud full, signed out:** everything goes on working, the page says what waits, and it goes out later. Another Apple Account signed in: sync stops until the person chooses, and nothing of one account goes to the other.
 - **A restored backup** turns sync off on that Mac. Otherwise iCloud would undo the restore, or the restore would bring back what was deleted since.
-- **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. "Use what's in iCloud" replaces this Mac's. A backup is made first either way; without one, nothing starts.
+- **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. "Use what's in iCloud" replaces this Mac's. A backup is made first either way, and also when sync is turned on again later; without one, nothing starts.
 - **A new Mac:** after the welcome screens, when iCloud has something, a card offers to bring it in.
 
 ## How it is made (`Features/Sync/`)
@@ -45,7 +45,9 @@ The agreed state is in the tables `sync_records` and `sync_state` (schema 33), w
 
 **What comes from iCloud is checked like a shared Space from a stranger:** addresses, names, colours, icons, shortcuts and search templates go through the checks their own import has, and sizes are limited.
 
-**Deleted things** leave a small mark in iCloud for good, so a Mac that was off for a year doesn't bring them back.
+**Deleted things** leave a small mark in iCloud for good, so a Mac that was off for a year doesn't bring them back. Their addresses and names stay with it for 30 days, as long as the Library keeps them, and are then removed.
+
+**Accounts:** the transport runs only after the account that is signed in was found to be the one this Mac syncs with, and stops at once when CloudKit says that somebody signed in or out.
 
 ## Tests
 
