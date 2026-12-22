@@ -492,6 +492,8 @@ final class AgentDriver: AgentDriving {
             return line
         }
         guard let top = try await frameSnapshot(handle, in: tab, state: state, options: options) else { return "" }
+        // (2026-12-22) The page went on to a checkout while it was read.
+        if let block = AgentDriveGuard.pageBlock?(tab) { throw block }
         guard top.text.contains(Self.frameMarkerPrefix) else { return top.text }
         let children = await childSnapshots(in: tab, state: state, options: options)
         return Self.expand(top.plain, children: children.mapValues(\.plain))

@@ -6122,3 +6122,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentHardBlocks.rules`, `isCheckout`.
 - **Fix / Mitigation:** Both are rules now and, like every checkout, ask the person for each order. Lesson: test a protection with the addresses of the biggest real sites, not only with made-up ones.
 - **Verification:** `AgentSafetyUnitTests.testHardBlockedAddresses`, `testCheckoutsAreToldFromOtherPaymentPages`.
+
+### 2338. A checkout's text reached the agent before the person was asked, and a shown CSV couldn't be read (2026-12-22)
+- **Area:** Agents, checkouts and text files (found by the review of the change, before it was merged)
+- **Symptom:** In a shop that opens its checkout without a load, a click's reply carried the checkout page before the card, and after a Deny. One Allow could cover a second order when the app left the checkout and came back. A CSV the site sends as an attachment opened in the tab, but the agent got "not granted" or a script error.
+- **Root Cause:** Permission was checked when a call begins, and an action's reply describes the page as it is at the end. The Allow was only dropped at a load. WebKit sandboxes a document whose response says `Content-Disposition: attachment`, for every script world.
+- **Files / Symbols:** `AgentSafety+Checkout.swift` (`pageBlock`, `addressDidChange`), `AgentDriveGuard`, `AgentDriver.finishAction`, `AgentTextFile`.
+- **Fix / Mitigation:** The page is checked again before each input and before the reply; the pass follows the tab's address; the file's bytes are loaded as plain text. Lesson: a rule about a page must follow the page's address, not only its loads, and must be asked where text leaves, not only where a call enters.
+- **Verification:** `AgentSafetyE2ETests+Checkout`, `AgentSafetyUnitTests.testACheckoutPassCoversOneOrder`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`, `testNavigateReadsACSVExport`.

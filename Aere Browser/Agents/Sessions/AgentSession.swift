@@ -549,8 +549,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             defer { gate.end(gateMark) }
             let serial = existing?.documentSerial ?? 0  // a new tab has shown nothing yet
             let safety = checker as? AgentSafety
-            safety?.beginOpening(id)
-            defer { safety?.endOpening(id) }
+            safety?.beginOpening(destination, id)
+            defer { safety?.endOpening(destination, id) }
             let loading: WebKitTab
             if let existing {
                 loading = existing
@@ -662,7 +662,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 if tab.isClosed { return .closed }
                 if let file = fileInstead(of: tab, since: gateMark, serial: serial) { return .file(file) }
                 if let failure = tab.state.navigationFailure { return .failed(failure) }
-                if AgentUserWait.shared.isWaiting(keys) {
+                // (2026-12-22) A text file on its way (`AgentTextFile`) counts like a card: the page that shows it loads after.
+                if AgentUserWait.shared.isWaiting(keys) || AgentTextFile.isOpening(tab) {
                     if !hadCard { hadCard = true }
                     sawLoading = false
                     return nil
@@ -947,7 +948,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 guard let self else { return }
                 let page = target.state.currentItemURL ?? target.webView?.url
                 let isOrdinary = page.flatMap { AgentHardBlocks.reason(for: $0) } == nil
-                if isOrdinary { (checker as? AgentSafety)?.leftCheckout(target) }
+                (checker as? AgentSafety)?.addressDidChange(target)
                 guard late[index] != nil || !isOrdinary else { return }
                 let covered = late[index] ?? given[index]
                 try self.ensureNotPaused(target)

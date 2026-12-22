@@ -77,7 +77,9 @@ extension AgentDriver {
         }
         var diff: String?
         var revision = ctx.state.revision
-        if outcome != .prompt, blockingPrompt(tab) == nil {
+        // (2026-12-22) A page the agent has no OK for yet (an app went on to its checkout): nothing of it is in the reply.
+        let hidden = AgentDriveGuard.pageBlock?(tab)
+        if hidden == nil, outcome != .prompt, blockingPrompt(tab) == nil {
             // (2026-12-22) A new page (or an app's new address) that still says "Loading…" gets a moment more.
             if ctx.navigated || tab.state.url != ctx.urlBefore { await awaitContent(tab) }
             let fingerprint = ctx.state.frames.isEmpty ? await currentFingerprint(tab) : nil
@@ -92,6 +94,10 @@ extension AgentDriver {
         }
         var effect = failure ?? "ok \(fragment)"
         effect += outcomeText(ctx)
+        if let hidden = hidden ?? AgentDriveGuard.pageBlock?(tab) {
+            diff = nil
+            if failure == nil { effect += " → \(hidden.message)" + (hidden.nextStep.map { " \($0)" } ?? "") }
+        }
         effect += " (\(ctx.elapsedMilliseconds) ms)"
         return AgentActionReply(effect: effect, diff: diff, revision: revision, elapsedMilliseconds: ctx.elapsedMilliseconds,
                                 navigated: ctx.navigated)

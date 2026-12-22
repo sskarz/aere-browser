@@ -112,9 +112,9 @@ nonisolated enum AgentHardBlocks {
         Rule(path: "/checkout", reason: payment, isCheckout: true),
         Rule(path: "/checkouts", reason: payment, isCheckout: true),  // Shopify
         Rule(path: "/gp/buy", reason: payment, isCheckout: true),  // Amazon
-        Rule(path: "/payment", reason: payment, isCheckout: true),
+        Rule(path: "/payment", reason: payment),
         Rule(path: "/payments", reason: payment),
-        Rule(path: "/pay/", reason: payment, isCheckout: true),
+        Rule(path: "/pay/", reason: payment),
         Rule(path: "/billing", reason: payment),
         Rule(path: "/cart/checkout", reason: payment, isCheckout: true),
         Rule(host: "checkout.stripe.com", reason: payment, isCheckout: true),
@@ -170,8 +170,50 @@ nonisolated enum AgentHardBlocks {
     static func isCheckout(_ url: URL) -> Bool {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = matchableHost(url), !isWatchModeHost(host) else { return false }
         let hits = rulesHit(by: url, host: host)
-        // ("/checkout/billing" is a step of a checkout; "/billing" alone is an account's settings.)
-        return hits.contains(where: \.isCheckout) && hits.allSatisfy { $0.isCheckout || ($0.reason == payment && $0.host == nil) }
+        guard hits.contains(where: \.isCheckout), hits.allSatisfy({ $0.isCheckout || ($0.reason == payment && $0.host == nil) }) else { return false }
+        if hits.contains(where: { $0.isCheckout && $0.host != nil }) { return true }
+        // "/checkout/payment" is a step of a checkout; "/billing/checkout" and "/account/payment" are an account's settings: a
+        // payment word only counts as the checkout's own after it.
+        let segments = Self.segments(url)
+        guard let start = segments.indices.first(where: { index in
+            hits.contains { $0.isCheckout && Self.starts(segments[index...], with: $0.path ?? "") }
+        }) else { return false }
+        let before = "/" + segments[..<start].joined(separator: "/") + "/"
+        return !rules.contains { !$0.isCheckout && $0.host == nil && matches($0, host: host, path: before, queryNames: []) }
+    }
+
+    private static func segments(_ url: URL) -> [String] {
+        matchablePath(URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? url.path).split(separator: "/").map(String.init)
+    }
+
+    private static func starts(_ segments: ArraySlice<String>, with path: String) -> Bool {
+        let wanted = path.split(separator: "/").map(String.init)
+        return !wanted.isEmpty && Array(segments.prefix(wanted.count)) == wanted
+    }
+
+    /// (2026-12-22) Whether a checkout address says the order was placed ("/checkout/order-received/12", "…/thank-you").
+    static func isOrderConfirmation(_ url: URL) -> Bool {
+        segments(url).contains { segment in
+            let word = segment.replacingOccurrences(of: "_", with: "-")
+            return ["success", "complete", "completed", "confirmed", "receipt"].contains(word)
+                || ["thank-you", "thankyou", "order-received", "orderreceived", "confirmation", "order-confirmed", "order-complete"]
+                    .contains(where: word.contains)
+        }
+    }
+
+    /// (2026-12-22) A payment company's own checkout host (`checkout.stripe.com`).
+    static func isCheckoutHost(_ url: URL) -> Bool {
+        guard let host = matchableHost(url) else { return false }
+        return rules.contains { $0.isCheckout && $0.host != nil && matches($0, host: host, path: "/", queryNames: []) }
+    }
+
+    /// (2026-12-22) Which checkout this is, where the address says so: Shopify's `/checkouts/cn/<id>`, a Stripe payment page (one
+    /// host for every shop). Nil when it doesn't.
+    static func checkoutID(_ url: URL) -> String? {
+        let parts = segments(url)
+        if isCheckoutHost(url) { return parts.joined(separator: "/") }
+        guard let start = parts.firstIndex(of: "checkouts") else { return nil }
+        return parts[(start + 1)...].first { $0.count >= 16 }
     }
 
     /// Lower-cased, without the final dot; nil when there is none.

@@ -79,7 +79,7 @@ extension AgentSafety {
         // (2026-12-22) A shop's checkout: the person's OK for this order, asked for below, whatever the site's grant.
         let isCheckout = page.map(AgentHardBlocks.isCheckout) ?? false
         if !isCheckout, let page, let reason = AgentHardBlocks.reason(for: page) { throw Self.blocked(reason) }
-        if !isCheckout { leftCheckout(tab) }
+        addressDidChange(tab)
         if isCheckout, step.tool == .run {
             throw Self.blocked("run is never allowed on a checkout.", next: "Use click, type or fill instead.")
         }
@@ -132,8 +132,7 @@ extension AgentSafety {
                     throw Self.blocked("That element is in a frame with no readable origin (sandboxed or opaque).",
                                        next: "Pick an element in the main page.")
                 }
-                if let url = URL(string: frame), let reason = AgentHardBlocks.reason(for: url),
-                   !(isCheckout && AgentHardBlocks.isCheckout(url)) { throw Self.blocked(reason) }  // (a payment frame of an allowed checkout)
+                if let url = URL(string: frame), let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
                 frameOrigins[tab.id, default: [:]][ref] = frame
                 if frame != pageOrigin { frameChecks[frame] = needed }
                 // (Security audit 2026-12-12) Watch mode follows the element's site too: a framed banking / health /
@@ -219,6 +218,10 @@ extension AgentSafety {
                 noteMainFrameTarget(tab, origin)
             }
             // (Lend a tab, review 3) Whose main-frame load this is (a redirect is a hop of the load already noted).
+            if let id = self.session(of: tab)?.id { self.noteOpenedLoad(tab, request, session: id) }
+            if request.isMainFrame, ![.popup, .download].contains(request.kind), let url = request.url, !AgentHardBlocks.isCheckout(url) {
+                self.leavesCheckout(tab)
+            }
             if request.isMainFrame, request.kind != .popup, request.kind != .download, request.kind != .redirect {
                 if note == Self.personBrowsingNote { agentMainFrameLoads.remove(tab.id) } else { agentMainFrameLoads.insert(tab.id) }
             }
@@ -238,6 +241,10 @@ extension AgentSafety {
             if personBrowsing, request.userInitiated { personOpenedPopups.insert(tab.id) } else { personOpenedPopups.remove(tab.id) }
         }
         if personBrowsing, !(request.kind == .redirect && request.isMainFrame && agentMainFrameLoads.contains(tab.id)) {
+            // Their own next order isn't the one they allowed the agent.
+            if request.isMainFrame, ![.popup, .download].contains(request.kind), !(request.url.map(AgentHardBlocks.isCheckout) ?? false) {
+                checkoutPasses[tab.id] = nil
+            }
             return allow(nil, note: Self.personBrowsingNote)
         }
         if request.kind == .externalScheme { return deny("opening other apps is never allowed") }
@@ -245,8 +252,6 @@ extension AgentSafety {
         guard let url = request.url else { return deny("no address") }
         let isCheckout = AgentHardBlocks.isCheckout(url)
         if !isCheckout, let reason = AgentHardBlocks.reason(for: url, isSubframe: !request.isMainFrame) { return deny(reason) }
-        // (2026-12-22) The tab leaves its checkout: the person's OK for that order is over.
-        if !isCheckout, request.isMainFrame, [.navigation, .formSubmission, .redirect].contains(request.kind) { checkoutPasses[tab.id] = nil }
 
         // Subframes: loading is fine (their actions are checked by frame origin), GET and POST alike for GET; a POST needs act.
         let post = isPost(request)
@@ -254,7 +259,7 @@ extension AgentSafety {
             // about:blank / about:srcdoc: inert.
             return request.kind == .popup ? deny("a pop-up with no address isn't allowed") : allow(nil)
         }
-        if isCheckout, let decision = decideCheckout(tab, request, origin: origin, post: post, session: session) {
+        if isCheckout, let decision = decideCheckout(tab, request, url: url, origin: origin, post: post, session: session) {
             switch decision {
             case .allow: return allow(.once, note: "allowed:checkout the user allowed")
             case .ask(let reason): return .askUser(reason: reason)
@@ -262,6 +267,11 @@ extension AgentSafety {
             }
         }
         if post {
+            // (2026-12-22) The form that places the order the person allowed, sent to the same shop.
+            if request.isMainFrame, request.kind != .popup, checkoutPasses[tab.id]?.origin == origin,
+               hasCheckoutPass(tab, session: session.id, level: .act) {
+                return allow(.once, note: "allowed:checkout the user allowed")
+            }
             if let cover = grants.coverage(origin: origin, needed: .act, session: session, lentTab: lent) {
                 grants.consume(cover, origin: origin, session: session.id, lentTab: lent)
                 return allow(cover.scope)

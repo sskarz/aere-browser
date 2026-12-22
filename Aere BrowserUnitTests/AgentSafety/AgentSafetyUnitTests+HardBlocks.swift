@@ -30,11 +30,13 @@ extension AgentSafetyUnitTests {
     /// (2026-12-22) What the person may allow order by order: a shop's checkout, and nothing another rule has too.
     func testCheckoutsAreToldFromOtherPaymentPages() {
         for text in ["https://shop.example/checkout", "https://shop.example/en/checkout/shipping", "https://shop.example/checkout/billing",
-                     "https://shop.example/checkouts/cn/abc", "https://shop.example/payment", "https://checkout.stripe.com/c/pay/abc",
+                     "https://shop.example/checkouts/cn/abc", "https://shop.example/checkout/payment", "https://checkout.stripe.com/c/pay/abc",
                      "https://shop.example/checkout;jsessionid=1", "http://127.0.0.1:9/cart/checkout"] {
             XCTAssertTrue(AgentHardBlocks.isCheckout(URL(string: text)!), text)
         }
-        for text in ["https://shop.example/cart", "https://shop.example/billing", "https://shop.example/account/payments",
+        for text in ["https://shop.example/cart", "https://shop.example/payment", "https://shop.example/account/payment/methods",
+                     "https://shop.example/pay/me/bob", "https://shop.example/billing/checkout", "https://shop.example/payments/checkout",
+                     "https://shop.example/billing", "https://shop.example/account/payments",
                      "https://pay.google.com/checkout", "https://www.paypal.com/checkoutnow?token=1", "https://www.chase.com/checkout",
                      "https://shop.example/checkout/oauth/authorize", "https://shop.example/checkout/settings/security",
                      "https://appleid.apple.com/checkout", "file:///checkout", "https://shop.example/checkout-guide"] {
@@ -50,11 +52,42 @@ extension AgentSafetyUnitTests {
         let now = Date()
         var pass = AgentCheckoutPass(session: AgentSessionID(rawValue: "s"), origin: "https://shop.example", allowedAt: now,
                                      openBy: now.addingTimeInterval(60))
-        XCTAssertTrue(pass.opensCheckout(now: now.addingTimeInterval(59)))
-        XCTAssertFalse(pass.opensCheckout(now: now.addingTimeInterval(61)))
-        pass.entered = true
-        XCTAssertTrue(pass.opensCheckout(now: now.addingTimeInterval(600)))
-        XCTAssertFalse(pass.isValid(now: now.addingTimeInterval(16 * 60)))
+        let page = URL(string: "https://shop.example/checkout")!
+        XCTAssertTrue(pass.opens(page, now: now.addingTimeInterval(59)))
+        XCTAssertFalse(pass.opens(page, now: now.addingTimeInterval(61)))
+        pass.enter(page)
+        XCTAssertTrue(pass.opens(page, now: now.addingTimeInterval(600)))
+        XCTAssertTrue(pass.covers(page, .act, now: now.addingTimeInterval(600)))
+        XCTAssertFalse(pass.covers(page, .read, now: now.addingTimeInterval(16 * 60)))
+    }
+
+    /// One Allow is one order: after the confirmation page only that page is still covered, for reading, and another checkout's
+    /// address never is.
+    func testACheckoutPassCoversOneOrder() {
+        func url(_ text: String) -> URL { URL(string: text)! }
+        func pass() -> AgentCheckoutPass {
+            AgentCheckoutPass(session: AgentSessionID(rawValue: "s"), origin: "https://shop.example", allowedAt: Date(),
+                              openBy: Date().addingTimeInterval(60))
+        }
+        var order = pass()
+        order.enter(url("https://shop.example/checkout"))
+        order.enter(url("https://shop.example/checkout/payment"))
+        XCTAssertTrue(order.covers(url("https://shop.example/checkout/payment"), .act))
+        let thanks = url("https://shop.example/checkout/order-received/12")
+        order.enter(thanks)
+        XCTAssertTrue(order.covers(thanks, .read))
+        XCTAssertFalse(order.covers(thanks, .act), "an offer on the confirmation page is another order")
+        XCTAssertFalse(order.covers(url("https://shop.example/checkout"), .read))
+        XCTAssertFalse(order.opens(url("https://shop.example/checkout")))
+
+        var shopify = pass()
+        shopify.enter(url("https://shop.example/checkout"))
+        shopify.enter(url("https://shop.example/checkouts/cn/aaaaaaaaaaaaaaaaaaaaaaaa/information"))
+        XCTAssertTrue(shopify.opens(url("https://shop.example/checkouts/cn/aaaaaaaaaaaaaaaaaaaaaaaa/payment")))
+        XCTAssertFalse(shopify.opens(url("https://shop.example/checkouts/cn/bbbbbbbbbbbbbbbbbbbbbbbb")))
+        var stripe = pass()
+        stripe.enter(url("https://buy.stripe.com/one"))
+        XCTAssertFalse(stripe.covers(url("https://buy.stripe.com/two"), .read), "another shop's payment page")
     }
 
     func testHardBlockedAddresses() {

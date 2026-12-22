@@ -7,10 +7,15 @@
 //  in that one tab. It isn't a grant: nothing is saved, no other tab or site gets it, and an "Always allow" for the shop never
 //  stands in for it.
 //
-//  A pass ends when the tab leaves the checkout (the order was placed, or given up), when the agent opens a checkout address
-//  itself again, `checkoutPassSeconds` after the Allow, and with the task, the session or the tab's return to the person. Card, card
-//  code, password and one-time-code fields stay refused inside a checkout, and so does `run`. What counts as a checkout is
-//  `AgentHardBlocks.isCheckout`; other payment pages (wallets, billing settings, banks) are still never opened.
+//  A pass ends when the tab leaves the checkout (`addressDidChange`, also for an app that changes its address without a load),
+//  when the agent opens a checkout address itself again, when the address becomes another checkout's (`checkoutID`),
+//  `checkoutPassSeconds` after the Allow, and with the task, the session or the tab's return to the person. Once the address says
+//  the order was placed (`isOrderConfirmation`) it only covers reading that page. Card, card code, password and one-time-code fields
+//  stay refused inside a checkout, and so does `run`. What counts as a checkout is `AgentHardBlocks.isCheckout`; other payment
+//  pages (wallets, billing settings, banks) are still never opened.
+//
+//  Nothing of a checkout reaches the agent before the Allow: `pageBlock` keeps it out of an action's reply too, and stops an action
+//  under way when an app turns the page into a checkout.
 //
 
 import Foundation
@@ -22,11 +27,40 @@ nonisolated struct AgentCheckoutPass: Equatable, Sendable {
     var allowedAt: Date
     /// Until when the tab may set out for the checkout (a load that failed doesn't leave a pass lying around).
     var openBy: Date
-    /// A call saw the tab on the checkout: its steps may load, and being anywhere else means it left.
+    /// The tab was on the checkout: its steps may load, and being anywhere else means it left.
     var entered = false
+    /// The checkout page the person was asked on, or the first one that opened.
+    var firstPath: String?
+    /// Which checkout, once an address says so (`AgentHardBlocks.checkoutID`).
+    var checkoutID: String?
+    /// The order was placed (or the tab is on its way out): only its confirmation is still covered, for reading.
+    var isPlaced = false
 
     func isValid(now: Date = Date()) -> Bool { now < allowedAt.addingTimeInterval(AgentSafety.checkoutPassSeconds) }
-    func opensCheckout(now: Date = Date()) -> Bool { isValid(now: now) && (entered || now < openBy) }
+
+    /// The same checkout, as far as the address tells.
+    func fits(_ url: URL) -> Bool {
+        guard let checkoutID, let other = AgentHardBlocks.checkoutID(url) else { return true }
+        return checkoutID == other
+    }
+
+    /// Whether the tab may load the checkout `url`.
+    func opens(_ url: URL, now: Date = Date()) -> Bool {
+        isValid(now: now) && (entered || now < openBy) && fits(url) && (!isPlaced || AgentHardBlocks.isOrderConfirmation(url))
+    }
+
+    /// Whether a call that needs `level` on the checkout page `url` is covered.
+    func covers(_ url: URL, _ level: AgentGrantLevel, now: Date = Date()) -> Bool {
+        isValid(now: now) && fits(url) && (!isPlaced || (level == .read && AgentHardBlocks.isOrderConfirmation(url)))
+    }
+
+    /// The tab is on the checkout page `url`.
+    mutating func enter(_ url: URL) {
+        entered = true
+        if firstPath == nil { firstPath = url.path }
+        if checkoutID == nil { checkoutID = AgentHardBlocks.checkoutID(url) }
+        if url.path != firstPath, AgentHardBlocks.isOrderConfirmation(url) { isPlaced = true }
+    }
 }
 
 /// Why a checkout is asked about.
@@ -45,39 +79,66 @@ extension AgentSafety {
     static let checkoutDenied = AgentError(code: .notGranted, message: "The user didn't allow this checkout.",
                                            nextStep: "Don't try again: tell the user what is in the cart and let them decide.")
 
-    /// The person allowed a checkout on `origin` in `tab` (nil: in the new tab the session is about to open).
-    func grantCheckout(_ origin: String, tab: WebKitTab?, session: AgentSessionID) {
+    /// The person allowed a checkout on `origin` in `tab` (nil: in the new tab the session is about to open). `page`: the checkout
+    /// page the tab already shows (nil: it is about to open).
+    func grantCheckout(_ origin: String, tab: WebKitTab?, session: AgentSessionID, page: URL? = nil) {
         let now = Date()
-        let pass = AgentCheckoutPass(session: session, origin: origin, allowedAt: now,
-                                     openBy: now.addingTimeInterval(Self.checkoutOpenSeconds))
+        var pass = AgentCheckoutPass(session: session, origin: origin, allowedAt: now, openBy: now.addingTimeInterval(Self.checkoutOpenSeconds))
+        if let page { pass.enter(page) }
         if let tab { checkoutPasses[tab.id] = pass } else { newTabCheckouts[session] = pass }
     }
 
-    /// Whether `tab` has a pass for a checkout on `origin` (nil: any). It says nothing about the page the tab shows.
-    func hasCheckoutPass(_ origin: String?, tab: WebKitTab, session: AgentSessionID) -> Bool {
-        guard let pass = checkoutPasses[tab.id], pass.session == session, pass.isValid() else { return false }
-        return origin == nil || pass.origin == origin
+    /// Whether `session` may do `level` on the checkout page `tab` shows (false on any other page).
+    func hasCheckoutPass(_ tab: WebKitTab, session: AgentSessionID, level: AgentGrantLevel = .read) -> Bool {
+        addressDidChange(tab)  // (never a pass for a page the tab left)
+        guard let page = pageURL(of: tab), AgentHardBlocks.isCheckout(page), let pass = checkoutPasses[tab.id],
+              pass.session == session, pass.origin == AgentOrigin.string(of: page) else { return false }
+        return pass.covers(page, level)
     }
 
-    /// A call runs on the checkout page `tab` shows: true when the tab's pass covers it.
-    func useCheckoutPass(_ origin: String, tab: WebKitTab, session: AgentSessionID) -> Bool {
-        guard hasCheckoutPass(origin, tab: tab, session: session) else { return false }
-        checkoutPasses[tab.id]?.entered = true
-        return true
+    /// The page `tab` shows may be another one now, by a load or by an app's own hand: the pass goes when the tab left its checkout.
+    func addressDidChange(_ tab: WebKitTab) {
+        guard var pass = checkoutPasses[tab.id], let page = pageURL(of: tab) else { return }
+        if AgentHardBlocks.isCheckout(page), pass.origin == AgentOrigin.string(of: page), pass.fits(page) {
+            pass.enter(page)
+            checkoutPasses[tab.id] = pass
+        } else if pass.entered || Date() >= pass.openBy {
+            checkoutPasses[tab.id] = nil
+        }
     }
 
-    /// The gate lets `tab` load a checkout on `origin`: with its pass, or the one given for the session's new tab.
-    func openCheckout(_ origin: String, tab: WebKitTab, session: AgentSessionID) -> Bool {
-        if hasCheckoutPass(origin, tab: tab, session: session), checkoutPasses[tab.id]?.opensCheckout() == true { return true }
-        guard let pass = newTabCheckouts[session], pass.origin == origin, pass.opensCheckout() else { return false }
+    /// Why the agent may neither act on nor be told about the page `tab` shows right now, whatever the call that is running was
+    /// allowed when it began (nil: it may).
+    func pageBlock(_ tab: WebKitTab) -> AgentError? {
+        guard isEnabled, let session = session(of: tab), let page = pageURL(of: tab), let reason = AgentHardBlocks.reason(for: page) else { return nil }
+        guard AgentHardBlocks.isCheckout(page) else { return Self.blocked(reason) }
+        if hasCheckoutPass(tab, session: session.id) { return nil }
+        return AgentError(code: .notGranted, message: "This page is a checkout now, which needs the user's OK.",
+                          nextStep: "Read the page: that asks the user.")
+    }
+
+    /// The gate lets `tab` load the checkout `url` on `origin`: with its pass, or the one given for the session's new tab.
+    /// A redirect may move the pass to the same host with or without "www.", or from http to https.
+    func openCheckout(_ url: URL, origin: String, tab: WebKitTab, redirect: Bool, session: AgentSessionID) -> Bool {
+        func use(_ given: AgentCheckoutPass?) -> Bool {
+            guard var pass = given, pass.session == session, pass.opens(url) else { return false }
+            if pass.origin != origin {
+                guard redirect, Self.redirectStaysOnSite(from: pass.origin, to: origin), Self.redirectKeepsHost(from: pass.origin, to: origin)
+                else { return false }
+                pass.origin = origin
+            }
+            checkoutPasses[tab.id] = pass
+            return true
+        }
+        if use(checkoutPasses[tab.id]) { return true }
+        guard use(newTabCheckouts[session]) else { return false }
         newTabCheckouts[session] = nil
-        checkoutPasses[tab.id] = pass
         return true
     }
 
-    /// A call runs while `tab` shows a page that is no checkout (an app may have changed its address without a load).
-    func leftCheckout(_ tab: WebKitTab) {
-        if let pass = checkoutPasses[tab.id], pass.entered || !pass.opensCheckout() { checkoutPasses[tab.id] = nil }
+    /// `tab` is let go to a page that is no checkout: what comes after is no longer this order (a confirmation still is).
+    func leavesCheckout(_ tab: WebKitTab) {
+        if checkoutPasses[tab.id]?.entered == true { checkoutPasses[tab.id]?.isPlaced = true }
     }
 
     func dropCheckouts(of session: AgentSessionID) {
@@ -86,15 +147,18 @@ extension AgentSafety {
     }
 
     /// The gate's answer for a load of the checkout `url`; nil when the ordinary rules decide the rest.
-    /// In the tab itself: with a pass it loads, else the card asks. A pop-up is refused (no card can hold it). A frame or a
-    /// download inside a checkout the person allowed goes by the ordinary rules (a download still asks).
-    func decideCheckout(_ tab: WebKitTab, _ request: AgentNavigationRequest, origin: String, post: Bool,
+    /// In the tab itself: with a pass it loads, else the card asks. A pop-up is refused (no card can hold it). A frame loads only
+    /// inside a checkout the person allowed, from the same shop or a payment company's own checkout host. A download always asks.
+    func decideCheckout(_ tab: WebKitTab, _ request: AgentNavigationRequest, url: URL, origin: String, post: Bool,
                         session: any AgentSessionContext) -> CheckoutDecision? {
         if request.kind == .popup { return .deny("a checkout only opens in the agent's own tab, with the user's OK") }
         guard request.isMainFrame, request.kind != .download else {
-            return hasCheckoutPass(nil, tab: tab, session: session.id) ? nil : .deny(AgentHardBlocks.payment)
+            guard hasCheckoutPass(tab, session: session.id, level: post ? .act : .read), let pass = checkoutPasses[tab.id],
+                  pass.origin == origin || AgentHardBlocks.isCheckoutHost(url)
+            else { return .deny(AgentHardBlocks.payment) }
+            return request.kind == .download ? nil : .allow
         }
-        if openCheckout(origin, tab: tab, session: session.id) { return .allow }
+        if openCheckout(url, origin: origin, tab: tab, redirect: request.kind == .redirect, session: session.id) { return .allow }
         // As for any form: a site the agent holds nothing on, or a redirect that sends the form on, can't raise a card.
         if post, request.kind == .redirect || grants.heldLevel(origin: origin, session: session, lentTab: lentKey(tab)) == nil {
             return .deny("a form POST to a checkout on \(AgentOrigin.display(origin)), which the user hasn't allowed")
@@ -111,28 +175,39 @@ extension AgentSafety {
     // MARK: Text files
 
     /// (2026-12-22, Sanskar's call) The agent opened (`navigate`) an address that answers with a text file, a CSV export say:
-    /// on a site the person allowed it is shown in the tab as text, so the agent can read it like a page. Nothing is saved.
-    /// Anything a page itself starts (a click on Export) is still a download and asks, and so is every other kind of file.
+    /// on a site the person allowed it is shown in the tab as text, so the agent can read it like a page (`AgentTextFile`).
+    /// Nothing is kept on the Mac. Anything a page itself starts (a click on Export) is still a download and asks, and so is
+    /// every other kind of file.
     func showsAsText(_ tab: WebKitTab, url: URL?, mimeType: String?) -> Bool {
         guard isEnabled, !tab.profile.isIncognito, Self.isPlainText(mimeType), let session = session(of: tab),
-              openingTabs[session.id, default: 0] > 0, agentMainFrameLoads.contains(tab.id),
+              openedLoads.contains(tab.id), !(openingAddresses[session.id] ?? []).isEmpty,
               let url, AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return false }
         let lent = lentKey(tab)
         return grants.coverage(origin: origin, needed: .read, session: session, lentTab: lent) != nil
             || hasLease(origin, session: session.id, lentTab: lent)
     }
 
-    /// Types WebKit shows as bare text, where nothing can run. Never HTML, XML or SVG: sites send those as downloads exactly so
-    /// that they don't run as one of their pages.
+    /// The gate let a main-frame load of `tab` go: whether it is the one `navigate` asked for (a redirect belongs to its load).
+    func noteOpenedLoad(_ tab: WebKitTab, _ request: AgentNavigationRequest, session: AgentSessionID) {
+        guard request.isMainFrame, [.navigation, .formSubmission].contains(request.kind) else { return }
+        let asked = request.kind == .navigation && request.url.map { url in
+            (openingAddresses[session] ?? []).contains { AgentSession.sameDocumentAddress(url, $0) }
+        } == true
+        if asked { openedLoads.insert(tab.id) } else { openedLoads.remove(tab.id) }
+    }
+
+    /// Types shown as bare text, where nothing can run. Never HTML, XML or SVG: sites send those as downloads exactly so that they
+    /// don't run as one of their pages.
     nonisolated static func isPlainText(_ mimeType: String?) -> Bool {
-        ["text/csv", "text/plain", "text/tab-separated-values", "text/markdown", "application/json", "application/x-ndjson"]
+        ["text/csv", "application/csv", "text/plain", "text/tab-separated-values", "text/markdown", "application/json", "application/x-ndjson"]
             .contains(mimeType?.lowercased() ?? "")
     }
 
-    /// `navigate` of `session` runs (until `endOpening`): what it opens may be a text file.
-    func beginOpening(_ session: AgentSessionID) { openingTabs[session, default: 0] += 1 }
-    func endOpening(_ session: AgentSessionID) {
-        let left = (openingTabs[session] ?? 0) - 1
-        openingTabs[session] = left > 0 ? left : nil
+    /// `navigate` of `session` opens `url` (until `endOpening`): that load may be a text file.
+    func beginOpening(_ url: URL, _ session: AgentSessionID) { openingAddresses[session, default: []].append(url) }
+    func endOpening(_ url: URL, _ session: AgentSessionID) {
+        guard let index = openingAddresses[session]?.firstIndex(of: url) else { return }
+        openingAddresses[session]?.remove(at: index)
+        if openingAddresses[session]?.isEmpty == true { openingAddresses[session] = nil }
     }
 }

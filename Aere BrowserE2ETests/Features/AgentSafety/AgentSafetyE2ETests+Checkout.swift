@@ -42,7 +42,7 @@ extension AgentSafetyE2ETests {
 
         // Another tab has no share in it.
         let other = try await gatedRig(session: session)
-        XCTAssertFalse(safety.hasCheckoutPass(originA, tab: other.tab, session: session.id))
+        XCTAssertFalse(safety.hasCheckoutPass(other.tab, session: session.id))
 
         // The tab leaves: the next checkout asks again, also when the page itself opens it.
         rig.tab.load(urlA("/safety/home"))
@@ -92,6 +92,63 @@ extension AgentSafetyE2ETests {
         XCTAssertFalse(safety.hasReadGrant(originA, on: rig.tab, session: session), "the shop's grant doesn't cover its checkout")
     }
 
+    /// (Review) An Allow given on the page ends when the app leaves the checkout, also when nothing loads and at once.
+    func testAnAppThatLeavesItsCheckoutEndsTheAllow() async throws {
+        let session = try startSafety()
+        preGrant(originA, .act, session: session)
+        let rig = try await gatedRig(session: session)
+        func show(_ path: String) async throws {
+            _ = try await rig.webView.evaluateJavaScript("history.pushState(null, '', '\(path)'); 1")
+            let shown = await waitUntil(timeout: 3) { rig.tab.state.currentItemURL?.path == path }
+            XCTAssertTrue(shown, path)
+        }
+        func act() -> Task<AgentAuthorization, Error> {
+            Task { @MainActor in try await self.safety.authorize(self.step(.key), on: rig.tab, session: session) }
+        }
+        try await show("/checkout")
+        XCTAssertEqual(safety.pageBlock(rig.tab)?.code, .notGranted, "an action under way stops, and tells nothing of the page")
+        let first = act()
+        _ = try await waitForCard()
+        try await answerCard("aere.agentGrant.allow")
+        _ = try await first.value
+        XCTAssertNil(safety.pageBlock(rig.tab))
+        try await show("/thanks")
+        XCTAssertNil(safety.checkoutPasses[rig.tab.id])
+        try await show("/checkout")
+        let second = act()
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .checkout(origin: originA))
+        try await answerCard("aere.agentGrant.deny")
+        do {
+            _ = try await second.value
+            XCTFail("a second order needs its own OK")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .notGranted)
+        }
+    }
+
+    /// Pop-ups to a checkout never open, and a frame shows one only inside a checkout the person allowed, from the same shop.
+    func testCheckoutFramesAndPopups() async throws {
+        let session = try startSafety()
+        preGrant(originA, .act, session: session)
+        preGrant(originB, .act, session: session)
+        let rig = try await gatedRig(session: session)
+        func isLetGo(_ url: URL, _ kind: AgentNavigationKind) -> Bool {
+            safety.decide(rig.tab, AgentNavigationRequest(kind: kind, url: url, pageURL: rig.tab.state.currentItemURL, isMainFrame: false,
+                                                          sourceFrame: nil, targetFrame: nil, navigationType: nil, httpMethod: "GET",
+                                                          userInitiated: false)) == .allow
+        }
+        let ours = urlA("/checkout"), theirs = try XCTUnwrap(URL(string: originB + "/checkout"))
+        safety.grantCheckout(originA, tab: rig.tab, session: session.id)
+        XCTAssertFalse(isLetGo(ours, .navigation), "the tab isn't on the checkout")
+        rig.tab.load(ours)
+        let opened = await waitForLoad(of: rig.tab, title: "Safety Checkout", timeout: 8)
+        XCTAssertTrue(opened)
+        XCTAssertTrue(isLetGo(ours, .navigation))
+        XCTAssertFalse(isLetGo(theirs, .navigation), "another shop's checkout")
+        XCTAssertFalse(isLetGo(ours, .popup))
+    }
+
     /// A CSV export the agent opens is shown as text on a site it may read; a page's own download, and HTML sent as a file,
     /// still ask.
     func testATextFileIsReadWithoutADownload() async throws {
@@ -112,6 +169,10 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(text?.contains("Desk,250") == true, text ?? "nil")
         XCTAssertEqual(safety.presenter.shownCount, shown, "nothing to ask")
         XCTAssertEqual(AereAppController.shared.engine.downloads.items.count, before, "nothing saved")
+        XCTAssertEqual(tab.state.currentItemURL?.path, "/safety/export.csv")
+        XCTAssertFalse(AgentTextFile.isOpening(tab))
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []
+        XCTAssertFalse(left.contains { $0.hasPrefix("aere-text-") }, "the bytes don't stay on the Mac")
 
         // The same file, opened by the page: a download, which asks.
         _ = try await XCTUnwrap(tab.webView).evaluateJavaScript("location.href = '/safety/export.csv?again'; 1")
