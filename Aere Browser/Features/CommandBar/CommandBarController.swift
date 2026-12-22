@@ -954,8 +954,9 @@ final class CommandBarController: NSObject {
     var openedNameProvider: (String) -> URL? = { _ in nil }
     /// (Tips from Cue) Aere's own moves that answer a "how do I…".
     var movesProvider: (String) -> [AereMove] = { _ in [] }
-    /// The bar is about to go, with this text in it.
+    /// The bar is about to go, with this text typed in it.
     var willDismiss: ((String) -> Void)?
+    private var prefill = ""
 
     /// (#486) The bar is up and not on its way out (a dismissed bar fades for 0.1 s, takes no clicks and counts as gone).
     var isVisible: Bool { panel.isVisible && !isDismissing }
@@ -992,6 +993,7 @@ final class CommandBarController: NSObject {
         card.siteChipTitle = nil
         applyPlaceholder()
         input.stringValue = prefill ?? ""
+        self.prefill = input.stringValue
         updateSuggestions()
 
         if panel.parent !== window {
@@ -1082,7 +1084,7 @@ final class CommandBarController: NSObject {
         answers = nil
         generation += 1
         guard !isDismissing, panel.isVisible || panel.parent != nil else { return }
-        willDismiss?(input.stringValue)
+        if input.stringValue != prefill { willDismiss?(input.stringValue) }
         // The picture on screen now is where the fade starts (the bar may still be coming in).
         let fromOpacity = card.layer?.presentation()?.opacity ?? 1
         let fromTransform = card.layer?.presentation()?.transform

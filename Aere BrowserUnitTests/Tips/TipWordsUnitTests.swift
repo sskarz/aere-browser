@@ -71,5 +71,8 @@ final class TipWordsUnitTests: AereUnitTestCase {
         button.setAccessibilityLabel("Minus")
         XCTAssertNil(button.toolTip)
         XCTAssertEqual(button.accessibilityHelp(), "Minus")
+        button.toolTip = "Takes one away"
+        button.setAccessibilityLabel("Less")
+        XCTAssertEqual(button.hoverWords, "Takes one away", "Words of its own stay")
     }
 }

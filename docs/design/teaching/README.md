@@ -16,9 +16,9 @@ A red ink line circles the thing the card is about, runs to the card and becomes
 |---|---|
 | Side by side | The same two tabs, back and forth twice each within a minute |
 | Sort the pile | More than ten loose tabs in Today, where Group Tabs can run |
-| Take a picture | A Mac screenshot (⇧⌘4) while Aere is in front (to be proven first) |
+| Take a picture | A Mac screenshot (⇧⌘4) while Aere is in front, once it is over (proven: no permission needed) |
 | A quick look | A link opened and straight back, twice |
-| Keep a tab for good | The same site on four different days |
+| Keep a tab for good | The same site on four different days, or the same page ten times |
 | Get a tab back | A tab that was just closed is looked for within a minute |
 | Just the words | Zoomed in three steps |
 

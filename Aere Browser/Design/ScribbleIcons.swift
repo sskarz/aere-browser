@@ -771,7 +771,7 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     /// (a finished download's "Show in Finder", Play / Pause, Mute / Unmute, Cancel / Close) kept showing its first
     /// label on hover. A tooltip set on purpose to something else (with a shortcut, say) is left alone.
     override func setAccessibilityLabel(_ label: String?) {
-        let mirrored = toolTip == nil || toolTip == accessibilityLabel()
+        let words = hasHoverTip ? hoverWords : toolTip, mirrored = words == nil || words == accessibilityLabel()
         super.setAccessibilityLabel(label)
         if mirrored { toolTip = label }
     }

@@ -34,7 +34,7 @@ extension AereTip {
         case .capture: ("Pictures, the easy way",
                         "Aere takes its own. Point at any part of the page, click, and it’s cut to the edge for you.", "Try It")
         case .fold: ("Just having a look?", "Hold ⇧ and click the link. It opens over this page, and Esc puts it away.", "Show Me")
-        case .pin: ("Keep it close", "You’ve opened \(site) on four different days. Pinned tabs stay put and never clear away.",
+        case .pin: ("Keep it close", "You keep coming back to \(site). Pinned tabs stay put and never clear away.",
                     site.count <= 14 ? "Pin \(site)" : "Pin It")
         case .reopen: ("Closed it by accident?", "This brings it back just as it was: same place, same scroll, same everything.", "Bring It Back")
         case .reader: ("Hard to read?", "Reader keeps the words and drops the rest, at any size you like.", "Open Reader")

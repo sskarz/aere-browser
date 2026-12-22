@@ -31,8 +31,12 @@ final class TipMomentsUnitTests: AereUnitTestCase {
 
         var scroll = TipMoments()
         XCTAssertEqual([0.0, 300, 600, 200].enumerated().map { scroll.scrolled(to: $1, height: 500, loose: 14, at: at(Double($0))) }, [false, false, false, true])
-        var once = TipMoments()
-        XCTAssertFalse([0.0, 300, 600].enumerated().contains { once.scrolled(to: $1, height: 500, loose: 14, at: at(Double($0))) }, "Down to the end is no hunt")
+        for way in [[0.0, 300, 600], [0, 400, 800, 1200], [1200, 800, 0], [0, 900, 800]] {
+            var once = TipMoments()
+            XCTAssertFalse(way.enumerated().contains { once.scrolled(to: $1, height: 500, loose: 14, at: at(Double($0))) }, "One way, or its bounce, is no hunt: \(way)")
+        }
+        var closing = TipMoments()
+        XCTAssertFalse((0..<6).contains { closing.looked(at: tabs[$0], loose: 20 - $0, at: at(Double($0))) }, "Closing one after the other")
     }
 
     func testALinkOpenedAndStraightBackTwice() {
@@ -84,6 +88,18 @@ final class TipMomentsUnitTests: AereUnitTestCase {
         var back = moments()
         back.reopened()
         XCTAssertFalse(back.typed("kyoto", at: at(5)))
+    }
+
+    /// History has one line per page: a page opened every day is one day there, and many visits.
+    func testASiteSomeoneComesBackTo() {
+        let now = at(20 * 86400), calendar = Calendar(identifier: .gregorian)
+        func ago(_ days: Double) -> Date { now.addingTimeInterval(-days * 86400) }
+        XCTAssertTrue(TipMoments.comesBack([(1, ago(1)), (1, ago(2)), (1, ago(3))], at: now, calendar: calendar))
+        XCTAssertFalse(TipMoments.comesBack([(1, ago(1)), (1, ago(2)), (2, now)], at: now, calendar: calendar))
+        XCTAssertFalse(TipMoments.comesBack([(1, ago(1)), (1, ago(12)), (1, ago(13))], at: now, calendar: calendar), "Long ago")
+        XCTAssertTrue(TipMoments.comesBack([(10, now)], at: now, calendar: calendar), "The same page every day")
+        XCTAssertFalse(TipMoments.comesBack([(9, now)], at: now, calendar: calendar))
+        XCTAssertFalse(TipMoments.comesBack([(40, ago(11))], at: now, calendar: calendar))
     }
 
     func testDaysAndNamesOfASite() {
