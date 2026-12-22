@@ -450,10 +450,13 @@ nonisolated enum BrowserImporter {
                                      now: Date) throws {
         let fm = FileManager.default
         let bookmarksURL = folder.appendingPathComponent("Bookmarks")
-        if fm.fileExists(atPath: bookmarksURL.path) {
+        let hasPlain = fm.fileExists(atPath: bookmarksURL.path)
+        var readPlain = false
+        if hasPlain {
             do {
                 let data = try readFile(bookmarksURL)
                 payload.setBookmarks(try BrowserImportFormats.chromiumBookmarks(data))
+                readPlain = true
             } catch let error as BrowserImportError {
                 throw error
             } catch {
@@ -463,9 +466,8 @@ nonisolated enum BrowserImporter {
         // Chromium 159 writes the bookmarks twice, plain and encrypted with the browser's Keychain key; 162 only encrypted
         // (seen 2026-12-21). When the plain file is gone or was left behind (over ten minutes older), say so.
         if let encrypted = newestRegularFile(["EncryptedBookmarks2", "EncryptedBookmarks"].map(folder.appendingPathComponent)) {
-            let hasPlain = isRegularFile(bookmarksURL)
             payload.bookmarksLocked = !hasPlain || modified(bookmarksURL) < modified(encrypted).addingTimeInterval(-600)
-            payload.olderBookmarksRead = payload.bookmarksLocked && hasPlain
+            payload.olderBookmarksRead = payload.bookmarksLocked && readPlain
         }
         let historyURL = folder.appendingPathComponent("History")
         if fm.fileExists(atPath: historyURL.path) {

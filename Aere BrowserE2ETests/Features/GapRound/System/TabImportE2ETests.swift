@@ -166,6 +166,31 @@ final class TabImportE2ETests: AereE2ETestCase {
         }
     }
 
+    /// Which numbering a file uses is told by its first 25 or 27, with or without Vivaldi's own data first. A group command
+    /// for a tab whose id is 28 looks alike in both (a 32-byte struct starting with 28 reads as a pickle's size word), so
+    /// the next one decides, and with none left the file is read as Chromium's.
+    func testSessionNumberingIsToldByTheFirstGroupCommand() throws {
+        let cases: [(ChromiumSessionFixture.Dialect, [Int32])] = [
+            (.chromium, [10, 11]), (.chromium, [28, 29]), (.chromium, [28]), (.vivaldi, [10, 11]), (.vivaldi, [28, 29]),
+        ]
+        for (dialect, ids) in cases {
+            var s = ChromiumSessionFixture(dialect: dialect)
+            s.setWindowType(window: 1)
+            for (position, tab) in ids.enumerated() {
+                s.setTabIndex(tab: tab, index: Int32(position))
+                s.setGroup(tab: tab, group: trip)
+                s.setTabWindow(window: 1, tab: tab)
+                s.navigation(tab: tab, index: 0, url: "https://t\(tab).example/", title: "T\(tab)")
+                s.selectNavigation(tab: tab, index: 0)
+            }
+            s.groupTitle(trip, "Trip ✈️")
+            let tabs = try BrowserImportFormats.chromiumTabs(s.data)
+            XCTAssertEqual(tabs.windows.map { $0.map(\.title) }, [["Trip ✈️"]], "\(dialect) \(ids)")
+            XCTAssertEqual(urls(tabs.windows.first?.first?.children ?? []), ids.map { "https://t\($0).example/" },
+                           "\(dialect) \(ids)")
+        }
+    }
+
     /// (Real-browser import check 2026-12-21) Chromium 162 no longer writes `Bookmarks`, only `EncryptedBookmarks2`
     /// (Chrome 159 writes both): the bookmarks can't be read, and the summary says so. The history still comes over.
     func testEncryptedBookmarksAreSaid() throws {

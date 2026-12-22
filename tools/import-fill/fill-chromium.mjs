@@ -112,10 +112,13 @@ if (result.exceptionDetails) {
   console.error('fill failed: ' + JSON.stringify(result.exceptionDetails).slice(0, 2000));
 }
 const filled = result.result?.value ?? {};
+filled.report ??= [];
+let wentBack = 0, backs = 0;
 // The browser's Back (chrome.tabs.goBack) skips pages an extension opened that nobody clicked in, so it refuses here:
 // go back to the exact history entry over DevTools instead.
 for (const spec of plan.windows.flatMap((w) => w.tabs).filter((t) => t.back)) {
   const tab = filled.tabs?.find((t) => t.url === spec.then);
+  backs += 1;
   if (!tab) continue;
   try {
     const { targetInfos } = await send('Target.getTargets');
@@ -130,11 +133,13 @@ for (const spec of plan.windows.flatMap((w) => w.tabs).filter((t) => t.back)) {
       if (now.currentIndex === currentIndex - 1) break;
       await sleep(250);
     }
-    if (tab.url !== spec.then) filled.report = filled.report.filter((line) => !line.startsWith('back:'));
+    if (tab.url !== spec.then) wentBack += 1;
   } catch (e) {
     filled.report.push(`back over DevTools: ${e.message}`);
   }
 }
+// The extension's own goBack failures are moot once every Back went through here.
+if (backs > 0 && wentBack === backs) filled.report = filled.report.filter((line) => !line.startsWith('back:'));
 console.log(JSON.stringify({ browser: version.Browser, ...filled }, null, 2));
 
 // Let the session service write, then quit like ⌘Q (Browser.close closes every window and saves the session).

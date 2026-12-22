@@ -358,8 +358,9 @@ nonisolated enum BrowserImportFormats {
     }
 
     /// (Real-browser import check 2026-12-21) Whether a session file numbers its commands as Vivaldi 8.3 does: two commands
-    /// of its own at 25 and 26, and Chromium's from 25 up two higher. Told by the first tab group command: Chromium's 25
-    /// is always a 32-byte struct and its 27 a pickle (its size first); Vivaldi's 25 is a pickle and its 27 that struct.
+    /// of its own at 25 and 26, and Chromium's from 25 up two higher. Told by the first 25 or 27: Chromium's 25 is a plain
+    /// struct and its 27 a pickle (whose first word is the size of the rest); Vivaldi's 25 is a pickle and its 27 that
+    /// struct. Going by the pickle's size word, not the struct's size, keeps this right if Chromium's struct ever grows.
     private static func hasVivaldiNumbering(_ bytes: [UInt8]) -> Bool {
         var offset = 8
         var commands = 0
@@ -370,8 +371,9 @@ nonisolated enum BrowserImportFormats {
             let id = bytes[offset + 2]
             if id == 25 || id == 27 {
                 var body = SessionBytes(bytes, from: offset + 3, to: end)
-                // 32 bytes starting with 28 could be either: the next one decides.
-                if size != 33 || body.uint32() != 28 { return (id == 25) == (size != 33) }
+                let isPickle = body.uint32().map { Int($0) == size - 5 } ?? false
+                // A 32-byte struct whose first word (a tab's id) happens to be 28 reads like a pickle: the next one decides.
+                if !isPickle || size != 33 { return (id == 25) == isPickle }
             }
             offset = end
             commands += 1

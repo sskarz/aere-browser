@@ -12,7 +12,8 @@ nonisolated struct ChromiumSessionFixture {
     private(set) var bytes: [UInt8]
     private let dialect: Dialect
 
-    /// `marker`: the command (255) Chromium writes once a rewrite is complete; a format 3 file without it is skipped.
+    /// `marker`: the empty command Chromium writes once a rewrite is complete (255; Opera 252); a format 3 file without it is
+    /// skipped. Written first here, though a real browser writes it after the rewrite: the reader only asks whether it is there.
     init(version: Int32 = 3, marker: Bool = true, dialect: Dialect = .chromium) {
         bytes = []
         self.dialect = dialect

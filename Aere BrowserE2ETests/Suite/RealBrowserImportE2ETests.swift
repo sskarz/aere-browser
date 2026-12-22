@@ -66,6 +66,14 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         }
     }
 
+    /// A copy that keeps the file's modification date.
+    private func copyDated(_ source: URL, to destination: URL) throws {
+        guard try copyFile(source, to: destination) else { return }
+        if let date = try? source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+            try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+        }
+    }
+
     /// The database plus its companions.
     private func copyDatabase(_ source: URL, to destination: URL) throws {
         try copyFile(source, to: destination)
@@ -91,13 +99,19 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         func chromiumProfiles(sourceRoot: URL, targetRoot: URL, flat: Bool) throws {
             try fm.createDirectory(at: targetRoot, withIntermediateDirectories: true)
             try copyFile(sourceRoot.appendingPathComponent("Local State"), to: targetRoot.appendingPathComponent("Local State"))
-            var ids = BrowserImporter.chromiumProfiles(at: targetRoot, flat: flat).map(\.id)
+            // Asked of the real folder (metadata and Local State only): Opera 142 tells its `Default` profile from the
+            // old flat layout by the files in it, which the copy doesn't have yet.
+            var ids = BrowserImporter.chromiumProfiles(at: sourceRoot, flat: flat).map(\.id)
             if ids.isEmpty, !flat { ids = ["Default"] }
             for id in ids.prefix(8) {
                 let from = id.isEmpty ? sourceRoot : sourceRoot.appendingPathComponent(id, isDirectory: true)
                 let to = id.isEmpty ? targetRoot : targetRoot.appendingPathComponent(id, isDirectory: true)
                 try fm.createDirectory(at: to, withIntermediateDirectories: true)
-                try copyFile(from.appendingPathComponent("Bookmarks"), to: to.appendingPathComponent("Bookmarks"))
+                // The bookmarks, plain and encrypted (Chromium 162 writes only the latter), with their dates: Aere
+                // compares them to say when the bookmarks were left behind.
+                for name in ["Bookmarks", "EncryptedBookmarks2", "EncryptedBookmarks"] {
+                    try copyDated(from.appendingPathComponent(name), to: to.appendingPathComponent(name))
+                }
                 try copyFile(from.appendingPathComponent("Preferences"), to: to.appendingPathComponent("Preferences"))
                 try copyDatabase(from.appendingPathComponent("History"), to: to.appendingPathComponent("History"))
                 // (Tab import 2026-12-19) The newest session file, plain and encrypted (the open tabs), with its date.
@@ -106,11 +120,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                     let names = ((try? fm.contentsOfDirectory(atPath: sessions.path)) ?? []).filter { $0.hasPrefix("Session_") }
                     guard let newest = BrowserImporter.newestRegularFile(names.map { sessions.appendingPathComponent($0) })
                     else { continue }
-                    let copy = to.appendingPathComponent("\(folder)/\(newest.lastPathComponent)")
-                    try copyFile(newest, to: copy)
-                    if let date = try? newest.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
-                        try? fm.setAttributes([.modificationDate: date], ofItemAtPath: copy.path)
-                    }
+                    try copyDated(newest, to: to.appendingPathComponent("\(folder)/\(newest.lastPathComponent)"))
                 }
             }
         }
@@ -227,7 +237,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                       + "ms=\(ms) problems=\(problems) left-out-history=\(payload.historyLeftOut) "
                       + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit) "
                       + "tab-folders=\(payload.bookmarks.filter { ["Pinned Tabs", "Open Tabs", "Saved Tab Groups"].contains($0.title) }.map { $0.linkCount }) "
-                      + "tabs-locked=\(payload.tabsLocked)")
+                      + "tabs-locked=\(payload.tabsLocked) bookmarks-locked=\(payload.bookmarksLocked)")
                 importable.append(kind)
                 expectedHistory += payload.history.count
 

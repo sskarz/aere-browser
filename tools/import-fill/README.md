@@ -28,6 +28,7 @@ How it works:
 - The user-data-dir must be under /tmp. Needs Node 22+.
 - On macOS it passes `--use-mock-keychain`, so the browser never reads or adds its key in your Keychain.
 - Vivaldi and Opera refuse tab groups. Dia is skipped: it needs a login.
+- The profile stays under /tmp, but a Chromium browser still writes its own `~/Library/Preferences/<bundle id>.plist`, caches and, for Chrome and Edge, an updater. Remove those after a run (Edge's updater: `~/Library/Application Support/Microsoft/EdgeUpdater` and its launch agent).
 
 Data folders, relative to the test home (what Aere looks for):
 
