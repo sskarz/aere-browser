@@ -28,9 +28,15 @@ extension AgentInput {
     }
 
     /// The pointer moves to `point` (the web view's own, flipped coordinates) and stays there for the page.
+    /// In a window that isn't the key one (an agent's usually isn't) WebKit shows a plain move to the scroll bars only, so
+    /// nothing on the page is hovered. A dragged event reaches the page there too; with no press before it, it is only a move.
     static func move(to point: CGPoint, in webView: WKWebView) {
         AgentInputHooks.deliveringAgentInput {
-            if let event = mouse(.mouseMoved, at: point, in: webView, number: nextMouseNumber(), clicks: 0) { webView.mouseMoved(with: event) }
+            if webView.window?.isKeyWindow == true {
+                if let event = mouse(.mouseMoved, at: point, in: webView, number: nextMouseNumber(), clicks: 0) { webView.mouseMoved(with: event) }
+            } else if let event = mouse(.leftMouseDragged, at: point, in: webView, number: nextMouseNumber(), clicks: 0) {
+                webView.mouseDragged(with: event)
+            }
         }
     }
 
