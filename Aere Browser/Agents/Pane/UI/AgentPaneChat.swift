@@ -516,6 +516,8 @@ final class AgentPaneChat {
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
+    /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
+    var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
     var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)]?
