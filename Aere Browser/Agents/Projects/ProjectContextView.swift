@@ -716,10 +716,13 @@ final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                textView.insertNewlineIgnoringFieldEditor(nil)
+                textView.insertNewlineContinuingList()
                 return true
             }
             startPressed()
+            return true
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):  // ⌥Return
+            textView.insertNewlineContinuingList()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             onCancel?()

@@ -27,9 +27,10 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line; ⌘V of files or a picture
-/// attaches them instead of pasting text, and (2026-12-17) ⌘V of long text (a terminal's output, a log) folds into a
-/// "Pasted text" chip, like Claude Code's `[Pasted text #1 +42 lines]`: the agent still gets every word.
+/// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line (in a list, the next item:
+/// `ListContinuation`); ⌘V of files or a picture attaches them instead of pasting text, and (2026-12-17) ⌘V of long text
+/// (a terminal's output, a log) folds into a "Pasted text" chip, like Claude Code's `[Pasted text #1 +42 lines]`: the
+/// agent still gets every word.
 final class AgentPaneComposerTextView: NSTextView {
     var onSubmit: (() -> Void)?
     /// ↓ in the empty field: to the Recent chats under it (false: there are none).
@@ -122,7 +123,7 @@ final class AgentPaneComposerTextView: NSTextView {
             return
         }
         if isReturn, modifiers == .shift || modifiers == .option {
-            insertNewlineIgnoringFieldEditor(nil)
+            insertNewlineContinuingList()
             return
         }
         if event.keyCode == 125, modifiers.isEmpty, string.isEmpty, !hasMarkedText(), onLeaveDown?() == true { return }
