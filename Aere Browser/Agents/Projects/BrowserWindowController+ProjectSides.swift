@@ -32,6 +32,10 @@ extension BrowserWindowController {
 
     var openProjectID: UUID? { openProject?.id }
 
+    /// (2026-12-22) The open project while the Agents side shows it. A Space remembers its open project on the Tabs side
+    /// too; there new chats (the pane's +, "@agent") are the person's own, never threads of a project that isn't on screen.
+    var projectInFront: AereProject? { projectSide == .agents ? openProject : nil }
+
     /// (PR 3) Opens `id`'s page on the Agents side (nil: the plain new chat): the chat box for its next thread, its
     /// threads under its row.
     func openProjectPage(_ id: UUID?) {

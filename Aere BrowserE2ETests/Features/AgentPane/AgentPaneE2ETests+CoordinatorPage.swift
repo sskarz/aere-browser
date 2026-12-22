@@ -379,6 +379,59 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === plain)
     }
 
+    // MARK: + beside a page
+
+    /// Sanskar's report: with a project open on the Agents side, + in the agent pane beside a web page made a thread of
+    /// that project. Beside a page every new chat is a plain one; a thread starts only from the project's own page.
+    func testPlusBesideAPageIsAPlainChatWhileAProjectIsOpen() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("plus-plain")
+        let folder = try XCTUnwrap(AereProjects.project(space.id)?.folders.first?.url)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        controller.setProjectSide(.tabs)
+        XCTAssertEqual(controller.openProjectID, space.id, "the Space remembers its open project")
+        XCTAssertFalse(controller.commandBar.agentThreadsInProjectProvider(), "\"@claude\" offers a new chat here")
+
+        // The pane opens on a new chat of the person's, not on the coordinator the Agents side left in it.
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = await waitUntil(timeout: 8) { panes.chat !== coordinator && panes.chat?.phase == .ready }
+        let first = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(panes.isInTab, "beside the page")
+        XCTAssertNil(first.projectSpaceID)
+        XCTAssertFalse(try paneView(controller).composer.placeholder.contains("plus-plain"))
+        try await paneSend("A plain question", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+
+        // +
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 8) { panes.chat !== first && panes.chat?.phase == .ready }
+        let second = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(second === first)
+        XCTAssertNil(second.projectSpaceID, "a plain chat")
+        XCTAssertNotEqual(second.workplace.folder, folder, "not in the project's folder")
+        try await paneSend("Another plain question", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty, "the project has no thread")
+
+        // "@claude …" from the Command Bar, with the person's tabs in front.
+        controller.startAgentThread(.claude, task: "And a third")
+        let sent = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 && panes.chat !== second }
+        XCTAssertTrue(sent)
+        XCTAssertNil(panes.chat?.projectSpaceID)
+        XCTAssertEqual(controller.projectSide, .tabs)
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty)
+
+        // The project's page is as it was, and its own + still starts a thread.
+        controller.setProjectSide(.agents)
+        assertPage(controller, window, space.id, "back on the Agents side")
+        XCTAssertTrue(panes.chat === coordinator)
+        controller.newProjectThread()
+        _ = await waitUntil(timeout: 8) { panes.chat !== coordinator && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.projectSpaceID, space.id)
+        XCTAssertFalse(panes.chat?.isCoordinator ?? true, "a thread")
+    }
+
     // MARK: After a relaunch
 
     /// What the pane's transcript draws, row by row.

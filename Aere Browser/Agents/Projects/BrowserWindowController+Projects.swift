@@ -47,7 +47,7 @@ extension BrowserWindowController {
             guard let self else { return }
             self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
         }
-        commandBar.agentThreadsInProjectProvider = { [weak self] in self?.openProjectID != nil }
+        commandBar.agentThreadsInProjectProvider = { [weak self] in self?.projectInFront != nil }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -312,7 +312,7 @@ extension BrowserWindowController {
 
     // MARK: "@agent" from the Command Bar
 
-    /// Starts a thread (in a project Space) or a chat with `kind`; `task` is its first message (empty: the composer waits).
+    /// Starts a thread (on a project's page) or a plain chat (anywhere else) with `kind`; `task` is its first message (empty: the composer waits).
     func startAgentThread(_ kind: AgentPaneAgentKind, task: String) {
         guard !isIncognito else {
             rootView.pageNotice.show("Agents aren't available in private windows.", kind: .problem)
@@ -323,7 +323,7 @@ extension BrowserWindowController {
             return
         }
         let pane = agentPaneController
-        let project = openProject
+        let project = projectInFront
         let space = currentSpace
         // (Agents redesign PR 2) The pane opens for this thread: no new chat box of its own meanwhile.
         pane.holdNewChatBox()

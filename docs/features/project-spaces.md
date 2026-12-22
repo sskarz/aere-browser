@@ -33,15 +33,17 @@ the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-lan
   - under each thread, **the tabs that agent opened** (agent nib glyph, ×). Those tabs leave Today so they're listed
     once.
   - empty state: "No threads yet. Press + or type @claude in the Command Bar."
-- **Threads** are the pane's chats started while a project Space is on screen. They work in the project folder:
+- **Threads** are the chats started on the project's page (the Agents side with the project open), or by its coordinator.
+  With the Tabs side in front, the pane's + and `@agent` start plain chats, although the Space remembers its open project
+  (2026-12-22, `BrowserWindowController.projectInFront`). Threads work in the project folder:
   a git project gets **its own copy** (a git worktree, step 1) unless the picker says "In this folder"; a plain folder
   is worked in directly. A finished turn the person hasn't looked at shows "Ready to review" until they open it.
 - **Needs you** (inbox menu): permission requests ("Needs you: …"), finished work not yet seen ("Ready to review: …"),
   stopped threads ("Stopped: …") and, from step 3, reports. Picking one opens that thread. Mute is at the bottom.
 - **Mute** silences this project's system notifications (Needs you still counts). It's in the Space's menu (always
   there, pill or not) and at the bottom of the pill's menu. Key `aere.projects.muted` (Space ids).
-- **`@agent` in the Command Bar**: `@claude fix the login test` shows "New thread · Claude Code" (or "New chat" outside
-  a project); Return starts that agent with the task as its first message. Aliases: claude/cc, codex,
+- **`@agent` in the Command Bar**: `@claude fix the login test` shows "New thread · Claude Code" (or "New chat" away
+  from a project's page); Return starts that agent with the task as its first message. Aliases: claude/cc, codex,
   antigravity/agy/gemini, copilot. `@claude` alone offers "New thread with Claude Code".
 
 ## How it works
