@@ -12,7 +12,8 @@
 //    field each become one question. The answer is `{action: accept, content: {...}}`, `decline` (every question
 //    skipped) or `cancel`.
 //  - **Codex `item/tool/requestUserInput`** (`request_user_input`): `questions[{id, header, question, isOther, isSecret,
-//    options[{label, description}]}]`, answered `{answers: {<id>: {answers: [String]}}}`.
+//    options[{label, description}]}]`, answered `{answers: {<id>: {answers: [String]}}}`. Codex's questions outside Plan
+//    mode come another way: `AgentChatAsked`.
 //
 //  Aere only renders what the harness sends and returns what the person picked; it never answers for them.
 //

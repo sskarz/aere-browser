@@ -41,6 +41,8 @@
 #   bigline writes a 9 MiB line, then a message   malformed  writes a non-JSON line, then a message
 #   exit    exits with status 3 mid-turn  anything else: "ok: <text>"
 #   askuser (ACP) an AskUserQuestion-style form elicitation; userinput (codex) request_user_input; each reports the answer
+#   laterask (codex) request_user_input_async: two questions in an agentMessage item, then up to 10 s for a turn/steer,
+#           reported as "steered: <text>"; "laterask idle" ends the turn at once
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -228,6 +230,9 @@ def config_options():
     ]
 
 
+steered = queue.Queue()
+
+
 def reader():
     for line in sys.stdin:
         line = line.strip()
@@ -246,6 +251,12 @@ def reader():
             cancelled.set()
             if msg.get("method") == "turn/interrupt":
                 send({"id": msg["id"], "result": {}})
+            continue
+        if msg.get("method") == "turn/steer":
+            # The main loop waits for the turn to end: taken here.
+            params = msg.get("params") or {}
+            send({"id": msg["id"], "result": {"turnId": params.get("expectedTurnId")}})
+            steered.put(params.get("input") or [])
             continue
         incoming.put(msg)
     incoming.put(None)
@@ -840,7 +851,25 @@ def cx_prompt(msg):
         reply.append(t)
         cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "m1", "delta": t})
 
-    if "slowcompact" in text:
+    if "laterask" in text:
+        # As codex-cli 0.179 sends it: the questions beside the text that has them too, no deltas, nothing to answer.
+        said = "Which channel?\n- #releases (Recommended)\n- #general\n\nWhat should it say?"
+        item = {"type": "agentMessage", "id": "call_1", "text": said, "phase": "final_answer", "delivery": "async",
+                "questions": [{"title": "Which channel?", "options": ["#releases (Recommended)", "#general"]},
+                              {"title": "What should it say?", "options": None}]}
+        reply.append(said)
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 1})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
+        if "idle" not in text:
+            try:
+                content = steered.get(timeout=10)
+            except queue.Empty:
+                content = []
+            item = {"type": "userMessage", "id": "s1", "content": content}
+            cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 3})
+            cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 4})
+            delta("steered: " + " ".join(i.get("text", "") for i in content))
+    elif "slowcompact" in text:
         # The next /compact runs until it is interrupted (Stop before its id came).
         state["slow_compact"] = True
         delta("ok")

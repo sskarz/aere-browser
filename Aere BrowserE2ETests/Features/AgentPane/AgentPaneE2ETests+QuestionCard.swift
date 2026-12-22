@@ -158,6 +158,46 @@ extension AgentPaneE2ETests {
         XCTAssertNil(pane.permissionCard)
     }
 
+    /// (2026-12-22) Codex outside its Plan mode asks and doesn't wait: the same card, with the message box under it, and the
+    /// answers go to it as a message.
+    func testQuestionsCodexDoesNotWaitForAreOnTheCardToo() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("[later-questions] idle", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let first = try await questionCard(pane, "Which channel?")
+        XCTAssertFalse(pane.composerCard.isHidden, "nothing waits: the person can write on")
+        XCTAssertEqual(try paneFind("aere.agentPane.question.stop", in: window).isHidden, true, "nothing runs")
+        XCTAssertEqual(first.sheetsBehind, 1)
+        XCTAssertTrue(first.choices[0].isRecommended)
+        chat.flush()
+        window.layoutIfNeeded()
+        let asked = try XCTUnwrap(chat.entries.firstIndex(where: \.isOnCard))
+        XCTAssertEqual(pane.transcript.rows[asked].height(forWidth: 400), 0, "the card says it, not the chat too")
+        await paneSnapshot(window, "agent-pane-question-not-waited-for")
+
+        paneClick(first.choices[1], in: window)
+        let second = try await questionCard(pane, "What should it say?")
+        second.otherField?.stringValue = "Beta 46 is out"
+        second.pressSend()
+        _ = await waitUntil { client.prompts.count == 2 }
+        _ = await paneWaitTurn(controller)
+        guard case .text(let reply)? = client.prompts.last?.first else { return XCTFail("no reply") }
+        XCTAssertEqual(AgentChatAsked.readable(reply), "Re: Which channel?\n#general\n\nRe: What should it say?\nBeta 46 is out")
+        XCTAssertNil(pane.permissionCard)
+        XCTAssertEqual(summary(chat)?.answers.map(\.line), ["#general", "Beta 46 is out"])
+        chat.flush()
+        window.layoutIfNeeded()
+        let sent = try XCTUnwrap(chat.entries.firstIndex { $0.from == AgentPaneChat.codexAnswerSource })
+        XCTAssertEqual(pane.transcript.rows[sent].height(forWidth: 400), 0, "\u{201C}You answered\u{201D} says it")
+        await paneSnapshot(window, "agent-pane-question-not-waited-for-answered")
+    }
+
     func testAMessageBeingWrittenStaysUnderTheQuestion() async throws {
         AgentPanePermissionCard.answerGuardDelay = 0
         addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }

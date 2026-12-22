@@ -585,6 +585,9 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case toolCallUpdate(AgentChatToolCall)
     case plan([AgentChatPlanEntry])
     case permissionRequest(AgentChatPermissionRequest)
+    /// Questions the agent asked without waiting for them (Codex outside its Plan mode): the answers go to it as a message
+    /// (`AgentChatAsked.reply`), into the turn or after it. Never in a replay (their text comes as a `messageChunk`).
+    case asked(AgentChatAsked)
     /// (Chat redesign) The session's settings (the whole list, each time it changes).
     case configOptions([AgentChatConfigOption])
     /// (Chat redesign) The agent's slash commands (the whole list).

@@ -396,6 +396,17 @@ final class FakePaneChatClient: AgentChatClient {
             }
             return .endTurn
         }
+        if message.contains("[later-questions]") {
+            // (2026-12-22) Codex outside its Plan mode: it asks and works on (until `endSlowTurn`), or ends its turn ("idle").
+            emit(.asked(AgentChatAsked(id: "call_\(prompts.count)", questions: [
+                AgentChatQuestion(text: "Which channel?", options: [.init(label: "#releases (Recommended)"), .init(label: "#general")],
+                                  allowsOther: true),
+                AgentChatQuestion(text: "What should it say?", options: [], allowsOther: true),
+            ], text: "Which channel?\n- #releases (Recommended)\n- #general\n\nWhat should it say?")))
+            slowTurnEnds = message.contains("idle")
+            while !cancelled, !closed, !slowTurnEnds { await pause() }
+            return cancelled ? .cancelled : .endTurn
+        }
         if message.contains("[questions]") {
             // (Question card) Three questions asked together, as Claude Code's form: one card at a time, ‹ goes back.
             var asked = [
