@@ -289,8 +289,9 @@ final class RemoteHost {
             streams[key] = stream
             return watching.forEach { $0.send(.chat(stream.chat)) }
         }
-        guard let change = stream.update(to: chat) else { return }
+        let change = stream.update(to: chat)
         streams[key] = stream
+        guard let change else { return }
         watching.forEach { $0.send(.changed(change)) }
     }
 

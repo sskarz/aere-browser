@@ -41,9 +41,13 @@ nonisolated public struct RemoteStream: Sendable {
     /// The chat is `next` now. Returns what to tell those who follow it; nil: nothing they would see.
     public mutating func update(to next: RemoteChat) -> RemoteChatChange? {
         var next = next
-        // The turn's clock runs on the device by itself: only a new turn, or its end, is news.
+        let seconds = next.state.turnSeconds
+        // The turn's clock runs on the device by itself: only a new turn, or its end, is news. Kept all the same, for a device
+        // that opens the chat in the middle of the turn.
         if next.state.turn == chat.state.turn { next.state.turnSeconds = chat.state.turnSeconds }
-        guard let change = chat.change(to: next), chat.apply(change) else { return nil }
+        defer { chat.state.turnSeconds = seconds }
+        guard var change = chat.change(to: next), chat.apply(change) else { return nil }
+        change.state?.turnSeconds = seconds
         let size = change.roughBytes
         changes.append((change, size))
         bytes += size
@@ -51,10 +55,19 @@ nonisolated public struct RemoteStream: Sendable {
         return change
     }
 
+    /// More than this many changes would run by like a film: the whole chat is less work then.
+    static let maxMissed = 50
+
     /// What a device at `mark` missed, oldest first. Nil: it needs the whole chat.
     public func missed(since mark: RemoteMark) -> [RemoteChatChange]? {
-        guard mark.stream == chat.stream, mark.revision <= chat.revision else { return nil }
-        let missed = changes.map(\.change).filter { $0.revision > mark.revision }
+        guard mark.stream == chat.stream, mark.revision >= 1, mark.revision <= chat.revision,
+              chat.revision - mark.revision <= Self.maxMissed else { return nil }
+        let missed = changes.map(\.change).filter { $0.revision > mark.revision }.map { change in
+            var change = change
+            // How long the turn has run by now, not then.
+            if let turn = change.state?.turn, turn == chat.state.turn { change.state?.turnSeconds = chat.state.turnSeconds }
+            return change
+        }
         return missed.count == chat.revision - mark.revision ? missed : nil
     }
 }

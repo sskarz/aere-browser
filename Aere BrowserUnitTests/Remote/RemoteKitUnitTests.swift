@@ -225,16 +225,30 @@ final class RemoteStreamUnitTests: XCTestCase {
         var stream = RemoteStream(chat(["0"]), maxBytes: 1_000)
         let start = stream.chat.mark
         XCTAssertNil(RemoteStream(chat(["0"])).missed(since: start), "Aere was opened again there: other numbers")
-        XCTAssertNil(stream.missed(since: RemoteMark(stream: start.stream, revision: 9)), "never said")
+        for revision in [9, 0, Int.min] { XCTAssertNil(stream.missed(since: RemoteMark(stream: start.stream, revision: revision)), "never said") }
         for n in 1...30 { XCTAssertNotNil(stream.update(to: chat([String(repeating: "\(n % 10)", count: 200)]))) }
         XCTAssertNil(stream.missed(since: start), "too long ago to be kept")
         XCTAssertEqual(stream.missed(since: RemoteMark(stream: start.stream, revision: stream.chat.revision - 1))?.count, 1)
     }
 
+    func testALongAnswerIsNotPlayedBackLetterByLetter() {
+        var stream = RemoteStream(chat([""]))
+        let start = stream.chat.mark
+        for n in 1...RemoteStream.maxMissed { XCTAssertNotNil(stream.update(to: chat([String(repeating: "a", count: n)]))) }
+        XCTAssertEqual(stream.missed(since: start)?.count, RemoteStream.maxMissed)
+        XCTAssertNotNil(stream.update(to: chat(["b"])))
+        XCTAssertNil(stream.missed(since: start), "the whole chat is less")
+    }
+
     func testARunningClockIsNoNews() {
         var stream = RemoteStream(chat(["a"], turn: 5, seconds: 1))
         XCTAssertNil(stream.update(to: chat(["a"], turn: 5, seconds: 9)))
+        XCTAssertEqual(stream.chat.state.turnSeconds, 9, "a device that opens it now sees how long it has run")
+        // One that was away when the next turn began sees the same.
+        let before = stream.chat.mark
         XCTAssertNotNil(stream.update(to: chat(["a"], turn: 6, seconds: 0)))
+        XCTAssertNil(stream.update(to: chat(["a"], turn: 6, seconds: 300)))
+        XCTAssertEqual(stream.missed(since: before)?.map(\.state?.turnSeconds), [300])
     }
 }
 

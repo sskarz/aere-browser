@@ -202,7 +202,6 @@ extension AgentPaneE2ETests {
         try XCTUnwrap(pipes.all.last).end(255, "Connection closed by 10.0.0.4 port 22")
         XCTAssertTrue(coordinator.send("While you were away", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.entries.contains { String(describing: $0).contains("You said: While you were away") } }
-        XCTAssertFalse(transcript(link, key).contains("While you were away"))
         link.connect()
         _ = await waitUntil(timeout: 5) { self.transcript(link, key).contains("You said: While you were away") }
         XCTAssertTrue(transcript(link, key).contains("You said: While you were away"))

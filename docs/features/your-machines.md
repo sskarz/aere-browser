@@ -64,7 +64,7 @@ made.
   A login over Tailscale SSH has no `sshd`, so it can't answer there: use the card, Settings, or ordinary SSH.
 - **Messages** are JSON lines with numbers (`RemoteWire`). A chat is sent whole, then as numbered
   changes, the same ones to every device that shows it (`RemoteTranscript`, `RemoteStream`). A device that lost its connection
-  says how far it was and gets only what it missed; after ten minutes, or a lot of text, it gets the whole chat. A press
+  says how far it was and gets only what it missed; after ten minutes, or many changes, it gets the whole chat. A press
   carries an id: sent again after a broken line, it is done once.
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards. The
   same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
