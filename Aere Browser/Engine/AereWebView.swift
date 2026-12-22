@@ -63,6 +63,25 @@ final class AereWebView: WKWebView {
 
     private static let escapeKeyCode: UInt16 = 53
 
+    // MARK: Undo
+
+    /// This page's own undo stack (WebKit registers a page's edits with its view's undo manager). A window's is shared by
+    /// all its pages and text fields, so ⌘Z here could undo what was typed elsewhere: an agent's, the user's (lesson 2333).
+    private let pageUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? { pageUndoManager }
+
+    /// Edit ▸ Undo / Redo with the page focused. `WKWebView` has neither, and the window's go to the window's own manager.
+    @objc func undo(_ sender: Any?) { AgentInput.runUndo(.undo, on: pageUndoManager) }
+    @objc func redo(_ sender: Any?) { AgentInput.runUndo(.redo, on: pageUndoManager) }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        let isUndo = item.action == #selector(undo(_:))
+        guard isUndo || item.action == #selector(redo(_:)) else { return super.validateUserInterfaceItem(item) }
+        (item as? NSMenuItem)?.title = isUndo ? pageUndoManager.undoMenuItemTitle : pageUndoManager.redoMenuItemTitle
+        return isUndo ? pageUndoManager.canUndo : pageUndoManager.canRedo
+    }
+
     /// (M12e QA, #160) A new document starts without a gesture: a press on the previous page (a link the user
     /// clicked) must not let the page it led to ask for permission.
     func forgetUserInput() {
