@@ -261,6 +261,71 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(driver.findView(identifier: "aere.project.agentTabsFolder", in: window) == nil)
     }
 
+    /// (2026-12-22, owner's screenshot) With "Let agents use my signed-in sessions" on, an agent's tab uses the person's own
+    /// data (no `dataProfileID`). It was listed in the open "Agent tabs" folder and again in Today: one row view, drawn at
+    /// the second place, with a row's gap under the folder. It is only in the folder; pinned, only in Pinned; and once the
+    /// session ends it is the person's, in Today.
+    func testASignedInAgentTabSitsOnlyInTheAgentTabsFolder() async throws {
+        let rig = paneRig()
+        AereSettings.shared.setAgentsUseSignedInSessions(false)
+        AereSettings.shared.setAgentsUseSignedInSessions(true, consentAt: Date())
+        addTeardownBlock { @MainActor in AereSettings.shared.setAgentsUseSignedInSessions(false) }
+        let folder = try makePlainFolder("signed-in-site")
+        let (controller, window) = try paneWindow()
+        frontDoorCleanup(controller)
+        let space = controller.currentSpace
+        paneMakeProject(controller, space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)
+        controller.agentPaneController.threadBoxRequested = true
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let chat = try XCTUnwrap(panes.chat)
+        try await paneSend("Set up the bot", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let first = try await projectAgentTab(chat)
+        let second = try await projectAgentTab(chat)
+        addTeardownBlock { @MainActor in
+            for id in [first.id, second.id] where controller.workspace.items[id] != nil { controller.workspace.closeItem(id) }
+        }
+        XCTAssertNil(controller.workspace.items[first.id]?.dataProfileID, "on the person's own data")
+
+        controller.setProjectSide(.tabs)
+        controller.selectTab(id: first.id)
+        window.layoutIfNeeded()
+        let sidebar = controller.rootView.sidebar
+        /// Where the lists have `id`: the depth of each row (Pinned, then Today).
+        func places(_ id: UUID) -> [Int] { (sidebar.content.pinned + sidebar.content.today).filter { $0.id == id }.map(\.depth) }
+        /// Every Today row sits right under the one before it.
+        func expectNoGaps(file: StaticString = #filePath, line: UInt = #line) {
+            let rows = sidebar.todayRows
+            XCTAssertEqual(Set(rows.map(ObjectIdentifier.init)).count, rows.count, "one view per row", file: file, line: line)
+            for (above, below) in zip(rows, rows.dropFirst()) {
+                XCTAssertEqual(below.frame.minY - above.frame.minY, TabRowView.height + 4, accuracy: 0.5, "no gap", file: file, line: line)
+            }
+        }
+        XCTAssertTrue(controller.agentTabsFolderExpanded)
+        XCTAssertEqual(places(first.id), [1], "in the folder, not in Today too")
+        XCTAssertEqual(places(second.id), [1])
+        expectNoGaps()
+        await paneSnapshot(window, "project-flip-agent-tabs-signed-in-light")
+
+        // Pinned, it has its place there.
+        controller.workspace.pin(first.id)
+        window.layoutIfNeeded()
+        XCTAssertEqual(controller.workspace.items[first.id]?.section, .pinned)
+        XCTAssertEqual(places(first.id), [0], "in Pinned, not in the folder too")
+        XCTAssertEqual(places(second.id), [1])
+        expectNoGaps()
+
+        // The session ends: the tab on the person's data stays open, now a tab of Today.
+        AgentSessionManager.shared.closeSession(try XCTUnwrap(chat.openSessionID))
+        let back = await waitUntil(timeout: 3) { places(second.id) == [0] }
+        XCTAssertTrue(back, "out of the folder, in Today")
+        XCTAssertFalse(sidebar.content.today.contains { $0.isVirtual }, "no Agent tabs folder without agent tabs")
+        window.layoutIfNeeded()
+        expectNoGaps()
+    }
+
     func testTheTabsSideCountsWhatWaitsAndAnswersIt() async throws {
         let rig = paneRig()
         let folder = try makePlainFolder("answer-site")

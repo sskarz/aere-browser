@@ -61,14 +61,15 @@ extension Workspace {
 
     /// The Today tabs of `space` a tidy may move, in sidebar order, with the ids the model gets (t0, t1, …). Left out:
     /// Easels and Notes, tabs in a Split View, tabs with no address (a new tab) or `about:` pages. Pinned tabs and
-    /// Favorites aren't Today items. Never wakes a tab.
-    func tidyCandidates(in space: Space) -> [TidyCandidate] {
+    /// Favorites aren't Today items. Never wakes a tab. `excluding`: tabs the sidebar shows elsewhere than in Today (the
+    /// "Agent tabs" folder), which would leave the group they went into looking empty.
+    func tidyCandidates(in space: Space, excluding: Set<UUID> = []) -> [TidyCandidate] {
         guard !isIncognito || isPractice else { return [] }
         let split = Set(splitGroups.filter { $0.spaceID == space.id }.flatMap(\.itemIDs))
         var result: [TidyCandidate] = []
         for entry in todayTree(in: space, visibleOnly: false) {
             let item = entry.item
-            guard item.kind == .tab, !split.contains(item.id) else { continue }
+            guard item.kind == .tab, !split.contains(item.id), !excluding.contains(item.id) else { continue }
             let url = item.tab?.state.url ?? item.url
             guard let url, let scheme = url.scheme?.lowercased(), scheme != "about", !url.absoluteString.isEmpty else { continue }
             let title = item.tab.map { $0.state.title.isEmpty ? item.title : $0.state.title } ?? item.title

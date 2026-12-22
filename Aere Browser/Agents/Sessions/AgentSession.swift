@@ -81,8 +81,9 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         if tab.state.agentAwakeUntil == nil { refreshAwake(tab.id) }
     }
 
-    /// The session's own tabs (the agent opened them, or a page of the session did), without the ones the person lent.
-    var ownTabIDs: [UUID] { tabIDs.filter { !lentTabIDs.contains($0) } }
+    /// The session's own tabs (the agent opened them, or a page of the session did), without the ones the person lent, nor
+    /// one that became the person's (moved to another profile: `tabIDs` forgets it only at the agent's next call).
+    var ownTabIDs: [UUID] { liveTabs.map(\.id).filter { !lentTabIDs.contains($0) } }
 
     func isLent(_ tabID: UUID) -> Bool { lentTabIDs.contains(tabID) }
 
@@ -930,6 +931,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         // (Lend a tab) Never a tab the person lent: it is theirs and stays open.
         BrowserWindowController.closeEndedAgentTabs(ids.filter { !lent.contains($0) }, home: homeWindow)
         AgentSafetyServices.checker?.sessionDidEnd(id)
+        // (2026-12-22) A tab on the person's own data stays open: it leaves the "Agent tabs" folder for Today.
+        if !ids.isEmpty { ProjectSpaces.changed() }
     }
 
     func close() { manager.closeSession(id) }

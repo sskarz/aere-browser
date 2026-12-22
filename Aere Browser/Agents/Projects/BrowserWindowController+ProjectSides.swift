@@ -58,7 +58,9 @@ extension BrowserWindowController {
         if side == .tabs {
             if hasAgentPaneController { agentPaneController.leaveDesk() }
             // A tab of the thread in front stays in front (it is now in the open "Agent tabs" folder).
-            if let selectedItemID, ProjectSpaces.chat(owningTab: selectedItemID) != nil { agentTabsFolderExpanded = true }
+            if let selectedItemID, ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selectedItemID) {
+                agentTabsFolderExpanded = true
+            }
         } else {
             let pane = agentPaneController
             pane.openAsDesk()
@@ -147,9 +149,9 @@ extension BrowserWindowController {
 
     // MARK: The Tabs side's "Agent tabs" folder
 
-    /// The folder row and (when open) the agent tabs under it, for the Tabs side's Today. None when no agent opened a tab.
-    func agentTabsFolderRows(for space: Space) -> [SidebarContent.PinnedRow] {
-        let (ids, _) = ProjectSpaces.agentTabs(for: space, in: self)
+    /// The folder row and (when open) the agent tabs under it (`ids`, `ProjectSpaces.agentTabs`), for the Tabs side's Today.
+    /// None when no agent opened a tab.
+    func agentTabsFolderRows(_ ids: [UUID], in space: Space) -> [SidebarContent.PinnedRow] {
         guard !ids.isEmpty else { return [] }
         // (Review) That Space's own state: the swipe preview builds a neighbouring Space's rows too.
         let expanded = agentTabsFolderOpenIn.contains(space.id)
