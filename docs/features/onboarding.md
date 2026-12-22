@@ -149,7 +149,7 @@ Importing the same browser again (from onboarding or Settings ▸ "Import from A
 - **done:** a tick just before the centred summary, e.g. "Imported 4 bookmarks and 4 history entries from Chrome." or "Imported 2 Spaces with 4 pinned tabs and 2 history entries from Arc." When some of it was already in Aere, the line also says so: "Imported 1 bookmark from Chrome. Already here: 3 bookmarks and 4 history entries." If nothing was added: "Nothing new to import from Chrome. Already here: 4 bookmarks and 4 history entries."
 - **failed:** "Failed: …". A malformed or empty profile fails with a message, nothing is half-imported, and onboarding carries on.
 
-Under the current state, summaries of earlier imports from this run are listed newest first, in small secondary ink with a tick each (`OnboardingImportStatusView.earlier`, up to 3 rows). Importing a second browser therefore doesn't erase the first browser's result.
+Under the current state, summaries of earlier imports from this run are listed newest first, in small secondary ink with a tick each (`OnboardingImportStatusView.earlier`): as many as fit above the privacy note, the oldest dropping off (2026-12-21: after eight imports in one sitting they used to run over the note and off the window). Importing a second browser therefore doesn't erase the first browser's result.
 
 A profile picker (`aere.onboarding.importProfilePicker`) appears only when a browser has two or more profiles.
 

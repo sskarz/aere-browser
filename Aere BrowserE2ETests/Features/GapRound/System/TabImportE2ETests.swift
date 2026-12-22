@@ -194,22 +194,34 @@ final class TabImportE2ETests: AereE2ETestCase {
     /// (Real-browser import check 2026-12-21) Eight imports in one sitting: from the fourth, the earlier summaries ran over
     /// the privacy note and then off the window. The result area now stops above the note; the oldest rows drop off.
     func testManyImportSummariesStayAboveThePrivacyNote() throws {
-        let panel = OnboardingImportPanel(frame: NSRect(x: 0, y: 0, width: 720, height: 520))
-        panel.setBrowsers([], icons: [:])
-        panel.status.state = .done("Imported 16 bookmarks and 22 history entries from Chrome. Left in Chrome: 1 bookmark "
-                                   + "that isn't a web page.")
-        panel.status.earlier = (1...10).map {
-            "Imported \($0) bookmarks and 22 history entries from Browser \($0). Already here: 14 history entries. "
-                + "Left in Browser \($0): 1 bookmark that isn't a web page."
+        // No browsers in a roomy panel; eight browsers (two rows of tiles) in the panel of the smallest onboarding window.
+        let none: [DetectedBrowser] = []
+        let eight = [BrowserKind.chrome, .brave, .edge, .vivaldi, .opera, .chromium, .firefox, .zen].map {
+            DetectedBrowser(kind: $0, dataURL: URL(fileURLWithPath: "/tmp/aere-none"), appURL: nil, profiles: [])
         }
-        panel.needsLayout = true
-        panel.layoutSubtreeIfNeeded()
-        let note = try XCTUnwrap(panel.subviews.first { $0.identifier?.rawValue == "aere.onboarding.privacyNote" })
-        let status = panel.status
-        XCTAssertGreaterThan(status.textLayout(width: status.bounds.width).height, status.bounds.height,
-                             "the test shows more rows than fit")
-        XCTAssertLessThanOrEqual(status.frame.maxY, note.frame.minY, "the summaries run into the privacy note")
-        XCTAssertLessThanOrEqual(note.frame.maxY, panel.bounds.height + 0.5)
+        for (browsers, size) in [(none, NSSize(width: 720, height: 520)), (eight, NSSize(width: 742, height: 408))] {
+            let panel = OnboardingImportPanel(frame: NSRect(origin: .zero, size: size))
+            panel.setBrowsers(browsers, icons: [:])
+            panel.status.state = .done("Imported 16 bookmarks and 22 history entries from Chrome. Left in Chrome: "
+                                       + "1 bookmark that isn't a web page.")
+            panel.status.earlier = (1...10).map {
+                "Imported \($0) bookmarks and 22 history entries from Browser \($0). Already here: 14 history entries. "
+                    + "Left in Browser \($0): 1 bookmark that isn't a web page."
+            }
+            panel.needsLayout = true
+            panel.layoutSubtreeIfNeeded()
+            let note = try XCTUnwrap(panel.subviews.first { $0.identifier?.rawValue == "aere.onboarding.privacyNote" })
+            let status = panel.status
+            let layout = status.textLayout(width: status.bounds.width)
+            XCTAssertGreaterThan(layout.height, status.bounds.height, "\(size): the test shows more rows than fit")
+            // What the status view draws: the newest summary always, earlier rows only where they fit its bounds.
+            let lastDrawn = layout.earlier.last { $0.maxY <= status.bounds.height + 0.5 }
+            XCTAssertLessThanOrEqual(status.frame.minY + (lastDrawn?.maxY ?? layout.current.maxY), note.frame.minY,
+                                     "\(size): a summary is drawn over the privacy note")
+            XCTAssertLessThanOrEqual(status.frame.minY + layout.current.maxY, note.frame.minY,
+                                     "\(size): the newest summary runs into the privacy note")
+            if browsers.isEmpty { XCTAssertNotNil(lastDrawn, "earlier imports still show when there is room") }
+        }
     }
 
     /// (Real-browser import check 2026-12-21) Chromium 162 no longer writes `Bookmarks`, only `EncryptedBookmarks2`
