@@ -526,14 +526,17 @@ enum ProjectSpaces {
 
     /// (Flip side) The project's agent tabs in thread order, with how many threads opened them: the rows of the "Agent tabs"
     /// folder, which Today leaves out. (2026-12-22) Also tabs on the person's own data ("Let agents use my signed-in
-    /// sessions"). Not one the person pinned or made a favorite: it has its place there.
+    /// sessions"). Not one the person pinned, made a favorite or put in a folder of theirs: it has its place there.
     static func agentTabs(for space: Space, in browser: BrowserWindowController) -> (ids: [UUID], threads: Int) {
         guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return ([], 0) }
         var ids: [UUID] = []
         var threadsWithTabs = 0
         for chat in projectChats {
             let tabs = tabsOf(chat, space: space, in: browser).map(\.id)
-                .filter { browser.workspace.items[$0]?.section == .today && !ids.contains($0) }
+                .filter { id in
+                    guard let item = browser.workspace.items[id], item.section == .today, item.parentID == nil else { return false }
+                    return !ids.contains(id)
+                }
             if !tabs.isEmpty { threadsWithTabs += 1 }
             ids += tabs
         }

@@ -309,6 +309,31 @@ extension AgentPaneE2ETests {
         expectNoGaps()
         await paneSnapshot(window, "project-flip-agent-tabs-signed-in-light")
 
+        // Closed over the selected tab, the folder stays closed; it opens when the selection comes back to an agent's tab.
+        controller.toggleAgentTabsFolder()
+        controller.reloadSidebar()
+        XCTAssertEqual(places(first.id), [], "the person may close it")
+        controller.openTab(url: fixtureURL("/pane/page"))
+        let mine = try XCTUnwrap(controller.selectedItemID)
+        controller.reloadSidebar()
+        XCTAssertFalse(controller.agentTabsFolderExpanded)
+        controller.closeTab(id: mine)
+        let selected = try XCTUnwrap(controller.selectedItemID)
+        XCTAssertTrue([first.id, second.id].contains(selected), "the next tab in Today is an agent's")
+        XCTAssertEqual(places(selected), [1], "the tab in front is in sight")
+        controller.agentTabsFolderExpanded = true
+        controller.reloadSidebar()
+
+        // Not offered loose in Today (it would stay in the folder); in a folder of the person's, it is only there.
+        XCTAssertFalse(controller.rootView.sidebar.canDrop?(first.id, .section(.today, index: 0)) ?? true)
+        XCTAssertTrue(controller.rootView.sidebar.canDrop?(first.id, .section(.pinned, index: nil)) ?? false)
+        let own = controller.workspace.newTodayFolder(in: space, containing: first.id)
+        controller.workspace.setFolderExpanded(own.id, true)
+        window.layoutIfNeeded()
+        XCTAssertEqual(places(first.id), [1])
+        XCTAssertFalse(ProjectSpaces.agentTabs(for: space, in: controller).ids.contains(first.id))
+        expectNoGaps()
+
         // Pinned, it has its place there.
         controller.workspace.pin(first.id)
         window.layoutIfNeeded()

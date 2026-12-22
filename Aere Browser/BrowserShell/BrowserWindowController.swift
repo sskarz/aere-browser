@@ -76,6 +76,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         get { agentTabsFolderOpenIn.contains(currentSpaceID) }
         set { if newValue { agentTabsFolderOpenIn.insert(currentSpaceID) } else { agentTabsFolderOpenIn.remove(currentSpaceID) } }
     }
+    /// The tab each Space had selected when its sidebar was last built (`openAgentTabsFolderForNewSelection`).
+    var agentTabsFolderLastSelection: [UUID: UUID] = [:]
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     /// (Learn Aere) The Learn Aere tab, Cue's card and the five moves (BrowserWindowController+Learn).
@@ -437,7 +439,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M9) Drag and drop. (M15a) Also from other windows, into the page card and out of the app.
         sidebar.canDrop = { [weak self] id, target in
             guard let self else { return false }
-            return self.workspace.canDrop(id, on: target, in: self.currentSpace,
+            return !self.staysInAgentTabs(id, droppedOn: target)
+                && self.workspace.canDrop(id, on: target, in: self.currentSpace,
                                           foreign: self.rootView.sidebar.dragState?.isForeign == true)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
@@ -1732,6 +1735,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M15b) New, moved tabs → tabs.onCreated / onMoved.
         AereAppController.shared.contentServices?.extensions.syncTabs(of: self)
         let space = currentSpace
+        openAgentTabsFolderForNewSelection()
         var content = sidebarContent(for: space)
         content.profileName = currentProfile?.name ?? ""
         content.selectedID = isShowingAgentChat ? agentChatRowID : isShowingLearn ? learn.rowID : selectedItemID

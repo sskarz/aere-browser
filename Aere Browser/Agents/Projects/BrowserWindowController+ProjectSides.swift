@@ -169,6 +169,27 @@ extension BrowserWindowController {
         return rows
     }
 
+    /// The selection moved to an agent's tab by any path (the tab in front closed, a Space came back): the folder opens, so
+    /// the selected row is in sight. Only when it moves: the person can close the folder over the selected tab.
+    func openAgentTabsFolderForNewSelection() {
+        guard projectSide == .tabs, let selected = selectedItemID,
+              agentTabsFolderLastSelection[currentSpaceID] != selected else { return }
+        agentTabsFolderLastSelection[currentSpaceID] = selected
+        if ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selected) { agentTabsFolderExpanded = true }
+    }
+
+    /// An agent's tab dropped loose in Today would stay in the "Agent tabs" folder, so that drop isn't offered. Pinned,
+    /// Favorites, a folder of the person's and another Space take it.
+    func staysInAgentTabs(_ id: UUID, droppedOn target: SidebarDropTarget) -> Bool {
+        let isLoose: Bool = switch target {
+        case .section(let section, _): section == .today
+        case .before(let anchor), .after(let anchor):
+            workspace.items[anchor].map { $0.section == .today && $0.parentID == nil } ?? false
+        case .intoFolder, .space: false
+        }
+        return isLoose && ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id)
+    }
+
     func toggleAgentTabsFolder() {
         agentTabsFolderExpanded.toggle()
         reloadSidebar()
