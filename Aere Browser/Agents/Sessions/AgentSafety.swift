@@ -700,7 +700,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         strict.reapply(tab, session: session.id, to: controller)
     }
 
-    func tabWasPaused(_ tab: UUID) { presenter.cancel(tab: tab) }
+    func tabWasPaused(_ tab: UUID) {
+        presenter.cancel(tab: tab)
+        AgentTextFile.drop(id: tab)
+    }
 
     /// (Lend a tab, review) The person took `tabID` back from `session` (`AgentSession.takeBack`), or a lent tab closed:
     /// strict mode's list leaves the tab, and the grants of lent tabs no tab of the session is under any more

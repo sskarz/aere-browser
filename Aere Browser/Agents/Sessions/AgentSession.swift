@@ -466,6 +466,9 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 if let hidden = Self.lentTabHiddenTitle(tab, page: page, session: self) {
                     title = hidden
                     url = page.flatMap { AgentOrigin.string(of: $0) }
+                } else if let page, AgentHardBlocks.isCheckout(page), AgentDriveGuard.pageBlock?(tab) != nil {
+                    title = "A checkout (needs the user's OK)"
+                    url = AgentOrigin.string(of: page)
                 }
                 return AgentTabSummary(tab: AgentTabID(tab.id), title: title, url: url,
                                        isActive: shown.contains(tab.id), isAgentControlled: true,
@@ -761,10 +764,14 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let tabID = AgentTabID(target.id)
             let allowed = checker.readableOrigins(on: target, session: self, including: authorization)
             let filtersDiff = Self.diffingTools.contains(step.tool)
+            let showsPage = Self.pageTools.contains(step.tool)
             let result = try await guarded(tab: target.id) {
                 // (Integration) An action's diff leaves ungranted frames out even on a tab never read.
                 if filtersDiff { try await driver.setFrameFilter(allowed, for: tabID) }
-                return try await invocation(driver, tabID, allowed)
+                let result = try await invocation(driver, tabID, allowed)
+                // (2026-12-22) The page may have gone on to a checkout meanwhile: nothing of it is told without the person's OK.
+                if showsPage, let block = AgentDriveGuard.pageBlock?(target) { throw block }
+                return result
             }
             checker.audit(step, on: target, session: self, decision: "allowed", authorization: authorization)
             return result
@@ -778,6 +785,9 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// is pixels (not frame-filtered: it needs read on the page's origin, and an ungranted cross-origin frame on screen
     /// shows in it); `run` needs act plus the user's per-session permission; console / network are logs, not page text.
     static let diffingTools: Set<AgentTool> = [.click, .hover, .drag, .type, .fill, .select, .key, .scroll, .wait, .inspect]
+
+    /// Tools whose result is the page itself: checked against the page once more when it is there (`AgentDriveGuard.pageBlock`).
+    static let pageTools: Set<AgentTool> = [.read, .find, .inspect, .screenshot, .run]
 
     /// (driver, tab, the origins whose frames a read may return text from)
     typealias Invocation = @MainActor (any AgentDriving, AgentTabID, Set<String>) async throws -> AgentToolResult

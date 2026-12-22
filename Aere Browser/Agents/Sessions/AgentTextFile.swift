@@ -25,14 +25,20 @@ final class AgentTextFile: NSObject, WKDownloadDelegate {
     static func isOpening(_ tab: WebKitTab) -> Bool { tab.textFileURL != nil || opening[tab.id] != nil }
 
     static func open(_ download: WKDownload, response: URLResponse, in tab: WebKitTab) {
-        opening[tab.id]?.end(failure: nil)
+        drop(tab)
         let file = AgentTextFile(download, response: response, tab: tab)
         opening[tab.id] = file
         download.delegate = file
         file.start()
     }
 
+    /// The tab goes somewhere else, or the person has it now: the file no longer replaces what it shows.
+    static func drop(_ tab: WebKitTab) { drop(id: tab.id) }
+    static func drop(id: UUID) { opening[id]?.end(failure: nil) }
+
     private weak var tab: WebKitTab?
+    private let session: AgentSessionID?
+    private let serial: Int
     private let tabID: UUID
     private let download: WKDownload
     private let response: URLResponse
@@ -47,6 +53,14 @@ final class AgentTextFile: NSObject, WKDownloadDelegate {
         self.response = response
         self.tab = tab
         tabID = tab.id
+        session = tab.state.agentControl?.sessionID
+        serial = tab.documentSerial
+    }
+
+    /// The tab still shows what it did when the file was asked for, and the same agent still drives it.
+    private var isWanted: Bool {
+        guard let tab, !tab.isClosed, let control = tab.state.agentControl else { return false }
+        return control.sessionID == session && !control.isPaused && tab.documentSerial == serial
     }
 
     private func start() {
@@ -91,10 +105,9 @@ final class AgentTextFile: NSObject, WKDownloadDelegate {
     private static let tooBig = "It is larger than \(maxBytes / 1_000_000) MB."
 
     private func show(_ data: Data) {
-        let tab = self.tab
+        let isWanted = self.isWanted, webView = tab?.webView
         end(failure: nil)
-        // The person may have taken the tab over meanwhile, or the agent left it.
-        guard let tab, !tab.isClosed, tab.isAgentControlled, let webView = tab.webView, let url = response.url,
+        guard isWanted, let webView, let url = response.url,
               let page = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                          headerFields: ["Content-Type": "text/plain; charset=\(Self.charset(data, response: response))"])
         else { return }
@@ -117,7 +130,7 @@ final class AgentTextFile: NSObject, WKDownloadDelegate {
         try? FileManager.default.removeItem(at: folder)
         if let closeToken { tab?.unwatchClose(closeToken) }
         if Self.opening[tabID] === self { Self.opening[tabID] = nil }
-        if let failure, let tab, !tab.isClosed {
+        if let failure, isWanted, let tab {
             tab.state.navigationFailure = NavigationFailure(title: "This file can't be shown", message: failure, failingURL: response.url,
                                                             domain: "AereTextFile", code: 0)
         }

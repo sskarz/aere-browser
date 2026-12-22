@@ -127,6 +127,32 @@ extension AgentSafetyE2ETests {
         }
     }
 
+    /// (Review) A slow answer to the form that places the order asks nothing again and lets nothing be pressed twice; the page after it
+    /// is the end of the Allow.
+    func testASlowOrderIsNotAskedAboutTwice() async throws {
+        let session = try startSafety()
+        preGrant(originA, .act, session: session)
+        fixtureServer.registerRoute("/safety/orders") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(body: Data("<title>Safety Order</title>placed".utf8), delay: 3)
+        }
+        let rig = try await gatedRig(session: session)
+        safety.grantCheckout(originA, tab: rig.tab, session: session.id)
+        rig.tab.load(urlA("/checkout"))
+        let opened = await waitForLoad(of: rig.tab, title: "Safety Checkout", timeout: 8)
+        XCTAssertTrue(opened)
+        _ = try await rig.webView.evaluateJavaScript("""
+            var f = document.createElement('form'); f.method = 'post'; f.action = '/safety/orders'; document.body.append(f); f.submit(); 1
+            """)
+        let isLeaving = await waitUntil(timeout: 3) { self.safety.isLeavingCheckout(rig.tab, session: session.id) }
+        XCTAssertTrue(isLeaving)
+        await expectAgentError(.timeout, containing: "on its way") { _ = try await safety.authorize(step(.key), on: rig.tab, session: session) }
+        _ = try await safety.authorize(step(.read), on: rig.tab, session: session)
+        XCTAssertNil(safety.presenter.shownCard)
+        let placed = await waitForLoad(of: rig.tab, title: "Safety Order", timeout: 10)
+        XCTAssertTrue(placed)
+        XCTAssertNil(safety.checkoutPasses[rig.tab.id])
+    }
+
     /// Pop-ups to a checkout never open, and a frame shows one only inside a checkout the person allowed, from the same shop.
     func testCheckoutFramesAndPopups() async throws {
         let session = try startSafety()
@@ -163,6 +189,10 @@ extension AgentSafetyE2ETests {
         let tab = try await formTab(session, level: .read)
         let before = AereAppController.shared.engine.downloads.items.count
         let shown = safety.presenter.shownCount
+        func folders() -> Set<String> {
+            Set(((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).filter { $0.hasPrefix("aere-text-") })
+        }
+        let foldersBefore = folders()
         let reply = try await session.navigate(fixtureURL("/safety/export.csv").absoluteString, tab: AgentTabID(tab.id), newTab: false)
         XCTAssertTrue(reply.effect.hasPrefix("ok navigate"), reply.effect)
         let text = try await XCTUnwrap(tab.webView).evaluateJavaScript("document.body.innerText") as? String
@@ -171,8 +201,7 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(AereAppController.shared.engine.downloads.items.count, before, "nothing saved")
         XCTAssertEqual(tab.state.currentItemURL?.path, "/safety/export.csv")
         XCTAssertFalse(AgentTextFile.isOpening(tab))
-        let left = (try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []
-        XCTAssertFalse(left.contains { $0.hasPrefix("aere-text-") }, "the bytes don't stay on the Mac")
+        XCTAssertTrue(folders().subtracting(foldersBefore).isEmpty, "the bytes don't stay on the Mac")
 
         // The same file, opened by the page: a download, which asks.
         _ = try await XCTUnwrap(tab.webView).evaluateJavaScript("location.href = '/safety/export.csv?again'; 1")

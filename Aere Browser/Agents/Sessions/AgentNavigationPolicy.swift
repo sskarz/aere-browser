@@ -80,6 +80,10 @@ extension AgentSafety {
         let isCheckout = page.map(AgentHardBlocks.isCheckout) ?? false
         if !isCheckout, let page, let reason = AgentHardBlocks.reason(for: page) { throw Self.blocked(reason) }
         addressDidChange(tab)
+        if isCheckout, needed == .act, isLeavingCheckout(tab, session: session.id) {
+            throw AgentError(code: .timeout, message: "The checkout's last step is still loading: the order may be on its way.",
+                             nextStep: "Don't press anything again. Wait for the page (wait navigation), then read it.")
+        }
         if isCheckout, step.tool == .run {
             throw Self.blocked("run is never allowed on a checkout.", next: "Use click, type or fill instead.")
         }
@@ -219,9 +223,7 @@ extension AgentSafety {
             }
             // (Lend a tab, review 3) Whose main-frame load this is (a redirect is a hop of the load already noted).
             if let id = self.session(of: tab)?.id { self.noteOpenedLoad(tab, request, session: id) }
-            if request.isMainFrame, ![.popup, .download].contains(request.kind), let url = request.url, !AgentHardBlocks.isCheckout(url) {
-                self.leavesCheckout(tab)
-            }
+            self.leavesCheckout(tab, request)
             if request.isMainFrame, request.kind != .popup, request.kind != .download, request.kind != .redirect {
                 if note == Self.personBrowsingNote { agentMainFrameLoads.remove(tab.id) } else { agentMainFrameLoads.insert(tab.id) }
             }
@@ -444,6 +446,10 @@ extension AgentSafety {
                     if covers { self.noteMainFrameTarget(tab, origin) } else { self.mainFrameTargets[tab.id] = nil }
                     // (Lend a tab, review 3) A load the gate asked about is the agent's (the person's own isn't asked).
                     if covers, request.kind != .redirect { self.agentMainFrameLoads.insert(tab.id) }
+                    if covers {
+                        self.noteOpenedLoad(tab, request, session: session.id)
+                        self.leavesCheckout(tab, request)
+                    }
                 }
                 completion(covers)
             }

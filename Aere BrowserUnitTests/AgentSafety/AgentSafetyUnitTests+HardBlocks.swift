@@ -80,6 +80,22 @@ extension AgentSafetyUnitTests {
         XCTAssertFalse(order.covers(url("https://shop.example/checkout"), .read))
         XCTAssertFalse(order.opens(url("https://shop.example/checkout")))
 
+        // An Allow for an offer on a confirmation page is over with that page.
+        var offer = pass()
+        offer.enter(thanks)
+        XCTAssertTrue(offer.covers(thanks, .act))
+        offer.enter(url("https://shop.example/checkout"))
+        XCTAssertFalse(offer.covers(url("https://shop.example/checkout"), .act))
+
+        // The form that places the order is on its way: read, but don't press again; a confirmation opens, a new checkout doesn't.
+        var sent = pass()
+        sent.enter(url("https://shop.example/checkout"))
+        sent.leavingSince = Date()
+        XCTAssertTrue(sent.covers(url("https://shop.example/checkout"), .read))
+        XCTAssertFalse(sent.covers(url("https://shop.example/checkout"), .act))
+        XCTAssertTrue(sent.opens(thanks))
+        XCTAssertFalse(sent.opens(url("https://shop.example/checkout")))
+
         var shopify = pass()
         shopify.enter(url("https://shop.example/checkout"))
         shopify.enter(url("https://shop.example/checkouts/cn/aaaaaaaaaaaaaaaaaaaaaaaa/information"))
@@ -88,6 +104,26 @@ extension AgentSafetyUnitTests {
         var stripe = pass()
         stripe.enter(url("https://buy.stripe.com/one"))
         XCTAssertFalse(stripe.covers(url("https://buy.stripe.com/two"), .read), "another shop's payment page")
+    }
+
+    func testOrderConfirmationAddresses() {
+        for path in ["order-received/12", "thank-you", "thank_you", "thankyou.php", "success.html", "order-success", "finish", "thanks", "done",
+                     "order-complete", "onepage/success"] {
+            XCTAssertTrue(AgentHardBlocks.isOrderConfirmation(URL(string: "https://shop.example/checkout/\(path)")!), path)
+        }
+        for path in ["", "shipping", "payment", "complete-order", "review", "confirm", "information"] {
+            XCTAssertFalse(AgentHardBlocks.isOrderConfirmation(URL(string: "https://shop.example/checkout/\(path)")!), path)
+        }
+    }
+
+    /// What Aere does to an address before it loads (https first, tracking parameters out) keeps it the agent's own load.
+    func testTheAgentsOwnLoadIsRecognized() {
+        func same(_ url: String, _ asked: String) -> Bool { AgentSafety.isSameLoad(URL(string: url)!, asked: URL(string: asked)!) }
+        XCTAssertTrue(same("https://a.example/x.csv", "http://a.example/x.csv"))
+        XCTAssertTrue(same("https://a.example/x.csv?id=1", "https://a.example/x.csv?id=1&utm_source=y"))
+        XCTAssertFalse(same("http://a.example/x.csv", "https://a.example/x.csv"))
+        XCTAssertFalse(same("https://a.example/x.csv?id=2", "https://a.example/x.csv?id=1"))
+        XCTAssertFalse(same("https://a.example/y.csv", "https://a.example/x.csv"))
     }
 
     func testHardBlockedAddresses() {

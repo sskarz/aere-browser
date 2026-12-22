@@ -194,12 +194,17 @@ nonisolated enum AgentHardBlocks {
     /// (2026-12-22) Whether a checkout address says the order was placed ("/checkout/order-received/12", "…/thank-you").
     static func isOrderConfirmation(_ url: URL) -> Bool {
         segments(url).contains { segment in
-            let word = segment.replacingOccurrences(of: "_", with: "-")
-            return ["success", "complete", "completed", "confirmed", "receipt"].contains(word)
-                || ["thank-you", "thankyou", "order-received", "orderreceived", "confirmation", "order-confirmed", "order-complete"]
-                    .contains(where: word.contains)
+            let name = segment.split(separator: ".").first.map(String.init) ?? segment  // "success.html"
+            let words = name.split { !$0.isLetter }.map(String.init)
+            if words.contains(where: Self.placedWords.contains) { return true }
+            // Only as the last word: "order-complete" is over, "complete-order" is the page with the button.
+            return words.last.map(Self.placedEndings.contains) ?? false
         }
     }
+
+    private static let placedWords: Set<String> = ["thank", "thanks", "thankyou", "success", "successful", "confirmation", "receipt",
+                                                   "orderreceived", "danke", "merci", "gracias", "grazie", "obrigado", "bedankt"]
+    private static let placedEndings: Set<String> = ["complete", "completed", "confirmed", "finish", "finished", "done", "placed", "received"]
 
     /// (2026-12-22) A payment company's own checkout host (`checkout.stripe.com`).
     static func isCheckoutHost(_ url: URL) -> Bool {
