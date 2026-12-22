@@ -1,3 +1,5 @@
 launch-r1
+launch-r2
 preflight-launch
 speedometer-r1
+speedometer-r2

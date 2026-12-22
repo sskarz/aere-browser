@@ -90,3 +90,9 @@
 2026-12-22 03:54:46 skip launch-r1 (done)
 2026-12-22 03:54:46 skip speedometer-r1 (done)
 2026-12-22 03:54:47 waiting: Spotlight or another indexer is busy
+2026-12-22 03:55:57 NOTE launch-r2: a system prompt is on screen (this row sends no keys or clicks)
+2026-12-22 03:55:58 start launch-r2: free memory 82 %, swap 0.25M
+2026-12-22 04:05:58 end launch-r2 exit 0
+2026-12-22 04:06:58 NOTE speedometer-r2: a system prompt is on screen (this row sends no keys or clicks)
+2026-12-22 04:06:59 start speedometer-r2: free memory 82 %, swap 0.25M
+2026-12-22 04:15:57 end speedometer-r2 exit 0

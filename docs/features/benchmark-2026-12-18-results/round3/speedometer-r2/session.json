@@ -1,0 +1,74 @@
+{
+ "versions": {
+  "macOS": "27.3",
+  "macOSBuild": "26C62",
+  "safari": "27.3 (22626.1.17.11.6)",
+  "chrome": "159.0.8154.113 (8154.113)",
+  "ardia": "0.2.52 (166)",
+  "dia": "1.62.2 (93918)",
+  "helium": "0.23.4.1 (0.23.4.1)",
+  "aside": "2.0.2651.161 (2651.161)",
+  "zen": "1.27.1b (Firefox 162.0.1)",
+  "firefox": "162.0.1",
+  "aere": "1.0.0 (1009) com.sanskarthapa.Aere-Browser",
+  "tabSleep": "off",
+  "benchmarks": {
+   "speedometer": "Speedometer 3.1",
+   "motionmark": "MotionMark 1.3.2",
+   "jetstream": "JetStream 3.0"
+  }
+ },
+ "frame": {
+  "x": 100,
+  "y": 50,
+  "w": 1400,
+  "h": 1000
+ },
+ "args": {
+  "aere_app": "/Applications/Aere Browser.app",
+  "aere_keep_storage": false,
+  "aere_arg": [
+   "-aere.tabs.sleepPace",
+   "never"
+  ],
+  "aere_release": true,
+  "profile": [
+   "dia=~/Library/Application Support/Dia"
+  ],
+  "browsers": "ardia,dia,aside,aere,safari,chrome,firefox,zen,helium",
+  "benchmarks": "speedometer",
+  "plan": "speedometer:1",
+  "rounds": 0,
+  "expect_fps": 60,
+  "mm_fps": "auto",
+  "safari_normal": false,
+  "safari_settle": 60,
+  "safari_private_check": "ax",
+  "probe_safari_private": false,
+  "viewport": "1160,850",
+  "jetstream_timeout": 900,
+  "jetstream_start_grace": 150,
+  "jetstream_ocr_every": 30,
+  "jetstream_diagnostic": false,
+  "budget_min": 22,
+  "dry_run": false,
+  "self_test": false,
+  "start_round": 1,
+  "out": "/tmp/aere-bench/new-mini/speedometer-r2",
+  "frame": "100,50,1400,1000",
+  "settle": 8,
+  "settle_test": 2,
+  "poll": 3,
+  "cooldown": 6,
+  "motionmark_mode": "tests",
+  "check": false,
+  "no_ax": false,
+  "max_quiet_wait": 0,
+  "summarize": null,
+  "reocr": false,
+  "bbtool": null,
+  "summary_out": null
+ },
+ "safariWasRunning": false,
+ "startedAt": "2026-12-22T04:07:01"
+}
