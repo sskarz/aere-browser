@@ -197,7 +197,7 @@ Files: `AgentDriver+Actions.swift` (click / type / fill / select / key / scroll 
 
 ## Input path
 
-Every action resolves the ref in its frame, runs the **probe** in the agent world, then sends input. Clicks and keys are real `NSEvent`s delivered straight to the `WKWebView` (`mouseMoved`, `mouseDown`/`mouseUp`, `keyDown`/`keyUp`), never `CGEvent`, and each one is wrapped in `AgentInputHooks.deliveringAgentInput` so Sessions' user-input pause does not see the agent's own events. Going to the web view (as the harness's `clickDirectly`) avoids the inactive-window first-mouse gate and Aere's own shortcuts. The agent cursor is shown with `AgentMarkingHooks.showCursor`. Copy / cut / paste keys are refused (no clipboard access); Meta+A and Meta+Z run the editing actions.
+Every action resolves the ref in its frame, runs the **probe** in the agent world, then sends input. Clicks and keys are real `NSEvent`s delivered straight to the `WKWebView` (`mouseMoved`, `mouseDown`/`mouseUp`, `keyDown`/`keyUp`), never `CGEvent`, and each one is wrapped in `AgentInputHooks.deliveringAgentInput` so Sessions' user-input pause does not see the agent's own events. Going to the web view (as the harness's `clickDirectly`) avoids the inactive-window first-mouse gate and Aere's own shortcuts. The agent cursor is shown with `AgentMarkingHooks.showCursor`. Copy / cut / paste keys are refused (no clipboard access); Meta+A also selects all; Meta+Z / Meta+Shift+Z undo or redo only when the page leaves the key unused.
 
 ## Probe rules
 
