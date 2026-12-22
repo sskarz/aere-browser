@@ -75,8 +75,9 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     public static let helloSilence: TimeInterval = 20
     public static let maxBodyBytes = 64 * 1024 * 1024
 
-    /// What one POST carries and what came back so far.
-    private final class Exchange {
+    /// What one POST carries and what came back so far. Unchecked: one owner at a time touches it (its task's delegate
+    /// calls, which come in order, then the reopening queue); `isSettled` is under `lock`.
+    private final class Exchange: @unchecked Sendable {
         let body: Data
         /// The request's id as JSON text (nil: a notification, or the agent's answer to a request of the server).
         let id: Any?
