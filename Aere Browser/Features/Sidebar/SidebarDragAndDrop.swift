@@ -559,12 +559,13 @@ extension SidebarView: NSDraggingSource {
         }
         // (Flip side, review) The Tabs side's "Agent tabs" folder (and the agent tabs in it) at the top of Today isn't
         // a workspace folder: nothing drops into or among it; a drop there goes to the top of the person's own tabs.
-        var virtualEnd = 0
-        if content.today.first?.isVirtual == true {
-            virtualEnd = 1
+        // The rows of the agent chat and Learn Aere, above it, aren't items either.
+        var virtualEnd = content.today.prefix { $0.kind.isWindowTab }.count
+        if virtualEnd < content.today.count, content.today[virtualEnd].isVirtual {
+            virtualEnd += 1
             while virtualEnd < content.today.count, content.today[virtualEnd].depth > 0 { virtualEnd += 1 }
-            virtualEnd = min(virtualEnd, todayRows.count)
         }
+        virtualEnd = min(virtualEnd, todayRows.count)
         for (index, row) in todayRows.enumerated() where t.y < row.frame.maxY + 2 {
             if index < virtualEnd {
                 let y = virtualEnd < todayRows.count ? todayRows[virtualEnd].frame.minY - 2 : todayRows[virtualEnd - 1].frame.maxY + 2

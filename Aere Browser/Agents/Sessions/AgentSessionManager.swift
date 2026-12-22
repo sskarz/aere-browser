@@ -177,6 +177,7 @@ final class AgentSessionManager: AgentSessionProviding {
         guard let workspace = AereAppController.shared.workspace else {
             throw AgentError.make(.internalError, "Aere isn't ready yet.", "Try again in a moment.")
         }
+        AereMoveLog.note(.agent)
         let target: Workspace
         let space: Space
         var agentWindow: BrowserWindowController?

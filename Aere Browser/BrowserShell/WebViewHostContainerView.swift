@@ -112,6 +112,8 @@ final class WebViewHostContainerView: NSView {
         // under the Sketchbook (the incoming side would turn to the bare face until landing).
         let startPageLent = hasSpacePush && spacePreviewBorrowed != nil && spacePreviewBorrowed === primaryPane.placeholder
         if !startPageLent || isShowingSplit { showPrimary(nil) }
+        // Nothing shows the start page under it: hidden, its mark doesn't go on drawing itself.
+        defer { if !startPageLent { primaryPane.placeholder?.isHidden = true } }
         guard hostedEasel !== view else { return }
         removeEasel()
         hostedEasel = view
@@ -122,6 +124,7 @@ final class WebViewHostContainerView: NSView {
     private func removeEasel() {
         hostedEasel?.removeFromSuperview()
         hostedEasel = nil
+        primaryPane.placeholder?.isHidden = false
     }
 
     private func showPrimary(_ tab: BrowserTabHandle?) {
@@ -333,6 +336,7 @@ final class WebViewHostContainerView: NSView {
             // and moves into the card when the slide lands (the same view: nothing new is built, nothing is drawn twice).
             restView.frame = previewPane.bounds
             restView.autoresizingMask = [.width, .height]
+            restView.isHidden = false
             previewPane.addSubview(restView)
             // A view made ahead and never on screen (the start page's SwiftUI content) is drawn now, in the claim, so the
             // push brings it in drawn rather than blank until a later display pass gets to it.

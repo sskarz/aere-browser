@@ -121,6 +121,47 @@ final class OnboardingE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (Learn Aere, 2026-12-21) Cue's card on the last page: Maybe Later puts it away for good and the setup ends as before;
+    /// Show Me ends the setup and starts the five quick moves over the person's own window.
+    func testTheLastPageOffersTheFiveQuickMovesOnce() async throws {
+        defer { try? removeFakeBrowserHomes() }
+        func lastPage() throws -> (OnboardingWindowController, NSWindow) {
+            let controller = try launchOnboarding(), window = try onboardingWindow(controller)
+            settle(controller)
+            for scene in controller.tourScenes.dropFirst() {
+                XCTAssertFalse(controller.rootView.cue.isShowing, "Not before the last page (\(scene.id))")
+                press("aere.onboarding.nextButton", in: window)
+                settle(controller)
+            }
+            XCTAssertEqual(controller.timeline.scene, .done)
+            window.layoutIfNeeded()
+            return (controller, window)
+        }
+
+        var (controller, window) = try lastPage()
+        let cue = controller.rootView.cue
+        XCTAssertEqual(cue.card?.title, "Five quick moves?")
+        XCTAssertTrue(cue.bounds.contains(cue.paperFrame), "\(cue.paperFrame) in \(cue.bounds)")
+        XCTAssertFalse(cue.paperFrame.intersects(cue.convert(controller.bar.bounds, from: controller.bar)), "Never over Start Browsing")
+        saveSnapshot(window: window, "learn-onboarding-hello")
+        press("aere.cueCard.other", in: window)
+        let gone = await waitUntil { !cue.isShowing }
+        XCTAssertTrue(gone)
+        settle(controller)
+        XCTAssertFalse(cue.isShowing, "Asked once")
+        press("aere.onboarding.nextButton", in: window)
+        _ = try await completeExit(controller)
+        XCTAssertFalse(controller.wantsFiveMoves)
+        XCTAssertFalse(app.browserControllers.contains { $0.workspace.isPractice })
+
+        (controller, window) = try lastPage()
+        press("aere.cueCard.go", in: window)
+        _ = try await completeExit(controller)
+        let started = await waitUntil { self.app.browserControllers.contains { $0.workspace.isPractice } }
+        XCTAssertTrue(started, "Show Me starts the five moves")
+        XCTAssertEqual(app.browserControllers.count { !$0.workspace.isPractice }, 1, "Their own window is there too")
+    }
+
     /// Runs every old class's teardown once more: a failed assertion aborts the test before the scenario's `defer`.
     override func tearDownWithError() throws {
         try? removeFakeBrowserHomes()

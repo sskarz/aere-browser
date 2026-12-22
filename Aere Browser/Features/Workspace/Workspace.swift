@@ -298,6 +298,8 @@ protocol WorkspaceObserver: AnyObject {
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool
     /// A tab's media state changed (mini-player); cheaper than a full workspaceDidChange.
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID)
+    /// (Tips from Cue) A new page came up in a tab this window shows.
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID)
     /// (M16d) The pointer is over a link (nil: none) in a tab this window shows, with these modifier keys.
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID)
     /// (M16d) "Preview Link" from a link's context menu in a tab this window shows.
@@ -309,6 +311,7 @@ protocol WorkspaceObserver: AnyObject {
 }
 
 extension WorkspaceObserver {
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID) {}
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool { false }
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
@@ -342,6 +345,8 @@ final class Workspace {
     let store: AereStore?
     let engine: TabEngine
     let isIncognito: Bool
+    /// (Learn Aere) The practice window's (`Workspace.practice`).
+    private(set) var isPractice = false
     /// Idle time before the idle sweep puts a background tab to sleep (0 = never). The launch's value until the app
     /// applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
     private(set) var hibernationThreshold: TimeInterval
@@ -609,6 +614,19 @@ final class Workspace {
         let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
         return Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
                          hibernationThreshold: hibernationThreshold, archiveThreshold: 0)
+    }
+
+    /// (Learn Aere) The practice window's workspace: throwaway like a private one (nothing of it is saved), one Space.
+    static func practice(engine: TabEngine) -> Workspace {
+        let now = Date()
+        let profile = ProfileRecord(id: UUID(), name: "Practice", dataStoreID: nil, sortOrder: 0, createdAt: now)
+        let space = SpaceRecord(id: UUID(), name: "Practice", profileID: profile.id, theme: SpaceTheme.green.rawValue,
+                                sortOrder: 0, selectedItemID: nil, createdAt: now)
+        let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
+        let workspace = Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
+                                  hibernationThreshold: 0, archiveThreshold: 0)
+        workspace.isPractice = true
+        return workspace
     }
 
     private func ensureDefaults() {
@@ -2891,6 +2909,7 @@ final class Workspace {
             }
             guard isWanted(), let tab = mayStillSleep(item) else { return completion(false) }
             self.hibernate(item, tab)
+            if !self.isIncognito { AereMoveLog.note(.sleep) }
             TabSleepLog.slept(item.id, rule: rule)
             completion(true)
         }
@@ -2956,6 +2975,7 @@ final class Workspace {
             item.section == .today && (item.kind == .tab || item.kind == .easel || item.kind == .note) && !selected.contains(item.id)
                 && now.timeIntervalSince(max(item.lastActiveAt, clockStart)) >= archiveThreshold
         }
+        if !stale.isEmpty { AereMoveLog.note(.archive) }
         for item in stale {
             if let tab = item.tab, tab.isLoaded {
                 tab.checkCanHibernate { [weak self] allowed in
@@ -3636,6 +3656,7 @@ extension Workspace: TabHost {
         guard let item = items[tab.id], item.tab === tab else { return }
         let zoom = pageZoom(for: tab.state.url, profileID: item.webDataProfileID)
         if tab.pageZoom != zoom { tab.pageZoom = zoom }
+        windowShowing(tab)?.workspace(self, pageCameIn: tab.id)
     }
 
     func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? {

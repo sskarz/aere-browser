@@ -57,6 +57,8 @@ nonisolated enum ScribbleGlyph: String {
     case collapse
     // ⋯, a thread's menu: three dots.
     case more
+    // (Learn Aere) An index card with its red rule's line and two lines of writing.
+    case learn
 
     /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
     /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
@@ -432,6 +434,14 @@ nonisolated enum ScribbleGlyph: String {
             path.addPath(ScribblePen.roughRoundedRect(board, radius: 1.5, seed: seed, wobble: 0.3, outline: true).cgPath)
             ScribblePen.stroke(path, CGPoint(x: board.midX - w * 0.2, y: board.maxY), CGPoint(x: board.midX - w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 1)
             ScribblePen.stroke(path, CGPoint(x: board.midX + w * 0.2, y: board.maxY), CGPoint(x: board.midX + w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 2)
+        case .learn:
+            let w = r.width * 0.62, h = r.height * 0.46
+            let card = CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
+            path.addPath(ScribblePen.roughRoundedRect(card, radius: 1.8, seed: seed, wobble: 0.3, outline: true).cgPath)
+            for (line, reach) in [1, 0.7, 0.5].enumerated() {
+                let y = card.minY + h * (0.32 + 0.22 * CGFloat(line)), inset = line == 0 ? 0 : w * 0.16
+                ScribblePen.stroke(path, CGPoint(x: card.minX + inset, y: y), CGPoint(x: card.minX + w * reach, y: y), seed: seed &+ line &+ 3)
+            }
         case .note:
             // A page with a folded corner and three written lines.
             let w = r.width * 0.42, h = r.height * 0.56
@@ -727,7 +737,7 @@ nonisolated enum ScribbleGlyph: String {
 /// (M15b) Not final: `ExtensionToolbarButton` adds a badge.
 /// (#1033) Setters redraw only when the value changed: a tab switch sets every header button's state, and equal
 /// values used to redraw 8–9 buttons per switch.
-class ScribbleIconButton: ScribbleDrawnButton {
+class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     var glyph: ScribbleGlyph { didSet { if glyph != oldValue { needsDisplay = true } } }
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
     var glyphColor: AereTheme.Swatch = .ink { didSet { if glyphColor != oldValue { needsDisplay = true } } }
@@ -761,9 +771,30 @@ class ScribbleIconButton: ScribbleDrawnButton {
     /// (a finished download's "Show in Finder", Play / Pause, Mute / Unmute, Cancel / Close) kept showing its first
     /// label on hover. A tooltip set on purpose to something else (with a shortcut, say) is left alone.
     override func setAccessibilityLabel(_ label: String?) {
-        let mirrored = toolTip == nil || toolTip == accessibilityLabel()
+        let words = hasHoverTip ? hoverWords : toolTip, mirrored = words == nil || words == accessibilityLabel()
         super.setAccessibilityLabel(label)
         if mirrored { toolTip = label }
+    }
+
+    /// (Tips from Cue) Its words show in a hover tip: the plain tooltip stays away, whoever sets it, and VoiceOver keeps them.
+    var hasHoverTip = false {
+        didSet {
+            guard hasHoverTip, !oldValue else { return }
+            let words = super.toolTip
+            toolTip = words
+        }
+    }
+    private(set) var hoverWords: String?
+
+    override var toolTip: String? {
+        get { super.toolTip }
+        set {
+            guard hasHoverTip else { return super.toolTip = newValue }
+            if super.toolTip != nil { super.toolTip = nil }
+            guard newValue != hoverWords else { return }
+            hoverWords = newValue
+            setAccessibilityHelp(newValue)
+        }
     }
 
     override var isFlipped: Bool { true }

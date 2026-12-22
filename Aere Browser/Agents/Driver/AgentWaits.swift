@@ -8,6 +8,13 @@
 //    • a navigation: the next main-frame commit, then its finish, capped at 3 s from the action;
 //    • 80 ms with no DOM changes (a style attribute counts once per element; mutations are seen by a MutationObserver in
 //      the agent world), capped at 800 ms for in-page updates;
+//    • (2026-12-18, quick settle; an action's final settle, not the short one between batch steps) 24 ms with no DOM
+//      change since the settle began and no sign of a navigation in the page (submit, formdata, a click on a link or a
+//      submit control, beforeunload): the reply doesn't wait out the 80 ms. A change made by the action itself before
+//      the settle began doesn't stop it; one 24-80 ms later is then not in the reply (the old rule caught it). A
+//      navigation the page can't see coming (`location.assign`, `form.submit()`, a jump menu) is caught natively: its
+//      allow is recorded in `WebKitTab.mainFrameNavigationAllowedAt` before the settle answer arrives. Measured before:
+//      ~87-99 ms of a ~113 ms click/type/fill/select was this wait;
 //    • a JavaScript dialog: it stops the page's script, so nothing in the page answers until it is answered.
 //  then the page has painted (`_doAfterNextPresentationUpdate:` on the web view, guarded, 120 ms at most; without it the
 //  wait ends at once).
@@ -29,6 +36,9 @@ final class AgentActionContext {
     let generationBefore: Int
     let urlBefore: URL?
     let loadingBefore: Bool
+    /// (Quick settle) The tab already showed a failed load when the action began (a stale failure says nothing about
+    /// this action's navigation).
+    let failedBefore: Bool
     let downloadsBefore: Int
     /// (Review round, #1645) The session driving the tab when the action began (`ensureStillDriving`).
     let sessionID: AgentSessionID?
@@ -46,11 +56,15 @@ final class AgentActionContext {
         generationBefore = state.documentGeneration
         urlBefore = tab.state.url
         loadingBefore = tab.state.isLoading
+        failedBefore = tab.state.navigationFailure != nil
         downloadsBefore = tab.downloadedNavigationURLs.count
         sessionID = tab.state.agentControl?.sessionID
     }
 
     var navigated: Bool { state.documentGeneration != generationBefore }
+    /// (Quick settle) A main-frame navigation to another document was allowed since the action began
+    /// (`WebKitTab.mainFrameNavigationAllowedAt`); its load may not have started yet.
+    var requestedNavigation: Bool { tab.mainFrameNavigationAllowedAt.map { $0 >= started } ?? false }
     var elapsedMilliseconds: Int { Int(Date().timeIntervalSince(started) * 1000) }
 }
 
@@ -117,9 +131,12 @@ extension AgentDriver {
 
     // MARK: Settle
 
+    /// The quick exit's window for single actions (ms): see the settle rule above.
+    static let quickSettle: Double = 24
+
     @discardableResult
-    func settle(_ ctx: AgentActionContext, quiet: Double = 80, cap: Double = 800, navigationCap: TimeInterval = 3,
-                paint: Bool = true) async -> AgentSettleOutcome {
+    func settle(_ ctx: AgentActionContext, quiet: Double = 80, cap: Double = 800, quick: Double = 0,
+                navigationCap: TimeInterval = 3, paint: Bool = true) async -> AgentSettleOutcome {
         let tab = ctx.tab
         if blockingPrompt(tab) != nil { return .prompt }
         // (Review round, #1647) The page's quiet answer, a navigation (commit or loading), a dialog or the hard deadline,
@@ -127,17 +144,22 @@ extension AgentDriver {
         var navigating = false
         let outcome = try? await AgentTabEvents.race(tab, timeout: cap / 1000 + 1.5, stop: { [weak self] in
             if self?.blockingPrompt(tab) != nil { return true }
-            if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) { navigating = true; return true }
+            if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) || ctx.requestedNavigation {
+                navigating = true
+                return true
+            }
             return false
         }) {
             // A failed settle call (the document went away) still ends the wait, as an answer.
-            _ = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap);",
-                                          in: tab, arguments: ["quiet": quiet, "cap": cap])
+            let answer = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap, args.quick);",
+                                                   in: tab, arguments: ["quiet": quiet, "cap": cap, "quick": quick])
+            if quick > 0 { AgentWaitProbe.lastSettleWasQuick = (answer as? [String: Any])?["quick"] as? Bool == true }
             return true
         }
         if blockingPrompt(tab) != nil { return .prompt }
         guard let outcome else { return .timedOut }  // closed or cancelled
-        if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) { navigating = true }
+        // (Quick settle) `requestedNavigation`: a navigation this action started was allowed (not loading yet).
+        if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) || ctx.requestedNavigation { navigating = true }
         switch outcome {
         case .timedOut: return .timedOut
         case .answered, .stopped:
@@ -162,7 +184,9 @@ extension AgentDriver {
             if self?.blockingPrompt(tab) != nil { return .prompt }
             if tab.isClosed { return .closed }
             if tab.state.isLoading { sawLoading = true }
-            if !tab.state.isLoading, ctx.navigated || sawLoading || tab.state.navigationFailure != nil { return .done }
+            // (Quick settle) A failure already shown when the action began isn't this navigation's.
+            let failed = tab.state.navigationFailure != nil && (!ctx.failedBefore || sawLoading)
+            if !tab.state.isLoading, ctx.navigated || sawLoading || failed { return .done }
             return nil
         }
         if step == .prompt { return .prompt }

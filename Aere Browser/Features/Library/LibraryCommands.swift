@@ -107,6 +107,7 @@ extension BrowserWindowController {
         for outgoing in rootView.outgoingOverlays where outgoing.card is LibraryCard {
             (outgoing.card as? OverlayChoreography)?.landMotion()
         }
+        noteMove(.library)
         let started = CFAbsoluteTimeGetCurrent()
         let profileID = currentSpace.profileID
         let remembered = AereSettings.shared.librarySection.flatMap(LibrarySection.init(rawValue:)) ?? .downloads

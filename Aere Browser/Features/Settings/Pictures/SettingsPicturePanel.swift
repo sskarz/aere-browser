@@ -17,11 +17,15 @@ import AppKit
 
 final class SettingsPictureStage: NSView {
     private(set) var tutorial: SettingsTutorial?
+    /// (Learn Aere) The move it shows, when it isn't a setting's.
+    private(set) var move: AereMove?
     private(set) var picture: PictureLayer?
     private var isDark = false
     private var scale: CGFloat = 0
     /// The person paused it: the picture holds where it is.
     var isPaused = false { didSet { if isPaused != oldValue { update() } } }
+    /// (Learn Aere) False: the finished picture stands still (a card nobody points at).
+    var isAwake = true { didSet { if isAwake != oldValue { update() } } }
     private var isClosing = false
     /// nonisolated(unsafe): only touched on main; read in deinit.
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
@@ -46,7 +50,30 @@ final class SettingsPictureStage: NSView {
     func show(_ tutorial: SettingsTutorial?) {
         guard tutorial != self.tutorial else { return }
         self.tutorial = tutorial
+        move = nil
         redraw()
+    }
+
+    func show(_ move: AereMove) {
+        guard move != self.move else { return }
+        self.move = move
+        tutorial = nil
+        redraw()
+    }
+
+    private func drawn() -> PictureLayer? {
+        tutorial.map { PictureKit.picture($0, dark: isDark, scale: scale) } ?? move.map { PictureKit.picture($0, dark: isDark, scale: scale) }
+    }
+
+    /// A stage that changed size: the same picture, larger or smaller.
+    override func setFrameSize(_ newSize: NSSize) {
+        let isNew = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard isNew, let page = picture?.superlayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        page.setAffineTransform(CGAffineTransform(scaleX: bounds.width / PictureKit.size.width, y: bounds.height / PictureKit.size.height))
+        CATransaction.commit()
     }
 
     private func redraw() {
@@ -54,10 +81,9 @@ final class SettingsPictureStage: NSView {
         CATransaction.setDisableActions(true)
         picture?.removeFromSuperlayer()
         picture = nil
-        if let tutorial {
-            isDark = AereTheme.Swatch.isDark(effectiveAppearance)
-            scale = window?.backingScaleFactor ?? 2
-            let new = PictureKit.picture(tutorial, dark: isDark, scale: scale)
+        isDark = AereTheme.Swatch.isDark(effectiveAppearance)
+        scale = window?.backingScaleFactor ?? 2
+        if let new = drawn() {
             // Every picture is as large as the stage, whatever is drawn on it.
             let page = CALayer()
             page.frame = CGRect(origin: .zero, size: PictureKit.size)
@@ -87,7 +113,7 @@ final class SettingsPictureStage: NSView {
     /// Starts, holds or stops the picture for how things are now.
     func update() {
         guard let picture else { return }
-        guard isOnScreen, !AereTheme.reduceMotion else {
+        guard isOnScreen, isAwake, !AereTheme.reduceMotion else {
             picture.stop()
             hold(false)
             return
@@ -134,7 +160,10 @@ final class SettingsPictureStage: NSView {
         }
         observe(NSWindow.didChangeOcclusionStateNotification, window) { $0.resume() }
         observe(NSWindow.willCloseNotification, window) { $0.isClosing = true; $0.update() }
-        observe(AereSettings.didChangeNotification, nil) { $0.update() }
+        observe(AereSettings.didChangeNotification, nil) {
+            // (Tips from Cue) Cue falls asleep, or wakes up, with its switch.
+            if $0.tutorial == .cueTips { $0.redraw() } else { $0.update() }
+        }
         resume()
     }
 

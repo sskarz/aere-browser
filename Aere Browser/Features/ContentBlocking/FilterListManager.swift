@@ -622,6 +622,7 @@ final class FilterListManager {
             }
             recentCleanedNavigations[tab.id] = (raw: url, cleaned: cleaned, count: 1, at: now)
         }
+        if !tab.profile.isIncognito { AereMoveLog.note(.links) }
         return cleaned
     }
 

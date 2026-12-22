@@ -184,8 +184,8 @@ final class AIExtrasE2ETests: AereE2ETestCase {
 
     // MARK: Tabs
 
-    /// A question finds open tabs by meaning (loaded, and asleep in another Space without waking), the answer comes first,
-    /// Return switches to it (Space included), rows are marked, ≤ 3, and another profile's tab never shows.
+    /// A question finds open tabs by meaning (loaded, and asleep in another Space without waking), the answers come right
+    /// under the search (which stays first and picked, 2026-12-21), Return on one switches to it (Space included), rows are marked, ≤ 3, and another profile's tab never shows.
     func testQuestionFindsTabsByMeaningAndSwitches() async throws {
         let window = askStart()
         let tabs = try await openTravelAndCookingTabs()
@@ -198,12 +198,14 @@ final class AIExtrasE2ETests: AereE2ETestCase {
 
         let rows = try await ask("which tab had the flight booking?", in: window)
         let answers = rows.filter(isAnswer)
-        XCTAssertEqual(rows.first?.kind, .tabAnswer, "a clear question puts the answer first: \(rows.map(\.title))")
+        XCTAssertEqual(rows.first?.kind, .search, "the typed question is searched first: \(rows.map(\.title))")
+        XCTAssertEqual(try browser.commandBar.selectedIndex, 0, "late answers never move the cursor off the search")
+        XCTAssertEqual(rows.dropFirst().first?.kind, .tabAnswer, "a clear question's answer is right under it: \(rows.map(\.title))")
         XCTAssertEqual(Set(answers.map(\.title)), ["Rome airline tickets", "Kyoto hotel booking"], "\(answers.map(\.title))")
         XCTAssertLessThanOrEqual(answers.count, 3)
         XCTAssertFalse(rows.contains { $0.title.contains("noodle") }, "no unrelated tab")
         XCTAssertFalse(rows.contains { $0.title == "Flight booking for work" }, "another profile's tab is never shown")
-        XCTAssertEqual(try rowHelp(0), "answer.tab")
+        XCTAssertEqual(try rowHelp(1), "answer.tab")
         let kyoto = try XCTUnwrap(answers.first { $0.title == "Kyoto hotel booking" })
         XCTAssertEqual(kyoto.subtitle, "Open tab · Trips")
         XCTAssertEqual(try XCTUnwrap(answers.first { $0.title == "Rome airline tickets" }).subtitle, "Open tab · \(try browser.currentSpace.name)")
@@ -264,7 +266,7 @@ final class AIExtrasE2ETests: AereE2ETestCase {
         let leading = CommandBarSuggestion.suggestions(for: "rome airline", entries: [entry], spaces: [], history: history,
                                                        searchTemplate: "https://x.test/?q=%s",
                                                        answers: TabsHistoryAnswers(rows: [answer, past], leads: true))
-        XCTAssertEqual(leading.first?.kind, .tabAnswer)
+        XCTAssertEqual(leading.prefix(2).map(\.kind), [.search, .tabAnswer], "\(leading.map(\.kind))")
         XCTAssertEqual(leading.filter { $0.kind == .tab || $0.kind == .history }.count, 0, "\(leading.map(\.kind))")
         XCTAssertEqual(leading.filter { $0.pageURL == entry.url }.count, 1)
     }
@@ -291,7 +293,7 @@ final class AIExtrasE2ETests: AereE2ETestCase {
 
         var rows = try await ask("the recipe I read yesterday", in: window)
         var answers = rows.filter(isAnswer)
-        XCTAssertEqual(rows.first?.kind, .historyAnswer, "\(rows.map { "\($0.kind):\($0.title)" })")
+        XCTAssertEqual(rows.prefix(2).map(\.kind), [.search, .historyAnswer], "\(rows.map { "\($0.kind):\($0.title)" })")
         XCTAssertTrue(answers.contains { $0.title == "Chicken curry recipe" })
         XCTAssertFalse(answers.contains { $0.title == "Pasta recipe" }, "three days ago is outside yesterday")
         XCTAssertFalse(answers.contains { $0.title == "Other profile recipe" }, "another profile's History is never shown")

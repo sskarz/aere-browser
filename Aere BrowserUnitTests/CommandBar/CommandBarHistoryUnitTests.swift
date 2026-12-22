@@ -184,6 +184,54 @@ final class CommandBarHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(noWeb.filter { $0.kind == .history }.count, CommandBarSuggestion.maxRows - 1)
     }
 
+    /// (2026-12-21) The report's list: old searches and a sign-in page "by meaning" under a question about something else.
+    /// Only pages that share a word of the subject are offered.
+    func testPagesFoundByMeaningMustShareAWordOfTheSubject() {
+        let question = "do i need to pay for chatgpt to use skydive"
+        let found = [
+            hit("https://www.google.com/search?q=1", "what does it mean to flummox someone - Google Search", frecency: 9),
+            hit("https://www.google.com/search?q=2", "how much have i spent on league of legends - Google Search", frecency: 8),
+            hit("https://iforgot.apple.com/", "iforgot.apple.com", frecency: 7),
+            hit("https://code.test/skydive", "Control iPhone by voice with Skydive", frecency: 6),
+            hit("https://plans.test/", "ChatGPT plans and pricing", frecency: 5),
+        ]
+        let list = CommandBarSuggestion.suggestions(for: question, entries: [], spaces: [], history: [],
+                                                    searchTemplate: Self.template, meaning: found)
+        XCTAssertEqual(list.map(\.title), [question, "Control iPhone by voice with Skydive", "ChatGPT plans and pricing"], describe(list))
+        XCTAssertEqual(list.map(\.isMeaningMatch), [false, true, true])
+        for (text, title, address, shares) in [
+            ("flight booking", "Hotel booking confirmation", "https://a.test/", true),
+            ("cheap flights", "Flight to Lisbon", "https://a.test/", true),
+            ("how much does it cost", "how much have i spent - Google Search", "https://www.google.com/search", false),
+            ("delete google account", "cookie dough - Google Search", "https://www.google.com/search", false),
+            ("google account", "Help", "https://support.google.com/accounts", true),
+            ("skydive pricing", "Plans", "https://skydive.dev/", true),
+            ("skydive pricing", "", "https://a.test/skydive", true),
+            ("skydive pricing", "Plans", "https://a.test/", false),
+            ("東京 天気", "東京の天気予報", "https://a.test/", true),
+            ("", "Anything", "https://a.test/", false), ("what is it", "What is it", "https://a.test/", false),
+        ] {
+            XCTAssertEqual(MeaningMatch.sharesSubject(text, title: title, url: URL(string: address)!), shares, "\(text) / \(title)")
+        }
+    }
+
+    /// (2026-12-21) The start of a visited site beats a command it only starts an alias of, and a site of exactly that name
+    /// beats an alias too ("github"); any other whole name still runs its command. Search is right after them.
+    func testAVisitedSiteComesBeforeCommandsTheTextOnlyStarts() {
+        func list(_ text: String, _ visited: [HistoryHit]) -> [CommandBarSuggestion] {
+            CommandBarSuggestion.suggestions(for: text, entries: [], spaces: [], history: visited,
+                                             searchTemplate: Self.template, commands: AppCommand.allCases)
+        }
+        let github = [hit("https://github.com/acme/app", "acme/app", frecency: 9)]
+        for typed in ["git", "github", "github.com"] {
+            XCTAssertEqual(list(typed, github).first?.action, .open(URL(string: "https://github.com/")!), describe(list(typed, github)))
+        }
+        XCTAssertEqual(list("github", []).first?.action, .command(.newGitHubLiveFolder), "Not visited: the alias runs")
+        let printables = [hit("https://printables.com/", "Printables", frecency: 9)]
+        XCTAssertEqual(list("print", printables).prefix(2).map(\.kind), [.command, .address], describe(list("print", printables)))
+        XCTAssertEqual(list("printa", printables).prefix(2).map(\.kind), [.address, .search], describe(list("printa", printables)))
+    }
+
     func testAnOpenTabHidesTheSamePageInHistoryWhateverItsScheme() {
         let tab = CommandBarSuggestion.Entry(id: UUID(), kind: .tab, title: "Docs", url: URL(string: "https://www.example.com/docs"))
         let list = rows("docs", history: [hit("http://example.com/docs/", "Docs", frecency: 5)], entries: [tab])

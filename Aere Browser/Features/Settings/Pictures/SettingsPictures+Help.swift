@@ -178,6 +178,53 @@ extension PictureKit {
 
     // MARK: Cue
 
+    /// Cue looks over a card about the tab the line goes round; asleep while its tips are off.
+    func cueTips(isAsleep: Bool) -> PictureLayer {
+        func face(_ x: CGFloat, _ y: CGFloat) -> [PictureLayer] {
+            var parts = [box(x, y, 60, 42, PictureLook(fill: .settingsCard, line: .ink, width: 2.4), 6), pen("M\(x + 3) \(y + 9)h54", .redMark)]
+            for eye in [x + 21, x + 39] {
+                parts += isAsleep ? [pen("M\(eye - 4.5) \(y + 21)q4.5 5 9 0", .line)]
+                    : [oval(eye, y + 21, 4, 5, .ink), dot(eye - 1.6, y + 20, 1.5, .filled(.settingsCard))]
+            }
+            return parts
+        }
+        guard !isAsleep else {
+            return scene {
+                window(side: 70) {
+                    tab(30, 40, 58, chosen: true)
+                    tab(30, 58, 58)
+                    rule(116, 38, 80, 8)
+                    rules(116, 58, [150, 100, 90])
+                }
+                group(still: .turned(-5), [.init(0, .turned(-5)), .init(50, .turned(-2)), .init(100, .turned(-5))], ease: .sway) { face(160, 104) }
+                for index in 0..<3 {
+                    let at = Double(14 + index * 16)
+                    group(still: .home, [.init(0, at, .at(-4, 8, opacity: 0)), .init(at + 12, 84, .home), .init(96, 100, .at(4, -6, opacity: 0))]) {
+                        text(226 + CGFloat(index) * 13, 104 - CGFloat(index) * 13, "z", size: 12 + CGFloat(index) * 3)
+                    }
+                }
+            }
+        }
+        return scene {
+            window(side: 70) {
+                tab(30, 40, 58, chosen: true)
+                tab(30, 58, 58, icon: .square)
+                tab(30, 76, 58)
+                rule(116, 32, 60, 7)
+            }
+            group([.init(0, 30, .at(0, 30, opacity: 0)), .init(38, 88, .home), .init(94, 100, .at(0, 30, opacity: 0))]) { face(204, 46) }
+            group([.init(0, 22, .at(0, -8, turn: -2, opacity: 0)), .init(32, 88, .home), .init(94, 100, .at(0, 8, opacity: 0))]) {
+                card(136, 74, 142, 78, 8)
+                rules(148, 104, [108, 84], gap: 10)
+                button(148, 124, 54, 18, "Try It", filled: true)
+            }
+            drawing("M92 66q-2-12-32-12t-34 12 34 12 34-12q-1-7-10-10c26 0 24 34 52 34q40-1.5 80 0t62 0", [
+                .init(0, 6, .drawn(0)), .init(30, 86, .home), .init(92, 100, .drawn(1, opacity: 0)),
+            ])
+            pointer([.init(0, 48, .at(250, 170)), .init(62, .at(182, 134)), .init(66, .at(182, 134, scale: 0.8)), .init(70, 100, .at(184, 138))])
+        }
+    }
+
     func voiceControl() -> PictureLayer {
         let wave = "q4-3 8 0t8 0 8 0 8 0 8 0 8 0"
         return scene {
