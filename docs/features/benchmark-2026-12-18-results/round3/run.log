@@ -25,3 +25,16 @@
 2026-12-22 05:19:29 start speedometer-r3: free memory 82 %, swap 0.25M
 2026-12-22 05:33:59 end speedometer-r3 exit 0
 2026-12-22 05:33:59 steps done: launch-r1 speedometer-r1 launch-r2 speedometer-r2 launch-r3 speedometer-r3
+2026-12-22 06:19:20 aere 1.0.0 running: no
+2026-12-22 06:19:20 safari 27.3 running: no
+2026-12-22 06:19:21 chrome 159.0.8154.113 running: no
+2026-12-22 06:19:21 firefox 162.0.1 running: no
+2026-12-22 06:19:21 zen 1.27.1b running: no
+2026-12-22 06:19:21 helium 0.23.4.1 running: no
+2026-12-22 06:19:21 ardia 0.2.52 running: no
+2026-12-22 06:19:21 dia 1.62.2 running: no
+2026-12-22 06:19:21 aside 2.0.2651.161 running: no
+2026-12-22 06:19:21 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-22 06:19:21 load { 1.10 1.45 1.60 } free memory 82 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-22 06:19:21 quiet: yes
+2026-12-22 06:19:22 all browsers are closed

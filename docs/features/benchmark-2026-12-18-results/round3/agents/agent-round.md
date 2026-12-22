@@ -2,38 +2,39 @@
 
 Graded by each task's own checker (`/api/check`). Time is the agent's whole run; "waiting" is time spent on a permission card nobody was there to answer.
 
-| Task | Aere | Ardia |
-|---|---|---|
-| calendar | pass, 147 s (120 s waiting) | pass, 20 s |
-| ledger | pass, 191 s (120 s waiting) | pass, 29 s |
-| research | pass, 161 s (120 s waiting) | pass, 37 s |
-| booking | pass, 41 s | pass, 38 s |
-| shop | FAIL, 116 s | pass, 69 s |
-| workspace | FAIL, 105 s | pass, 78 s |
-| triage | FAIL, 241 s (120 s waiting) | pass, 45 s |
-| multitab | pass, 306 s (241 s waiting) | pass, 53 s |
-| **passed** | **5 of 8** | **8 of 8** |
+| Task | Aere | Ardia | Aside |
+|---|---|---|---|
+| calendar | pass, 147 s (120 s waiting) | pass, 20 s | pass, 61 s |
+| ledger | pass, 191 s (120 s waiting) | pass, 29 s | pass, 47 s |
+| research | pass, 161 s (120 s waiting) | pass, 37 s | pass, 49 s |
+| booking | pass, 41 s | pass, 38 s | pass, 52 s |
+| shop | FAIL, 116 s | pass, 69 s | pass, 81 s |
+| workspace | FAIL, 105 s | pass, 78 s | pass, 130 s |
+| triage | FAIL, 241 s (120 s waiting) | pass, 45 s | pass, 91 s |
+| multitab | pass, 306 s (241 s waiting) | pass, 53 s | not run |
+| **passed** | **5 of 8** | **8 of 8** | **7 of 7** |
 
 ## Notes
 
 - Aere, shop: blocked by design: Aere never opens checkout or payment pages for an agent. The agent had the right dock and the best promo code in the cart.
 - Aere, workspace: no crash this time (it had crashed in both earlier tries, see screen-sharing-on/agents). Nothing was changed. Aere's agent tools have no drag for the kanban cards. The agent found no way to edit the budget cells this time, though it had managed that in one earlier try. The CSV download waits for the person's OK, and nobody was there. It left the brief alone because the brief depends on the budget total.
 - Aere, triage: the comment and the duplicate were right; the label and the assignee were not set, because the gear buttons that open those menus are missing from what Aere shows the agent (same as in the earlier round).
+- Aside, multitab: not run: Aside's free weekly credits were used up after seven tasks. In the earlier round (Screen Sharing on, not counted) it passed this task in 102 s.
 
 ## Total and working time (s)
 
 Working time = the whole run minus the time spent on an unanswered permission card.
 
-| Task | Aere | Ardia |
-|---|---|---|
-| calendar | 147 → **27** | 20 |
-| ledger | 191 → **71** | 29 |
-| research | 161 → **40** | 37 |
-| booking | 41 | 38 |
-| shop | 116 (not passed) | 69 |
-| workspace | 105 (not passed) | 78 |
-| triage | 241 → **121** (not passed) | 45 |
-| multitab | 306 → **65** | 53 |
+| Task | Aere | Ardia | Aside |
+|---|---|---|---|
+| calendar | 147 → **27** | 20 | 61 |
+| ledger | 191 → **71** | 29 | 47 |
+| research | 161 → **40** | 37 | 49 |
+| booking | 41 | 38 | 52 |
+| shop | 116 (not passed) | 69 | 81 |
+| workspace | 105 (not passed) | 78 | 130 |
+| triage | 241 → **121** (not passed) | 45 | 91 |
+| multitab | 306 → **65** | 53 | not run |
 
 ## What each browser was allowed in advance
 
