@@ -219,6 +219,30 @@ final class ProjectSharedToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectSharedTools.off(in: project), [:])
     }
 
+    func testAnAgentThatGetsItLaterStillLoadsItAndTheRowSaysSo() async throws {
+        let project = makeProject()
+        let agents = useAgents([.claude: [own("GitHub")], .codex: []])
+        var tools = await ProjectSharedTools.find().tools
+        XCTAssertTrue(ProjectSharedTools.turn(false, tools[0], in: project))
+        agents[.codex]?.servers = [own("GitHub")]
+        tools = await ProjectSharedTools.find().tools
+        let off = ProjectSharedTools.off(in: project)
+        XCTAssertTrue(ProjectSharedTools.isOn(tools[0], off: off), "Codex has it")
+        XCTAssertEqual(ProjectSharedTools.agentsWithout(tools[0], off: off), [.claude])
+    }
+
+    /// Another server that is given the name later isn't off without the person knowing.
+    func testANameItsAgentDoesntHaveAnyMoreIsForgotten() async throws {
+        let project = makeProject()
+        let agents = useAgents([.claude: [own("GitHub"), own("notes")], .codex: [own("GitHub")]])
+        for tool in await ProjectSharedTools.find().tools { XCTAssertTrue(ProjectSharedTools.turn(false, tool, in: project)) }
+        agents[.claude]?.servers = [own("notes", isOn: false)]
+        agents[.codex]?.listFails = true
+        ProjectSharedTools.tidy(await ProjectSharedTools.find(), in: project)
+        XCTAssertEqual(ProjectSharedTools.off(in: project), ["claude": ["notes"], "codex": ["GitHub"]],
+                       "one that is only off there, and one in settings that couldn't be read, stay")
+    }
+
     // MARK: Moving
 
     func testMovingTakesItFromTheAgentsAndMovingBackReturnsIt() async throws {
@@ -292,6 +316,76 @@ final class ProjectSharedToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(agents[.codex]?.servers.count, 1)
     }
 
+    /// What the agent's settings say counts, not how its command ended.
+    func testACommandThatWorkedButSaidItDidntLosesNothing() async throws {
+        let project = makeProject(), secret = ["T": "secret-token"]
+        let agents = useAgents([.claude: [own("discord", keys: secret)]])
+        agents[.claude]?.failsAfterwards = true
+        let tools = await ProjectSharedTools.find().tools
+        XCTAssertTrue(ProjectSharedTools.turn(false, tools[0], in: project))
+        let (moved, left) = try await ProjectSharedTools.move(tools[0], to: project)
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [moved.id])
+        XCTAssertEqual(keys.count, 1)
+        XCTAssertEqual(ProjectSharedTools.off(in: project), [:], "off here meant this one")
+
+        _ = try await ProjectSharedTools.moveBack(moved.id, from: project)
+        XCTAssertEqual(agents[.claude]?.servers, [own("discord", keys: secret)])
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+
+        // Its settings can't be read afterwards: the project keeps it, and says so.
+        let agent = try XCTUnwrap(agents[.claude])
+        agent.during = { agent.listFails = true }
+        let (kept, unsure) = try await ProjectSharedTools.move(tools[0], to: project)
+        XCTAssertEqual(unsure, ["Aere can’t tell whether Claude Code still has it."])
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [kept.id])
+        XCTAssertEqual(kept.origin?.agents, [.claude])
+    }
+
+    func testAProjectDeletedWhileItMovesGivesItBack() async throws {
+        let project = makeProject(), secret = ["T": "secret-token"]
+        let agents = useAgents([.claude: [own("discord", keys: secret)], .codex: [own("discord", keys: secret)]])
+        agents[.claude]?.during = { AereProjects.delete(project) }
+        let tools = await ProjectSharedTools.find().tools
+        let why = await reason { _ = try await ProjectSharedTools.move(tools[0], to: project) }
+        XCTAssertEqual(why, "It was removed from the project meanwhile, so it is back with Claude Code and Codex.")
+        XCTAssertEqual(agents[.claude]?.servers, [own("discord", keys: secret)])
+        XCTAssertEqual(agents[.codex]?.servers.count, 1)
+    }
+
+    func testOnlyOneMovesAtATime() async throws {
+        let project = makeProject()
+        let agents = useAgents([.claude: [own("discord"), own("notes", ["notes"])]])
+        let tools = await ProjectSharedTools.find().tools
+        var second: String?
+        let tried = expectation(description: "the second one was refused")
+        agents[.claude]?.during = {
+            Task { @MainActor in
+                second = await self.reason { _ = try await ProjectSharedTools.move(tools[1], to: project) }
+                tried.fulfill()
+            }
+        }
+        agents[.claude]?.waits = tried
+        let (moved, _) = try await ProjectSharedTools.move(tools[0], to: project)
+        XCTAssertEqual(second, "Another tool is moving right now. Try again in a moment.")
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [moved.id])
+    }
+
+    /// Settings that can't be read aren't empty ones: some agents would replace a server of the same name.
+    func testSettingsThatCantBeReadAreSaid() async throws {
+        let recorder = AgentToolsUnitTests.Recorder()
+        for (kind, file) in [(AgentPaneAgentKind.claude, ".claude.json"), (.antigravity, ".gemini/config/mcp_config.json"), (.opencode, ".config/opencode/opencode.json")] {
+            let none = try await harness(kind, recorder).ownServers()
+            XCTAssertEqual(none, [], "no file yet")
+            try write("{ \"mcpServers\": ", file)
+            let why = await reason { _ = try await self.harness(kind, recorder).ownServers() }
+            XCTAssertEqual(why, "Aere can't read \(URL(fileURLWithPath: file).lastPathComponent): it isn't valid JSON.")
+        }
+        recorder.outputs["mcp list"] = AgentToolsRunResult(status: 0, output: "No servers.", errors: "")
+        let codex = await reason { _ = try await self.harness(.codex, recorder).ownServers() }
+        XCTAssertEqual(codex, "Aere can't read Codex's list of servers.")
+    }
+
     func testMovingBackIsAllOrNothing() async throws {
         let project = makeProject()
         let agents = useAgents([.claude: [own("discord")], .codex: [own("discord")]])
@@ -313,6 +407,23 @@ final class ProjectSharedToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(agents[.claude]?.servers, [])
         XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [moved.id])
 
+        // It wrote something else before it failed, and repeats the key: that goes too, and the key isn't shown.
+        agents[.codex]?.addFails = false
+        agents[.codex]?.failsAfterwards = true
+        agents[.codex]?.garbles = true
+        let withKey = ProjectTool(name: "keyed", target: "~/bin/run", keyNames: ["T"])
+        var keyed = withKey
+        keyed.origin = .init(name: "keyed", agents: [.claude, .codex])
+        let saved = await ProjectKit.save(keyed, keys: ["T": "secret-token"], in: project)
+        XCTAssertNil(saved)
+        let garbled = await reason { _ = try await ProjectSharedTools.moveBack(keyed.id, from: project) }
+        XCTAssertEqual(garbled, "Codex took too long: --env T=•••")
+        XCTAssertEqual(agents[.claude]?.servers, [])
+        XCTAssertEqual(agents[.codex]?.servers, [])
+        agents[.codex]?.garbles = false
+        _ = try await ProjectSharedTools.moveBack(keyed.id, from: project)
+        XCTAssertEqual(agents[.claude]?.servers.map(\.command), [[NSHomeDirectory() + "/bin/run"]], "an agent takes ~/ as it is written")
+
         // Gone from this Mac.
         AgentToolsServices.testHarness = { $0 == .claude ? agents[.claude] : nil }
         let missing = await reason { _ = try await ProjectSharedTools.moveBack(moved.id, from: project) }
@@ -329,6 +440,14 @@ final class OwnToolsAgent: AgentToolsHarness {
     var listFails = false
     var addFails = false
     var removeFails = false
+    /// Its command does its work, then ends as if it hadn't (it ran out of time, say).
+    var failsAfterwards = false
+    /// Runs while its command does.
+    var during: (() -> Void)?
+    /// Its command isn't done before this.
+    var waits: XCTestExpectation?
+    /// It saves something else than it was given.
+    var garbles = false
     private var name: String { AereAgent(kind: kind).displayName }
 
     init(kind: AgentPaneAgentKind, servers: [AgentToolsOwnServer]) {
@@ -351,13 +470,17 @@ final class OwnToolsAgent: AgentToolsHarness {
         var own = AgentToolsOwnServer(server: AgentToolsServer(name: draft.name, target: draft.commandOrURL, isRemote: draft.isURL, scope: draft.scope))
         own.command = draft.isURL ? [] : draft.words
         own.url = draft.isURL ? draft.commandOrURL : nil
-        own.keys = draft.keys
+        own.keys = garbles ? [:] : draft.keys
         servers.append(own)
+        if failsAfterwards { throw AgentToolsFailure("\(name) took too long: --env T=\(draft.keys["T"] ?? "")") }
     }
 
     @MainActor func remove(_ server: AgentToolsServer, project: URL?) async throws {
         if removeFails { throw AgentToolsFailure("\(name) won't let it go.") }
+        during?()
+        if let waits { await XCTWaiter().fulfillment(of: [waits], timeout: 5) }
         servers.removeAll { $0.name == server.name }
+        if failsAfterwards { throw AgentToolsFailure("\(name) took too long.") }
     }
 
     nonisolated func signInCommand(_ server: AgentToolsServer, project: URL?) -> AgentToolsCommand? { nil }

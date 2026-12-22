@@ -489,6 +489,15 @@ nonisolated enum AgentToolsFiles {
         (try? Data(contentsOf: url)).flatMap(jsonObject(from:))
     }
 
+    /// The same, for when a file that can't be read must not pass for an empty one: throws then. A missing or empty file is {}.
+    static func ownObject(at url: URL) throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        guard let data = try? Data(contentsOf: url) else { throw AgentToolsFailure("Aere can't open \(url.lastPathComponent).") }
+        if data.allSatisfy({ [9, 10, 13, 32].contains($0) }) { return [:] }
+        guard let object = jsonObject(from: data) else { throw AgentToolsFailure("Aere can't read \(url.lastPathComponent): it isn't valid JSON.") }
+        return object
+    }
+
     /// `data` as a JSON object (JSONC allowed), or nil when it isn't one.
     static func jsonObject(from data: Data) -> [String: Any]? {
         guard !data.isEmpty else { return nil }

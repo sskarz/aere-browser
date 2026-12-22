@@ -75,7 +75,7 @@ final class ProjectInstructionsRowView: KeyedItemView {
 /// "Instructions": what every chat in the project should know.
 final class ProjectInstructionsCard: OverlayCardView {
     let bodyBox = ScribbleCodeBox(identifier: "aere.instructionsCard.body", placeholder: "Like: Keep posts short and friendly. Show me a draft before you post.",
-                                  font: AereTheme.nsBodyFont(size: 13))
+                                  font: AereTheme.nsBodyFont(size: 13), scrolls: true)
     private let subtitle: NSTextField
     private let hint = ScribbleLabels.body("Agents get exactly these words when a chat starts. Aere adds nothing to them.", size: 11.5)
     let countLabel = ScribbleLabels.body("", size: 11.5)
@@ -197,8 +197,8 @@ extension BrowserWindowController {
         card.onSaved = { [weak self] in
             guard let self else { return }
             self.dismissOverlay()
-            self.refreshProjectDesk()
-            guard ProjectInstructions.text(in: id) != before else { return }
+            guard ProjectInstructions.text(in: id) != before else { return self.refreshProjectDesk() }
+            self.projectKitChanged(in: id, says: false)
             self.rootView.pageNotice.show("Saved. New chats in this project start with these words.", kind: .saved)
         }
         presentCard(card, .centered)
@@ -210,12 +210,12 @@ extension BrowserWindowController {
         let text = ProjectInstructions.text(in: project)
         guard !text.isEmpty else { return }
         guard ProjectInstructions.save("", in: project) else { return rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem) }
-        refreshProjectDesk()
+        projectKitChanged(in: project, says: false)  // (the Undo note stands there)
         ItemUndoToast.show("Deleted the project’s instructions", in: window,
                            failure: AereProjects.project(project) == nil ? "The project is gone" : "The project has new instructions now") { [weak self] in
             guard AereProjects.project(project) != nil, ProjectInstructions.text(in: project).isEmpty,
                   ProjectInstructions.save(text, in: project) else { return false }
-            self?.refreshProjectDesk()
+            self?.projectKitChanged(in: project, says: false)
             return true
         }
     }

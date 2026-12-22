@@ -3965,7 +3965,8 @@ final class AgentPaneChat {
         kit.hiddenServers = ProjectSharedTools.off(for: choice.kind, in: project)
         guard hasSkills || !words.isEmpty || !kit.hiddenServers.isEmpty else { return kit }
         if let problem = AgentPaneServices.launcher?.projectKitProblem(choice.kind) {
-            sayAboutKit(hasSkills || !words.isEmpty ? "\(problem) This chat goes on without them."
+            let on = kit.hiddenServers.isEmpty ? "" : " The tools you turned off in this project are on in it."
+            sayAboutKit(hasSkills || !words.isEmpty ? "\(problem) This chat goes on without them.\(on)"
                 : "\(choice.displayName) can't turn its own tools off for one project here, so they are on in this chat.")
             return ProjectChatKit()
         }

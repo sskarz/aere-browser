@@ -112,8 +112,8 @@ nonisolated struct ClaudeToolsHarness: AgentToolsHarness {
 
     func ownServers() async throws -> [AgentToolsOwnServer] {
         let file = configFile
-        return await AgentToolsFiles.offMain {
-            let entries = AgentToolsFiles.jsonObject(at: file)?["mcpServers"] as? [String: Any] ?? [:]
+        return try await AgentToolsFiles.offMain {
+            let entries = try AgentToolsFiles.ownObject(at: file)["mcpServers"] as? [String: Any] ?? [:]
             return AgentToolsOwnServers.servers(entries, AgentToolsOwnServers.claude) {
                 AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)
             }
@@ -263,7 +263,7 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
         let settings = await AgentToolsFiles.offMain {
             (try? String(contentsOf: folder.appendingPathComponent("config.toml"), encoding: .utf8)).flatMap(AgentToolsOwnServers.codexSettings)
         }
-        return AgentToolsOwnServers.codex(result.output, settings: settings)
+        return try AgentToolsOwnServers.codex(result.output, settings: settings)
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {
@@ -342,8 +342,8 @@ nonisolated struct AntigravityToolsHarness: AgentToolsHarness {
 
     func ownServers() async throws -> [AgentToolsOwnServer] {
         let file = program.home.appendingPathComponent(".gemini/config/mcp_config.json")
-        return await AgentToolsFiles.offMain {
-            let entries = AgentToolsFiles.jsonObject(at: file)?["mcpServers"] as? [String: Any] ?? [:]
+        return try await AgentToolsFiles.offMain {
+            let entries = try AgentToolsFiles.ownObject(at: file)["mcpServers"] as? [String: Any] ?? [:]
             return AgentToolsOwnServers.servers(entries, AgentToolsOwnServers.antigravity) {
                 AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)
             }
@@ -468,10 +468,10 @@ nonisolated struct OpenCodeToolsHarness: AgentToolsHarness {
 
     func ownServers() async throws -> [AgentToolsOwnServer] {
         let files = files(for: .everywhere, project: nil)
-        return await AgentToolsFiles.offMain {
+        return try await AgentToolsFiles.offMain {
             var found: [AgentToolsOwnServer] = []
             for file in files {
-                guard let object = AgentToolsFiles.jsonObject(at: file) else { continue }
+                let object = try AgentToolsFiles.ownObject(at: file)
                 for var server in Self.servers(in: object, scope: .everywhere) where !found.contains(where: { $0.name == server.name }) {
                     server.sourceFile = file
                     var entry: Any? = object

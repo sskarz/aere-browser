@@ -40,11 +40,12 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(isOn: Bool) {
+    func show(off: [String: [String]]) {
+        let isOn = ProjectSharedTools.isOn(tool, off: off), without = ProjectSharedTools.agentsWithout(tool, off: off)
         toggle?.isOn = isOn
         let agents = ProjectSharedTools.names(tool.agents), stay = tool.agents.filter { !ProjectSharedTools.canTurnOff($0) }
         lineLabel.stringValue = if toggle == nil { "\(agents) · can’t be turned off for one project" }
-            else if isOn { agents }
+            else if isOn { without.isEmpty ? agents : "\(agents) · Off here for \(ProjectSharedTools.names(without)) only" }
             else if stay.isEmpty { "\(agents) · Off in this project" }
             else { "Off in this project, but \(ProjectSharedTools.names(stay)) can’t leave it out" }
         lineLabel.toolTip = lineLabel.stringValue
@@ -140,7 +141,7 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
     }
 
     private func update() {
-        rows.forEach { $0.show(isOn: ProjectSharedTools.isOn($0.tool, off: off)) }
+        rows.forEach { $0.show(off: off) }
         let count = Set(off.values.joined()).count
         titleButton.title = "From your agents’ own settings\(count == 0 ? "" : " · \(count) off here") \(isOpen ? "▾" : "▸")"
         titleButton.setAccessibilityLabel("From your agents’ own settings")
@@ -371,13 +372,21 @@ extension BrowserWindowController {
     func wireProjectSharedTools(_ context: ProjectContextView) {
         context.sharedTools.onOpen = { [weak self, weak context] in
             guard let project = self?.openProjectID else { return }
-            Task { @MainActor in context?.sharedTools.show(await ProjectSharedTools.find(), for: project) }
+            Task { @MainActor in
+                let found = await ProjectSharedTools.find()
+                ProjectSharedTools.tidy(found, in: project)
+                self?.refreshProjectDesk()
+                context?.sharedTools.show(found, for: project)
+            }
         }
-        context.sharedTools.onSwitch = { [weak self] tool, isOn in
+        context.sharedTools.onSwitch = { [weak self, weak context] tool, isOn in
             guard let self, let project = self.openProjectID else { return }
             let isSaved = ProjectSharedTools.turn(isOn, tool, in: project)
+            if isSaved { return self.projectKitChanged(in: project) }
             self.refreshProjectDesk()
-            if isSaved { self.sayWhenKitApplies(in: project) } else { self.rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem) }
+            // (Nothing changed, so the switch goes back.)
+            context?.sharedTools.apply(project: project, off: ProjectSharedTools.off(in: project))
+            self.rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem)
         }
         context.onMoveBackTool = { [weak self] id in self?.moveProjectToolBack(id) }
     }
@@ -394,7 +403,7 @@ extension BrowserWindowController {
                 let (moved, left) = try await ProjectSharedTools.move(tool, to: id)
                 guard let self else { return nil }
                 if let card, self.rootView.overlay?.card === card { self.dismissOverlay() }
-                self.refreshProjectDesk()
+                self.projectKitChanged(in: id, says: false)
                 self.refreshSharedTools(in: id)
                 self.didMoveProjectTool(moved, left: left, to: id)
                 return nil
@@ -428,6 +437,7 @@ extension BrowserWindowController {
         Task { @MainActor [weak self] in
             do {
                 _ = try await ProjectSharedTools.moveBack(id, from: project)
+                self?.projectKitChanged(in: project, says: false)
                 self?.rootView.pageNotice.show("\(tool.name) is back in \(agents), for every chat.", kind: .saved)
             } catch {
                 self?.rootView.pageNotice.show("\(tool.name) stays here. \(error.localizedDescription)", kind: .problem)

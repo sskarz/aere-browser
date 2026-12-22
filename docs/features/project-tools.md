@@ -27,7 +27,7 @@ A tool that can't start never stops a chat. The helper then answers as an MCP se
 
 An agent also has MCP servers of its own, in its own settings, and loads them in every chat. A project can do two things about one (part 3, `ProjectSharedTools`).
 
-**Go without it.** Under the project's tools, "From your agents' own settings" opens a switch for each. Off: this project's chats start without it. The agent's settings aren't touched, and its other chats have it.
+**Go without it.** Under the project's tools, "From your agents' own settings" opens a switch for each. Off: this project's chats start without it. The agent's settings aren't touched, and its other chats have it. A name that its agent doesn't have any more is forgotten when the list is opened, so another server given that name later starts on.
 
 | Agent | How one chat goes without a server |
 |---|---|
@@ -41,9 +41,11 @@ An agent also has MCP servers of its own, in its own settings, and loads them in
 1. Aere tries it from here (Check). When it doesn't work, nothing moves.
 2. The agents' settings are read again. When they changed meanwhile, nothing moves.
 3. It is saved in the project, with its keys in the Keychain.
-4. Each agent's own command takes it out (`claude mcp remove`, `codex mcp remove`, `agy mcp remove`; OpenCode's config file is edited, which keeps its comments). When none lets it go, the project's copy goes again. When one doesn't, the notice names it.
+4. Each agent's own command takes it out (`claude mcp remove`, `codex mcp remove`, `agy mcp remove`; OpenCode's config file is edited, which keeps its comments). What the agent's settings say afterwards counts, not how the command ended: one that ran out of time may have done its work. When every agent still has it, the project's copy goes again. When one still has it, or its settings can't be read, the project keeps its copy and the notice says so. When the project or the tool was deleted meanwhile, it goes back to the agents.
 
-**Undo**, or **Move Back to …** in the row's menu, does the reverse: each agent's own `mcp add`, then it leaves the project. It is all or nothing, and it never replaces a server that has taken the name since. The key is on that command's line for the moment it runs, as when the person types it in Terminal.
+One tool moves at a time.
+
+**Undo**, or **Move Back to …** in the row's menu, does the reverse: each agent's own `mcp add`, then it leaves the project. It is all or nothing, and it never replaces a server that has taken the name since, nor goes on when the settings can't be read. What a failed command printed is shown without the keys. The key is on that command's line for the moment it runs, as when the person types it in Terminal.
 
 Some can't move, and the card says why: one with a setting only its agent understands (a timeout, a working folder, Codex's `bearer_token_env_var`), one that connects by SSE, and one whose text the agent fills in (`${TOKEN}`). A tool with a web address and a key can't go back to Codex, whose command has no option for it. Aere refuses before it changes anything.
 

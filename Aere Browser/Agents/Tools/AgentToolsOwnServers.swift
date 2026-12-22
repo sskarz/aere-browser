@@ -131,9 +131,11 @@ nonisolated enum AgentToolsOwnServers {
     // MARK: Codex
 
     /// `codex mcp list --json`, with the settings each server has in config.toml (nil: that couldn't be read).
-    static func codex(_ list: String, settings: [String: Set<String>]?) -> [AgentToolsOwnServer] {
+    static func codex(_ list: String, settings: [String: Set<String>]?) throws -> [AgentToolsOwnServer] {
         guard let start = list.range(of: "\n[")?.upperBound ?? (list.hasPrefix("[") ? list.index(after: list.startIndex) : nil),
-              let array = (try? JSONSerialization.jsonObject(with: Data(("[" + list[start...]).utf8))) as? [[String: Any]] else { return [] }
+              let array = (try? JSONSerialization.jsonObject(with: Data(("[" + list[start...]).utf8))) as? [[String: Any]] else {
+            throw AgentToolsFailure("Aere can't read Codex's list of servers.")
+        }
         return array.compactMap { item in
             guard let name = item["name"] as? String else { return nil }
             let transport = item["transport"] as? [String: Any] ?? [:]
