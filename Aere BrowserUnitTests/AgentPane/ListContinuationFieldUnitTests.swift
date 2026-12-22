@@ -54,6 +54,17 @@ final class ListContinuationFieldUnitTests: AereUnitTestCase, NSTextViewDelegate
         XCTAssertEqual(field.selectedRange(), NSRange(location: 8, length: 0), "the caret is in the new item, not after the renumbered one")
         undo.undo()
         XCTAssertEqual(field.string, "1. a\n2. b")
+        XCTAssertEqual(field.selectedRange(), NSRange(location: 4, length: 0), "nothing is left selected for the next key to replace")
+        undo.redo()
+        XCTAssertEqual(field.string, "1. a\n2. \n3. b")
+    }
+
+    func testABoxThatIsOffStaysAsItIs() throws {
+        let field = makeField("1. a")
+        field.isEditable = false
+        try press(.shift, in: field)
+        XCTAssertEqual(field.string, "1. a", "an archived project's box")
+        XCTAssertLessThanOrEqual(NSMaxRange(field.selectedRange()), 4)
     }
 
     func testTheNewThreadBoxContinuesTheListToo() {

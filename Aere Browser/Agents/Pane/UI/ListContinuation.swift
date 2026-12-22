@@ -9,18 +9,24 @@
 //      2. (empty)⇧↩      →  the list ends; an empty item under a parent goes back up to the parent's next number
 //      in the middle     →  the items after it are renumbered
 //
-//  Pure text in, one edit out, so ⌘Z takes it back in one step. The words stay plain text: the agent reads "2. …".
+//  Pure text in, the changes out; ⌘Z takes them back in one step. The words stay plain text: the agent reads "2. …".
 //
 
 import Foundation
 
 struct ListContinuation: Equatable {
-    /// What the new line changes: `range` (UTF-16, as `NSTextView` counts) becomes `replacement`, the caret goes to `caret`.
-    let range: NSRange
-    let replacement: String
+    struct Change: Equatable {
+        /// UTF-16, as `NSTextView` counts, in the text the changes before it left.
+        let range: NSRange
+        let replacement: String
+    }
+
+    /// The new line first, then the numbers of the items after it, top to bottom.
+    let changes: [Change]
+    /// Where the caret goes.
     let caret: Int
 
-    /// The edit a new line makes at `selection` in `text`, or nil when the caret isn't in a list item (a plain new line).
+    /// The changes a new line makes at `selection` in `text`, or nil when the caret isn't in a list item (a plain new line).
     init?(newLineIn text: String, selection: NSRange) {
         let ns = text as NSString
         guard selection.location != NSNotFound, NSMaxRange(selection) <= ns.length else { return nil }
@@ -28,44 +34,58 @@ struct ListContinuation: Equatable {
         guard let item = Item(line, in: ns), selection.location >= line.start + item.prefixLength,
               !Self.isInCodeBlock(line, in: ns) else { return nil }
 
-        // An empty item: the list ends here, or goes back up to the list around it.
+        // An empty item: the list ends here (the items after it count on from the one before), or goes back up to the
+        // list around it.
         let isEmpty = ns.substring(with: NSRange(location: line.start + item.prefixLength,
                                                  length: line.end - line.start - item.prefixLength))
             .allSatisfy(\.isWhitespace)
         if isEmpty, selection.length == 0 {
             let whole = NSRange(location: line.start, length: line.end - line.start)
-            let parent = item.parent(above: line, in: ns)?.next
-            self.init(replacing: whole, with: parent?.prefix ?? "", newItem: parent, in: ns)
+            if let up = item.parent(above: line, in: ns)?.next {
+                self.init(replacing: whole, with: up.prefix, thenRenumbering: up, to: up.next, in: ns)
+            } else {
+                self.init(replacing: whole, with: "", thenRenumbering: item.next, to: item, in: ns)
+            }
             return
         }
-        guard let next = item.next else { return nil }
-        self.init(replacing: selection, with: "\n" + next.prefix, newItem: next, in: ns)
-    }
 
-    /// The caret goes after `text`; the items that follow `newItem` in its list count on from it.
-    private init(replacing range: NSRange, with text: String, newItem: Item?, in ns: NSString) {
-        let caret = range.location + (text as NSString).length
-        var replaced = range
-        var replacement = text
-        if let newItem {
-            var expected = newItem
-            var line = Line(at: NSMaxRange(range), in: ns)
-            while let below = line.below(in: ns) {
-                line = below
-                if line.isBlank(in: ns) { continue }
-                guard let raw = RawItem(line, in: ns), raw.width >= newItem.width else { break }
-                if raw.width > newItem.width { continue }
-                guard raw.marker == expected.marker, let next = expected.next else { break }
-                let marker = NSRange(location: line.start + (raw.indent as NSString).length, length: (raw.marker as NSString).length)
-                let between = NSRange(location: NSMaxRange(replaced), length: marker.location - NSMaxRange(replaced))
-                replacement += ns.substring(with: between) + next.marker
-                replaced.length = NSMaxRange(marker) - replaced.location
-                expected = next
+        guard let next = item.next else { return nil }
+        // A selection over several items: the ones after it follow the last one it took. One that ends in front of an
+        // item's words takes that item's number too, so the new number isn't doubled.
+        var range = selection
+        var lastTaken = item
+        var taken = line
+        while let below = taken.below(in: ns), below.start <= NSMaxRange(selection) {
+            taken = below
+            guard let raw = RawItem(taken, in: ns) else { continue }
+            if let other = item.sibling(raw) { lastTaken = other }
+            if NSMaxRange(selection) < taken.start + raw.prefixLength {
+                range.length = taken.start + raw.prefixLength - range.location
             }
         }
-        self.range = replaced
-        self.replacement = replacement
-        self.caret = caret
+        self.init(replacing: range, with: "\n" + next.prefix, thenRenumbering: lastTaken.next, to: next.next, in: ns)
+    }
+
+    /// The items below `range` that count on from `old` count on from `new` instead.
+    private init(replacing range: NSRange, with text: String, thenRenumbering old: Item?, to new: Item?, in ns: NSString) {
+        var changes = [Change(range: range, replacement: text)]
+        var shift = (text as NSString).length - range.length
+        var (old, new) = (old, new)
+        var line = Line(at: NSMaxRange(range), in: ns)
+        while let from = old, let to = new, from.marker != to.marker, let below = line.below(in: ns) {
+            line = below
+            if line.isBlank(in: ns) { continue }
+            guard line.indentWidth(in: ns) >= from.width else { break }
+            if line.indentWidth(in: ns) > from.width { continue }
+            guard let raw = RawItem(line, in: ns), raw.marker == from.marker else { break }
+            let length = (raw.marker as NSString).length
+            changes.append(Change(range: NSRange(location: line.start + (raw.indent as NSString).length + shift, length: length),
+                                  replacement: to.marker))
+            shift += (to.marker as NSString).length - length
+            (old, new) = (from.next, to.next)
+        }
+        self.changes = changes
+        caret = range.location + (text as NSString).length
     }
 
     /// Between ``` fences a "- " or "1. " is code, not a list.
@@ -74,7 +94,9 @@ struct ListContinuation: Equatable {
         var line = line
         while let above = line.above(in: ns) {
             line = above
-            if line.text(in: ns).drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("```") { fences += 1 }
+            let text = line.text(in: ns).drop { $0 == " " || $0 == "\t" }
+            // "```ls``` lists files" is code within a line, not a fence.
+            if text.hasPrefix("```"), !text.drop(while: { $0 == "`" }).contains("`") { fences += 1 }
         }
         return fences % 2 == 1
     }
@@ -98,6 +120,9 @@ private extension ListContinuation {
 
         func text(in ns: NSString) -> String { ns.substring(with: NSRange(location: start, length: end - start)) }
         func isBlank(in ns: NSString) -> Bool { text(in: ns).allSatisfy(\.isWhitespace) }
+        func indentWidth(in ns: NSString) -> Int {
+            ListContinuation.width(String(text(in: ns).prefix { $0 == " " || $0 == "\t" }))
+        }
         func above(in ns: NSString) -> Line? { start > 0 ? Line(at: start - 1, in: ns) : nil }
         func below(in ns: NSString) -> Line? { nextStart > end && nextStart < ns.length ? Line(at: nextStart, in: ns) : nil }
     }
@@ -118,7 +143,7 @@ private extension ListContinuation {
 
         init?(_ line: Line, in ns: NSString) {
             let text = line.text(in: ns)
-            let pattern = #/([ \t]*)(?:([\-*•])|(0|[1-9][0-9]{0,2}|[a-zA-Z]{1,6})([.)]))([ \t]+)/#
+            let pattern = #/([ \t]*)(?:([\-*•])|(0|[1-9][0-9]{0,2}|[a-zA-Z]{1,6})([.)]))([ \t\u{A0}]+)/#
             guard let match = text.prefixMatch(of: pattern) else { return nil }
             indent = String(match.1)
             label = String(match.2 ?? match.3 ?? "")
@@ -171,30 +196,45 @@ private extension ListContinuation {
             }
             let readings = Numbering.allCases.compactMap { numbering in numbering.ordinal(raw.label).map { (numbering, $0) } }
             guard !readings.isEmpty else { return nil }
-            let before = Self.markerBefore(raw, line, in: ns)
+            let before = Self.markersBefore(raw, line, in: ns)
             guard let (numbering, ordinal) = readings.first(where: { numbering, ordinal in
-                numbering == .number || numbering.label(ordinal - 1).map { $0 + raw.delimiter == before } == true
+                numbering == .number || numbering.label(ordinal - 1).map { before.contains($0 + raw.delimiter) } == true
             }) ?? readings.first(where: { $0.1 == 1 }) else { return nil }
             self.init(indent: raw.indent, kind: .counted(numbering, ordinal, delimiter: raw.delimiter), gap: raw.gap)
         }
 
-        /// The marker of the item above `line` in the same list.
-        private static func markerBefore(_ raw: RawItem, _ line: Line, in ns: NSString) -> String? {
+        /// The markers above `line` that sit as far in, up to the item around them. More than the nearest one: people
+        /// write "1." under "a." without an indent, and "b." still follows.
+        private static func markersBefore(_ raw: RawItem, _ line: Line, in ns: NSString) -> Set<String> {
+            guard raw.label.first?.isLetter == true else { return [] }
+            var markers: Set<String> = []
             var line = line
             while let above = line.above(in: ns) {
                 line = above
                 guard let other = RawItem(line, in: ns), other.width <= raw.width else { continue }
-                return other.width == raw.width ? other.marker : nil
+                guard other.width == raw.width else { break }
+                markers.insert(other.marker)
             }
-            return nil
+            return markers
         }
 
-        /// The item this one sits under: the nearest one above that is less far in.
+        /// `raw` as an item of this one's own list (same place, same kind of number); nil when it isn't.
+        func sibling(_ raw: RawItem) -> Item? {
+            guard case .counted(let numbering, _, let delimiter) = kind, raw.width == width, raw.delimiter == delimiter,
+                  let ordinal = numbering.ordinal(raw.label) else { return nil }
+            return Item(indent: raw.indent, kind: .counted(numbering, ordinal, delimiter: delimiter), gap: raw.gap)
+        }
+
+        /// The item this one sits under: the nearest one above that is less far in, unless other text comes between.
         func parent(above line: Line, in ns: NSString) -> Item? {
             var line = line
             while width > 0, let above = line.above(in: ns) {
                 line = above
-                if let raw = RawItem(line, in: ns), raw.width < width { return Item(line, in: ns) }
+                guard let raw = RawItem(line, in: ns) else {
+                    if line.isBlank(in: ns) || line.indentWidth(in: ns) > 0 { continue }
+                    return nil
+                }
+                if raw.width < width { return Item(line, in: ns) }
             }
             return nil
         }
@@ -208,7 +248,7 @@ private extension ListContinuation {
         func label(_ ordinal: Int) -> String? {
             switch self {
             case .number:
-                return ordinal >= 0 ? String(ordinal) : nil
+                return (0...999).contains(ordinal) ? String(ordinal) : nil
             case .lowerRoman:
                 guard (1...39).contains(ordinal) else { return nil }
                 let ones = ["", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"]
