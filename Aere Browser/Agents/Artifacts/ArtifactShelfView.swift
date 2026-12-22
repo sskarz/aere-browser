@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Agent experience PR C) The Artifacts shelf at the top of the threads panel's list (design.md "Artifacts shelf"):
-//  the heading ("⌄ ARTIFACTS · 6", folds; "All ›" opens the grid), then a row of 132 × 104 cards that scrolls sideways
+//  the heading ("⌄ ARTIFACTS · 6", folds; "All" opens the grid), then a row of 166 × 130 cards that scrolls sideways
 //  (a sideways swipe, or the arrow buttons), the newest change first. It is one row of the panel's table, so it scrolls
 //  with the threads; the panel keeps this one view, so its place and its motion survive a reload.
 //
@@ -37,8 +37,8 @@ final class ArtifactCardView: PressableRowView {
         }
     }
 
-    static let shelfSize = NSSize(width: 132, height: 104)
-    static let shelfPicture: CGFloat = 72
+    static let shelfSize = NSSize(width: 166, height: 130)
+    static let shelfPicture: CGFloat = 92
 
     init(style: Style) {
         self.style = style
@@ -69,11 +69,11 @@ final class ArtifactCardView: PressableRowView {
     static func gridPicture(width: CGFloat) -> CGFloat { (width * 0.57).rounded() }
     static func gridHeight(width: CGFloat) -> CGFloat { gridPicture(width: width) + 64 }
 
-    /// "a4 · 2h" on the shelf; "a4 · Page · v2" and "by t1 · 12m" in the grid.
+    /// "2h" on the shelf, after the title; "a4 · Page · v2" and "by t1 · 12m" in the grid.
     var lines: [String] {
         guard let item else { return [] }
         let ago = AgentsSideRowView.ago(item.updatedAt)
-        return style == .shelf ? ["\(item.handle) · \(ago)"] : ["\(item.handle) · \(item.kind.label) · v\(item.version)", "\(item.maker) · \(ago)"]
+        return style == .shelf ? [ago] : ["\(item.handle) · \(item.kind.label) · v\(item.version)", "\(item.maker) · \(ago)"]
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -81,7 +81,8 @@ final class ArtifactCardView: PressableRowView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: item.id.uuidString)
         let face = bounds.insetBy(dx: 1, dy: 1)
-        let outline = ScribblePen.roughRoundedRect(face, radius: 7, seed: seed, wobble: 0.3, outline: false).cgPath
+        let radius: CGFloat = style == .shelf ? 12 : 9
+        let outline = ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.3, outline: false).cgPath
         let pictureHeight = style == .shelf ? Self.shelfPicture : Self.gridPicture(width: bounds.width)
         let picture = CGRect(x: 0, y: 0, width: bounds.width, height: pictureHeight)
         ctx.addPath(outline)
@@ -92,30 +93,28 @@ final class ArtifactCardView: PressableRowView {
         ctx.clip()
         drawPicture(item, in: picture, ctx: ctx, dark: dark, seed: seed)
         ctx.restoreGState()
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
         ctx.setLineWidth(1)
         ctx.move(to: CGPoint(x: 1.5, y: picture.maxY - 0.5))
         ctx.addLine(to: CGPoint(x: bounds.width - 1.5, y: picture.maxY - 0.5))
         ctx.strokePath()
         drawText(item, below: picture.maxY, ctx: ctx, dark: dark, seed: seed)
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 7, seed: seed, wobble: 0.3, outline: true).cgPath)
-        ctx.setStrokeColor((isHovering ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
-        ctx.setLineWidth(isHovering ? 1.5 : 1.2)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.3, outline: true).cgPath)
+        ctx.setStrokeColor((isHovering ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.rule).cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
         ctx.strokePath()
+        if style == .shelf, item.isNew, tick == nil { drawNew(dark: dark, ctx: ctx) }
         if let tick { drawTick(tick, ctx: ctx, dark: dark, seed: seed) }
     }
 
     /// The thumbnail filling the top of the card (cut at the bottom, as a page is), or the kind's glyph on paper.
     private func drawPicture(_ item: ArtifactListItem, in rect: CGRect, ctx: CGContext, dark: Bool, seed: Int) {
-        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.setFillColor((style == .shelf ? AereTheme.Swatch.field : AereTheme.Swatch.paper).cgColor(dark: dark))
         ctx.fill(rect)
-        if let image = AereArtifacts.artifact(item.id).flatMap(ArtifactLook.picture), image.size.width > 0, image.size.height > 0 {
+        if let image = AereArtifacts.artifact(item.id).flatMap(ArtifactLook.picture) {
             ctx.saveGState()
             ctx.clip(to: rect)
-            let scale = max(rect.width / image.size.width, rect.height / image.size.height)
-            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-            image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.minY, width: size.width, height: size.height), from: .zero,
-                       operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            ArtifactLook.fill(rect, with: image)
             ctx.restoreGState()
             return
         }
@@ -129,19 +128,31 @@ final class ArtifactCardView: PressableRowView {
     }
 
     private func drawText(_ item: ArtifactListItem, below top: CGFloat, ctx: CGContext, dark: Bool, seed: Int) {
-        let shelf = style == .shelf
-        let inset: CGFloat = shelf ? 8 : 10
-        let width = bounds.width - 2 * inset
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let title = NSMutableAttributedString(attributedString: ProjectThreadsRowView.highlighted(
-            item.title, query: query, font: AereTheme.nsBodyFont(size: shelf ? 12 : 13, weight: .semibold), color: .ink))
-        title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
-        title.draw(with: NSRect(x: inset, y: top + (shelf ? 2 : 7), width: width, height: shelf ? 16 : 18), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        var y = top + (shelf ? 17 : 26)
+        func title(_ font: NSFont) -> NSAttributedString {
+            let text = NSMutableAttributedString(attributedString: ProjectThreadsRowView.highlighted(item.title, query: query, font: font, color: .ink))
+            text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+            return text
+        }
+        if style == .shelf {
+            // One line: the title, and when it changed at the right.
+            let time = NSAttributedString(string: lines.first ?? "", attributes: [.font: AereTheme.nsBodyFont(size: 13.5),
+                                                                                 .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)])
+            let timeWidth = ceil(time.size().width)
+            time.draw(at: NSPoint(x: bounds.width - 11 - timeWidth, y: top + 9))
+            title(AereTheme.nsBodyFont(size: 13.5, weight: .medium)).draw(
+                with: NSRect(x: 11, y: top + 9, width: max(0, bounds.width - 22 - 8 - timeWidth), height: 18),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return
+        }
+        let inset: CGFloat = 10
+        title(AereTheme.nsBodyFont(size: 13, weight: .semibold)).draw(
+            with: NSRect(x: inset, y: top + 7, width: bounds.width - 2 * inset, height: 18), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        var y = top + 26
         for (index, line) in lines.enumerated() {
             var x = inset
-            if !shelf, index == 0 {
+            if index == 0 {
                 ctx.addPath(ArtifactLook.glyph(item.kind).path(in: CGRect(x: inset - 3, y: y - 1, width: 16, height: 16), seed: seed))
                 ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
                 ctx.setLineWidth(1)
@@ -155,6 +166,18 @@ final class ArtifactCardView: PressableRowView {
             text.draw(with: NSRect(x: x, y: y, width: bounds.width - inset - x, height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             y += 16
         }
+    }
+
+    /// (Roomier project page) "New", at the picture's top left: its thread finished and wasn't looked at since.
+    private func drawNew(dark: Bool, ctx: CGContext) {
+        let label = NSAttributedString(string: "New", attributes: [.font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold),
+                                                                   .foregroundColor: AereTheme.Swatch.card.resolved(dark: dark)])
+        let size = label.size()
+        let box = CGRect(x: 8, y: 8, width: ceil(size.width) + 14, height: 18)
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.unread.cgColor(dark: dark))
+        ctx.fillPath()
+        label.draw(at: CGPoint(x: box.minX + 7, y: box.midY - size.height / 2))
     }
 
     /// A red mark with a check and "v4", at the picture's top right.
@@ -199,7 +222,7 @@ struct ArtifactShelfState: Equatable {
 
 final class ArtifactShelfView: FlippedDrawnView {
     let heading = ArtifactShelfHeadingView()
-    /// "All ›" (the grid), or "Show all" while a thread's chip filters the shelf.
+    /// "All" (the grid), or "Show all" while a thread's chip filters the shelf.
     let allButton = ArtifactLinkButton(identifier: "aere.artifacts.shelf.all")
     let previousButton = ArtifactArrowButton(forward: false, identifier: "aere.artifacts.shelf.previous", label: "Earlier artifacts")
     let nextButton = ArtifactArrowButton(forward: true, identifier: "aere.artifacts.shelf.next", label: "More artifacts")
@@ -217,14 +240,14 @@ final class ArtifactShelfView: FlippedDrawnView {
     var onAll: (() -> Void)?
     var onShowAll: (() -> Void)?
 
-    static let headingHeight: CGFloat = 32
-    static let padding: CGFloat = 14
-    static let gap: CGFloat = 10
+    static let headingHeight: CGFloat = 40
+    static let padding: CGFloat = 20
+    static let gap: CGFloat = 12
     /// How long the red tick stays.
     static var tickSeconds: TimeInterval = 2
 
     static func height(for state: ArtifactShelfState) -> CGFloat {
-        state.showsCards ? headingHeight + 4 + ArtifactCardView.shelfSize.height + 8 : headingHeight
+        state.showsCards ? headingHeight + 2 + ArtifactCardView.shelfSize.height + 4 : headingHeight
     }
 
     override init(frame frameRect: NSRect) {
@@ -271,7 +294,7 @@ final class ArtifactShelfView: FlippedDrawnView {
         let filtered = state.madeBy != nil
         ScribbleLabels.identify(allButton, filtered ? "aere.artifacts.shelf.showAll" : "aere.artifacts.shelf.all",
                                 label: filtered ? "Show all artifacts" : "All artifacts")
-        allButton.title = filtered ? "Show all" : "All ›"
+        allButton.title = filtered ? "Show all" : "All"
         for view in [scroll, previousButton, nextButton] { view.isHidden = !state.showsCards }
         // Another query or filter starts at the left; so does an agent's change when the shelf was there already.
         if before.query != state.query || before.madeBy != state.madeBy { scrollTo(0) }
@@ -389,9 +412,9 @@ final class ArtifactShelfView: FlippedDrawnView {
         super.layout()
         let height = Self.headingHeight
         let allWidth = allButton.preferredWidth
-        allButton.frame = NSRect(x: bounds.width - Self.padding - allWidth + 4, y: 7, width: allWidth, height: 22)
+        allButton.frame = NSRect(x: bounds.width - Self.padding - allWidth + 6, y: 9, width: allWidth, height: 22)
         heading.frame = NSRect(x: 0, y: 0, width: max(0, allButton.frame.minX - 4), height: height)
-        scroll.frame = NSRect(x: 0, y: height + 4, width: bounds.width, height: ArtifactCardView.shelfSize.height)
+        scroll.frame = NSRect(x: 0, y: height + 2, width: bounds.width, height: ArtifactCardView.shelfSize.height)
         strip.frame = NSRect(x: 0, y: 0, width: contentWidth, height: ArtifactCardView.shelfSize.height)
         if offset > maxOffset { scrollTo(maxOffset) }
         let side: CGFloat = 26
@@ -473,7 +496,7 @@ final class ArtifactShelfHeadingView: FlippedDrawnView {
     override func layout() {
         super.layout()
         let width = min(ceil(label.attributedStringValue.size().width) + 6, max(0, bounds.width - ProjectThreadsHeadingView.textX - 18))
-        label.frame = NSRect(x: ProjectThreadsHeadingView.textX, y: 8, width: width, height: 18)
+        label.frame = NSRect(x: ProjectThreadsHeadingView.textX, y: 11, width: width, height: 18)
         needsDisplay = true
     }
 
@@ -484,9 +507,9 @@ final class ArtifactShelfHeadingView: FlippedDrawnView {
     }
 }
 
-/// A small text button ("All ›", "Show all", "Threads").
+/// A small text button ("All", "Show all", "Threads").
 final class ArtifactLinkButton: FlippedDrawnView {
-    private let label = ScribbleLabels.body("", size: 12, swatch: .ink, weight: .semibold)
+    private let label = ScribbleLabels.body("", size: 14, swatch: .inkSecondary)
     /// A back arrow before the words (the grid's way back).
     private let showsArrow: Bool
     var onPress: (() -> Void)?

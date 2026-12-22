@@ -34,9 +34,9 @@ final class ProjectModelsView: FlippedView {
         setAccessibilityRole(.group)
         addSubview(heading)
         for role in ProjectModelRole.allCases {
-            let title = ScribbleLabels.body(role.title, size: 12.5, swatch: .ink)
-            let detail = ScribbleLabels.body("", size: 11.5)
-            let button = ProjectTextLinkButton(title: "", identifier: "aere.context.models.\(role.rawValue)")
+            let title = ScribbleLabels.body(role.title, size: 14.5, swatch: .ink, weight: .medium)
+            let detail = ScribbleLabels.body("", size: 13)
+            let button = ProjectTextLinkButton(title: "", identifier: "aere.context.models.\(role.rawValue)", size: 14, isQuiet: true)
             button.onPress = { [weak self, weak button] in
                 guard let self, let button, !self.isReadOnly else { return }
                 self.onPress?(role, button)
@@ -66,20 +66,20 @@ final class ProjectModelsView: FlippedView {
         needsLayout = true
     }
 
-    static let rowHeight: CGFloat = 44
-    var preferredHeight: CGFloat { 30 + CGFloat(rows.count) * Self.rowHeight }
+    static let rowHeight: CGFloat = 50
+    var preferredHeight: CGFloat { ProjectContextView.headingHeight + CGFloat(rows.count) * Self.rowHeight }
 
     override func layout() {
         super.layout()
-        heading.frame = NSRect(x: 0, y: 4, width: bounds.width, height: 16)
+        heading.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 22)
         for index in buttons.indices {
-            let y = 30 + CGFloat(index) * Self.rowHeight
+            let y = ProjectContextView.headingHeight + CGFloat(index) * Self.rowHeight
             // The name keeps its room; a long model name is cut in the button.
-            let titleWidth: CGFloat = 84
+            let titleWidth: CGFloat = 96
             let width = min(buttons[index].preferredWidth, max(60, bounds.width - titleWidth))
-            titles[index].frame = NSRect(x: 0, y: y + 2, width: titleWidth, height: 18)
+            titles[index].frame = NSRect(x: 0, y: y + 1, width: titleWidth, height: 20)
             buttons[index].frame = NSRect(x: bounds.width - width, y: y, width: width, height: 22)
-            details[index].frame = NSRect(x: 0, y: y + 21, width: bounds.width, height: 16)
+            details[index].frame = NSRect(x: 0, y: y + 23, width: bounds.width, height: 18)
         }
     }
 }

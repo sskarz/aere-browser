@@ -401,15 +401,13 @@ nonisolated enum AgentPaneMarkdownParser {
 
 @MainActor
 enum AgentPaneMarkdownStyle {
-    static let bodySize: CGFloat = 13.5
-    static var bodyFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
-    static var codeFont: NSFont { NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular) }
+    static var bodyFont: NSFont { AgentPaneStyle.compact.bodyFont }
 
-    static func paragraphStyle(spacing: CGFloat = 8, head: CGFloat = 0, first: CGFloat? = nil,
+    static func paragraphStyle(_ look: AgentPaneStyle, spacing: CGFloat? = nil, head: CGFloat = 0, first: CGFloat? = nil,
                                tab: CGFloat? = nil) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 2.5
-        style.paragraphSpacing = spacing
+        style.lineSpacing = look.lineSpacing
+        style.paragraphSpacing = spacing ?? look.paragraphSpacing
         style.headIndent = head
         style.firstLineHeadIndent = first ?? head
         if let tab { style.tabStops = [NSTextTab(textAlignment: .left, location: tab)] }
@@ -418,7 +416,8 @@ enum AgentPaneMarkdownStyle {
     }
 
     /// Bold, italic, `code`, ~~strike~~ and [links](https://…) of one block's text.
-    static func inline(_ text: String, font: NSFont, color: AereTheme.Swatch = .ink) -> NSMutableAttributedString {
+    static func inline(_ text: String, font: NSFont, color: AereTheme.Swatch = .ink,
+                       style: AgentPaneStyle = .compact) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false,
                                                               interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -449,7 +448,7 @@ enum AgentPaneMarkdownStyle {
             if let url = run.link, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
                 attributes[.link] = url
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
-                attributes[.underlineColor] = AereTheme.Swatch.accent.nsColor
+                attributes[.underlineColor] = style.linkUnderline
                 attributes[.toolTip] = url.absoluteString
             } else if let url = run.link, let thread = AereInlineRefs.threadID(inLink: url) {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
@@ -496,17 +495,19 @@ enum AgentPaneMarkdownStyle {
     /// What `text(_:)` puts down for `block` alone, without the line break it adds before it when text came first; nil
     /// when it puts down nothing at all, not even that break (a code block, table, rule or an empty list). Joining the
     /// pieces with "\n" the way `text(_:)` does gives exactly `text(blocks)` (`AgentPaneTextBlockView.show(blocks:)`).
-    static func piece(_ block: AgentPaneMarkdownBlock) -> NSAttributedString? {
+    static func piece(_ block: AgentPaneMarkdownBlock, style: AgentPaneStyle = .compact) -> NSAttributedString? {
         switch block {
         case .code, .table, .rule: return nil
         case .list(let items) where items.isEmpty: return nil
-        default: return text([block])
+        default: return text([block], style: style)
         }
     }
 
     /// Consecutive text blocks as one attributed string (one text view: selection runs across them).
-    static func text(_ blocks: [AgentPaneMarkdownBlock]) -> NSAttributedString {
+    static func text(_ blocks: [AgentPaneMarkdownBlock], style: AgentPaneStyle = .compact) -> NSAttributedString {
         let out = NSMutableAttributedString()
+        let bodySize = style.bodySize
+        let bodyFont = style.bodyFont
         func newline() {
             if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
         }
@@ -516,17 +517,17 @@ enum AgentPaneMarkdownStyle {
                 newline()
                 let font: NSFont
                 switch level {
-                case 1: font = AereTheme.nsTitleFont(size: 18, weight: .bold)
-                case 2: font = AereTheme.nsBodyFont(size: 15, weight: .bold)
+                case 1: font = AereTheme.nsTitleFont(size: bodySize + 4.5, weight: .bold)
+                case 2: font = AereTheme.nsBodyFont(size: bodySize + 1.5, weight: .bold)
                 default: font = AereTheme.nsBodyFont(size: bodySize, weight: .bold)
                 }
-                let line = inline(text, font: font)
-                line.addAttribute(.paragraphStyle, value: paragraphStyle(spacing: 6), range: NSRange(location: 0, length: line.length))
+                let line = inline(text, font: font, style: style)
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(style, spacing: 6), range: NSRange(location: 0, length: line.length))
                 out.append(line)
             case .paragraph(let text):
                 newline()
-                let line = inline(text, font: bodyFont)
-                line.addAttribute(.paragraphStyle, value: paragraphStyle(), range: NSRange(location: 0, length: line.length))
+                let line = inline(text, font: bodyFont, style: style)
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(style), range: NSRange(location: 0, length: line.length))
                 out.append(line)
             case .quote(let text):
                 newline()
@@ -534,8 +535,8 @@ enum AgentPaneMarkdownStyle {
                     .font: AereTheme.nsTitleFont(size: 17, weight: .bold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
                 ])
                 line.append(inline(text, font: NSFont(descriptor: bodyFont.fontDescriptor.withSymbolicTraits(.italic), size: bodySize) ?? bodyFont,
-                                   color: .inkSecondary))
-                line.addAttribute(.paragraphStyle, value: paragraphStyle(head: 14, first: 0, tab: 14),
+                                   color: .inkSecondary, style: style))
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(style, head: 14, first: 0, tab: 14),
                                   range: NSRange(location: 0, length: line.length))
                 out.append(line)
             case .list(let items):
@@ -546,12 +547,12 @@ enum AgentPaneMarkdownStyle {
                     if let checked = item.checked { marker = checked ? "☑" : "☐" }
                     else if let number = item.number { marker = number }
                     else { marker = item.depth == 0 ? "•" : "◦" }
-                    let markerWidth: CGFloat = item.number != nil ? 22 : 16
+                    let markerWidth: CGFloat = (item.number != nil ? 22 : 16) + (style.isRoomy ? 4 : 0)
                     let line = NSMutableAttributedString(string: marker + "\t", attributes: [
                         .font: item.number != nil ? AereTheme.nsBodyFont(size: bodySize, weight: .semibold) : bodyFont,
                         .foregroundColor: AereTheme.Swatch.ink.nsColor,
                     ])
-                    let body = inline(item.text, font: bodyFont, color: item.checked == true ? .inkSecondary : .ink)
+                    let body = inline(item.text, font: bodyFont, color: item.checked == true ? .inkSecondary : .ink, style: style)
                     if item.checked == true {
                         body.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue,
                                           range: NSRange(location: 0, length: body.length))
@@ -559,8 +560,8 @@ enum AgentPaneMarkdownStyle {
                     line.append(body)
                     let last = i == items.count - 1
                     line.addAttribute(.paragraphStyle,
-                                      value: paragraphStyle(spacing: last ? 8 : 3, head: indent + markerWidth, first: indent,
-                                                            tab: indent + markerWidth),
+                                      value: paragraphStyle(style, spacing: last ? nil : style.listItemSpacing, head: indent + markerWidth,
+                                                            first: indent, tab: indent + markerWidth),
                                       range: NSRange(location: 0, length: line.length))
                     out.append(line)
                 }
@@ -607,8 +608,7 @@ enum AgentPaneSyntax {
         return start
     }
 
-    static func highlight(_ code: String, language: String) -> NSAttributedString {
-        let font = AgentPaneMarkdownStyle.codeFont
+    static func highlight(_ code: String, language: String, font: NSFont = AgentPaneStyle.compact.codeFont) -> NSAttributedString {
         let out = NSMutableAttributedString(string: code, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.ink.nsColor])
         // Very long blocks keep plain ink (colouring is a nicety, never a stall).
         guard code.utf16.count <= maxColouredLength else { return out }
@@ -674,6 +674,8 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     var linkContext: AgentPaneLinkContext?
     /// (2026-12-16) While the answer streams, GitHub isn't asked about the PRs in it (a number may still be growing).
     var isStreaming = false
+    /// How the blocks are drawn (set before `show(blocks:)`).
+    var style = AgentPaneStyle.compact { didSet { linkTextAttributes?[.underlineColor] = style.linkUnderline } }
 
     init() {
         let storage = NSTextStorage()
@@ -799,7 +801,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         let tail = NSMutableAttributedString()
         var running = kept
         for block in blocks[common...] {
-            let plain = AgentPaneMarkdownStyle.piece(block)
+            let plain = AgentPaneMarkdownStyle.piece(block, style: style)
             plains.append(plain)
             let piece = linked(plain)
             texts.append(piece)
@@ -1024,6 +1026,8 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
     private(set) var code = ""
     private var language = ""
     private var codeSize: NSSize = .zero
+    /// The code's size (set before `show`).
+    var style = AgentPaneStyle.compact
     static let headerHeight: CGFloat = 24
     static let maxHeight: CGFloat = 360
 
@@ -1065,10 +1069,10 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
         // again (the result equals colouring the whole block).
         if sameLanguage, let restart = AgentPaneSyntax.restartOffset(old: previous, new: code),
            let storage = codeView.textStorage, storage.length == previous.utf16.count, restart <= storage.length {
-            let tail = AgentPaneSyntax.highlight((code as NSString).substring(from: restart), language: language)
+            let tail = AgentPaneSyntax.highlight((code as NSString).substring(from: restart), language: language, font: style.codeFont)
             codeView.replaceTail(from: restart, with: tail)
         } else {
-            let text = AgentPaneSyntax.highlight(code, language: language)
+            let text = AgentPaneSyntax.highlight(code, language: language, font: style.codeFont)
             codeView.show(text)
         }
         if let container = codeView.textContainer, let layout = codeView.layoutManager {
@@ -1139,6 +1143,8 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
     private var rowHeights: [CGFloat] = []
     private var measuredWidth: CGFloat = -1
     static let cellPadding: CGFloat = 8
+    /// The words' size (set before `show`).
+    var style = AgentPaneStyle.compact
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1171,8 +1177,8 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         cells.flatMap { $0 }.forEach { $0.removeFromSuperview() }
         cells = ([header] + rows).enumerated().map { r, row in
             row.enumerated().map { c, text in
-                let font = AereTheme.nsBodyFont(size: 12.5, weight: r == 0 ? .bold : .regular)
-                let field = NSTextField(labelWithAttributedString: AgentPaneMarkdownStyle.inline(text, font: font))
+                let font = AereTheme.nsBodyFont(size: style.tableSize, weight: r == 0 ? .bold : .regular)
+                let field = NSTextField(labelWithAttributedString: AgentPaneMarkdownStyle.inline(text, font: font, style: style))
                 field.lineBreakMode = .byWordWrapping
                 field.maximumNumberOfLines = 0
                 field.cell?.wraps = true
@@ -1435,13 +1441,29 @@ final class AgentPaneMarkdownView: FlippedView {
             if !isStreaming, linkContext != nil, !source.isEmpty { redrawLinks() }
         }
     }
+    /// (2026-12-22) How the answer is drawn; a change draws it all again.
+    var style = AgentPaneStyle.compact {
+        didSet {
+            // (Only the person's bubbles wear the project's colour.)
+            guard style.kind != oldValue.kind, !views.isEmpty else { return }
+            let shown = segments
+            views.forEach { $0.removeFromSuperview() }
+            views = []
+            heights = []
+            segments = []
+            let fades = fadesNewText
+            fadesNewText = false
+            apply(shown)
+            fadesNewText = fades
+        }
+    }
     /// What is drawn was read as an answer with more to come.
     private var drawnUnfinished = false
     /// (2026-12-16) The links were drawn again and the height may have changed (the row measures itself again).
     var onRedrawn: (() -> Void)?
     private var linkObserver: NSObjectProtocol?
     /// Space between blocks.
-    static let gap: CGFloat = 8
+    private var gap: CGFloat { style.blockGap }
     /// Views made so far (tests: a streamed chunk doesn't rebuild earlier blocks).
     private(set) var viewsMade = 0
 
@@ -1511,11 +1533,18 @@ final class AgentPaneMarkdownView: FlippedView {
         case .text:
             let view = AgentPaneTextBlockView()
             view.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+            view.style = style
             view.linkContext = linkContext
             view.isStreaming = isStreaming
             return view
-        case .code: return AgentPaneCodeBlockView(index: index)
-        case .table: return AgentPaneTableBlockView(frame: .zero)
+        case .code:
+            let view = AgentPaneCodeBlockView(index: index)
+            view.style = style
+            return view
+        case .table:
+            let view = AgentPaneTableBlockView(frame: .zero)
+            view.style = style
+            return view
         case .rule: return AgentPaneRuleView(frame: .zero)
         }
     }
@@ -1555,7 +1584,7 @@ final class AgentPaneMarkdownView: FlippedView {
         var total: CGFloat = 0
         for index in views.indices {
             total += height(of: index, width: width)
-            if index < views.count - 1 { total += Self.gap }
+            if index < views.count - 1 { total += gap }
         }
         return ceil(total)
     }
@@ -1569,7 +1598,7 @@ final class AgentPaneMarkdownView: FlippedView {
             let h = height(of: index, width: width)
             let frame = NSRect(x: 0, y: y, width: width, height: h)
             if view.frame != frame { view.frame = frame }
-            y += h + Self.gap
+            y += h + gap
         }
     }
 

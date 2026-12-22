@@ -25,7 +25,7 @@ struct ArtifactGridFilters: Equatable {
 /// "← Threads" and "5 artifacts · 6.1 MB".
 final class ArtifactGridHeaderView: FlippedDrawnView {
     let backButton = ArtifactLinkButton(identifier: "aere.artifacts.grid.back", title: "Threads", arrow: true)
-    private let summary = ScribbleLabels.body("", size: 12)
+    private let summary = ScribbleLabels.body("", size: 13)
     static let height: CGFloat = 28
 
     init() {
@@ -151,8 +151,8 @@ final class ArtifactFilterChip: FlippedDrawnView {
 final class ArtifactGridRowView: FlippedView {
     static let reuse = NSUserInterfaceItemIdentifier("aere.artifacts.grid.row")
     static let columns = 2
-    static let padding: CGFloat = 14
-    static let gap: CGFloat = 10
+    static let padding: CGFloat = 20
+    static let gap: CGFloat = 12
     private let views = (0..<ArtifactGridRowView.columns).map { _ in ArtifactCardView(style: .grid) }
 
     init() {

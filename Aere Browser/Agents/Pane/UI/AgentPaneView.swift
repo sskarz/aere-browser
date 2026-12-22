@@ -340,10 +340,21 @@ final class AgentPaneView: ScribbleDrawnView {
                 folderLineLabel.setAccessibilityValue(page.folderLine)
             }
             composerCard.isArchivedOff = projectPage?.isArchived ?? false
+            refreshStyle()
             closeMenu()
             needsLayout = true
             needsDisplay = true
         }
+    }
+    /// (2026-12-22, roomier project page) A chat on a project's page has room; anywhere else it is compact.
+    private func refreshStyle() {
+        var style = AgentPaneStyle.compact
+        if let page = projectPage, isInTab {
+            style.kind = isThreadPane ? .panel : .page
+            if case .stamp(_, let color) = page.icon { style.tint = color }
+        }
+        composerCard.style = style
+        transcript.style = style
     }
     /// The project's empty state, and the line under its composer.
     let projectHero = ProjectEmptyHeroView(frame: .zero)
@@ -361,7 +372,7 @@ final class AgentPaneView: ScribbleDrawnView {
         /// The coordinator chat beside the panel.
         static let chat = PageColumn(maxWidth: 880, margin: 48)
         /// A thread in the panel (and filling the page).
-        static let thread = PageColumn(maxWidth: 760, margin: 16)
+        static let thread = PageColumn(maxWidth: 760, margin: 20)
         /// Under this width the margins give way first, down to `tightMargin`.
         static let minWidth: CGFloat = 420
         static let tightMargin: CGFloat = 16
@@ -375,6 +386,7 @@ final class AgentPaneView: ScribbleDrawnView {
         didSet {
             guard isThreadPane != oldValue else { return }
             pageColumn = isThreadPane ? .thread : .chat
+            refreshStyle()
             needsDisplay = true
         }
     }
@@ -494,6 +506,7 @@ final class AgentPaneView: ScribbleDrawnView {
             placementButton.setAccessibilityLabel(isInTab ? "Move to the Side" : "Open as a Tab")
             placementButton.toolTip = isInTab ? "Move to the side" : "Open as a tab"
             placementButton.setAccessibilityValue(isInTab ? "tab" : "side")
+            refreshStyle()
             closeMenu()
             needsLayout = true
             needsDisplay = true
@@ -784,7 +797,7 @@ final class AgentPaneView: ScribbleDrawnView {
         statusLabel.frame = NSRect(x: lineX, y: lineY + 1.5, width: max(0, left + pad + inner - lineX), height: 15)
         var y = onPage ? 12 : Self.headerBottom
         bodyTop = y
-        let bodyBottom = cardRect.maxY - (onPage ? 16 : 10)
+        let bodyBottom = cardRect.maxY - (onPage ? (isThreadPane ? 20 : 22) : 10)
         // Other agents' sessions
         for row in externalRows {
             let h = row.height(forWidth: inner)

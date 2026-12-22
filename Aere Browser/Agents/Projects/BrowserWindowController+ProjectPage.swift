@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Agent experience PR A, 2026-12-15) The window's side of a project's page (design.md "The project page"): its
-//  52 pt header (the project menu, the Needs you pill, the panel button), the right panel
+//  56 pt header (the project menu, the Needs you pill, the panel button), the right panel
 //  (Threads and Context, its width and shown state kept per window), the New thread card, the Context tab's folders and
 //  rules, ⌥⌘P / ⌥⌘F, a thread open in the panel (2026-12-16: beside the coordinator's chat, or filling the page with ⤢), and
 //  Esc / ⌘[ back from it to the list.
@@ -78,7 +78,7 @@ extension BrowserWindowController {
             guard let self, self.hasAgentPaneController else { return }
             self.agentPaneController.focusComposer()
         }
-        panel.preferredWidth = { [weak desk] in desk?.panelWidth ?? ProjectThreadsPanel.defaultWidth }
+        panel.preferredWidth = { [weak desk] in desk?.wantedPanelWidth ?? ProjectThreadsPanel.defaultWidth }
         panel.onWidthDragging = { [weak desk] width in
             desk?.panelWidth = width
             desk?.layoutSubtreeIfNeeded()
@@ -202,7 +202,7 @@ extension BrowserWindowController {
         desk.threadsPanel.apply(model)
         desk.showsThreads = true
         desk.threadsPanel.showThread(thread == nil ? nil : agentPaneController.threadPane?.view,
-                                     thread.map { .init(kind: $0.choice.kind, title: Self.threadTitle($0)) })
+                                     thread.map { .init(kind: $0.choice.kind, title: ProjectSpaces.title(of: $0), threadID: ProjectSpaces.threadID(of: $0)) })
         if let thread {
             desk.threadsPanel.threadBar.showUsage(thread.usage)
             if thread.isOnScreen() { thread.markSeen() }

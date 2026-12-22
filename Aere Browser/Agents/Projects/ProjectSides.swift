@@ -294,7 +294,7 @@ final class ProjectDeskView: FlippedDrawnView {
     }
     private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
     private(set) var tabRows: [ProjectTabRowView] = []
-    /// (Agent experience PR A) A project's page: the 52 pt header across the chat, and the right panel (Threads,
+    /// (Agent experience PR A) A project's page: the 56 pt header across the chat, and the right panel (Threads,
     /// Context) whose tab row shares the header's band (design.md "The project page").
     let header = ProjectPageHeaderView(frame: .zero)
     let threadsPanel = ProjectThreadsPanel(frame: .zero)
@@ -308,8 +308,17 @@ final class ProjectDeskView: FlippedDrawnView {
     var panelWidth: CGFloat = ProjectThreadsPanel.defaultWidth {
         didSet {
             panelWidth = min(ProjectThreadsPanel.maxWidth, max(ProjectThreadsPanel.minWidth, panelWidth))
-            if panelWidth != oldValue { needsLayout = true }
+            hasChosenPanelWidth = true
+            needsLayout = true
         }
+    }
+    /// (Roomier project page) The person dragged the panel's edge, now or before. Until then its width follows the room.
+    private(set) var hasChosenPanelWidth = false
+    /// Under this width of the page a panel nobody resized is the snug one, so the chat keeps a whole column.
+    static let roomyWidth: CGFloat = 1_260
+    /// The width the panel has now, or would beside the chat.
+    var wantedPanelWidth: CGFloat {
+        hasChosenPanelWidth || bounds.width >= Self.roomyWidth ? panelWidth : ProjectThreadsPanel.snugWidth
     }
     var isArchived = false { didSet { if isArchived != oldValue { refreshVisibility() } } }
     /// (2026-12-16) The panel fills the page (⤢): the chat side is hidden, its chat as it was. ⤡ brings it back.
@@ -468,13 +477,13 @@ final class ProjectDeskView: FlippedDrawnView {
         // (PR C) With an artifact open the panel is never docked: it folds away, or overlays the viewer.
         let narrow = isNarrow || viewer != nil
         let docked = panelVisible && !narrow && !showsOnlyPanel
-        let panelRoom = docked ? min(panelWidth, max(0, bounds.width - 420)) : 0
+        let panelRoom = docked ? min(wantedPanelWidth, max(0, bounds.width - 420)) : 0
         threadsPanel.isOverlay = panelVisible && narrow && !showsOnlyPanel
         if showsOnlyPanel {
             threadsPanel.frame = bounds
         } else if panelVisible {
             let shadow = narrow ? ProjectThreadsPanel.overlayShadow : 0
-            let width = min(panelWidth + shadow, bounds.width)
+            let width = min(wantedPanelWidth + shadow, bounds.width)
             threadsPanel.frame = NSRect(x: bounds.width - (narrow ? width : panelRoom), y: 0, width: narrow ? width : panelRoom,
                                         height: bounds.height)
         }
@@ -522,7 +531,7 @@ final class ProjectDeskView: FlippedDrawnView {
             // The header's band: paper, and a 1 pt hairline under it across the chat (the panel draws the same line on).
             ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
             ctx.fill(header.frame)
-            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
             ctx.setLineWidth(1)
             ctx.move(to: CGPoint(x: 0, y: header.frame.maxY - 0.5))
             ctx.addLine(to: CGPoint(x: header.frame.maxX, y: header.frame.maxY - 0.5))

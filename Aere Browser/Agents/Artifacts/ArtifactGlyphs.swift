@@ -18,6 +18,15 @@ enum ArtifactLook {
         }
     }
 
+    /// Draws `image` filling `rect` (in a flipped view), its top kept: a page is cut at the bottom.
+    static func fill(_ rect: CGRect, with image: NSImage) {
+        guard image.size.width > 0, image.size.height > 0 else { return }
+        let scale = max(rect.width / image.size.width, rect.height / image.size.height)
+        let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.minY, width: size.width, height: size.height), from: .zero,
+                   operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+    }
+
     /// The thumbnail of the artifact's latest version (nil: draw its glyph on paper).
     /// Decoded once per thumbnail: lists ask again on every refresh.
     static func picture(_ artifact: AereArtifact) -> NSImage? {

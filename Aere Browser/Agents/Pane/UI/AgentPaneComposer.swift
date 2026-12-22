@@ -247,6 +247,8 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
     static let side: CGFloat = 28
+    /// (2026-12-22) On a project's page: + is a plain plus with a soft face under the pointer, and the face fills the button.
+    var isRoomy = false { didSet { if isRoomy != oldValue { needsDisplay = true } } }
 
     init(glyph: Glyph, identifier: String, label: String) {
         self.glyph = glyph
@@ -283,11 +285,25 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
         let lift: CGFloat = isHighlighted ? 1 : (isHovering && isEnabled ? -0.5 : 0)
-        let circle = bounds.insetBy(dx: 2, dy: 2).offsetBy(dx: lift, dy: lift)
+        let edge: CGFloat = isRoomy ? 1 : 2
+        let circle = bounds.insetBy(dx: edge, dy: edge).offsetBy(dx: lift, dy: lift)
         let seed = AereTheme.seed(for: identifier?.rawValue ?? "round")
         ctx.saveGState()
         if !isEnabled { ctx.setAlpha(0.35) }
         switch glyph {
+        case .plus where isRoomy:
+            if isHovering || isHighlighted {
+                ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
+                ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: dark))
+                ctx.fillPath()
+            }
+            let c = CGPoint(x: bounds.midX, y: bounds.midY)
+            ctx.move(to: CGPoint(x: c.x - 6.5, y: c.y)); ctx.addLine(to: CGPoint(x: c.x + 6.5, y: c.y))
+            ctx.move(to: CGPoint(x: c.x, y: c.y - 6.5)); ctx.addLine(to: CGPoint(x: c.x, y: c.y + 6.5))
+            ctx.setStrokeColor(ink)
+            ctx.setLineWidth(1.7)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
         case .plus:
             let ring = ScribblePen.loop(in: circle.insetBy(dx: 1, dy: 1), seed: seed, extraTurn: 0.05, tilt: 0, drift: 0.02).cgPath
             if isHovering { ctx.addEllipse(in: circle); ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark)); ctx.fillPath() }
@@ -353,6 +369,8 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     /// "…" while a change is on its way to the agent.
     var isBusy = false { didSet { if isBusy != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
     static let height: CGFloat = 24
+    /// (2026-12-22) On a project's page the pill is plain words with a soft face under the pointer, no outline.
+    var style = AgentPaneStyle.compact { didSet { if style.kind != oldValue.kind { invalidateIntrinsicContentSize(); needsDisplay = true } } }
 
     init(identifier: String, label: String) {
         super.init(frame: .zero)
@@ -369,11 +387,25 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override var mouseDownCanMoveWindow: Bool { false }
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
-    private var labelFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
+    private var labelFont: NSFont {
+        switch style.kind {
+        case .compact: AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
+        case .page: AereTheme.nsBodyFont(size: 13.5, weight: .medium)
+        case .panel: AereTheme.nsBodyFont(size: 13, weight: .medium)
+        }
+    }
+    /// Roomy: from the edge to the words (or the logo), and between the parts.
+    private var side: CGFloat { style.kind == .panel ? 5 : 9 }
+    private var partGap: CGFloat { style.kind == .panel ? 4 : 6 }
+    private static let chevronWidth: CGFloat = 8
+    private static let logoSide: CGFloat = 16
     private var shown: String { isBusy ? "\(title)…" : title }
 
     override var intrinsicContentSize: NSSize {
         let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)
+        if style.isRoomy {
+            return NSSize(width: 2 * side + (logo == nil ? 0 : Self.logoSide + partGap) + w + 1 + partGap + Self.chevronWidth, height: 32)
+        }
         return NSSize(width: w + 30 + logoWidth, height: Self.height)
     }
 
@@ -391,6 +423,7 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if style.isRoomy { return drawRoomy(ctx, dark: dark) }
         let box = bounds.insetBy(dx: 1, dy: 1.5)
         let seed = AereTheme.seed(for: identifier?.rawValue ?? "pill")
         let shape = ScribblePen.roughRoundedRect(box, radius: box.height / 2, seed: seed, wobble: 0.4, outline: true).cgPath
@@ -415,16 +448,42 @@ final class AgentPanePillButton: ScribbleDrawnButton {
         let textRect = NSRect(x: 10 + logoWidth, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30 - logoWidth),
                               height: size.height)
         (shown as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
-        // Chevron.
-        let x = bounds.width - 15, y = bounds.height / 2 - 1.5
-        ctx.move(to: CGPoint(x: x, y: y))
-        ctx.addLine(to: CGPoint(x: x + 3.5, y: y + 3.5))
-        ctx.addLine(to: CGPoint(x: x + 7, y: y))
+        drawChevron(ctx, at: CGPoint(x: bounds.width - 15, y: bounds.height / 2 - 1.5), dark: dark)
+    }
+
+    /// `point`: the chevron's left end.
+    private func drawChevron(_ ctx: CGContext, at point: CGPoint, dark: Bool) {
+        ctx.move(to: point)
+        ctx.addLine(to: CGPoint(x: point.x + 3.5, y: point.y + 3.5))
+        ctx.addLine(to: CGPoint(x: point.x + 7, y: point.y))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
         ctx.setLineWidth(1.4)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
+    }
+
+    private func drawRoomy(_ ctx: CGContext, dark: Bool) {
+        if isHovering || isOpen || isHighlighted {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
+            ctx.setFillColor((isOpen ? AereTheme.Swatch.field : .hover).cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        var x = side
+        if let logo {
+            logo.draw(in: CGRect(x: x, y: (bounds.height - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide), ctx: ctx, dark: dark)
+            x += Self.logoSide + partGap
+        }
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: labelFont, .foregroundColor: (isEnabled ? AereTheme.Swatch.ink : .inkFaint).resolved(dark: dark), .paragraphStyle: cut,
+        ]
+        let size = (shown as NSString).size(withAttributes: attributes)
+        let right = bounds.width - side - Self.chevronWidth
+        (shown as NSString).draw(with: NSRect(x: x, y: (bounds.height - size.height) / 2, width: max(0, right - partGap - x), height: size.height),
+                                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        drawChevron(ctx, at: CGPoint(x: right, y: bounds.height / 2 - 1.5), dark: dark)
     }
 }
 
@@ -535,8 +594,63 @@ final class AgentPaneComposerView: FlippedDrawnView {
         }
     }
 
-    private static let pad: CGFloat = 10
-    private static let barHeight: CGFloat = 34
+    /// (2026-12-22) How the chat it belongs to is drawn: on a project's page the box has more room and its choices no outlines
+    /// (the box keeps its own: the one hand-drawn line on the page).
+    var style = AgentPaneStyle.compact {
+        didSet {
+            guard style.kind != oldValue.kind else { return }
+            textView.font = AereTheme.nsBodyFont(size: style.isRoomy ? 15 : 13)
+            for pill in [agentButton, modelButton, permissionButton, optionsButton] { pill.style = style }
+            for button in [addButton, sendButton, stopButton] { button.isRoomy = style.isRoomy }
+            needsLayout = true
+            needsDisplay = true
+            superview?.needsLayout = true
+        }
+    }
+
+    /// The box's measures.
+    private struct Metrics {
+        var left: CGFloat = 10
+        var right: CGFloat = 10
+        var top: CGFloat = 10
+        /// The buttons' line, to the box's edge, and one more line of choices.
+        var bar: CGFloat = 38
+        var line: CGFloat = AgentPanePillButton.height + 6
+        /// From the top of that line to its buttons and choices.
+        var buttonY: CGFloat = 7
+        var pillY: CGFloat = 9
+        /// The round buttons, and how far past the text's edges they start and end.
+        var side: CGFloat = AgentPaneRoundButton.side
+        var addSide: CGFloat = AgentPaneRoundButton.side
+        var pillHeight: CGFloat = AgentPanePillButton.height
+        var outdent: CGFloat = 4
+        var actionOutdent: CGFloat = 4
+        var afterAdd: CGFloat = 6
+        var pillGap: CGFloat = 6
+        var radius: CGFloat = 12
+        var stroke: CGFloat = AereTheme.line * 0.9
+
+        init(_ style: AgentPaneStyle) {
+            guard style.isRoomy else { return }
+            left = 18
+            right = 12
+            top = 11  // (the text has 4 of its own)
+            bar = 8 + 34 + 11
+            line = 34
+            buttonY = 8
+            pillY = 9
+            side = 34
+            addSide = 32
+            pillHeight = 32
+            outdent = 8
+            actionOutdent = 0
+            afterAdd = style.kind == .panel ? 0 : 2
+            pillGap = style.kind == .panel ? 0 : 2
+            radius = 17
+            stroke = 1.9
+        }
+    }
+    private var metrics: Metrics { Metrics(style) }
 
     override init(frame frameRect: NSRect) {
         let storage = NSTextStorage()
@@ -629,7 +743,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     private func attachmentsHeight(_ width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
         if !fileChips.isEmpty {
-            y += AgentPaneFileChip.flow(fileChips, width: width, alignRight: false, origin: NSPoint(x: Self.pad, y: Self.pad + 4),
+            y += AgentPaneFileChip.flow(fileChips, width: width, alignRight: false, origin: NSPoint(x: metrics.left, y: metrics.top + 4),
                                         apply: apply) + 6
         }
         if !tokens.isEmpty {
@@ -638,7 +752,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
             for token in tokens {
                 let w = min(width, token.preferredWidth)
                 if x > 0, x + w > width { x = 0; rowY += AgentPaneTokenView.height + 5 }
-                if apply { token.frame = NSRect(x: Self.pad + x, y: Self.pad + rowY, width: w, height: AgentPaneTokenView.height) }
+                if apply { token.frame = NSRect(x: metrics.left + x, y: metrics.top + rowY, width: w, height: AgentPaneTokenView.height) }
                 x += w + 5
             }
             y = rowY + AgentPaneTokenView.height + 6
@@ -647,9 +761,9 @@ final class AgentPaneComposerView: FlippedDrawnView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        let inner = max(40, width - 2 * Self.pad - AereTheme.compactShadowOffset)
-        return Self.pad + attachmentsHeight(inner, apply: false) + textHeight(inner) + barHeight(width: width) + 4
-            + AereTheme.compactShadowOffset
+        let m = metrics
+        let inner = max(40, width - m.left - m.right - AereTheme.compactShadowOffset)
+        return m.top + attachmentsHeight(inner, apply: false) + textHeight(inner) + barHeight(width: width) + AereTheme.compactShadowOffset
     }
 
     /// The chips in the bar, in order (hidden ones left out).
@@ -659,10 +773,9 @@ final class AgentPaneComposerView: FlippedDrawnView {
 
     /// (Agents redesign PR 2) The chips line by line: the first line starts after +, every line ends before Send.
     private func barLines(width: CGFloat) -> [[AgentPanePillButton]] {
-        let off = AereTheme.compactShadowOffset
-        let side = AgentPaneRoundButton.side
-        let start = Self.pad - 4 + side + 6
-        let right = width - off - Self.pad + 4 - side - 8
+        let m = metrics
+        let start = m.left - m.outdent + m.addSide + m.afterAdd
+        let right = width - AereTheme.compactShadowOffset - m.right + m.actionOutdent - m.side - 8
         var lines: [[AgentPanePillButton]] = [[]]
         var x = start
         for pill in pills {
@@ -672,29 +785,29 @@ final class AgentPaneComposerView: FlippedDrawnView {
                 x = start
             }
             lines[lines.count - 1].append(pill)
-            x += w + 6
+            x += w + m.pillGap
         }
         return lines
     }
 
     private func barHeight(width: CGFloat) -> CGFloat {
-        Self.barHeight + CGFloat(max(0, barLines(width: width).count - 1)) * (AgentPanePillButton.height + 6)
+        metrics.bar + CGFloat(max(0, barLines(width: width).count - 1)) * metrics.line
     }
 
     override func layout() {
         super.layout()
         let off = AereTheme.compactShadowOffset
-        let inner = max(40, bounds.width - 2 * Self.pad - off)
-        var y = Self.pad + attachmentsHeight(inner, apply: true)
+        let m = metrics
+        let inner = max(40, bounds.width - m.left - m.right - off)
+        let y = m.top + attachmentsHeight(inner, apply: true)
         let th = textHeight(inner)
-        scroll.frame = NSRect(x: Self.pad - 2, y: y, width: inner + 4, height: th)
+        scroll.frame = NSRect(x: m.left - 2, y: y, width: inner + 4, height: th)
         textView.frame.size.width = scroll.contentSize.width
-        y += th
-        let barTop = bounds.height - off - barHeight(width: bounds.width) + 2
-        let side = AgentPaneRoundButton.side
-        addButton.frame = NSRect(x: Self.pad - 4, y: barTop + 1, width: side, height: side)
-        let start = addButton.frame.maxX + 6
-        let right = bounds.width - off - Self.pad + 4
+        let barTop = bounds.height - off - barHeight(width: bounds.width)
+        let side = m.side
+        addButton.frame = NSRect(x: m.left - m.outdent, y: barTop + m.buttonY + floor((side - m.addSide) / 2), width: m.addSide, height: m.addSide)
+        let start = addButton.frame.maxX + m.afterAdd
+        let right = bounds.width - off - m.right + m.actionOutdent
         let action = isTurnRunning ? stopButton : sendButton
         let both = isTurnRunning && offersSendWhileRunning
         sendButton.isHidden = isTurnRunning && !both
@@ -702,23 +815,21 @@ final class AgentPaneComposerView: FlippedDrawnView {
         let room = right - side - 8 - (both ? side + 6 : 0)
         // (Agents redesign PR 2) Chips that don't fit go on to the next line (full labels; no short ones).
         let lines = barLines(width: bounds.width)
-        let lineHeight = AgentPanePillButton.height + 6
         var x = start
         for (index, line) in lines.enumerated() {
             x = start
             for pill in line {
                 let w = min(pill.intrinsicContentSize.width, max(40, room - x))
-                pill.frame = NSRect(x: x, y: barTop + 3 + CGFloat(index) * lineHeight, width: w, height: AgentPanePillButton.height)
-                x += w + 6
+                pill.frame = NSRect(x: x, y: barTop + m.pillY + CGFloat(index) * m.line, width: w, height: m.pillHeight)
+                x += w + m.pillGap
             }
         }
-        let lastLineY = barTop + CGFloat(max(0, lines.count - 1)) * lineHeight
-        action.frame = NSRect(x: right - side, y: lastLineY + 1, width: side, height: side)
-        if both { sendButton.frame = NSRect(x: right - 2 * side - 6, y: lastLineY + 1, width: side, height: side) }
-        let barY = lastLineY
+        let lastLineY = barTop + CGFloat(max(0, lines.count - 1)) * m.line + m.buttonY
+        action.frame = NSRect(x: right - side, y: lastLineY, width: side, height: side)
+        if both { sendButton.frame = NSRect(x: right - 2 * side - 6, y: lastLineY, width: side, height: side) }
         let hintWidth = max(0, room - x)
         hint.isHidden = hintWidth < 50 || hint.stringValue.isEmpty
-        hint.frame = NSRect(x: x, y: barY + 9, width: hintWidth, height: 14)
+        hint.frame = NSRect(x: x, y: lastLineY + floor(side / 2) - 6, width: hintWidth, height: 14)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -727,7 +838,8 @@ final class AgentPaneComposerView: FlippedDrawnView {
         let off = AereTheme.compactShadowOffset
         let rect = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
         let seed = AereTheme.seed(for: "aere.agentPane.composerCard")
-        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, radius: 12, offset: off, lineWidth: AereTheme.line * 0.9)
+        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, radius: metrics.radius, offset: off,
+                                     lineWidth: metrics.stroke)
         if isDropTarget {
             let inner = rect.insetBy(dx: 5, dy: 5)
             ctx.addPath(CGPath(roundedRect: inner, cornerWidth: 9, cornerHeight: 9, transform: nil))

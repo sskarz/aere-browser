@@ -2,11 +2,12 @@
 //  AwaySummaryRow.swift
 //  Aere Browser
 //
-//  (2026-12-22) The "While you were away" card in a coordinator chat: a heading and one line (`AwaySummary`). As many
-//  threads as fit on the line are named, the rest are counted ("+5 more"); only a chat too narrow for the first one wraps.
+//  (2026-12-22) What is new in a coordinator chat since the person was last here: a red wavy line across the chat, "New · you
+//  were away 2h", and under it one grey line of what the threads did (`AwaySummary`). It is a mark in the chat, not a card:
+//  what came in stands right under it. As many threads as fit on the line are named, the rest are counted ("+5 more"); only a chat too narrow for the first one wraps.
 //  Each thread's words open it (underlined under the pointer), "+5 more" opens the list of threads.
 //
-//  Identifiers: the card `aere.card.<entry id>` (value: the whole line), a thread's words
+//  Identifiers: the row `aere.card.<entry id>` (value: the whole line), a thread's words
 //  `aere.card.<entry id>.thread.<n>`, "+5 more" `aere.card.<entry id>.more`.
 //
 
@@ -18,10 +19,14 @@ final class AwaySummaryRow: AgentPaneRowView {
     static let moreAction = "more"
 
     var onAction: ((AgentPaneCard, String) -> Void)?
-    private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
+    private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13.5, weight: .semibold), swatch: .accent, selectable: false)
     let line = AwaySummaryLineView()
-    private static let pad: CGFloat = 12
-    private static let lineY: CGFloat = 28
+    private static let headingHeight: CGFloat = 20
+    /// From the heading to the line under it, and to the waves beside it.
+    private static let gap: CGFloat = 10
+    private static let waveGap: CGFloat = 14
+    /// What the red line says (tests).
+    var title: String { heading.stringValue }
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
@@ -45,7 +50,7 @@ final class AwaySummaryRow: AgentPaneRowView {
 
     private func apply() {
         guard case .card(let card) = entry.kind, case .away(let summary) = card.kind else { return }
-        heading.stringValue = "While you were away · \(summary.away)".uppercased()
+        heading.stringValue = "New · you were away \(summary.away)"
         line.show(summary, identifier: "aere.card.\(entry.id)")
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue)
         setAccessibilityElement(true)
@@ -56,29 +61,55 @@ final class AwaySummaryRow: AgentPaneRowView {
         onHeightChange?()
     }
 
-    private func inner(_ width: CGFloat) -> CGFloat { max(60, width - 2 * Self.pad - 4) }
-
-    override func height(forWidth width: CGFloat) -> CGFloat { Self.lineY + line.fit(width: inner(width)) + 18 }
+    override func height(forWidth width: CGFloat) -> CGFloat {
+        let words = line.fit(width: max(60, width))
+        return Self.headingHeight + (words > 0 ? Self.gap + words : 0)
+    }
 
     override func layout() {
         super.layout()
-        let width = inner(bounds.width)
-        heading.frame = NSRect(x: Self.pad, y: 10, width: width, height: 14)
-        line.frame = NSRect(x: Self.pad + 2, y: Self.lineY, width: width, height: line.fit(width: width))
+        let width = max(60, bounds.width)
+        let headingWidth = min(width, ceil(heading.attributedStringValue.size().width) + 6)
+        heading.frame = NSRect(x: floor((width - headingWidth) / 2), y: 1, width: headingWidth, height: Self.headingHeight - 1)
+        line.frame = NSRect(x: 0, y: Self.headingHeight + Self.gap, width: width, height: line.fit(width: width))
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let rect = NSRect(x: 2, y: 2, width: bounds.width - 4 - AereTheme.shadowOffset, height: bounds.height - 4 - AereTheme.shadowOffset)
-        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: AereTheme.seed(for: "aere.card.\(entry.id)"),
-                                     dark: AereTheme.Swatch.isDark(effectiveAppearance), anchored: true)
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.resolved(dark: dark).withAlphaComponent(0.7).cgColor)
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        let y = Self.headingHeight / 2
+        drawWave(ctx, from: 1, to: heading.frame.minX - Self.waveGap, y: y)
+        drawWave(ctx, from: heading.frame.maxX + Self.waveGap, to: bounds.width - 1, y: y)
+        ctx.strokePath()
+    }
+
+    /// A pen line that goes up and down in even waves.
+    private func drawWave(_ ctx: CGContext, from start: CGFloat, to end: CGFloat, y: CGFloat) {
+        guard end - start > 8 else { return }
+        let waves = max(1, ((end - start) / 7).rounded())
+        let half = (end - start) / waves
+        ctx.move(to: CGPoint(x: start, y: y))
+        for wave in 0..<Int(waves) {
+            let x = start + CGFloat(wave) * half
+            ctx.addQuadCurve(to: CGPoint(x: x + half, y: y), control: CGPoint(x: x + half / 2, y: y + (wave.isMultiple(of: 2) ? -4 : 4)))
+        }
     }
 }
 
 /// The line itself: text that knows where each thread's words are.
 final class AwaySummaryLineView: FlippedView {
-    static let font = AereTheme.nsBodyFont(size: 12.5)
-    static let boldFont = AereTheme.nsBodyFont(size: 12.5, weight: .bold)
+    static let font = AereTheme.nsBodyFont(size: 13.5)
+    static let boldFont = AereTheme.nsBodyFont(size: 13.5, weight: .semibold)
+    private static let centred: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineSpacing = 3
+        return style
+    }()
 
     var onOpen: ((String) -> Void)?
     private(set) var links: [AwaySummaryLink] = []
@@ -137,7 +168,8 @@ final class AwaySummaryLineView: FlippedView {
         for piece in pieces {
             let isBold = if case .bold = piece { true } else { false }
             whole.append(NSAttributedString(string: piece.string, attributes: [.font: isBold ? boldFont : font,
-                                                                              .foregroundColor: AereTheme.Swatch.ink.nsColor]))
+                                                                              .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+                                                                              .paragraphStyle: centred]))
         }
         return whole
     }

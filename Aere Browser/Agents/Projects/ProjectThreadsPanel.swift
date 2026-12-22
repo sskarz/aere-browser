@@ -29,7 +29,7 @@
 //  (2026-12-16) A thread opens right here, in the list's place (`showThread`): `ProjectThreadBar` (‹, its agent and name, ⋯)
 //  over its own chat and composer (the window's thread pane). ‹, Esc, ⌘[ or the Threads tab bring the list back.
 //
-//  The Context tab is `ProjectContextView` (ProjectContextView.swift). The panel's width (320–600 pt, default 440) is
+//  The Context tab is `ProjectContextView` (ProjectContextView.swift). The panel's width (320–600 pt, default 488) is
 //  dragged at its left edge and kept per window by the window (`aere.projects.panelWidth`).
 //
 
@@ -44,6 +44,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// One line of the list.
     enum Item: Equatable {
         case heading(ProjectThreadsModel.Group, count: Int, folded: Bool)
+        /// (Roomier project page) "Show more · 7": the rest of a long group.
+        case more(ProjectThreadsModel.Group, hidden: Int)
         case matches(Int)
         case row(ProjectThreadsModel.Row)
         case empty
@@ -54,6 +56,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         case artifacts([ArtifactListItem])
         /// (PR C) The grid's filters leave nothing.
         case noArtifact
+        /// The list's filter leaves nothing.
+        case noFiltered
     }
 
     var onOpen: ((ProjectThreadsModel.RowID) -> Void)?
@@ -110,6 +114,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     let contextTab = ProjectPanelTabButton(title: "Context", identifier: "aere.threads.tab.context")
     let searchBox = ProjectSearchBox(frame: .zero)
     var search: NSTextField { searchBox.field }
+    /// (Roomier project page) What the list is narrowed to, picked from this button's menu.
+    let filterButton = ProjectFilterButton()
+    private(set) var filter = ProjectThreadsModel.Filter.everything
     let table = ProjectThreadsTableView(frame: .zero)
     /// The keyboard on the rows and cards.
     private(set) lazy var keyboard = ProjectThreadsKeyboard(panel: self)
@@ -121,6 +128,12 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     private(set) var items: [Item] = []
     /// Groups the person folded (Resolved starts folded).
     private(set) var folded: Set<ProjectThreadsModel.Group> = [.resolved]
+    /// The person folded or unfolded Resolved: until then it opens by itself when nothing else is listed.
+    private var choseResolved = false
+    /// Long groups the person asked to see whole ("Show more").
+    private(set) var shownWhole: Set<ProjectThreadsModel.Group> = []
+    /// A quiet group lists this many of its threads before "Show more".
+    static let shortCount = 6
     /// The search's matches (nil: no query, or none run yet).
     private(set) var matched: Set<ProjectThreadsModel.RowID>?
     let searcher = ProjectThreadsSearch()
@@ -147,13 +160,15 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         }
     }
 
-    static let defaultWidth: CGFloat = 440
+    static let defaultWidth: CGFloat = 488
+    /// The width nobody chose, where the page has less room (a laptop with the sidebar open).
+    static let snugWidth: CGFloat = 420
     static let minWidth: CGFloat = 320
     static let maxWidth: CGFloat = 600
     /// The list's (and a thread's) widest column while the panel fills the page.
-    static let expandedColumnWidth: CGFloat = 760
+    static let expandedColumnWidth: CGFloat = 800
     static let tabRowHeight: CGFloat = ProjectPageHeaderView.height
-    static let padding: CGFloat = 14
+    static let padding: CGFloat = 20
     /// The overlay's checker shadow, on its left.
     static var overlayShadow: CGFloat { AereTheme.shadowOffset + 2 }
 
@@ -177,6 +192,10 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         panelButton.action = #selector(panelPressed)
         searchBox.field.delegate = self
         searchBox.onClear = { [weak self] in self?.clearSearch() }
+        filterButton.onPress = { [weak self] view in
+            guard let self else { return }
+            self.popUpMenu?(self.filterMenu(), view)
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -211,7 +230,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         resizeHandle.onDrag = { [weak self] dx in self?.dragWidth(by: dx) }
         resizeHandle.onEnd = { [weak self] in self?.endWidthDrag() }
         wireArtifacts()
-        [threadsTab, contextTab, newThreadButton, expandButton, panelButton, searchBox, gridHeader, gridFilterBar, scroll, context, threadBar, resizeHandle, newThreadCard].forEach(addSubview)
+        [threadsTab, contextTab, newThreadButton, expandButton, panelButton, searchBox, filterButton, gridHeader, gridFilterBar, scroll, context, threadBar, resizeHandle, newThreadCard].forEach(addSubview)
         threadBar.isHidden = true
         refreshTabs()
         rebuild()
@@ -235,7 +254,14 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             if !trimmedQuery.isEmpty { matched = ProjectThreadsSearch.match(searcher.index, query: trimmedQuery) }
         }
         // Another project starts on its list; so does one whose last artifact was deleted.
-        if old.artifacts.projectID != model.artifacts.projectID || (showsGrid && model.artifacts.isEmpty) { resetArtifacts() }
+        if old.artifacts.projectID != model.artifacts.projectID {
+            resetArtifacts()
+            filter = .everything
+            filterButton.isOn = false
+            folded = [.resolved]
+            choseResolved = false
+            shownWhole = []
+        } else if showsGrid, model.artifacts.isEmpty { resetArtifacts() }
         rebuild(changes: old.artifacts == model.artifacts ? ([], []) : model.artifacts.changes(since: old.artifacts))
         // A question that was answered is forgotten, so a later one (an agent may reuse its request ids) rings again.
         // (PR 97 review) Only this project's threads are pruned: another project's rings don't replay on a switch back.
@@ -307,13 +333,14 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     private func rebuild(changes: (new: Set<UUID>, updated: Set<UUID>) = ([], [])) {
         var next: [Item] = []
         let text = trimmedQuery
-        let hasArtifacts = !showsGrid && showShelf(query: text, changes: changes)
+        // A filter is about threads: the shelf comes back with everything.
+        let hasArtifacts = !showsGrid && filter == .everything && showShelf(query: text, changes: changes)
         if hasArtifacts { next.append(.shelf(showsCards: shelf.state.showsCards)) }
         if showsGrid {
             next = gridItems(query: text)
         } else if !text.isEmpty {
             let ids = matched ?? ProjectThreadsSearch.match(searcher.index, query: text)
-            let list = model.rows.filter { ids.contains($0.id) }.sorted(by: ProjectThreadsModel.newestFirst)
+            let list = model.rows.filter { ids.contains($0.id) && filter.keeps($0) }.sorted(by: ProjectThreadsModel.newestFirst)
             if list.isEmpty {
                 // (PR C) Only artifacts match: the shelf says so.
                 if !hasArtifacts { next = [.noMatch(text)] }
@@ -325,12 +352,16 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             next.append(.empty)
         } else {
             for group in ProjectThreadsModel.Group.allCases {
-                let list = model.rows(in: group)
+                let list = model.rows(in: group).filter(filter.keeps)
                 guard !list.isEmpty else { continue }
-                let isFolded = folded.contains(group)
-                next.append(.heading(group, count: list.count, folded: isFolded))
-                if !isFolded { next += list.map(Item.row) }
+                let folds = isFolded(group)
+                next.append(.heading(group, count: list.count, folded: folds))
+                guard !folds else { continue }
+                let short = shortened(list, in: group)
+                next += short.map(Item.row)
+                if short.count < list.count { next.append(.more(group, hidden: list.count - short.count)) }
             }
+            if next.isEmpty { next = [.noFiltered] }
         }
         guard next != items else { return }
         items = next
@@ -340,8 +371,61 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     }
 
     func toggle(_ group: ProjectThreadsModel.Group) {
-        if folded.contains(group) { folded.remove(group) } else { folded.insert(group) }
+        if isFolded(group) { folded.remove(group) } else { folded.insert(group) }
+        if group == .resolved { choseResolved = true }
         rebuild()
+    }
+
+    /// (Roomier project page) Resolved starts folded, but opens by itself when it is all there is (or a filter looks
+    /// through it), so the panel is never an empty sheet over a folded heading.
+    func isFolded(_ group: ProjectThreadsModel.Group) -> Bool {
+        guard folded.contains(group) else { return false }
+        guard group == .resolved, !choseResolved else { return true }
+        return filter == .everything && model.rows.contains { $0.group != .resolved }
+    }
+
+    /// The first of a long quiet group. What needs the person or works now is always listed whole, and so is what a filter
+    /// found; "Show more" never stands for a single thread.
+    private func shortened(_ list: [ProjectThreadsModel.Row], in group: ProjectThreadsModel.Group) -> [ProjectThreadsModel.Row] {
+        guard filter == .everything, group != .needsYou, group != .working, !shownWhole.contains(group),
+              list.count > Self.shortCount + 1 else { return list }
+        return Array(list.prefix(Self.shortCount))
+    }
+
+    /// "Show more": the whole group, until another project's page.
+    func showAll(_ group: ProjectThreadsModel.Group) {
+        shownWhole.insert(group)
+        rebuild()
+    }
+
+    // MARK: Filter
+
+    func setFilter(_ filter: ProjectThreadsModel.Filter) {
+        guard filter != self.filter else { return }
+        self.filter = filter
+        filterButton.isOn = filter != .everything
+        rebuild()
+        if !items.isEmpty { table.scrollRowToVisible(0) }
+    }
+
+    /// Everything, then what is new, has a pull request or an artifact, then each agent with a thread here.
+    func filterMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ key: String, _ filter: ProjectThreadsModel.Filter) {
+            menu.addAction(title, "aere.menu.threads.filter.\(key)") { [weak self] in self?.setFilter(filter) }
+                .state = self.filter == filter ? .on : .off
+        }
+        add("Everything", "everything", .everything)
+        menu.addItem(.separator())
+        add("New Since You Looked", "unread", .unread)
+        add("With a Pull Request", "pullRequest", .withPullRequest)
+        add("With an Artifact", "artifact", .withArtifact)
+        let agents = model.agents
+        if agents.count > 1 {
+            menu.addItem(.separator())
+            for agent in agents { add(agent.name, "agent.\(agent.kind.rawValue)", .agent(agent.kind)) }
+        }
+        return menu
     }
 
     /// Unfolds `group` and scrolls to it (the Needs you pill).
@@ -351,6 +435,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         closeArtifactGrid()
         if !query.isEmpty { setQuery("") }
         folded.remove(group)
+        setFilter(.everything)
         rebuild()
         if let index = items.firstIndex(where: { if case .heading(group, _, _) = $0 { true } else { false } }) {
             table.scrollRowToVisible(min(items.count - 1, index + 1))
@@ -451,6 +536,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         contextTab.isSelected = tab == .context
         let list = tab == .threads && !showsThread
         searchBox.isHidden = !list
+        filterButton.isHidden = !list || showsGrid
         scroll.isHidden = !list
         gridHeader.isHidden = !list || !showsGrid
         threadBar.isHidden = !showsThread
@@ -481,7 +567,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         refreshTabs()
         layoutSubtreeIfNeeded()
         // The thread comes in from the right, the list from the left.
-        if opened { slideIn([threadBar, view].compactMap { $0 }, from: 36) } else if closed { slideIn([searchBox, scroll], from: -36) }
+        if opened { slideIn([threadBar, view].compactMap { $0 }, from: 36) } else if closed { slideIn([searchBox, filterButton, scroll], from: -36) }
     }
 
     private func slideIn(_ views: [NSView], from dx: CGFloat) {
@@ -707,10 +793,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         guard items.indices.contains(row) else { return 1 }
         let width = max(120, tableView.tableColumns.first?.width ?? Self.defaultWidth)
         switch items[row] {
-        case .heading, .matches: return 32
+        case .heading, .matches: return ProjectThreadsHeadingView.height
+        case .more: return ProjectThreadsMoreView.height
         case .row(let thread): return ProjectThreadsRowView.height(for: thread, width: width)
         case .empty: return 150
-        case .noMatch, .noArtifact: return 96
+        case .noMatch, .noArtifact, .noFiltered: return 96
         case .shelf: return ArtifactShelfView.height(for: shelf.state)
         case .artifacts: return ArtifactGridRowView.height(width: width)
         }
@@ -743,6 +830,13 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             view.onChip = { [weak self] chip in
                 if case .artifacts = chip { self?.showArtifacts(of: thread) } else { self?.chipPressed(chip) }
             }
+            view.pictureMenu = { [weak self] id, view in self?.artifactMenu?(id, view) }
+            return view
+        case .more(let group, let hidden):
+            let view = tableView.makeView(withIdentifier: ProjectThreadsMoreView.reuse, owner: nil) as? ProjectThreadsMoreView
+                ?? ProjectThreadsMoreView()
+            view.configure(group, hidden: hidden)
+            view.onPress = { [weak self] in self?.showAll(group) }
             return view
         case .empty:
             let view = ProjectThreadsEmptyView()
@@ -765,6 +859,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             let view = ProjectThreadsNoMatchView()
             view.showLine("No artifacts match these filters.")
             view.onClear = { [weak self] in self?.clearArtifactFilters() }
+            return view
+        case .noFiltered:
+            let view = ProjectThreadsNoMatchView()
+            view.showLine("No threads match this filter.")
+            view.onClear = { [weak self] in self?.setFilter(.everything) }
             return view
         }
     }
@@ -789,6 +888,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(branch, forType: .string)
             onNotice?("Copied \(branch)")
+        case .picture(let picture):
+            onOpenArtifact?(picture.id)
         case .artifacts:
             break  // `showArtifacts(of:)`, with the row
         }
@@ -807,18 +908,21 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         resizeHandle.frame = NSRect(x: left - 3, y: 0, width: 7, height: bounds.height)
         resizeHandle.isHidden = isOverlay || isExpanded
         let mid = Self.tabRowHeight / 2
-        threadsTab.frame = NSRect(x: left + pad + 4, y: mid - 15, width: threadsTab.preferredWidth, height: 30)
-        contextTab.frame = NSRect(x: threadsTab.frame.maxX + 14, y: mid - 15, width: contextTab.preferredWidth, height: 30)
-        panelButton.frame = NSRect(x: bounds.width - 10 - 28, y: mid - 14, width: 28, height: 28)
-        expandButton.frame = NSRect(x: panelButton.frame.minX - 4 - 28, y: mid - 14, width: 28, height: 28)
-        newThreadButton.frame = NSRect(x: expandButton.frame.minX - 4 - 28, y: mid - 14, width: 28, height: 28)
+        threadsTab.frame = NSRect(x: left + pad, y: mid - 15, width: threadsTab.preferredWidth, height: 30)
+        contextTab.frame = NSRect(x: threadsTab.frame.maxX + 18, y: mid - 15, width: contextTab.preferredWidth, height: 30)
+        panelButton.frame = NSRect(x: bounds.width - 14 - 28, y: mid - 14, width: 28, height: 28)
+        expandButton.frame = NSRect(x: panelButton.frame.minX - 8 - 28, y: mid - 14, width: 28, height: 28)
+        newThreadButton.frame = NSRect(x: expandButton.frame.minX - 8 - 28, y: mid - 14, width: 28, height: 28)
         var y = Self.tabRowHeight + 12
         if showsGrid {
             gridHeader.frame = NSRect(x: columnX + pad, y: y - 4, width: inner, height: ArtifactGridHeaderView.height)
             y += ArtifactGridHeaderView.height + 2
         }
-        searchBox.frame = NSRect(x: columnX + pad, y: y, width: inner, height: 32)
-        y += 32 + 8
+        let side = ProjectFilterButton.side
+        let filterRoom: CGFloat = showsGrid ? 0 : side + 8 - 6  // its glyph lines up with the rows' right edge
+        searchBox.frame = NSRect(x: columnX + pad, y: y, width: inner - filterRoom, height: ProjectSearchBox.height)
+        filterButton.frame = NSRect(x: searchBox.frame.maxX + 8, y: searchBox.frame.midY - side / 2, width: side, height: side)
+        y += ProjectSearchBox.height + (showsGrid ? 12 : 4)
         if showsGrid {
             gridFilterBar.frame = NSRect(x: columnX + pad, y: y, width: inner, height: ArtifactGridFilterBar.height)
             y += ArtifactGridFilterBar.height + 10
@@ -853,14 +957,14 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
         ctx.fill(CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height))
         // The rule between the chat and the panel, and the band's hairline.
-        ctx.setStrokeColor((isOverlay ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
+        ctx.setStrokeColor((isOverlay ? AereTheme.Swatch.ink : AereTheme.Swatch.rule).cgColor(dark: dark))
         ctx.setLineWidth(isOverlay ? AereTheme.hairline : 1)
         if !isExpanded {
             ctx.move(to: CGPoint(x: left + 0.5, y: 0))
             ctx.addLine(to: CGPoint(x: left + 0.5, y: bounds.height))
             ctx.strokePath()
         }
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
         ctx.setLineWidth(1)
         ctx.move(to: CGPoint(x: left, y: Self.tabRowHeight - 0.5))
         ctx.addLine(to: CGPoint(x: bounds.width, y: Self.tabRowHeight - 0.5))
@@ -871,7 +975,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 private extension ProjectThreadsPanel.Item {
     var isNoMatch: Bool {
         switch self {
-        case .noMatch, .noArtifact: true
+        case .noMatch, .noArtifact, .noFiltered: true
         default: false
         }
     }
@@ -897,7 +1001,7 @@ final class ProjectPanelTabButton: FlippedDrawnView {
     var onPress: (() -> Void)?
     var isSelected = false {
         didSet {
-            label.font = AereTheme.nsBodyFont(size: 14, weight: isSelected ? .semibold : .regular)
+            label.font = AereTheme.nsBodyFont(size: 15, weight: isSelected ? .semibold : .regular)
             label.textColor = (isSelected ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
             setAccessibilityValue(isSelected ? "selected" : "")
             setAccessibilitySelected(isSelected)
@@ -911,7 +1015,7 @@ final class ProjectPanelTabButton: FlippedDrawnView {
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         label.stringValue = title
-        label.font = AereTheme.nsBodyFont(size: 14)
+        label.font = AereTheme.nsBodyFont(size: 15)
         label.textColor = AereTheme.Swatch.inkSecondary.nsColor
         label.setAccessibilityElement(false)
         addSubview(label)
@@ -922,7 +1026,7 @@ final class ProjectPanelTabButton: FlippedDrawnView {
     var title: String { label.stringValue }
 
     var preferredWidth: CGFloat {
-        ceil(NSAttributedString(string: label.stringValue, attributes: [.font: AereTheme.nsBodyFont(size: 14, weight: .semibold)]).size().width) + 4
+        ceil(NSAttributedString(string: label.stringValue, attributes: [.font: AereTheme.nsBodyFont(size: 15, weight: .semibold)]).size().width) + 4
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
@@ -946,17 +1050,78 @@ final class ProjectPanelTabButton: FlippedDrawnView {
     }
 }
 
+/// (Roomier project page) What the list is narrowed to: a press opens the menu; it stays marked while a filter is on.
+final class ProjectFilterButton: FlippedDrawnView {
+    static let side: CGFloat = 34
+    var onPress: ((NSView) -> Void)?
+    var isOn = false {
+        didSet {
+            guard isOn != oldValue else { return }
+            setAccessibilityValue(isOn ? "on" : "")
+            needsDisplay = true
+        }
+    }
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+
+    init() {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, "aere.threads.filter", label: "Filter threads")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.popUpButton)
+        toolTip = "Filter threads"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool { onPress?(self); return true }
+    override func mouseDown(with event: NSEvent) { onPress?(self) }
+    /// (Tests) Presses it.
+    func performClick(_ sender: Any?) { onPress?(self) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if isOn || hovering {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil))
+            ctx.setFillColor((isOn ? AereTheme.Swatch.field : AereTheme.Swatch.hover).cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        // Three lines, each shorter than the one above.
+        for (index, half) in [CGFloat(7), 4.5, 2].enumerated() {
+            let y = bounds.midY + CGFloat(index - 1) * 4.5
+            ctx.move(to: CGPoint(x: bounds.midX - half, y: y))
+            ctx.addLine(to: CGPoint(x: bounds.midX + half, y: y + 0.3))
+        }
+        ctx.setStrokeColor((isOn ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).cgColor(dark: dark))
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
 /// The search field: a magnifier, the text, then ⌥⌘F (empty) or a clear button.
 final class ProjectSearchBox: FlippedDrawnView {
+    static let height: CGFloat = 38
     let field = NSTextField(string: "")
     let clearButton = ScribbleIconButton(glyph: .close, identifier: "aere.threads.search.clear", label: "Clear search")
-    private let hint = ScribbleLabels.body("⌥⌘F", size: 11.5, swatch: .inkFaint)
+    private let hint = ScribbleLabels.body("⌥⌘F", size: 12.5)
     var onClear: (() -> Void)?
     static let placeholder = "Search threads and artifacts"
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 13), multiline: false, placeholder: Self.placeholder)
+        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14.5), multiline: false, placeholder: Self.placeholder)
         ScribbleLabels.identify(field, "aere.threads.search", label: Self.placeholder)
         clearButton.target = self
         clearButton.action = #selector(clearPressed)
@@ -995,19 +1160,27 @@ final class ProjectSearchBox: FlippedDrawnView {
     override func layout() {
         super.layout()
         let h = ceil(field.fittingSize.height)
-        field.frame = NSRect(x: 32, y: (bounds.height - h) / 2, width: bounds.width - 32 - 46, height: h)
-        clearButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        field.frame = NSRect(x: 38, y: (bounds.height - h) / 2, width: bounds.width - 38 - 54, height: h)
+        clearButton.frame = NSRect(x: bounds.width - 32, y: (bounds.height - 22) / 2, width: 22, height: 22)
         let hintWidth = min(90, ceil(hint.attributedStringValue.size().width) + 4)
-        hint.frame = NSRect(x: bounds.width - 10 - hintWidth, y: (bounds.height - 15) / 2, width: hintWidth, height: 15)
+        hint.frame = NSRect(x: bounds.width - 12 - hintWidth, y: (bounds.height - 16) / 2, width: hintWidth, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let focused = field.currentEditor() != nil
-        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: 41, dark: dark, radius: 8, offset: 0, face: .card,
-                                     lineWidth: focused ? AereTheme.line : AereTheme.hairline, wobble: 0.4)
-        ctx.addPath(ScribbleGlyph.magnifier.path(in: CGRect(x: 10, y: bounds.midY - 7, width: 14, height: 14), seed: 3))
+        // A soft field; the hand-drawn outline only while it is typed in.
+        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 11, cornerHeight: 11, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
+        ctx.fillPath()
+        if focused {
+            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 10, seed: 41, wobble: 0.4, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(1.6)
+            ctx.strokePath()
+        }
+        ctx.addPath(ScribbleGlyph.magnifier.path(in: CGRect(x: 13, y: bounds.midY - 8, width: 16, height: 16), seed: 3))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
         ctx.setLineWidth(1.4)
         ctx.setLineCap(.round)
@@ -1092,10 +1265,13 @@ final class ProjectThreadsHeadingView: FlippedDrawnView {
         needsDisplay = true
     }
 
+    /// 16 over it, 28 for the words, 6 under it.
+    static let height: CGFloat = 50
+
     /// The panel's headings, the shelf's too: quiet, in the words' own case.
     static func styled(_ text: String, red: Bool) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [
-            .font: AereTheme.nsBodyFont(size: 13, weight: .semibold),
+            .font: AereTheme.nsBodyFont(size: 14, weight: red ? .semibold : .regular),
             .foregroundColor: (red ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor,
         ])
     }
@@ -1112,7 +1288,7 @@ final class ProjectThreadsHeadingView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        label.frame = NSRect(x: Self.textX, y: 8, width: min(bounds.width - 46, ceil(label.attributedStringValue.size().width) + 6), height: 18)
+        label.frame = NSRect(x: Self.textX, y: 21, width: min(bounds.width - 46, ceil(label.attributedStringValue.size().width) + 6), height: 18)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1121,7 +1297,8 @@ final class ProjectThreadsHeadingView: FlippedDrawnView {
                          dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 
-    static let textX: CGFloat = 12
+    /// The words' ink starts at the panel's padding (a label draws 2 pt in).
+    static let textX: CGFloat = ProjectThreadsPanel.padding - 2
 
     /// ⌄ (or › folded) right after a heading's words.
     static func drawChevron(_ ctx: CGContext, after text: NSRect, folded: Bool, swatch: AereTheme.Swatch, dark: Bool) {
@@ -1136,6 +1313,74 @@ final class ProjectThreadsHeadingView: FlippedDrawnView {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
+    }
+}
+
+/// (Roomier project page) "Show more · 7" under a long group.
+final class ProjectThreadsMoreView: FlippedDrawnView {
+    static let reuse = NSUserInterfaceItemIdentifier("aere.threads.more")
+    static let height: CGFloat = 40
+    private let label = NSTextField(labelWithString: "")
+    var onPress: (() -> Void)?
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.reuse
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        label.setAccessibilityElement(false)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func configure(_ group: ProjectThreadsModel.Group, hidden: Int) {
+        setAccessibilityIdentifier("aere.threads.more.\(group.key)")
+        setAccessibilityLabel("Show \(hidden) more \(group.name.lowercased())")
+        let text = NSMutableAttributedString(string: "Show more ", attributes: [
+            .font: AereTheme.nsBodyFont(size: 14, weight: .medium), .foregroundColor: AereTheme.Swatch.ink.nsColor])
+        text.append(NSAttributedString(string: "· \(hidden)", attributes: [
+            .font: AereTheme.nsBodyFont(size: 14), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
+        label.attributedStringValue = text
+        hovering = false
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private var pill: NSRect {
+        let width = ceil(label.attributedStringValue.size().width) + 4 + 28
+        return NSRect(x: (bounds.width - width) / 2, y: 4, width: width, height: 32)
+    }
+
+    /// (Tests) Presses it.
+    func performClick(_ sender: Any?) { onPress?() }
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && pill.contains(convert(point, from: superview)) ? self : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if pill.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: pill, options: [.mouseEnteredAndExited, .activeInActiveApp], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: pill.minX + 14, y: pill.midY - 9, width: pill.width - 28, height: 18)
+        updateTrackingAreas()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovering, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 9, cornerHeight: 9, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.fillPath()
     }
 }
 
@@ -1235,9 +1480,12 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         case branch(String)
         /// (PR C) "▤ 2": the artifacts it made.
         case artifacts(Int)
+        /// (Roomier project page) An artifact's small picture; a press opens it.
+        case picture(ProjectThreadsModel.Picture)
         var label: String {
             switch self {
-            case .artifacts(let count): String(count)
+            case .artifacts(let count): count == 1 ? "1 artifact" : "\(count) artifacts"
+            case .picture(let picture): picture.title
             case .pullRequest(let pr): pr.label
             case .branch(let branch): branch
             }
@@ -1249,10 +1497,12 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     var onOpen: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
     var onChip: ((Chip) -> Void)?
+    /// A picture's right-click menu (the artifact's own).
+    var pictureMenu: ((UUID, NSView) -> NSMenu?)?
     private let titleLabel = NSTextField(labelWithString: "")
-    private let logo = AgentBrandLogoView(logo: nil, size: 12)
+    private let logo = AgentBrandLogoView(logo: nil, size: 14)
     private let lineLabel = NSTextField(wrappingLabelWithString: "")
-    private let timeLabel = ScribbleLabels.body("", size: 11)
+    private let timeLabel = ScribbleLabels.body("", size: 13)
     private(set) var chipButtons: [ProjectThreadChipButton] = []
     private let glyph = CAShapeLayer()
     /// The check on a resolved thread's filled circle.
@@ -1266,16 +1516,36 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     private(set) var query = ""
     private var dragStart: NSPoint?
 
-    static let pad: CGFloat = 14
-    static let textX: CGFloat = 14 + 16 + 10
-    static let lineFont = AereTheme.nsBodyFont(size: 12.5)
-    static let titleFont = AereTheme.nsBodyFont(size: 13.5, weight: .semibold)
+    /// The row's box stands `inset` from the panel's edges; what it says starts `pad` from them.
+    static let inset: CGFloat = 8
+    static let pad: CGFloat = 20
+    static let glyphSide: CGFloat = 18
+    /// (A label draws its words 2 pt in, so their ink is at 52.)
+    static let textX: CGFloat = 20 + 18 + 12
+    static let lineFont = AereTheme.nsBodyFont(size: 14)
+    static let titleFont = AereTheme.nsBodyFont(size: 15, weight: .semibold)
+    /// A resolved thread's title is lighter.
+    static let quietTitleFont = AereTheme.nsBodyFont(size: 15, weight: .medium)
+    /// The box's own top and bottom, a line under the row, the pictures, and what is between them.
+    private static let top: CGFloat = 11, bottom: CGFloat = 13, titleHeight: CGFloat = 22
+    static let leafHeight: CGFloat = 20, leafGap: CGFloat = 9
+    static let pictureSize = NSSize(width: 136, height: 88)
+    static let pictureGap: CGFloat = 10
+    /// A red row stands off the next one.
+    private static let redGap: CGFloat = 4
+    private static let lineParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        style.minimumLineHeight = 20
+        style.maximumLineHeight = 20
+        return style
+    }()
     private static let titleParagraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         return style
     }()
-    static var lineHeight: CGFloat { ceil(lineFont.ascender - lineFont.descender + lineFont.leading) + 1 }
+    static let lineHeight: CGFloat = 20
 
     init() {
         super.init(frame: .zero)
@@ -1288,7 +1558,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         titleLabel.setAccessibilityElement(false)
         lineLabel.font = Self.lineFont
         lineLabel.maximumNumberOfLines = 2
-        lineLabel.lineBreakMode = .byTruncatingTail
+        lineLabel.lineBreakMode = .byWordWrapping
         lineLabel.cell?.truncatesLastVisibleLine = true
         lineLabel.setAccessibilityElement(false)
         // (2026-12-16) The preview is part of the row: a click on it opens the thread (a wrapping label is selectable
@@ -1308,11 +1578,11 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         ring.strokeEnd = 0
         stamp.string = "!"
         stamp.alignmentMode = .center
-        stamp.fontSize = 10
-        stamp.font = AereTheme.nsBodyFont(size: 10, weight: .heavy)
+        stamp.fontSize = 14
+        stamp.font = AereTheme.nsBodyFont(size: 14, weight: .heavy)
         stamp.contentsScale = 2
         stamp.opacity = 0
-        stamp.cornerRadius = 6
+        stamp.cornerRadius = 8
         feed.showsPen = false
         feed.isHidden = true
         layer?.addSublayer(glyph)
@@ -1340,19 +1610,27 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         setAccessibilityHelp(row.line)
         toolTip = row.line.isEmpty ? row.title : row.title + "\n" + row.line
         let red = row.group == .needsYou
-        let title = NSMutableAttributedString(attributedString: Self.highlighted(row.title, query: query, font: Self.titleFont,
-                                                                                 color: row.group == .resolved ? .inkSecondary : .ink))
+        let title = NSMutableAttributedString(attributedString: Self.highlighted(
+            Self.shownTitle(of: row, query: query), query: query, font: row.group == .resolved ? Self.quietTitleFont : Self.titleFont, color: .ink))
         // Styled text ignores the label's own line break mode: without this the title wrapped, so a long word was
         // dropped whole and nothing said the title went on.
         title.addAttribute(.paragraphStyle, value: Self.titleParagraph, range: NSRange(location: 0, length: title.length))
         titleLabel.attributedStringValue = title
-        lineLabel.attributedStringValue = Self.highlighted(row.line, query: query, font: Self.lineFont, color: red ? .accent : .inkSecondary)
+        let line = NSMutableAttributedString(attributedString: Self.highlighted(row.line, query: query, font: Self.lineFont,
+                                                                                color: red ? .accent : .inkSecondary))
+        line.addAttribute(.paragraphStyle, value: Self.lineParagraph, range: NSRange(location: 0, length: line.length))
+        lineLabel.attributedStringValue = line
         logo.logo = AgentBrandLogo.forAgent(row.kind.rawValue)
         timeLabel.stringValue = row.since.map { AgentsSideRowView.ago($0) } ?? ""
         chipButtons.forEach { $0.removeFromSuperview() }
         chipButtons = Self.chips(of: row).map { chip in
             let button = ProjectThreadChipButton(chip: chip)
             button.onPress = { [weak self] in self?.onChip?(chip) }
+            button.menuProvider = { [weak self, weak button] in
+                guard let self, let button else { return nil }
+                if case .picture(let picture) = chip { return self.pictureMenu?(picture.id, button) }
+                return self.menuProvider?()
+            }
             addSubview(button)
             return button
         }
@@ -1396,8 +1674,17 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         return found
     }
 
+    /// What hangs under a row: a line each for its PRs, its branch and its artifacts (when their pictures don't already
+    /// show them all), then the pictures side by side.
     static func chips(of row: ProjectThreadsModel.Row) -> [Chip] {
-        row.pullRequests.map(Chip.pullRequest) + (row.branch.map { [.branch($0)] } ?? []) + (row.artifacts > 0 ? [.artifacts(row.artifacts)] : [])
+        row.pullRequests.map(Chip.pullRequest) + (row.branch.map { [.branch($0)] } ?? [])
+            + (row.artifacts > row.pictures.count ? [.artifacts(row.artifacts)] : []) + row.pictures.map(Chip.picture)
+    }
+
+    /// (Roomier project page) The name alone; with its id while the search looks for it ("t3").
+    static func shownTitle(of row: ProjectThreadsModel.Row, query: String) -> String {
+        guard let id = row.threadID, ProjectThreadsSearch.words(query).contains(id) else { return row.name }
+        return row.title
     }
 
     static func highlighted(_ text: String, query: String, font: NSFont, color: AereTheme.Swatch) -> NSAttributedString {
@@ -1413,17 +1700,23 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     /// How many lines the status takes at `width` (0–2).
     static func statusLines(_ line: String, width: CGFloat) -> Int {
         guard !line.isEmpty else { return 0 }
-        let textWidth = max(60, width - textX - pad)
+        let textWidth = max(60, lineWidth(width) - 4)
         let measured = (line as NSString).boundingRect(with: NSSize(width: textWidth, height: 1000), options: [.usesLineFragmentOrigin],
-                                                       attributes: [.font: lineFont]).height
+                                                       attributes: [.font: lineFont, .paragraphStyle: lineParagraph]).height
         return measured > lineHeight * 1.5 ? 2 : 1
     }
 
-    /// The row's height at `width`: title, one or two status lines, and the chips line when there are chips.
+    /// The status line's room: it ends a little before the row does, except in a narrow panel.
+    private static func lineWidth(_ width: CGFloat) -> CGFloat { width - textX - pad - (width < 400 ? 0 : 20) }
+
+    /// The row's height at `width`: title, one or two status lines, and what hangs under them.
     static func height(for row: ProjectThreadsModel.Row, width: CGFloat) -> CGFloat {
-        var h: CGFloat = 10 + 18 + 3 + CGFloat(statusLines(row.line, width: width)) * lineHeight
-        if !chips(of: row).isEmpty { h += 6 + 20 }
-        return ceil(h + 12)
+        var h: CGFloat = top + titleHeight + 1 + CGFloat(statusLines(row.line, width: width)) * lineHeight
+        let chips = chips(of: row)
+        let lines = chips.filter { !$0.isPicture }.count
+        h += CGFloat(lines) * (leafGap + leafHeight)
+        if lines < chips.count { h += leafGap + pictureSize.height }
+        return ceil(h + bottom) + (row.group == .needsYou ? redGap : 0)
     }
 
     // MARK: Glyphs
@@ -1441,7 +1734,14 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         return path
     }
 
-    var glyphRect: CGRect { CGRect(x: Self.pad, y: 11, width: 16, height: 16) }
+    var glyphRect: CGRect { CGRect(x: Self.pad, y: Self.top + 2, width: Self.glyphSide, height: Self.glyphSide) }
+
+    private static func tick(in box: CGRect) -> CGPath {
+        let tick = CGMutablePath()
+        tick.addLines(between: [CGPoint(x: box.midX - 3.5, y: box.midY + 0.2), CGPoint(x: box.midX - 1.1, y: box.midY + 2.8),
+                                CGPoint(x: box.midX + 3.5, y: box.midY - 2.6)])
+        return tick
+    }
 
     private func styleGlyph() {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
@@ -1457,19 +1757,24 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         switch row.group {
         case .working, .needsYou:
             glyph.path = nil
+        case .review:
+            // (Roomier project page) A green ring with a check: done, and yours to look at.
+            glyph.path = CGPath(ellipseIn: box.insetBy(dx: 1.8, dy: 1.8), transform: nil)
+            glyph.strokeColor = AereTheme.Swatch.review.cgColor(dark: dark)
+            glyph.lineWidth = 1.8
+            check.path = Self.tick(in: box)
+            check.strokeColor = glyph.strokeColor
+            check.lineWidth = 1.8
         case .idle:
             glyph.path = CGPath(ellipseIn: box.insetBy(dx: 2, dy: 2), transform: nil)
-            glyph.lineDashPattern = [1.5, 2.5]
+            glyph.lineDashPattern = [1.6, 3]
             glyph.strokeColor = AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
-            glyph.lineWidth = 1.4
+            glyph.lineWidth = 1.6
         case .resolved:
             glyph.path = CGPath(ellipseIn: box.insetBy(dx: 1, dy: 1), transform: nil)
             glyph.fillColor = AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
             glyph.strokeColor = nil
-            let tick = CGMutablePath()
-            tick.addLines(between: [CGPoint(x: box.midX - 3.2, y: box.midY + 0.2), CGPoint(x: box.midX - 1, y: box.midY + 2.5),
-                                    CGPoint(x: box.midX + 3.2, y: box.midY - 2.4)])
-            check.path = tick
+            check.path = Self.tick(in: box)
             check.strokeColor = AereTheme.Swatch.card.cgColor(dark: dark)
             check.lineWidth = 1.7
         }
@@ -1492,7 +1797,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         ring.strokeColor = AereTheme.Swatch.accent.cgColor(dark: dark)
         stamp.foregroundColor = AereTheme.Swatch.onInk.cgColor(dark: dark)
         stamp.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
-        stamp.frame = CGRect(x: box.maxX - 5, y: box.minY - 5, width: 12, height: 12)
+        stamp.frame = box.insetBy(dx: 0.5, dy: 0.5)
     }
 
     /// The ring and stamp, with no motion (Reduce Motion, or a question whose ring already played).
@@ -1550,7 +1855,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     /// (2026-12-16) The whole row is one button (title, preview, time): only its chips take their own clicks.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return chipButtons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) ? hit : self
+        return chipButtons.first(where: { hit === $0 || hit.isDescendant(of: $0) }) ?? self
     }
     override func mouseDown(with event: NSEvent) { dragStart = convert(event.locationInWindow, from: nil) }
     override func mouseUp(with event: NSEvent) {
@@ -1608,21 +1913,28 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         let x = Self.textX
         // Only as wide as what it says ("now", "5m", "12 Dec"): the title gets the rest of the row.
         let timeWidth = timeLabel.stringValue.isEmpty ? 0 : ceil(timeLabel.attributedStringValue.size().width) + 4
-        timeLabel.frame = NSRect(x: bounds.width - pad - timeWidth, y: 11, width: timeWidth, height: 15)
-        // After the title: 4 pt, the agent's logo (12 pt), and a gap before the time.
-        let titleRoom = timeLabel.frame.minX - (timeWidth > 0 ? 6 : 0) - x - 16
-        let titleWidth = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 4)
-        titleLabel.frame = NSRect(x: x, y: 9, width: max(20, titleWidth), height: 18)
-        logo.frame = NSRect(x: titleLabel.frame.maxX + 4, y: 12, width: 12, height: 12)
+        timeLabel.frame = NSRect(x: bounds.width - pad - timeWidth + (timeWidth > 0 ? 2 : 0), y: Self.top + 3, width: timeWidth, height: 17)
+        // At the right, in columns: the time, the agent's logo (14 pt), and the blue dot of one not looked at yet.
+        logo.frame = NSRect(x: timeLabel.frame.minX - (timeWidth > 0 ? 5 : 0) - 14, y: Self.top + 4, width: 14, height: 14)
+        let right = row.isUnread ? dotRect.minX : logo.frame.minX
+        titleLabel.frame = NSRect(x: x, y: Self.top + 1, width: max(20, min(right - 8 - x, ceil(titleLabel.attributedStringValue.size().width) + 4)),
+                                  height: 20)
         let lines = CGFloat(Self.statusLines(row.line, width: bounds.width))
-        lineLabel.frame = NSRect(x: x, y: 30, width: bounds.width - x - pad, height: lines * Self.lineHeight + 1)
-        var cx = x
-        let cy = lineLabel.frame.maxY + 6
-        for button in chipButtons {
-            let w = min(button.preferredWidth, bounds.width - pad - cx)
-            button.isHidden = w < 30
-            button.frame = NSRect(x: cx, y: cy, width: max(0, w), height: 20)
-            cx += w + 6
+        lineLabel.frame = NSRect(x: x, y: Self.top + Self.titleHeight + 1, width: Self.lineWidth(bounds.width), height: lines * Self.lineHeight)
+        // The leaves start at the words' ink.
+        let leafX = x + 2
+        var y = lineLabel.frame.maxY
+        for button in chipButtons where !button.chip.isPicture {
+            y += Self.leafGap
+            button.frame = NSRect(x: leafX, y: y, width: max(0, min(button.preferredWidth, bounds.width - pad - leafX)), height: Self.leafHeight)
+            y += Self.leafHeight
+        }
+        // As many pictures as fit, side by side.
+        var pictureX = leafX
+        for button in chipButtons where button.chip.isPicture {
+            button.isHidden = pictureX > leafX && pictureX + Self.pictureSize.width > bounds.width - pad + 2
+            button.frame = NSRect(origin: NSPoint(x: pictureX, y: y + Self.leafGap), size: Self.pictureSize)
+            pictureX += Self.pictureSize.width + Self.pictureGap
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1630,36 +1942,70 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         CATransaction.commit()
     }
 
+    /// The blue dot of a thread that finished since the person looked.
+    private var dotRect: CGRect { CGRect(x: logo.frame.minX - 7 - 8, y: Self.top + 7, width: 8, height: 8) }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let box = bounds.insetBy(dx: 8, dy: 2)
-        let seed = AereTheme.seed(for: row.title)
-        if row.group == .needsYou {
-            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed, wobble: 0.35, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark).copy(alpha: dark ? 0.16 : 0.08) ?? .clear)
-            ctx.fillPath()
-            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed, wobble: 0.35, outline: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(1.4)
-            ctx.strokePath()
-        } else if row.isSelected || hovering {
-            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed, wobble: 0.35, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: row.isSelected ? 0.32 : 0.16) ?? .clear)
+        var box = bounds.insetBy(dx: Self.inset, dy: 0)
+        let red = row.group == .needsYou
+        if red { box.size.height -= Self.redGap }
+        if red || row.isSelected || hovering {
+            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 12, seed: AereTheme.seed(for: row.title), wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor((red ? AereTheme.Swatch.accentTint : row.isSelected ? .field : .hover).cgColor(dark: dark))
             ctx.fillPath()
         }
+        if row.isUnread {
+            ctx.setFillColor(AereTheme.Swatch.unread.cgColor(dark: dark))
+            ctx.fillEllipse(in: dotRect)
+        }
+        drawBranches(ctx, dark: dark)
+    }
+
+    /// The line from the row's mark down to what hangs under it, with a small turn to each.
+    private func drawBranches(_ ctx: CGContext, dark: Bool) {
+        var stops = chipButtons.filter { !$0.chip.isPicture }.map(\.frame.midY)
+        if let picture = chipButtons.first(where: { $0.chip.isPicture }) { stops.append(picture.frame.midY) }
+        guard let last = stops.popLast() else { return }
+        let x = glyphRect.midX, end = Self.textX - 6
+        ctx.move(to: CGPoint(x: x, y: glyphRect.maxY + 6))
+        ctx.addLine(to: CGPoint(x: x, y: last - 7))
+        ctx.addQuadCurve(to: CGPoint(x: x + 7, y: last), control: CGPoint(x: x, y: last))
+        ctx.addLine(to: CGPoint(x: end, y: last))
+        for y in stops {
+            ctx.move(to: CGPoint(x: x, y: y))
+            ctx.addLine(to: CGPoint(x: end, y: y))
+        }
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
     }
 }
 
-/// A chip under a row: a PR ("#110", opens it) or a branch (copies it).
+extension ProjectThreadsRowView.Chip {
+    var isPicture: Bool { if case .picture = self { true } else { false } }
+}
+
+/// What hangs under a row: a PR ("#110 Merged", opens it), a branch (copies it), its artifacts (the shelf shows only them),
+/// or one artifact's small picture (opens it).
 final class ProjectThreadChipButton: FlippedDrawnView {
     let chip: ProjectThreadsRowView.Chip
     var onPress: (() -> Void)?
+    var menuProvider: (() -> NSMenu?)?
     private let label = NSTextField(labelWithString: "")
     /// (2026-12-16) The PR this chip opens, and its state when `gh` told it.
     private var pull: AereInlineRefs.Pull?
     private(set) var pullState: AerePullRequests.State?
     private var stateObserver: NSObjectProtocol?
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            styleLabel()
+            needsDisplay = true
+        }
+    }
 
     isolated deinit {
         if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
@@ -1675,6 +2021,8 @@ final class ProjectThreadChipButton: FlippedDrawnView {
         setAccessibilityValue(state.map { "\(pr.label), \($0.name)" } ?? pr.label)
         guard state != pullState else { return }
         pullState = state
+        styleLabel()
+        superview?.needsLayout = true  // "Merged" makes it wider
         needsDisplay = true
     }
 
@@ -1685,11 +2033,14 @@ final class ProjectThreadChipButton: FlippedDrawnView {
         case .pullRequest(let pr): "aere.threads.chip.pr.\(pr.number)"
         case .branch: "aere.threads.chip.branch"
         case .artifacts: "aere.threads.chip.artifacts"
+        case .picture(let picture): "aere.threads.chip.picture.\(picture.id.uuidString)"
         }
         ScribbleLabels.identify(self, id, label: chip.label)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityValue(chip.label)
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setAccessibilityElement(false)
         switch chip {
         case .pullRequest(let pr):
             toolTip = pr.url.map { "Open \($0.absoluteString)" } ?? "Copy \(pr.label)"
@@ -1703,72 +2054,115 @@ final class ProjectThreadChipButton: FlippedDrawnView {
                 refreshState()
             }
         case .branch(let branch): toolTip = "Copy \(branch)"
-        case .artifacts(let count):
-            toolTip = "Show its \(count == 1 ? "artifact" : "\(count) artifacts")"
-            setAccessibilityLabel(count == 1 ? "1 artifact" : "\(count) artifacts")
+        case .artifacts(let count): toolTip = "Show its \(count == 1 ? "artifact" : "\(count) artifacts")"
+        case .picture(let picture): toolTip = "Open \(picture.title)"
         }
-        label.stringValue = chip.label
-        label.font = AereTheme.nsBodyFont(size: 11, weight: .medium)
-        label.textColor = AereTheme.Swatch.ink.nsColor
-        label.lineBreakMode = .byTruncatingMiddle
-        label.setAccessibilityElement(false)
+        guard !chip.isPicture else { return }
+        styleLabel()
         addSubview(label)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var preferredWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 22 + 8 }
+    /// "#110" with its state in grey after it; a branch and a count in one weight. Underlined under the pointer.
+    private func styleLabel() {
+        guard !chip.isPicture else { return }
+        let isPull = if case .pullRequest = chip { true } else { false }
+        var ink: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 14, weight: isPull ? .medium : .regular),
+                                                  .foregroundColor: AereTheme.Swatch.ink.nsColor]
+        if hovering { ink[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        let text = NSMutableAttributedString(string: chip.label, attributes: ink)
+        if let pullState {
+            text.append(NSAttributedString(string: "  \(pullState.name)", attributes: [
+                .font: AereTheme.nsBodyFont(size: 14), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
+        }
+        label.attributedStringValue = text
+        needsLayout = true
+    }
+
+    /// Where the words start, after the mark.
+    private static let textX: CGFloat = 19
+
+    var preferredWidth: CGFloat {
+        chip.isPicture ? ProjectThreadsRowView.pictureSize.width : Self.textX + ceil(label.attributedStringValue.size().width) + 6
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func accessibilityPerformPress() -> Bool { onPress?(); return true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
     /// (Tests) Presses it.
     func performClick(_ sender: Any?) { onPress?() }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
     override func layout() {
         super.layout()
-        let h = ceil(label.fittingSize.height)
-        label.frame = NSRect(x: 20, y: (bounds.height - h) / 2, width: max(0, bounds.width - 26), height: h)
+        guard !chip.isPicture else { return }
+        label.frame = NSRect(x: Self.textX, y: (bounds.height - 18) / 2, width: max(0, bounds.width - Self.textX), height: 18)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let face = bounds.insetBy(dx: 0.5, dy: 0.5)
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 5, seed: AereTheme.seed(for: chip.label), wobble: 0.3, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1.1)
-        ctx.strokePath()
+        if case .picture(let picture) = chip { return drawPicture(picture, ctx: ctx, dark: dark) }
         if case .artifacts = chip {
-            ctx.addPath(ScribbleGlyph.note.path(in: CGRect(x: 2, y: bounds.midY - 9, width: 18, height: 18), seed: 3))
+            ctx.addPath(ScribbleGlyph.note.path(in: CGRect(x: -3, y: bounds.midY - 10, width: 20, height: 20), seed: 3))
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
-            ctx.setLineWidth(1.1)
+            ctx.setLineWidth(1.3)
             ctx.strokePath()
             return
         }
         if case .pullRequest = chip, pull != nil {
             // (2026-12-16) The PR mark, coloured by its state (grey until `gh` answers, or with no `gh`).
-            AgentPaneInlineLinks.image(.pull(pullState), side: 12).draw(in: NSRect(x: 5, y: bounds.midY - 6, width: 12, height: 12))
+            AgentPaneInlineLinks.image(.pull(pullState), side: 15).draw(in: NSRect(x: 0, y: bounds.midY - 7.5, width: 15, height: 15))
             return
         }
         // A small branch / pull mark.
-        let m = CGRect(x: 6, y: bounds.midY - 5, width: 10, height: 10)
+        let m = CGRect(x: 1, y: bounds.midY - 6, width: 12, height: 12)
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
-        ctx.setLineWidth(1.1)
-        ctx.strokeEllipse(in: CGRect(x: m.minX, y: m.minY, width: 3, height: 3))
-        ctx.strokeEllipse(in: CGRect(x: m.minX, y: m.maxY - 3, width: 3, height: 3))
-        ctx.strokeEllipse(in: CGRect(x: m.maxX - 3, y: m.maxY - 3, width: 3, height: 3))
-        ctx.move(to: CGPoint(x: m.minX + 1.5, y: m.minY + 3))
-        ctx.addLine(to: CGPoint(x: m.minX + 1.5, y: m.maxY - 3))
-        if case .pullRequest = chip {
-            ctx.move(to: CGPoint(x: m.maxX - 1.5, y: m.maxY - 3))
-            ctx.addLine(to: CGPoint(x: m.maxX - 1.5, y: m.minY + 2))
-            ctx.addLine(to: CGPoint(x: m.minX + 5, y: m.minY + 2))
+        ctx.setLineWidth(1.3)
+        ctx.setLineCap(.round)
+        ctx.strokeEllipse(in: CGRect(x: m.minX, y: m.minY, width: 3.4, height: 3.4))
+        ctx.strokeEllipse(in: CGRect(x: m.minX, y: m.maxY - 3.4, width: 3.4, height: 3.4))
+        let isBranch = if case .branch = chip { true } else { false }
+        // A branch ends at the top, a pull request comes down to the bottom.
+        let end = CGRect(x: m.maxX - 3.4, y: isBranch ? m.minY + 1 : m.maxY - 3.4, width: 3.4, height: 3.4)
+        ctx.strokeEllipse(in: end)
+        ctx.move(to: CGPoint(x: m.minX + 1.7, y: m.minY + 3.4))
+        ctx.addLine(to: CGPoint(x: m.minX + 1.7, y: m.maxY - 3.4))
+        if isBranch {
+            ctx.move(to: CGPoint(x: end.midX, y: end.maxY))
+            ctx.addQuadCurve(to: CGPoint(x: m.minX + 1.7, y: m.maxY - 4), control: CGPoint(x: end.midX, y: m.maxY - 4))
         } else {
-            ctx.move(to: CGPoint(x: m.maxX - 1.5, y: m.maxY - 3))
-            ctx.addQuadCurve(to: CGPoint(x: m.minX + 1.5, y: m.minY + 5), control: CGPoint(x: m.maxX - 1.5, y: m.minY + 4))
+            ctx.move(to: CGPoint(x: end.midX, y: end.minY))
+            ctx.addLine(to: CGPoint(x: end.midX, y: m.minY + 2))
+            ctx.addLine(to: CGPoint(x: m.minX + 6, y: m.minY + 2))
         }
+        ctx.strokePath()
+    }
+
+    /// The artifact's picture filling the tile, cut at the bottom as a page is.
+    private func drawPicture(_ picture: ProjectThreadsModel.Picture, ctx: CGContext, dark: Bool) {
+        let shape = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 11, cornerHeight: 11, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(shape)
+        ctx.clip()
+        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
+        ctx.fill(bounds)
+        if let image = AereArtifacts.artifact(picture.id).flatMap(ArtifactLook.picture) { ArtifactLook.fill(bounds, with: image) }
+        ctx.restoreGState()
+        ctx.addPath(shape)
+        ctx.setStrokeColor((hovering ? AereTheme.Swatch.inkSecondary : .rule).cgColor(dark: dark))
+        ctx.setLineWidth(1)
         ctx.strokePath()
     }
 }

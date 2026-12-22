@@ -40,6 +40,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var askSubmitter: AskAutoSubmitter?
     /// (Project Spaces, step 2) Watches threads and inboxes for the project section (BrowserWindowController+Projects).
     var projectObserver: NSObjectProtocol?
+    var pullStateObserver: NSObjectProtocol?
     /// (Flip side) A thread's chat with its "Pages it opened" column, filling the page card on a project's Agents side
     /// (BrowserWindowController+ProjectSides).
     var projectDeskStorage: ProjectDeskView?
@@ -3348,6 +3349,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         submitter?.cancel()
         if let projectObserver { NotificationCenter.default.removeObserver(projectObserver) }
         projectObserver = nil
+        if let pullStateObserver { NotificationCenter.default.removeObserver(pullStateObserver) }
+        pullStateObserver = nil
         downloadActivityBinding?.cancel()
         downloadActivityBinding = nil
         // (M15b) Extensions hear windows.onRemoved.

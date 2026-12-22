@@ -57,14 +57,14 @@ final class ProjectToolRowView: KeyedItemView {
     var onCheck: (() -> Void)?
     var onSwitch: ((Bool) -> Void)?
     var isReadOnly = false
-    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let lineLabel = ScribbleLabels.body("", size: 11.5)
-    private let detailLabel = ScribbleLabels.body("", size: 11)
+    private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
+    private let lineLabel = ScribbleLabels.body("", size: 13)
+    private let detailLabel = ScribbleLabels.body("", size: 12.5)
     let moreButton: ScribbleIconButton
     private let baseID: String
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
-    static let preferredHeight: CGFloat = 58
+    static let preferredHeight: CGFloat = 68
 
     init(item: ProjectContextView.ToolItem, identifier: String) {
         self.item = item
@@ -147,9 +147,9 @@ final class ProjectToolRowView: KeyedItemView {
         let x: CGFloat = 36
         let right = bounds.width - 34
         moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
-        nameLabel.frame = NSRect(x: x, y: 5, width: right - x - 4, height: 18)
-        lineLabel.frame = NSRect(x: x, y: 23, width: right - x - 4, height: 15)
-        detailLabel.frame = NSRect(x: x, y: 39, width: right - x - 4, height: 14)
+        nameLabel.frame = NSRect(x: x, y: 6, width: right - x - 4, height: 21)
+        lineLabel.frame = NSRect(x: x, y: 27, width: right - x - 4, height: 18)
+        detailLabel.frame = NSRect(x: x, y: 45, width: right - x - 4, height: 17)
     }
 
     override func draw(_ dirtyRect: NSRect) {
