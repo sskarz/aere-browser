@@ -119,6 +119,7 @@ browser/
 │       ├── apps-2026-12-10.md       # (Gap round 2) Apps area: web apps / Add to Dock (v28), search suggestions as you type, Touch ID lock for private windows; lessons #1300–#1344
 │       ├── m18-agents-plan.md       # M18 Agentic browsing plan (MCP server + CLI, Agent profile, grants, Agent pane over ACP)
 │       ├── m18-agents-groundwork.md # (M18 Phase 0) Schema v29, AereAgentKit + aere helper, identity / socket rules, Agents core, hook table (marking slots, navigation gate, input / stop, never sleep, autofill off, hidden Agent profile, per-tab and agent page-world scripts), ai-guard rule, reserved lessons / slots
+│       ├── agent-reach.md          # (2026-12-22) Agents do more with fewer calls: what a read reaches, elements by name, hover / drag / double click, page in the navigate answer
 │       ├── m18-agent-driver.md      # (M18 Phase 1) Snapshot format (modes, ref letters, folds, diffs), frames, screenshots, actions / waits / developer data, measured speeds, lessons #1450–#1474 + #1560–#1567; finish round: `<details>` in reads and find (#1550–#1552, #1557)
 │       ├── m18-agent-safety.md      # (M18 Phase 2) Sessions, Agent profile, marking, take over / Stop, grants, enforcement, hard blocks, audit log, QA; lessons #1475–#1499
 │       ├── m18-agent-settings.md    # (M18 Phase 4) Settings ▸ Agents (ids, keys, rules), detector, Connect, onboarding row, credentials (Keychain, sign-ins, unverified services), Active sessions, Allowed agents (#1555); lessons #1500–#1524 + #1568

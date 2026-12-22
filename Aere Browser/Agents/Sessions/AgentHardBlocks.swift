@@ -97,9 +97,11 @@ nonisolated enum AgentHardBlocks {
         /// Query item names that must all be present (OAuth `/authorize?response_type=…&client_id=…`).
         var query: [String] = []
         var reason: String
+        /// (2026-12-22, Sanskar's call) A shop's checkout: opened with the person's OK for each order (`AgentSafety+Checkout.swift`).
+        var isCheckout = false
     }
 
-    static let payment = "payment and checkout pages are never opened by agents; ask the user to pay themselves (handoff)"
+    static let payment = "payment pages like this are never opened by agents; ask the user to pay themselves (handoff)"
     static let oauth = "OAuth consent screens are never opened by agents; ask the user to approve it themselves (handoff)"
     static let security = "account security pages are never opened by agents; ask the user to change them themselves (handoff)"
     static let store = "extension and app stores are never opened by agents; ask the user to install things themselves"
@@ -107,14 +109,16 @@ nonisolated enum AgentHardBlocks {
     /// THE table (docs/features/m18-agent-safety.md "Hard blocks"). Matched against the lower-cased host and path.
     static let rules: [Rule] = [
         // Checkout and payment.
-        Rule(path: "/checkout", reason: payment),
+        Rule(path: "/checkout", reason: payment, isCheckout: true),
+        Rule(path: "/checkouts", reason: payment, isCheckout: true),  // Shopify
+        Rule(path: "/gp/buy", reason: payment, isCheckout: true),  // Amazon
         Rule(path: "/payment", reason: payment),
         Rule(path: "/payments", reason: payment),
         Rule(path: "/pay/", reason: payment),
         Rule(path: "/billing", reason: payment),
-        Rule(path: "/cart/checkout", reason: payment),
-        Rule(host: "checkout.stripe.com", reason: payment),
-        Rule(host: "buy.stripe.com", reason: payment),
+        Rule(path: "/cart/checkout", reason: payment, isCheckout: true),
+        Rule(host: "checkout.stripe.com", reason: payment, isCheckout: true),
+        Rule(host: "buy.stripe.com", reason: payment, isCheckout: true),
         Rule(host: "pay.google.com", reason: payment),
         Rule(host: "www.paypal.com", path: "/checkoutnow", anchored: true, reason: payment),
         // OAuth consent.
@@ -156,18 +160,81 @@ nonisolated enum AgentHardBlocks {
         guard scheme == "http" || scheme == "https" else {
             return scheme == "file" ? "local files are never opened by agents" : "\(scheme.isEmpty ? "this" : scheme + ":") address is never opened by agents (only http and https)"
         }
-        guard var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else {
-            return "this address has no host"
+        guard let host = matchableHost(url) else { return "this address has no host" }
+        return rulesHit(by: url, host: host).first?.reason
+    }
+
+    /// (2026-12-22) Whether `url` is a shop's checkout, which the person may allow order by order. Never when any other rule
+    /// has it too (a wallet, an OAuth consent or a security page whose path says "checkout"), and never on a banking, health
+    /// or government site.
+    static func isCheckout(_ url: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = matchableHost(url), !isWatchModeHost(host) else { return false }
+        let hits = rulesHit(by: url, host: host)
+        guard hits.contains(where: \.isCheckout), hits.allSatisfy({ $0.isCheckout || ($0.reason == payment && $0.host == nil) }) else { return false }
+        if hits.contains(where: { $0.isCheckout && $0.host != nil }) { return true }
+        // "/checkout/payment" is a step of a checkout; "/billing/checkout" and "/account/payment" are an account's settings: a
+        // payment word only counts as the checkout's own after it.
+        let segments = Self.segments(url)
+        guard let start = segments.indices.first(where: { index in
+            hits.contains { $0.isCheckout && Self.starts(segments[index...], with: $0.path ?? "") }
+        }) else { return false }
+        let before = "/" + segments[..<start].joined(separator: "/") + "/"
+        return !rules.contains { !$0.isCheckout && $0.host == nil && matches($0, host: host, path: before, queryNames: []) }
+    }
+
+    private static func segments(_ url: URL) -> [String] {
+        matchablePath(URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? url.path).split(separator: "/").map(String.init)
+    }
+
+    private static func starts(_ segments: ArraySlice<String>, with path: String) -> Bool {
+        let wanted = path.split(separator: "/").map(String.init)
+        return !wanted.isEmpty && Array(segments.prefix(wanted.count)) == wanted
+    }
+
+    /// (2026-12-22) Whether a checkout address says the order was placed ("/checkout/order-received/12", "…/thank-you").
+    static func isOrderConfirmation(_ url: URL) -> Bool {
+        segments(url).contains { segment in
+            let name = segment.split(separator: ".").first.map(String.init) ?? segment  // "success.html"
+            let words = name.split { !$0.isLetter }.map(String.init)
+            if words.contains(where: Self.placedWords.contains) { return true }
+            // Only as the last word: "order-complete" is over, "complete-order" is the page with the button.
+            return words.last.map(Self.placedEndings.contains) ?? false
         }
+    }
+
+    private static let placedWords: Set<String> = ["thank", "thanks", "thankyou", "success", "successful", "confirmation", "receipt",
+                                                   "orderreceived", "danke", "merci", "gracias", "grazie", "obrigado", "bedankt"]
+    private static let placedEndings: Set<String> = ["complete", "completed", "confirmed", "finish", "finished", "done", "placed", "received"]
+
+    /// (2026-12-22) A payment company's own checkout host (`checkout.stripe.com`).
+    static func isCheckoutHost(_ url: URL) -> Bool {
+        guard let host = matchableHost(url) else { return false }
+        return rules.contains { $0.isCheckout && $0.host != nil && matches($0, host: host, path: "/", queryNames: []) }
+    }
+
+    /// (2026-12-22) Which checkout this is, where the address says so: Shopify's `/checkouts/cn/<id>`, a Stripe payment page (one
+    /// host for every shop). Nil when it doesn't.
+    static func checkoutID(_ url: URL) -> String? {
+        let parts = segments(url)
+        if isCheckoutHost(url) { return parts.joined(separator: "/") }
+        guard let start = parts.firstIndex(of: "checkouts") else { return nil }
+        return parts[(start + 1)...].first { $0.count >= 16 }
+    }
+
+    /// Lower-cased, without the final dot; nil when there is none.
+    private static func matchableHost(_ url: URL) -> String? {
+        guard var host = url.host(percentEncoded: false)?.lowercased() else { return nil }
         // (Security audit 2026-12-12) A fully qualified name ends in a dot (`checkout.stripe.com.`, `appleid.apple.com.`):
         // the same site, which DNS and WebKit load, but it matched no host rule. `AgentOrigin` already drops the dot.
         while host.hasSuffix(".") { host.removeLast() }
-        guard !host.isEmpty else { return "this address has no host" }
+        return host.isEmpty ? nil : host
+    }
+
+    private static func rulesHit(by url: URL, host: String) -> [Rule] {
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let path = Self.matchablePath(components?.path ?? url.path)
         let queryNames = Set((components?.queryItems ?? []).map { $0.name.lowercased() })
-        for rule in rules where matches(rule, host: host, path: path, queryNames: queryNames) { return rule.reason }
-        return nil
+        return rules.filter { matches($0, host: host, path: path, queryNames: queryNames) }
     }
 
     /// (Review round, #1675) The path as the rules see it: lower-cased, each segment cut at its first `;` (matrix

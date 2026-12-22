@@ -290,7 +290,71 @@ function secretKind(el) {
   return (k === 'password' || k === 'card' || k === 'oneTimeCode') ? k : null;
 }
 function readText(el) { return kindOf(el) === 'editable' ? (el.textContent || '') : String(el.value == null ? '' : el.value); }
-function prepareText(ref, head, willKey) {
+// (2026-12-22) Typing can also add to a field (`append`) or change one passage of it (`replace`, with the old words): what
+// to select instead of everything. Whitespace is matched loosely, as a snapshot shows it; the words must be there once.
+function loosely(text) {
+  let out = '';
+  const at = [];
+  for (let i = 0; i < text.length; i++) {
+    if (/[\u200b\u00ad]/.test(text[i])) continue;
+    if (/\s/.test(text[i])) { if (out.endsWith(' ')) continue; out += ' '; } else { out += text[i]; }
+    at.push(i);
+  }
+  return { out, at };
+}
+function passage(text, wanted) {
+  const { out, at } = loosely(text), want = norm(wanted);
+  if (!want) return { reason: 'no-match' };
+  const first = out.indexOf(want);
+  if (first < 0) return { reason: 'no-match' };
+  if (out.indexOf(want, first + 1) >= 0) return { reason: 'many' };
+  return { start: at[first], end: at[first + want.length - 1] + 1 };
+}
+function selectPart(el, kind, edit) {
+  if (kind === 'text') {
+    const value = String(el.value || '');
+    const part = edit.mode === 'append' ? { start: value.length, end: value.length } : passage(value, edit.old);
+    if (part.reason) return part;
+    try { el.setSelectionRange(part.start, part.end); return { ok: true, start: part.start, end: part.end }; } catch {
+      // An email or number field has no text selection: the whole value goes in again with the change made.
+      try { el.select(); } catch {}
+      return { ok: true, start: 0, end: value.length, before: value.slice(0, part.start), after: value.slice(part.end) };
+    }
+  }
+  const range = D.createRange(document), selection = getSelection();
+  if (edit.mode === 'append') {
+    let last = el;
+    while (last.lastChild && !(last.lastChild.nodeType === 1 && /^(BR|IMG|HR|INPUT)$/.test(last.lastChild.nodeName))) last = last.lastChild;
+    if (last.nodeType === 3) range.setStart(last, last.length); else range.selectNodeContents(last);
+    range.collapse(false);
+  } else {
+    // Text nodes joined; a new block or line break between two of them counts as a space.
+    const nodes = [], walker = D.createTreeWalker(document, el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let text = '';
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === 1) {
+        if (n.nodeName === 'BR' || !/^inline/.test(getComputedStyle(n).display)) { if (text && !text.endsWith(' ')) text += ' '; }
+        continue;
+      }
+      nodes.push({ n, at: text.length });
+      text += n.nodeValue;
+    }
+    const part = passage(text, edit.old);
+    if (part.reason) return part;
+    const place = (offset, end) => {
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        if (nodes[i].at < offset || (!end && nodes[i].at === offset)) return [nodes[i].n, Math.min(offset - nodes[i].at, nodes[i].n.length)];
+      }
+      return [nodes[0].n, 0];
+    };
+    range.setStart(...place(part.start, false));
+    range.setEnd(...place(part.end, true));
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return { ok: true };
+}
+function prepareText(ref, head, willKey, edit) {
   arm();
   const el = A.element(ref);
   if (!el) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
@@ -300,7 +364,16 @@ function prepareText(ref, head, willKey) {
   if (secret) return { ok: false, reason: 'sensitive', field: secret };
   const active = deepActive();
   if (active !== el && !(active && el.contains && el.contains(active))) { try { el.focus({ preventScroll: true }); } catch {} }
-  if (kind === 'text') { try { el.select(); } catch { try { el.setSelectionRange(0, String(el.value || '').length); } catch {} } }
+  const partial = !!edit && edit.mode !== 'all';
+  let part = null;
+  if (partial) {
+    part = selectPart(el, kind, edit);
+    if (part.reason) return { ok: false, reason: part.reason, has: secretKind(el) ? '' : clean(readText(el), 200) };
+    if (part.before) head = part.before + head;
+    // What follows the change in a field that can't be edited in part goes in with it, so no last key is pressed.
+    if (part.before !== undefined && willKey) { head += edit.tail; willKey = false; }
+    if (part.after) head += part.after;
+  } else if (kind === 'text') { try { el.select(); } catch { try { el.setSelectionRange(0, String(el.value || '').length); } catch {} } }
   else { const r = D.createRange(document); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
   // Focus handlers run synchronously and can flip the field: ask again, and check what has focus now.
   secret = secretKind(el);
@@ -308,17 +381,21 @@ function prepareText(ref, head, willKey) {
   if (secret) return { ok: false, reason: 'sensitive', field: secret };
   const had = readText(el).length > 0;
   let usedFallback = false;
+  const whole = kind === 'text' ? String(el.value || '') : '';
   if (head.length > 0) {
     if (!D.execCommand('insertText', false, head)) {
       if (kind === 'text') {
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set;
-        setter.call(el, head); fire(el, ['input']); usedFallback = true;
+        // Only the selected part changes; the caret goes after it, where a last key press continues.
+        const cut = part || { start: 0, end: whole.length };
+        setter.call(el, whole.slice(0, cut.start) + head + whole.slice(cut.end)); fire(el, ['input']); usedFallback = true;
+        try { el.setSelectionRange(cut.start + head.length, cut.start + head.length); } catch {}
       }
     }
   } else if (!willKey && had) {
     D.execCommand('delete');
   }
-  return { ok: true, before: readText(el), fallback: usedFallback, focused: deepActive() === el, inputs: Object.assign({}, cnt) };
+  return { ok: true, before: readText(el), whole: part && part.before !== undefined, fallback: usedFallback, focused: deepActive() === el, inputs: Object.assign({}, cnt) };
 }
 // (Pen nib cursor) Where the typed text ends, in this frame's viewport (CSS px): the nib rests there after typing.
 // Measures only; never touches the DOM (an OffscreenCanvas, no document involved).
@@ -370,6 +447,121 @@ async function afterText(ref, tail, before, base) {
   }
   const text = readText(el);
   return { ok: true, value: (type === 'password' || secretKind(el)) ? null : text.slice(0, 200), length: text.length, type, fallback: !!fallback, inputs: Object.assign({}, cnt), caret: caretPoint(el) };
+}
+
+// ---- dragging (2026-12-22) ----
+// Where something is dropped on a target: its middle, or just inside its leading / trailing edge (`before` / `after`),
+// along the way the target and its neighbours are laid out (stacked, or side by side).
+function dropPoint(el, place) {
+  const r = el.getBoundingClientRect();
+  const l = Math.max(r.left, 0), t = Math.max(r.top, 0), right = Math.min(r.right, innerWidth), bottom = Math.min(r.bottom, innerHeight);
+  if (right - l < 1 || bottom - t < 1) return null;
+  const mid = { x: (l + right) / 2, y: (t + bottom) / 2 };
+  if (place !== 'before' && place !== 'after') return mid;
+  let beside = false;
+  const next = el.nextElementSibling || el.previousElementSibling;
+  if (next) { const n = next.getBoundingClientRect(); beside = n.top < r.bottom - 1 && n.bottom > r.top + 1; }
+  else {
+    // Alone in its list: how the list lays its items out.
+    const list = parentOf(el);
+    const style = list && list.nodeType === 1 ? getComputedStyle(list) : null;
+    if (style && /flex$/.test(style.display)) beside = style.flexDirection.startsWith('row');
+    else if (style && /grid$/.test(style.display)) beside = style.gridTemplateColumns.split(' ').length > 1;
+    else beside = /^inline/.test(getComputedStyle(el).display);
+  }
+  const inset = (size) => Math.min(6, size / 4);
+  if (beside) mid.x = place === 'before' ? l + inset(right - l) : right - inset(right - l);
+  else mid.y = place === 'before' ? t + inset(bottom - t) : bottom - inset(bottom - t);
+  return mid;
+}
+function draggableOf(el) {
+  for (let n = el; n; n = parentOf(n)) if (n.nodeType === 1 && n.getAttribute('draggable') === 'true') return n;
+  return null;
+}
+// How `ref` is dragged: 'html5' when the page made it (or something around it) draggable, else with the mouse.
+function dragKind(ref) {
+  const el = A.element(ref);
+  return el ? { ok: true, html5: !!draggableOf(el) } : { ok: false, reason: 'stale', nearest: A.nearest(ref) };
+}
+function dropAt(ref, place) {
+  const el = A.element(ref);
+  if (!el) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
+  const pt = dropPoint(el, place);
+  return pt ? { ok: true, x: pt.x, y: pt.y } : { ok: false, reason: 'offscreen' };
+}
+// HTML5 drag and drop, as the page sees it: WebKit only starts a real one from the user's own mouse (and it would carry
+// the real pointer along), so the page gets the same events in the same order, with one DataTransfer.
+async function dragHTML5(fromRef, toRef, place) {
+  arm();
+  const from = A.element(fromRef), to = A.element(toRef);
+  if (!from || !to) return { ok: false, reason: 'stale', missing: from ? 'to' : 'from', nearest: A.nearest(from ? toRef : fromRef) };
+  let source = draggableOf(from);
+  if (source && composedContains(source, to)) return { ok: false, reason: 'same' };
+  if (isDisabled(from)) return { ok: false, reason: 'disabled' };
+  const data = new DataTransfer();
+  const frame = () => new Promise((r) => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(go); setTimeout(go, 40); });
+  const send = (Type, name, target, pt, extra) => target.dispatchEvent(new Type(name, Object.assign({ bubbles: true, cancelable: true,
+    composed: true, view: window, clientX: pt.x, clientY: pt.y, screenX: pt.x + screenX, screenY: pt.y + screenY, button: 0, buttons: 1 }, extra)));
+  const drag = (name, target, pt, extra) => send(DragEvent, name, target, pt, Object.assign({ dataTransfer: data }, extra));
+  const start = pointFor(from) || { x: 0, y: 0 };
+  send(PointerEvent, 'pointerdown', from, start, { pointerId: 1, isPrimary: true, pointerType: 'mouse' });
+  send(MouseEvent, 'mousedown', from, start, { detail: 1 });
+  // Lists like SortableJS make an item draggable only once it is pressed.
+  source = source || draggableOf(from);
+  if (!source || composedContains(source, to)) {
+    send(PointerEvent, 'pointerup', from, start, { pointerId: 1, isPrimary: true, pointerType: 'mouse', buttons: 0 });
+    send(MouseEvent, 'mouseup', from, start, { detail: 1, buttons: 0 });
+    return { ok: false, reason: source ? 'same' : 'not-draggable' };
+  }
+  let accepted = false, over = null;
+  try {
+    if (!drag('dragstart', source, start)) return { ok: false, reason: 'refused' };
+    send(PointerEvent, 'pointercancel', from, start, { pointerId: 1, isPrimary: true, pointerType: 'mouse', buttons: 0 });
+    await frame();
+    // A few steps on the way, then the drop point again: lists make room while something is held over them.
+    for (let i = 1; i <= 4; i++) {
+      if (!to.isConnected) return { ok: false, reason: 'target-gone' };
+      const end = dropPoint(to, place) || start;
+      const pt = i < 3 ? { x: start.x + (end.x - start.x) * i / 3, y: start.y + (end.y - start.y) * i / 3 } : end;
+      const hit = hitAt(pt.x, pt.y);
+      const target = i < 3 ? hit : (hit && composedContains(to, hit) ? hit : to);
+      if (!target) continue;
+      drag('drag', source, pt);
+      if (target !== over) {
+        drag('dragenter', target, pt, { relatedTarget: over });
+        if (over) drag('dragleave', over, pt, { relatedTarget: target });
+        over = target;
+      }
+      accepted = !drag('dragover', target, pt);
+      await frame();
+    }
+    const end = dropPoint(to, place) || start;
+    if (accepted && over && over.isConnected) drag('drop', over, end, { buttons: 0 });
+    else if (over) drag('dragleave', over, end);
+  } finally {
+    if (source.isConnected) drag('dragend', source, start, { buttons: 0 }); else window.dispatchEvent(new DragEvent('dragend', { dataTransfer: data }));
+  }
+  return accepted ? { ok: true } : { ok: false, reason: 'not-a-target' };
+}
+// While the mouse drags something for the agent, WebKit must not start a drag of its own (a link, a picture, selected
+// text): that would be the system's, with the user's real pointer.
+// Off again, it answers whether the page wanted one: something it made draggable once the button was down.
+let stopDragGuard = null, pageWantedDrag = false;
+function guardDrag(on) {
+  if (stopDragGuard) { stopDragGuard(); stopDragGuard = null; }
+  if (!on) return pageWantedDrag;
+  arm();
+  pageWantedDrag = false;
+  const stop = (e) => {
+    const el = e.composedPath ? e.composedPath()[0] : e.target;
+    if (draggableOf(el && el.nodeType === 1 ? el : e.target)) pageWantedDrag = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  window.addEventListener('dragstart', stop, true);
+  const timer = setTimeout(() => { if (stopDragGuard) { stopDragGuard(); stopDragGuard = null; } }, 10000);
+  stopDragGuard = () => { clearTimeout(timer); window.removeEventListener('dragstart', stop, true); };
+  return true;
 }
 
 // ---- waits ----
@@ -485,10 +677,12 @@ function viewport() { return { w: innerWidth, h: innerHeight }; }
 
 // ---- cleanup ----
 const api = { probe, setValue, prepareText, afterText, awaitInput, settle, fingerprint, scrollBy, waitFor, viewport,
+  dragKind, dropAt, dragHTML5, guardDrag,
   inputs: () => Object.assign({}, cnt), epoch: () => epoch, watching: () => watching, observed: () => observed };
 Object.defineProperty(globalThis, '__aereAgentActions', { value: Object.freeze(api), configurable: true, enumerable: false, writable: false });
 A.onDisarm(() => {
   observer.disconnect();
+  guardDrag(false);
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
   for (const [name, fn] of listeners) { window.removeEventListener(name, fn, true); }
   try { delete globalThis.__aereAgentActions; } catch {}

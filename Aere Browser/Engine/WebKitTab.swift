@@ -84,6 +84,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var restoreContinuesAfterCancel = false
     /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
     private(set) var downloadedNavigationURLs: [URL] = []
+    /// (2026-12-22) The answer just now is a text file for the agent to read (`AgentNavigationHooks.openAsText`, once its bytes come).
+    private(set) var textFileURL: URL?
     /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
     private(set) var contextMenuDownloads = 0
     /// (Idle tabs) The downloads this page started (newest last, at most 8); see `hasDownloadInProgress`.
@@ -1399,7 +1401,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         assign(\.canGoForward, webView.canGoForward)
         assign(\.hasOnlySecureContent, webView.hasOnlySecureContent)
         assign(\.currentItemInitialURL, webView.backForwardList.currentItem?.initialURL)
+        let shownAddress = state.currentItemURL
         assign(\.currentItemURL, webView.backForwardList.currentItem?.url)
+        if state.agentControl != nil, state.currentItemURL != shownAddress { AgentNavigationHooks.addressDidChange?(self) }
         // (EN-3) WebKit's `url` is already a pending navigation's address while the old page is still on screen. Unless
         // the user asked for that address, the chrome keeps naming the page on screen until the new one commits (only
         // when the site would change: a same-site load shows its address at once, as before).
@@ -1844,8 +1848,15 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame { textFileURL = nil }
         // (M18) In an agent-controlled tab a response that would become a download asks the gate (downloads ask).
         if AgentNavigationHooks.applies(to: self), Self.becomesDownload(navigationResponse) {
+            // (2026-12-22) A text file the agent opened on a site it may read (a CSV export) is shown, not saved.
+            if navigationResponse.isForMainFrame, AgentNavigationHooks.openAsText != nil,
+               AgentNavigationHooks.showsAsText?(self, navigationResponse.response.url, navigationResponse.response.mimeType) == true {
+                textFileURL = navigationResponse.response.url
+                return decideNavigationResponsePolicy(navigationResponse, decisionHandler)
+            }
             let request = AgentNavigationRequest(kind: .download, url: navigationResponse.response.url,
                                                  pageURL: state.currentItemURL ?? webView.url,
                                                  isMainFrame: navigationResponse.isForMainFrame, sourceFrame: nil,
@@ -1940,6 +1951,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         ForceDark.navigationEndedWithoutCommit(self)
+        // (2026-12-22) The agent's text file: never one of the person's downloads.
+        if let url = textFileURL, url == navigationResponse.response.url, let open = AgentNavigationHooks.openAsText {
+            textFileURL = nil
+            open(self, download, navigationResponse.response)
+            return
+        }
         navigationDidBecome(download, url: navigationResponse.response.url)
     }
 

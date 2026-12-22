@@ -27,6 +27,8 @@ nonisolated enum AgentAttentionCaption {
         case .click:
             if let name = clean(refName) { return "Clicking “\(name)”" }
             return "Clicking"
+        case .hover: return "Pointing at something"
+        case .drag: return "Moving something"
         case .type: return "Typing into a field"
         case .fill: return "Filling in a form"
         case .select: return "Choosing an option"

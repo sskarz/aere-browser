@@ -6090,3 +6090,43 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CommandBarSuggestion.suggestions` (`answersStart`, `mentionRank`), `MeaningMatch.sharesSubject`, `TabsHistoryAnswerEngine.answers(for:)`.
 - **Fix / Mitigation:** Owner rule "Search first, except names": only an address, a visited site the text starts, or a command's name sits above the search. Answers go under Search and Ask; a command the text only mentions goes under the search. Pages found by meaning must share a word of the subject. Lesson: a guess about what was meant never takes Return away from what was typed.
 - **Verification:** `CommandBarCommandsUnitTests.testAQuestionIsSearchedFirstAndItsAnswersComeUnderIt`, `testKeywordPlusWordsSearchesFirstWithTheCommandUnderIt`, `CommandBarHistoryUnitTests.testPagesFoundByMeaningMustShareAWordOfTheSubject`, `AIExtrasE2ETests`, `LinksAIE2ETests.testBackfillCommandBarAndHistoryCard`.
+
+### 2334. Agents couldn't see a button inside a heading, or a card that only drags (2026-12-22)
+- **Area:** Agents, the page view (`read`, `find`)
+- **Symptom:** In the benchmark an agent never found the gear button beside an issue's title and failed the task; board cards and spreadsheet cells had no ref, so nothing could be done to them.
+- **Root Cause:** A heading was printed as its text and its children were never visited; refs went only to roles on a list of controls, so an element whose only behaviour is `draggable` or a grid's focus had none.
+- **Files / Symbols:** `AgentSnapshotScript.swift` (`headingParts`, `renderControls`, `isHandle`, `foldHandle`).
+- **Fix / Mitigation:** Controls in a heading are listed under it; draggable and focusable items get a ref. Lesson: when a page view leaves something out to be short, it may leave out text, never something that can be used.
+- **Verification:** `AgentDriverE2ETests.testReadReachesHeadingButtonsCellsAndDraggableCards`.
+
+### 2335. Opening a file's address kept an agent waiting 30 seconds (2026-12-22)
+- **Area:** Agents, `navigate`
+- **Symptom:** Opening a link to a .csv answered only after 30 s, with a timeout that said nothing about a file.
+- **Root Cause:** The load became a download, so the tab never showed a page and never failed; the wait looked only at the tab's loading state.
+- **Files / Symbols:** `AgentSession.waitForNavigation`, `fileInstead`; `AgentGateObserver` (signals the tab on a download).
+- **Fix / Mitigation:** The wait also ends on the gate's download event and says what became of it. The download question is unchanged. Lesson: a wait needs every way its event can end, not only success and failure.
+- **Verification:** `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`.
+
+### 2336. Names for elements, reviewed: a name took a neighbour's button, and a list of steps could reach a checkout (2026-12-22)
+- **Area:** Agents, naming an element instead of using its ref (found in review, never shipped)
+- **Symptom:** "Cancel" in "Order 2" pressed Order 1's Cancel when Order 2 had none; "Send" pressed "Don't send"; a batch whose first step opened `/checkout` could press a button there that its second step only named; a wrong name's error, quoting the page, went into the audit log.
+- **Root Cause:** Part of a name counted as the name, and "in" climbed to any ancestor with the words, the whole list included. A batch is authorized before it runs, and until then a step could only use a ref that already existed; a name made later pages reachable.
+- **Files / Symbols:** `AgentSnapshotScript.swift` (`locateOnce`, `homeFor`, `hasWords`); `AgentSession.naming`, `AgentLateStepCheck`, `AgentNamingFailure`; `AgentDriver.lateNamed`.
+- **Fix / Mitigation:** Whole names only, a row or section of its own, else an error that lists what is close. The page is authorized before it is searched, and a step named late is checked again when it runs. Lesson: whatever turns words into a thing to press must rather fail than pick; and a check made before a list of steps runs covers only what existed then.
+- **Verification:** `AgentDriverE2ETests.testANameNeverTakesSomethingElse`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`.
+
+### 2337. Shopify and Amazon checkouts weren't blocked for agents (2026-12-22)
+- **Area:** Agents, hard-blocked pages (found while making checkouts ask)
+- **Symptom:** "Agents never open a checkout" didn't hold on Shopify shops (`/checkouts/cn/…`) and Amazon (`/gp/buy/…`): with the shop allowed, an agent could go through them.
+- **Root Cause:** The rule was the path segment `/checkout`, matched whole, and nobody had listed how large shops spell theirs.
+- **Files / Symbols:** `AgentHardBlocks.rules`, `isCheckout`.
+- **Fix / Mitigation:** Both are rules now and, like every checkout, ask the person for each order. Lesson: test a protection with the addresses of the biggest real sites, not only with made-up ones.
+- **Verification:** `AgentSafetyUnitTests.testHardBlockedAddresses`, `testCheckoutsAreToldFromOtherPaymentPages`.
+
+### 2338. A checkout's text reached the agent before the person was asked, and a shown CSV couldn't be read (2026-12-22)
+- **Area:** Agents, checkouts and text files (found by the review of the change, before it was merged)
+- **Symptom:** In a shop that opens its checkout without a load, a click's reply carried the checkout page before the card, and after a Deny. One Allow could cover a second order when the app left the checkout and came back. A CSV the site sends as an attachment opened in the tab, but the agent got "not granted" or a script error.
+- **Root Cause:** Permission was checked when a call begins, and an action's reply describes the page as it is at the end. The Allow was only dropped at a load. WebKit sandboxes a document whose response says `Content-Disposition: attachment`, for every script world.
+- **Files / Symbols:** `AgentSafety+Checkout.swift` (`pageBlock`, `addressDidChange`), `AgentDriveGuard`, `AgentDriver.finishAction`, `AgentTextFile`.
+- **Fix / Mitigation:** The page is checked again before each input and before the reply; the pass follows the tab's address; the file's bytes are loaded as plain text. Lesson: a rule about a page must follow the page's address, not only its loads, and must be asked where text leaves, not only where a call enters.
+- **Verification:** `AgentSafetyE2ETests+Checkout`, `AgentSafetyUnitTests.testACheckoutPassCoversOneOrder`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`, `testNavigateReadsACSVExport`.

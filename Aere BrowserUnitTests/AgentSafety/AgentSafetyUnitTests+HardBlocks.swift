@@ -27,6 +27,105 @@ extension AgentSafetyUnitTests {
         XCTAssertFalse(AgentGrantLevel.read.covers(.act))
     }
 
+    /// (2026-12-22) What the person may allow order by order: a shop's checkout, and nothing another rule has too.
+    func testCheckoutsAreToldFromOtherPaymentPages() {
+        for text in ["https://shop.example/checkout", "https://shop.example/en/checkout/shipping", "https://shop.example/checkout/billing",
+                     "https://shop.example/checkouts/cn/abc", "https://shop.example/checkout/payment", "https://checkout.stripe.com/c/pay/abc",
+                     "https://shop.example/checkout;jsessionid=1", "http://127.0.0.1:9/cart/checkout"] {
+            XCTAssertTrue(AgentHardBlocks.isCheckout(URL(string: text)!), text)
+        }
+        for text in ["https://shop.example/cart", "https://shop.example/payment", "https://shop.example/account/payment/methods",
+                     "https://shop.example/pay/me/bob", "https://shop.example/billing/checkout", "https://shop.example/payments/checkout",
+                     "https://shop.example/billing", "https://shop.example/account/payments",
+                     "https://pay.google.com/checkout", "https://www.paypal.com/checkoutnow?token=1", "https://www.chase.com/checkout",
+                     "https://shop.example/checkout/oauth/authorize", "https://shop.example/checkout/settings/security",
+                     "https://appleid.apple.com/checkout", "file:///checkout", "https://shop.example/checkout-guide"] {
+            XCTAssertFalse(AgentHardBlocks.isCheckout(URL(string: text)!), text)
+        }
+        XCTAssertFalse(AgentSafety.isPlainText("text/html") || AgentSafety.isPlainText("image/svg+xml") || AgentSafety.isPlainText("text/xml")
+            || AgentSafety.isPlainText("application/xhtml+xml") || AgentSafety.isPlainText(nil))
+        XCTAssertTrue(AgentSafety.isPlainText("text/csv") && AgentSafety.isPlainText("application/json"))
+    }
+
+    /// An Allow lasts for its checkout, not for one that never opened.
+    func testACheckoutPassRunsOut() {
+        let now = Date()
+        var pass = AgentCheckoutPass(session: AgentSessionID(rawValue: "s"), origin: "https://shop.example", allowedAt: now,
+                                     openBy: now.addingTimeInterval(60))
+        let page = URL(string: "https://shop.example/checkout")!
+        XCTAssertTrue(pass.opens(page, now: now.addingTimeInterval(59)))
+        XCTAssertFalse(pass.opens(page, now: now.addingTimeInterval(61)))
+        pass.enter(page)
+        XCTAssertTrue(pass.opens(page, now: now.addingTimeInterval(600)))
+        XCTAssertTrue(pass.covers(page, .act, now: now.addingTimeInterval(600)))
+        XCTAssertFalse(pass.covers(page, .read, now: now.addingTimeInterval(16 * 60)))
+    }
+
+    /// One Allow is one order: after the confirmation page only that page is still covered, for reading, and another checkout's
+    /// address never is.
+    func testACheckoutPassCoversOneOrder() {
+        func url(_ text: String) -> URL { URL(string: text)! }
+        func pass() -> AgentCheckoutPass {
+            AgentCheckoutPass(session: AgentSessionID(rawValue: "s"), origin: "https://shop.example", allowedAt: Date(),
+                              openBy: Date().addingTimeInterval(60))
+        }
+        var order = pass()
+        order.enter(url("https://shop.example/checkout"))
+        order.enter(url("https://shop.example/checkout/payment"))
+        XCTAssertTrue(order.covers(url("https://shop.example/checkout/payment"), .act))
+        let thanks = url("https://shop.example/checkout/order-received/12")
+        order.enter(thanks)
+        XCTAssertTrue(order.covers(thanks, .read))
+        XCTAssertFalse(order.covers(thanks, .act), "an offer on the confirmation page is another order")
+        XCTAssertFalse(order.covers(url("https://shop.example/checkout"), .read))
+        XCTAssertFalse(order.opens(url("https://shop.example/checkout")))
+
+        // An Allow for an offer on a confirmation page is over with that page.
+        var offer = pass()
+        offer.enter(thanks)
+        XCTAssertTrue(offer.covers(thanks, .act))
+        offer.enter(url("https://shop.example/checkout"))
+        XCTAssertFalse(offer.covers(url("https://shop.example/checkout"), .act))
+
+        // The form that places the order is on its way: read, but don't press again; a confirmation opens, a new checkout doesn't.
+        var sent = pass()
+        sent.enter(url("https://shop.example/checkout"))
+        sent.leavingSince = Date()
+        XCTAssertTrue(sent.covers(url("https://shop.example/checkout"), .read))
+        XCTAssertFalse(sent.covers(url("https://shop.example/checkout"), .act))
+        XCTAssertTrue(sent.opens(thanks))
+        XCTAssertFalse(sent.opens(url("https://shop.example/checkout")))
+
+        var shopify = pass()
+        shopify.enter(url("https://shop.example/checkout"))
+        shopify.enter(url("https://shop.example/checkouts/cn/aaaaaaaaaaaaaaaaaaaaaaaa/information"))
+        XCTAssertTrue(shopify.opens(url("https://shop.example/checkouts/cn/aaaaaaaaaaaaaaaaaaaaaaaa/payment")))
+        XCTAssertFalse(shopify.opens(url("https://shop.example/checkouts/cn/bbbbbbbbbbbbbbbbbbbbbbbb")))
+        var stripe = pass()
+        stripe.enter(url("https://buy.stripe.com/one"))
+        XCTAssertFalse(stripe.covers(url("https://buy.stripe.com/two"), .read), "another shop's payment page")
+    }
+
+    func testOrderConfirmationAddresses() {
+        for path in ["order-received/12", "thank-you", "thank_you", "thankyou.php", "success.html", "order-success", "finish", "thanks", "done",
+                     "order-complete", "onepage/success"] {
+            XCTAssertTrue(AgentHardBlocks.isOrderConfirmation(URL(string: "https://shop.example/checkout/\(path)")!), path)
+        }
+        for path in ["", "shipping", "payment", "complete-order", "review", "confirm", "information"] {
+            XCTAssertFalse(AgentHardBlocks.isOrderConfirmation(URL(string: "https://shop.example/checkout/\(path)")!), path)
+        }
+    }
+
+    /// What Aere does to an address before it loads (https first, tracking parameters out) keeps it the agent's own load.
+    func testTheAgentsOwnLoadIsRecognized() {
+        func same(_ url: String, _ asked: String) -> Bool { AgentSafety.isSameLoad(URL(string: url)!, asked: URL(string: asked)!) }
+        XCTAssertTrue(same("https://a.example/x.csv", "http://a.example/x.csv"))
+        XCTAssertTrue(same("https://a.example/x.csv?id=1", "https://a.example/x.csv?id=1&utm_source=y"))
+        XCTAssertFalse(same("http://a.example/x.csv", "https://a.example/x.csv"))
+        XCTAssertFalse(same("https://a.example/x.csv?id=2", "https://a.example/x.csv?id=1"))
+        XCTAssertFalse(same("https://a.example/y.csv", "https://a.example/x.csv"))
+    }
+
     func testHardBlockedAddresses() {
         let blocked = [
             "file:///etc/passwd", "about:config", "about:srcdoc", "data:text/html,hi", "javascript:alert(1)", "blob:http://a.example/1",
@@ -44,7 +143,7 @@ extension AgentSafetyUnitTests {
             "https://appleid.apple.com/account",
             "https://chromewebstore.google.com/detail/x", "https://chrome.google.com/webstore/detail/x",
             "https://addons.mozilla.org/en-US/firefox/", "https://microsoftedge.microsoft.com/addons/detail/x",
-            "http://127.0.0.1:9/checkout",
+            "http://127.0.0.1:9/checkout", "https://shop.example/checkouts/cn/abc", "https://www.amazon.com/gp/buy/spc/handlers/display.html",
         ]
         for text in blocked {
             let url = URL(string: text)!
