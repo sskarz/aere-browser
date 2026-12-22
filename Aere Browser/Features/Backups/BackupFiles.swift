@@ -80,6 +80,8 @@ nonisolated struct BackupManifest: Codable, Equatable, Sendable {
     var schemaVersion: Int
     var counts: Counts
     var files: [Entry]
+    /// (Sync) Until then a newer backup of the same day doesn't take this one's place. Set when the backup is the only way back.
+    var keepUntil: Date?
 
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
 
@@ -230,7 +232,7 @@ nonisolated enum BackupFiles {
     /// Copies the folders next to the snapshot, writes the settings, hashes everything, writes the manifest and
     /// renames `partial` to `final`. `partial` must already hold `aere.sqlite`.
     static func finishBackup(partial: URL, final: URL, storageRoot: URL, settingsPlist: Data?, snapshot: DatabaseSnapshotInfo,
-                             appVersion: String, now: Date) throws -> BackupListing {
+                             appVersion: String, now: Date, keepUntil: Date? = nil) throws -> BackupListing {
         let fileManager = FileManager.default
         // (#1212) A snapshot that fails its own check is never kept as a backup.
         try checkDatabase(partial.appendingPathComponent(databaseName), expectedSchema: snapshot.schemaVersion)
@@ -263,7 +265,7 @@ nonisolated enum BackupFiles {
         let manifest = BackupManifest(version: BackupManifest.currentVersion, appVersion: appVersion, created: now,
                                       schemaVersion: snapshot.schemaVersion,
                                       counts: .init(spaces: snapshot.spaces, notes: snapshot.notes, easels: snapshot.easels),
-                                      files: entries)
+                                      files: entries, keepUntil: keepUntil)
         do {
             try BackupManifest.encoder().encode(manifest)
                 .write(to: partial.appendingPathComponent(BackupManifest.fileName), options: .atomic)
@@ -425,7 +427,8 @@ nonisolated enum BackupFiles {
         // (#1222) A damaged folder neither takes a day's slot (it would push out the good backup of that day) nor is
         // deleted: Aere only deletes what it wrote and could verify; the list shows it greyed out.
         let listings = listBackups(in: root).filter { !$0.isDamaged && !takenOff.contains($0.name) }
-        let keep = namesToKeep(listings.map { ($0.name, $0.created, $0.bytes) }, protected: protected, maxBytes: maxBytes,
+        let promised = listings.filter { ($0.manifest?.keepUntil ?? .distantPast) > now }.map(\.name)
+        let keep = namesToKeep(listings.map { ($0.name, $0.created, $0.bytes) }, protected: protected.union(promised), maxBytes: maxBytes,
                                calendar: calendar)
         var removed: [String] = []
         for listing in listings where !keep.contains(listing.name) {

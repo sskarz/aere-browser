@@ -42,6 +42,7 @@
         {
           "target": "Aere Browser",
           "exclusions": [
+            "Aere_Browser+Sync.entitlements",
             "Aere_Browser.entitlements",
             "Info.plist",
           ],
@@ -136,9 +137,12 @@
         },
       ],
       "build-settings": {
+        "AERE_ENTITLEMENTS": "Aere Browser/Aere_Browser.entitlements",
+        "AERE_ICLOUD_ENVIRONMENT": "Development",
+        "AERE_PUSH_ENVIRONMENT": "development",
         "ASSETCATALOG_COMPILER_APPICON_NAME": "$(AERE_APP_ICON_$(AERE_FLAVOR))",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
-        "CODE_SIGN_ENTITLEMENTS": "Aere Browser/Aere_Browser.entitlements",
+        "CODE_SIGN_ENTITLEMENTS": "$(AERE_ENTITLEMENTS)",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
         "CURRENT_PROJECT_VERSION": "1",

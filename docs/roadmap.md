@@ -85,7 +85,7 @@ Owner's requests, run together with M14 as six streams (build → review → adv
 
 | Feature | Decision needed | Status |
 |---|---|---|
-| Sync between Macs | CloudKit (no server, Apple ID) or our own backend. What syncs: Spaces, pinned tabs, Boosts, Easels, Notes, settings. | Design written 2026-12-10 (`docs/features/sync-design.md`); **nothing built**, waits on the owner's CloudKit decision |
+| Sync between Macs | CloudKit (no server, Apple ID) or our own backend. What syncs: Spaces, pinned tabs, Boosts, Easels, Notes, settings. | First step built 2026-12-22 on the person's own iCloud (`docs/features/sync-design.md`); hidden until the builds have the iCloud entitlement, and not tried against real iCloud yet |
 | Shared Spaces and folders | Needs sync first, plus sharing rules. | A first step without a server is **done 2026-12-10**: share a Space, folder or Split View as a web page / Markdown / links and add it from a file or a shared page (gap round, shell). Live shared Spaces still need sync |
 | AI features (Arc Max style) | Decided 2026-12-04: on-device Apple Foundation Models only, off by default, never Private Cloud Compute (build check), battery rule for automatic work; the local MLX model deferred | **Done 2026-12-05** (M16a–d + Tidy quality round; `docs/features/m16-*.md`, architecture section 31, lessons #700–#759): AI foundation (engine seam, fake, queue, policy, budget, Settings ▸ AI, onboarding toggle, `tools/ai-guard.sh`); Tidy Tabs into Today folders (⌃⌘T, embeddings + one naming call, the Zen mod's validation / staleness / rollback, undo); Summarise Page (⌥⌘S); Ask in the find bar (grounded quotes); ⇧-hover link previews (credential-less, no local hosts); Command Bar "Ask <provider>" rows; history meaning index (schema v19). Extras done 2026-12-07 (`docs/features/m16-ai-extras.md`): Tidy Tab Titles, Tidy Downloads, Command Bar answers about tabs / History (retrieval only), Peek summary, AIQueue pending deadlines. Still open: the local MLX model (deferred by the owner) |
 
@@ -95,7 +95,7 @@ Done, three areas (`docs/features/shell-2026-12-10.md`, `privacy-2026-12-10.md`,
 - **Shell:** ⌃Tab recently-used switcher, Duplicate Tab, Handoff, Space icons, Space sharing without a server, developer mode for local pages, Favorites previews + unread badges, privacy surfaces (View ▸ Dark Appearance for This Site, "Not secure" caption, cleaned shared links).
 - **Privacy:** HTTPS-First with fallback, tracking-parameter stripping, reject-only cookie banners, per-site auto-play, per-site forced dark, Use Strong Password.
 - **System:** App Intents / Shortcuts, Focus filter, Spotlight (off by default), local profile backups with restore at next launch, Dia import, GitHub pull requests in Live Folders, on-device Space suggestions (off by default).
-- **Not built:** sync between Macs. Still a design only (`docs/features/sync-design.md`), waiting on the owner's CloudKit decision. Live shared Spaces and a "Hide other Spaces" Focus mode depend on it / on sidebar work and are open.
+- **Sync between Macs:** first step built 2026-12-22 (`docs/features/sync-design.md`). Live shared Spaces and a "Hide other Spaces" Focus mode depend on it / on sidebar work and are open.
 
 ## Gap round 2 (2026-12-10)
 

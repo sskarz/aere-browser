@@ -12,6 +12,8 @@ nonisolated extension ManagedItems {
         .init(source: .table("meta"), reason: "Aere’s own notes about its data file."),
         .init(source: .table("history_fts"), reason: "The search index of History. A page’s words go with the page."),
         .init(source: .table("notes_fts"), reason: "The search index of notes. A note’s words go with the note."),
+        .init(source: .table("sync_records"), reason: "What this Mac and the person’s iCloud last agreed on. The tabs, Spaces and settings in it have their own entries; Delete… in Settings ▸ Sync clears it."),
+        .init(source: .table("sync_state"), reason: "Whether sync is on, and where it left off. Settings ▸ Sync changes it."),
         .init(source: .table("privacy_report"), reason: "Counts of blocked trackers, kept 30 days. They go with Clear History… and Forget This Site."),
     ]
 
