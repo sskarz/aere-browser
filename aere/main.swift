@@ -40,9 +40,11 @@ if arguments == ["--version"] {
 let usage = """
 usage: aere mcp                           run the MCP server on stdin/stdout (for coding agents)
        aere <command> [args] [--tab <id>] [--json]
-  navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text]
-  find <query>                        click <ref>
-  type <ref> <text> [--submit]        fill <ref>=<value>...
+  navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text|full]
+  find <query>                        click <ref> [--double]
+  hover <ref>                         drag <ref> <onto ref> [--before|--after]
+  type <ref> <text> [--submit] [--append | --replace <old words>]
+  fill <ref>=<value>...
   select <ref> <value>...             key <key>
   scroll <up|down|left|right> [ref] [--amount N]
   wait <navigation|quiet|text|ref|time> [value] [--timeout S]
@@ -50,6 +52,7 @@ usage: aere mcp                           run the MCP server on stdin/stdout (fo
   batch <file.json|->                 console [--since N]      network [--since N]
   inspect <ref>                       handoff                  run <script.js|->
   close                               help
+  <ref>: one from read (b7), or a name: Save, 'button "Save"', '"Edit" in "Order 7"'
        aere script <file.js|-> | -e '<code>' [--timeout S]   several commands in one go (aere script --help)
        aere --version | --socket-path, and --socket <path> before anything else
 exit codes: 0 ok, 1 tool error, 2 not allowed, 3 Aere unreachable, 64 usage
