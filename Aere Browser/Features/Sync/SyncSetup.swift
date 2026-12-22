@@ -102,6 +102,13 @@ final class SyncSetup {
     func offerOnNewMac(in controller: BrowserWindowController) {
         guard let center = SyncCenter.shared, !center.isOn else { return }
         Task { [weak controller] in
+            // (Learn Aere) The five quick moves are in a window over this one, a note about Learn Aere follows them, and opening
+            // Learn Aere puts away what lies over the page.
+            while AereAppController.shared.browserControllers.contains(where: { $0.workspace.isPractice }) || controller?.rootView.overlay != nil
+                || controller?.rootView.subviews.contains(where: { $0.accessibilityIdentifier() == "aere.learnReminder" }) == true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard controller?.window != nil, SyncCenter.shared === center else { return }
+            }
             guard case let .join(preview, mac, lastChange) = await center.look(), preview.tabsInCloud > 0 || preview.spacesInCloud.count > 1,
                   let controller, controller.window != nil, controller.rootView.overlay == nil, !center.isOn, !isWorking else { return }
             let spaces = SyncText.count(preview.spacesInCloud.count, "Space"), tabs = SyncText.count(preview.tabsInCloud, "pinned tab")

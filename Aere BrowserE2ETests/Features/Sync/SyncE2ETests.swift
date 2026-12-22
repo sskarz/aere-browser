@@ -275,6 +275,49 @@ final class SyncE2ETests: AereE2ETestCase {
         let isIn = await waitUntil { self.mine.visibleSpaces.map(\.name).sorted() == ["Garden", "Home"] }
         XCTAssertTrue(isIn, SyncSetup.shared.message ?? "no message")
     }
+
+    /// (Learn Aere) Who picks the five quick moves on the last welcome page is asked after them, on their own window, and
+    /// neither "See Them All" nor Open on the note after them takes the question away.
+    func testTheOfferOnANewMacWaitsForTheFiveQuickMoves() async throws {
+        for seesAll in [true, false] {
+            let file = folder.appendingPathComponent("\(seesAll)/cloud.json")
+            let other = OtherMac(PracticeCloud(file: file))
+            other.pin("Winter Soups", "soup")
+            other.addSpace("Garden", with: [("Garden Planner", "garden")])
+            other.sync()
+            let controller = try launchOnboarding(scene: "done", extraArguments: ["--sync-practice-cloud=\(file.deletingLastPathComponent().path)",
+                                                                                 "--sync-mac-name=Mac mini"])
+            settle(controller)
+            let isOffered = await waitUntil { controller.rootView.cue.isShowing }
+            XCTAssertTrue(isOffered)
+            press("aere.cueCard.go", in: try onboardingWindow(controller))
+            _ = try await completeExit(controller)
+            let hasBegun = await waitUntil { self.app.browserControllers.contains { $0.workspace.isPractice && $0.cueCards.isShowing } }
+            XCTAssertTrue(hasBegun)
+            let practice = try XCTUnwrap(app.browserControllers.first { $0.workspace.isPractice })
+            let home = try XCTUnwrap(app.browserControllers.first { !$0.workspace.isPractice })
+            let window = try XCTUnwrap(home.window)
+            // Long enough for a card that doesn't wait: the pretend iCloud answers at once.
+            _ = await (try center).look()
+            XCTAssertNil(home.rootView.overlay, "Not behind the practice window")
+
+            // "See Them All" is on the last card; the walk listens for it on every one.
+            if seesAll { practice.cueCards.onOther?() } else { press("aere.cueCard.close", in: try XCTUnwrap(practice.window)) }
+            let isOver = await waitUntil { !self.app.browserControllers.contains { $0.workspace.isPractice } }
+            XCTAssertTrue(isOver)
+            if !seesAll {
+                _ = await (try center).look()
+                XCTAssertNil(home.rootView.overlay, "Not next to the note about Learn Aere")
+                press("aere.learnReminder.open", in: window)
+            }
+            XCTAssertTrue(home.isShowingLearn)
+            assertFits(try await card("aere.sync.newMacCard", in: window))
+            try shoot(seesAll ? "new-mac-after-moves" : "new-mac-after-note", window)
+            press("aere.sync.newMacCard.primary", in: window)
+            let isIn = await waitUntil { self.mine.visibleSpaces.contains { $0.name == "Garden" } }
+            XCTAssertTrue(isIn, SyncSetup.shared.message ?? "no message")
+        }
+    }
 }
 
 /// Another Mac of the same person, as small as it gets: a ledger and a list of things, without an app around it.
