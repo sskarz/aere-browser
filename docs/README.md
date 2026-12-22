@@ -99,6 +99,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [M18 bridge: socket, `aere` helper, MCP, CLI, one-click setup, real agents](features/m18-agent-bridge.md) ·
 [Agents do more with fewer calls: names instead of refs, drag, hover, whole pages in answers](features/agent-reach.md) ·
 [`aere script`: several browser steps in one call, only what the script prints comes back](features/agent-script.md) ·
+[a project's own tools (MCP servers only its chats load)](features/project-tools.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

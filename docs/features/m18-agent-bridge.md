@@ -91,6 +91,8 @@ One session per Connect key (#1662: client id `agent:<sha256>`, display name the
 
 `aere script` (2026-12-17) runs a JavaScript file in the helper whose `aere.*` calls are these commands, over one connection (wire mode `"script"`): with a key, in that key's session; without one, in a session for that connection only (`cli-script:<uuid>`), asked once and closed when the script ends. See `docs/features/agent-script.md`.
 
+`aere project-tool <id>` (2026-12-22) is how a project's own MCP servers start (wire mode `"tool"`): a chat key is accepted for it as for MCP, but never from outside the chat's agent program, because the answer holds that tool's keys. Aere writes it into its chats; it isn't in the usage. See `docs/features/project-tools.md`.
+
 | Command | Step |
 |---|---|
 | `navigate <url> [--new-tab]` | navigate |

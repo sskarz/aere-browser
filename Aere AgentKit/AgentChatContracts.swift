@@ -82,6 +82,9 @@ nonisolated public struct AgentChatMCPServer: Sendable, Equatable, CustomStringC
 
 nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     public var mcpServer: AgentChatMCPServer
+    /// (Project tools, 2026-12-22) The MCP servers the person added to this chat's project, beside Aere's own. Each runs
+    /// through the `aere` helper (`aere project-tool <id>`), so no agent is handed a tool's keys. Empty outside a project.
+    public var projectServers: [AgentChatMCPServer] = []
     /// The folder the user picked for this chat, or nil: then no file-system or terminal capability is offered and
     /// the agent's working directory is a fresh empty temporary folder.
     public var projectFolder: URL?
@@ -94,6 +97,9 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// MCP notes but doesn't act on them (Codex): sent as its developer instructions, before the person's own. Nil for
     /// every other agent and outside a project. Never anything the person or a page wrote.
     public var roleNote: String?
+
+    /// Aere's own server first, then the project's.
+    public var allServers: [AgentChatMCPServer] { [mcpServer] + projectServers }
 
     public init(mcpServer: AgentChatMCPServer, projectFolder: URL? = nil, model: String? = nil,
                 additionalDirectories: [URL] = []) {

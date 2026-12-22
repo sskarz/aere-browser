@@ -3873,6 +3873,8 @@ enum AgentPaneFeature {
                 _ = await sweepLeftoverCopies(madeBefore: launched)
                 // (Thread safety PR 2) Threads' branches already merged into the project's branch, with no copy on them.
                 _ = await ProjectThreadMerge.tidyMergedBranches()
+                // (Project tools) The keys of projects deleted just before Aere quit.
+                await ProjectKit.finishForgetting()
             }
         }
         ProjectSpaces.install()

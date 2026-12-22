@@ -222,9 +222,11 @@ class ScribbleDrawnButton: NSButton {
 /// A Scribble text input: a plain NSTextField inside a hand-drawn paper box. The identifier goes on the
 /// field itself, so tests type into it directly.
 final class ScribbleFieldBox: ScribbleDrawnView {
-    let field = NSTextField(string: "")
+    let field: NSTextField
 
-    init(identifier: String, placeholder: String) {
+    /// `isSecret`: what is typed shows as dots (a key).
+    init(identifier: String, placeholder: String, isSecret: Bool = false) {
+        field = isSecret ? NSSecureTextField(string: "") : NSTextField(string: "")
         super.init(frame: .zero)
         ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: placeholder)
         ScribbleLabels.identify(field, identifier, label: placeholder)

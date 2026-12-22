@@ -289,6 +289,8 @@ enum AereProjects {
         ProjectInbox.forget(id)
         // (Project memory) Its notes too.
         ProjectMemoryTool.forget(id)
+        // (Project tools) And its own tools, with their keys.
+        ProjectKit.forget(id)
         // (Play-test) And its rows in the recent chats, or they would show up among the chats outside projects.
         AgentPaneRecentChats.forget { $0.spaceID == id }
         ProjectSpaces.changed()

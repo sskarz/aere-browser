@@ -267,15 +267,14 @@ public actor CodexAppServerClient: AgentChatClient {
         return id
     }
 
-    /// What `thread/start` and `thread/resume` both carry: Aere's MCP server in the per-thread config, and the model
+    /// What `thread/start` and `thread/resume` both carry: Aere's MCP server and the project's in the per-thread config, and the model
     /// only when the person picked one.
     private nonisolated static func threadParams(_ options: AgentChatSessionOptions) -> [String: Any] {
-        let server = options.mcpServer
-        var params: [String: Any] = [
-            "config": ["mcp_servers": [server.name: [
-                "command": server.command, "args": server.arguments, "env": server.environment,
-            ] as [String: Any]]],
-        ]
+        var servers: [String: Any] = [:]
+        for server in options.allServers {
+            servers[server.name] = ["command": server.command, "args": server.arguments, "env": server.environment] as [String: Any]
+        }
+        var params: [String: Any] = ["config": ["mcp_servers": servers]]
         if let model = options.model, !model.isEmpty { params["model"] = model }
         return params
     }

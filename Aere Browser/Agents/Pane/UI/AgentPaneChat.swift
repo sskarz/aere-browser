@@ -1827,6 +1827,8 @@ final class AgentPaneChat {
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
+            // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
+            options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -1841,7 +1843,7 @@ final class AgentPaneChat {
                         let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
                     } ?? workplace.workingFolder?.path
-                    id = try await client.loadSession(resume.id, cwd: cwd, options: options)
+                    id = try await withoutSlowTools(&options) { try await client.loadSession(resume.id, cwd: cwd, options: $0) }
                     // Only now: when it can't be loaded, the chat's key is the new session's.
                     keepKey(of: resume.id)
                     guard phase == .starting else { return }
@@ -1879,7 +1881,7 @@ final class AgentPaneChat {
                         appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error, agent: choice.displayName)). This is a new one.",
                                             isProblem: true))
                     }
-                    id = try await client.newSession(options)
+                    id = try await withoutSlowTools(&options) { try await client.newSession($0) }
                     // A late row of the failed replay that came after the quiet wait goes too.
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
@@ -1897,7 +1899,7 @@ final class AgentPaneChat {
                                             isProblem: true))
                     }
                 }
-                id = try await client.newSession(options)
+                id = try await withoutSlowTools(&options) { try await client.newSession($0) }
             }
             guard phase == .starting else { return }
             agentSessionID = id
@@ -3743,9 +3745,12 @@ final class AgentPaneChat {
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
+                // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
+                options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
                 self.isWaking = true
                 self.historyLoadedSeen = false
-                _ = try await client.loadSession(agentSessionID, cwd: self.sessionCwd, options: options)
+                let cwd = self.sessionCwd
+                _ = try await self.withoutSlowTools(&options) { try await client.loadSession(agentSessionID, cwd: cwd, options: $0) }
                 guard self.phase == .starting else { return }
                 await self.waitForHistory()
                 self.isWaking = false
@@ -3773,6 +3778,23 @@ final class AgentPaneChat {
                 }
                 self.failWake("Couldn't pick this chat up again: \(why). Start a new chat to go on.")
             }
+        }
+    }
+
+    /// (Project tools, 2026-12-22) Some agents open a session only once its MCP servers answered. When that takes too long,
+    /// the chat goes on without the project's own: a slow tool must not cost the person the chat.
+    private func withoutSlowTools(_ options: inout AgentChatSessionOptions,
+                                  _ open: (AgentChatSessionOptions) async throws -> String) async throws -> String {
+        do {
+            return try await open(options)
+        } catch AgentChatError.timedOut(let method) {
+            guard !options.projectServers.isEmpty, phase == .starting else { throw AgentChatError.timedOut(method) }
+            options.projectServers = []
+            let id = try await open(options)
+            if phase == .starting {
+                appendEntry(.notice(text: "The project's tools took too long to start. This chat goes on without them.", isProblem: true))
+            }
+            return id
         }
     }
 
