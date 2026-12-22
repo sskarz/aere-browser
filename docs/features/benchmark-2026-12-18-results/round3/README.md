@@ -50,3 +50,7 @@ throwaway profiles or launch arguments, so there is nothing to put back in the o
   were finished by then. The script had also started MotionMark by mistake (a missing option, fixed); those partial rows
   are left out.
 - Zen and Dia have no restore launch in round 1: the restored window or tab was never seen.
+
+AI agent round: [`agents/agent-round.md`](agents/agent-round.md). Aere there is a Dev-flavor copy of beta 44 (5e09dfb) with
+PR 211 (e9445bc) merged, whose switch allows the task's own site in advance; Ardia is a copy of 0.2.52. Both were driven
+by Claude Code with the same model and effort. One try per task, so single results can be luck.
