@@ -2438,6 +2438,7 @@ final class AgentPaneChat {
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
     private func cancelAllPermissions(_ client: (any AgentChatClient)?) {
+        forgetForms()
         // (Decision cards) Questions Aere asked for the agent stay: they don't belong to a turn.
         let waiting = permissionQueue.filter { !localQuestions.contains($0.id) }
         guard !waiting.isEmpty else { return }
@@ -2460,6 +2461,58 @@ final class AgentPaneChat {
         answer(requestID: requestID, with: .answered(words))
     }
 
+    /// (Question card) ‹ and › on a question of a form: back to the one before (`.back`), or on with the answer it has
+    /// (`.keep`). The agent hears nothing of it: it gets the answers together at the end.
+    func moveInQuestions(requestID: String?, _ way: AgentChatPermissionAnswer, draft: AgentPaneQuestionDraft? = nil) {
+        guard let request = permissionQueue.first, request.id == requestID, let form = request.form, let question = request.question else { return }
+        switch way {
+        case .back where question.canGoBack:
+            formDrafts[form, default: [:]][question.position?.index ?? 0] = question.isSecret ? nil : draft
+            answer(requestID: requestID, with: way)
+        case .keep where question.wasAnswered: answer(requestID: requestID, with: way)
+        default: return
+        }
+    }
+
+    /// What the person had ticked or typed on this question when they went back from it.
+    func questionDraft(for request: AgentChatPermissionRequest) -> AgentPaneQuestionDraft? {
+        request.form.flatMap { formDrafts[$0]?[request.question?.position?.index ?? 0] }
+    }
+
+    /// Not sent and not saved: by form, then by the question's place.
+    private var formDrafts: [String: [Int: AgentPaneQuestionDraft]] = [:]
+
+    private func forgetForms() {
+        formAnswers = [:]
+        formDrafts = [:]
+        nextQuestionForm = nil
+    }
+
+    /// (Question card) What the person answered in forms that are still being asked: by form, then by the question's place.
+    private var formAnswers: [String: [Int: AgentPaneCard.Answered]] = [:]
+
+    /// The form whose next question is on its way: one of its questions was just answered (or the person went back), and
+    /// it isn't over.
+    private(set) var nextQuestionForm: String?
+
+    /// Remembers an answer, and with the form's last one says them all in a "You answered" card.
+    private func noteFormAnswer(_ answer: AgentChatPermissionAnswer, to question: AgentChatQuestion, of request: AgentChatPermissionRequest) {
+        guard answer != .back, answer != .cancelled else { return }
+        let form = request.form ?? request.id
+        formDrafts[form]?[question.position?.index ?? 0] = nil
+        if answer != .keep {
+            let labels = question.labels(for: answer)
+            // (SEC-B2) A secret, or what was typed for an MCP server's form, is never shown: only that it was answered.
+            let shown = question.hidesAnswer ? nil : labels.map { question.shown($0).map { AgentAttentionCaption.singleLine($0, limit: 400) } }
+            formAnswers[form, default: [:]][question.position?.index ?? 0] = AgentPaneCard.Answered(
+                topic: AgentAttentionCaption.singleLine(question.header ?? question.text, limit: 120), words: shown ?? [], isSkipped: labels == nil)
+        }
+        guard question.isLast, let answers = formAnswers.removeValue(forKey: form) else { return }
+        formDrafts[form] = nil
+        appendCard(AgentPaneCard(kind: .answered(agent: question.source ?? choice.displayName,
+                                                 answers: answers.keys.sorted().compactMap { answers[$0] })))
+    }
+
     private func answer(requestID: String?, with answer: AgentChatPermissionAnswer) {
         guard let request = permissionQueue.first, request.id == requestID else { return }
         let local = localQuestions.contains(request.id)
@@ -2471,9 +2524,14 @@ final class AgentPaneChat {
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
         if let question = request.question {
             let labels = question.labels(for: answer)
-            kind = labels == nil ? "skipped" : "answer"
+            nextQuestionForm = answer == .back || !question.isLast ? request.form : nil
+            kind = switch answer {
+            case .back: "back"
+            case .keep: request.form.flatMap { formAnswers[$0]?[question.position?.index ?? 0]?.isSkipped } == true ? "skipped" : "answer"
+            default: labels == nil ? "skipped" : "answer"
+            }
             // (SEC-B2) Nor what was typed for an MCP server's form: it may be a token the server asked for.
-            said = question.isSecret || question.source != nil ? nil : labels?.joined(separator: ", ")
+            said = question.hidesAnswer ? nil : (answer == .keep ? question.earlierAnswer : labels).map { question.shown($0).joined(separator: ", ") }
         }
         ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
         onChange?(.permission)
@@ -2483,6 +2541,7 @@ final class AgentPaneChat {
             if let question = request.question { deliverLocalAnswer(question, answer) }
             return
         }
+        if let question = request.question { noteFormAnswer(answer, to: question, of: request) }
         if let client { Task { await client.respond(to: request.id, with: answer) } }
     }
 
@@ -3175,6 +3234,7 @@ final class AgentPaneChat {
             }
             // (Decision cards) The agent waits on it now: ahead of questions Aere asked for it (`ask_person`), which
             // wait without holding the turn.
+            nextQuestionForm = nil
             let before = permissionQueue.first?.id
             let at = permissionQueue.firstIndex { localQuestions.contains($0.id) } ?? permissionQueue.endIndex
             permissionQueue.insert(request, at: at)
@@ -3233,6 +3293,7 @@ final class AgentPaneChat {
             // prompt's own failure path returns early and never reaches `endTurn`.
             let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none || holdBeforeMessage != .none
             turnStartedAt = nil
+            forgetForms()
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
@@ -3989,6 +4050,7 @@ final class AgentPaneChat {
         let waiting = permissionQueue
         permissionQueue = []
         localQuestions = []
+        forgetForms()
         if !waiting.isEmpty {
             for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
             ProjectCoordinator.permissionsChanged(self)

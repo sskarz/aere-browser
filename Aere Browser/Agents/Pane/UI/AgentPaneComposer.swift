@@ -513,6 +513,8 @@ final class AgentPaneComposerView: FlippedDrawnView {
     let hint = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10), swatch: .inkFaint, selectable: false)
     private(set) var fileChips: [AgentPaneFileChip] = []
     private(set) var tokens: [AgentPaneTokenView] = []
+    /// Something waits in the box: words, files, or a picked selection.
+    var hasContent: Bool { !textView.string.isEmpty || !fileChips.isEmpty || !tokens.isEmpty }
     var onRemoveFile: ((UUID) -> Void)? { didSet { fileChips.forEach { $0.onRemove = onRemoveFile } } }
     var onRemoveToken: ((AgentPaneChipKind) -> Void)?
     var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }

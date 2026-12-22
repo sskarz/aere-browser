@@ -330,7 +330,7 @@ extension AgentPaneController {
             } else if action.hasPrefix(AwaySummaryRow.threadAction) {
                 openThread(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count))))
             }
-        case .catchUp, .reportedBack:
+        case .catchUp, .reportedBack, .answered:
             break
         case .projectServers:
             // (PR MCP servers & skills) The answer goes to the chat that asked, which then starts Claude Code.

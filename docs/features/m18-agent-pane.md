@@ -105,6 +105,7 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 | `Agents/Pane/UI/AgentPaneTranscript.swift` | Transcript rows (user, reply, notice, condensed activity), plan checklist. |
 | `Agents/Pane/UI/AgentPaneContext.swift` | Context chips: what is gathered, what is refused, audit row, history switch per agent. |
 | `Agents/Pane/UI/AgentPanePermissionCard.swift` | The agent's permission question as a guarded card. |
+| `Agents/Pane/UI/AgentPaneQuestionCard.swift`, `AgentQuestionParts.swift`, `AgentPaneAnswersRow.swift` | The agent's own question in the message box's place, its rows, and "You answered" afterwards (`coordinator-inbox.md` §4). |
 | `Agents/Pane/UI/AgentPaneDivider.swift` | `AgentPaneWidth` (default 360, 280–720 pt), `aere.agentPane.width`, the divider. |
 | `Agents/Settings/AgentsPaneSection.swift` | Settings ▸ Agents ▸ "Agent pane". |
 | `BrowserShell/BrowserRootView.swift` | Room for the pane beside the card, its display-link motion. |

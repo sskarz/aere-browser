@@ -9,6 +9,8 @@
 //  `aere.agentPane.permission.<kind>` (kind = the option's kind, e.g. allow_once, reject_once; a repeated kind gets
 //  `.2`). Esc while it is up cancels the turn (the question is answered `.cancelled`), in the pane controller.
 //
+//  The agent's own questions (choices, words) are `AgentPaneQuestionCard`, which shares this card's guard.
+//
 //  Grants to read / act on sites are NOT asked here: those are Aere's own `AgentGrantCardView` on the agent's tab.
 //
 
@@ -16,35 +18,27 @@ import AereAgentKit
 import AppKit
 import Foundation
 
-final class AgentPanePermissionCard: ScribbleDrawnView {
+class AgentPanePermissionCard: ScribbleDrawnView {
     /// How long a card ignores its buttons after it appeared or moved (tests lower it, never below zero).
     nonisolated(unsafe) static var answerGuardDelay: TimeInterval = 0.5
 
     let request: AgentChatPermissionRequest
     var onAnswer: ((String) -> Void)?
-    /// (Decision cards) A question answered with several choices or the person's own words.
-    var onWords: (([String]) -> Void)?
-    /// (Decision cards) The person's own answer, when the question takes one.
-    private(set) var otherField: NSTextField?
-    /// (Decision cards) The choices picked so far (several may be).
-    private(set) var picked: Set<Int> = []
-    private var sendButton: ScribbleNSButton?
     private(set) var ignoredEarlyPresses = 0
     private var shownAt = ProcessInfo.processInfo.systemUptime
     private var lastWindowOrigin: NSPoint?
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
-    private(set) var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
+    /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
+    var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
     private var cardRect: NSRect = .zero
 
     /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
     init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
         self.request = request
         super.init(frame: .zero)
-        if let question = request.question {
-            setUpQuestion(question, agentName: agentName)
-            return
-        }
+        // (Question card) `AgentPaneQuestionCard` draws a question.
+        guard request.question == nil else { return }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
         let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
         let title = shown.title
@@ -87,80 +81,6 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // MARK: Questions (Decision cards)
-
-    /// The agent's own question: its choices as buttons (one press answers; several are toggled, then Send), Skip, and
-    /// a field for the person's own words when the question takes them. Ids `aere.agentPane.question.choice.<n>`,
-    /// `.skip`, `.send`, `.other`.
-    private func setUpQuestion(_ question: AgentChatQuestion, agentName: String) {
-        // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the agent.
-        let asker = question.source.map { "\(AgentAttentionCaption.singleLine($0, limit: 60)) (a tool \(agentName) uses)" } ?? agentName
-        var title = "\(asker) asks: \(AgentAttentionCaption.singleLine(question.text, limit: 300))"
-        if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
-        ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
-        setAccessibilityValue(title)
-        titleLabel.stringValue = title
-        titleLabel.font = AereTheme.nsTitleFont(size: 14, weight: .bold)
-        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
-        titleLabel.maximumNumberOfLines = 5
-        var detail = question.header ?? ""
-        if question.multiSelect { detail += detail.isEmpty ? "Pick any." : " · Pick any." }
-        detailLabel.stringValue = detail
-        detailLabel.font = AereTheme.nsBodyFont(size: 11.5)
-        detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailLabel.maximumNumberOfLines = 2
-        detailLabel.isHidden = detail.isEmpty
-        [titleLabel, detailLabel].forEach(addSubview)
-        for (index, option) in request.options.enumerated() {
-            let isSkip = option.id == AgentChatQuestion.skipID
-            let id = isSkip ? "aere.agentPane.question.skip" : "aere.agentPane.question.choice.\(index)"
-            let button = ScribbleNSButton(frame: .zero)
-            button.title = AgentAttentionCaption.singleLine(option.name, limit: 40)
-            button.style = .secondary
-            button.seed = AereTheme.seed(for: id)
-            button.toolTip = isSkip ? "Don't answer; the agent goes on without it." : (question.options.indices.contains(index) ? question.options[index].detail : nil)
-            ScribbleLabels.identify(button, id, label: button.title)
-            button.target = self
-            button.action = #selector(pressed(_:))
-            button.refusesFirstResponder = true
-            addSubview(button)
-            buttons.append((option, button))
-        }
-        if question.allowsOther {
-            let field = question.isSecret ? NSSecureTextField(frame: .zero) : NSTextField(frame: .zero)
-            field.placeholderString = question.options.isEmpty ? "Your answer…" : "Or your own answer…"
-            field.font = AereTheme.nsBodyFont(size: 12.5)
-            field.identifier = NSUserInterfaceItemIdentifier("aere.agentPane.question.other")
-            field.setAccessibilityLabel(field.placeholderString)
-            addSubview(field)
-            otherField = field
-        }
-        if question.multiSelect || question.allowsOther {
-            let send = ScribbleNSButton(frame: .zero)
-            send.title = "Send"
-            send.style = .primary
-            send.seed = AereTheme.seed(for: "aere.agentPane.question.send")
-            ScribbleLabels.identify(send, "aere.agentPane.question.send", label: "Send")
-            send.target = self
-            send.action = #selector(sendPressed(_:))
-            send.refusesFirstResponder = true
-            addSubview(send)
-            sendButton = send
-        }
-    }
-
-    /// (Tests) Presses Send.
-    func pressSend() { if let sendButton { sendPressed(sendButton) } }
-
-    @objc private func sendPressed(_ sender: ScribbleNSButton) {
-        guard let question = request.question, acceptsAnswer else { return }
-        var words = picked.sorted().filter { question.options.indices.contains($0) }.map { question.options[$0].label }
-        let own = otherField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !own.isEmpty { words.append(own) }
-        guard !words.isEmpty else { return NSSound.beep() }
-        onWords?(words)
-    }
-
     static func slug(_ text: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_-")
         let lowered = text.lowercased().map { allowed.contains($0) ? $0 : "_" }
@@ -176,8 +96,19 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
     /// Starts the guard again (the card appeared or moved under the pointer).
     func rearmGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
 
+    /// Starts the guard again when the card is somewhere else in its window than at the last layout.
+    func noteWhereItIs() {
+        guard window != nil else { return }
+        let origin = convert(NSPoint.zero, to: nil)
+        if let last = lastWindowOrigin, last != origin { rearmGuard() }
+        lastWindowOrigin = origin
+    }
+
+    /// Whether the guard's time is over.
+    var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay }
+
     var acceptsAnswer: Bool {
-        guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay else {
+        guard isGuardOver else {
             ignoredEarlyPresses += 1
             return false
         }
@@ -186,13 +117,6 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     @objc private func pressed(_ sender: ScribbleNSButton) {
         guard let match = buttons.first(where: { $0.button === sender }), acceptsAnswer else { return }
-        // (Decision cards) Several may be picked: a choice toggles, Send answers.
-        if request.question?.multiSelect == true, match.option.id.hasPrefix("choice."), let index = Int(match.option.id.dropFirst(7)) {
-            if picked.contains(index) { picked.remove(index) } else { picked.insert(index) }
-            sender.style = picked.contains(index) ? .primary : .secondary
-            sender.setAccessibilityValue(picked.contains(index) ? "picked" : nil)
-            return
-        }
         onAnswer?(match.option.id)
     }
 
@@ -201,20 +125,15 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         let inner = max(40, width - 32)
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
         let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height + 6
-        let fieldHeight: CGFloat = otherField == nil ? 0 : 24 + 8
-        return 14 + titleHeight + detailHeight + 12 + fieldHeight + buttonRowsHeight(inner: inner) + 14 + AereTheme.shadowOffset
+        return 14 + titleHeight + detailHeight + 12 + placedButtons(inner: inner).height + 14 + AereTheme.shadowOffset
     }
-
-    private var allButtons: [ScribbleNSButton] { buttons.map(\.button) + (sendButton.map { [$0] } ?? []) }
-
-    private func buttonRowsHeight(inner: CGFloat) -> CGFloat { placedButtons(inner: inner).height }
 
     /// (PR agent commands) Where the buttons go, rows from the left, from (0, 0): a button wider than the card wraps its
     /// words onto more lines (`fittingSize`) rather than being cut off.
     private func placedButtons(inner: CGFloat) -> (frames: [NSRect], height: CGFloat) {
         var frames: [NSRect] = []
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for button in allButtons {
+        for button in buttons.map(\.button) {
             let size = button.fittingSize(maxWidth: inner)
             if x > 0, x + size.width > inner { x = 0; y += rowHeight + 6; rowHeight = 0 }
             frames.append(NSRect(x: x, y: y, width: size.width, height: size.height))
@@ -226,12 +145,8 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     override func layout() {
         super.layout()
-        if let window {
-            let origin = convert(NSPoint.zero, to: nil)
-            if let last = lastWindowOrigin, last != origin { rearmGuard() }
-            lastWindowOrigin = origin
-            _ = window
-        }
+        guard request.question == nil else { return }
+        noteWhereItIs()
         let off = AereTheme.shadowOffset
         cardRect = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
         let inner = max(40, cardRect.width - 32)
@@ -246,12 +161,8 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             y += h
         }
         y += 12
-        if let otherField {
-            otherField.frame = NSRect(x: 16, y: y, width: inner, height: 24)
-            y += 24 + 8
-        }
-        for (button, frame) in zip(allButtons, placedButtons(inner: inner).frames) {
-            button.frame = frame.offsetBy(dx: 16, dy: y)
+        for (button, frame) in zip(buttons, placedButtons(inner: inner).frames) {
+            button.button.frame = frame.offsetBy(dx: 16, dy: y)
         }
         needsDisplay = true
     }
