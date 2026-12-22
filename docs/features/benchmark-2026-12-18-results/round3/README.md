@@ -5,7 +5,7 @@ owner's own settings there do not reach the results. Dia starts from a copy of t
 
 | Browser | Version | Profile in the bench | Built-in blocking (kept as shipped) | Extensions | Tab sleeping as shipped | In the bench | Local Network answer |
 |---|---|---|---|---|---|---|---|
-| Aere | not installed yet | fresh, owner's data stashed | on | none | after 30 min; at most 10 background tabs loaded | off (its own setting, Never) | n/a |
+| Aere | 1.0.0 beta 44 (1009, commit 5e09dfb) | fresh, owner's data stashed | on | none | after 30 min; at most 10 background tabs loaded | off (its own setting, Never) | n/a |
 | Safari | 27.3 | the owner's own, private window | not readable | not readable (off in private windows unless allowed there) | no setting | cannot be matched | none recorded |
 | Chrome | 159.0.8154.113 | fresh | no general ad blocker | none | not readable; default expected | default | not answered |
 | Firefox | 162.0.1 | fresh | standard | none | on low memory only | off | not answered |
