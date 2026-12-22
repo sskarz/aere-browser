@@ -2,8 +2,8 @@
 //  PracticeSyncTransport.swift
 //  Aere Browser
 //
-//  (Sync) A pretend iCloud for tests and play-tests: two copies of Aere on one Mac that sync through a file. `--ui-testing`
-//  with `--sync-practice-cloud=<folder>` turns it on; the app people use has no way to it.
+//  (Sync) A pretend iCloud for tests and play-tests: two copies of Aere on one Mac that sync through a file.
+//  `--sync-practice-cloud=<folder>` turns it on in a Dev build; the app people use ignores it.
 //
 
 import Foundation

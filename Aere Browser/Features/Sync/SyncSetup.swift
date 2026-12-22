@@ -86,7 +86,7 @@ final class SyncSetup {
             let card = SyncCard(identifier: "aere.sync.joinCard", title: "Put your two Macs together?",
                                 message: "Your \(mac ?? "other Mac") is already in iCloud. This Mac has Spaces of its own.",
                                 options: [("Keep everything from both", "Spaces with the same name become one. A page pinned on both shows once."),
-                                          ("Use what’s in iCloud", "This Mac’s Spaces go into a backup first, so you can get them back.")],
+                                          ("Use what’s in iCloud", "This Mac’s Spaces go into a backup first, so you can get them back for 30 days.")],
                                 resultTitle: "What you’ll have on both Macs", result: { SyncText.result(preview, ways[$0], mac: mac) },
                                 secondary: "Not Now", primary: "Turn On Sync")
             present(card, in: controller)
@@ -101,16 +101,25 @@ final class SyncSetup {
     /// The welcome screens of a fresh Aere are done, and the person's iCloud may have their Spaces already.
     func offerOnNewMac(in controller: BrowserWindowController) {
         guard let center = SyncCenter.shared, !center.isOn else { return }
+        // (Learn Aere) The five quick moves are in a window over this one, a note about Learn Aere follows them, and opening
+        // Learn Aere puts away what lies over the page.
+        func isCovered(_ controller: BrowserWindowController?) -> Bool {
+            AereAppController.shared.browserControllers.contains { $0.workspace.isPractice } || controller?.rootView.overlay != nil
+                || controller?.rootView.subviews.contains { $0.accessibilityIdentifier() == "aere.learnReminder" } == true
+        }
         Task { [weak controller] in
-            // (Learn Aere) The five quick moves are in a window over this one, a note about Learn Aere follows them, and opening
-            // Learn Aere puts away what lies over the page.
-            while AereAppController.shared.browserControllers.contains(where: { $0.workspace.isPractice }) || controller?.rootView.overlay != nil
-                || controller?.rootView.subviews.contains(where: { $0.accessibilityIdentifier() == "aere.learnReminder" }) == true {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard controller?.window != nil, SyncCenter.shared === center else { return }
+            var found: (preview: SyncJoin.Preview, mac: String?, lastChange: Date?)?
+            // Asking iCloud takes a while. When something else has opened meanwhile, the card waits for that too.
+            while found == nil || isCovered(controller) {
+                while isCovered(controller) {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard controller?.window != nil, SyncCenter.shared === center, !center.isOn else { return }
+                }
+                guard !isWorking, case let .join(preview, mac, lastChange) = await center.look(),
+                      preview.tabsInCloud > 0 || preview.spacesInCloud.count > 1 else { return }
+                found = (preview, mac, lastChange)
             }
-            guard case let .join(preview, mac, lastChange) = await center.look(), preview.tabsInCloud > 0 || preview.spacesInCloud.count > 1,
-                  let controller, controller.window != nil, controller.rootView.overlay == nil, !center.isOn, !isWorking else { return }
+            guard let (preview, mac, lastChange) = found, let controller, controller.window != nil, !center.isOn, !isWorking else { return }
             let spaces = SyncText.count(preview.spacesInCloud.count, "Space"), tabs = SyncText.count(preview.tabsInCloud, "pinned tab")
             let when = lastChange.map { ", last changed \(SyncText.when($0)) on your \(mac ?? "other Mac")" } ?? ""
             let card = SyncCard(identifier: "aere.sync.newMacCard", title: "Your Aere is here already",

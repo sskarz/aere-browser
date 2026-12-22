@@ -63,8 +63,8 @@ final class SyncCenter {
     private let macName: String
     private let machine: String
     private let now: () -> Date
-    /// A backup of everything on this Mac. False: it couldn't be made, so nothing is replaced.
-    /// True: what this Mac has is about to be put together with iCloud's or replaced, so this backup stays for a month.
+    /// A backup of everything on this Mac; false when it couldn't be made, so nothing is replaced. Called with true when what this
+    /// Mac has is about to be put together with iCloud's or replaced: that backup stays for a month.
     private let backUp: (Bool) async -> Bool
 
     private(set) var isOpen = false
@@ -386,9 +386,13 @@ final class SyncCenter {
         guard !isOn, let found else { throw TurnOnError.nothingFound }
         let hasThings = Self.ledger(mac: "", found.records).records.values.contains { $0.kind != nil && $0.kind != .mac && $0.isAlive }
         let isResuming = found.account == accountID && !ledger.records.isEmpty && hasThings
-        if !found.records.isEmpty, await !backUp(!isResuming) { throw TurnOnError.noBackup }
-        // Someone else may have signed in while the question was up.
+        // Someone else may have signed in while the question was up, or while the backup was made. Asked before it too: a try that
+        // fails leaves no backup that stays for a month.
         guard case .success(found.account) = await transport.account() else { throw TurnOnError.accountChanged }
+        if !found.records.isEmpty {
+            guard await backUp(!isResuming) else { throw TurnOnError.noBackup }
+            guard case .success(found.account) = await transport.account() else { throw TurnOnError.accountChanged }
+        }
         guard !isOn else { return }
         self.found = nil
         accountID = found.account

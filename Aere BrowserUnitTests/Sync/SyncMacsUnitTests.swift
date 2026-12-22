@@ -268,6 +268,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
             XCTFail("turned on for another account")
         } catch SyncCenter.TurnOnError.accountChanged {}
         XCTAssertFalse(c.center.isOn)
+        XCTAssertEqual(c.backups, 0, "nothing was replaced, so no backup has to stay for a month")
     }
 
     func testTurningOnAgainAfterTheCopyWasMadeAnewSendsEverything() async throws {
