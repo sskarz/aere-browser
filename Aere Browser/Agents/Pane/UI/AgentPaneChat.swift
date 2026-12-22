@@ -1336,6 +1336,25 @@ final class AgentPaneChat {
         rowsWereReplaced()
     }
 
+    /// A thread was deleted for good: the "While you were away" lines no longer name it.
+    func forgetAwayParts(of thread: UUID) {
+        var isChanged = false
+        entries = entries.compactMap { entry in
+            guard case .card(let card) = entry.kind, case .away = card.kind else { return entry }
+            let left = card.without(thread: thread)
+            guard left != card else { return entry }
+            isChanged = true
+            guard let left else { return nil }
+            var entry = entry
+            entry.kind = .card(left)
+            return entry
+        }
+        guard isChanged else { return }
+        changedSinceRestored = true
+        rowsWereReplaced()
+        ProjectCoordinator.persist(self)
+    }
+
     var entriesToSave: [AgentPaneEntry] { cardsAside.values.reduce(entries) { Self.merged($1, into: $0) } }
 
     /// Each where it was: rows are numbered as they come, but for the "earlier lines" note at the top.
@@ -2309,6 +2328,7 @@ final class AgentPaneChat {
         setPhase(.running)
         turnEndedEarly = false
         turnStartedAt = Date()
+        ProjectInbox.turnStarted(self)
         lastChunkAt = nil
         revealGap = 0.1
         plan = []

@@ -77,7 +77,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
         }
         switch card.kind {
         case .catchUp(let lines, let away):
-            // (Away mode) One card for everything routine that happened while Aere was in the background.
+            // (Away mode before 2026-12-22, saved chats) `AwaySummaryRow` draws the newer card.
             heading.stringValue = "WHILE YOU WERE AWAY · \(away)".uppercased()
             body.stringValue = lines.map { "• \($0)" }.joined(separator: "\n")
             value = "catchUp"
@@ -191,8 +191,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 add("Don't", "decline")
             }
             value = answer ?? "waiting"
-        case .artifact, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
-            break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
+        case .artifact, .away, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
+            break  // ArtifactCardRow draws the first, AwaySummaryRow the second, ProjectNoteLineRow the rest
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
         setAccessibilityValue(value)

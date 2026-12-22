@@ -788,10 +788,19 @@ enum ProjectDeletion {
     private static func forgetCards(ofThread key: UUID, label: String?, in projectID: UUID) {
         ProjectSpaces.removeReports(ofThread: key, in: projectID)
         ProjectInbox.forget(thread: key, label: label, in: projectID)
-        if let coordinator = ProjectSpaces.coordinator(in: projectID) { coordinator.endCardsAside(of: key, back: false) }
-        if var record = ProjectChatStore.coordinatorRecord(in: projectID), record.entries.contains(where: { $0.card?.thread == key }) {
-            record.entries.removeAll { $0.card?.thread == key }
-            ProjectChatStore.save(record)
+        if let coordinator = ProjectSpaces.coordinator(in: projectID) {
+            coordinator.endCardsAside(of: key, back: false)
+            coordinator.forgetAwayParts(of: key)
+        }
+        if var record = ProjectChatStore.coordinatorRecord(in: projectID) {
+            let old = record.entries
+            record.entries = old.compactMap { entry in
+                guard let card = entry.card else { return entry }
+                var entry = entry
+                entry.card = card.without(thread: key)
+                return entry.card == nil ? nil : entry
+            }
+            if record.entries != old { ProjectChatStore.save(record) }
         }
     }
 

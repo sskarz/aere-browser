@@ -322,6 +322,14 @@ extension BrowserWindowController {
         toggleProjectPanel()
     }
 
+    /// "+5 more" on the "While you were away" card: the panel's list of threads (an open thread steps aside).
+    func showThreadsList() {
+        guard let desk = projectDeskStorage, showsProjectPage else { return }
+        leavePanelThread()
+        desk.threadsPanel.select(.threads)
+        showProjectPanel()
+    }
+
     /// ⌥⌘F: the panel (shown first) and its search field.
     func focusThreadSearch() {
         guard let desk = projectDeskStorage, showsProjectPage else { return }
