@@ -468,7 +468,7 @@ A Dev build that syncs with real iCloud:
 tools/install-dev.sh --sync            # ~/Applications/Aere Browser Dev.app
 ```
 
-It asks Apple for a provisioning profile, checks that the profile allows what the app was signed for, and prints the Macs it runs on. Another Mac has to be registered in the developer account first (Devices ▸ +, macOS, its *Provisioning UDID* from System Information ▸ Hardware); if it is missing from the list afterwards, delete the old profile in `~/Library/Developer/Xcode/UserData/Provisioning Profiles` and build again. Both Macs need the same Apple Account in System Settings, with iCloud on.
+It registers this Mac in the developer account, asks Apple for a provisioning profile, checks that the profile allows what the app was signed for, and prints the Macs it runs on. Another Mac has to be registered in the developer account first (Devices ▸ +, macOS, its *Provisioning UDID* from System Information ▸ Hardware); if it is missing from the list afterwards, delete the old profile in `~/Library/Developer/Xcode/UserData/Provisioning Profiles` and build again. Both Macs need the same Apple Account in System Settings, with iCloud on.
 
 A Dev build uses CloudKit's Development database, a release the Production one: they share nothing.
 

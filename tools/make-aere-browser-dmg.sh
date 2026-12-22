@@ -90,6 +90,8 @@ trap 'rm -rf "$STAGE"' EXIT
 echo "==> Checking AI is on-device only"
 "$ROOT/tools/ai-guard.sh"
 
+# Signing keeps what the app in the derived data was signed for, so one from an earlier release isn't built upon.
+rm -rf "$DD/Build/Products/Release/Aere Browser.app"
 echo "==> Building Release $MARKETING ($BUILD_NUMBER)"
 xcodebuild -skipPackagePluginValidation \
   -project "Aere Browser.xcodeproj" \
@@ -152,13 +154,13 @@ find "$APP/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '
   while IFS= read -r -d '' bundle; do resign "$bundle"; done
 find "$APP/Contents" -type f -name '*.dylib' -print0 | while IFS= read -r -d '' lib; do resign "$lib"; done
 if [[ -n "$SYNC_PROFILE" ]]; then
-  cp "$SYNC_PROFILE" "$APP/Contents/embedded.provisionprofile"
+  # Only its contents: not where it was downloaded from, nor who may read it.
+  cat "$SYNC_PROFILE" > "$APP/Contents/embedded.provisionprofile"
+  chmod 644 "$APP/Contents/embedded.provisionprofile"
   /usr/bin/python3 "$ROOT/tools/sync-signing.py" entitlements "$SYNC_PROFILE" "$STAGE/sync.entitlements"
   codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,flags --entitlements "$STAGE/sync.entitlements" "$APP"
   rm "$STAGE/sync.entitlements"
 else
-  # Left over from an earlier build with Sync in the same derived data.
-  rm -f "$APP/Contents/embedded.provisionprofile"
   resign "$APP"
 fi
 if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then
@@ -178,11 +180,11 @@ lipo -info "$APP/Contents/MacOS/Aere Browser"
 if [[ "$(codesign -d --entitlements :- "$APP" 2>/dev/null)" == *get-task-allow* ]]; then
   echo "error: get-task-allow is still in the app's entitlements" >&2; exit 1
 fi
+[[ -z "$SYNC_PROFILE" ]] || /usr/bin/python3 "$ROOT/tools/sync-signing.py" check "$APP"
 # The app itself, which stops after saying its version: macOS kills one whose profile doesn't fit before it gets that far.
 APP_SAYS="$("$APP/Contents/MacOS/Aere Browser" --version)" || { echo "error: macOS doesn't start the finished app" >&2; exit 1; }
 echo "$APP_SAYS"
 if [[ -n "$SYNC_PROFILE" ]]; then
-  /usr/bin/python3 "$ROOT/tools/sync-signing.py" check "$APP"
   [[ "$APP_SAYS" == "$VERSION ($BUILD), with Sync" ]] || { echo "error: the finished app has no Sync" >&2; exit 1; }
 else
   [[ "$APP_SAYS" == "$VERSION ($BUILD)" ]] || { echo "error: expected '$VERSION ($BUILD)'" >&2; exit 1; }
@@ -261,3 +263,6 @@ echo "==> Verifying dmg"
 hdiutil verify "$DMG" >/dev/null && echo "hdiutil verify: OK"
 
 echo "==> Done: $DMG (version $VERSION, build $BUILD, $(du -h "$DMG" | cut -f1))"
+if [[ -z "$SYNC_PROFILE" ]]; then
+  echo "    NO SYNC in this release (AERE_SYNC_PROFILE isn't set). If the last one had Sync, it goes away for everyone who updates."
+fi

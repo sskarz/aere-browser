@@ -41,7 +41,7 @@ EXPECTED_ID="com.sanskarthapa.Aere-Browser.dev"
 
 extra=()
 if (( sync )); then
-  extra=("AERE_ENTITLEMENTS=Aere Browser/Aere_Browser+Sync.entitlements" -allowProvisioningUpdates)
+  extra=("AERE_ENTITLEMENTS=Aere Browser/Aere_Browser+Sync.entitlements" -allowProvisioningUpdates -allowProvisioningDeviceRegistration)
   if [[ -n "${AERE_ASC_KEY:-}" ]]; then
     extra+=(-authenticationKeyPath "$AERE_ASC_KEY" -authenticationKeyID "${AERE_ASC_KEY_ID:?}" -authenticationKeyIssuerID "${AERE_ASC_ISSUER_ID:?}")
   fi

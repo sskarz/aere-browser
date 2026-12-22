@@ -85,7 +85,7 @@ def check(app):
     if not embedded.is_file():
         fail(f"there is no provisioning profile in {app}")
     profile = read_profile(embedded)
-    signed = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True).stdout
+    signed = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True).stdout.rstrip(b"\0")
     if not signed:
         fail(f"{app} has no entitlements")
     with tempfile.TemporaryDirectory() as folder:
@@ -100,7 +100,12 @@ def check(app):
         print("    It runs on every Mac.")
     else:
         print("    It runs on the Macs with these provisioning UDIDs:")
-        print("\n".join(f"      {device}" for device in profile.get("ProvisionedDevices", [])))
+        devices = profile.get("ProvisionedDevices", [])
+        print("\n".join(f"      {device}" for device in devices))
+        hardware = subprocess.run(["system_profiler", "SPHardwareDataType"], capture_output=True, text=True).stdout
+        mine = [line.split(":", 1)[1].strip() for line in hardware.splitlines() if "Provisioning UDID:" in line]
+        if mine and mine[0] not in devices:
+            print("warning: this Mac isn't one of them, so the app won't start here", file=sys.stderr)
 
 
 if __name__ == "__main__":
