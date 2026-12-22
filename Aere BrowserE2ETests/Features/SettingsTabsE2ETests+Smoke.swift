@@ -27,7 +27,7 @@ extension SettingsTabsE2ETests {
             "search": "searchEngine searchSuggestionsToggle searchSuggestionsNote ai.askProvider ai.askNote ai.askCustomTemplate ai.askProblem",
             "privacy": "contentBlockingToggle filterListsToggle filterListsNote cookieBannersToggle linkCleaningToggle filterListsButton "
                 + "httpsUpgradeToggle privateLockToggle",
-            "passwords": "passwordsButton neverSavedButton passwordsCheckCompromisedToggle addressesToggle addressesButton",
+            "passwords": "passwordsButton neverSavedButton passwordsCheckCompromisedToggle passkeysNote addressesToggle addressesButton",
             "media": "autoPiPToggle autoplay autoplayNote askDownloadLocationToggle",
             "websites": "notificationRequestsToggle alwaysTranslateButton devModeToggle devModeNote allWebsitesButton manageExtensionsButton "
                 + "manageExtensionsNote manageWebAppsButton",

@@ -96,6 +96,8 @@ extension BrowserWindowController {
         panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         let context = panel.context
         wireProjectMemory(context)
+        wireProjectTools(context)
+        wireProjectModels(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -233,7 +235,9 @@ extension BrowserWindowController {
         let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }
             ?? "Coordinator: the agent you pick in the chat's agent chip"
         let memory = ProjectMemoryTool.items(for: project.id)
-        return .init(folders: project.folders, missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
+        return .init(tools: ProjectKit.tools(in: project.id).map { ProjectContextView.ToolItem($0) }, folders: project.folders,
+                     missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
+                     models: projectModelRows(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
                      about: about, coordinator: coordinator, isArchived: project.isArchived,
                      memory: memory, tidy: tidyLine(project.id, memory: memory))
@@ -316,6 +320,14 @@ extension BrowserWindowController {
     func showProjectPanel() {
         guard let desk = projectDeskStorage, showsProjectPage, !desk.panelWanted else { return }
         toggleProjectPanel()
+    }
+
+    /// "+5 more" on the "While you were away" card: the panel's list of threads (an open thread steps aside).
+    func showThreadsList() {
+        guard let desk = projectDeskStorage, showsProjectPage else { return }
+        leavePanelThread()
+        desk.threadsPanel.select(.threads)
+        showProjectPanel()
     }
 
     /// ⌥⌘F: the panel (shown first) and its search field.

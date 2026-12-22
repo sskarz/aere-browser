@@ -334,7 +334,11 @@ func ownerAt(_ point: CGPoint) -> (pid: pid_t, name: String)? {
         let owner = w[kCGWindowOwnerName as String] as? String ?? ""
         if owner == "Window Server" { continue }
         if (w[kCGWindowAlpha as String] as? Double ?? 1) <= 0.01 { continue }
-        if bounds(w).contains(point) { return (pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0), owner) }
+        guard bounds(w).contains(point) else { continue }
+        let pid = pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0)
+        // The Dock's window can span the whole screen (macOS 27.3): it takes clicks only where its tiles are.
+        if owner == "Dock", !children(appElement(pid)).contains(where: { frame(of: $0)?.contains(point) ?? false }) { continue }
+        return (pid, owner)
     }
     return nil
 }

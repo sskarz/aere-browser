@@ -22,7 +22,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 | | Search (`search`) | Search with, suggestions, Ask AI with, search keywords |
 | | Shortcuts (`shortcuts`) | Every shortcut |
 | Web | Privacy & Security (`privacy`) | Ads and trackers, filter lists, cookie banners, tracking in links, HTTPS, locking private windows |
-| | Passwords & Addresses (`passwords`) | Saved passwords, sites that never save, known data breaches, offer to save and fill addresses, saved addresses |
+| | Passwords & Addresses (`passwords`) | Saved passwords, sites that never save, known data breaches, a note that passkeys don't work yet (2026-12-22; it goes when Apple grants the entitlement, `docs/roadmap.md`), offer to save and fill addresses, saved addresses |
 | | Media & Downloads (`media`) | Floating video, auto-play, ask where to save |
 | | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
 | Smart help | On-Device AI (`ai`) | The master switch and each feature |

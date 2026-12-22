@@ -64,6 +64,24 @@ function isDisclosureSummary(element) {
   return false;
 }
 
+// (2026-12-22) Things an agent acts on that have no control role of their own: something the page made draggable, or a
+// cell, card or list item the keyboard can stop on (a spreadsheet's cells). They used to have no ref at all.
+const HANDLE_ROLES = new Set(['generic', 'gridcell', 'cell', 'columnheader', 'rowheader', 'listitem', 'row', 'article']);
+function isDraggableElement(element) {
+  return element.getAttribute('draggable') === 'true';
+}
+function isHandle(node) {
+  if (!node.ref) return false;
+  if (isDraggableElement(node.el)) return true;
+  if (!HANDLE_ROLES.has(node.role)) return false;
+  const stop = node.el.getAttribute('tabindex');
+  if (stop === null || !/^\s*-?\d+\s*$/.test(stop)) return false;
+  // Roving focus: only one cell of a grid has tabindex 0, the others have -1.
+  if (node.role === 'gridcell') return true;
+  if (parseInt(stop, 10) < 0) return false;
+  return node.role !== 'generic' || ((node.children.length > 0 || !!node.name) && node.children.every(c => typeof c === 'string'));
+}
+
 function hasPointerCursor(node) {
   return node.box.cursor === 'pointer';
 }
@@ -114,7 +132,8 @@ function generateAriaTree(rootElement) {
     const name = getElementAccessibleName(element, false);
     const receives = receivesPointerEvents(element);
     const box = computeBox(element);
-    if (role === 'generic' && box.inline && D.childNodes(element).length === 1 && D.nodeType(D.childNodes(element)[0]) === Node.TEXT_NODE)
+    if (role === 'generic' && box.inline && D.childNodes(element).length === 1 && D.nodeType(D.childNodes(element)[0]) === Node.TEXT_NODE &&
+        !isDraggableElement(element))
       return null;
     const result = { role, name: normalizeWhiteSpace(name.text), children: [], props: {}, box, receivesPointerEvents: receives, active, el: element };
     nameSourceElements.set(result, name.elements);
@@ -339,6 +358,8 @@ const unwrapSingleChildGenerics = {
     if (node.role !== 'generic' || node.name || node.children.length > 1 || !node.children.every(child => typeof child !== 'string' && !!child.ref))
       return;
     if (!node.children.length && isClickTargetRoot(node, ctx))
+      return;
+    if (node.ref && isDraggableElement(node.el))
       return;
     return 'unwrap';
   },
@@ -649,7 +670,61 @@ function wantsRef(node, ctx) {
   if (node.role === 'iframe' || node.editable) return true;
   if (LETTERS[node.role] || CONTROL_ROLES.has(node.role)) return true;
   // A clickable thing with no role of its own (cursor: pointer, the outermost of its kind).
-  return !!node.ref && hasPointerCursor(node) && !ctx.inClickable;
+  if (!!node.ref && hasPointerCursor(node) && !ctx.inClickable) return true;
+  return isHandle(node);
+}
+
+// The text of a handle that holds nothing else to act on goes on its own line: as its name, or as its value when it has
+// a name of its own (a spreadsheet cell labelled "Marketing Q1" showing "$1,200").
+function foldHandle(node, ctx) {
+  if (node.role === 'row' || !isHandle(node) || LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable) return;
+  const parts = [];
+  const plain = (n) => n.children.every((c) => {
+    if (typeof c === 'string') { parts.push(c); return true; }
+    if (c.role === 'iframe' || wantsRef(c, ctx)) return false;
+    if (!c.children.length) { if (c.name) parts.push(c.name); return true; }
+    return plain(c);
+  });
+  if (!plain(node)) return;
+  const text = normalizeWhiteSpace(parts.join(' '));
+  if (text.length > NAME_CAP) return;
+  if (!node.name) node.name = text;
+  else if (text && text !== node.name) node.value = text;
+  node.children = [];
+}
+
+// A heading's words when the distiller left them to its children, and the links in it that only point back at it
+// (a docs page's "#" beside every heading).
+function headingParts(node) {
+  const words = [], selfLinks = new Set();
+  let linkWords = '';
+  const walk = (n) => {
+    for (const c of n.children) {
+      if (typeof c === 'string') { words.push(c); continue; }
+      if (c.role === 'link' && /^#./.test(c.props.url || '')) {
+        let target = null;
+        try { target = D.getElementById(node.el.ownerDocument, decodeURIComponent(c.props.url.slice(1))); } catch {}
+        if (target && (target.contains(node.el) || node.el.contains(target))) {
+          selfLinks.add(c);
+          linkWords = linkWords || c.name || c.children.filter(x => typeof x === 'string').join(' ');
+          continue;
+        }
+      }
+      if (LETTERS[c.role] || CONTROL_ROLES.has(c.role) || c.editable || c.role === 'iframe') continue;
+      if (!c.children.length && c.name) words.push(c.name);
+      walk(c);
+    }
+  };
+  walk(node);
+  return { text: normalizeWhiteSpace(words.join(' ')) || linkWords, selfLinks };
+}
+
+function renderControls(node, depth, out, ctx, skip) {
+  for (const child of node.children) {
+    if (typeof child === 'string' || skip.has(child)) continue;
+    if (child.role === 'iframe' || wantsRef(child, ctx)) renderNode(child, depth, out, ctx);
+    else renderControls(child, depth, out, ctx, skip);
+  }
 }
 
 function stateText(node) {
@@ -665,6 +740,7 @@ function stateText(node) {
   if (node.invalid) out.push('invalid');
   if (node.active) out.push('focused');
   if (node.level && node.role === 'heading') out.push('level=' + node.level);
+  if (isDraggableElement(node.el)) out.push('draggable');
   return out.join(' ');
 }
 
@@ -797,8 +873,9 @@ function renderInline(node, depth, ctx) {
 
 function nodeLine(node, ref, ctx) {
   const parts = [ctx.prefix + ref];
-  if (node.role === 'generic') parts.push('clickable');
+  if (node.role === 'generic') parts.push(hasPointerCursor(node) ? 'clickable' : 'item');
   else if (node.editable) parts.push('editable');
+  else if (ctx.inRow && node.name && /cell$|header$/.test(node.role)) {}  // the row's bars already say it is a cell
   else parts.push(node.role);
   let name = node.name;
   if (!name && node.role === 'generic') {
@@ -848,8 +925,16 @@ function renderNode(node, depth, out, ctx) {
   }
   if (ctx.depthLimit && depth > ctx.depthLimit) return;
 
-  const needsRef = wantsRef(node, ctx);
+  foldHandle(node, ctx);
+  let needsRef = wantsRef(node, ctx);
+  // A row that is only a handle keeps its one-line form, with its ref in front.
+  const rowHandle = needsRef && role === 'row' && ctx.mode !== 'interactive' && !(hasPointerCursor(node) && !ctx.inClickable);
+  if (rowHandle) needsRef = false;
   if (needsRef) {
+    // (2026-12-22) Links and buttons inside a heading were never shown: a shop's product links, an "Edit" button beside
+    // a section's title. They come under the heading's own line now.
+    const heading = role === 'heading' ? headingParts(node) : null;
+    if (heading && !node.name) node.name = heading.text;
     const ref = refFor(node.el, node);
     describeRef(ref, node);
     const line = nodeLine(node, ref, ctx);
@@ -866,9 +951,10 @@ function renderNode(node, depth, out, ctx) {
       return;
     }
     out.push({ d: depth, s: line, el: node.el, node });
-    if (role === 'heading' || node.editable || role === 'textbox' || role === 'searchbox') return;
+    if (node.editable || role === 'textbox' || role === 'searchbox') return;
     const wasClickable = ctx.inClickable;
     if (hasPointerCursor(node)) ctx.inClickable = true;
+    if (heading) { renderControls(node, depth + 1, out, ctx, heading.selfLinks); ctx.inClickable = wasClickable; return; }
     if (node.children.every(c => typeof c === 'string') && (role === 'generic' || node.name)) { ctx.inClickable = wasClickable; return; }
     renderChildren(node, depth + 1, out, ctx);
     ctx.inClickable = wasClickable;
@@ -895,6 +981,15 @@ function renderNode(node, depth, out, ctx) {
     const cells = node.children;
     const pieces = [];
     let simple = true;
+    let handle = '';
+    if (rowHandle) {
+      const ref = refFor(node.el, node);
+      describeRef(ref, node);
+      handle = ctx.prefix + ref + ' ';
+    }
+    const mark = handle && isDraggableElement(node.el) ? 'draggable ' : '';
+    const wasInRow = ctx.inRow;
+    ctx.inRow = true;
     for (const cell of cells) {
       if (typeof cell === 'string') { pieces.push(cell); continue; }
       const tmp = [];
@@ -903,11 +998,12 @@ function renderNode(node, depth, out, ctx) {
       if (tmp.length > 1 || tmp.some(l => l.marker !== undefined)) { simple = false; break; }
       pieces.push(tmp.length ? tmp[0].s : (cell.name || ''));
     }
+    ctx.inRow = wasInRow;
     if (simple) {
-      if (pieces.some(p => p)) out.push({ d: depth, s: '| ' + pieces.join(' | ') + ' |', el: node.el });
+      if (pieces.some(p => p)) out.push({ d: depth, s: handle + mark + '| ' + pieces.join(' | ') + ' |', el: node.el });
       return;
     }
-    out.push({ d: depth, s: 'row' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el });
+    out.push({ d: depth, s: handle + mark + 'row' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el });
     renderChildren(node, depth + 1, out, ctx);
     return;
   }
@@ -926,6 +1022,14 @@ function renderNode(node, depth, out, ctx) {
   const state = stateText(node);
   out.push({ d: depth, s: role + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + (state ? ' ' + state : '') + (tmp.length ? ':' : ''), el: node.el });
   for (const line of tmp) out.push(line);
+}
+
+function eachNode(node, visit) {
+  for (const child of node.children) {
+    if (typeof child === 'string') continue;
+    visit(child);
+    eachNode(child, visit);
+  }
 }
 
 function describeRef(ref, node) {
@@ -971,6 +1075,7 @@ function makeContext(options) {
     frames: [],
     path: framePath(),
     inClickable: false,
+    inRow: false,
     fieldMemo: new WeakMap(),
     touched: (() => { const el = lastTouched && lastTouched.deref(); return el && el.isConnected ? el : null; })(),
   };
@@ -1008,11 +1113,54 @@ function renderRoot(root, ctx, topFold) {
   return lines;
 }
 
+// (2026-12-22) A text file shown as a page (a CSV export, a log, JSON): WebKit puts it in one <pre>. Its lines are kept: folded
+// into one line, as a page's text is, a table of a thousand rows couldn't be read.
+const FILE_LINES = 100, FILE_CHARS = 6000, FILE_CAP = 200000;
+function filePre() {
+  if (/html|xml/i.test(document.contentType || 'html')) return null;
+  const body = D.body(document);
+  const pre = body && body.children.length === 1 ? body.children[0] : null;
+  return pre && pre.nodeName === 'PRE' ? pre : null;
+}
+function fileLines(pre, cap) {
+  const all = String(pre.textContent || '');
+  const lines = all.slice(0, cap).replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map(cleanLine);
+  if (all.length > cap) lines.push('(text cut at ' + cap + ' characters)');
+  return lines;
+}
+// The whole file (null: this document isn't one, or `ref` is something else).
+function fileText(ref) {
+  const pre = filePre();
+  if (!pre || (ref && elementFor(String(ref)) !== pre)) return null;
+  return fileLines(pre, FILE_CAP).join('\n');
+}
+function fileStart(pre, ctx) {
+  if (ctx.mode === 'interactive') return '';
+  const lines = fileLines(pre, FILE_CAP);
+  if (!ctx.cut) return lines.join('\n');
+  const shown = [];
+  let size = 0;
+  while (shown.length < lines.length && shown.length < FILE_LINES && size + lines[shown.length].length <= FILE_CHARS) {
+    size += lines[shown.length].length + 1;
+    shown.push(lines[shown.length]);
+  }
+  const more = ctx.prefix + moreRef(pre);
+  if (!shown.length && lines.length) return lines[0].slice(0, FILE_CHARS) + '… (more: ' + more + ')';
+  if (shown.length < lines.length) shown.push('… ' + lines.length + ' lines, showing ' + shown.length + ' (more: ' + more + ')');
+  return shown.join('\n');
+}
+
 function snapshot(options) {
   options = options || {};
   bump(options.floor);
   const ctx = makeContext(options);
   const doc = document;
+  const file = filePre();
+  if (file && !options.ref) {
+    const text = fileStart(file, ctx);
+    if (text !== lastFrameText) { frameRevision++; lastFrameText = text; }
+    return { text, revision: frameRevision, counter, path: ctx.path, frames: [], modal: false };
+  }
   let lines;
   let header = '';
   if (options.ref) {
@@ -1020,6 +1168,7 @@ function snapshot(options) {
     const el = elementFor(ref);
     if (!el) return { stale: true, nearest: nearest(ref), counter };
     if (ref[0] === 'x') {
+      if (el === file) return { text: fileText(ref), counter, path: ctx.path, frames: [] };
       return { text: cleanLine(normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 20000)), counter, path: ctx.path, frames: [] };
     }
     lines = renderRoot(el, ctx, false);
@@ -1055,7 +1204,8 @@ function find(query, options) {
   }
   const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false });
   const root = D.body(document) || D.documentElement(document);
-  const lines = root ? renderRoot(root, ctx, false) : [];
+  const file = filePre();
+  const lines = file ? fileLines(file, FILE_CAP).map(s => ({ d: 0, s, el: file, text: true })) : root ? renderRoot(root, ctx, false) : [];
   const hits = [];
   let total = 0;
   for (const line of lines) {
@@ -1105,7 +1255,305 @@ function find(query, options) {
       hits.push(ctx.prefix + describe(toggle) + ' collapsed, hides ' + quote(match, 80) + ': click ' + ctx.prefix + toggle + ', then find again');
     }
   }
-  return { text: hits.join('\n'), total, shown: hits.length, counter, path: ctx.path, frames: ctx.frames };
+  // (2026-12-22) Several words that never stand together ("add to cart walnut desk"): the lines holding all of them,
+  // counting the item a control sits in, else the lines holding most of them. Said as such, so it isn't read as a match.
+  let loose = '';
+  const words = m ? [] : Array.from(new Set(normalizeWhiteSpace(String(query)).toLowerCase().split(' ').filter(w => w.length > 1)));
+  if (!total && words.length > 1) {
+    const scored = [];
+    for (const line of lines) {
+      if (line.marker !== undefined || line.fold || scored.length >= 400) continue;
+      const own = line.s.toLowerCase();
+      if (!words.some(w => own.includes(w))) continue;
+      const context = line.el && (line.text || CONTROL_ROLES.has(line.node && line.node.role)) ? contextHint(line.el) : '';
+      const all = own + ' ' + context.toLowerCase();
+      scored.push({ line, context, own, score: words.filter(w => all.includes(w)).length });
+    }
+    const best = scored.reduce((most, x) => Math.max(most, x.score), 0);
+    if (best > 1) {
+      loose = best === words.length ? 'all' : 'some';
+      for (const { line, context, own, score } of scored) {
+        if (score !== best) continue;
+        total++;
+        if (hits.length >= 12) continue;
+        let text = line.s.startsWith('- ') ? line.s.slice(2) : line.s;
+        if (line.text) text = (line.el ? ctx.prefix + moreRef(line.el) + ' ' : '') + 'text ' + quote(text, 160);
+        hits.push(text + (context && !own.includes(context.toLowerCase()) && !/ in:"/.test(text) ? ' in:' + quote(context, 40) : ''));
+      }
+    }
+  }
+  return { text: hits.join('\n'), total, shown: hits.length, loose, counter, path: ctx.path, frames: ctx.frames };
+}
+
+// --- naming an element instead of using its ref (2026-12-22) ---
+//
+// Everything that takes a ref also takes what a person would say: button "Add to cart", "Email", or either with
+// in "Walnut desk" for the one in that row, card or section. The answer is one ref, or what to choose between.
+
+const ROLE_WORDS = {
+  field: null, input: null, textfield: null, text: null, box: null,
+  dropdown: ['combobox', 'listbox'], select: ['combobox', 'listbox'], menu: ['combobox', 'listbox', 'menuitem', 'button'],
+  textbox: ['textbox', 'searchbox', 'editable'], textarea: ['textbox', 'editable'], editor: ['editable', 'textbox'],
+  toggle: ['switch', 'checkbox'], switch: ['switch', 'checkbox'], checkbox: ['checkbox', 'switch'],
+  cell: ['gridcell', 'cell', 'columnheader', 'rowheader'], gridcell: ['gridcell', 'cell'],
+  card: ['listitem', 'article', 'generic', 'link'], item: ['listitem', 'article', 'generic', 'option', 'menuitem', 'treeitem'],
+  clickable: ['generic'], icon: ['button', 'link', 'img', 'generic'], image: ['img', 'image'],
+  menuitem: ['menuitem', 'menuitemcheckbox', 'menuitemradio'],
+};
+const NAMED_FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'switch', 'radio',
+  'spinbutton', 'slider', 'editable']);
+
+function roleOf(node) { return node.editable ? 'editable' : node.role; }
+
+function parseNaming(query) {
+  let text = normalizeWhiteSpace(String(query));
+  let within = null;
+  const tail = /\s+in:?\s*["“]([^"”]+)["”]$/i.exec(text);
+  if (tail && tail.index > 0) { within = tail[1]; text = text.slice(0, tail.index); }
+  const known = (word) => {
+    const w = word.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(ROLE_WORDS, w) || LETTERS[w] || CONTROL_ROLES.has(w) || w === 'listitem' ||
+      w === 'article' || w === 'editable' || w === 'row';
+  };
+  const quoted = /^(?:([a-z]+)\s*)?["“](.+)["”]$/i.exec(text);
+  if (quoted && (!quoted[1] || known(quoted[1])))
+    return { within, options: [{ role: quoted[1] ? quoted[1].toLowerCase() : null, name: quoted[2].replace(/\\(["\\])/g, '$1') }] };
+  const options = [{ role: null, name: text }];
+  const first = /^([a-z]+)\s+(.+)$/i.exec(text), last = /^(.+)\s+([a-z]+)$/i.exec(text);
+  if (first && known(first[1])) options.push({ role: first[1].toLowerCase(), name: first[2] });
+  if (last && known(last[2])) options.push({ role: last[2].toLowerCase(), name: last[1] });
+  return { within, options };
+}
+
+function locate(query, options) {
+  const answer = locateOnce(String(query), options || {});
+  if (answer.matches.length) return answer;
+  // A shell or a command line takes the quotes off: button Edit in Order 1042. Not the "in" of Log in, Sign in, Check in.
+  const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
+  const again = bare && !/(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
+  return again && again.matches.length ? again : answer;
+}
+
+// The words after in: where they stand decides which thing is meant. An element's text for that, as a reader sees it
+// (a space between elements) and as it is written, folded; worked out once per lookup.
+function placesText() {
+  const known = new Map();
+  const fold = (s) => normalizeWhiteSpace(s).toLowerCase();
+  const gather = (node, parts) => {
+    if (node.nodeType === 3) { parts.push(node.nodeValue || ''); return; }
+    if (node.nodeType !== 1 || /^(?:script|style|template|noscript)$/i.test(node.localName)) return;
+    if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) gather(child, parts);
+    for (const child of node.childNodes) gather(child, parts);
+  };
+  return (node) => {
+    let texts = known.get(node);
+    if (!texts) {
+      const parts = [];
+      gather(node, parts);
+      known.set(node, texts = [fold(parts.join(' ')), fold(parts.join(''))]);
+    }
+    return texts;
+  };
+}
+// Whole words only: Order 1 isn't in Order 10.
+function hasWords(text, words) {
+  const letter = /[\p{L}\p{N}]/u;
+  for (let i = text.indexOf(words); i >= 0; i = text.indexOf(words, i + 1)) {
+    const before = text.slice(0, i), after = text.slice(i + words.length);
+    if (!(letter.test(words[0]) && /[\p{L}\p{N}]$/u.test(before)) && !(/[\p{L}\p{N}]$/u.test(words) && /^[\p{L}\p{N}]/u.test(after))) return true;
+  }
+  return false;
+}
+const PLACE_TAGS = new Set(['li', 'tr', 'article', 'option', 'dd', 'details']);
+const PLACE_ROLES = new Set(['listitem', 'row', 'article', 'option', 'treeitem', 'menuitem']);
+function isPlaceItem(el) { return el.nodeType === 1 && (PLACE_TAGS.has(el.localName) || PLACE_ROLES.has(el.getAttribute('role') || '')); }
+const HEADING_SELECTOR = 'h1,h2,h3,h4,h5,h6,legend,caption,summary,[role=heading]';
+// (A form's own fields can hide its methods, form.querySelector say: taken from the prototype.)
+function within(el, selector) { return Array.from(Element.prototype.querySelectorAll.call(el, selector)); }
+function headingIn(node) {
+  if (node.nodeType !== 1) return null;
+  return Element.prototype.matches.call(node, HEADING_SELECTOR) ? node : within(node, HEADING_SELECTOR)[0] || null;
+}
+// The smallest thing around el that belongs to the words: the row, card or section that shows them itself. Climbing out of
+// el's own row into the list finds every other row's words too, so there only the heading above el counts, and never a
+// neighbour of the same kind. In doubt there is no home: the answer then lists what there is instead of taking one.
+function homeFor(el, words, root, textOf) {
+  const shows = (node) => textOf(node).some(t => hasWords(t, words));
+  const labelled = (node) => hasWords(normalizeWhiteSpace(node.getAttribute('aria-label') || '').toLowerCase(), words);
+  if (el !== root && labelled(el)) return null;
+  const sameKind = (a, b) => {
+    if (a.nodeType !== b.nodeType) return false;
+    if (a.nodeType !== 1) return true;
+    if (a.localName !== b.localName) return false;
+    if (!a.classList.length && !b.classList.length) return true;
+    return Array.from(a.classList).some(c => b.classList.contains(c));
+  };
+  // Whether a branch says something itself besides the names of its controls.
+  const speaks = (node) => {
+    let text = textOf(node)[0];
+    for (const c of within(node, 'button,a,input,select,textarea,[role=button],[role=link]')) {
+      const own = textOf(c)[0];
+      if (own) text = text.replace(own, ' ');
+    }
+    return /[\p{L}\p{N}]/u.test(text);
+  };
+  let branch = el, leftItem = false;
+  for (let home = parentElementOrShadowHost(el); home; branch = home, home = parentElementOrShadowHost(home)) {
+    leftItem = leftItem || (branch !== el && isPlaceItem(branch));
+    if (labelled(home)) return home;
+    if (shows(home)) {
+      const inShadow = home.shadowRoot && branch.parentNode === home.shadowRoot;
+      const kids = Array.from((inShadow ? home.shadowRoot : home).childNodes)
+        .filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
+      const at = kids.indexOf(branch);
+      const having = kids.map((n, i) => i).filter(i => i !== at && shows(kids[i]));
+      const above = having.filter(i => i < at).pop();
+      const s = above !== undefined ? above : having[0];
+      if (s === undefined) return isPlaceItem(home) ? home : null;  // the words run across several of its parts
+      const place = kids[s];
+      const heading = headingIn(place);
+      if (heading && shows(heading) && s < at && !isPlaceItem(place)) {
+        // The section's own title, unless another title stands between it and el.
+        const between = kids.slice(s + 1, at);
+        return between.some(n => { const h = headingIn(n); return h && h.localName <= heading.localName; }) || (sameKind(place, branch) && speaks(branch)) ? null : home;
+      }
+      if (leftItem || isPlaceItem(place)) return null;
+      if (branch !== el && sameKind(place, branch) && speaks(branch)) return null;
+      if (isPlaceItem(home)) return home;
+      const others = s < at ? kids.slice(s + 1, at) : kids.slice(0, at);
+      return others.some(n => sameKind(n, place)) ? null : home;
+    }
+    if (home === root) return null;
+  }
+  return null;
+}
+
+function locateOnce(query, options) {
+  bump(options.floor);
+  const root = openModal(document) || D.body(document);
+  const wanted = parseNaming(query);
+  if (!root || !wanted.options[0].name) return { matches: [], total: 0, counter };
+  const fold = (s) => normalizeWhiteSpace(s).toLowerCase().replace(/[\s:*…]+$/, '');
+  const ctx = makeContext({ refPrefix: options.refPrefix });
+  const all = [];
+  const collect = (node) => {
+    for (const child of node.children) {
+      if (typeof child === 'string') continue;
+      foldHandle(child, ctx);
+      const take = child.role !== 'iframe' && wantsRef(child, ctx);
+      if (take) {
+        const names = [child.name, child.props.placeholder];
+        if (child.role === 'heading') { child.name = child.name || headingParts(child).text; names.push(child.name); }
+        else if (!child.name && child.children.every(c => typeof c === 'string')) names.push(child.children.join(' '));
+        if (child.role === 'gridcell' && typeof child.value === 'string') names.push(child.value);
+        all.push({ node: child, el: child.el, role: roleOf(child), names: names.filter(Boolean).map(fold) });
+      }
+      const was = ctx.inClickable;
+      if (take && hasPointerCursor(child)) ctx.inClickable = true;
+      collect(child);
+      ctx.inClickable = was;
+    }
+  };
+  collect(treeFor(root).root);
+
+  const roleFits = (c, role) => {
+    if (!role) return true;
+    if (c.role === role) return true;
+    const roles = ROLE_WORDS[role];
+    return roles === null ? NAMED_FIELDS.has(c.role) : !!roles && roles.includes(c.role);
+  };
+  // Of the ones left, those whose own row, card or section shows the words after in.
+  const words = wanted.within ? fold(wanted.within) : '';
+  const textOf = placesText();
+  const onPage = !words || textOf(root).some(t => hasWords(t, words)) || within(root, '[aria-label]').some(e => hasWords(fold(e.getAttribute('aria-label') || ''), words));
+  const inside = (list) => {
+    if (!words) return list;
+    if (!onPage) return [];
+    const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf) })).filter(h => h.home);
+    return homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home))).map(a => a.c);
+  };
+  const narrow = (list) => {
+    if (options.field) { const fields = list.filter(c => NAMED_FIELDS.has(c.role)); if (fields.length) list = fields; }
+    else if (list.length > 1) { const real = list.filter(c => c.role !== 'heading' && c.role !== 'img'); if (real.length) list = real; }
+    list = inside(list);
+    if (list.length > 1) {
+      // An item around the very thing that was named isn't a second match; nor is the same link twice.
+      list = list.filter(a => !list.some(b => b !== a && a.el !== b.el && a.el.contains(b.el)));
+      const url = (c) => c.role === 'link' && c.el.href ? String(c.el.href) : null;
+      if (url(list[0]) && list.every(c => url(c) === url(list[0]))) list = [list[0]];
+    }
+    return list;
+  };
+  const answer = (list) => ({
+    matches: list.slice(0, 8).map(c => {
+      const ref = refFor(c.el, c.node);
+      if (c.node) describeRef(ref, c.node);
+      const context = CONTROL_ROLES.has(c.role) ? contextHint(c.el) : '';
+      return { ref, text: (c.node ? describe(ref) : ref + ' text') + (context ? ' in:' + quote(context, 40) : '') };
+    }), total: list.length, counter });
+
+  // Only the whole name counts: Send isn't Don't send, Delete isn't Undelete. What merely contains it is offered below.
+  let elsewhere = [];
+  for (const option of wanted.options) {
+    const name = fold(option.name);
+    if (!name) continue;
+    const named = all.filter(c => roleFits(c, option.role) && c.names.includes(name));
+    const found = narrow(named);
+    if (found.length) return answer(found);
+    if (!elsewhere.length) elsewhere = named;
+  }
+  // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
+  if (!options.field) {
+    const name = fold(wanted.options[0].name);
+    const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let n = walker.nextNode(); n && texts.length < 40; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (el && fold(n.nodeValue || '') === name && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
+    }
+    const found = wanted.options[0].role ? [] : narrow(texts);
+    if (found.length) return answer(found);
+  }
+  // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
+  const names = wanted.options.map(o => fold(o.name)).filter(Boolean);
+  const parts = names[0].split(' ').filter(w => w.length > 2);
+  const near = all.map(c => ({ c, score: elsewhere.includes(c) ? 1000 : (c.names.some(n => names.some(w => hasWords(n, w))) ? 100 : 0) +
+      parts.filter(w => c.names.some(n => n.includes(w))).length }))
+    .filter(x => x.score > 0 && (!options.field || NAMED_FIELDS.has(x.c.role))).sort((a, b) => b.score - a.score).slice(0, 5);
+  return { matches: [], total: 0, near: answer(near.map(x => x.c)).matches.map(x => x.text), counter };
+}
+
+// --- a page that is still loading (2026-12-22) ---
+//
+// Apps that fetch after they load show "Loading…" first; a read taken then is a wasted turn. Before the first read of an
+// address, a page that says it is loading gets a moment more. Once per address: a page that says so forever costs it once.
+let contentAwaited = null;
+const LOADING_WORDS = /^(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*$/i;
+function looksLoading() {
+  const root = D.body(document);
+  if (!root) return false;
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && isElementVisible(el);
+  };
+  for (const el of D.qsa(document, '[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])')) if (shown(el)) return true;
+  const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
+  let looked = 0;
+  for (let n = walker.nextNode(); n && looked < 3000; n = walker.nextNode(), looked++) {
+    const raw = n.nodeValue || '';
+    if (raw.length > 120 || !LOADING_WORDS.test(normalizeWhiteSpace(raw))) continue;
+    const el = n.parentElement;
+    if (el && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TITLE)$/.test(el.nodeName) && !el.closest('button,a,[role=button]') && shown(el)) return true;
+  }
+  return false;
+}
+async function awaitContent(ms) {
+  const place = location.href;
+  if (contentAwaited === place) return 0;
+  contentAwaited = place;
+  const start = performance.now();
+  while (looksLoading() && performance.now() - start < ms) await new Promise(r => setTimeout(r, 40));
+  return Math.round(performance.now() - start);
 }
 
 function describe(ref) {
@@ -1127,12 +1575,14 @@ function nearest(ref) {
   const walk = (node) => {
     if (found || typeof node === 'string') return;
     if (node.el !== stale && (node.editable ? 'editable' : node.role) === d.role && (node.name || '') === d.name &&
-        (LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable)) {
+        (LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable || (d.name && isHandle(node)))) {
       found = node;
       return;
     }
     node.children.forEach(walk);
   };
+  const ctx = makeContext({});
+  eachNode(tree.root, (node) => foldHandle(node, ctx));
   walk(tree.root);
   if (!found) return null;
   const newRefValue = refFor(found.el, found);
@@ -1254,6 +1704,9 @@ const api = Object.freeze({
   get armed() { return armed; },
   snapshot,
   find,
+  locate,
+  fileText,
+  awaitContent,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
   element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
   refFor: (el) => (el && D.nodeType(el) === 1 ? refFor(el, null) : null),

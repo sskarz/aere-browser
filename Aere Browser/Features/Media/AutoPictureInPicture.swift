@@ -236,7 +236,14 @@ final class AutoPictureInPicture {
         }
     }
 
+    /// (#2343) Another window's card shows the tab: its video is on screen there, so leaving it here pops nothing out.
+    private func isShownInAnotherWindow(_ tab: WebKitTab) -> Bool {
+        guard let host = hostWindowProvider?(), let pane = tab.webView?.superview as? TabPaneView, let window = pane.window else { return false }
+        return window !== host && window.isVisible
+    }
+
     private func popOut(_ id: UUID, tab: WebKitTab, workspace: Workspace) {
+        guard !isShownInAnotherWindow(tab) else { return }
         poppedOut.insert(id)
         if !workspace.isIncognito { AereMoveLog.note(.video) }
         let index = events.count

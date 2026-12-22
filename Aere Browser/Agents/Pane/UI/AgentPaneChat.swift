@@ -509,6 +509,8 @@ final class AgentPaneChat {
     /// (Agents redesign PR 4) This chat is its project's coordinator (one per project, the same chat from its first
     /// message on): it gets the coordinator's project tools. Set before it starts (the agent reads its tools once).
     var isCoordinator = false
+    /// (Project models) The model the person picked in this project thread's own box (nil: the project's for threads).
+    var pickedModel: String?
     /// The thread was started by the coordinator (shown in the threads panel and the inbox).
     var startedByCoordinator = false
     /// (PR agent commands, review) Who started this thread (a project's thread only; see `ProjectThreadOrigin`).
@@ -516,6 +518,8 @@ final class AgentPaneChat {
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
+    /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
+    var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
     var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)]?
@@ -1241,7 +1245,7 @@ final class AgentPaneChat {
     /// (Nightly review) An empty chat the pane may end by itself (×, New Chat): nothing said, nothing running, nothing
     /// waiting to be sent, not a coordinator and not a thread the coordinator started (it is still starting, its task queued).
     var isDisposableWhenEmpty: Bool {
-        entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator
+        entries.isEmpty && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
     }
 
     /// (Agents redesign PR 2) Nothing was said yet (no message from the person or anyone, no answer): the pane shows the
@@ -1330,6 +1334,25 @@ final class AgentPaneChat {
         guard back else { return ProjectCoordinator.persist(self) }
         entries = Self.merged(cards, into: entries)
         rowsWereReplaced()
+    }
+
+    /// A thread was deleted for good: the "While you were away" lines no longer name it.
+    func forgetAwayParts(of thread: UUID) {
+        var isChanged = false
+        entries = entries.compactMap { entry in
+            guard case .card(let card) = entry.kind, case .away = card.kind else { return entry }
+            let left = card.without(thread: thread)
+            guard left != card else { return entry }
+            isChanged = true
+            guard let left else { return nil }
+            var entry = entry
+            entry.kind = .card(left)
+            return entry
+        }
+        guard isChanged else { return }
+        changedSinceRestored = true
+        rowsWereReplaced()
+        ProjectCoordinator.persist(self)
     }
 
     var entriesToSave: [AgentPaneEntry] { cardsAside.values.reduce(entries) { Self.merged($1, into: $0) } }
@@ -1695,12 +1718,14 @@ final class AgentPaneChat {
 
     var isNewChat: Bool {
         // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
-        resume == nil && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator && !entries.contains { entry in
-            switch entry.kind {
-            case .user, .agent, .activity, .card: true
-            case .notice: false
+        // (2026-12-22, review) Nor is one whose first message waits for the agent to start: leaving it lost that message.
+        resume == nil && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
+            && !entries.contains { entry in
+                switch entry.kind {
+                case .user, .agent, .activity, .card: true
+                case .notice: false
+                }
             }
-        }
     }
 
     /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
@@ -1823,6 +1848,8 @@ final class AgentPaneChat {
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
+            // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
+            options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -1837,7 +1864,7 @@ final class AgentPaneChat {
                         let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
                     } ?? workplace.workingFolder?.path
-                    id = try await client.loadSession(resume.id, cwd: cwd, options: options)
+                    id = try await withoutSlowTools(&options) { try await client.loadSession(resume.id, cwd: cwd, options: $0) }
                     // Only now: when it can't be loaded, the chat's key is the new session's.
                     keepKey(of: resume.id)
                     guard phase == .starting else { return }
@@ -1875,7 +1902,7 @@ final class AgentPaneChat {
                         appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error, agent: choice.displayName)). This is a new one.",
                                             isProblem: true))
                     }
-                    id = try await client.newSession(options)
+                    id = try await withoutSlowTools(&options) { try await client.newSession($0) }
                     // A late row of the failed replay that came after the quiet wait goes too.
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
@@ -1893,7 +1920,7 @@ final class AgentPaneChat {
                                             isProblem: true))
                     }
                 }
-                id = try await client.newSession(options)
+                id = try await withoutSlowTools(&options) { try await client.newSession($0) }
             }
             guard phase == .starting else { return }
             agentSessionID = id
@@ -2301,6 +2328,7 @@ final class AgentPaneChat {
         setPhase(.running)
         turnEndedEarly = false
         turnStartedAt = Date()
+        ProjectInbox.turnStarted(self)
         lastChunkAt = nil
         revealGap = 0.1
         plan = []
@@ -2410,6 +2438,7 @@ final class AgentPaneChat {
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
     private func cancelAllPermissions(_ client: (any AgentChatClient)?) {
+        forgetForms()
         // (Decision cards) Questions Aere asked for the agent stay: they don't belong to a turn.
         let waiting = permissionQueue.filter { !localQuestions.contains($0.id) }
         guard !waiting.isEmpty else { return }
@@ -2432,6 +2461,58 @@ final class AgentPaneChat {
         answer(requestID: requestID, with: .answered(words))
     }
 
+    /// (Question card) ‹ and › on a question of a form: back to the one before (`.back`), or on with the answer it has
+    /// (`.keep`). The agent hears nothing of it: it gets the answers together at the end.
+    func moveInQuestions(requestID: String?, _ way: AgentChatPermissionAnswer, draft: AgentPaneQuestionDraft? = nil) {
+        guard let request = permissionQueue.first, request.id == requestID, let form = request.form, let question = request.question else { return }
+        switch way {
+        case .back where question.canGoBack:
+            formDrafts[form, default: [:]][question.position?.index ?? 0] = question.isSecret ? nil : draft
+            answer(requestID: requestID, with: way)
+        case .keep where question.wasAnswered: answer(requestID: requestID, with: way)
+        default: return
+        }
+    }
+
+    /// What the person had ticked or typed on this question when they went back from it.
+    func questionDraft(for request: AgentChatPermissionRequest) -> AgentPaneQuestionDraft? {
+        request.form.flatMap { formDrafts[$0]?[request.question?.position?.index ?? 0] }
+    }
+
+    /// Not sent and not saved: by form, then by the question's place.
+    private var formDrafts: [String: [Int: AgentPaneQuestionDraft]] = [:]
+
+    private func forgetForms() {
+        formAnswers = [:]
+        formDrafts = [:]
+        nextQuestionForm = nil
+    }
+
+    /// (Question card) What the person answered in forms that are still being asked: by form, then by the question's place.
+    private var formAnswers: [String: [Int: AgentPaneCard.Answered]] = [:]
+
+    /// The form whose next question is on its way: one of its questions was just answered (or the person went back), and
+    /// it isn't over.
+    private(set) var nextQuestionForm: String?
+
+    /// Remembers an answer, and with the form's last one says them all in a "You answered" card.
+    private func noteFormAnswer(_ answer: AgentChatPermissionAnswer, to question: AgentChatQuestion, of request: AgentChatPermissionRequest) {
+        guard answer != .back, answer != .cancelled else { return }
+        let form = request.form ?? request.id
+        formDrafts[form]?[question.position?.index ?? 0] = nil
+        if answer != .keep {
+            let labels = question.labels(for: answer)
+            // (SEC-B2) A secret, or what was typed for an MCP server's form, is never shown: only that it was answered.
+            let shown = question.hidesAnswer ? nil : labels.map { question.shown($0).map { AgentAttentionCaption.singleLine($0, limit: 400) } }
+            formAnswers[form, default: [:]][question.position?.index ?? 0] = AgentPaneCard.Answered(
+                topic: AgentAttentionCaption.singleLine(question.header ?? question.text, limit: 120), words: shown ?? [], isSkipped: labels == nil)
+        }
+        guard question.isLast, let answers = formAnswers.removeValue(forKey: form) else { return }
+        formDrafts[form] = nil
+        appendCard(AgentPaneCard(kind: .answered(agent: question.source ?? choice.displayName,
+                                                 answers: answers.keys.sorted().compactMap { answers[$0] })))
+    }
+
     private func answer(requestID: String?, with answer: AgentChatPermissionAnswer) {
         guard let request = permissionQueue.first, request.id == requestID else { return }
         let local = localQuestions.contains(request.id)
@@ -2443,9 +2524,14 @@ final class AgentPaneChat {
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
         if let question = request.question {
             let labels = question.labels(for: answer)
-            kind = labels == nil ? "skipped" : "answer"
+            nextQuestionForm = answer == .back || !question.isLast ? request.form : nil
+            kind = switch answer {
+            case .back: "back"
+            case .keep: request.form.flatMap { formAnswers[$0]?[question.position?.index ?? 0]?.isSkipped } == true ? "skipped" : "answer"
+            default: labels == nil ? "skipped" : "answer"
+            }
             // (SEC-B2) Nor what was typed for an MCP server's form: it may be a token the server asked for.
-            said = question.isSecret || question.source != nil ? nil : labels?.joined(separator: ", ")
+            said = question.hidesAnswer ? nil : (answer == .keep ? question.earlierAnswer : labels).map { question.shown($0).joined(separator: ", ") }
         }
         ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
         onChange?(.permission)
@@ -2455,6 +2541,7 @@ final class AgentPaneChat {
             if let question = request.question { deliverLocalAnswer(question, answer) }
             return
         }
+        if let question = request.question { noteFormAnswer(answer, to: question, of: request) }
         if let client { Task { await client.respond(to: request.id, with: answer) } }
     }
 
@@ -2767,7 +2854,9 @@ final class AgentPaneChat {
         if configOptions.isEmpty {
             // (Review) Also until the first list is handled once the chat is ready (its event can come a moment later).
             guard beforeFirstList else { return [] }
-            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: pendingPicks)
+            var picks = pendingPicks
+            if let ours = projectModel(in: AgentPaneOptionsMemory.last(for: choice.kind)), picks[ours.id] == nil { picks[ours.id] = ours.value }
+            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: picks)
         }
         return AgentPaneOptionsMemory.applying(pendingPicks, to: configOptions)
     }
@@ -2786,14 +2875,83 @@ final class AgentPaneChat {
         return shown.filter { !$0.isModel && $0.id != permission }
     }
 
-    /// Changes one of the agent's settings; the pick is remembered for this agent's next chats.
+    /// (Project models) The model this chat's project wants it on, when the agent's `options` offer it: the coordinator's,
+    /// or a thread's own pick, else the threads'. Nil outside projects, and when the project has no say.
+    private func projectModel(in options: [AgentChatConfigOption]) -> (id: String, value: String)? {
+        guard let projectSpaceID, model == nil, let option = options.first(where: \.isModel) else { return nil }
+        if !isCoordinator, let pickedModel, AgentPaneOptionsMemory.isValid(pickedModel, for: option) { return (option.id, pickedModel) }
+        return ProjectModels.model(for: isCoordinator ? .coordinator : .thread, choice.kind, in: projectSpaceID, from: option)
+            .map { (option.id, $0) }
+    }
+
+    /// (Project models) A model change waits for the agent: another change is on its way, or it is starting or queued.
+    private var takesProjectModelLater = false
+
+    /// (Project models) The model this chat should be on changed (the project's setting, or this thread's pick): it is
+    /// used from the next message on. Resting, it shows now and is set when the chat wakes. `onRefusal`: the agent said no.
+    func takeProjectModel(onRefusal: (() -> Void)? = nil) {
+        // No say any more (an agent without Automatic): what a new chat with this agent would use.
+        let usual = AgentPaneOptionsMemory.predicted(for: choice.kind).first(where: \.isModel).map { (id: $0.id, value: $0.currentValue) }
+        guard model == nil, let ours = projectModel(in: shownOptions) ?? usual else { return }
+        // Taken once that is over (`setPhase`, or the other change's end), so the newest choice wins.
+        takesProjectModelLater = changingOption != nil || phase == .waiting || (phase == .starting && !beforeFirstList)
+        if !takesProjectModelLater {
+            if beforeFirstList { pendingPicks[ours.id] = nil }  // the box already shows the project's
+            changeOption(ours.id, value: ours.value, keeps: false, onRefusal: onRefusal)
+        }
+        onChange?(.options)
+    }
+
+    /// (Project models) A thread's own pick (nil: back to the project's model for threads), saved with the thread.
+    func setPickedModel(_ value: String?) {
+        guard pickedModel != value else { return }
+        pickedModel = value
+        changedSinceRestored = true
+        ProjectCoordinator.persist(self)
+    }
+
+    /// Changes one of the agent's settings, as the person asked. Model and thinking are remembered for this agent's next
+    /// chats; the permission mode is per chat (new chats start in Settings' default). (Project models) A project chat's
+    /// model is the project's setting (its coordinator's chip) or this thread's own, and never the other chats'.
     func setOption(_ id: String, value: String) {
+        guard let project = projectSpaceID, model == nil, let option = shownOptions.first(where: { $0.id == id }), option.isModel else {
+            return changeOption(id, value: value, keeps: true)
+        }
+        guard AgentPaneOptionsMemory.isValid(value, for: option) else { return }
+        let kind = choice.kind
+        // Kept first, also when it is the model shown already: picked, it stays when a newer one comes out.
+        if isCoordinator {
+            let before = ProjectModels.picked(.coordinator, kind, in: project)
+            ProjectModels.pick(value, for: .coordinator, kind, in: project)
+            takeProjectModel { ProjectModels.putBack(before, insteadOf: value, for: .coordinator, kind, in: project) }
+        } else {
+            let before = pickedModel
+            setPickedModel(value)
+            takeProjectModel { [weak self] in if self?.pickedModel == value { self?.setPickedModel(before) } }
+        }
+    }
+
+    /// `keeps`: remembered for this agent's next chats (never the permission mode, or a project chat's model).
+    private func changeOption(_ id: String, value: String, keeps: Bool, onRefusal: (() -> Void)? = nil) {
+        let (kind, isInProject) = (choice.kind, projectSpaceID != nil)
+        func keep(_ option: AgentChatConfigOption) {
+            guard keeps, option.category != "mode", !(option.isModel && isInProject) else { return }
+            AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, option.id))
+        }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
            let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
            AgentPaneOptionsMemory.isValid(value, for: option) {
             pendingPicks[id] = value
+            onChange?(.options)
+            return
+        }
+        // (Project models) Resting: shown now, and set when it wakes. (A pick here used to do nothing.)
+        if phase == .resting, let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
+           AgentPaneOptionsMemory.isValid(value, for: option) {
+            pendingPicks[id] = value
+            keep(option)
             onChange?(.options)
             return
         }
@@ -2804,12 +2962,11 @@ final class AgentPaneChat {
         let onItsWay = pendingPicks.removeValue(forKey: id) != nil
         if !onItsWay, configOptions.first(where: { $0.id == id })?.currentValue == value {
             onChange?(.options)
-            if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(choice.kind, id)) }
+            keep(option)
             return
         }
         changingOption = id
         onChange?(.options)
-        let kind = choice.kind
         let agentName = choice.displayName
         Task { [weak self] in
             do {
@@ -2818,14 +2975,14 @@ final class AgentPaneChat {
                     self?.configOptions = updated
                     AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
                 }
-                // Model and thinking picks are kept per agent; the permission mode is per chat (new chats start in
-                // Settings' default).
-                if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id)) }
+                keep(option)
             } catch {
+                onRefusal?()
                 self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error, agent: agentName))", isProblem: true))
             }
             self?.changingOption = nil
             self?.onChange?(.options)
+            if self?.takesProjectModelLater == true { self?.takeProjectModel() }
         }
     }
 
@@ -2837,7 +2994,10 @@ final class AgentPaneChat {
         // Remembered model/thinking picks and Settings' permission mode (`AgentPaneOptionsMemory.startingPicks`), then
         // (Instant agent switch) whatever was picked in the box before the agent answered.
         var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: configOptions)
-        for (id, value) in pendingPicks { picks[id] = value }
+        if let ours = projectModel(in: configOptions) { picks[ours.id] = ours.value }
+        for (id, value) in pendingPicks where configOptions.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
+            picks[id] = value
+        }
         let wanted = configOptions.compactMap { option -> (String, String)? in
             guard let value = picks[option.id], value != option.currentValue, AgentPaneOptionsMemory.isValid(value, for: option)
             else { return nil }
@@ -2848,6 +3008,8 @@ final class AgentPaneChat {
         guard !wanted.isEmpty else { return }
         let kind = choice.kind
         let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
+        // (Project models) A project chat's model never becomes the model of the chats outside projects.
+        let projectModelID = projectSpaceID == nil ? nil : configOptions.first(where: \.isModel)?.id
         Task {
             for (id, value) in wanted {
                 // (Review) Replaced by a newer pick meanwhile: that one went (or goes) by itself.
@@ -2857,7 +3019,7 @@ final class AgentPaneChat {
                     AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
                     // A pick made while it started is kept for this agent's next chats once the agent took it (never
                     // the permission mode, which is per chat).
-                    if id != modeID, updated.first(where: { $0.id == id })?.currentValue == value {
+                    if id != modeID, id != projectModelID, updated.first(where: { $0.id == id })?.currentValue == value {
                         AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
                     }
                 }
@@ -3072,6 +3234,7 @@ final class AgentPaneChat {
             }
             // (Decision cards) The agent waits on it now: ahead of questions Aere asked for it (`ask_person`), which
             // wait without holding the turn.
+            nextQuestionForm = nil
             let before = permissionQueue.first?.id
             let at = permissionQueue.firstIndex { localQuestions.contains($0.id) } ?? permissionQueue.endIndex
             permissionQueue.insert(request, at: at)
@@ -3089,6 +3252,8 @@ final class AgentPaneChat {
                                                 && model == choice.models.first)
             applyRememberedOptions()
             onChange?(.options)
+            // (Project models) The Context tab's Models rows name models from this list.
+            if projectSpaceID != nil { ProjectSpaces.changed() }
         case .commands(let list):
             commands = list
             startSkillWatch()
@@ -3128,6 +3293,7 @@ final class AgentPaneChat {
             // prompt's own failure path returns early and never reaches `endTurn`.
             let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none || holdBeforeMessage != .none
             turnStartedAt = nil
+            forgetForms()
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
@@ -3558,6 +3724,9 @@ final class AgentPaneChat {
         self.phase = phase
         if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
+        if takesProjectModelLater, phase == .ready || phase == .running {
+            Task { @MainActor [weak self] in if self?.takesProjectModelLater == true { self?.takeProjectModel() } }
+        }
         // (Project Spaces, step 3) A message kept for later goes once the chat is ready (after this change is told).
         // (2026-12-16) The message that woke a chat that had never started goes once it's ready (after a summary's turn,
         // when there is one). `wake` sends its own at once, and this then finds nothing.
@@ -3710,7 +3879,7 @@ final class AgentPaneChat {
             return
         }
         wakeCount += 1
-        let settings = configOptions.map { (id: $0.id, value: $0.currentValue) }
+        let settings = shownOptions.map { (id: $0.id, value: $0.currentValue) }  // with what was picked while it rested
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
@@ -3739,14 +3908,20 @@ final class AgentPaneChat {
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
+                // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
+                options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
                 self.isWaking = true
                 self.historyLoadedSeen = false
-                _ = try await client.loadSession(agentSessionID, cwd: self.sessionCwd, options: options)
+                let cwd = self.sessionCwd
+                _ = try await self.withoutSlowTools(&options) { try await client.loadSession(agentSessionID, cwd: cwd, options: $0) }
                 guard self.phase == .starting else { return }
                 await self.waitForHistory()
                 self.isWaking = false
                 // The chat's own picks (model, mode…) come back too; the agent may start a reopened session on its defaults.
-                for (id, value) in settings {
+                // (Project models) The project's model as it is now: another one picked, or a newer one listed, meanwhile.
+                let ours = self.projectModel(in: self.configOptions)
+                for (id, saved) in settings {
+                    let value = ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
                     guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
                           now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
                     if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
@@ -3756,6 +3931,7 @@ final class AgentPaneChat {
                     guard self.phase == .starting else { return }
                 }
                 if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
+                self.pendingPicks = [:]
                 self.setStartingNote(nil)
                 self.setPhase(.ready)
                 self.sendContentAfterWake()
@@ -3769,6 +3945,23 @@ final class AgentPaneChat {
                 }
                 self.failWake("Couldn't pick this chat up again: \(why). Start a new chat to go on.")
             }
+        }
+    }
+
+    /// (Project tools, 2026-12-22) Some agents open a session only once its MCP servers answered. When that takes too long,
+    /// the chat goes on without the project's own: a slow tool must not cost the person the chat.
+    private func withoutSlowTools(_ options: inout AgentChatSessionOptions,
+                                  _ open: (AgentChatSessionOptions) async throws -> String) async throws -> String {
+        do {
+            return try await open(options)
+        } catch AgentChatError.timedOut(let method) {
+            guard !options.projectServers.isEmpty, phase == .starting else { throw AgentChatError.timedOut(method) }
+            options.projectServers = []
+            let id = try await open(options)
+            if phase == .starting {
+                appendEntry(.notice(text: "The project's tools took too long to start. This chat goes on without them.", isProblem: true))
+            }
+            return id
         }
     }
 
@@ -3857,6 +4050,7 @@ final class AgentPaneChat {
         let waiting = permissionQueue
         permissionQueue = []
         localQuestions = []
+        forgetForms()
         if !waiting.isEmpty {
             for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
             ProjectCoordinator.permissionsChanged(self)

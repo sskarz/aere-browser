@@ -48,6 +48,12 @@ extension AgentPaneE2ETests {
         driver.pressKey("\r", keyCode: 36, modifiers: .shift, in: window)
         XCTAssertTrue(pane.composer.string.contains("\n"), "⇧Return adds a line")
         pane.composer.string = ""
+        // (2026-12-22) In a numbered list it adds the next number.
+        driver.typeKeys("1. line one", in: window)
+        driver.pressKey("\r", keyCode: 36, modifiers: .shift, in: window)
+        driver.typeKeys("line two", in: window)
+        XCTAssertEqual(pane.composer.string, "1. line one\n2. line two")
+        pane.composer.string = ""
 
         // Tools and thoughts: one line, expanded by a click; the plan as a checklist.
         try await paneSend("[tools] look", controller: controller, window: window)

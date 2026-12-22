@@ -5,7 +5,8 @@
 //  (M18) The `aere` helper, embedded at "Aere Browser.app/Contents/Helpers/aere" and signed with the app. One binary,
 //  three front doors: `aere mcp` is an MCP server over stdio for coding agents (Claude Code, Codex, Antigravity,
 //  GitHub Copilot, OpenCode), `aere <command>` is the same tool set as a command line, and `aere script` runs a
-//  JavaScript file whose `aere.*` calls are those commands, over one connection (HelperScript.swift). All only relay to the running app over
+//  JavaScript file whose `aere.*` calls are those commands, over one connection (HelperScript.swift). `aere project-tool
+//  <id>` becomes one of a project's own tools (HelperProjectTool.swift). All the others only relay to the running app over
 //  its Unix socket (`AgentSocketPath`); the helper itself never touches pages. The app checks the helper's code
 //  signature on every connection (docs/features/m18-agent-bridge.md).
 //
@@ -39,9 +40,11 @@ if arguments == ["--version"] {
 let usage = """
 usage: aere mcp                           run the MCP server on stdin/stdout (for coding agents)
        aere <command> [args] [--tab <id>] [--json]
-  navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text]
-  find <query>                        click <ref>
-  type <ref> <text> [--submit]        fill <ref>=<value>...
+  navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text|full]
+  find <query>                        click <ref> [--double]
+  hover <ref>                         drag <ref> <onto ref> [--before|--after]
+  type <ref> <text> [--submit] [--append | --replace <old words>]
+  fill <ref>=<value>...
   select <ref> <value>...             key <key>
   scroll <up|down|left|right> [ref] [--amount N]
   wait <navigation|quiet|text|ref|time> [value] [--timeout S]
@@ -49,6 +52,7 @@ usage: aere mcp                           run the MCP server on stdin/stdout (fo
   batch <file.json|->                 console [--since N]      network [--since N]
   inspect <ref>                       handoff                  run <script.js|->
   close                               help
+  <ref>: one from read (b7), or a name: Save, 'button "Save"', '"Edit" in "Order 7"'
        aere script <file.js|-> | -e '<code>' [--timeout S]   several commands in one go (aere script --help)
        aere --version | --socket-path, and --socket <path> before anything else
 exit codes: 0 ok, 1 tool error, 2 not allowed, 3 Aere unreachable, 64 usage
@@ -74,6 +78,10 @@ if arguments == ["--socket-path"] {
 
 if arguments == ["mcp"] {
     HelperMCP.run(socketPath: socketPath)
+}
+// (Project tools) Only Aere writes this one, into the chats of a project that has tools of its own; not in the usage.
+if arguments.first == "project-tool", arguments.count == 2 {
+    HelperProjectTool.run(id: arguments[1], socketPath: socketPath)
 }
 if arguments.first == "script" {
     HelperScript.run(argv: Array(arguments.dropFirst()), socketPath: socketPath)

@@ -279,7 +279,7 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 
 ### Project Spaces
 
-- In a project Space the new chat is the project's thread and works in its folder ("Recent in <project>").
+- On a project's page the new chat is the project's thread and works in its folder ("Recent in <project>").
 - The "isn't set up yet. Open the Agent pane to set it up." notices now say "isn't ready yet. Add it in Settings ▸ AI
   Agents." and don't open the pane.
 

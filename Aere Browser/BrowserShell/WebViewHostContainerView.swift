@@ -108,6 +108,11 @@ final class WebViewHostContainerView: NSView {
         if let outgoing, let tab { beginTabBlend(from: outgoing, to: tab) }
     }
 
+    /// (#2343) The card's pane that shows `tab` without its page (another window took it), while no view has the page.
+    func paneMissingPage(of tab: BrowserTabHandle) -> TabPaneView? {
+        (isShowingSplit ? splitView.panes.map(\.content) : [primaryPane]).first { $0.isMissingPage(of: tab) }
+    }
+
     /// (M6) Shows an Easel canvas full-card (the selected tab's web view is detached, like a tab switch).
     func show(easel view: NSView) {
         finishTabBlend()
@@ -803,6 +808,11 @@ final class TabPaneView: FlippedView {
         hostedTab = tab
         syncContent()
         if !sameTab { bindNotices(to: tab) }
+    }
+
+    /// (#2343) The pane shows `tab`, but its page was taken out and is in no view now: `show(tab:)` puts it back.
+    func isMissingPage(of tab: BrowserTabHandle) -> Bool {
+        isActive && hostedTab === tab && tab.contentView.map { $0.superview == nil } == true
     }
 
     /// Releases the hosted web view / start page and stops watching the tab.

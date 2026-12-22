@@ -105,8 +105,8 @@ extension SettingsTabsE2ETests {
     func testSearchFindsWordsInAnyOrderHeadingsKeywordsAndAgentServices() throws {
         let (window, view) = openDetails("general")
         defer { window.orderOut(nil) }
-        for (query, page) in [("password breach", "passwords"), ("breaches passwords", "passwords"), ("API key", "agents"), ("OpenRouter", "agents"),
-                              ("ChatGPT", "agents"), ("Codex", "agents"), ("your own keys", "agents"), ("youtube", "search"),
+        for (query, page) in [("password breach", "passwords"), ("breaches passwords", "passwords"), ("passkey", "passwords"),
+                              ("security key", "passwords"), ("API key", "agents"), ("OpenRouter", "agents"), ("ChatGPT", "agents"), ("Codex", "agents"), ("your own keys", "agents"), ("youtube", "search"),
                               ("search keywords", "search"), ("backups", "general"), ("stay safe", "privacy")] {
             type(query, in: view)
             XCTAssertTrue(view.searchHits.contains { $0.pageID == page }, "\(query): \(view.searchHits.map(\.rowID))")

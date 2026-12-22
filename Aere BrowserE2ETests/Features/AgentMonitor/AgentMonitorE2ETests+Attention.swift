@@ -33,8 +33,8 @@ extension AgentMonitorE2ETests {
                                                 headers: ["Content-Disposition": "attachment; filename=\"att.bin\""],
                                                 body: Data("binary".utf8))
         }
-        fixtureServer.registerRoute("/checkout") { _ in
-            .html("<!doctype html><html><head><title>Att Checkout</title></head><body>pay</body></html>")
+        fixtureServer.registerRoute("/billing") { _ in
+            .html("<!doctype html><html><head><title>Att Billing</title></head><body>pay</body></html>")
         }
         _ = b
         AgentSessionManager.resetForTests()
@@ -338,14 +338,14 @@ extension AgentMonitorE2ETests {
         XCTAssertTrue(fake.calls.contains("click dl"))
     }
 
-    /// A refused checkout page: needs you (consent) until the next step succeeds.
+    /// A refused payment page: needs you (consent) until the next step succeeds.
     func testRefusedPaymentPageNeedsYouAsConsent() async throws {
         attentionRig()
         let session = try await openAttentionSession()
         let tab = try await attentionTab(session)
         do {
-            _ = try await session.navigate(fixtureURL("/checkout").absoluteString, tab: AgentTabID(tab.id), newTab: false)
-            XCTFail("a checkout page is a hard block")
+            _ = try await session.navigate(fixtureURL("/billing").absoluteString, tab: AgentTabID(tab.id), newTab: false)
+            XCTFail("a billing page is a hard block")
         } catch let error as AgentError {
             XCTAssertEqual(error.code, .blocked)
         }

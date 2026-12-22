@@ -251,6 +251,12 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return AgentToolsProgram(executable: launch.executable, environment: launch.environment)
     }
 
+    /// (Project tools, 2026-12-22) The login environment a project's tools are checked in, and whose PATH they are found on.
+    func toolEnvironment() async -> [String: String] {
+        let detection = await cachedDetection()
+        return Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath)
+    }
+
     /// (2026-12-13) `codex app-server` for Codex's own account calls (Settings' "ChatGPT plan" line): the `codex` program
     /// the chat would run (on the login PATH, else the copy Aere installed) with the same full login environment, in the
     /// home folder. Nil when Codex isn't set up.

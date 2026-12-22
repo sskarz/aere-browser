@@ -738,6 +738,22 @@ final class AereAppController {
         }.map(\.element)
     }
 
+    /// (#2343) A tab has one web view, so of two windows with the same tab selected only one has its page. When that window
+    /// lets go of it (it closed, or shows something else), the front-most other window with the tab in its card takes it
+    /// back instead of staying blank. Decided on the next turn: most pages that leave a view go straight into another one.
+    func pageMayBeFree(_ tab: WebKitTab) {
+        DispatchQueue.main.async { [weak self, weak tab] in
+            MainActor.assumeIsolated {
+                guard let self, let tab, !tab.isClosed, !tab.isHostedInMiniplayer, let page = tab.webView,
+                      page.superview == nil, page.fullscreenState == .notInFullscreen else { return }
+                let waiting = self.browserControllers.filter { !$0.isClosingWindow && $0.isMissingPage(of: tab) }
+                let next = waiting.count > 1 ? self.orderedBrowserControllers.first { front in waiting.contains { $0 === front } }
+                    : waiting.first
+                next?.takeBackPage(of: tab)
+            }
+        }
+    }
+
     /// Reopens saved windows (front to back in `records`); windows whose Space is gone are skipped. Returns the
     /// controllers, front first.
     /// `wakesSelections: false` (M17, a launch that opens links): the restored windows' selected tabs aren't loaded

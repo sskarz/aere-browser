@@ -296,6 +296,7 @@ enum AgentChatRemoval {
             AgentDeletedChats.add(session.id, kind: session.kind)
             AgentChatNames.set(nil, of: session.id, kind: session.kind)
             AgentPaneClosedChats.remove(session.id)
+            AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }

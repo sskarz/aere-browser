@@ -194,7 +194,7 @@ nonisolated enum AgentBridgeWire {
 /// One accepted connection: waits for the hello, then is an MCP or a command-line client.
 @MainActor
 final class AgentBridgeClient {
-    enum Mode { case hello, mcp(AgentMCPServer), cli, script, closed }
+    enum Mode { case hello, mcp(AgentMCPServer), cli, script, tool, closed }
 
     /// Calls an `aere script` connection may have queued before Aere answered the running one (its helper sends one at a
     /// time, so more is a misbehaving client).
@@ -271,7 +271,7 @@ final class AgentBridgeClient {
                 }
                 scriptQueue.append(data)
                 runNextScriptCall()
-            case .cli, .closed: break  // one request per command-line connection
+            case .cli, .tool, .closed: break  // one request per command-line connection
             }
         }
     }
@@ -316,11 +316,21 @@ final class AgentBridgeClient {
             connection.send(AgentBridgeWire.line(["ready": true]))
             return
         }
+        // (Project tools, 2026-12-22) A one-time key of the tool card's Check: the same rules as a script key.
+        if ProjectToolStarter.isCheckKey(token) {
+            guard modeName == "tool", caller?.parentPID == getpid(), let answer = ProjectToolStarter.takeCheck(token) else {
+                return refuse("notAllowed", "This key isn't valid here.", nil)
+            }
+            mode = .tool
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            connection.send(AgentBridgeWire.line(answer.line))
+            return end(forced: false)
+        }
         // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
         var paneSession: (any AgentSessionHandle)?
         let keys = AgentPaneKeys.shared
         if keys.isPaneKey(token) {
-            guard modeNameIsMCP(hello["mode"]) else {
+            guard modeNameIsMCP(hello["mode"]) || modeName == "tool" else {
                 return refuse("notAllowed", "A chat's key works for MCP only.", "Use the command line with a key from Settings ▸ Agents ▸ Connect.")
             }
             guard let sessionID = keys.session(forKey: token),
@@ -333,7 +343,13 @@ final class AgentBridgeClient {
             // logged and still works; unknown cases are logged too.
             let agentPID = ProjectSpaces.allChats.first { $0.sessionID == sessionID }?.agentProcessIdentifier
             let chain = caller.map { AgentSessionCallers.chain(from: $0.parentPID) }
-            switch AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain) {
+            let from = AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain)
+            // (Project tools) The answer would hold the tool's own keys: only to the chat's agent, never to a program outside
+            // it, or to one whose starter can't be told (it exited, which leaves no chain).
+            if modeName == "tool", from != .chatsOwnAgent {
+                return refuse("notAllowed", "This tool can only be started by its chat's agent.", nil)
+            }
+            switch from {
             case .chatsOwnAgent:
                 break
             case .unknown:
@@ -382,6 +398,19 @@ final class AgentBridgeClient {
             }
             scriptParent = callerName(parent: parent)
             connection.send(AgentBridgeWire.line(["ready": true]))
+        case "tool":
+            guard let paneSession else {
+                return refuse("notAllowed", "A project's tools work in that project's chats only.", nil)
+            }
+            mode = .tool
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            let tool = hello["tool"] as? String ?? "", problem = hello["problem"] as? String
+            cliTask = Task { @MainActor [weak self] in
+                let answer = await ProjectToolStarter.answer(tool: tool, problem: problem, session: paneSession.id)
+                guard let self, case .tool = self.mode else { return }
+                self.connection.send(AgentBridgeWire.line(answer.line))
+                self.end(forced: false)
+            }
         default:
             refuse("protocol", "Unknown mode \"\(modeName)\".", "Use aere mcp or aere <command>.")
         }
