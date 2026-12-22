@@ -20,6 +20,7 @@
 //
 
 import Darwin
+import AereAgentKit
 import Foundation
 
 @MainActor
@@ -194,7 +195,7 @@ nonisolated enum AgentBridgeWire {
 /// One accepted connection: waits for the hello, then is an MCP or a command-line client.
 @MainActor
 final class AgentBridgeClient {
-    enum Mode { case hello, mcp(AgentMCPServer), cli, script, tool, closed }
+    enum Mode { case hello, mcp(AgentMCPServer), cli, script, tool, attach(RemoteHostConnection), devices(code: String), closed }
 
     /// Calls an `aere script` connection may have queued before Aere answered the running one (its helper sends one at a
     /// time, so more is a misbehaving client).
@@ -271,6 +272,13 @@ final class AgentBridgeClient {
                 }
                 scriptQueue.append(data)
                 runNextScriptCall()
+            case .attach(let remote): remote.receive(data)
+            case .devices(let code):
+                // The person's answer, typed in Terminal.
+                guard let answer = RemoteWire.read(RemoteDeviceAnswer.self, from: data), answer.code == code else { return end(forced: false) }
+                let problem = RemoteHost.shared.answer(allow: answer.allow, code: code)
+                connection.send(RemoteWire.line(RemoteDeviceResult(problem: problem)))
+                end(forced: false)
             case .cli, .tool, .closed: break  // one request per command-line connection
             }
         }
@@ -325,6 +333,28 @@ final class AgentBridgeClient {
             connection.send(AgentBridgeWire.line(["ready": true]))
             connection.send(AgentBridgeWire.line(answer.line))
             return end(forced: false)
+        }
+        // (Your Machines, 2026-12-22) Another Mac's Aere, over the person's SSH: it proves who it is in its own lines
+        // (`RemoteHandshake`), and a key of an agent means nothing here.
+        if modeName == "attach" {
+            server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            let opened = RemoteHost.shared.open(caller: caller, send: { [connection] in connection.send($0) },
+                                                close: { [weak self] in self?.end(forced: false) })
+            guard let opened else { return end(forced: false) }
+            mode = .attach(opened)
+            return
+        }
+        if modeName == "devices" {
+            server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
+            guard RemoteHost.mayAnswerInTerminal(caller) else {
+                return refuse("notAllowed", "Allow it on this Mac's screen, or run this yourself over SSH (ssh -t).")
+            }
+            guard let asking = RemoteHost.shared.asking else { return refuse("nothingWaits", "No Mac is asking right now.") }
+            mode = .devices(code: asking.code)
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            connection.send(RemoteWire.line(RemoteDeviceQuestion(name: asking.name, code: asking.code)))
+            return
         }
         // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
         var paneSession: (any AgentSessionHandle)?
@@ -510,6 +540,7 @@ final class AgentBridgeClient {
         helloDeadline = nil
         if case .closed = mode { return }
         if case .mcp(let server) = mode { server.connectionClosed() }
+        if case .attach(let remote) = mode { remote.closed() }
         cliTask?.cancel()
         // A script without a Connect key had a session of its own: it ends with the script (tabs it opened close).
         if case .script = mode, let scriptSession {

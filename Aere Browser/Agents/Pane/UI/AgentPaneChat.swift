@@ -777,10 +777,11 @@ final class AgentPaneChat {
 
     /// The person wrote `text` while the agent works (or starts): it waits in the queue and reaches the agent the way
     /// `delivery` says (into the turn, or after it). The files in the box go with it. False when the chat can't take it
-    /// (ended, failed, set aside, or 20 already wait).
+    /// (ended, failed, set aside, or 20 already wait). (Your Machines) `takesFiles` false: written on another Mac, so what
+    /// waits in the box here stays there.
     @discardableResult
     func queue(_ text: String, context: [AgentChatContent] = [], contextNames: String? = nil,
-               delivery: AgentPaneQueueDelivery) -> Bool {
+               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true) -> Bool {
         guard !holdsMessages, !isSetAside else { return false }
         switch phase {
         case .failed, .closed, .ready, .resting: return false
@@ -788,7 +789,7 @@ final class AgentPaneChat {
         }
         guard personQueue.count < AgentPaneMessageQueue.maxItems else { return false }
         // (PR 182) Pasted text chips join the queued message's words now, so a steer carries them too.
-        let inlined = AgentPastedText.inline(text, files: attachments.takePending())
+        let inlined = AgentPastedText.inline(text, files: takesFiles ? attachments.takePending() : [])
         let text = inlined.text
         let files = inlined.files
         let typed = inlined.typed
@@ -1051,10 +1052,10 @@ final class AgentPaneChat {
     /// The person sends `text` from the box while the chat is ready. Messages still queued (after a failed turn) go
     /// first, the way the harness sends queued ones.
     @discardableResult
-    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
+    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true) -> Bool {
         holdQueueForNextMessage = false
-        guard !personQueue.isEmpty else { return send(text, context: context, contextNames: contextNames) }
-        let pending = attachments.takePending()
+        guard !personQueue.isEmpty else { return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles) }
+        let pending = takesFiles ? attachments.takePending() : []
         let inlined = AgentPastedText.inline(text, files: pending)
         guard personQueue.add(inlined.text, files: inlined.files, context: context, contextNames: contextNames, delivery: .afterTurn,
                               typed: inlined.typed) != nil else {

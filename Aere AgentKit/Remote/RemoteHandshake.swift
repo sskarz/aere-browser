@@ -53,6 +53,23 @@ nonisolated public enum RemoteRefusal: String, Codable, Equatable, Sendable {
     case wrongProof
 }
 
+/// `aere devices allow`, between the helper and the Aere on the same Mac: who asks, what the person typed, what came of it.
+nonisolated public struct RemoteDeviceQuestion: Codable, Equatable, Sendable {
+    public var name: String
+    public var code: String
+    public init(name: String, code: String) { self.name = name; self.code = code }
+}
+nonisolated public struct RemoteDeviceAnswer: Codable, Equatable, Sendable {
+    /// The digits that were on screen: another device may be asking by now.
+    public var code: String
+    public var allow: Bool
+    public init(code: String, allow: Bool) { self.code = code; self.allow = allow }
+}
+nonisolated public struct RemoteDeviceResult: Codable, Equatable, Sendable {
+    public var problem: String?
+    public init(problem: String?) { self.problem = problem }
+}
+
 /// A device's or a host's lasting identity: an Ed25519 key kept in its Keychain. `id` is the public half.
 nonisolated public struct RemoteIdentity: Sendable {
     private let key: Curve25519.Signing.PrivateKey

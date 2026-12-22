@@ -14,13 +14,13 @@ final class RemoteSetupUnitTests: XCTestCase {
     private let host = Data(repeating: 7, count: 32).base64EncodedString()
 
     private func link(addresses: [String] = ["mini.local", "192.168.1.20"], user: String = "sam", hostKey: String? = nil,
-                      expires: Date = Date().addingTimeInterval(600), helperPath: String? = nil) -> RemoteSetupLink {
+                      expires: Date = Date().addingTimeInterval(600)) -> RemoteSetupLink {
         RemoteSetupLink(name: "Mac mini", host: host, user: user, addresses: addresses, hostKey: hostKey ?? self.hostKey,
-                        secret: RemoteSSHKey().secret, expires: expires, helperPath: helperPath)
+                        secret: RemoteSSHKey().secret, expires: expires)
     }
 
     func testALinkComesBackAsItWas() throws {
-        let made = link(expires: Date(timeIntervalSince1970: 2_000_000_000), helperPath: "/Applications/Aere Browser Dev.app/Contents/Helpers/aere")
+        let made = link(expires: Date(timeIntervalSince1970: 2_000_000_000))
         XCTAssertTrue(made.text.hasPrefix("aere-setup:"))
         XCTAssertFalse(made.text.contains(where: { "+/= \n".contains($0) }), "it has to survive a chat app")
         XCTAssertEqual(try RemoteSetupLink.read(made.text, now: Date(timeIntervalSince1970: 1_999_999_900)).get(), made)
@@ -45,7 +45,6 @@ final class RemoteSetupUnitTests: XCTestCase {
         XCTAssertEqual(RemoteSetupLink.read(link(addresses: ["-oProxyCommand=touch"]).text), .failure(.unreadable))
         XCTAssertEqual(RemoteSetupLink.read(link(user: "-l").text), .failure(.unreadable))
         XCTAssertEqual(RemoteSetupLink.read(link(hostKey: hostKey + "\n* " + hostKey).text), .failure(.unreadable))
-        XCTAssertEqual(RemoteSetupLink.read(link(helperPath: "/a'; rm -rf ~").text), .failure(.unreadable))
         let mixed = try RemoteSetupLink.read(link(addresses: ["-v", "mini.local", "a b"]).text).get()
         XCTAssertEqual(mixed.addresses, ["mini.local"])
     }

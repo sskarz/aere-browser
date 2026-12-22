@@ -211,6 +211,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var line: String
     /// Seconds the running turn has taken when this was sent (each Mac has its own clock). Nil: none runs.
     public var turnSeconds: Double?
+    /// Another number for every turn, so its clock is only set again for a new one.
+    public var turn: Int?
     /// Messages of the person's that wait for the agent, oldest first.
     public var waiting: [String]
     /// The question on screen; `asksMore` more come after it.
@@ -220,8 +222,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var closed: String?
 
     public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
-                line: String = "", turnSeconds: Double? = nil, waiting: [String] = [], ask: RemoteAsk? = nil, asksMore: Int = 0,
-                closed: String? = nil) {
+                line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,
+                asksMore: Int = 0, closed: String? = nil) {
         self.title = title
         self.agent = agent
         self.agentName = agentName
@@ -229,6 +231,7 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
         self.status = status
         self.line = line
         self.turnSeconds = turnSeconds
+        self.turn = turn
         self.waiting = waiting
         self.ask = ask
         self.asksMore = asksMore
@@ -363,8 +366,11 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var tool: RemoteTool
     public var options: [Option]
     public var question: AgentChatQuestion?
+    /// Questions asked together share it.
+    public var form: String?
 
-    public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil) {
+    public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
+        self.form = form
         self.id = id
         self.tool = tool
         self.options = options

@@ -92,14 +92,12 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
     /// The key that works for ten minutes.
     public var secret: Data
     public var expires: Date
-    /// That Mac's `aere`, when it isn't in one of the usual places (a Dev build).
-    public var helperPath: String?
 
     enum CodingKeys: String, CodingKey {
-        case version = "v", name = "n", host = "h", user = "u", addresses = "a", hostKey = "k", secret = "s", expires = "e", helperPath = "p"
+        case version = "v", name = "n", host = "h", user = "u", addresses = "a", hostKey = "k", secret = "s", expires = "e"
     }
 
-    public init(name: String, host: String, user: String, addresses: [String], hostKey: String, secret: Data, expires: Date, helperPath: String? = nil) {
+    public init(name: String, host: String, user: String, addresses: [String], hostKey: String, secret: Data, expires: Date) {
         version = 1
         self.name = name
         self.host = host
@@ -108,7 +106,6 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
         self.hostKey = hostKey
         self.secret = secret
         self.expires = expires
-        self.helperPath = helperPath
     }
 
     public var text: String {
@@ -144,7 +141,7 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
         // Everything that ends up on ssh's command line or in a file it reads is checked, as if someone else had made the link.
         link.addresses = link.addresses.prefix(maxAddresses).filter { RemoteTarget(link.user + "@" + $0)?.port == nil && RemoteTarget(link.user + "@" + $0) != nil }
         guard !link.addresses.isEmpty, RemoteSSHKey(secret: link.secret) != nil, Data(base64Encoded: link.host)?.count == 32,
-              let hostKey = RemoteSSHKey.cleanedPublicLine(link.hostKey), link.helperPath.map(RemoteSSH.isPlainPath) ?? true
+              let hostKey = RemoteSSHKey.cleanedPublicLine(link.hostKey)
         else { return .failure(.unreadable) }
         link.hostKey = hostKey
         // A little late is fine: the two Macs' clocks differ. The host's own clock decides.
@@ -204,13 +201,11 @@ nonisolated public struct RemoteOwnKeyRoute: Codable, Equatable, Sendable {
     public var user: String
     public var addresses: [String]
     public var hostKey: String
-    public var helperPath: String?
 
-    public init(user: String, addresses: [String], hostKey: String, helperPath: String? = nil) {
+    public init(user: String, addresses: [String], hostKey: String) {
         self.user = user
         self.addresses = addresses
         self.hostKey = hostKey
-        self.helperPath = helperPath
     }
 
     /// The name its host key is kept under, whatever address it is reached at.
@@ -221,7 +216,6 @@ nonisolated public struct RemoteOwnKeyRoute: Codable, Equatable, Sendable {
     /// `keyFile`: the private key (0600); `knownHostsFile`: `knownHosts`. Nil: an address or path that isn't safe to use.
     public func arguments(address: String, keyFile: String, knownHostsFile: String) -> [String]? {
         guard let target = RemoteTarget(user + "@" + address), target.port == nil,
-              let command = RemoteSSH.remoteCommand(helperPath: helperPath),
               RemoteSSH.isPlainPath(keyFile), RemoteSSH.isPlainPath(knownHostsFile) else { return nil }
         // No config file: nothing of the person's SSH setup is needed, and nothing in it gets in the way.
         var arguments = ["-F", "none", "-T"]
@@ -231,6 +225,7 @@ nonisolated public struct RemoteOwnKeyRoute: Codable, Equatable, Sendable {
             // Quoted: ssh cuts this one at spaces ("Application Support").
             "UserKnownHostsFile=\"\(knownHostsFile)\"", "GlobalKnownHostsFile=none",
         ] { arguments += ["-o", option] }
-        return arguments + ["-i", keyFile, "--", target.destination, command]
+        // That Mac runs its own command for this key, whatever is asked here.
+        return arguments + ["-i", keyFile, "--", target.destination, "aere attach"]
     }
 }

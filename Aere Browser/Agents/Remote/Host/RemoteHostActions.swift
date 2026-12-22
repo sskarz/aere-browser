@@ -1,0 +1,172 @@
+//
+//  RemoteHostActions.swift
+//  Aere Browser
+//
+//  (Your Machines, step 1, 2026-12-22) What an allowed device may do here: write to a project's chats, stop a turn, answer
+//  what an agent asks and press the buttons of Aere's cards. Each one is what the person's own press on this Mac does, with
+//  the same rules (an archived project takes nothing, at most so many threads at once), and nothing on this Mac's screen
+//  changes for it: no window comes forward, no chat is opened, and what is typed or waits in a box here stays there.
+//
+
+import AereAgentKit
+import Foundation
+
+@MainActor
+enum RemoteHostActions {
+    static let gone = "That chat isn't there any more."
+    static let notWaiting = "That question was already answered, or the agent moved on."
+
+    /// Nil: done. Otherwise why not, in words for the person on the other Mac.
+    static func perform(_ request: RemoteRequest, device: String) async -> String? {
+        switch request {
+        case .send(_, let project, let chat, let text): return await send(text, to: chat, in: project)
+        case .stop(_, let chat):
+            guard case .live(let chat) = RemoteHostChats.find(chat) else { return nil }
+            chat.cancel()
+            return nil
+        case .answer(_, let key, let request, let option, let words):
+            guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
+            guard let waiting = chat.pendingPermission, waiting.id == request else { return notWaiting }
+            if let option {
+                guard waiting.options.contains(where: { $0.id == option }) else { return notWaiting }
+                chat.answerPermission(requestID: request, optionID: option)
+            } else if let words, waiting.question != nil, !words.isEmpty, words.allSatisfy({ $0.count <= RemoteWire.maxMessageCharacters }) {
+                chat.answerQuestion(requestID: request, words: words)
+            } else {
+                return notWaiting
+            }
+            return nil
+        case .move(_, let key, let request, let back):
+            guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
+            guard chat.pendingPermission?.id == request else { return notWaiting }
+            chat.moveInQuestions(requestID: request, back ? .back : .keep)
+            return nil
+        case .card(_, let key, let card, let action, let words):
+            guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
+            return press(card, in: chat, action: action, words: words)
+        case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
+        case .watch, .unwatch, .ping: return nil
+        }
+    }
+
+    // MARK: Writing
+
+    private static func send(_ text: String, to key: UUID?, in projectID: UUID) async -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
+        await ProjectChatStore.waitUntilLoaded()
+        guard let project = AereProjects.project(projectID), !project.isArchived else { return "This project is archived, or was removed." }
+        guard let key else { return await writeToCoordinator(text, of: project) }
+        switch RemoteHostChats.find(key) {
+        case .live(let chat):
+            guard chat.projectSpaceID == projectID else { return gone }
+            return write(text, to: chat)
+        case .saved(let record):
+            guard record.projectID == projectID else { return gone }
+            return await wake(record, for: text)
+        case nil: return gone
+        }
+    }
+
+    /// As the person's own Return in this chat's box.
+    private static func write(_ text: String, to chat: AgentPaneChat) -> String? {
+        if case .failed(let why) = chat.phase { return "This chat stopped: \(why)" }
+        // A resolved thread that a message opens again counts as one more.
+        if ProjectCoordinator.isResolved(chat), let project = chat.projectSpaceID, let full = threadsAreFull(project) { return full }
+        if chat.acceptsQueuedMessage {
+            let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (chat.queueStyle.delivery(for: .returnKey) ?? .afterTurn)
+            return chat.queue(text, delivery: delivery, takesFiles: false) ? nil : "Too many messages wait for this agent already."
+        }
+        return chat.sendFromPerson(text, context: [], contextNames: nil, takesFiles: false) ? nil : "This chat can't take a message right now."
+    }
+
+    private static func threadsAreFull(_ project: UUID) -> String? {
+        guard ProjectSpaces.activeThreads(in: project).count >= ProjectSpaces.maxThreadsForCoordinator else { return nil }
+        return "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. Wait for one to finish."
+    }
+
+    private static func wake(_ record: ProjectChatRecord, for text: String) async -> String? {
+        if record.role == .thread, let full = threadsAreFull(record.projectID) { return full }
+        guard let pane = pane(for: record.projectID) else { return noWindow }
+        guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
+        // Someone woke it meanwhile.
+        if case .live(let chat) = RemoteHostChats.find(record.key) { return write(text, to: chat) }
+        let name = AereAgent(kind: record.kind).displayName
+        guard pane.canOpen(record.kind) else { return "\(name) isn't set up on that Mac any more." }
+        guard let chat = pane.reopenProjectChat(record, shows: false) else { return full }
+        chat.wokenForMessage = true  // if its agent can't start, it goes back to sleep
+        guard chat.deliver(text, from: nil) else {
+            pane.closeChat(chat, ask: false, reselect: false)
+            return "This chat can't take a message right now."
+        }
+        return nil
+    }
+
+    private static func writeToCoordinator(_ text: String, of project: AereProject) async -> String? {
+        if let chat = ProjectSpaces.coordinator(in: project.id) { return write(text, to: chat) }
+        if let record = ProjectChatStore.coordinatorRecord(in: project.id) { return await wake(record, for: text) }
+        guard let pane = pane(for: project.id) else { return noWindow }
+        guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
+        if let chat = ProjectSpaces.coordinator(in: project.id) { return write(text, to: chat) }
+        let ready = pane.readyChoices
+        let picked = project.coordinator.flatMap { kind in ready.first { $0.kind == kind } }
+            ?? AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load())
+        guard let picked else { return "No agent is ready on that Mac. Set one up there first." }
+        guard let place = ProjectCoordinator.workplace(for: project) else { return "This project's folder can't be found on that Mac." }
+        let start = AgentProjectStart(spaceID: project.id, isCoordinator: true, firstMessage: (text, nil))
+        return pane.startChat(picked, workplace: place, project: start, shows: false) == nil ? full : nil
+    }
+
+    private static let noWindow = "Aere has no window open on that Mac."
+    private static let full = "The window there has all the chats it can hold. Close one on that Mac."
+
+    /// The window a chat of `project` starts in: where the project's other chats are, else one of its profile, else any.
+    /// With no window open one is opened (the person asked for this from afar).
+    private static func pane(for project: UUID) -> AgentPaneController? {
+        let app = AereAppController.shared
+        let panes = app.browserControllers.filter { !$0.isIncognito && $0.window != nil }.map(\.agentPaneController)
+        let profile = AereProjects.project(project)?.profileID
+        let hasRoom = panes.filter { $0.chats.count < AgentPaneController.maxChats }
+        for list in [hasRoom, panes] {
+            if let found = list.first(where: { $0.chats.contains { $0.projectSpaceID == project } })
+                ?? list.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? list.first { return found }
+        }
+        return app.openBrowserWindow()?.agentPaneController
+    }
+
+    // MARK: Aere's cards
+
+    private static func press(_ card: AgentPaneCard, in chat: AgentPaneChat, action: String?, words: [String]?) -> String? {
+        switch card.kind {
+        case .permission(let thread, _, let request, _, _, _, nil):
+            let answer: ProjectCoordinator.Answer? = switch action {
+            case "allowOnce": .allowOnce
+            case "allowAlways": .alwaysInProject
+            case "deny": .deny
+            default: nil
+            }
+            guard let answer else { return nil }
+            return ProjectCoordinator.answer(answer, thread: thread, requestID: request) ? nil
+                : "That question can't be answered that way from here. Open its thread and answer it there."
+        case .question(let thread, _, let request, _, nil):
+            let done = if let action {
+                ProjectCoordinator.answerQuestion(thread: thread, requestID: request, optionID: action)
+            } else {
+                ProjectCoordinator.answerQuestion(thread: thread, requestID: request, words: words ?? [])
+            }
+            return done ? nil : "That question can't be answered from here right now. Open its thread and answer it there."
+        case .plan:
+            guard let action, chat.isCoordinator, let pane = ProjectSpaces.controller(of: chat) else { return gone }
+            pane.startPlanned(card.id, action, of: chat) { [weak chat] why in chat?.appendAereNotice("A thread didn't start: \(why)") }
+            return nil
+        case .projectServers(_, _, nil):
+            guard action == "use" || action == "decline" else { return nil }
+            chat.answerProjectServers(card.id, use: action == "use")
+            return nil
+        case .permission, .question, .projectServers: return notWaiting
+        // Everything else is only looked at; opening a thread happens on the other Mac.
+        default: return nil
+        }
+    }
+}
