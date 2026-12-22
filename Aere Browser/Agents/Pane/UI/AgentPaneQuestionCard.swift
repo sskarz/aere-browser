@@ -10,21 +10,34 @@
 //  It is a `AgentPanePermissionCard` (`aere.agentPane.permissionCard`) and keeps its guard: presses and keys are ignored
 //  for `answerGuardDelay` after it appears or moves. Keys: a number or ↑ ↓ only puts the mark on a choice, Return picks the
 //  marked one, any other key takes the mark away, so typing meant for something else never answers. ⌘Return sends what is
-//  picked or typed. Esc stops the turn, as on every card (the pane's controller).
+//  picked or typed. ← → are ‹ ›. Esc stops the turn, as on every card (the pane's controller); so does the Stop button,
+//  which is here while the message box and its own are not.
 //
-//  Identifiers: `aere.agentPane.question.choice.<n>`, `.skip`, `.send`, `.other` (the field), `.back`, `.forward`.
+//  Identifiers: `aere.agentPane.question.choice.<n>`, `.skip`, `.send`, `.other` (the field), `.back`, `.forward`, `.stop`.
 //
 
 import AereAgentKit
 import AppKit
 import SwiftUI
 
+/// What was ticked or typed on a question and not sent when the person went back to the one before. In memory only.
+struct AgentPaneQuestionDraft: Equatable {
+    var picked: Set<Int>
+    var words: String
+}
+
 final class AgentPaneQuestionCard: AgentPanePermissionCard {
     let question: AgentChatQuestion
     /// Several choices, or the person's own words.
     var onWords: (([String]) -> Void)?
-    /// Back to the question before (`.back`), or on without changing this answer (`.keep`).
-    var onMove: ((AgentChatPermissionAnswer) -> Void)?
+    /// Back to the question before (`.back`, with what isn't sent yet here), or on without changing this answer (`.keep`).
+    var onMove: ((AgentChatPermissionAnswer, AgentPaneQuestionDraft?) -> Void)?
+    var onStop: (() -> Void)?
+    /// The agent's turn waits on it. A question Aere asked for an agent (`ask_person`) holds nothing up, so the message box
+    /// stays under it.
+    var holdsTurn = true
+    /// It is where the message box was, so it has the Stop button.
+    var standsForBox = false { didSet { if standsForBox != oldValue { needsLayout = true } } }
     /// The choices picked so far (several may be), or the one picked before the person came back to the question.
     private(set) var picked: Set<Int> = []
     /// The choice the keyboard's mark is on.
@@ -44,14 +57,15 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private let sendButton = ScribbleNSButton(frame: .zero)
     private let backButton: ScribbleIconButton
     private let forwardButton: ScribbleIconButton
+    private let stopButton = AgentPaneRoundButton(glyph: .stop, identifier: "aere.agentPane.question.stop", label: "Stop (esc)")
     /// The question and its rows: they scroll when the pane is too short for all of them.
     private let scroll = AgentPaneInnerScrollView()
-    private let document = FlippedView(frame: .zero)
+    private let document = AgentQuestionRowsView(frame: .zero)
 
     /// The person's own answer, when the question takes one.
     var otherField: NSTextField? { ownAnswer?.field }
 
-    init(request: AgentChatPermissionRequest, question: AgentChatQuestion, agentName: String, logo: AgentBrandLogo?) {
+    init(request: AgentChatPermissionRequest, question: AgentChatQuestion, agentName: String, logo: AgentBrandLogo?, draft: AgentPaneQuestionDraft? = nil) {
         self.question = question
         // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the agent: its name, no logo.
         self.logo = AgentBrandLogoView(logo: question.source == nil ? logo : nil, size: Self.logoSide)
@@ -84,6 +98,10 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         setUpRows()
         setUpFooter()
         showEarlierAnswer()
+        if let draft {
+            picked = draft.picked.filter(question.options.indices.contains)
+            otherField?.stringValue = draft.words
+        }
         refresh()
     }
 
@@ -101,7 +119,6 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
             addSubview(button)
         }
         backButton.isEnabled = question.canGoBack
-        forwardButton.isEnabled = question.wasAnswered
         addSubview(positionLabel)
     }
 
@@ -142,6 +159,9 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         sendButton.seed = AereTheme.seed(for: "aere.agentPane.question.send")
         ScribbleLabels.identify(sendButton, "aere.agentPane.question.send", label: "Send")
         sendButton.action = #selector(sendPressed(_:))
+        stopButton.target = self
+        stopButton.action = #selector(stopPressed(_:))
+        addSubview(stopButton)
         for button in [skipButton, sendButton] {
             button.target = self
             button.refusesFirstResponder = true
@@ -163,6 +183,10 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
 
     private var startingPicks: Set<Int> = []
     private var startingWords = ""
+    /// Ticked or typed since the question came up.
+    private var isChanged: Bool { picked != startingPicks || (ownAnswer?.words ?? "") != startingWords }
+    /// › goes on when there is an answer to go on with: the one from before, or a new one.
+    private var canGoForward: Bool { question.wasAnswered && (!isChanged || !words.isEmpty) }
 
     // MARK: What it says now
 
@@ -188,6 +212,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         sendButton.isHidden = !showsSend
         sendButton.isEnabled = count > 0
         sendButton.alphaValue = count > 0 ? 1 : 0.45
+        forwardButton.isEnabled = canGoForward
         needsLayout = true
     }
 
@@ -239,16 +264,23 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         onWords?(words)
     }
 
-    @objc private func arrowPressed(_ sender: NSButton) {
-        guard acceptsAnswer else { return }
-        if sender === backButton {
-            guard question.canGoBack else { return }
-            onMove?(.back)
-        } else if question.wasAnswered {
-            // Changed since: that is the answer now, not the one from before.
-            let isChanged = picked != startingPicks || (ownAnswer?.words ?? "") != startingWords
-            if isChanged { pressSend() } else { onMove?(.keep) }
-        }
+    @objc private func arrowPressed(_ sender: NSButton) { if sender === backButton { goBack() } else { goForward() } }
+
+    private func goBack() {
+        guard question.canGoBack, acceptsAnswer else { return }
+        // (SEC-B2) A secret that wasn't sent is not kept anywhere.
+        onMove?(.back, isChanged && !question.isSecret ? AgentPaneQuestionDraft(picked: picked, words: ownAnswer?.words ?? "") : nil)
+    }
+
+    private func goForward() {
+        guard canGoForward, acceptsAnswer else { return }
+        // Changed since: that is the answer now, not the one from before.
+        if isChanged { pressSend() } else { onMove?(.keep, nil) }
+    }
+
+    /// (An answered card that waits for the next question can still be stopped.)
+    @objc private func stopPressed(_ sender: NSButton) {
+        if isGuardOver { onStop?() }
     }
 
     // MARK: Keys
@@ -287,7 +319,13 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         guard marked != index else { return }
         marked = index
         refresh()
-        if let index { choices[index].scrollToVisible(choices[index].bounds) }
+        guard let index else { return }
+        choices[index].scrollToVisible(choices[index].bounds)
+        // (VoiceOver) The keyboard stays on the card, so the choice says itself.
+        NSAccessibility.post(element: window ?? self, notification: .announcementRequested, userInfo: [
+            .announcement: "\(index + 1). \(choices[index].accessibilityLabel() ?? choices[index].title)",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     /// ↑ in the field: the keyboard goes back to the choices, on the last one.
@@ -314,20 +352,29 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         case Key.up:
             guard !choices.isEmpty else { return }
             mark(max(0, (marked ?? choices.count) - 1))
+        case Key.left: goBack()
+        case Key.right: goForward()
         case Key.enter, Key.keypadEnter:
             // Held down from before: not a press on this question.
             if let marked, !event.isARepeat { pick(marked) }
         default:
-            if let number = event.charactersIgnoringModifiers.flatMap({ Int($0) }), choices.indices.contains(number - 1) {
+            // A number in the middle of typed words ("use option 2") is no pick.
+            let isTyping = event.timestamp - lastTypedAt < Self.answerGuardDelay
+            if !isTyping, let number = event.charactersIgnoringModifiers.flatMap({ Int($0) }), choices.indices.contains(number - 1) {
                 mark(number - 1)
             } else {
+                lastTypedAt = event.timestamp
                 mark(nil)
             }
         }
     }
 
+    /// The last key that wasn't for the card.
+    private var lastTypedAt: TimeInterval = 0
+
     private enum Key {
         static let tab: UInt16 = 48, escape: UInt16 = 53, enter: UInt16 = 36, keypadEnter: UInt16 = 76, down: UInt16 = 125, up: UInt16 = 126
+        static let left: UInt16 = 123, right: UInt16 = 124
     }
 
     /// ⌘Return, with the keyboard on the card or in its field.
@@ -410,10 +457,14 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         let skip = skipButton.intrinsicContentSize
         skipButton.frame = NSRect(x: x - skip.width, y: footerY + 1, width: skip.width, height: skip.height)
         x -= skip.width + 8
-        let room = x - left
+        stopButton.isHidden = !standsForBox
+        let side = AgentPaneRoundButton.side
+        stopButton.frame = NSRect(x: left - 2, y: footerY + 2, width: side, height: side)
+        let hintX = standsForBox ? left + side + 6 : left
+        let room = x - hintX
         let hint = hints.first { ceil(($0 as NSString).size(withAttributes: [.font: hintLabel.font as Any]).width) + 6 <= room }
         if hintLabel.stringValue != hint ?? "" { hintLabel.stringValue = hint ?? "" }
-        hintLabel.frame = NSRect(x: left - 2, y: footerY + 8, width: max(0, room), height: 16)
+        hintLabel.frame = NSRect(x: hintX - 2, y: footerY + 8, width: max(0, room), height: 16)
         needsDisplay = true
     }
 
@@ -441,7 +492,9 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     /// The margins belong to what is under them.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let superview, sheetRect.contains(convert(point, from: superview)) else { return nil }
-        return super.hitTest(point)
+        // Its plain words are the card itself, so dragging on them never moves the window.
+        let hit = super.hitTest(point)
+        return [logo, askerLabel, topicLabel, positionLabel, hintLabel].contains { $0 === hit } ? self : hit
     }
 
     // MARK: Drawing
@@ -451,7 +504,8 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: "aere.agentPane.permissionCard")
         let sheet = sheetRect
-        // A soft shadow (the ink of light mode, in dark mode too: a shadow is never chalk).
+        // A soft shadow, picked for this card against the theme's rule. Light mode's ink in dark mode too: a shadow is
+        // never chalk.
         let ink = AereTheme.Swatch.ink.resolved(dark: false)
         let shape = CGPath(roundedRect: sheet, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
         for (drop, blur, alpha) in [(CGFloat(1), CGFloat(3), dark ? CGFloat(0.4) : 0.1), (5, 12, dark ? 0.6 : 0.2)] {
@@ -490,5 +544,15 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         both.duration = AereMotion.Timing.peekIn
         both.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(both, forKey: "question.arrive")
+    }
+}
+
+/// The question and its rows, in the card's scroll view. Dragging on them never moves the window.
+private final class AgentQuestionRowsView: FlippedView {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        // The question's words.
+        return hit is NSTextField && hit?.superview === self ? self : hit
     }
 }

@@ -53,12 +53,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(next.title, "Next · 2 picked")
         await paneSnapshot(window, "agent-pane-question-several")
 
-        // Back: the first answer stands picked, and › keeps it.
+        // Back: the first answer stands picked, and › keeps it. What was ticked and not sent is there again.
         paneClick(try paneFind("aere.agentPane.question.back", in: window), in: window)
         let again = try await questionCard(pane, "Which channel?")
         XCTAssertEqual(again.picked, [0])
         paneClick(try paneFind("aere.agentPane.question.forward", in: window), in: window)
         let secondAgain = try await questionCard(pane, "What goes in it?")
+        XCTAssertEqual(secondAgain.picked, [0, 2])
+        paneClick(secondAgain.choices[0], in: window)
+        paneClick(secondAgain.choices[2], in: window)
         paneClick(secondAgain.choices[1], in: window)
         secondAgain.pressSend()
 
@@ -100,6 +103,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(window.firstResponder === card, "the message box had the keyboard: the card has it now")
 
         // Too soon, as when typing was under way: nothing is marked or answered.
+        card.rearmGuard()
         driver.pressKey("1", keyCode: 18, in: window)
         XCTAssertNil(card.marked)
         try await Task.sleep(for: .seconds(0.4))
@@ -108,6 +112,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(client.answers.isEmpty, "a number doesn't answer")
         driver.pressKey("t", keyCode: 17, in: window)
         XCTAssertNil(card.marked, "a letter takes the mark away")
+        driver.pressKey("2", keyCode: 19, in: window)
+        XCTAssertNil(card.marked, "a number among typed words marks nothing")
         driver.pressReturn(in: window)
         XCTAssertTrue(client.answers.isEmpty, "Return with nothing marked answers nothing")
         driver.pressKey("\u{F701}", keyCode: 125, in: window)
@@ -122,6 +128,33 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(client.answers, [.selected(optionID: "choice.1")])
         XCTAssertTrue(window.firstResponder === pane.composer, "the keyboard is back in the message box")
+    }
+
+    /// The message box is gone with its Stop button: the card has one. A question Aere asked for the agent (`ask_person`)
+    /// holds no turn up, so the box stays under it.
+    func testTheCardCanStopTheTurnAndAskPersonLeavesTheMessageBox() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("[questions] go", controller: controller, window: window)
+        _ = try await questionCard(pane, "Which channel?")
+        paneClick(try paneFind("aere.agentPane.question.stop", in: window), in: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertNil(pane.permissionCard)
+        XCTAssertFalse(pane.composerCard.isHidden)
+        XCTAssertNil(summary(chat))
+
+        XCTAssertTrue(chat.askPerson(AgentChatQuestion(text: "Ship it?", options: [.init(label: "Yes"), .init(label: "No")])))
+        let asked = try await questionCard(pane, "Ship it?")
+        XCTAssertFalse(pane.composerCard.isHidden, "the person can write on")
+        XCTAssertEqual(try paneFind("aere.agentPane.question.stop", in: window).isHidden, true, "nothing runs")
+        paneClick(asked.choices[0], in: window)
+        _ = await waitUntil { pane.permissionCard == nil }
+        XCTAssertNil(pane.permissionCard)
     }
 
     func testAMessageBeingWrittenStaysUnderTheQuestion() async throws {

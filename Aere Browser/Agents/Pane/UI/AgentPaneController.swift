@@ -178,7 +178,7 @@ final class AgentPaneController {
         // So does one resolved while it was read: it only stayed to be read.
         if let old, !isMoving, old.phase != .closed, Self.endsWhenLeft(old) { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
-        view?.setPermissionCard(nil)
+        if let view { replaceCard(with: nil, in: view) }
         view?.transcript.setWorking(phrase: nil, seconds: nil)
         statusTimer?.invalidate()
         statusTimer = nil
@@ -1314,7 +1314,7 @@ final class AgentPaneController {
             chipsOn = pickedSelection != nil && chat != nil ? [.selection] : []
             resetHistory()
             view?.closeMenu()
-            view?.setPermissionCard(nil)
+            if let view { replaceCard(with: nil, in: view) }
             view?.plan.show(chat?.plan ?? [])
             view?.transcript.setWorking(phrase: nil, seconds: nil)
             view?.composerCard.setFiles(chat?.attachments.pending ?? [])
@@ -1415,7 +1415,7 @@ final class AgentPaneController {
             // before `refreshPhase`, and the 1 s timer used to tick on in an idle pane.
             statusTimer?.invalidate()
             statusTimer = nil
-            view?.setPermissionCard(nil)
+            if let view { replaceCard(with: nil, in: view) }
             view?.isTurnRunning = false
             view?.plan.show([])
             view?.closeMenu()
@@ -1950,14 +1950,23 @@ final class AgentPaneController {
             if !staysForNextQuestion(pane) { replaceCard(with: nil, in: pane) }
             return
         }
+        // A question Aere asked for the agent (`ask_person`) doesn't cut into a form.
+        let isLocal = chat.localQuestions.contains(request.id)
+        if isLocal, staysForNextQuestion(pane) { return }
         guard pane.permissionCard?.request.id != request.id else { return }
         let card: AgentPanePermissionCard
         if let question = request.question {
             let asked = AgentPaneQuestionCard(request: request, question: question, agentName: chat.choice.displayName,
-                                              logo: AgentBrandLogo.forAgent(chat.choice.kind.rawValue))
-            asked.onMove = { [weak self, weak chat] way in
+                                              logo: AgentBrandLogo.forAgent(chat.choice.kind.rawValue),
+                                              draft: chat.questionDraft(for: request))
+            asked.holdsTurn = !isLocal
+            asked.onMove = { [weak self, weak chat] way, draft in
                 guard let self, let chat, chat === self.chat else { return }
-                chat.moveInQuestions(requestID: request.id, way)
+                chat.moveInQuestions(requestID: request.id, way, draft: draft)
+            }
+            asked.onStop = { [weak self, weak chat] in
+                guard let self, let chat, chat === self.chat else { return }
+                self.cancelTurn()
             }
             // (Decision cards) Several choices, or the person's own words.
             asked.onWords = { [weak self, weak chat] words in
@@ -1989,6 +1998,7 @@ final class AgentPaneController {
             // (Another card took its place, or the pane shows another chat: nothing to do.)
             guard let self, let pane, let card, pane.permissionCard === card, self.view === pane else { return }
             self.replaceCard(with: nil, in: pane)
+            self.showPermissionCard()  // one that waited for the form
         }
         return true
     }

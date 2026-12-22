@@ -6,7 +6,8 @@
 //  and stable seeds. Ported from Aere's ScribbleKit (iOS) with NSColor instead of UIColor.
 //
 //  Rules (from Aere's brand README): black marker ink on warm dot-grid paper, hard 50% checkerboard offset
-//  shadows, ONE red accent used like a text cursor. No gradients, no soft/blurred shadows.
+//  shadows, ONE red accent used like a text cursor. No gradients, no soft/blurred shadows
+//  (but for the agents' question card, `AgentPaneQuestionCard`, picked that way).
 //
 
 import AppKit

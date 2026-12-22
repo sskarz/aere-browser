@@ -577,7 +577,8 @@ final class AgentPaneView: ScribbleDrawnView {
     func setPermissionCard(_ card: AgentPanePermissionCard?) {
         permissionCard?.removeFromSuperview()
         permissionCard = card
-        questionTakesBox = questionCard != nil && !composerCard.hasContent
+        // (`ask_person` holds no turn up: the person may write on, so the box stays.)
+        questionTakesBox = questionCard?.holdsTurn == true && !composerCard.hasContent
         if let card {
             // Under an open menu.
             if popUpMenu != nil { addSubview(card, positioned: .below, relativeTo: menuShield) } else { addSubview(card) }
@@ -802,6 +803,7 @@ final class AgentPaneView: ScribbleDrawnView {
         settleQuestionBox()
         let boxIsTaken = questionTakesBox && !isBox
         composerCard.isHidden = !showsComposer || boxIsTaken
+        questionCard?.standsForBox = boxIsTaken
         let side: CGFloat = onPage ? 0 : 10
         // The part of the page the panel leaves (all of it unless a narrow window's panel lies over it).
         let uncovered = bounds.width - coveredTrailing

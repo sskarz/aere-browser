@@ -89,7 +89,7 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
     var isPicked = false {
         didSet {
             guard isPicked != oldValue else { return }
-            setAccessibilityValue(isPicked ? "picked" : nil)
+            sayWhetherPicked()
             needsDisplay = true
         }
     }
@@ -114,6 +114,11 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
             .filter { !$0.isEmpty }.joined(separator: ", "))
         refusesFirstResponder = true
         if key == .box { setAccessibilityRole(.checkBox) }
+        sayWhetherPicked()
+    }
+
+    private func sayWhetherPicked() {
+        if key == .box { setAccessibilityValue(NSNumber(value: isPicked ? 1 : 0)) } else { setAccessibilityValue(isPicked ? "picked" : nil) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
