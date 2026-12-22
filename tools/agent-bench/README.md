@@ -181,7 +181,8 @@ give each instance its own folder and socket, but it also switches the app into 
    copy. Aere asks the person for every agent download (no scope) and only lets an agent upload from folders the person
    granted in the UI for that session. Unattended, the task fails at that step; results report `workspace` as **blocked by design** (decided 2026-12-18). Downloads and uploads
    keep asking the person; no switch lifts that.
-4. **Aside driver: written, not yet run against Aside.** `aside_driver.py` (no node needed) sends the task through Aside's
+4. **Aside driver.** Run against Aside 2.0.2651.161 on 22 Dec 2026: 7 of 7 tasks passed, then the free plan's weekly credits
+   ran out (`402 Insufficient credits`, recorded as a harness error, so that task counts as not run). `aside_driver.py` (no node needed) sends the task through Aside's
    own command line, `aside exec --json`, on the owner's signed-in Aside. Aside then uses its default model, so this
    compares whole products, not browsers on one model. The command line reports no steps or tokens; both stay blank. A
    confirmation request is never answered: the run becomes a harness error and later runs stop. Aside's memory is not
