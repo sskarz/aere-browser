@@ -732,7 +732,8 @@ final class CueCardLayer: NSView {
             undraw.fillMode = .forwards
             ToastMotion.add(undraw, to: line, key: "aere.cueCard.draw")
         }
-        for view in [cardView, stamp, plan.reduced ? peek : nil, plan.reduced ? fingers : nil, plan.reduced ? lineHost : nil].compactMap({ $0 }) as [NSView] {
+        // Cue goes with the card: left whole, the face behind it would show through.
+        for view in [cardView, stamp, peek, fingers, plan.reduced ? lineHost : nil].compactMap({ $0 }) as [NSView] {
             play(view, "opacity", from: 1, to: 0, 0.2, away, stays: true)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in

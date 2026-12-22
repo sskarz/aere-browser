@@ -25,7 +25,7 @@ A tab of the window (`LearnWindowState`, `BrowserWindowController+Learn.swift`) 
 
 ## Cue's card
 
-`CueCard.swift`. `CueCardLayer` lies over the window and lets every click through except those on the card. It never takes the keyboard. The card stays in the window and off the thing it is about (`CueInk.place`), and follows it when the sidebar scrolls or the window changes. If the thing isn't in sight the card stands over the page without a line.
+`CueCard.swift`. `CueCardLayer` lies over the window and lets every click through except those on the card. It never takes the keyboard. The card stays in the window and off the thing it is about (`CueInk.place`), and follows it when the sidebar scrolls or the window changes. If the thing isn't in sight the card stands over the page without a line. If it goes while the card is up, or the move is done, the card stays where it is and its line lets go.
 
 ## The five quick moves
 
