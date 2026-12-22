@@ -27,7 +27,8 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(card.question, .checkout(origin: originA))
         let window = try XCTUnwrap(card.window)
         XCTAssertTrue(driver.findViews(identifier: "aere.agentGrant.always", in: window).isEmpty, "an order is never allowed for always")
-        try await Task.sleep(nanoseconds: 120_000_000)
+        let ready = await waitUntil { card.isGuardOver }
+        XCTAssertTrue(ready)
         try await clickCard("aere.agentGrant.allow")
         let allowed = try await first.value
         XCTAssertEqual(allowed.scope, .once)

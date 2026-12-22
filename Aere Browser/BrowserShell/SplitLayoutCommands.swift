@@ -149,7 +149,7 @@ extension BrowserWindowController {
         let state = rootView.sidebar.dragState
         let foreign = state?.isForeign == true
         let source = foreign ? state?.sourceSidebar?.window?.windowController as? BrowserWindowController : nil
-        guard !staysInAgentTabs(id, droppedOn: target),
+        guard !staysInAgentTabs(id, droppedOn: target, foreign: foreign),
               workspace.canDrop(id, on: target, in: currentSpace, foreign: foreign) else { return false }
         if foreign, source !== self, let source {
             // (M15a QA, #308) The tab leaves the source window but stays on screen here: the source must not pop its
@@ -173,6 +173,11 @@ extension BrowserWindowController {
             }
         } else if foreign, source !== self {
             selectTab(id: id)
+        } else if projectSide == .tabs, !agentTabsFolderExpanded,
+                  ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id) {
+            // An agent's tab dragged out of Pinned or a folder lands in "Agent tabs": the folder opens, so it isn't lost.
+            agentTabsFolderExpanded = true
+            reloadSidebar()
         }
         return true
     }

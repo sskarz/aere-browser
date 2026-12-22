@@ -342,6 +342,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(places(second.id), [1])
         expectNoGaps()
 
+        // Unpinned while selected and the folder is closed, it goes back into the folder, which opens for it.
+        controller.selectTab(id: first.id)
+        controller.agentTabsFolderExpanded = false
+        controller.reloadSidebar()
+        XCTAssertFalse(controller.agentTabsFolderExpanded, "a pinned tab in front leaves the folder closed")
+        controller.workspace.unpin(first.id)
+        controller.reloadSidebar()
+        XCTAssertEqual(places(first.id), [1], "the tab in front is in sight")
+        expectNoGaps()
+
         // The session ends: the tab on the person's data stays open, now a tab of Today.
         AgentSessionManager.shared.closeSession(try XCTUnwrap(chat.openSessionID))
         let back = await waitUntil(timeout: 3) { places(second.id) == [0] }

@@ -162,8 +162,10 @@ final class AgentGrantCardView: ScribbleDrawnView {
         addSubview(button)
     }
 
+    var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay }
+
     private var acceptsAnswer: Bool {
-        guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay else {
+        guard isGuardOver else {
             ignoredEarlyPresses += 1
             return false
         }

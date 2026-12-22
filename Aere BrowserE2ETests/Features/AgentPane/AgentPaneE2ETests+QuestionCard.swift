@@ -106,7 +106,8 @@ extension AgentPaneE2ETests {
         card.rearmGuard()
         driver.pressKey("1", keyCode: 18, in: window)
         XCTAssertNil(card.marked)
-        try await Task.sleep(for: .seconds(0.4))
+        let ready = await waitUntil { card.isGuardOver }
+        XCTAssertTrue(ready)
         driver.pressKey("2", keyCode: 19, in: window)
         XCTAssertEqual(card.marked, 1)
         XCTAssertTrue(client.answers.isEmpty, "a number doesn't answer")

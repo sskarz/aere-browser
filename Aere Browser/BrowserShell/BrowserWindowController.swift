@@ -76,7 +76,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         get { agentTabsFolderOpenIn.contains(currentSpaceID) }
         set { if newValue { agentTabsFolderOpenIn.insert(currentSpaceID) } else { agentTabsFolderOpenIn.remove(currentSpaceID) } }
     }
-    /// The tab each Space had selected when its sidebar was last built (`openAgentTabsFolderForNewSelection`).
+    /// The agent's tab each Space had selected when its sidebar was last built (`openAgentTabsFolderForNewSelection`).
     var agentTabsFolderLastSelection: [UUID: UUID] = [:]
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
@@ -439,9 +439,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M9) Drag and drop. (M15a) Also from other windows, into the page card and out of the app.
         sidebar.canDrop = { [weak self] id, target in
             guard let self else { return false }
-            return !self.staysInAgentTabs(id, droppedOn: target)
-                && self.workspace.canDrop(id, on: target, in: self.currentSpace,
-                                          foreign: self.rootView.sidebar.dragState?.isForeign == true)
+            let foreign = self.rootView.sidebar.dragState?.isForeign == true
+            return !self.staysInAgentTabs(id, droppedOn: target, foreign: foreign)
+                && self.workspace.canDrop(id, on: target, in: self.currentSpace, foreign: foreign)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
         sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }

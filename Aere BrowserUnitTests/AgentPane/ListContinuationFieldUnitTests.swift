@@ -5,16 +5,11 @@ import XCTest
 /// (2026-12-22, Sanskar's ask) The keys behind `ListContinuation`: ⇧Return and ⌥Return in the chat box, ⌘Z, and the
 /// project's New thread box.
 @MainActor
-final class ListContinuationFieldUnitTests: AereUnitTestCase, NSTextViewDelegate {
-    private let undo = UndoManager()
-
-    nonisolated func undoManager(for view: NSTextView) -> UndoManager? { MainActor.assumeIsolated { undo } }
-
+final class ListContinuationFieldUnitTests: AereUnitTestCase {
     private func makeField(_ text: String) -> AgentPaneComposerTextView {
         let field = AgentPaneComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
         field.isRichText = false
         field.allowsUndo = true
-        field.delegate = self
         field.string = text
         field.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         return field
@@ -52,6 +47,7 @@ final class ListContinuationFieldUnitTests: AereUnitTestCase, NSTextViewDelegate
         try press(.shift, in: field)
         XCTAssertEqual(field.string, "1. a\n2. \n3. b")
         XCTAssertEqual(field.selectedRange(), NSRange(location: 8, length: 0), "the caret is in the new item, not after the renumbered one")
+        let undo = try XCTUnwrap(field.undoManager, "the box's own")
         undo.undo()
         XCTAssertEqual(field.string, "1. a\n2. b")
         XCTAssertEqual(field.selectedRange(), NSRange(location: 4, length: 0), "nothing is left selected for the next key to replace")

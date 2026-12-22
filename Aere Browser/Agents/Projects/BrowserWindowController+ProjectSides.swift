@@ -175,17 +175,21 @@ extension BrowserWindowController {
     }
 
     /// The selection moved to an agent's tab by any path (the tab in front closed, a Space came back): the folder opens, so
-    /// the selected row is in sight. Only when it moves: the person can close the folder over the selected tab.
+    /// the selected row is in sight. Also when the selected tab itself goes into the folder (unpinned, out of a folder of
+    /// the person's). Only then: the person can close the folder over the selected tab.
     func openAgentTabsFolderForNewSelection() {
-        guard projectSide == .tabs, let selected = selectedItemID,
-              agentTabsFolderLastSelection[currentSpaceID] != selected else { return }
-        agentTabsFolderLastSelection[currentSpaceID] = selected
-        if ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selected) { agentTabsFolderExpanded = true }
+        guard projectSide == .tabs, let selected = selectedItemID else { return }
+        let inFolder = ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selected) ? selected : nil
+        guard agentTabsFolderLastSelection[currentSpaceID] != inFolder else { return }
+        agentTabsFolderLastSelection[currentSpaceID] = inFolder
+        if inFolder != nil { agentTabsFolderExpanded = true }
     }
 
     /// An agent's tab dropped loose in Today would stay in the "Agent tabs" folder, so that drop isn't offered. Pinned,
-    /// Favorites, a folder of the person's and another Space take it.
-    func staysInAgentTabs(_ id: UUID, droppedOn target: SidebarDropTarget) -> Bool {
+    /// Favorites, a folder of the person's and another Space take it. So does another window on the same Space (`foreign`):
+    /// the tab goes to the front there, in the folder.
+    func staysInAgentTabs(_ id: UUID, droppedOn target: SidebarDropTarget, foreign: Bool) -> Bool {
+        guard !foreign else { return false }
         let isLoose: Bool = switch target {
         case .section(let section, _): section == .today
         case .before(let anchor), .after(let anchor):
