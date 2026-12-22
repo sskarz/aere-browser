@@ -121,7 +121,8 @@ extension BrowserWindowController {
         guard let view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { return nil }
         let isInSidebar = view.isDescendant(of: rootView.sidebar) || view.isDescendant(of: rootView.header)
         if isInSidebar, rootView.isSidebarCollapsed, !rootView.isSidebarRevealed { return nil }
-        let seen = view.visibleRect
+        // (A view that doesn't clip also counts what is seen around it: a row scrolled away would pass.)
+        let seen = view.visibleRect.intersection(view.bounds)
         guard seen.height >= min(12, view.bounds.height), seen.width > 0 else { return nil }
         return rootView.convert(view.bounds, from: view)
     }

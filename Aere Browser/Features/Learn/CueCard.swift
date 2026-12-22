@@ -495,7 +495,7 @@ final class CueCardLayer: NSView {
     private let lineHost = PassThroughView()
     /// Where the thing the card is about is now, in this layer (nil: nowhere in sight).
     private var target: () -> NSRect? = { nil }
-    private var shownTarget: NSRect?
+    private(set) var shownTarget: NSRect?
     /// The page's place, where a card without a thing goes.
     var page: () -> NSRect = { .zero }
     var onGo: (() -> Void)?

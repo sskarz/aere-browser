@@ -228,6 +228,43 @@ final class TipsE2ETests: AereE2ETestCase {
         browser.dismissOverlay()
     }
 
+    /// The Reader button only has ink while the pointer is on the address: the ring goes round the address itself.
+    func testLargerThreeTimesOffersReaderAndPointsAtTheAddress() async throws {
+        let article = try await openTabAndWait(fixtureURL("/article"))
+        let browser = try browser, window = try mainWindow(of: browser)
+        let isReadable = await waitUntil { article.state.isReaderAvailable && browser.pageToolIsAvailable(.reader) }
+        XCTAssertTrue(isReadable)
+        for _ in 0..<3 { browser.zoom(1) }
+        await waitForCard("Hard to read?", in: browser)
+        XCTAssertEqual(browser.cueCards.shownTarget, browser.learnRect(browser.rootView.sidebar.addressPill))
+        XCTAssertNotNil(browser.cueCards.shownTarget)
+        press("aere.cueCard.go", in: window)
+        let isOpen = await waitUntil { self.driver.findView(identifier: "aere.readerOverlay", in: window) != nil }
+        XCTAssertTrue(isOpen)
+        browser.dismissOverlay()
+    }
+
+    /// A row scrolled up under the address isn't there to point at.
+    func testARowScrolledAwayIsNotPointedAt() async throws {
+        let browser = try browser, window = try mainWindow(of: browser), sidebar = browser.rootView.sidebar
+        try await openTabAndWait(fixtureURL("/page-a"))
+        for _ in 0..<40 { browser.openTab(url: fixtureURL("/page-b"), inBackground: true) }
+        window.layoutIfNeeded()
+        let id = try XCTUnwrap(browser.tabToDrag), row = try XCTUnwrap(sidebar.row(for: id))
+        let clip = sidebar.scrollView.contentView
+        // (The list had gone down to the open tab: its rows are newest first.)
+        clip.scroll(to: .zero)
+        XCTAssertNotNil(browser.learnRect(row), "In sight")
+        let place = row.convert(row.bounds, to: sidebar.scrollView.documentView)
+        clip.scroll(to: NSPoint(x: 0, y: place.maxY + 20))
+        sidebar.scrollView.reflectScrolledClipView(clip)
+        XCTAssertGreaterThan(clip.bounds.minY, place.maxY, "The list is long enough to scroll it away")
+        XCTAssertNil(browser.learnRect(row), "Under the address")
+        XCTAssertNil(browser.splitGlide(of: id))
+        clip.scroll(to: .zero)
+        XCTAssertNotNil(browser.learnRect(row), "Back in sight")
+    }
+
     func testASiteOfFourDaysOffersToPinIt() async throws {
         let browser = try browser, window = try mainWindow(of: browser)
         let store = try XCTUnwrap(browser.workspace.store), profileID = browser.currentSpace.profileID

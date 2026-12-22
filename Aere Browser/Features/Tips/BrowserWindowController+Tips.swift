@@ -137,7 +137,8 @@ extension BrowserWindowController {
         let isRight: () -> Bool = { [weak self] in self?.selectedItemID == id && self?.pageToolIsAvailable(.reader) == true }
         guard isRight() else { return }
         offer(.init(tip: .reader, isRight: isRight,
-                    target: { [weak self] in self.flatMap { $0.learnRect($0.rootView.sidebar.readerModeButton) ?? $0.learnRect($0.rootView.sidebar.addressPill) } },
+                    // (The Reader button itself is only there while the pointer is on the address.)
+                    target: { [weak self] in self.flatMap { $0.learnRect($0.rootView.sidebar.addressPill) } },
                     act: { [weak self] in self?.showReader() }))
     }
 
