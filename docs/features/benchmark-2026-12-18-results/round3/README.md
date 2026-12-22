@@ -53,3 +53,8 @@ Started again from the beginning because Screen Sharing had been connected durin
   (5e09dfb) with PR 211 (e9445bc) merged, whose switch allows the task's own site in advance; Ardia is a copy of 0.2.52.
   Both are driven by Claude Code with the same model and effort. Aside (2.0.2651.161) runs its own agent and default
   model, so that column compares whole products. One try per task.
+- Tabs, round 1: tab switch and new window are missing for Firefox, Zen and Dia, and Aere's new window has no clock check.
+  Firefox and Zen ignored a key sent right after the switch before it; Dia's ⌘1–⌘4 open its built-in favourites (⌘5 and up
+  are used now). Fixed before round 2.
+- Aere beta 44: after a second window closes, the first window's page area stays blank until the tab is switched. The
+  harness now switches to another tab and back between tries (not timed).

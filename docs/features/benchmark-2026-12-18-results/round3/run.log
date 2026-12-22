@@ -40,3 +40,6 @@
 2026-12-22 06:19:22 all browsers are closed
 2026-12-22 06:20:23 start tabops-r1: free memory 81 %, swap 0.25M
 2026-12-22 06:43:31 end tabops-r1 exit 0
+2026-12-22 06:44:32 start memory-r1: free memory 81 %, swap 0.25M
+2026-12-22 07:16:14 end memory-r1 exit 0
+2026-12-22 07:16:34 waiting: paused by /tmp/bench-night/PAUSE

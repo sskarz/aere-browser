@@ -1,5 +1,5 @@
 {
- "written": "2026-12-22T06:44:23",
+ "written": "2026-12-22T07:29:08",
  "browsers": [
   "aere",
   "safari",
@@ -312,6 +312,254 @@
      "median": 109.5,
      "min": 109.5,
      "max": 109.5,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "memory-1",
+   "label": "Memory, 1 tab",
+   "unit": "MB",
+   "browsers": {
+    "aere": {
+     "median": 376,
+     "min": 376,
+     "max": 376,
+     "n": 1
+    },
+    "safari": {
+     "median": 445,
+     "min": 445,
+     "max": 445,
+     "n": 1
+    },
+    "chrome": {
+     "median": 316,
+     "min": 316,
+     "max": 316,
+     "n": 1
+    },
+    "firefox": {
+     "median": 1261,
+     "min": 1261,
+     "max": 1261,
+     "n": 1
+    },
+    "zen": {
+     "median": 1320,
+     "min": 1320,
+     "max": 1320,
+     "n": 1
+    },
+    "helium": {
+     "median": 432,
+     "min": 432,
+     "max": 432,
+     "n": 1
+    },
+    "ardia": {
+     "median": 391,
+     "min": 391,
+     "max": 391,
+     "n": 1
+    },
+    "dia": {
+     "median": 537,
+     "min": 537,
+     "max": 537,
+     "n": 1
+    },
+    "aside": {
+     "median": 493,
+     "min": 493,
+     "max": 493,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "memory-10",
+   "label": "Memory, 10 tabs",
+   "unit": "MB",
+   "browsers": {
+    "aere": {
+     "median": 513,
+     "min": 513,
+     "max": 513,
+     "n": 1
+    },
+    "safari": {
+     "median": 799,
+     "min": 799,
+     "max": 799,
+     "n": 1
+    },
+    "chrome": {
+     "median": 752,
+     "min": 752,
+     "max": 752,
+     "n": 1
+    },
+    "firefox": {
+     "median": 1325,
+     "min": 1325,
+     "max": 1325,
+     "n": 1
+    },
+    "zen": {
+     "median": 1433,
+     "min": 1433,
+     "max": 1433,
+     "n": 1
+    },
+    "helium": {
+     "median": 837,
+     "min": 837,
+     "max": 837,
+     "n": 1
+    },
+    "ardia": {
+     "median": 605,
+     "min": 605,
+     "max": 605,
+     "n": 1
+    },
+    "dia": {
+     "median": 1009,
+     "min": 1009,
+     "max": 1009,
+     "n": 1
+    },
+    "aside": {
+     "median": 931,
+     "min": 931,
+     "max": 931,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "memory-20",
+   "label": "Memory, 20 tabs",
+   "unit": "MB",
+   "browsers": {
+    "aere": {
+     "median": 683,
+     "min": 683,
+     "max": 683,
+     "n": 1
+    },
+    "safari": {
+     "median": 1302,
+     "min": 1302,
+     "max": 1302,
+     "n": 1
+    },
+    "chrome": {
+     "median": 983,
+     "min": 983,
+     "max": 983,
+     "n": 1
+    },
+    "firefox": {
+     "median": 1355,
+     "min": 1355,
+     "max": 1355,
+     "n": 1
+    },
+    "zen": {
+     "median": 1439,
+     "min": 1439,
+     "max": 1439,
+     "n": 1
+    },
+    "helium": {
+     "median": 1065,
+     "min": 1065,
+     "max": 1065,
+     "n": 1
+    },
+    "ardia": {
+     "median": 652,
+     "min": 652,
+     "max": 652,
+     "n": 1
+    },
+    "dia": {
+     "median": 1364,
+     "min": 1364,
+     "max": 1364,
+     "n": 1
+    },
+    "aside": {
+     "median": 1149,
+     "min": 1149,
+     "max": 1149,
+     "n": 1
+    }
+   },
+   "notes": {}
+  },
+  {
+   "id": "memory-closed",
+   "label": "Memory, back to 1 tab after 20",
+   "unit": "MB",
+   "browsers": {
+    "aere": {
+     "median": 357,
+     "min": 357,
+     "max": 357,
+     "n": 1
+    },
+    "safari": {
+     "median": 471,
+     "min": 471,
+     "max": 471,
+     "n": 1
+    },
+    "chrome": {
+     "median": 459,
+     "min": 459,
+     "max": 459,
+     "n": 1
+    },
+    "firefox": {
+     "median": 1220,
+     "min": 1220,
+     "max": 1220,
+     "n": 1
+    },
+    "zen": {
+     "median": 1344,
+     "min": 1344,
+     "max": 1344,
+     "n": 1
+    },
+    "helium": {
+     "median": 473,
+     "min": 473,
+     "max": 473,
+     "n": 1
+    },
+    "ardia": {
+     "median": 474,
+     "min": 474,
+     "max": 474,
+     "n": 1
+    },
+    "dia": {
+     "median": 615,
+     "min": 615,
+     "max": 615,
+     "n": 1
+    },
+    "aside": {
+     "median": 588,
+     "min": 588,
+     "max": 588,
      "n": 1
     }
    },

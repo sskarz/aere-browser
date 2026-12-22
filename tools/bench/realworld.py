@@ -195,6 +195,8 @@ SWITCH_KEYS = {"safari": ("ctrl+shift+tab", "ctrl+tab")}   # default ⌘1 / ⌘2
 # pressed and the page that reports itself shown tells which tab it opened. SWITCH_KEYS is only for browsers whose
 # digit keys are not tried (Safari: they can open favourites instead).
 PROBE_KEYS = ("cmd+1", "cmd+2", "cmd+3", "cmd+4")
+# Dia's digit keys count its four built-in favourites first (Calendar, Gmail, Slack ...): never pressed, they would load.
+PROBE_KEYS_FOR = {"dia": ("cmd+5", "cmd+6", "cmd+7", "cmd+8")}
 # A new window of these shows the tabs of the first one, so a URL typed over the shown page would replace the marker
 # page: the new window's page gets its own tab (cmd+T), which is closed again before the window.
 SHARED_TABS = ("aere", "zen")
@@ -1345,8 +1347,9 @@ class RealWorld(bb.Session):
             rec["switchKeys"] = list(SWITCH_KEYS[name])
             return SWITCH_KEYS[name]
         found = {}
+        probe = PROBE_KEYS_FOR.get(name, PROBE_KEYS)
         for want in (g1, g2):
-            for key in PROBE_KEYS:
+            for key in probe * 2:       # twice: Firefox and Zen ignored a key sent right after the switch before it
                 if key in found.values():
                     continue
                 before = self.shown_count(want)
@@ -1357,9 +1360,10 @@ class RealWorld(bb.Session):
                     time.sleep(0.05)
                 if self.shown_count(want) > before:
                     found[want] = key
+                    time.sleep(1.0)
                     break
             else:
-                raise RuntimeError(f"no key of {PROBE_KEYS} shows {want}")
+                raise RuntimeError(f"no key of {probe} shows {want}")
         rec["switchKeys"], rec["switchKeysProbed"] = [found[g1], found[g2]], True
         time.sleep(0.6)
         return found[g1], found[g2]
@@ -1687,7 +1691,10 @@ class RealWorld(bb.Session):
         if shown != g2:
             self.inp(root, "key", keys[1])
             time.sleep(0.6)
-        self.inp(root, "key", "cmd+w")          # tab 2 closes; tab 1 (orange) is shown again
+        if name in SHARED_TABS:                 # tab 2 stays (see below); tab 1 is shown
+            self.inp(root, "key", keys[0])
+        else:
+            self.inp(root, "key", "cmd+w")      # tab 2 closes; tab 1 (orange) is shown again
         time.sleep(1.0)
 
         # new window: ⌘N, ⌘L, the URL, Return -> violet in the new window; the window closed again (its close button)
@@ -1729,6 +1736,12 @@ class RealWorld(bb.Session):
                 self.bb("close", root, f'frame:{nw["x"]},{nw["y"]},{nw["w"]},{nw["h"]}')
                 time.sleep(1.0)
             self.front(root, wid)
+            if name in SHARED_TABS:
+                # Aere (beta 44) leaves the first window's page blank once the second one closes, so the clock flash of
+                # the next try would not be seen: tab 2 and back to tab 1 brings the page back. Untimed.
+                for k in (keys[1], keys[0]):
+                    self.inp(root, "key", k)
+                    time.sleep(0.8)
         return root
 
     def run_memory(self, name, rec, our_windows):
