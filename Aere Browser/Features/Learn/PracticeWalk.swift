@@ -38,7 +38,8 @@ final class PracticeWalk {
             }
             let text = switch self {
             case .split: "Drag this tab to the side of the page. Both stay open."
-            case .sort where needsAI: "One press puts loose tabs into named folders. For your own tabs, turn on On-Device AI in Settings."
+            // (The hyphen doesn't break: "On-" at the end of a line read as a slip.)
+            case .sort where needsAI: "One press puts loose tabs into named folders. For your own tabs, turn on On\u{2011}Device AI in Settings."
             case .sort: "One press puts loose tabs into named folders. Undo is always there."
             case .shot: "Press these, then point at any part of the page and click."
             case .hide: "Tuck the sidebar away. Press again, or touch the edge, to get it back."

@@ -181,8 +181,8 @@ final class LearnUnitTests: AereUnitTestCase {
 
     func testTheSortCardSaysWhenOnDeviceAIIsStillOff() {
         let steps = PracticeWalk.Step.all(canSort: true)
-        XCTAssertTrue(PracticeWalk.Step.sort.card(in: steps, needsAI: true).text.contains("turn on On-Device AI"))
-        XCTAssertFalse(PracticeWalk.Step.sort.card(in: steps).text.contains("On-Device AI"))
+        XCTAssertTrue(PracticeWalk.Step.sort.card(in: steps, needsAI: true).text.contains("turn on On\u{2011}Device AI"))
+        XCTAssertFalse(PracticeWalk.Step.sort.card(in: steps).text.contains("Device AI"))
         XCTAssertEqual(PracticeWalk.Step.go.card(in: steps, needsAI: true), PracticeWalk.Step.go.card(in: steps), "Only that card")
     }
 

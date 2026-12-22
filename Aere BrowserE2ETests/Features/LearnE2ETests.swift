@@ -215,7 +215,7 @@ final class LearnE2ETests: AereE2ETestCase {
         XCTAssertTrue(layer.isCelebrating)
         XCTAssertEqual(layer.paperFrame, paper, "The card stays put for its stamp, not off to the next tab")
         await reached(.sort)
-        XCTAssertEqual(layer.card?.text.contains("turn on On-Device AI"), true)
+        XCTAssertEqual(layer.card?.text.contains("turn on On\u{2011}Device AI"), true)
         XCTAssertNil(practice.currentSplitGroup)
         practice.rootView.sidebar.tidyTabsButton.performClick(nil)
         let sorted = await waitUntil(timeout: 10) { practice.workspace.todayFolders(in: practice.currentSpace).count == 3 }
