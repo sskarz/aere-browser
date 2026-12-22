@@ -151,6 +151,7 @@ Owner's decision: a Space swipe may also start from the header, the outer edge r
 | `sidebar` | the sidebar column; the floating sidebar while revealed | yes | yes, while revealed |
 | `outerEdge` | everything of the window outside the page card's settled rect: the Space bezel's 8 pt ring and the gap, on all four sides, including the card's checker-shadow strip (right and bottom) | yes, 4 sides | yes, 3 sides |
 | `edgeStrip` | the outer edge on the sidebar's side (`floatingEdgeZone`, 8 pt: as wide as the reveal strip) with the sidebar collapsed and not yet shown | n/a | yes |
+| `agentPane` | the docked Agent pane (2026-12-22): its gestures scroll the chat, never a Space swipe, and never the page's back / forward | **no** | **no** |
 | the page card | web page, Split View panes, Easel canvas, Note editor, find bar / zoom indicator / notices on the card, the card's margins | **no** | **no** |
 
 - Strip width: 8 pt, the outer edge, not more. A wider strip would take part of the card's left (or right) margin, where a back swipe over the page may start; the owner's rule is "over the card: no swipe". On a trackpad an 8 pt target is small; in the real app the pointer at the edge also reveals the sidebar within 0.15 s, after which the whole sidebar is the region. If the owner wants the strip wider, the cost is a few points of page margin that would no longer do back / forward.

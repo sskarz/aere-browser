@@ -140,7 +140,7 @@ extension BrowserWindowController {
                     historySwipe.gestureBegan()
                     let region = swipeStartRegion(at: point)
                     // (M13a QA, #204) Not while the Command Bar is open either (switching Space would close it).
-                    guard let region, swipeMayStart else {
+                    guard let region, region.startsSwipe, swipeMayStart else {
                         SwipeLog.write("scroll began rejected t=\(String(format: "%.3f", event.timestamp)) region=\(region?.rawValue ?? "none") \(swipeGateLog)")
                         spaceSwipe.rejectGesture()
                         // (Ink Nudge) Over the page card the gesture may be a back / forward swipe.
@@ -152,7 +152,7 @@ extension BrowserWindowController {
                     handled = spaceSwipe.handle(event)
                 }
             } else if event.phase.contains(.changed), event.momentumPhase.isEmpty, spaceSwipe.isIdle {
-                if let region = swipeStartRegion(at: point), swipeMayStart {
+                if let region = swipeStartRegion(at: point), region.startsSwipe, swipeMayStart {
                     prepareSwipe(from: region, at: point)
                     SwipeLog.write("scroll changed recovered from idle t=\(String(format: "%.3f", event.timestamp)) region=\(region.rawValue) dx=\(String(format: "%.1f", event.scrollingDeltaX)) dy=\(String(format: "%.1f", event.scrollingDeltaY))")
                     handled = spaceSwipe.recoverChangedWithoutBegan(event)
@@ -241,7 +241,7 @@ extension BrowserWindowController {
         let isCtrlVertical = hasControl && dy != 0 && !isHorizontal
         guard isHorizontal || isCtrlVertical else { return false }
 
-        guard let region = swipeStartRegion(at: point), swipeMayStart, workspace.visibleSpaces.count > 1 else {
+        guard let region = swipeStartRegion(at: point), region.startsSwipe, swipeMayStart, workspace.visibleSpaces.count > 1 else {
             SwipeLog.write("wheel ignored gate region=\(swipeStartRegion(at: point)?.rawValue ?? "none") spaces=\(workspace.visibleSpaces.count)")
             return false
         }
@@ -285,6 +285,14 @@ extension BrowserWindowController {
         case edgeStrip
         /// The outer edge round the page card (the Space bezel's ring and the gap), on any side.
         case outerEdge
+        /// (2026-12-22) The docked Agent pane. Not the page and never a swipe's start: its gestures scroll the chat.
+        /// It used to count as the outer edge, where vertical drift never rejects a swipe, so a trackpad scroll over a
+        /// chat was held back until it moved 3 pt sideways (then switched Space) or ended (then only its momentum
+        /// scrolled).
+        case agentPane
+
+        /// A Space swipe may start here.
+        var startsSwipe: Bool { self != .agentPane }
     }
 
     /// The region of the window a gesture starting at `point` (root-view coordinates) is in; nil = over the page card.
@@ -292,6 +300,7 @@ extension BrowserWindowController {
         let root = rootView
         if !root.header.isHiddenOrHasHiddenAncestor, root.header.frame.contains(point) { return .header }
         if !root.sidebar.isHiddenOrHasHiddenAncestor, root.sidebar.frame.contains(point) { return .sidebar }
+        if let pane = root.agentPane, !pane.isHiddenOrHasHiddenAncestor, pane.frame.contains(point) { return .agentPane }
         guard root.bounds.contains(point), !root.settledCardRect.contains(point) else { return nil }
         return root.floatsSidebar && root.floatingEdgeZone.contains(point) ? .edgeStrip : .outerEdge
     }

@@ -900,6 +900,8 @@ final class AgentPaneInnerScrollView: NSScrollView {
     private var gestureIsOurs = false
     /// When the fingers lifted (momentum right after it is the same gesture's).
     private var liftedAt: TimeInterval = -1
+    /// How much more sideways than up and down a move must be to count as sideways.
+    static let sidewaysBias: CGFloat = 2
     /// A table never scrolls up and down itself (a shown classic scroll bar can leave it a few points short).
     var scrollsUpAndDown = true
 
@@ -941,7 +943,9 @@ final class AgentPaneInnerScrollView: NSScrollView {
     func keeps(dx: CGFloat, dy: CGFloat) -> Bool {
         guard let document = documentView, dx != 0 || dy != 0 else { return false }
         let visible = contentView.bounds
-        if abs(dy) >= abs(dx) {
+        // (2026-12-22) Only a plainly sideways move (within about 27° of level) is sideways: a slanted scroll down the
+        // chat is up and down, as everywhere else on the Mac.
+        if abs(dx) <= Self.sidewaysBias * abs(dy) {
             guard scrollsUpAndDown else { return false }
             let room = document.frame.height - visible.height
             guard room > 1 else { return false }
