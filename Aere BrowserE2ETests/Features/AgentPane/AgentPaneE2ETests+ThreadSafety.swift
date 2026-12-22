@@ -99,7 +99,8 @@ extension AgentPaneE2ETests {
         let done = await projectCall(threadMCP, "report", ["text": "README fixed and committed.", "done": true])
         XCTAssertFalse(done.isError, done.text)
         XCTAssertTrue(done.text.hasPrefix("Reported."), done.text)
-        XCTAssertTrue(thread.resolvesWhenTurnEnds)
+        // (Beta 41 flake) Not the chat's flag: a turn that ends right after the done clears it (and resolves the thread).
+        XCTAssertTrue(done.text.contains("Your thread is resolved when this turn ends"), done.text)
         XCTAssertNil(ProjectThreadSafety.heldWork(of: thread.projectKey))
     }
 
@@ -129,10 +130,12 @@ extension AgentPaneE2ETests {
         // Asked once: the thread says why and reports done again.
         let second = await projectCall(threadMCP, "report", ["text": "It's a sketch to look at, not to commit.", "done": true])
         XCTAssertTrue(second.text.hasPrefix("Reported."), second.text)
-        XCTAssertTrue(thread.resolvesWhenTurnEnds)
+        // (Beta 41 flake) Not the chat's flag: a turn that ends right after the done clears it (and resolves the thread).
+        XCTAssertTrue(second.text.contains("Your thread is resolved when this turn ends"), second.text)
 
         // Resolved: the copy is kept for its work, and the row, list_threads and the coordinator say so.
-        controller.agentPaneController.resolveThread(thread, note: nil)
+        // (The turn's end may have resolved it already.)
+        if !ProjectCoordinator.isResolved(thread) { controller.agentPaneController.resolveThread(thread, note: nil) }
         _ = await waitUntil(timeout: 15) { ProjectInbox.waitingNotes(in: space.id).contains { $0.contains("ended with changes nobody committed") } }
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path), "the copy is kept")
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).contains { $0.contains("ended with changes nobody committed") },

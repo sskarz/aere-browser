@@ -1,0 +1,219 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (2026-12-18, thread "Keep project threads from overwriting each other", PR 2) What Aere notices while a project's
+/// threads work, and how their work comes back: a file two threads in one folder both changed, a thread that changed the
+/// real folder instead of its copy (`ProjectThreadEdits`), whether a thread's branch merges, Bring In, and asking a thread
+/// to fix its conflicts (`ProjectThreadMerge`).
+extension AgentPaneE2ETests {
+    /// An edit step of `thread` on `path`, started and then finished, as an agent reports it.
+    private func edit(_ thread: AgentPaneChat, _ path: URL, id: String) {
+        thread.handle(.toolCall(AgentChatToolCall(id: id, title: "Edit \(path.lastPathComponent)", kind: "edit", status: .inProgress,
+                                                  paths: [path.path])))
+        thread.handle(.toolCallUpdate(AgentChatToolCall(id: id, title: "", kind: "", status: .completed)))
+    }
+
+    private func useTestCopies() {
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+    }
+
+    private func commit(_ text: String, to file: String, in folder: URL, message: String) throws {
+        try text.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        _ = try git(["add", "-A"], in: folder)
+        _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message], in: folder)
+    }
+
+    func testAFileTwoThreadsInOneFolderChangedIsSaid() async throws {
+        _ = paneRig()
+        let (controller, _, space, _) = try coordinatorProject("merge-overlap")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let mcp = try projectMCP(coordinator)
+        for task in ["Restyle the header", "Fix the header's links"] {
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": task])
+            XCTAssertFalse(started.isError, started.text)
+        }
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 2 }
+        let one = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id)), two = try XCTUnwrap(ProjectSpaces.thread("t2", in: space.id))
+        let folder = try XCTUnwrap(one.workplace.folder)
+        XCTAssertEqual(two.workplace.folder, folder, "both work right in the folder")
+        let header = folder.appendingPathComponent("Header.tsx")
+
+        // One thread alone: listed, nothing to warn about. A step that failed changed nothing.
+        edit(one, header, id: "a1")
+        one.handle(.toolCall(AgentChatToolCall(id: "a2", title: "Edit Footer.tsx", kind: "edit", status: .failed,
+                                               paths: [folder.appendingPathComponent("Footer.tsx").path])))
+        XCTAssertNil(ProjectThreadEdits.alert(of: one.projectKey))
+        XCTAssertEqual(ProjectThreadEdits.changedFiles(of: one), ["Header.tsx"])
+
+        // The other changes the same file: both rows say it, and the coordinator is told once.
+        edit(two, header, id: "b1")
+        XCTAssertEqual(ProjectThreadEdits.alert(of: two.projectKey), "Also changed by t1: Header.tsx")
+        XCTAssertEqual(ProjectThreadEdits.alert(of: one.projectKey), "Also changed by t2: Header.tsx")
+        let rows = ProjectThreadsModel.build(for: space.id, shown: nil).rows
+        XCTAssertTrue(rows.first { $0.threadID == "t1" }?.line.hasPrefix("Also changed by t2: Header.tsx") == true,
+                      rows.map(\.line).joined(separator: "\n"))
+        edit(two, header, id: "b2")
+        let notes = ProjectInbox.waitingNotes(in: space.id).filter { $0.contains("changed a file t1 also changed") }
+        XCTAssertEqual(notes.count, 1, ProjectInbox.waitingNotes(in: space.id).joined(separator: "\n"))
+        XCTAssertTrue(notes.first?.contains("Header.tsx") == true)
+        let listed = await projectCall(mcp, "list_threads")
+        XCTAssertTrue(listed.text.contains("changed Header.tsx"), listed.text)
+        XCTAssertTrue(listed.text.contains("Also changed by t1: Header.tsx"), listed.text)
+    }
+
+    func testAThreadThatChangesTheRealFolderInsteadOfItsCopyIsSaid() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let git = try makeGitProject("merge-outside")
+        let (controller, _, space, _) = try coordinatorProject("merge-outside-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Fix the README"])
+        XCTAssertFalse(started.isError, started.text)
+        let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id))
+        _ = await waitUntil(timeout: 20) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
+        let copy = try XCTUnwrap(thread.workplace.copy)
+
+        // In its copy: as it should be.
+        edit(thread, copy.appendingPathComponent("README.md"), id: "c1")
+        XCTAssertNil(ProjectThreadEdits.alert(of: thread.projectKey))
+        XCTAssertEqual(ProjectThreadEdits.changedFiles(of: thread), ["README.md"])
+
+        // The real folder, by its full path: said on its row and to the coordinator.
+        edit(thread, git.appendingPathComponent("README.md"), id: "c2")
+        XCTAssertEqual(ProjectThreadEdits.alert(of: thread.projectKey), "Changed the real folder, not its copy: README.md")
+        let row = ProjectThreadsModel.build(for: space.id, shown: nil).rows.first { $0.threadID == "t1" }
+        XCTAssertTrue(row?.line.hasPrefix("Changed the real folder, not its copy: README.md") == true, row?.line ?? "no row")
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).contains { $0.contains("changed the project's real folder instead of its own copy") },
+                      ProjectInbox.waitingNotes(in: space.id).joined(separator: "\n"))
+    }
+
+    func testAThreadsBranchIsCheckedAndBroughtIn() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let git = try makeGitProject("merge-bring")
+        // Bring In's merge commit is made with the repo's own identity (a test Mac may have none).
+        _ = try self.git(["config", "user.name", "Test"], in: git)
+        _ = try self.git(["config", "user.email", "test@example.com"], in: git)
+        let (controller, _, space, _) = try coordinatorProject("merge-bring-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let mcp = try projectMCP(coordinator)
+        let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": "Add a licence"])
+        XCTAssertFalse(started.isError, started.text)
+        let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id))
+        _ = await waitUntil(timeout: 20) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
+        let copy = try XCTUnwrap(thread.workplace.copy)
+        XCTAssertNil(controller.threadRowMenu(.live(thread.projectKey))?.item(withIdentifier: "aere.menu.thread.bringIn"),
+                     "nothing to bring in before it reports")
+
+        try commit("MIT\n", to: "LICENSE", in: copy, message: "Add a licence")
+        let report = await projectCall(try projectMCP(thread), "report", ["text": "Licence added and committed."])
+        XCTAssertFalse(report.isError, report.text)
+        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: thread.projectKey) != nil }
+        let check = try XCTUnwrap(ProjectThreadMerge.check(of: thread.projectKey))
+        XCTAssertEqual(check.line, "Merges cleanly into main")
+        XCTAssertEqual(check.ahead, 1)
+        let listed = await projectCall(mcp, "list_threads")
+        XCTAssertTrue(listed.text.contains("Merges cleanly into main"), listed.text)
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).contains { $0.contains("Merges cleanly into main") },
+                      ProjectInbox.waitingNotes(in: space.id).joined(separator: "\n"))
+
+        // Bring In… asks, then merges into the folder's branch; nothing is pushed.
+        let menu = try XCTUnwrap(controller.threadRowMenu(.live(thread.projectKey)))
+        let bring = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.thread.bringIn"))
+        menu.performActionForItem(at: menu.index(of: bring))
+        _ = await waitUntil(timeout: 10) { ItemDeleteConfirm.last?.questionLabel.stringValue.hasPrefix("Bring t1's work into main?") == true }
+        let ask = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertTrue(ask.questionLabel.stringValue.contains("(1 commit)"), ask.questionLabel.stringValue)
+        ask.confirm()
+        _ = await waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: git.appendingPathComponent("LICENSE").path) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: git.appendingPathComponent("LICENSE").path), "merged into the real folder")
+        XCTAssertTrue(try self.git(["log", "-1", "--format=%s"], in: git).hasPrefix("Bring in t1's work from aere/"))
+        _ = await waitUntil(timeout: 5) { controller.rootView.pageNotice.message?.hasPrefix("Brought t1's 1 commit into main") == true }
+        XCTAssertTrue(controller.rootView.pageNotice.message?.hasPrefix("Brought t1's 1 commit into main") == true,
+                      controller.rootView.pageNotice.message ?? "no notice")
+        XCTAssertNil(ProjectThreadMerge.check(of: thread.projectKey), "nothing left to bring in")
+    }
+
+    func testConflictsAreSaidAndTheThreadIsAskedToFixThem() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let git = try makeGitProject("merge-conflict")
+        let (controller, _, space, _) = try coordinatorProject("merge-conflict-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let mcp = try projectMCP(coordinator)
+        for task in ["Rewrite the README", "Shorten the README"] {
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": task])
+            XCTAssertFalse(started.isError, started.text)
+        }
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 2 }
+        let one = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id)), two = try XCTUnwrap(ProjectSpaces.thread("t2", in: space.id))
+        _ = await waitUntil(timeout: 30) { [one, two].allSatisfy { $0.workplace.copy != nil && $0.session != nil && $0.phase == .ready } }
+        try commit("# Rewritten\n", to: "README.md", in: try XCTUnwrap(one.workplace.copy), message: "Rewrite")
+        try commit("# Short\n", to: "README.md", in: try XCTUnwrap(two.workplace.copy), message: "Shorten")
+
+        // t1 merges into main, but not beside t2.
+        _ = await projectCall(try projectMCP(one), "report", ["text": "Rewritten."])
+        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: one.projectKey) != nil }
+        XCTAssertEqual(ProjectThreadMerge.check(of: one.projectKey)?.line, "Merges cleanly into main; conflicts with t2 in README.md")
+        // (Play-test, PR 235) t2, which hasn't reported, is checked again too: its line names the clash with t1 at once.
+        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: two.projectKey) != nil }
+        XCTAssertEqual(ProjectThreadMerge.check(of: two.projectKey)?.line, "Merges cleanly into main; conflicts with t1 in README.md")
+
+        // main moved on in the real folder: t2 conflicts with it too.
+        try commit("# Main's own\n", to: "README.md", in: git, message: "Main's README")
+        _ = await projectCall(try projectMCP(two), "report", ["text": "Shortened."])
+        _ = await waitUntil(timeout: 15) { ProjectThreadMerge.check(of: two.projectKey)?.conflicts.isEmpty == false }
+        let check = try XCTUnwrap(ProjectThreadMerge.check(of: two.projectKey))
+        XCTAssertEqual(check.line, "Conflicts with main in README.md; conflicts with t1 in README.md")
+        let row = ProjectThreadsModel.build(for: space.id, shown: nil).rows.first { $0.threadID == "t2" }
+        XCTAssertTrue(row?.line.hasPrefix("Conflicts with main in README.md") == true, row?.line ?? "no row")
+
+        // No Bring In: the menu asks the thread to fix them, in words the person sends.
+        let menu = try XCTUnwrap(controller.threadRowMenu(.live(two.projectKey)))
+        XCTAssertNil(menu.item(withIdentifier: "aere.menu.thread.bringIn"))
+        let fix = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.thread.fixConflicts"))
+        XCTAssertEqual(fix.title, "Ask t2 to Fix Conflicts")
+        let prompts = two.entries.count
+        menu.performActionForItem(at: menu.index(of: fix))
+        let wanted = "Merge main into your branch, fix the conflicts, commit, and report when it merges cleanly."
+        _ = await waitUntil(timeout: 8) {
+            controller.agentPaneController.threadPane?.view?.composer.string.contains(wanted) == true || two.draftToRestore?.text.contains(wanted) == true
+        }
+        let box = controller.agentPaneController.threadPane?.view?.composer.string ?? two.draftToRestore?.text ?? ""
+        XCTAssertTrue(box.contains("conflicts with main in README.md"), box)
+        XCTAssertEqual(two.entries.count, prompts, "Aere sends nothing itself")
+
+        // The real folder was never touched by a check.
+        XCTAssertEqual(try self.git(["status", "--porcelain", "--untracked-files=no"], in: git), "")
+    }
+
+    func testMergedThreadBranchesAreTidiedAtLaunch() async throws {
+        _ = paneRig()
+        let git = try makeGitProject("merge-tidy")
+        let (controller, _, space, _) = try coordinatorProject("merge-tidy-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        _ = try self.git(["branch", "aere/claude-0001"], in: git)  // merged (no commits of its own)
+        _ = try self.git(["checkout", "-qb", "aere/codex-0002"], in: git)
+        try commit("wip\n", to: "wip.txt", in: git, message: "Not merged")
+        _ = try self.git(["checkout", "-q", "main"], in: git)
+        _ = try self.git(["branch", "feature/mine"], in: git)  // the person's own: never touched
+
+        let removed = await ProjectThreadMerge.tidyMergedBranches(in: [git])
+        XCTAssertEqual(removed, ["aere/claude-0001"])
+        let branches = try self.git(["branch", "--format=%(refname:short)"], in: git)
+        XCTAssertFalse(branches.contains("aere/claude-0001"))
+        XCTAssertTrue(branches.contains("aere/codex-0002"), "work not merged stays")
+        XCTAssertTrue(branches.contains("feature/mine"))
+    }
+}

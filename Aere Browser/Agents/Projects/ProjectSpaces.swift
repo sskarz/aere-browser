@@ -581,6 +581,8 @@ enum ProjectSpaces {
 
     static func resetForTests() {
         ProjectForwards.resetForTests()
+        ProjectThreadEdits.resetForTests()
+        ProjectThreadMerge.resetForTests()
         reports = [:]
         kinds = [:]
         availableKinds = nil
