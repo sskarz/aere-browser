@@ -1015,6 +1015,8 @@ final class AereAppController {
                 showStoreIssueOnce(in: browser)
                 orderIn(window)
                 for url in urls { browser.openTab(url: url) }
+                // (Sync) A new Mac whose person has Aere on another one.
+                SyncSetup.shared.offerOnNewMac(in: browser)
             }
         }
         // (M18) Feature rows of the Customize step (Agents may open Settings ▸ Agents), after the browser window.

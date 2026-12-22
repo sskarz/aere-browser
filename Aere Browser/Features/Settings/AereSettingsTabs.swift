@@ -56,6 +56,8 @@ final class AereSettingsTabsView: NSView {
     }
 
     private(set) var selectedPageID: String
+    /// The sections this window was made with, one for each tab.
+    private let sections = pages
     private let sidebar: SettingsSidebarView
     private let backButton = SettingsBackButton()
     private let titleLabel = ScribbleLabels.title("", size: 22)
@@ -80,12 +82,12 @@ final class AereSettingsTabsView: NSView {
     private var selectedSectionID: String { Self.section(of: selectedPageID) }
     /// The chosen section's tab.
     var selectedTabButton: SettingsTabButton? {
-        Self.pages.firstIndex { $0.id == selectedSectionID }.map { tabButtons[$0] }
+        sections.firstIndex { $0.id == selectedSectionID }.map { tabButtons[$0] }
     }
 
     override init(frame frameRect: NSRect) {
         selectedPageID = AereSettings.shared.selectedSettingsTab
-        sidebar = SettingsSidebarView(tabs: Self.pages.map { section in
+        sidebar = SettingsSidebarView(tabs: sections.map { section in
             (SettingsTabButton(title: section.icon == nil ? "Aere Browser" : section.title, icon: section.icon, tile: section.group.tile,
                                detail: section.icon == nil ? AereSettingsPaneView.versionText() : nil,
                                identifier: "aere.settings.tab.\(section.id)"), section.group)
@@ -177,7 +179,7 @@ final class AereSettingsTabsView: NSView {
 
     private func updateChrome() {
         for (index, button) in tabButtons.enumerated() {
-            let selected = Self.pages[index].id == selectedSectionID
+            let selected = sections[index].id == selectedSectionID
             button.isChosen = selected
             button.setAccessibilityValue(selected ? "selected" : "")
         }
@@ -268,7 +270,7 @@ final class AereSettingsTabsView: NSView {
     @objc private func tabPressed(_ sender: SettingsTabButton) {
         guard let index = tabButtons.firstIndex(where: { $0 === sender }) else { return }
         mark(nil)
-        select(Self.pages[index].id)
+        select(sections[index].id)
     }
 
     @objc private func backPressed() {
@@ -284,7 +286,7 @@ final class AereSettingsTabsView: NSView {
         let words = query.split(whereSeparator: \.isWhitespace)
         func matches(_ text: String) -> Bool { words.allSatisfy { text.localizedStandardContains($0) } }
         var named: [SettingsSearchHitButton] = [], others: [SettingsSearchHitButton] = []
-        for section in Self.pages + Self.subpages {
+        for section in sections + Self.subpages {
             for row in page(section.id)?.settingsRows ?? [] {
                 let heading = row.enclosing(SettingsGroupView.self)?.heading ?? ""
                 guard matches("\(row.searchText) \(heading) \(section.title)") else { continue }

@@ -1,45 +1,54 @@
-# Sync between Macs — design (not built)
+# Sync between Macs
 
-Status: design only (gap round, 2026-12-10). Nothing here is implemented. Building it needs the owner's decision on the questions at the end.
+Spaces, pinned tabs, folders, Favorites and the choices made in Settings, the same on all of a person's Macs, through their own iCloud. Off until they turn it on. Built 2026-12-22 as the first step of the plan the owner approved; the earlier design of 2026-12-10 is replaced by this page.
 
-## What would sync
+**State:** the rules, the database, the Sync page, joining and the pretend iCloud are built and tested. The CloudKit part is written against Apple's documentation and has **not run against real iCloud yet**: that needs iCloud turned on for Aere's App IDs (see [development](../development.md), "Sync"). Until a build carries that entitlement, sync isn't in Settings and nothing mentions it.
 
-| Data (table / folder) | Sync? | Why |
-|---|---|---|
-| Profiles (`profiles`) | Yes | Everything else hangs off a profile. |
-| Spaces (`spaces`: name, theme, colour, icon, order) | Yes | Arc's core promise. |
-| Favorites, Pinned tabs, pinned folders (`sidebar_items`, kind tab/folder) | Yes | Titles, URLs, home URL, order, parent. Never the live page state. |
-| Today tabs | Optional, off by default | Arc synced them; they churn a lot and leak what you are reading now. |
-| Easels (`easels` + `EaselImages/`) | Yes | Document JSON as a record, pictures as assets. Undo history stays local. |
-| Notes (`notes`) | Yes | Text + title. |
-| Boosts (`boosts`), ATC rules (`atc_rules`), site search engines, custom shortcuts | Yes | Small, hand-made, painful to redo. |
-| Live Folder sources (`live_folders.feed_url`) | Yes | Items are refetched on each Mac. GitHub tokens never sync. |
-| Site settings (`site_settings`) | Later | Per-site answers (zoom, autoplay, dark, privacy switches) are nice to have; camera / mic / notification answers stay per Mac. |
-| History, page vectors, archive, windows, captures, favicons, downloads | No | Large, private, or per Mac. |
-| Passwords, addresses | No | Passwords live in the Keychain (iCloud Keychain already syncs them if the user wants); addresses stay local. |
-| WebKit website data (cookies, storage) | Never | Not ours to move. |
-| Incognito | Never | Nothing is stored. |
+## What syncs
 
-## Two ways to do it
+| Syncs | Stays on each Mac |
+|---|---|
+| Profiles (their names), Spaces (name, theme, colour, icon, order), pinned tabs, the names given to them, folders, Favorites | Website sign-ins, passwords, addresses, history, private windows, downloads, what a site may do |
+| Search engine, search keywords, changed shortcuts, Flight Paths | Agents: chats, projects, permissions, keys. The Agent profile and its tabs |
+| The names of the person's Macs and when each was last used | Today tabs, notes, Sketchbooks, Live Folders, Boosts (some may come later) |
 
-**A. CloudKit private database (recommended).** No server for us to run or pay for, the user's Apple ID is the account, data is end-to-end encrypted for `encryptedValues` fields, works with Advanced Data Protection. Use `CKSyncEngine` (macOS 14+): it handles change tokens, batching, retries, push-triggered fetches and account changes. One record zone per profile (`profile-<uuid>`), record types `Space`, `SidebarItem`, `Easel`, `Note`, `Boost`, `ATCRule`, `Setting`; Easel pictures as `CKAsset`. Needs: an iCloud container in the developer account (`iCloud.com.sanskarthapa.Aere-Browser`), the iCloud + push entitlements on the Release app, a provisioning profile (Developer ID builds can use CloudKit with a provisioning profile embedded). The Dev build would use the development CloudKit environment, so tests never touch production data.
+A profile that is deleted on one Mac stays on the others: its sign-ins, history and passwords exist only there.
 
-**B. Our own server.** Works off Apple platforms later, but needs accounts, hosting, encryption we design ourselves, and a privacy policy. Not worth it for a macOS-only browser.
+## How it behaves
 
-## Shape inside the app (for A)
+- **Two Macs changed different things:** both stay. A Space renamed here and recoloured there gets both.
+- **Two Macs changed the same thing:** the later one stays.
+- **One deleted what the other changed:** the change wins and it comes back. Dragging something else past it is not a change of it.
+- **A pinned tab deleted elsewhere while it is open here** drops to Today instead of closing.
+- **A Space deleted elsewhere** goes, with a card that says so and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
+- **No connection, iCloud full, signed out:** everything goes on working, the page says what waits, and it goes out later. Another Apple Account signed in: sync stops until the person chooses, and nothing of one account goes to the other.
+- **A restored backup** turns sync off on that Mac. Otherwise iCloud would undo the restore, or the restore would bring back what was deleted since.
+- **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. "Use what's in iCloud" replaces this Mac's. A backup is made first either way; without one, nothing starts.
+- **A new Mac:** after the welcome screens, when iCloud has something, a card offers to bring it in.
 
-- **Change tracking:** every synced table gets `modified_at REAL` and a `sync_state` (clean / dirty / deleted) column, or one `sync_outbox(table, id, op, at)` table filled by triggers so existing write paths need no changes. Deletes become tombstones until the server confirms.
-- **Engine seam:** a `SyncEngine` protocol (like `TabEngine` / `AIEngine`) with `CloudKitSyncEngine` and a `FakeSyncEngine` for tests that simulates two Macs in one process (two stores, one fake server, delivery order under test control).
-- **Conflicts:** last writer wins per field for names, colours, order; sidebar order uses the existing gap-allowed sort orders so concurrent inserts rarely clash; an Easel or Note edited on two Macs offline keeps both (the loser becomes "<title> (conflict)") rather than merging JSON.
-- **Applying remote changes:** through `Workspace` like any other mutation (memory → store → observers), never by writing SQLite behind its back, so open windows update live; a remote delete of the selected tab closes it as if the user had.
-- **Privacy:** synced URLs pass through `URLCopier.shareable` (no credentials) and the tracking-parameter cleaner; GitHub tokens, passwords, cookies never leave the Mac.
-- **Settings:** Settings ▸ General "Sync with iCloud" (off by default), per-kind switches, "Last synced" line, "Remove data from iCloud" (deletes the zones).
-- **Tests:** two-store scenarios with the fake engine: create / rename / move / delete on each side, offline edits on both then reconnect, profile delete, account sign-out (local data kept, sync off), schema upgrade with an older peer, 5,000 items.
+## How it is made (`Features/Sync/`)
 
-## Questions for the owner
+| File | |
+|---|---|
+| `SyncRecord` | One record per thing (`space.<id>`), a dictionary of text fields. Each field has a stamp: when and on which Mac it was last changed. `merged` takes the later of each field, so it gives the same answer in any order and any number of times |
+| `SyncOrder` | Places in a list as short texts between two others, so moving one tab changes one record |
+| `SyncLedger` | What this Mac and iCloud last agreed on. A plain value: `observe` finds what the person changed by comparing (no hooks in the code that changes tabs), `merge` takes in what came, `settle` decides what every Mac must decide alike, `plan` says what has to change here |
+| `SyncJoin` | Matches a Mac's own things with iCloud's when it joins. Matched things keep this Mac's ids, so a profile keeps its sign-ins |
+| `Workspace+Sync`, `SyncChoices` | The sidebar and the settings as records, and a plan carried out through the same functions the person's own actions use |
+| `SyncTransport` | The line between the rules and iCloud. `CloudKitSyncTransport` is the real one (`CKSyncEngine`, the private database), `PracticeSyncTransport` the pretend one |
+| `SyncCenter` | Runs a round: notes changes two seconds after they happen, sends, takes in, carries out when no mouse button is down |
+| `SyncSetup`, `SyncCard`, `SyncSettingsView`, `SyncText` | What the person sees |
 
-1. CloudKit (A) or our own server (B)? A is recommended.
-2. Create the iCloud container `iCloud.com.sanskarthapa.Aere-Browser` in the developer account (agents can't), and accept that sync works only in Release / properly signed builds.
-3. Sync Today tabs (Arc did), or only Pinned / Favorites?
-4. Site settings in the first version, or later?
-5. Should Shared Spaces (live, Arc Members style) come after sync? The no-server "Share Space…" export built in this round covers one-way sharing.
+The agreed state is in the tables `sync_records` and `sync_state` (schema 33), written together with the place in iCloud it belongs to.
+
+**In iCloud** there is one zone, one kind of record and one encrypted field that holds the whole record. New kinds and fields need no change in the CloudKit console, which could never be taken back. A field or kind this Aere doesn't know is kept as it is. `SyncPayload.version` goes up only for a change an older Aere would get wrong; it then leaves such a record alone and the page says a newer Aere is needed.
+
+**What comes from iCloud is checked like a shared Space from a stranger:** addresses, names, colours, icons, shortcuts and search templates go through the checks their own import has, and sizes are limited.
+
+**Deleted things** leave a small mark in iCloud for good, so a Mac that was off for a year doesn't bring them back.
+
+## Tests
+
+`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same.
+
+By hand, two copies of the Dev app on one Mac: start each with `--ui-testing --ui-testing-storage-id=<its own> --sync-practice-cloud=<one folder for both> --sync-mac-name=<its name>`.

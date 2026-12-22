@@ -561,7 +561,9 @@ final class Workspace {
         guard let store, !isIncognito else { return }
         Task { [weak self] in
             let stored = await store.spaceIcons()
-            guard let self, !stored.isEmpty else { return }
+            guard let self else { return }
+            self.spaceIconsAreRead = true
+            guard !stored.isEmpty else { return }
             var changed = false
             for space in self.spaces where space.icon == nil && !self.iconsEdited.contains(space.id) {
                 if let icon = SpaceIcon.clean(stored[space.id]) {
@@ -572,6 +574,9 @@ final class Workspace {
             if changed { self.notify() }
         }
     }
+
+    /// Until then a Space without an icon may have one.
+    private(set) var spaceIconsAreRead = false
 
     /// Spaces whose icon was set in this session (a late launch read must not undo them).
     private var iconsEdited = Set<UUID>()
@@ -635,6 +640,9 @@ final class Workspace {
 
     var windows: [WorkspaceObserver] { observers.compactMap(\.value) }
 
+    /// Posted after the windows were told of a change (never by a private window). Sync looks for what changed.
+    static let didChangeNotification = Notification.Name("AereWorkspaceDidChange")
+
     func notify() {
         if batchDepth > 0 {
             batchDirty = true
@@ -648,6 +656,7 @@ final class Workspace {
         }
         for window in windows { window.workspaceDidChange(self) }
         reconcileHistoryDwells()
+        if !isIncognito { NotificationCenter.default.post(name: Self.didChangeNotification, object: self) }
     }
 
     private var batchDepth = 0
@@ -3377,6 +3386,189 @@ final class Workspace {
             created.append(item)
             if bookmark.isFolder { addImported(bookmark.children, parentID: item.id, in: space, created: &created) }
         }
+    }
+}
+
+// MARK: - Sync
+
+/// What another Mac changed, carried out here (`Features/Sync`). The reading side is `Workspace.syncEntities`.
+extension Workspace {
+    /// Makes or changes a profile. A new one gets its own, empty website data.
+    func syncPutProfile(_ id: UUID, name raw: String?) {
+        let others = profiles.filter { $0.id != id }.map(\.name) + Self.reservedProfileNames
+        let name = Self.syncName(raw, fallback: "Profile", taken: others)
+        if let profile = profile(id) {
+            guard profile.name != name, !Self.reservedProfileNames.contains(profile.name) else { return }
+            profile.name = name
+            store?.saveProfile(profile.record)
+        } else {
+            let record = ProfileRecord(id: id, name: name, dataStoreID: UUID(),
+                                       sortOrder: (profiles.map(\.sortOrder).max() ?? -1) + 1, createdAt: Date())
+            profiles.append(Profile(record: record, isIncognito: false))
+            store?.saveProfile(record)
+        }
+        notify()
+    }
+
+    func syncPutSpace(_ id: UUID, name raw: String?, profileID: UUID, theme: SpaceTheme, color: SpaceColor?) {
+        guard profile(profileID) != nil, !isProfileHidden(profileID) else { return }
+        let name = Self.syncName(raw, fallback: "Space", taken: spaces.filter { $0.id != id }.map(\.name))
+        if let space = space(id) {
+            guard space.name != name || space.theme != theme || space.color != color || space.profileID != profileID else { return }
+            space.name = name
+            space.theme = theme
+            space.color = color
+            if space.profileID != profileID {
+                space.profileID = profileID
+                for item in items.values where item.spaceID == id {
+                    rebind(item, to: profileID)
+                    save([item])
+                }
+            }
+            store?.saveSpace(space.record)
+        } else {
+            let space = Space(record: SpaceRecord(id: id, name: name, profileID: profileID, theme: theme.rawValue,
+                                                  sortOrder: (spaces.map(\.sortOrder).max() ?? -1) + 1, selectedItemID: nil,
+                                                  createdAt: Date(), color: color?.encoded))
+            spaces.append(space)
+            if contentBlocking?.newSpacesStartOff == true { contentBlocking?.setEnabled(false, inSpace: id) }
+            store?.saveSpace(space.record)
+        }
+        notify()
+    }
+
+    /// Names are unique here, and what comes from iCloud is cleaned like what is typed.
+    private static func syncName(_ raw: String?, fallback: String, taken: [String]) -> String {
+        var name = String(cleanedName(raw ?? "").prefix(maxNameLength))
+        if name.isEmpty { name = fallback }
+        guard taken.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return name }
+        return uniqueName(String(name.prefix(maxNameLength - 4)), taken: Set(taken))
+    }
+
+    /// Makes or changes pinned tabs, folders and Favorites; a folder comes before what is in it. Nothing is loaded.
+    /// Where they sit among the others is up to `syncArrange`.
+    func syncPutItems(_ list: [SyncedItem]) {
+        var changed: [SidebarItem] = []
+        var made: [UUID] = []
+        for new in list {
+            let profileID: UUID
+            switch new.section {
+            case .favorite:
+                guard new.kind == .tab, let id = new.profileID, profile(id) != nil, !isProfileHidden(id) else { continue }
+                profileID = id
+            case .pinned:
+                guard let space = new.spaceID.flatMap(space(_:)), !isProfileHidden(space.profileID) else { continue }
+                profileID = space.profileID
+                if let parentID = new.parentID {
+                    guard let parent = items[parentID], parent.kind == .folder, parent.section == .pinned, !liveFolders.isLiveFolder(parentID) else { continue }
+                }
+            case .today: continue
+            }
+            let item: SidebarItem
+            if let existing = items[new.id] {
+                guard existing.kind == new.kind else { continue }
+                item = existing
+                if item.profileID != profileID || item.dataProfileID != nil { rebind(item, to: profileID, landingIn: new.section) }
+            } else {
+                guard new.kind == .folder || new.url != nil else { continue }
+                item = SidebarItem(id: new.id, profileID: profileID, spaceID: nil, section: new.section, kind: new.kind)
+                item.isExpanded = false
+                item.sortOrder = Int(Int32.max)
+                items[new.id] = item
+                made.append(new.id)
+                // Its Undo or its place among the closed tabs is over: it is back.
+                deletions.cancel(new.id)
+            }
+            item.section = new.section
+            item.spaceID = new.section == .favorite ? nil : new.spaceID
+            item.parentID = new.parentID
+            item.title = new.title
+            if let url = new.url, item.url != url {
+                item.url = url
+                // A tab that isn't open starts at the new address; one that is stays on its page.
+                if item.tab?.isLoaded != true, !selectedItemIDs.contains(item.id) {
+                    item.tab?.close()
+                    item.tab = nil
+                    item.interactionState = nil
+                    store?.saveInteractionState(nil, for: item.id)
+                }
+            }
+            changed.append(item)
+        }
+        guard !changed.isEmpty else { return }
+        save(changed)
+        if !made.isEmpty { store?.deleteArchivedItems(made) }
+        notify()
+    }
+
+    /// Puts a list in the order of `ids`. What sync leaves alone (a note, a Live Folder) keeps following the row it followed.
+    func syncArrange(_ ids: [UUID], section: SidebarSection, parentID: UUID?, spaceID: UUID?, profileID: UUID) {
+        let old = children(section: section, parentID: parentID, spaceID: spaceID, profileID: profileID)
+        let new = Self.syncOrder(old.map(\.id), following: ids).compactMap { items[$0] }
+        renumber(new)
+        if old.map(\.id) != new.map(\.id) { notify() }
+    }
+
+    func syncArrangeSpaces(_ ids: [UUID]) {
+        let order = Self.syncOrder(spaces.map(\.id), following: ids)
+        guard order != spaces.map(\.id) else { return }
+        spaces = order.compactMap(space(_:))
+        for (index, space) in spaces.enumerated() where space.sortOrder != index {
+            space.sortOrder = index
+            store?.saveSpace(space.record)
+        }
+        notify()
+    }
+
+    func syncArrangeProfiles(_ ids: [UUID]) {
+        let order = Self.syncOrder(profiles.map(\.id), following: ids)
+        guard order != profiles.map(\.id) else { return }
+        profiles = order.compactMap(profile(_:))
+        for (index, profile) in profiles.enumerated() where profile.sortOrder != index {
+            profile.sortOrder = index
+            store?.saveProfile(profile.record)
+        }
+        notify()
+    }
+
+    /// `ids` in their order, each followed by what followed it in `old` and isn't in `ids`.
+    nonisolated static func syncOrder(_ old: [UUID], following ids: [UUID]) -> [UUID] {
+        let wanted = Set(ids), here = Set(old)
+        var first: [UUID] = [], after: [UUID: [UUID]] = [:]
+        var last: UUID?
+        for id in old {
+            if wanted.contains(id) { last = id } else if let last { after[last, default: []].append(id) } else { first.append(id) }
+        }
+        return first + ids.filter(here.contains).flatMap { [$0] + (after[$0] ?? []) }
+    }
+
+    /// A pinned tab or Favorite deleted or unpinned on another Mac. One that is open here goes to Today instead of closing under
+    /// the person's hands; the others go where deleted tabs go. Of a folder only the folder goes: what is still in it (a note)
+    /// moves up.
+    func syncRemoveItem(_ id: UUID) {
+        guard let item = items[id], item.section != .today else { return }
+        if item.kind == .folder { return ungroupFolder(id) }
+        if item.tab?.isLoaded == true || selectedItemIDs.contains(id) {
+            let shown = windows.compactMap { space($0.currentSpaceID) }.first { $0.profileID == item.profileID }
+            if let target = item.spaceID.flatMap(space(_:)) ?? shown ?? spaces.first(where: { $0.profileID == item.profileID }) {
+                return unpin(id, to: target)
+            }
+        }
+        delete(id)
+    }
+
+    /// A Space deleted on another Mac. What only this Mac has in it (Today, notes, Sketchbooks) goes to the archive first. The
+    /// last Space stays; the answer is whether it went.
+    @discardableResult
+    func syncRemoveSpace(_ id: UUID) -> Bool {
+        guard let space = space(id), visibleSpaces.count > 1 else { return false }
+        performBatch {
+            for item in items.values where item.spaceID == id && item.kind != .folder && !liveFolders.isLiveItem(item.id) {
+                if item.section == .today { archive(item.id) } else { delete(item.id) }
+            }
+            try? deleteSpace(space.id)
+        }
+        return self.space(id) == nil
     }
 }
 

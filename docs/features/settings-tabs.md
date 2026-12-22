@@ -16,6 +16,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 |---|---|---|
 | | About & Updates (`about`) | Version, Check for Updates, check and install updates automatically, offer to report problems, Report a Bug |
 | Browser | General (`general`) | Default browser, import, profiles, welcome tour, daily backup and backups, Handoff, Spotlight |
+| | Sync (`sync`) | Only in a copy of Aere that can sync: [sync](sync-design.md). The switch, what syncs, the person's Macs, deleting the copy in iCloud |
 | | Appearance (`appearance`) | Sidebar on the right, sidebar width, New Easel button, reduce motion, smoother scrolling |
 | | Tabs & Spaces (`tabs`) | Archive Today tabs after, put unused tabs to sleep, Reading List, Flight Paths |
 | | Search (`search`) | Search with, suggestions, Ask AI with, search keywords |

@@ -131,7 +131,7 @@ browser/
 │       ├── thread-safety.md         # (2026-12-18) Keeping a project's threads from overwriting each other: shared-folder warnings, copy-aware role line, done waits for a commit, stale-start warning, scratch per thread, skill rules (PR 1); PR 2 plan
 │       ├── project-lead.md          # (2026-12-13, Project Spaces step 3) The Lead (Add a Lead…), project MCP tools (list/start/message/read threads, report) and their limits, the aere-projects skill, Hand to with an editable note
 │       ├── m18-agent-pane.md        # (M18 Phase 5) Agent pane: ACP / codex app-server clients, launcher (commands, empty environment, temp folder, no terminal), per-chat MCP keys, fake + hostile agent processes; docked pane (layout, width, motion), chat, selection token, permission card, agent tabs in the sidebar, chat as a tab, session history and last chat, monitor Expand, external-agent rows, Settings section, real Codex runs; lessons #1711–#1724, #1730–#1748
-│       ├── sync-design.md           # (Gap round) Design only (nothing built): what would sync between Macs, how, and the owner's open CloudKit questions
+│       ├── sync-design.md           # Sync between Macs through the person's iCloud: what syncs, the rules, how it is made
 │       ├── cue-voice.md             # (2026-12-18, experimental) Cue voice control: hold ⌃⌥ and talk; states, what it understands (no model), Apple's on-device recognizer, ids, tests
 │       └── qa-coverage.md           # M10: real-site results + M10-METRIC numbers, bugs found, Light/Dark layout audit, coverage map of every aere.* id / shortcut / command / menu item
 ├── VERSION                          # Marketing version (x.y.z) of the Release build; the build number is `git rev-list --count HEAD` (plus 576 when the history starts at the squashed public root commit, so public builds continue past build 575)
@@ -178,6 +178,7 @@ browser/
 │   ├── AereBuildIdentity.swift      # Release vs Dev (Info.plist AereBuildFlavor/AereBundleSuffix): app name, storage folder, Keychain prefix, test name prefix, slot
 │   ├── Info.plist                   # AereBuildFlavor/AereBundleSuffix ($(AERE_FLAVOR)/$(AERE_BUNDLE_SUFFIX)), CFBundleURLTypes (http/https), ATS web content + (M9) NSAllowsLocalNetworking, TCC usage strings
 │   ├── Aere_Browser.entitlements    # Camera, audio-input, location under Hardened Runtime (no App Sandbox)
+│   ├── Aere_Browser+Sync.entitlements # The same and iCloud + push, only for builds that sync ("Sync")
 │   ├── Assets.xcassets/             # AppIcon.appiconset (Release) + AppIconDev.appiconset (Dev, "DEV" sash) are GENERATED (10 macOS slots each) — don't hand-edit
 │   ├── Design/                      # (M2) Scribble design system:
 │   │   ├── AereBrowserMarkGeometry.swift # Logo geometry (CoreGraphics only; shared with tools/ generator)
@@ -349,10 +350,10 @@ browser/
 2. **Folder-Synchronized Targets & `"membership-exceptions"`:**
    - `"files"` uses `"kind": "folder"` entries for `"Aere Browser"`, `"Aere BrowserE2ETests"` and `"Aere BrowserUnitTests"`.
    - Any `.swift` or resource file placed inside one of those directories is **automatically compiled/bundled** into that target without registering file UUIDs.
-   - **Critical Rule:** Non-resource metadata files inside `"Aere Browser/"` (`Aere_Browser.entitlements`, `Info.plist`) MUST remain listed in `"membership-exceptions"` -> `"exclusions"` for target `"Aere Browser"`, or Xcode will warn and copy `Info.plist` into `Contents/Resources/`.
+   - **Critical Rule:** Non-resource metadata files inside `"Aere Browser/"` (`Aere_Browser.entitlements`, `Aere_Browser+Sync.entitlements`, `Info.plist`) MUST remain listed in `"membership-exceptions"` -> `"exclusions"` for target `"Aere Browser"`, or Xcode will warn and copy `Info.plist` into `Contents/Resources/`.
 3. **Product Types & Host Linkage:**
    - **Build identity (Dev / Release):** project-level `AERE_FLAVOR[config=Debug] = dev`, `AERE_FLAVOR[config=Release] = release`, `AERE_BUNDLE_SUFFIX = ""`, and lookup settings `AERE_BUNDLE_ID_<flavor>`, `AERE_APP_NAME_<flavor>`, `AERE_APP_ICON_<flavor>`. The app target sets `PRODUCT_BUNDLE_IDENTIFIER = $(AERE_BUNDLE_ID_$(AERE_FLAVOR))`, `PRODUCT_NAME = $(AERE_APP_NAME)` ("Aere Browser" / "Aere Browser Dev"), `PRODUCT_MODULE_NAME = Aere_Browser` (pinned: tests `@testable import Aere_Browser`), `INFOPLIST_KEY_CFBundleDisplayName = $(AERE_APP_NAME)`, `ASSETCATALOG_COMPILER_APPICON_NAME = $(AERE_APP_ICON_$(AERE_FLAVOR))`. Debug = Dev, Release = Release; `AERE_FLAVOR=dev` on the command line makes an optimized Dev build. See `docs/features/build-flavors-and-parallel-testing.md`.
-   - `Aere Browser`: `"product-type": "application"`, `ENABLE_APP_SANDBOX = "NO"`, `ENABLE_HARDENED_RUNTIME = "YES"`, `GENERATE_INFOPLIST_FILE = "YES"`, `INFOPLIST_FILE = "Aere Browser/Info.plist"`, `INFOPLIST_KEY_NSPrincipalClass = "NSApplication"`, `CODE_SIGN_ENTITLEMENTS = "Aere Browser/Aere_Browser.entitlements"`.
+   - `Aere Browser`: `"product-type": "application"`, `ENABLE_APP_SANDBOX = "NO"`, `ENABLE_HARDENED_RUNTIME = "YES"`, `GENERATE_INFOPLIST_FILE = "YES"`, `INFOPLIST_FILE = "Aere Browser/Info.plist"`, `INFOPLIST_KEY_NSPrincipalClass = "NSApplication"`, `CODE_SIGN_ENTITLEMENTS = "$(AERE_ENTITLEMENTS)"` (`Aere Browser/Aere_Browser.entitlements` unless a build asks for sync, see "Sync").
    - `Aere BrowserE2ETests`: `"product-type": "bundle.unit-test"`, `"dependencies": ["Aere Browser"]`, `TEST_HOST = "$(BUILT_PRODUCTS_DIR)/$(AERE_APP_NAME).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/$(AERE_APP_NAME)"` (the Debug host is `Aere Browser Dev.app`), `BUNDLE_LOADER = "$(TEST_HOST)"`, `PRODUCT_BUNDLE_IDENTIFIER = com.sanskarthapa.Aere-BrowserE2ETests$(AERE_BUNDLE_SUFFIX)`.
    - `Aere BrowserUnitTests`: the same settings as `Aere BrowserE2ETests` (`bundle.unit-test`, depends on `Aere Browser`, `TEST_HOST` / `BUNDLE_LOADER` on the app) with `PRODUCT_BUNDLE_IDENTIFIER = com.sanskarthapa.Aere-BrowserUnitTests$(AERE_BUNDLE_SUFFIX)`; it is the only testable of its own scheme, `Aere Browser Unit.xcscheme` (`parallelizable = "YES"`), and is not in `Aere Browser.xcscheme`, so `tools/e2e.sh` never compiles it and `tools/unit.sh` never compiles the E2E target. Its tests never start a session (`AereLaunchOptions.isXCTestHost` keeps the host inert).
 4. **Never Commit User-Specific Xcode State:**
@@ -451,6 +452,21 @@ tools/make-aere-browser-icon.sh
 tools/make-aere-browser-dmg.sh
 ```
 - **Shipping notes:** the script passes `AERE_FLAVOR=release AERE_BUNDLE_SUFFIX=` and refuses to package an app whose `CFBundleIdentifier` isn't `com.sanskarthapa.Aere-Browser` or whose `AereBuildFlavor` isn't `release`. With a "Developer ID Application" identity in the keychain the script uses it, re-signs all nested code inside-out (Sparkle's XPC services / Autoupdate / Updater.app are ad-hoc signed as shipped, and notarization refuses that), notarizes with the keychain profile `aere-notary` (`AERE_NOTARY_PROFILE`), staples and checks with `spctl` (#1412); `--no-notarize` skips that for experiments. With only "Apple Development" the `.dmg` opens on this Mac but Gatekeeper rejects it elsewhere. The script passes `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` so the shipped app lacks `get-task-allow` (#104), and builds `generic/platform=macOS` so it runs on Intel and Apple silicon. Never launch the built app on the owner's desktop to "check" it (it would consume the real first-run onboarding); `dist/` is gitignored. Version and build: `VERSION` (bump with `tools/bump-version.sh patch|minor|major|x.y.z`, commit) and the git commit count; the script refuses uncommitted tracked changes (`--allow-dirty` for experiments only). Publishing an update (Sparkle key, appcast, GitHub release): `docs/features/updates-and-releases.md`.
+
+### Sync
+
+[Sync](features/sync-design.md) needs the iCloud and push entitlements, which macOS only accepts with a provisioning profile that allows them: an app that has them without one **doesn't launch**. So they are in a file of their own, `Aere_Browser+Sync.entitlements`, and ordinary builds and releases don't have them. `CloudKitSyncTransport.isAvailable` reads the running app's own entitlements; without them there is no `SyncCenter` and no Sync page.
+
+Once, in the Apple developer account (owner): make the container `iCloud.com.sanskarthapa.Aere-Browser`, and turn on iCloud (with CloudKit, that container) and Push Notifications for the App IDs `com.sanskarthapa.Aere-Browser` and `com.sanskarthapa.Aere-Browser.dev`.
+
+A build that syncs with real iCloud (add `-allowProvisioningUpdates` the first time):
+
+```bash
+xcodebuild -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -allowProvisioningUpdates \
+  AERE_ENTITLEMENTS="Aere Browser/Aere_Browser+Sync.entitlements" build
+```
+
+It uses CloudKit's Development database. A release needs `AERE_ICLOUD_ENVIRONMENT=Production AERE_PUSH_ENVIRONMENT=production`, the schema deployed to Production in the CloudKit console, and a Developer ID provisioning profile embedded in the app. `tools/make-aere-browser-dmg.sh` does **not** do that yet; it must also check the profile and open the finished app before anything is published.
 
 ### Test slots (parallel E2E runs)
 

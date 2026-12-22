@@ -1,0 +1,43 @@
+//
+//  SystemServices+Sync.swift
+//  Aere Browser
+//
+//  (Sync) Starts sync for this launch when this copy of Aere may use iCloud. Any other copy has no `SyncCenter`, and nothing
+//  in it mentions sync.
+//
+
+import AppKit
+
+extension SystemServices {
+    static func syncWorkspaceDidOpen(_ app: AereAppController, arguments: [String]) {
+        guard let workspace = app.workspace, let store = app.store, SyncCenter.shared?.workspace !== workspace else { return }
+        guard let transport = syncTransport(app.launchOptions, arguments) else {
+            if SyncCenter.shared != nil { SyncCenter.setShared(nil) }
+            return
+        }
+        let name = app.launchOptions.isUITesting ? syncArgument("--sync-mac-name=", arguments) : nil
+        let center = SyncCenter(workspace: workspace, settings: .shared, store: store, transport: transport, macName: name ?? SyncCenter.thisMacName) {
+            if case .success = await BackupCenter.shared.performBackup() { true } else { false }
+        }
+        SyncCenter.setShared(center)
+        Task { await center.open { SyncSetup.shared.show($0) } }
+    }
+
+    static func syncWillClose(_ app: AereAppController) {
+        if SyncCenter.shared?.workspace === app.workspace { SyncCenter.setShared(nil) }
+    }
+
+    /// iCloud, or in a test session the pretend one of `--sync-practice-cloud=<folder>`.
+    private static func syncTransport(_ options: AereLaunchOptions, _ arguments: [String]) -> (any SyncTransport)? {
+        if options.isUITesting {
+            guard let folder = syncArgument("--sync-practice-cloud=", arguments) else { return nil }
+            let cloud = PracticeCloud(file: URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent("cloud.json"))
+            return PracticeSyncTransport(cloud: cloud, interval: 1)
+        }
+        return CloudKitSyncTransport.isAvailable ? CloudKitSyncTransport() : nil
+    }
+
+    private static func syncArgument(_ prefix: String, _ arguments: [String]) -> String? {
+        arguments.last { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}

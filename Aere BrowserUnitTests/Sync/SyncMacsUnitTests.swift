@@ -1,0 +1,286 @@
+@testable import Aere_Browser
+import Foundation
+import XCTest
+
+/// Whole Macs that sync through a pretend iCloud (docs/features/sync-design.md).
+final class SyncMacsUnitTests: SyncMacsTestCase {
+    func testASecondFreshMacShowsWhatTheFirstHas() async throws {
+        let a = try await mac("MacBook Pro")
+        a.pin("bread")
+        let work = try a.workspace.createSpace(name: "Work", theme: SpaceTheme.allCases[2], profileID: a.home.profileID)
+        let tab = a.pin("tickets", in: work)
+        a.workspace.newFolder(in: work, containing: tab, name: "Now")
+        try await a.turnOn()
+
+        let b = try await mac("Mac mini")
+        let profile = b.home.profileID
+        try await b.turnOn()
+        rounds()
+        assertSame()
+        XCTAssertEqual(b.workspace.visibleSpaces.map(\.name), a.workspace.visibleSpaces.map(\.name))
+        XCTAssertEqual(b.item("tickets")?.section, .pinned)
+        XCTAssertEqual(b.home.profileID, profile, "its sign-ins belong to the profile it had")
+        XCTAssertEqual(b.center.macs.map(\.name), ["Mac mini", "MacBook Pro"])
+        XCTAssertEqual(b.center.waitingCount, 0)
+    }
+
+    func testTurningOnKeepsBothAndShowsNothingTwice() async throws {
+        let a = try await mac("MacBook Pro"), b = try await mac("Mac mini")
+        ["bread", "news"].forEach { a.pin($0) }
+        ["news", "maps"].forEach { b.pin($0) }
+        try await a.turnOn()
+        guard case let .join(preview, mac, _) = await b.center.look() else { return XCTFail("nothing found") }
+        XCTAssertEqual(mac, "MacBook Pro")
+        XCTAssertEqual([preview.tabsInCloud, preview.tabsHere, preview.tabsOnBoth, preview.tabsTogether], [2, 2, 1, 3])
+        try await b.turnOn(.keepBoth)
+        rounds()
+        assertSame()
+        XCTAssertEqual(b.workspace.items.values.filter { $0.section == .pinned }.count, 3)
+        XCTAssertEqual(b.workspace.visibleSpaces.count, 1)
+        XCTAssertEqual(b.backups, 1)
+    }
+
+    func testUsingWhatIsInICloudReplacesThisMacsThingsAfterABackup() async throws {
+        let a = try await mac("MacBook Pro"), b = try await mac("Mac mini")
+        a.pin("bread")
+        b.pin("maps")
+        try await a.turnOn()
+        b.canBackUp = false
+        _ = await b.center.look()
+        do {
+            try await b.center.turnOn(.useCloud)
+            XCTFail("went on without a backup")
+        } catch SyncCenter.TurnOnError.noBackup {}
+        XCTAssertFalse(b.center.isOn)
+        XCTAssertNotNil(b.item("maps"))
+        b.canBackUp = true
+        try await b.turnOn(.useCloud)
+        rounds()
+        assertSame()
+        XCTAssertNotNil(a.item("bread"))
+        XCTAssertNil(a.item("maps"))
+    }
+
+    func testChangesOnBothSidesAreBothKept() async throws {
+        let (a, b) = try await pair()
+        a.pin("bread")
+        rounds()
+        try a.workspace.updateSpace(a.home.id, name: "Kitchen", theme: a.home.theme, profileID: a.home.profileID)
+        b.pin("maps")
+        rounds()
+        assertSame()
+        XCTAssertEqual(b.home.name, "Kitchen")
+        XCTAssertNotNil(a.item("maps"))
+        // The same thing on both: the later one.
+        try a.workspace.updateSpace(a.home.id, name: "Garden", theme: a.home.theme, profileID: a.home.profileID)
+        a.center.noteChanges()
+        b.clockError = 60
+        try b.workspace.updateSpace(b.home.id, name: "Shed", theme: b.home.theme, profileID: b.home.profileID)
+        rounds()
+        assertSame()
+        XCTAssertEqual(a.home.name, "Shed")
+    }
+
+    func testADeletedPinnedTabGoesUnlessItIsOpenOrWanted() async throws {
+        let (a, b) = try await pair()
+        ["bread", "news", "maps"].forEach { a.pin($0) }
+        rounds()
+        // Gone.
+        _ = a.workspace.delete(try XCTUnwrap(a.item("bread")).id)
+        rounds()
+        XCTAssertNil(b.item("bread"))
+        // Renamed there while it was deleted here: it stays.
+        b.transport.isOffline = true
+        _ = a.workspace.delete(try XCTUnwrap(a.item("news")).id)
+        TabTitleCenter.center(for: b.workspace).setName("Morning paper", of: try XCTUnwrap(b.item("news")).id)
+        rounds()
+        b.transport.isOffline = false
+        rounds()
+        assertSame()
+        XCTAssertNotNil(a.item("news"))
+        // A page someone has open doesn't vanish.
+        let maps = try XCTUnwrap(b.item("maps"))
+        maps.tab?.load()
+        _ = a.workspace.delete(try XCTUnwrap(a.item("maps")).id)
+        rounds()
+        XCTAssertEqual(b.item("maps")?.section, .today)
+        XCTAssertNil(a.item("maps"))
+    }
+
+    func testADeletedSpaceIsAnnouncedAndCanBePutBack() async throws {
+        let (a, b) = try await pair()
+        let garden = try a.workspace.createSpace(name: "Garden", theme: SpaceTheme.allCases[1], profileID: a.home.profileID)
+        for page in ["roses", "soil"] { a.pin(page, in: garden) }
+        rounds()
+        XCTAssertNotNil(b.space("Garden"))
+        try a.workspace.deleteSpace(garden.id)
+        rounds()
+        XCTAssertNil(b.space("Garden"))
+        XCTAssertEqual(b.notices.map(\.title), ["Garden was deleted on your MacBook Pro"])
+        XCTAssertTrue(a.notices.isEmpty)
+        b.center.putBack(try XCTUnwrap(b.notices.first?.recordName))
+        rounds()
+        assertSame()
+        XCTAssertNotNil(a.space("Garden"))
+        XCTAssertEqual(a.item("soil")?.section, .pinned)
+    }
+
+    func testALostConnectionAndARelaunchLoseNothing() async throws {
+        let (a, b) = try await pair()
+        for number in 0..<30 { a.pin("page\(number)") }
+        a.center.noteChanges()
+        a.transport.send(limit: 7)
+        try await a.relaunch()
+        XCTAssertTrue(a.center.isOn)
+        XCTAssertGreaterThan(a.center.waitingCount, 0)
+        b.transport.batchSize = 1
+        b.transport.deliver = { $0.shuffled() + $0 }
+        rounds()
+        assertSame()
+        XCTAssertEqual(b.workspace.items.values.filter { $0.section == .pinned }.count, 30)
+        // Nothing changed: nothing is sent.
+        let tag = cloud.changes(since: 0).tag
+        try await b.relaunch()
+        rounds()
+        XCTAssertEqual(cloud.changes(since: 0).tag, tag)
+    }
+
+    func testOnlyWhatShouldLeaveTheMacDoes() async throws {
+        let (a, _) = try await pair()
+        a.pin("bread")
+        let today = a.workspace.openTab(url: URL(string: "https://private.example/")!, in: a.home, after: nil, load: false)
+        XCTAssertEqual(today.section, .today)
+        rounds()
+        let records = cloud.changes(since: 0).records
+        XCTAssertFalse(records.contains { $0.payload?.fields.values.contains { $0.value?.contains("private.example") == true } ?? true })
+        XCTAssertEqual(Set(records.compactMap { SyncKind.parse($0.name)?.kind }).subtracting(SyncKind.allCases), [])
+    }
+
+    func testSettingsAndFlightPathsFollow() async throws {
+        let (a, b) = try await pair()
+        a.settings.setSearchEngine(.duckDuckGo)
+        let id = UUID()
+        a.settings.siteSearch.replaceAll(a.settings.siteSearch.engines + [SiteSearchEngine(id: id, keyword: "bake", name: "Bakery", template: "https://bread.example/?q=%s")])
+        a.workspace.airTraffic.replaceRules([ATCRuleRecord(id: UUID(), sortOrder: 0, kind: .host, pattern: "bread.example", targetSpaceID: a.home.id,
+                                                           isEnabled: true, createdAt: Date())])
+        rounds()
+        XCTAssertEqual(b.settings.searchEngine, .duckDuckGo)
+        XCTAssertEqual(b.settings.siteSearch.engines.last?.keyword, "bake")
+        XCTAssertEqual(b.workspace.airTraffic.rules.first?.targetSpaceID, b.home.id, "the other Mac's id of the Space")
+        // A part that is off stays as it is here.
+        b.center.setPart(.choices, false)
+        a.settings.setSearchEngine(.google)
+        rounds()
+        XCTAssertEqual(b.settings.searchEngine, .duckDuckGo)
+        b.center.setPart(.choices, true)
+        rounds()
+        XCTAssertEqual(b.settings.searchEngine, .google)
+    }
+
+    func testTurningOffRemovingAndDeletingKeepEverythingHere() async throws {
+        let (a, b) = try await pair()
+        a.pin("bread")
+        rounds()
+        a.center.remove(mac: b.center.macID)
+        rounds()
+        XCTAssertFalse(b.center.isOn)
+        XCTAssertEqual(b.center.offReason, .removedFromAnotherMac)
+        XCTAssertNotNil(b.item("bread"))
+        // On again, with what changed meanwhile.
+        a.pin("news")
+        a.sync()
+        b.pin("maps")
+        try await b.turnOn()
+        rounds()
+        assertSame()
+        XCTAssertNotNil(a.item("maps"))
+        await a.center.turnOff()
+        XCTAssertFalse(a.center.isOn)
+        b.sync()
+        XCTAssertEqual(b.center.macs.map(\.name), ["Mac mini"])
+        try await a.turnOn()
+        let problem = await a.center.deleteCloudCopy()
+        XCTAssertNil(problem)
+        rounds()
+        XCTAssertEqual([a.center.isOn, b.center.isOn], [false, false])
+        XCTAssertEqual(b.center.offReason, .copyDeleted)
+        XCTAssertTrue(cloud.changes(since: 0).records.isEmpty)
+        XCTAssertNotNil(b.item("news"))
+    }
+
+    func testAnotherAccountOrARestoredBackupNeverMixesThings() async throws {
+        let (a, b) = try await pair()
+        a.pin("bread")
+        rounds()
+        a.transport.accountID = "someone else"
+        a.center.transportAccountChanged()
+        let paused = await waitUntil { a.center.problem == .otherAccount }
+        XCTAssertTrue(paused)
+        a.pin("secret")
+        rounds()
+        XCTAssertNil(b.item("secret"))
+        a.transport.accountID = b.transport.accountID
+        a.center.transportAccountChanged()
+        let resumed = await waitUntil { a.center.problem == nil }
+        XCTAssertTrue(resumed)
+        rounds()
+        XCTAssertNotNil(b.item("secret"))
+        b.settings.defaults.set(true, forKey: SyncCenter.restoredKey)
+        try await b.relaunch()
+        XCTAssertFalse(b.center.isOn)
+        XCTAssertEqual(b.center.offReason, .backupRestored)
+    }
+
+    /// Three Macs, a few hundred random changes, connections that come and go: in the end all of them show the same.
+    func testRandomChangesEndUpTheSameEverywhere() async throws {
+        for seed: UInt64 in 1...6 { try await runRandomChanges(seed: seed) }
+    }
+
+    private func runRandomChanges(seed: UInt64) async throws {
+        var random = SyncTestRandom(state: seed)
+        let cloud = PracticeCloud()
+        var macs: [SyncMac] = []
+        for name in ["one", "two", "three"] { macs.append(try await SyncMac(name, cloud)) }
+        defer { macs.forEach { $0.remove() } }
+        for mac in macs { try await mac.turnOn() }
+        for step in 0..<150 {
+            let mac = macs.randomElement(using: &random)!, workspace = mac.workspace!
+            let space = workspace.visibleSpaces.randomElement(using: &random)!
+            let pinned = workspace.items.values.filter { $0.section == .pinned && $0.spaceID == space.id }.sorted { $0.id.uuidString < $1.id.uuidString }
+            let folders = pinned.filter { $0.kind == .folder }
+            switch Int.random(in: 0..<12, using: &random) {
+            case 0...2: mac.pin("p\(step)", in: space)
+            case 3: _ = workspace.newFolder(in: space, containing: pinned.randomElement(using: &random)?.id, name: "F\(step)")
+            case 4: if let item = pinned.randomElement(using: &random) { _ = workspace.delete(item.id) }
+            case 5, 6:
+                if let item = pinned.randomElement(using: &random) {
+                    _ = workspace.move(item.id, to: .pinned, parentID: folders.filter { $0.id != item.id }.randomElement(using: &random)?.id,
+                                       index: Int.random(in: 0...4, using: &random), in: workspace.visibleSpaces.randomElement(using: &random)!)
+                }
+            case 7: if workspace.visibleSpaces.count < 5 { _ = try? workspace.createSpace(name: "S\(step % 7)", theme: SpaceTheme.allCases[step % SpaceTheme.allCases.count], profileID: space.profileID) }
+            case 8: if workspace.visibleSpaces.count > 2 { try? workspace.deleteSpace(space.id) }
+            case 9: try? workspace.updateSpace(space.id, name: "R\(step % 5)", theme: space.theme, profileID: space.profileID)
+            case 10: if let folder = folders.randomElement(using: &random) { try? workspace.renameFolder(folder.id, to: "N\(step)") }
+            default: mac.transport.isOffline.toggle()
+            }
+            if Bool.random(using: &random) { mac.sync() } else { mac.center.noteChanges() }
+        }
+        macs.forEach { $0.transport.isOffline = false }
+        for _ in 0..<8 { macs.forEach { $0.sync() } }
+        for mac in macs {
+            XCTAssertEqual(mac.sidebar, macs[0].sidebar, "seed \(seed), Mac \(mac.name)")
+            XCTAssertEqual(mac.center.waitingCount, 0, "seed \(seed): they keep correcting each other")
+        }
+    }
+}
+
+private struct SyncTestRandom: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

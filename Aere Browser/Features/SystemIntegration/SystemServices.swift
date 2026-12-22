@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Gap round 2026-12-10) The one place the app controller calls into the system-integration features: App Intents /
-//  Focus filter / Spotlight, local backups and on-device Space suggestions. Every call is idempotent per workspace, so
+//  Focus filter / Spotlight, local backups, on-device Space suggestions and sync. Every call is idempotent per workspace, so
 //  a test may call them itself as well as the app controller. Each feature fills in its own `SystemServices+<Feature>`
 //  file; this file only fans the calls out.
 //
@@ -23,10 +23,12 @@ enum SystemServices {
         backupsWorkspaceDidOpen(app, arguments: arguments)
         spaceSuggestWorkspaceDidOpen(app, arguments: arguments)
         bugReportsWorkspaceDidOpen(app, arguments: arguments)
+        syncWorkspaceDidOpen(app, arguments: arguments)
     }
 
     /// The app quits or a test session ends; the store is still open.
     static func willClose(_ app: AereAppController) {
+        syncWillClose(app)
         intentsWillClose(app)
         backupsWillClose(app)
         spaceSuggestWillClose(app)
