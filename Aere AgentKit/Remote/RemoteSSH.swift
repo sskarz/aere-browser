@@ -75,20 +75,22 @@ nonisolated public enum RemoteSSH {
     /// The command there ends with this when it finds no Aere.
     public static let missingExitCode: Int32 = 97
 
+    static let sharedOptions = [
+        // Never a question nobody can see: no password, no "are you sure".
+        "BatchMode=yes",
+        "ConnectTimeout=10",
+        // A Mac that went to sleep is noticed after 45 seconds.
+        "ServerAliveInterval=15", "ServerAliveCountMax=3",
+        // The person's config may open tunnels or run something for this host: not from here.
+        "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "RemoteCommand=none",
+    ]
+
     /// `helperPath`: that machine's `aere`, when it isn't in one of the usual places (a Dev build). Nil: a path that can't be
     /// written into the command safely.
     public static func arguments(for target: RemoteTarget, helperPath: String? = nil) -> [String]? {
         guard let command = remoteCommand(helperPath: helperPath) else { return nil }
         var arguments = ["-T"]
-        for option in [
-            // Never a question nobody can see: no password, no "are you sure".
-            "BatchMode=yes",
-            "ConnectTimeout=10",
-            // A Mac that went to sleep is noticed after 45 seconds.
-            "ServerAliveInterval=15", "ServerAliveCountMax=3",
-            // The person's config may open tunnels or run something for this host: not from here.
-            "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "RemoteCommand=none",
-        ] { arguments += ["-o", option] }
+        for option in sharedOptions { arguments += ["-o", option] }
         if let port = target.port { arguments += ["-p", String(port)] }
         return arguments + ["--", target.destination, command]
     }
@@ -140,6 +142,20 @@ nonisolated public enum RemoteSSH {
         /// What to connect to ("mini.tail1234.ts.net").
         public var address: String
         public var isOnline: Bool
+    }
+
+    /// This Mac's own addresses on its Tailscale network, its name first. Nil: Tailscale is off or nobody is signed in.
+    public static func tailscaleSelf(inStatus data: Data) -> [String]? {
+        struct Status: Decodable {
+            struct Own: Decodable { var DNSName: String?; var TailscaleIPs: [String]? }
+            var BackendState: String?
+            var `Self`: Own?
+        }
+        guard let status = try? JSONDecoder().decode(Status.self, from: data), status.BackendState == "Running", let own = status.`Self` else { return nil }
+        var dns = own.DNSName ?? ""
+        while dns.hasSuffix(".") { dns.removeLast() }
+        let found = ([dns] + (own.TailscaleIPs ?? []).filter { !$0.contains(":") }).filter { !$0.isEmpty && RemoteTarget($0) != nil }
+        return found.isEmpty ? nil : found
     }
 
     /// The Macs in `tailscale status --json`, without this one, those that are on first.

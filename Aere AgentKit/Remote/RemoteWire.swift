@@ -77,12 +77,17 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
     /// A button on one of Aere's cards in a chat ("allow_once", "start.0"), or words typed into it.
     case card(id: String, chat: UUID, card: UUID, action: String?, words: [String]?)
+    /// ‹ and › on a question asked together with others: back to the one before, or on with the answer it has.
+    case move(id: String, chat: UUID, request: String, back: Bool)
+    /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
+    case register(id: String, key: String)
     case ping
 
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
-        case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _): id
+        case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+             .register(let id, _): id
         case .watch, .unwatch, .ping: nil
         }
     }
