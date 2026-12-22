@@ -6106,3 +6106,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentSession.waitForNavigation`, `fileInstead`; `AgentGateObserver` (signals the tab on a download).
 - **Fix / Mitigation:** The wait also ends on the gate's download event and says what became of it. The download question is unchanged. Lesson: a wait needs every way its event can end, not only success and failure.
 - **Verification:** `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`.
+
+### 2336. Names for elements, reviewed: a name took a neighbour's button, and a list of steps could reach a checkout (2026-12-22)
+- **Area:** Agents, naming an element instead of using its ref (found in review, never shipped)
+- **Symptom:** "Cancel" in "Order 2" pressed Order 1's Cancel when Order 2 had none; "Send" pressed "Don't send"; a batch whose first step opened `/checkout` could press a button there that its second step only named; a wrong name's error, quoting the page, went into the audit log.
+- **Root Cause:** Part of a name counted as the name, and "in" climbed to any ancestor with the words, the whole list included. A batch is authorized before it runs, and until then a step could only use a ref that already existed; a name made later pages reachable.
+- **Files / Symbols:** `AgentSnapshotScript.swift` (`locateOnce`, `homeFor`, `hasWords`); `AgentSession.naming`, `AgentLateStepCheck`, `AgentNamingFailure`; `AgentDriver.lateNamed`.
+- **Fix / Mitigation:** Whole names only, a row or section of its own, else an error that lists what is close. The page is authorized before it is searched, and a step named late is checked again when it runs. Lesson: whatever turns words into a thing to press must rather fail than pick; and a check made before a list of steps runs covers only what existed then.
+- **Verification:** `AgentDriverE2ETests.testANameNeverTakesSomethingElse`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`.

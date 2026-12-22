@@ -17,6 +17,9 @@ import Foundation
 
 // MARK: - Driver (Agents/Driver, slot 1)
 
+/// The safety checks for a batch step (its index) whose element was only found when it ran.
+typealias AgentLateStepCheck = @MainActor (Int, AgentStep) async throws -> Void
+
 /// Policy-free perception and actions on one tab. Tabs are addressed by `AgentTabID`; refs are only valid for the
 /// document they came from (a stale ref is `AgentError.Code.staleRef` with the nearest match as the next step).
 @MainActor
@@ -56,6 +59,10 @@ protocol AgentDriving: AnyObject {
     /// Runs `steps` in order, stops at the first failure, returns one diff at the end. `allowedFrameOrigins` as for
     /// `read`: read / find steps and the final diff leave ungranted frames' text out.
     func batch(_ tab: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?) async throws -> AgentActionReply
+    /// (2026-12-22) The same; `checkLate` is asked about each step that names something an earlier step brings up, before the
+    /// page is searched for it and again with the ref that was found. What it throws ends the batch there.
+    func batch(_ tab: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?, checkLate: @escaping AgentLateStepCheck)
+        async throws -> AgentActionReply
     /// (Integration) Puts a frame filter in effect for `tab` without reading: the diffs of later actions (click, type,
     /// fill, select, key, scroll, wait, inspect) leave ungranted frames' text out even on a tab never read. Sessions
     /// calls it before every such action. Same meaning as `read`'s `allowedFrameOrigins`.
@@ -119,6 +126,11 @@ extension AgentDriving {
         throw Self.unsupported("drag")
     }
 
+    func batch(_ tab: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?, checkLate: @escaping AgentLateStepCheck)
+        async throws -> AgentActionReply {
+        try await batch(tab, steps: steps, allowedFrameOrigins: allowedFrameOrigins)
+    }
+
     func named(_ name: String, field: Bool, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
         AgentRef(rawValue: name)  // a driver that can't look names up judges it as it is
     }
@@ -159,6 +171,8 @@ protocol AgentSessionHandle: AnyObject {
     func tabs() async throws -> [AgentTabSummary]
     /// Any tool call (`AgentStep.tool`), gated, then handed to the driver.
     func perform(_ step: AgentStep) async throws -> AgentToolResult
+    /// (2026-12-22) Whether reading the page now in `tab` (nil = the current one) needs no question to the person.
+    func mayReadWithoutAsking(_ tab: AgentTabID?) -> Bool
 }
 
 /// Read-only view of grants (Settings ▸ Agents lists them; the bridge words its errors with them). Grants are only

@@ -40,6 +40,11 @@ extension AgentSafety {
     }
 
     func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext) async throws -> AgentAuthorization {
+        try await authorize(step, on: tab, session: session, covered: nil)
+    }
+
+    func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext, covered: AgentAuthorization?) async throws
+        -> AgentAuthorization {
         guard isEnabled else { throw AgentError(code: .agentsOff, message: "Agents are switched off in Settings.") }
         if tab.profile.isIncognito { throw Self.blocked("Agents never work in private windows.") }
         switch step.tool {
@@ -136,8 +141,12 @@ extension AgentSafety {
         }
 
         // Grants: the page's origin, then each frame's.
-        var authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool,
-                                             lentTab: lent)
+        var authorization: AgentAuthorization
+        if let covered, covered.origin == pageOrigin, covered.level.covers(needed) {
+            authorization = covered
+        } else {
+            authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool, lentTab: lent)
+        }
         for (frame, level) in frameChecks.sorted(by: { $0.key < $1.key }) {
             authorization = try await ensure(origin: frame, needed: level, tab: tab, session: session, tool: step.tool,
                                              lentTab: lent)

@@ -21,45 +21,57 @@ extension AgentStep {
     }
 }
 
+/// No one element has the name a call gave. It quotes the page (what matches, what is close): the agent is told, the log isn't.
+struct AgentNamingFailure: Error {
+    let error: AgentError
+}
+
+/// A step whose names were looked up.
+struct AgentNamedStep {
+    var step: AgentStep
+    /// What the page itself was authorized for before anything on it was looked at; nil when the step named nothing.
+    var covered: AgentAuthorization?
+    /// (Batches) A name nothing on the page has yet: looked up, and authorized again, when the step runs.
+    var waits = false
+}
+
 extension AgentSession {
-    /// `step` with every element it names replaced by its ref.
-    func naming(_ step: AgentStep, on tab: WebKitTab, checker: any AgentSafetyChecking) async throws -> AgentStep {
-        try await naming(step, on: tab, checker: checker, mayComeLater: false).step
-    }
-
-    /// The same for a batch's step: a name nothing on the page has yet stays, and the step `waits` for its element.
-    func batchNaming(_ step: AgentStep, on tab: WebKitTab, checker: any AgentSafetyChecking) async throws -> (step: AgentStep, waits: Bool) {
-        try await naming(step, on: tab, checker: checker, mayComeLater: true)
-    }
-
-    private func naming(_ step: AgentStep, on tab: WebKitTab, checker: any AgentSafetyChecking, mayComeLater: Bool) async throws
-        -> (step: AgentStep, waits: Bool) {
-        guard ![.wait, .run, .handoff].contains(step.tool), step.withoutNames != step else { return (step, false) }
+    /// `step` with every element it names replaced by its ref. The page is authorized first (blocked pages, watch mode, its
+    /// grant, with the card): what a wrong name is answered with is page text.
+    /// `mayComeLater` (a batch step): a name nothing has yet stays, and the step `waits`.
+    func naming(_ step: AgentStep, on tab: WebKitTab, checker: any AgentSafetyChecking, mayComeLater: Bool = false) async throws
+        -> AgentNamedStep {
+        var named = AgentNamedStep(step: step)
+        guard ![.wait, .run, .handoff].contains(step.tool), step.withoutNames != step else { return named }
         // What is typed while the page's own dialog is up goes to the dialog, whatever the ref says.
-        if step.tool == .type, tab.state.pendingPrompt?.blocksPage == true { return (step, false) }
-        var waits = false
+        if step.tool == .type, tab.state.pendingPrompt?.blocksPage == true { return named }
+        let task = taskID
+        let covered = try await checker.authorize(step.withoutNames, on: tab, session: self)
+        guard taskID == task else { throw AgentError.stoppedByUser }
+        try ensureNotPaused(tab)
+        named.covered = covered
         let driver = try requireDriver()
         let tabID = AgentTabID(tab.id)
-        let allowed = checker.readableOrigins(on: tab, session: self, including: nil)
+        let allowed = checker.readableOrigins(on: tab, session: self, including: covered)
         func real(_ ref: AgentRef, field: Bool) async throws -> AgentRef {
             guard !AgentDriver.isRef(ref) else { return ref }
             do {
                 return try await guarded(tab: tab.id) {
                     try await driver.named(ref.rawValue, field: field, in: tabID, allowedFrameOrigins: allowed)
                 }
-            } catch let error as AgentError where mayComeLater && error.code == .staleRef {
-                waits = true
+            } catch let error as AgentError where [.staleRef, .invalidArguments].contains(error.code) {
+                guard mayComeLater, error.code == .staleRef else { throw AgentNamingFailure(error: error) }
+                named.waits = true
                 return ref
             }
         }
-        var step = step
         let field = [.type, .fill, .select].contains(step.tool)
-        if let ref = step.ref { step.ref = try await real(ref, field: field) }
-        if let to = step.to { step.to = try await real(to, field: false) }
+        if let ref = step.ref { named.step.ref = try await real(ref, field: field) }
+        if let to = step.to { named.step.to = try await real(to, field: false) }
         if var fields = step.fields {
             for index in fields.indices { fields[index].ref = try await real(fields[index].ref, field: true) }
-            step.fields = fields
+            named.step.fields = fields
         }
-        return (step, waits)
+        return named
     }
 }

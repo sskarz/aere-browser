@@ -225,4 +225,54 @@ extension AgentDriverE2ETests {
         let full = try await agentDriver.read(id(tab), mode: .full, ref: nil).text
         XCTAssertTrue(full.contains("Row number 1\"") && full.contains("Row number 31") && full.contains("Row number 60"), full)
     }
+
+    /// (Review) Nothing is guessed: part of a name isn't the name, and a row that lacks the thing doesn't lend another row's.
+    func testANameNeverTakesSomethingElse() async throws {
+        let path = "/agent/reach-names"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Names</title></head><body>
+            <button>Don't send</button><button>Undelete account</button><button>Save and pay</button>
+            <ul><li>Order 1 <button>Cancel</button></li><li>Order 2, shipped</li></ul>
+            <table><tr><td>Invoice 10</td><td><button>Delete</button></td></tr></table>
+            <section><h2>Shipping</h2><label>City <input></label></section>
+            <section><h2>Billing</h2><label>City <input id="billing"></label></section>
+            </body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Names")
+        for name in ["Send", "Delete account", "Pay", "\"Cancel\" in \"Order 2\"", "button \"Delete\" in \"Invoice 1\""] {
+            let error = try await failure { try await agentDriver.named(name, field: false, in: id(tab), allowedFrameOrigins: nil) }
+            XCTAssertEqual(error.code, .staleRef, "\(name): \(error.message)")
+        }
+        let billing = try await agentDriver.named("City in Billing", field: true, in: id(tab), allowedFrameOrigins: nil)
+        _ = try await agentDriver.type(id(tab), ref: billing, text: "Paris", submit: false)
+        let city = try await pageString("document.getElementById('billing').value", in: tab)
+        XCTAssertEqual(city, "Paris")
+    }
+
+    /// (Review) A list that makes its items draggable only once they are pressed (SortableJS does) is sorted too.
+    func testDragSortsAListThatDecidesOnPress() async throws {
+        let path = "/agent/reach-sort"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Sort</title></head><body><ul id="list" style="width:200px">
+            <li tabindex="0" id="a">Apples</li><li tabindex="0" id="b">Bread</li><li tabindex="0" id="c">Cheese</li></ul><script>
+            var list = document.getElementById('list'), held = null;
+            list.addEventListener('pointerdown', function (e) { held = e.target.closest('li'); held.draggable = true });
+            document.addEventListener('pointerup', function () { if (held) held.draggable = false; held = null });
+            list.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', held.id) });
+            list.addEventListener('dragover', function (e) { e.preventDefault() });
+            list.addEventListener('drop', function (e) { e.preventDefault(); var to = e.target.closest('li'), box = to.getBoundingClientRect();
+              list.insertBefore(document.getElementById(e.dataTransfer.getData('text/plain')), e.clientY > box.top + box.height / 2 ? to.nextSibling : to) });
+            </script></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Sort")
+        let text = try await overview(tab)
+        let apples = try actRef("Apples", in: text), cheese = try actRef("Cheese", in: text)
+        _ = try await agentDriver.drag(id(tab), ref: apples, to: cheese, place: .after)
+        let order = try await pageString("Array.from(document.querySelectorAll('li')).map(function (li) { return li.id }).join('')", in: tab)
+        XCTAssertEqual(order, "bca")
+    }
 }

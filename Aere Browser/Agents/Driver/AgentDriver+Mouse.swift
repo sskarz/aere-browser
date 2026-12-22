@@ -57,26 +57,31 @@ extension AgentDriver {
         let goal = try await resolve(to, in: tab)
         let source = try await locate(ref, ctx: ctx)
         let kind = try await actionsCall("dragKind(args.ref)", in: tab, frame: source.frame, arguments: ["ref": source.localRef])
-        if kind["html5"] as? Bool == true {
+        /// The page's own drag events (HTML5 drag and drop). A page that puts up a dialog on the drop ends the wait: the reply
+        /// says the dialog is there.
+        func dragInPage() async throws -> String {
             guard goal.frame.id == source.frame.id else {
                 throw AgentError(code: .unsupported, message: "\(ref) and \(to) are in different frames.", nextStep: "Drop it on something in the same frame.")
             }
             try ctx.ensureStillDriving("drag")
             if let webView = tab.webView, let point = try? viewPoint(for: source, in: webView) { AgentMarkingHooks.showCursor(at: point, tabID: tab.id) }
-            let answer = try await actionsCall("dragHTML5(args.from, args.to, args.place)", in: tab, frame: source.frame,
-                                               arguments: ["from": source.localRef, "to": goal.localRef, "place": place?.rawValue ?? ""])
+            let answer = try await raced(tab, timeout: 10) {
+                try await self.actionsCall("dragHTML5(args.from, args.to, args.place)", in: tab, frame: source.frame,
+                                           arguments: ["from": source.localRef, "to": goal.localRef, "place": place?.rawValue ?? ""])
+            }
+            guard let answer else { return effect }
             guard answer["ok"] as? Bool == true else { throw dragError(answer, ref: ref, to: to, prefix: source.frame.refPrefix) }
             return effect
         }
+        if kind["html5"] as? Bool == true { return try await dragInPage() }
 
         // Bring the target into view, then see where both are now (the page may have scrolled the first one away).
         _ = try await locate(to, ctx: ctx, scroll: true, hit: false)
         var from = source
         if let again = try? await locate(ref, ctx: ctx, scroll: false) { from = again } else { from = try await locate(ref, ctx: ctx) }
         func dropPoint() async throws -> CGPoint {
-            let sameFrame = goal.frame.id == from.frame.id
-            let answer = try await actionsCall("dropAt(args.ref, args.place, args.source)", in: tab, frame: goal.frame,
-                                               arguments: ["ref": goal.localRef, "place": place?.rawValue ?? "", "source": sameFrame ? from.localRef : ""])
+            let answer = try await actionsCall("dropAt(args.ref, args.place)", in: tab, frame: goal.frame,
+                                               arguments: ["ref": goal.localRef, "place": place?.rawValue ?? ""])
             guard answer["ok"] as? Bool == true, let x = answer["x"] as? Double, let y = answer["y"] as? Double else {
                 if answer["reason"] as? String == "stale" { throw staleError(to, nearest: answer["nearest"] as? String, prefix: goal.frame.refPrefix) }
                 throw AgentError(code: .notInteractable, message: "\(ref) and \(to) aren't on screen together.",
@@ -97,7 +102,10 @@ extension AgentDriver {
             throw error
         }
         await awaitInput(tab, frame: goal.frame, key: false, baseline: goal.frame.id == from.frame.id ? from.inputs : (0, 0))
-        for frame in [from.frame, goal.frame] { _ = try? await callAgent("return __aereAgentActions.guardDrag(false);", in: tab, frame: frame) }
+        let wanted = try? await callAgent("return __aereAgentActions.guardDrag(false);", in: tab, frame: from.frame) as? Bool
+        if goal.frame.id != from.frame.id { _ = try? await callAgent("return __aereAgentActions.guardDrag(false);", in: tab, frame: goal.frame) }
+        // Pressed, the page made it draggable after all (SortableJS and the like): nothing has moved yet, so its own way.
+        if wanted == true { return try await dragInPage() }
         return effect
     }
 
@@ -126,7 +134,9 @@ extension AgentDriver {
             webView = try webViewForInput(tab)
             AgentInput.drag(.move, at: end, in: webView, number: number)
         } catch {
-            AgentInput.drag(.release, at: at, in: webView, number: number)
+            // Without a window the page wouldn't hear of it and would think the button is still down.
+            if webView.window == nil { await hostForInput(tab) }
+            AgentInput.drag(.release, at: at, in: tab.webView ?? webView, number: number)
             throw error is CancellationError ? AgentDriveGuard.cancelled : error
         }
         AgentInput.drag(.release, at: end, in: webView, number: number)

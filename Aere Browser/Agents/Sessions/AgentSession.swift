@@ -252,7 +252,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         }
     }
 
-    private func ensureNotPaused(_ tab: WebKitTab) throws {
+    func ensureNotPaused(_ tab: WebKitTab) throws {
         if tab.state.agentControl?.isPaused == true { throw AgentError.pausedByUser }
         // (Lend a tab) Taken back (or the session's control gone) while the call waited.
         guard tab.state.agentControl?.sessionID == id else {
@@ -282,14 +282,18 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// `allowed` plus the failure after it.
     func refuse(_ error: Error, step: AgentStep, tab: WebKitTab?, authorization: AgentAuthorization?) -> AgentError {
         let agentError: AgentError
+        var logged: String?
         if let known = error as? AgentError {
             agentError = known
+        } else if let naming = error as? AgentNamingFailure {
+            agentError = naming.error
+            logged = "no single element has that name"  // the message quotes the page
         } else if error is CancellationError {
             agentError = AgentError.make(.cancelled, "The call was cancelled.")
         } else {
             agentError = AgentError.make(.internalError, error.localizedDescription)
         }
-        let decision = authorization == nil ? "denied:\(agentError.code.rawValue): \(agentError.message)"
+        let decision = authorization == nil ? "denied:\(agentError.code.rawValue): \(logged ?? agentError.message)"
                                             : "allowed;failed:\(agentError.code.rawValue)"
         AgentSafetyServices.checker?.audit(step, on: tab, session: self, decision: decision, authorization: authorization)
         return agentError
@@ -543,6 +547,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let gate = AgentGateObserver.shared
             let gateMark = gate.begin()
             defer { gate.end(gateMark) }
+            let serial = existing?.documentSerial ?? 0  // a new tab has shown nothing yet
             let loading: WebKitTab
             if let existing {
                 loading = existing
@@ -555,7 +560,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             markCurrent(loading)
             let tabUUID = loading.id
             try await guarded(tab: tabUUID) {
-                try await Self.waitForNavigation(of: loading, cardKey: AgentUserWait.key(tab: loading.id), gateMark: gateMark)
+                try await Self.waitForNavigation(of: loading, cardKey: AgentUserWait.key(tab: loading.id), gateMark: gateMark,
+                                                 serial: serial)
             }
             // The gate refused the load or a redirect on its way (an ungranted hop, a hard-blocked page): not a success.
             // (Review round, #1706) Once the destination itself committed, a denial is of a navigation the page started
@@ -579,6 +585,14 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         }
     }
 
+    /// (2026-12-22) Whether a read of the tab's page now needs no question: the grant that let the page open may have been for
+    /// that once, or for the site it came from.
+    func mayReadWithoutAsking(_ tab: AgentTabID?) -> Bool {
+        guard let checker = AgentSafetyServices.checker, let target = try? resolveTab(tab),
+              let origin = (target.state.currentItemURL ?? target.state.url).flatMap({ AgentOrigin.string(of: $0) }) else { return false }
+        return checker.hasReadGrant(origin, on: target, session: self)
+    }
+
     /// The same address apart from the fragment (and an empty path read as "/").
     nonisolated static func sameDocumentAddress(_ a: URL?, _ b: URL) -> Bool {
         guard let a, var x = URLComponents(url: a, resolvingAgainstBaseURL: false),
@@ -591,9 +605,12 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         return x == y
     }
 
-    /// (2026-12-22) A load that turned out to be a file, not a page (`events`: what the gate said since it began).
-    private static func fileInstead(of tab: WebKitTab, since mark: Int) -> AgentError? {
-        guard let event = AgentGateObserver.shared.events(for: tab.id, from: mark).last(where: { $0.kind == .download }) else { return nil }
+    /// (2026-12-22) A load that turned out to be a file, not a page (`mark`: the gate's events since it began; `serial`: the
+    /// page on screen then). A page that did open and starts a download of its own is a page.
+    private static func fileInstead(of tab: WebKitTab, since mark: Int, serial: Int) -> AgentError? {
+        guard tab.documentSerial == serial,
+              let event = AgentGateObserver.shared.events(for: tab.id, from: mark).last(where: { $0.kind == .download && $0.isMainFrame })
+        else { return nil }
         let last = event.url?.lastPathComponent ?? ""
         let name = AgentUntrustedText.line(last.isEmpty ? "it" : last, limit: 80)
         let what: String = switch event.outcome {
@@ -602,7 +619,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         case .asked: "Downloading it needs the user's OK (nothing saved yet)."
         }
         return AgentError.make(.pageError, "That address is a file (\(name)), not a page. \(what)",
-                               "The tab still shows the page it had. Read what you need from the site's pages, or ask the user to allow the download.")
+                               "No new page opened. Read what you need from the site's pages, or ask the user to allow the download.")
     }
 
     /// Waits for the tab's navigation to finish (a failure is an error with the page's own message).
@@ -613,7 +630,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// `AgentUserWait.maxExtension`), and once it's answered the load has to start again (or 0.6 s pass) before it's done.
     /// (2026-12-22) `gateMark`: a load the gate turned into a download ends the wait at once (it used to run out the 30 s).
     private static func waitForNavigation(of tab: WebKitTab, timeout: TimeInterval = 30, cardKey: String? = nil,
-                                          gateMark: Int) async throws {
+                                          gateMark: Int, serial: Int) async throws {
         let start = Date()
         var sawLoading = false
         var settledFrom = start
@@ -640,7 +657,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             if Date().timeIntervalSince(start) > timeout + AgentUserWait.maxExtension { break }
             outcome = try await AgentTabEvents.waitFor(tab, timeout: waiting ? 5 : left) { () -> Outcome? in
                 if tab.isClosed { return .closed }
-                if let file = fileInstead(of: tab, since: gateMark) { return .file(file) }
+                if let file = fileInstead(of: tab, since: gateMark, serial: serial) { return .file(file) }
                 if let failure = tab.state.navigationFailure { return .failed(failure) }
                 if AgentUserWait.shared.isWaiting(keys) {
                     if !hadCard { hadCard = true }
@@ -719,11 +736,14 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let target = try resolveTab(step.tab)
             tab = target
             try ensureNotPaused(target)
-            step = try await naming(step, on: target, checker: checker)
+            // Said before anything is looked up: a card may come up for it.
+            if step.withoutNames != step { call.begin(step, tab: target) }
+            let named = try await naming(step, on: target, checker: checker)
+            step = named.step
             let invocation = try Self.invocation(for: step, in: self)
             markCurrent(target)
             call.begin(step, tab: target)
-            authorization = try await checker.authorize(step, on: target, session: self)
+            authorization = try await checker.authorize(step, on: target, session: self, covered: named.covered)
             guard taskID == startTask else { throw AgentError.stoppedByUser }  // (Review round, #1651)
             try preflight()
             try ensureNotPaused(target)
@@ -880,19 +900,22 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 }
                 _ = try Self.invocation(for: sub, in: self)  // validates the arguments before anything is asked
             }
-            // (2026-12-22) What a step calls by name becomes a ref now; a name nothing on the page has yet (an earlier step
-            // brings it up) stays, and the driver looks for it in the page's own frame when that step runs.
-            var waiting = Set<Int>()
-            for index in steps.indices {
-                let named = try await batchNaming(steps[index], on: target, checker: checker)
-                steps[index] = named.step
-                if named.waits { waiting.insert(index) }
-            }
             call.begin(step, tab: target)
+            // (2026-12-22) What a step calls by name becomes a ref now; a name nothing on the page has yet (an earlier step
+            // brings it up) stays: the driver looks for it when that step runs and asks `checkLate` before it acts on it.
+            var waiting: [Int: AgentAuthorization] = [:]
+            var covered: [Int: AgentAuthorization] = [:]
+            for index in steps.indices {
+                let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true)
+                steps[index] = named.step
+                covered[index] = named.covered
+                if named.waits { waiting[index] = named.covered }
+            }
             // Authorize every step first: one refusal refuses the whole batch and nothing runs.
             for (index, sub) in steps.enumerated() {
                 do {
-                    authorizations.append(try await checker.authorize(waiting.contains(index) ? sub.withoutNames : sub, on: target, session: self))
+                    authorizations.append(try await checker.authorize(waiting[index] == nil ? sub : sub.withoutNames, on: target, session: self,
+                                                                       covered: covered[index]))
                 } catch {
                     let mapped = ifStopped(error, since: startTask, tab: target)
                     let refused = mapped as? AgentError ?? AgentError.make(.internalError, error.localizedDescription)
@@ -913,10 +936,17 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             // (Integration) The origins any step's authorization covered, like a single call's `read`.
             var allowed = checker.readableOrigins(on: target, session: self, including: nil)
             for authorization in authorizations { if let origin = authorization?.origin { allowed.insert(origin) } }
-            let batchAllowed = allowed, named = steps
+            let batchAllowed = allowed, named = steps, late = waiting
+            // The page may be another one by then (a shop's checkout, by a click): the same checks as for a call of its own,
+            // before the page is searched and again with the element that was found.
+            let checkLate: AgentLateStepCheck = { [weak self] index, step in
+                guard let self, let covered = late[index] else { return }
+                try self.ensureNotPaused(target)
+                _ = try await checker.authorize(step.withoutNames, on: target, session: self, covered: covered)
+            }
             do {
                 let reply = try await guarded(tab: target.id) {
-                    try await driver.batch(tabID, steps: named, allowedFrameOrigins: batchAllowed)
+                    try await driver.batch(tabID, steps: named, allowedFrameOrigins: batchAllowed, checkLate: checkLate)
                 }
                 audited = true
                 for (index, sub) in steps.enumerated() {

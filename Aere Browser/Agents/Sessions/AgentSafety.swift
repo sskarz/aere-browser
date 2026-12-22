@@ -674,6 +674,11 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         return set
     }
 
+    func hasReadGrant(_ origin: String, on tab: WebKitTab, session: any AgentSessionContext) -> Bool {
+        guard let cover = grants.coverage(origin: origin, needed: .read, session: session, lentTab: lentKey(tab)) else { return false }
+        return cover.scope != .once
+    }
+
     func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {
         guard let context = session(of: child) else { return }
         adoptedChildren += 1

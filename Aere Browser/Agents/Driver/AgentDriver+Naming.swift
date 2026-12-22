@@ -5,7 +5,7 @@
 //  (2026-12-22) Naming an element instead of using its ref: `click 'button "Add to cart" in "Walnut desk"'`. The page's own
 //  text is matched in the agent world (`__aereAgent.locate`, the same tree a read shows) and the answer is one ref, so
 //  everything after it (grants, field checks, the hard blocks, the action itself) works on a ref as before. Nothing is
-//  guessed: several matches are an error that lists them, none is an error with the closest ones.
+//  guessed: only the whole name counts, several matches are an error that lists them, none is an error with the closest ones.
 //
 //  The session names things before it authorizes a call (`AgentSession+Naming.swift`), only in frames it may read. In a
 //  batch a step can name something an earlier step brings up: the driver looks for it when the step runs, in the page's
@@ -26,11 +26,29 @@ extension AgentDriver {
         }
     }
 
-    /// A batch step's element: its ref, or what it is called looked up now in the page's own frame.
-    func namedRef(_ ref: AgentRef, field: Bool, ctx: AgentActionContext) async throws -> AgentRef {
-        guard !Self.isRef(ref) else { return ref }
-        return try await namedNow(ref.rawValue, field: field, tab: ctx.tab, state: ctx.state,
-                                  allowed: ctx.state.allowedFrameOrigins, mainFrameOnly: true)
+    /// A batch step with what it still names looked up now, in the page's own frame. `check` (the session's safety) answers
+    /// for the page before it is searched, and for the elements before anything is done with them.
+    func lateNamed(_ step: AgentStep, index: Int, ctx: AgentActionContext, check: AgentLateStepCheck?) async throws -> AgentStep {
+        guard step.withoutNames != step else { return step }
+        // Typing while the page's own dialog is up answers the dialog, whatever the ref says.
+        if step.tool == .type, blockingPrompt(ctx.tab) != nil { return step }
+        try await check?(index, step)
+        func real(_ ref: AgentRef, field: Bool) async throws -> AgentRef {
+            guard !Self.isRef(ref) else { return ref }
+            return try await namedNow(ref.rawValue, field: field, tab: ctx.tab, state: ctx.state,
+                                      allowed: ctx.state.allowedFrameOrigins, mainFrameOnly: true)
+        }
+        var step = step
+        let field = [.type, .fill, .select].contains(step.tool)
+        if let ref = step.ref { step.ref = try await real(ref, field: field) }
+        if let to = step.to { step.to = try await real(to, field: false) }
+        if var fields = step.fields {
+            for index in fields.indices { fields[index].ref = try await real(fields[index].ref, field: true) }
+            step.fields = fields
+        }
+        try await check?(index, step)
+        try ctx.ensureStillDriving("batch.named")
+        return step
     }
 
     private func namedNow(_ name: String, field: Bool, tab: WebKitTab, state: AgentDriverTabState, allowed: Set<String>?,
@@ -48,7 +66,8 @@ extension AgentDriver {
         await awaitContent(tab)
         var handles = [AgentFrameHandle.main]
         if !mainFrameOnly { handles += state.frames.values.sorted { $0.id < $1.id }.map { AgentFrameHandle(id: $0.id, info: $0.info) } }
-        var near: [String] = []
+        var near: [String] = [], found: [AgentRef] = [], matching: [String] = []
+        var count = 0
         for handle in handles {
             guard Self.isAllowed(frameOrigin(of: handle, tab: tab, state: state), by: allowed) else { continue }
             var args: [String: Any] = ["name": trimmed, "field": field, "refPrefix": handle.refPrefix]
@@ -63,14 +82,16 @@ extension AgentDriver {
             func lines(_ list: [String]) -> [String] { list.map { handle.refPrefix + AgentUntrustedText.line($0, limit: 90) } }
             let matches = (answer?["matches"] as? [[String: Any]]) ?? []
             let total = (answer?["total"] as? Int) ?? 0
-            if total == 1, let ref = matches.first?["ref"] as? String { return AgentRef(rawValue: handle.refPrefix + ref) }
-            if total > 1 {
-                let list = lines(matches.compactMap { $0["text"] as? String })
-                throw AgentError(code: .invalidArguments,
-                                 message: "\(shown) matches \(total) things: \(list.joined(separator: "; "))\(total > list.count ? "; …" : "").",
-                                 nextStep: "Use one of these refs, or say which one with in \"words beside it\".")
-            }
+            count += total
+            found += matches.compactMap { ($0["ref"] as? String).map { AgentRef(rawValue: handle.refPrefix + $0) } }
+            matching += lines(matches.compactMap { $0["text"] as? String })
             near += lines((answer?["near"] as? [String]) ?? [])
+        }
+        if count == 1, let ref = found.first { return ref }
+        if count > 1 {
+            throw AgentError(code: .invalidArguments,
+                             message: "\(shown) matches \(count) things: \(matching.prefix(8).joined(separator: "; "))\(count > min(8, matching.count) ? "; …" : "").",
+                             nextStep: "Use one of these refs, or say which one with in \"words beside it\".")
         }
         throw AgentError(code: .staleRef, message: "Nothing on the page is called \(shown).",
                          nextStep: near.isEmpty ? "Read the page, or use find with a word from it."

@@ -28,7 +28,7 @@ nonisolated enum AgentAuditText {
         // shaped like a ref.
         func ref(_ value: AgentRef?) -> String {
             guard let raw = value?.rawValue else { return "?" }
-            return raw.count <= 24 && raw.wholeMatch(of: /(?:f\d+)?[A-Za-z]{1,6}\d+/) != nil ? raw : "(by name)"
+            return raw.count <= 24 && raw.wholeMatch(of: /(?:f\d+)?[a-z]{1,3}\d+/) != nil ? raw : "(by name)"
         }
         func kind(_ value: AgentRef?) -> String { value.flatMap { fieldKinds[$0] }?.rawValue ?? "unknown" }
         var text: String

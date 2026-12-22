@@ -876,7 +876,13 @@ extension AgentDriver {
         try await batch(id, steps: steps, change: .set(allowedFrameOrigins))
     }
 
-    private func batch(_ id: AgentTabID, steps: [AgentStep], change: AgentFrameFilterChange) async throws -> AgentActionReply {
+    func batch(_ id: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?, checkLate: @escaping AgentLateStepCheck)
+        async throws -> AgentActionReply {
+        try await batch(id, steps: steps, change: .set(allowedFrameOrigins), checkLate: checkLate)
+    }
+
+    private func batch(_ id: AgentTabID, steps: [AgentStep], change: AgentFrameFilterChange,
+                       checkLate: AgentLateStepCheck? = nil) async throws -> AgentActionReply {
         guard !steps.isEmpty, steps.count <= 50 else {
             throw AgentError(code: .invalidArguments, message: "A batch has 1 to 50 steps.", nextStep: "Pass `steps`.")
         }
@@ -895,7 +901,9 @@ extension AgentDriver {
         for (index, step) in steps.enumerated() {
             do {
                 try ctx.ensureStillDriving("batch.step")  // (Review round, #1645)
-                let fragment = try await untilTabCloses(ctx.tab) { try await self.runStep(step, ctx: ctx) }
+                let fragment = try await untilTabCloses(ctx.tab) {
+                    try await self.runStep(try await self.lateNamed(step, index: index, ctx: ctx, check: checkLate), ctx: ctx)
+                }
                 done.append(fragment)
                 if index < steps.count - 1 {
                     // Between steps: a short settle (a navigation is waited for), not the full one.
@@ -951,25 +959,18 @@ extension AgentDriver {
             }
             return value
         }
-        // (2026-12-22) A step may name something an earlier step brought up: looked for now (AgentDriver+Naming.swift).
-        func at(_ ref: AgentRef?, _ name: String, field: Bool = false) async throws -> AgentRef {
-            try await namedRef(try need(ref, name), field: field, ctx: ctx)
-        }
         switch step.tool {
-        case .click: return try await doClick(ctx, ref: try await at(step.ref, "ref"), double: step.double ?? false)
-        case .hover: return try await doHover(ctx, ref: try await at(step.ref, "ref"))
-        case .drag: return try await doDrag(ctx, ref: try await at(step.ref, "ref"), to: try await at(step.to, "to"), place: step.place)
+        case .click: return try await doClick(ctx, ref: try need(step.ref, "ref"), double: step.double ?? false)
+        case .hover: return try await doHover(ctx, ref: try need(step.ref, "ref"))
+        case .drag: return try await doDrag(ctx, ref: try need(step.ref, "ref"), to: try need(step.to, "to"), place: step.place)
         case .type:
             // A step without a ref answers the page's prompt() dialog.
-            let ref = step.ref == nil || blockingPrompt(ctx.tab) != nil ? step.ref ?? "b0" : try await at(step.ref, "ref", field: true)
-            return try await doType(ctx, ref: ref, text: try need(step.text, "text"), submit: step.submit ?? false, edit: step.textEdit)
+            return try await doType(ctx, ref: step.ref ?? "b0", text: try need(step.text, "text"), submit: step.submit ?? false, edit: step.textEdit)
         case .fill:
-            var fields = try need(step.fields, "fields")
-            for index in fields.indices { fields[index].ref = try await at(fields[index].ref, "ref", field: true) }
-            return try await doFill(ctx, fields: fields)
-        case .select: return try await doSelect(ctx, ref: try await at(step.ref, "ref", field: true), values: try need(step.values, "values"))
+            return try await doFill(ctx, fields: try need(step.fields, "fields"))
+        case .select: return try await doSelect(ctx, ref: try need(step.ref, "ref"), values: try need(step.values, "values"))
         case .key: return try await doKey(ctx, try need(step.key, "key"))
-        case .scroll: return try await doScroll(ctx, ref: step.ref == nil ? nil : try await at(step.ref, "ref"), direction: step.direction ?? .down, amount: step.amount)
+        case .scroll: return try await doScroll(ctx, ref: step.ref == nil ? nil : try need(step.ref, "ref"), direction: step.direction ?? .down, amount: step.amount)
         case .wait: return try await doWait(ctx, condition: try need(step.wait, "wait"), timeout: step.timeout ?? 10)
         default:
             throw AgentError(code: .invalidArguments, message: "\(step.tool.rawValue) can't run inside a batch.",

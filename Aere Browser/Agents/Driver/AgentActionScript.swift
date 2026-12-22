@@ -451,8 +451,8 @@ async function afterText(ref, tail, before, base) {
 
 // ---- dragging (2026-12-22) ----
 // Where something is dropped on a target: its middle, or just inside its leading / trailing edge (`before` / `after`),
-// along the way the target and the dragged thing are laid out (stacked, or side by side).
-function dropPoint(el, place, source) {
+// along the way the target and its neighbours are laid out (stacked, or side by side).
+function dropPoint(el, place) {
   const r = el.getBoundingClientRect();
   const l = Math.max(r.left, 0), t = Math.max(r.top, 0), right = Math.min(r.right, innerWidth), bottom = Math.min(r.bottom, innerHeight);
   if (right - l < 1 || bottom - t < 1) return null;
@@ -461,7 +461,14 @@ function dropPoint(el, place, source) {
   let beside = false;
   const next = el.nextElementSibling || el.previousElementSibling;
   if (next) { const n = next.getBoundingClientRect(); beside = n.top < r.bottom - 1 && n.bottom > r.top + 1; }
-  else if (source) { const s = source.getBoundingClientRect(); beside = s.top < r.bottom - 1 && s.bottom > r.top + 1; }
+  else {
+    // Alone in its list: how the list lays its items out.
+    const list = parentOf(el);
+    const style = list && list.nodeType === 1 ? getComputedStyle(list) : null;
+    if (style && /flex$/.test(style.display)) beside = style.flexDirection.startsWith('row');
+    else if (style && /grid$/.test(style.display)) beside = style.gridTemplateColumns.split(' ').length > 1;
+    else beside = /^inline/.test(getComputedStyle(el).display);
+  }
   const inset = (size) => Math.min(6, size / 4);
   if (beside) mid.x = place === 'before' ? l + inset(right - l) : right - inset(right - l);
   else mid.y = place === 'before' ? t + inset(bottom - t) : bottom - inset(bottom - t);
@@ -476,10 +483,10 @@ function dragKind(ref) {
   const el = A.element(ref);
   return el ? { ok: true, html5: !!draggableOf(el) } : { ok: false, reason: 'stale', nearest: A.nearest(ref) };
 }
-function dropAt(ref, place, sourceRef) {
+function dropAt(ref, place) {
   const el = A.element(ref);
   if (!el) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
-  const pt = dropPoint(el, place, sourceRef ? A.element(sourceRef) : null);
+  const pt = dropPoint(el, place);
   return pt ? { ok: true, x: pt.x, y: pt.y } : { ok: false, reason: 'offscreen' };
 }
 // HTML5 drag and drop, as the page sees it: WebKit only starts a real one from the user's own mouse (and it would carry
@@ -488,9 +495,8 @@ async function dragHTML5(fromRef, toRef, place) {
   arm();
   const from = A.element(fromRef), to = A.element(toRef);
   if (!from || !to) return { ok: false, reason: 'stale', missing: from ? 'to' : 'from', nearest: A.nearest(from ? toRef : fromRef) };
-  const source = draggableOf(from);
-  if (!source) return { ok: false, reason: 'not-draggable' };
-  if (composedContains(source, to)) return { ok: false, reason: 'same' };
+  let source = draggableOf(from);
+  if (source && composedContains(source, to)) return { ok: false, reason: 'same' };
   if (isDisabled(from)) return { ok: false, reason: 'disabled' };
   const data = new DataTransfer();
   const frame = () => new Promise((r) => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(go); setTimeout(go, 40); });
@@ -500,6 +506,13 @@ async function dragHTML5(fromRef, toRef, place) {
   const start = pointFor(from) || { x: 0, y: 0 };
   send(PointerEvent, 'pointerdown', from, start, { pointerId: 1, isPrimary: true, pointerType: 'mouse' });
   send(MouseEvent, 'mousedown', from, start, { detail: 1 });
+  // Lists like SortableJS make an item draggable only once it is pressed.
+  source = source || draggableOf(from);
+  if (!source || composedContains(source, to)) {
+    send(PointerEvent, 'pointerup', from, start, { pointerId: 1, isPrimary: true, pointerType: 'mouse', buttons: 0 });
+    send(MouseEvent, 'mouseup', from, start, { detail: 1, buttons: 0 });
+    return { ok: false, reason: source ? 'same' : 'not-draggable' };
+  }
   let accepted = false, over = null;
   try {
     if (!drag('dragstart', source, start)) return { ok: false, reason: 'refused' };
@@ -508,7 +521,7 @@ async function dragHTML5(fromRef, toRef, place) {
     // A few steps on the way, then the drop point again: lists make room while something is held over them.
     for (let i = 1; i <= 4; i++) {
       if (!to.isConnected) return { ok: false, reason: 'target-gone' };
-      const end = dropPoint(to, place, source) || start;
+      const end = dropPoint(to, place) || start;
       const pt = i < 3 ? { x: start.x + (end.x - start.x) * i / 3, y: start.y + (end.y - start.y) * i / 3 } : end;
       const hit = hitAt(pt.x, pt.y);
       const target = i < 3 ? hit : (hit && composedContains(to, hit) ? hit : to);
@@ -522,7 +535,7 @@ async function dragHTML5(fromRef, toRef, place) {
       accepted = !drag('dragover', target, pt);
       await frame();
     }
-    const end = dropPoint(to, place, source) || start;
+    const end = dropPoint(to, place) || start;
     if (accepted && over && over.isConnected) drag('drop', over, end, { buttons: 0 });
     else if (over) drag('dragleave', over, end);
   } finally {
@@ -532,12 +545,19 @@ async function dragHTML5(fromRef, toRef, place) {
 }
 // While the mouse drags something for the agent, WebKit must not start a drag of its own (a link, a picture, selected
 // text): that would be the system's, with the user's real pointer.
-let stopDragGuard = null;
+// Off again, it answers whether the page wanted one: something it made draggable once the button was down.
+let stopDragGuard = null, pageWantedDrag = false;
 function guardDrag(on) {
   if (stopDragGuard) { stopDragGuard(); stopDragGuard = null; }
-  if (!on) return true;
+  if (!on) return pageWantedDrag;
   arm();
-  const stop = (e) => { e.preventDefault(); };
+  pageWantedDrag = false;
+  const stop = (e) => {
+    const el = e.composedPath ? e.composedPath()[0] : e.target;
+    if (draggableOf(el && el.nodeType === 1 ? el : e.target)) pageWantedDrag = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
   window.addEventListener('dragstart', stop, true);
   const timer = setTimeout(() => { if (stopDragGuard) { stopDragGuard(); stopDragGuard = null; } }, 10000);
   stopDragGuard = () => { clearTimeout(timer); window.removeEventListener('dragstart', stop, true); };

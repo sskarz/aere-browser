@@ -64,6 +64,10 @@ protocol AgentSafetyChecking: AnyObject {
     /// `AgentError` (`.notGranted`, `.blocked`, …) with a next step.
     func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext) async throws
         -> AgentAuthorization
+    /// (2026-12-22) The same once `covered` is what the page itself was just authorized for: every check runs again (blocked
+    /// pages, watch mode, the refs' frames and fields); only the page's own grant isn't asked for or spent a second time.
+    func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext, covered: AgentAuthorization?) async throws
+        -> AgentAuthorization
     /// Before a session loads `url` (in `tab`, or a new agent tab when nil): hard blocks, then a read grant on the
     /// destination (asking with the card when missing).
     func authorizeNavigation(to url: URL, in tab: WebKitTab?, session: any AgentSessionContext) async throws
@@ -77,6 +81,8 @@ protocol AgentSafetyChecking: AnyObject {
     /// added later appears.
     func readableOrigins(on tab: WebKitTab, session: any AgentSessionContext, including authorization: AgentAuthorization?)
         -> Set<String>
+    /// (2026-12-22) Whether the session holds a read (or act) grant on `origin` that outlives the call. Never asks.
+    func hasReadGrant(_ origin: String, on tab: WebKitTab, session: any AgentSessionContext) -> Bool
     /// (2026-12-12) The `page` tool: before the text of the USER's page (`tab`, the front tab of their own window, at
     /// `url`) is read. Private windows and hard-blocked pages are refused; otherwise a read grant on the page's origin,
     /// asking with the card (shown in the user's window) when missing, exactly as for a page the agent opened.
@@ -97,6 +103,17 @@ protocol AgentSafetyChecking: AnyObject {
     func taskDidEnd(_ session: AgentSessionID)
     /// The session ended: its `task`, `once` and `session` grants, cards and strict-mode lists go.
     func sessionDidEnd(_ session: AgentSessionID)
+}
+
+extension AgentSafetyChecking {
+    func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext, covered: AgentAuthorization?) async throws
+        -> AgentAuthorization {
+        try await authorize(step, on: tab, session: session)
+    }
+
+    func hasReadGrant(_ origin: String, on tab: WebKitTab, session: any AgentSessionContext) -> Bool {
+        readableOrigins(on: tab, session: session, including: nil).contains(origin)
+    }
 }
 
 @MainActor

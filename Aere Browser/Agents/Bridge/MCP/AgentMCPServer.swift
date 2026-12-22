@@ -414,7 +414,8 @@ final class AgentMCPServer {
                 try Task.checkCancellation()
                 var read = AgentStep(tool: .read)
                 read.tab = step.newTab == true ? nil : step.tab  // the new tab is the current one now
-                let page = try? await handle.perform(read)
+                // Never a second question for one call: opened with a "once", the page is read when the agent asks for it.
+                let page = handle.mayReadWithoutAsking(read.tab) ? try? await handle.perform(read) : nil
                 content += page.map { answer in
                     AgentBridgeFormat.blocks(for: answer, tool: .read, inline: false, allowsResources: true) { self.resourceURI($0, session: sessionID) }
                         .map(self.content)

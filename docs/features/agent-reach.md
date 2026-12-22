@@ -16,18 +16,18 @@ Asked for by Sanskar: agents driving Aere should do at least as well as in other
 
 Where a ref goes, what the element is called works too: `Save`, `button "Save"`, `"Edit" in "Order 1042"`, and for a field its label. `AgentDriver+Naming.swift` matches it against the same tree a read shows (`locate` in `AgentSnapshotScript.swift`).
 
-- **One match or nothing happens.** Several are an error that lists them with their refs; none is an error with the closest ones. Nothing is guessed.
-- **Safety is unchanged.** The session turns the name into a ref *before* it checks anything (`AgentSession+Naming.swift`), so grants, frame checks, password / card / code fields and the audit log see a ref as always. Only frames the session may already read are looked at. The audit log never keeps a name (page text): a call refused before its name became a ref is logged as "(by name)".
-- **In a batch** every name is looked up first. One that nothing has yet (an earlier step opens the dialog) stays a name, is authorized for the page itself, and is looked up when its step runs, in the page's own frame only. The driver's own check still refuses a secret field.
+- **One match or nothing happens.** Only the whole name counts (`Send` isn't "Don't send"), and the words after `in` must stand in the thing's own row, card or section, as whole words, never in a neighbour's. Several matches are an error that lists them with their refs; none is an error with the closest ones. Nothing is guessed.
+- **Safety is unchanged.** The session turns the name into a ref *before* it checks anything (`AgentSession+Naming.swift`), so grants, frame checks, password / card / code fields and the audit log see a ref as always. The page itself is authorized first (blocked pages, watch mode, the site's card), since the answer to a wrong name quotes the page. Only frames the session may already read are looked at. The audit log never keeps a name (page text): a call refused before its name became a ref is logged as "(by name)".
+- **In a batch** every name is looked up first. One that nothing has yet (an earlier step opens the dialog) stays a name, and is looked up when its step runs, in the page's own frame only. By then the page may be another one (a click opened the checkout), so the session runs all its checks again: before the search and with the element that was found. The driver's own check still refuses a secret field.
 
 ## New actions
 
-- `click --double`, `hover`, and `drag <ref> <onto ref> [--before|--after]` (level: act, both ends checked). An element with HTML5 drag and drop gets the page's own drag events; anything else a real press, small moves and a release (`AgentDriver+Mouse.swift`). The button always comes up again, also when the person takes over halfway.
+- `click --double`, `hover`, and `drag <ref> <onto ref> [--before|--after]` (level: act, both ends checked). An element with HTML5 drag and drop gets the page's own drag events; anything else a real press, small moves and a release (`AgentDriver+Mouse.swift`); a list that makes its items draggable only when pressed (SortableJS) gets the page's own events after that. The button always comes up again, also when the person takes over halfway.
 - `type --append` adds at the end; `type --replace "old words"` changes only those words, which must be in the field exactly once.
 
 ## Fewer round trips
 
-- `browser_act navigate` answers with the page. A call before there is a tab answers `noSuchTab` with what the person has open.
+- `browser_act navigate` answers with the page, unless reading it would take a second question to the person. A call before there is a tab answers `noSuchTab` with what the person has open.
 - An action that changed most of a small page (up to 8,000 characters) answers with the whole page instead of no change list.
 - `browser_act screenshot` puts the picture in the answer (`inline: false` for the link).
 - Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before.

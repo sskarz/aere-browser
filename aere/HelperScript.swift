@@ -258,6 +258,7 @@ nonisolated enum HelperScript {
         const word = String(name);
         if (word === 'act' || typeof aere[word] !== 'function') throw new Error('aere has no command "' + word + '".');
         const list = args === undefined || args === null ? [] : [].concat(args);
+        if (word === 'fill') return aere.fill(list.length === 1 && isOptions(list[0]) ? list[0] : list, options);
         return options === undefined ? aere[word](...list) : aere[word](...list, options);
       };
       Object.freeze(aere);

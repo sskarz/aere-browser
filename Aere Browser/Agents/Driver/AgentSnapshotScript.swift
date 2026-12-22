@@ -1283,10 +1283,104 @@ function parseNaming(query) {
 function locate(query, options) {
   const answer = locateOnce(String(query), options || {});
   if (answer.matches.length) return answer;
-  // A shell or a command line takes the quotes off: button Edit in Order 1042.
+  // A shell or a command line takes the quotes off: button Edit in Order 1042. Not the "in" of Log in, Sign in, Check in.
   const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
-  const again = bare ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
+  const again = bare && !/(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
   return again && again.matches.length ? again : answer;
+}
+
+// The words after in: where they stand decides which thing is meant. An element's text for that, as a reader sees it
+// (a space between elements) and as it is written, folded; worked out once per lookup.
+function placesText() {
+  const known = new Map();
+  const fold = (s) => normalizeWhiteSpace(s).toLowerCase();
+  const gather = (node, parts) => {
+    if (node.nodeType === 3) { parts.push(node.nodeValue || ''); return; }
+    if (node.nodeType !== 1 || /^(?:script|style|template|noscript)$/i.test(node.localName)) return;
+    if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) gather(child, parts);
+    for (const child of node.childNodes) gather(child, parts);
+  };
+  return (node) => {
+    let texts = known.get(node);
+    if (!texts) {
+      const parts = [];
+      gather(node, parts);
+      known.set(node, texts = [fold(parts.join(' ')), fold(parts.join(''))]);
+    }
+    return texts;
+  };
+}
+// Whole words only: Order 1 isn't in Order 10.
+function hasWords(text, words) {
+  const letter = /[\p{L}\p{N}]/u;
+  for (let i = text.indexOf(words); i >= 0; i = text.indexOf(words, i + 1)) {
+    const before = text.slice(0, i), after = text.slice(i + words.length);
+    if (!(letter.test(words[0]) && /[\p{L}\p{N}]$/u.test(before)) && !(/[\p{L}\p{N}]$/u.test(words) && /^[\p{L}\p{N}]/u.test(after))) return true;
+  }
+  return false;
+}
+const PLACE_TAGS = new Set(['li', 'tr', 'article', 'option', 'dd', 'details']);
+const PLACE_ROLES = new Set(['listitem', 'row', 'article', 'option', 'treeitem', 'menuitem']);
+function isPlaceItem(el) { return el.nodeType === 1 && (PLACE_TAGS.has(el.localName) || PLACE_ROLES.has(el.getAttribute('role') || '')); }
+const HEADING_SELECTOR = 'h1,h2,h3,h4,h5,h6,legend,caption,summary,[role=heading]';
+// (A form's own fields can hide its methods, form.querySelector say: taken from the prototype.)
+function within(el, selector) { return Array.from(Element.prototype.querySelectorAll.call(el, selector)); }
+function headingIn(node) {
+  if (node.nodeType !== 1) return null;
+  return Element.prototype.matches.call(node, HEADING_SELECTOR) ? node : within(node, HEADING_SELECTOR)[0] || null;
+}
+// The smallest thing around el that belongs to the words: the row, card or section that shows them itself. Climbing out of
+// el's own row into the list finds every other row's words too, so there only the heading above el counts, and never a
+// neighbour of the same kind. In doubt there is no home: the answer then lists what there is instead of taking one.
+function homeFor(el, words, root, textOf) {
+  const shows = (node) => textOf(node).some(t => hasWords(t, words));
+  const labelled = (node) => hasWords(normalizeWhiteSpace(node.getAttribute('aria-label') || '').toLowerCase(), words);
+  if (el !== root && labelled(el)) return null;
+  const sameKind = (a, b) => {
+    if (a.nodeType !== b.nodeType) return false;
+    if (a.nodeType !== 1) return true;
+    if (a.localName !== b.localName) return false;
+    if (!a.classList.length && !b.classList.length) return true;
+    return Array.from(a.classList).some(c => b.classList.contains(c));
+  };
+  // Whether a branch says something itself besides the names of its controls.
+  const speaks = (node) => {
+    let text = textOf(node)[0];
+    for (const c of within(node, 'button,a,input,select,textarea,[role=button],[role=link]')) {
+      const own = textOf(c)[0];
+      if (own) text = text.replace(own, ' ');
+    }
+    return /[\p{L}\p{N}]/u.test(text);
+  };
+  let branch = el, leftItem = false;
+  for (let home = parentElementOrShadowHost(el); home; branch = home, home = parentElementOrShadowHost(home)) {
+    leftItem = leftItem || (branch !== el && isPlaceItem(branch));
+    if (labelled(home)) return home;
+    if (shows(home)) {
+      const inShadow = home.shadowRoot && branch.parentNode === home.shadowRoot;
+      const kids = Array.from((inShadow ? home.shadowRoot : home).childNodes)
+        .filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
+      const at = kids.indexOf(branch);
+      const having = kids.map((n, i) => i).filter(i => i !== at && shows(kids[i]));
+      const above = having.filter(i => i < at).pop();
+      const s = above !== undefined ? above : having[0];
+      if (s === undefined) return isPlaceItem(home) ? home : null;  // the words run across several of its parts
+      const place = kids[s];
+      const heading = headingIn(place);
+      if (heading && shows(heading) && s < at && !isPlaceItem(place)) {
+        // The section's own title, unless another title stands between it and el.
+        const between = kids.slice(s + 1, at);
+        return between.some(n => { const h = headingIn(n); return h && h.localName <= heading.localName; }) || (sameKind(place, branch) && speaks(branch)) ? null : home;
+      }
+      if (leftItem || isPlaceItem(place)) return null;
+      if (branch !== el && sameKind(place, branch) && speaks(branch)) return null;
+      if (isPlaceItem(home)) return home;
+      const others = s < at ? kids.slice(s + 1, at) : kids.slice(0, at);
+      return others.some(n => sameKind(n, place)) ? null : home;
+    }
+    if (home === root) return null;
+  }
+  return null;
 }
 
 function locateOnce(query, options) {
@@ -1323,19 +1417,14 @@ function locateOnce(query, options) {
     const roles = ROLE_WORDS[role];
     return roles === null ? NAMED_FIELDS.has(c.role) : !!roles && roles.includes(c.role);
   };
-  // Of the ones left, those inside the smallest thing on the page that also shows the words after `in`.
+  // Of the ones left, those whose own row, card or section shows the words after in.
+  const words = wanted.within ? fold(wanted.within) : '';
+  const textOf = placesText();
+  const onPage = !words || textOf(root).some(t => hasWords(t, words)) || within(root, '[aria-label]').some(e => hasWords(fold(e.getAttribute('aria-label') || ''), words));
   const inside = (list) => {
-    if (!wanted.within) return list;
-    const words = fold(wanted.within);
-    const homes = [];
-    for (const c of list) {
-      let home = parentElementOrShadowHost(c.el);
-      for (; home; home = parentElementOrShadowHost(home)) {
-        if (fold(home.textContent || '').includes(words) || fold(home.getAttribute('aria-label') || '').includes(words)) break;
-        if (home === root) { home = null; break; }
-      }
-      if (home) homes.push({ c, home });
-    }
+    if (!words) return list;
+    if (!onPage) return [];
+    const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf) })).filter(h => h.home);
     return homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home))).map(a => a.c);
   };
   const narrow = (list) => {
@@ -1358,14 +1447,15 @@ function locateOnce(query, options) {
       return { ref, text: (c.node ? describe(ref) : ref + ' text') + (context ? ' in:' + quote(context, 40) : '') };
     }), total: list.length, counter });
 
-  const levels = [(n, w) => n === w, (n, w) => n.startsWith(w), (n, w) => n.includes(w)];
-  for (const level of levels) {
-    for (const option of wanted.options) {
-      const name = fold(option.name);
-      if (!name) continue;
-      const found = narrow(all.filter(c => roleFits(c, option.role) && c.names.some(n => level(n, name))));
-      if (found.length) return answer(found);
-    }
+  // Only the whole name counts: Send isn't Don't send, Delete isn't Undelete. What merely contains it is offered below.
+  let elsewhere = [];
+  for (const option of wanted.options) {
+    const name = fold(option.name);
+    if (!name) continue;
+    const named = all.filter(c => roleFits(c, option.role) && c.names.includes(name));
+    const found = narrow(named);
+    if (found.length) return answer(found);
+    if (!elsewhere.length) elsewhere = named;
   }
   // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
   if (!options.field) {
@@ -1379,9 +1469,11 @@ function locateOnce(query, options) {
     const found = wanted.options[0].role ? [] : narrow(texts);
     if (found.length) return answer(found);
   }
-  // Nothing: the controls that share the most words with it.
-  const words = fold(wanted.options[0].name).split(' ').filter(w => w.length > 2);
-  const near = all.map(c => ({ c, score: words.filter(w => c.names.some(n => n.includes(w))).length }))
+  // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
+  const names = wanted.options.map(o => fold(o.name)).filter(Boolean);
+  const parts = names[0].split(' ').filter(w => w.length > 2);
+  const near = all.map(c => ({ c, score: elsewhere.includes(c) ? 1000 : (c.names.some(n => names.some(w => hasWords(n, w))) ? 100 : 0) +
+      parts.filter(w => c.names.some(n => n.includes(w))).length }))
     .filter(x => x.score > 0 && (!options.field || NAMED_FIELDS.has(x.c.role))).sort((a, b) => b.score - a.score).slice(0, 5);
   return { matches: [], total: 0, near: answer(near.map(x => x.c)).matches.map(x => x.text), counter };
 }

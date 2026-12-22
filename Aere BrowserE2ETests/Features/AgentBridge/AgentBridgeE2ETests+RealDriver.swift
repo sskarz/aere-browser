@@ -340,4 +340,42 @@ extension AgentBridgeE2ETests {
         let shot = try await act("screenshot")
         XCTAssertEqual(shot.blocks(ofType: "image").count, 1, shot.resultText)
     }
+
+    /// (Review) A batch step that names what an earlier step brings up gets the checks of a call of its own when it runs: on a
+    /// checkout page the click before it opened, it is refused.
+    func testABatchCantNameItsWayIntoACheckout() async throws {
+        fixtureServer.registerRoute("/bridge/shop") { _ in
+            .html("""
+            <!doctype html><html><head><title>Bridge Shop</title></head><body><script>
+            function add(name, work) { var b = document.createElement('button'); b.textContent = name; b.onclick = work; document.body.appendChild(b) }
+            window.ordered = 0;
+            add('Show details', function () { add('Add a note', function () { window.noted = 1 }) });
+            add('Go to checkout', function () { history.pushState(null, '', '/checkout'); add('Place order', function () { window.ordered = 1 }) });
+            </script></body></html>
+            """)
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/shop").absoluteString]))
+        let tab = try await realAgentTab()
+        func click(_ names: String...) async throws -> String {
+            let steps = names.map { ["tool": "click", "ref": "button \"\($0)\""] }
+            return try required(await client.call("batch", ["steps": steps])).resultText
+        }
+        let fine = try await click("Show details", "Add a note")
+        XCTAssertTrue(fine.hasPrefix("ok batch"), fine)
+        let noted = try await pageValue(tab, "window.noted") as? Int
+        XCTAssertEqual(noted, 1)
+        let refused = try await click("Go to checkout", "Place order")
+        XCTAssertTrue(refused.contains("batch step 2 of 2"), refused)
+        let ordered = try await pageValue(tab, "window.ordered") as? Int
+        XCTAssertEqual(ordered, 0, "nothing was ordered: \(refused)")
+        // Nor does a wrong name there tell what the page has.
+        let peek = try required(await client.call("click", ["ref": "Place an order"]))
+        XCTAssertTrue(peek.isToolError && peek.resultText.hasPrefix("blocked:"), peek.resultText)
+    }
 }
