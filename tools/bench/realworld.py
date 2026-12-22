@@ -163,11 +163,12 @@ TABS = ["https://en.wikipedia.org/wiki/Web_browser", "https://www.youtube.com/",
         "https://developer.mozilla.org/en-US/", "https://news.ycombinator.com/", "https://www.washingtonpost.com/",
         "https://www.google.com/maps"]
 
-SUITES = ["coldstart", "loads", "workflows", "video", "tabs", "launch", "tabops", "memory", "idle", "power"]
+SUITES = ["coldstart", "loads", "workflows", "video", "tabs", "launch", "tabops", "memory", "idle", "power",
+          "linktabs"]
 DEFAULT_PLAN = "coldstart:3,loads:2,workflows:2,video:2,tabs:1"
 ARDIA_PLAN = "launch:5,tabops:5,memory:5,idle:3,power:3,video:3"   # the rows ardia.dev/benchmarks publishes
 EST_MIN = {"coldstart": 0.8, "loads": 10.5, "workflows": 11.0, "video": 7.0, "tabs": 9.0,   # one browser, one round
-           "launch": 1.8, "tabops": 3.5, "memory": 3.5}
+           "launch": 1.8, "tabops": 3.5, "memory": 3.5, "linktabs": 5.5}
 CALIB = "ff00ff"          # the start page's colour while the page area is found
 LOAD_SECONDS = 20         # recording after the Return key of each load
 SYNC_MAX_MS = 100         # recording clock check: more than this off is INVALID
@@ -835,6 +836,7 @@ class Server(bb.LocalServer):
 
     def __init__(self):
         super().__init__()
+        self.pages_served = set()
         outer_get = self.httpd.RequestHandlerClass.do_GET
 
         def do_get(handler):
@@ -855,6 +857,7 @@ class Server(bb.LocalServer):
                     n = int(q.get("n", "1"))
                 except ValueError:
                     n = 1
+                self.pages_served.add(q.get("id", ""))
                 handler.reply(200, content_page(q.get("id", ""), n, q.get("long") == "1"), "text/html")
             else:
                 outer_get(handler)
@@ -1483,13 +1486,13 @@ class RealWorld(bb.Session):
         profile = self.prep_profile(name)
         f = self.frame
         if name in bb.CHROMIUM:
-            return self.open_new(name, bb.app_exe(bb.APPS[name]), [url, "--args", *self.chromium_data(name, profile),
+            return self.open_new(name, bb.app_exe(bb.APPS[name]), [*bb.urls(url), "--args", *self.chromium_data(name, profile),
                                  "--no-first-run", "--no-default-browser-check", "--disable-sync",
                                  f"--window-position={f['x']},{f['y']}", f"--window-size={f['w']},{f['h']}"], profile)
         if name in bb.GECKO:
             # Zen: the routing file sends the link to the main window; Firefox opens it in its first window
             bb.write_gecko_profile(name, profile, "about:blank", f)
-            return self.open_new(name, bb.gecko_exe(name), [url, "--args", "-profile", profile, "-new-instance"], profile)
+            return self.open_new(name, bb.gecko_exe(name), [*bb.urls(url), "--args", "-profile", profile, "-new-instance"], profile)
         raise ValueError(name)
 
     def launch_restore(self, name, rec):
@@ -1755,6 +1758,61 @@ class RealWorld(bb.Session):
         mem["closed"] = self.mem_sample(root, wid)
         return root
 
+    def run_linktabs(self, name, rec, our_windows):
+        """Memory with 1 / 10 / 20 local pages and idle CPU at 1 / 20, without one key press or click: for a Mac where a
+        permission prompt is on screen. Each count is a fresh launch handed all its links at once (`open -a <app> u1 u2
+        ...`, as from another app), so the background tabs have loaded but were never shown. Safari: its private window
+        instead, tabs opened through accessibility (each is shown once). Not comparable to the `memory` / `idle` rows."""
+        mem, idle, served = rec.setdefault("memory", {}), rec.setdefault("idle", {}), rec.setdefault("pagesServed", {})
+        settle = {1: 30, 10: 30, 20: 30}
+
+        def loaded(gid, n, wait=40):
+            want = {f"{gid}-p{i}" for i in range(1, n + 1)}
+            end = time.time() + wait
+            while time.time() < end and not want <= self.server.pages_served:
+                time.sleep(0.5)
+            served[str(n)] = len(want & self.server.pages_served)
+            if served[str(n)] < n:
+                rec.setdefault("pagesNotReported", []).append(f"{n - served[str(n)]} of {n} never loaded")
+            return time.time()
+
+        def measure(root, wid, n, t):
+            self.park_pointer()
+            self.sleep_until(t + settle[n])
+            mem[str(n)] = self.mem_sample(root, wid)
+            if n != 10:
+                idle[str(n)] = {"after30s": self.idle_span(root, wid, self.args.idle_window)}
+
+        if name == "safari":
+            root, wid, gid = self.start(name, rec, our_windows)
+            measure(root, wid, 1, self.load_first_page(root, gid, rec))
+            for upto in (10, 20):
+                for n in range(upto - 9 if upto > 10 else 2, upto + 1):
+                    self.open_more(name, self.server.page_url(gid, n), root, wid)
+                    time.sleep(1.0)
+                measure(root, wid, upto, loaded(gid, upto))
+            return root
+        root = None
+        for n in (1, 10, 20):
+            if root is not None:
+                self.quit(name, root, our_windows)
+                time.sleep(3)
+            gid = f"lt{n}-{name}-{os.getpid()}-{time.time_ns() % 10**9}"
+            root = self.launch_link(name, [self.server.page_url(gid, i) for i in range(1, n + 1)], rec)
+            t = loaded(gid, n)
+            time.sleep(1)
+            ws = self.browser_windows(root)
+            if not ws:
+                raise RuntimeError("no window")
+            rec.setdefault("windowsOpen", {})[str(n)] = len(ws)
+            w = max(ws, key=lambda w: w["w"] * w["h"])
+            our_windows.add(w["id"])
+            f = self.frame
+            match = f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}'
+            rec.setdefault("windowFrames", []).append(self.bb("setframe", root, match, f["x"], f["y"], f["w"], f["h"]))
+            measure(root, w["id"], n, t)
+        return root
+
     def idle_span(self, root, wid, seconds):
         d = self.span(root, lambda: time.sleep(seconds), sample_every=15)
         d["front"] = self.front_state(wid)[0]
@@ -1868,7 +1926,7 @@ class RealWorld(bb.Session):
                 root = self.run_video(name, rec, our_windows)
             elif suite == "tabs":
                 root = self.run_tabs(name, rec, our_windows)
-            elif suite in ("launch", "tabops", "memory", "idle", "power"):
+            elif suite in ("launch", "tabops", "memory", "idle", "power", "linktabs"):
                 root = getattr(self, "run_" + suite)(name, rec, our_windows)
         except Exception as e:      # noqa: BLE001 — one browser's trouble mustn't lose the session
             rec["error"] = repr(e)

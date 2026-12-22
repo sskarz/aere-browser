@@ -41,8 +41,11 @@ load1() { sysctl -n vm.loadavg | awk '{print int($2)}'; }
 free_pct() { memory_pressure -Q | awk '/free percentage/ {print int($NF)}'; }
 locked() { ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; }
 dialog() { $T/dialogs-onscreen >/dev/null 2>&1; }
+sharing() { [[ -n "$(netstat -an | grep '[.]5900 ' | grep ESTAB)" ]] || pmset -g assertions | grep -q "Remote user is connected"; }
+watch_sharing() { while :; do sharing && print "$(date '+%F %T')" >> "$1"; sleep 5; done; }   # evidence that a chunk must be redone
 why_busy() {  # $1 "dialog-ok": a system prompt may stay up (for chunks that send no keys or clicks)
   [[ -e "$PAUSE" ]] && { print "paused by $PAUSE"; return; }
+  sharing && { print "SCREEN SHARING is connected"; return; }
   [[ -n "$(test_procs)" ]] && { print "tests or builds are running"; return; }
   [[ "${1:-}" != dialog-ok ]] && dialog && { print "a system dialog is on screen"; return; }
   locked && { print "the screen is locked"; return; }
@@ -98,7 +101,13 @@ chunk() {     # $1 label, then the command
   dialog && { say "NOTE $label: a system prompt is on screen (this row sends no keys or clicks)"; print "$label" >> "$OUT/with-prompt.txt"; }
   [[ -z "$(still_open)" ]] || { say "STOP: a browser is open before $label: $(still_open)"; exit 1; }
   say "start $label: free memory $(free_pct) %, swap $(sysctl -n vm.swapusage | awk '{print $6}')"
+  local seen="$OUT/$label.sharing" w; rm -f "$seen"; watch_sharing "$seen" & w=$!
   caffeinate -dimsu "$@" >> "$OUT/$label.log" 2>&1; local rc=$?
+  kill $w 2>/dev/null; wait $w 2>/dev/null
+  if [[ -s "$seen" ]]; then
+    local to="$OUT/redo/$label-$(date '+%H%M%S')"; mkdir -p "$OUT/redo"; mv "$OUT/$label" "$to"; mv "$OUT/$label.log" "$seen" "$to/"
+    say "REDO $label: Screen Sharing was connected during it"; return 75
+  fi
   say "end $label exit $rc"
   (( rc == 0 )) && touch "$OUT/$label.done"
   return $rc
@@ -119,6 +128,26 @@ case "${1:-check}" in
   check) check ;;
   quit) quit_all ;;
   restore) restore ;;
+  steps)        # steps <chunk>...: exactly these, in this order (launch-r1 speedometer-r1 idle-r1 memory-as-shipped-r1 ...)
+    shift; check && quit_all && stash || exit 1
+    trap restore EXIT
+    left=($@); typeset -A tries
+    while (( ${#left} )); do
+      pick=${left[1]}
+      if dialog; then pick=""; for l in $left; do [[ $l == (launch|speedometer)-* ]] && { pick=$l; break; }; done; fi
+      [[ -z "$pick" ]] && { say "only rows with real input are left; waiting for the system prompt to go"; while dialog; do sleep 15; done; continue; }
+      i=${pick##*-r}
+      case $pick in
+        (launch|tabops|memory|speedometer)-r*) fast $pick ;;
+        idle-r*) real $pick $(( (i - 1) * 4 )) idle ;;
+        power-r*) real $pick $(( (i - 1) * 4 + 2 )) power ;;
+        memory-as-shipped-r*) shipped $pick $(( (i - 1) * 3 )) ;;
+        *) say "unknown step $pick" ;;
+      esac
+      rc=$?; tries[$pick]=$(( ${tries[$pick]:-0} + 1 ))
+      (( rc == 75 && ${tries[$pick]} < 4 )) || left=(${left:#$pick})   # 75: once more, before anything else
+    done
+    say "steps done: $*" ;;
   preflight)
     check && quit_all && stash || exit 1
     real preflight-launch 0 launch

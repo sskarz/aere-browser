@@ -346,6 +346,11 @@ class LocalServer:
 
 # ---- processes ------------------------------------------------------------------------------------------------
 
+def urls(url):
+    """One URL, or a list of them for `open` (realworld.py's linktabs row)."""
+    return [url] if isinstance(url, str) else list(url)
+
+
 def ps():
     """[(pid, comm)] — comm is the executable path; never matched with a pattern over whole command lines."""
     out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
@@ -662,6 +667,7 @@ class Session:
         x, y, w, h = (int(v) for v in args.frame.split(","))
         self.frame = {"x": x, "y": y, "w": w, "h": h}
         self.started = []        # pids we launched (only these are ever signalled)
+        self.aside_daemons_before = {p for p, c in ps() if os.path.basename(c) == "Aside Daemon"}
         self.server = None
         self.caffeinate = None
         self.quiet_owned = False
@@ -907,7 +913,7 @@ class Session:
             # browser starts; the wiped published app is a first launch every time, so it is marked as already seen
             # (argument domain only: nothing is written)
             seen = ["-aere.install.celebrated", "YES"] if getattr(self.args, "aere_release", False) else []
-            subprocess.run(["open", "-n", "-a", self.args.aere_app, url, "--args", "--skip-onboarding",
+            subprocess.run(["open", "-n", "-a", self.args.aere_app, *urls(url), "--args", "--skip-onboarding",
                             "--external-links-as-tabs", *seen, *self.args.aere_arg], check=True)
             pid = self.wait_new_pid(match, before, AERE_NEEDLE)
             self.started.append(pid)
@@ -1043,6 +1049,17 @@ class Session:
                 except OSError:
                     pass
 
+    def end_aside_daemon(self, root):
+        """Aside leaves its "Aside Daemon" running after it quits. Left over from a throwaway profile that is deleted
+        next, it held up the following cold launch (10.7 s instead of 2.2 s, 22 Dec 2026). Only a daemon of this
+        session's launches is ended: one that was running before the session is the owner's."""
+        for p, c in ps():
+            if os.path.basename(c) == "Aside Daemon" and p not in self.aside_daemons_before:
+                try:
+                    os.kill(p, signal.SIGTERM)
+                except OSError:
+                    pass
+
     def quit(self, name, root, our_windows):
         if name == "safari":
             for wid in our_windows:          # close only the windows this run opened
@@ -1074,6 +1091,8 @@ class Session:
                     pass
         if root in self.started:
             self.started.remove(root)
+            if name == "aside":
+                self.end_aside_daemon(root)
         if name in CHROMIUM or name in GECKO:
             time.sleep(2)
             if name in GECKO:       # prefs.js is written at quit; read it before the throwaway profile goes

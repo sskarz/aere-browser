@@ -39,22 +39,17 @@ Preflight, then 3 rounds of launch, tabs, memory and Speedometer 3, then 2 of id
 wherever there is a setting. Last, if time allows, memory again "as shipped", in its own summary. The settings live in
 throwaway profiles or launch arguments, so there is nothing to put back in the owner's profiles.
 
-## Results so far (22 Dec 2026)
+## Final run (from 22 Dec 2026, 04:26 PT)
 
-`summary.md` (launch), `speedometer.md`, `rows.json`; one folder per finished chunk; `run.log`.
+Started again from the beginning because Screen Sharing had been connected during the first try; those results are in
+[`screen-sharing-on/`](screen-sharing-on/README.md) and are not counted.
 
-- **Screen Sharing connected** during everything so far (launch round 1, Speedometer round 1), and the Local Network
-  prompt was on screen. Encoding the screen costs some CPU and GPU time, for every browser alike. `conditions.log` has
-  both, once a minute; it starts at 23:03, but the connection was already there when launch round 1 started.
-- The run stopped at 00:07 when the session driving it paused. Launch round 1 and all nine Speedometer runs of round 1
-  were finished by then. The script had also started MotionMark by mistake (a missing option, fixed); those partial rows
-  are left out.
-- Zen and Dia have no restore launch in round 1: the restored window or tab was never seen.
-
-AI agent round: [`agents/agent-round.md`](agents/agent-round.md). Aere there is a Dev-flavor copy of beta 44 (5e09dfb) with
-PR 211 (e9445bc) merged, whose switch allows the task's own site in advance; Ardia is a copy of 0.2.52. Both were driven
-by Claude Code with the same model and effort. One try per task, so single results can be luck.
-
-Aside is 2.0.2651.161, driven through its own command line (`aside exec`) with its own agent and default model, so that
-column compares whole products, not browsers on one model. Aere's workspace task was run a second time after the crash;
-the table shows the first try and the note covers both.
+- Screen Sharing is checked before every chunk and every 5 s during it; a chunk that saw a connection is run again.
+- The permission prompt that was on screen earlier is gone.
+- Aside's background helper is ended after each throwaway launch: left over from a deleted profile, it probably held up
+  the next cold launch (10.7 s against 2.2 s).
+- `summary.md` (launch, tabs, memory, idle, power), `speedometer.md`, `rows.json`; one folder per finished chunk.
+- [`agents/agent-round.md`](agents/agent-round.md): the AI agent round. Aere there is a Dev-flavor copy of beta 44
+  (5e09dfb) with PR 211 (e9445bc) merged, whose switch allows the task's own site in advance; Ardia is a copy of 0.2.52.
+  Both are driven by Claude Code with the same model and effort. Aside (2.0.2651.161) runs its own agent and default
+  model, so that column compares whole products. One try per task.
