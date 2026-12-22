@@ -107,6 +107,25 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertNil(a.item("maps"))
     }
 
+    /// Names are kept by profile. A tab another Mac moved to one of another profile's Spaces keeps its name, also when no window
+    /// was open here to see it move.
+    func testANameSurvivesATabMovedToAnotherProfileAndARelaunch() async throws {
+        let (a, b) = try await pair()
+        let work = try a.workspace.createProfileWithSpace(name: "Work").space
+        let tab = a.pin("bread")
+        TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: tab)
+        rounds()
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: tab), "Sourdough")
+        _ = a.workspace.move(tab, to: .pinned, parentID: nil, index: 0, in: work)
+        TabTitleCenter.center(for: a.workspace).sync()
+        rounds()
+        XCTAssertEqual(b.item("bread")?.spaceID, b.space("Work")?.id)
+        try await b.relaunch()
+        rounds()
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: tab), "Sourdough")
+        XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: tab), "Sourdough")
+    }
+
     func testADeletedSpaceIsAnnouncedAndCanBePutBack() async throws {
         let (a, b) = try await pair()
         let garden = try a.workspace.createSpace(name: "Garden", theme: SpaceTheme.allCases[1], profileID: a.home.profileID)
@@ -232,11 +251,17 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
     }
 
     /// Three Macs, a few hundred random changes, connections that come and go: in the end all of them show the same.
+    /// `AERE_FIRST_SEED=7 AERE_SEQUENCES=40 tools/unit.sh -only-testing:…` runs others.
     func testRandomChangesEndUpTheSameEverywhere() async throws {
-        for seed: UInt64 in 1...6 { try await runRandomChanges(seed: seed) }
+        let environment = ProcessInfo.processInfo.environment
+        let first = environment["AERE_FIRST_SEED"].flatMap(UInt64.init) ?? 1, count = environment["AERE_SEQUENCES"].flatMap(UInt64.init) ?? 6
+        var compared = 0
+        for seed in first..<first + max(count, 1) { compared += try await runRandomChanges(seed: seed) }
+        XCTAssertGreaterThan(compared, Int(count) * 3, "hardly anything was left to compare")
     }
 
-    private func runRandomChanges(seed: UInt64) async throws {
+    /// Answers how many tabs and folders there were in the end.
+    private func runRandomChanges(seed: UInt64) async throws -> Int {
         var random = SyncTestRandom(state: seed)
         let cloud = PracticeCloud()
         var macs: [SyncMac] = []
@@ -246,9 +271,9 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         for step in 0..<150 {
             let mac = macs.randomElement(using: &random)!, workspace = mac.workspace!
             let space = workspace.visibleSpaces.randomElement(using: &random)!
-            let pinned = workspace.items.values.filter { $0.section == .pinned && $0.spaceID == space.id }.sorted { $0.id.uuidString < $1.id.uuidString }
+            let pinned = workspace.items.values.filter { $0.section == .pinned && $0.spaceID == space.id }.sorted { ($0.url?.absoluteString ?? $0.title) < ($1.url?.absoluteString ?? $1.title) }
             let folders = pinned.filter { $0.kind == .folder }
-            switch Int.random(in: 0..<12, using: &random) {
+            switch Int.random(in: 0..<19, using: &random) {
             case 0...2: mac.pin("p\(step)", in: space)
             case 3: _ = workspace.newFolder(in: space, containing: pinned.randomElement(using: &random)?.id, name: "F\(step)")
             case 4: if let item = pinned.randomElement(using: &random) { _ = workspace.delete(item.id) }
@@ -261,16 +286,34 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
             case 8: if workspace.visibleSpaces.count > 2 { try? workspace.deleteSpace(space.id) }
             case 9: try? workspace.updateSpace(space.id, name: "R\(step % 5)", theme: space.theme, profileID: space.profileID)
             case 10: if let folder = folders.randomElement(using: &random) { try? workspace.renameFolder(folder.id, to: "N\(step)") }
+            case 11: if let tab = pinned.filter({ $0.kind == .tab }).randomElement(using: &random) { workspace.addToFavorites(tab.id) }
+            case 12:
+                let favorites = workspace.items.values.filter { $0.section == .favorite && $0.profileID == space.profileID }.sorted { ($0.url?.absoluteString ?? "") < ($1.url?.absoluteString ?? "") }
+                if let favorite = favorites.randomElement(using: &random) {
+                    if Bool.random(using: &random) { _ = workspace.move(favorite.id, to: .pinned, parentID: nil, index: 0, in: space) } else { workspace.removeFromFavorites(favorite.id, to: space) }
+                }
+            case 13: if let tab = pinned.filter({ $0.kind == .tab }).randomElement(using: &random) { workspace.unpin(tab.id) }
+            case 14: if let tab = pinned.filter({ $0.kind == .tab }).randomElement(using: &random) { TabTitleCenter.center(for: workspace).setName(step % 3 == 0 ? nil : "T\(step)", of: tab.id) }
+            case 15: mac.clockError = Double.random(in: -7200...7200, using: &random)
+            case 16:
+                if workspace.visibleProfiles.count < 3 { _ = try? workspace.createProfileWithSpace(name: "P\(step % 4)") }
+                else if let profile = workspace.visibleProfiles.randomElement(using: &random) { try? workspace.updateSpace(space.id, name: space.name, theme: space.theme, profileID: profile.id) }
+            case 17: try await mac.relaunch()
             default: mac.transport.isOffline.toggle()
             }
             if Bool.random(using: &random) { mac.sync() } else { mac.center.noteChanges() }
         }
         macs.forEach { $0.transport.isOffline = false }
-        for _ in 0..<8 { macs.forEach { $0.sync() } }
+        for _ in 0..<8 {
+            macs.forEach { $0.sync() }
+            // The names in a profile another Mac made are read from the disk before they count.
+            for mac in macs { try await mac.readNames() }
+        }
         for mac in macs {
             XCTAssertEqual(mac.sidebar, macs[0].sidebar, "seed \(seed), Mac \(mac.name)")
             XCTAssertEqual(mac.center.waitingCount, 0, "seed \(seed): they keep correcting each other")
         }
+        return macs[0].workspace.items.count
     }
 }
 

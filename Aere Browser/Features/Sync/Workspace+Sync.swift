@@ -125,6 +125,8 @@ extension Workspace {
                 }
             }
         }
+        // Names are kept by profile, and a tab may have changed its profile. A window sees to it too, when there is one.
+        TabTitleCenter.center(for: self).sync()
     }
 }
 

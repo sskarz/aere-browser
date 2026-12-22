@@ -33,6 +33,7 @@ final class SyncMac {
         let opened = try await AereStore.open(at: folder.appendingPathComponent("aere.sqlite"))
         store = opened.0
         workspace = Workspace(store: opened.0, snapshot: opened.1, engine: FakeTabEngine(), hibernationThreshold: 1800, archiveThreshold: 43200)
+        try await readNames()
         settings = AereSettings(options: options)
         transport = PracticeSyncTransport(cloud: cloud)
         center = SyncCenter(workspace: workspace, settings: settings, store: store, transport: transport, macName: name, machine: name,
@@ -46,8 +47,16 @@ final class SyncMac {
         await center.open { [unowned self] in notices.append($0) }
     }
 
+    /// As a window does when it opens: until then nobody knows the names people gave the tabs of a profile.
+    func readNames() async throws {
+        let titles = TabTitleCenter.center(for: workspace)
+        titles.sync()
+        for _ in 0..<500 where !Set(workspace.visibleProfiles.map(\.id)).isSubset(of: titles.loadedProfiles) { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
     func quit() {
         center.close()
+        TabTitleCenter.center(for: workspace).flush()
         workspace.shutdown()
         store.close()
     }
@@ -73,6 +82,7 @@ final class SyncMac {
 
     /// What was changed here is noted, then one turn with iCloud.
     func sync() {
+        TabTitleCenter.center(for: workspace).sync()  // as a window does after every change
         center.noteChanges()
         transport.exchange()
     }

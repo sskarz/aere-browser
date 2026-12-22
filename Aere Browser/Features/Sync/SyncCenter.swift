@@ -227,6 +227,8 @@ final class SyncCenter {
 
     /// "Mac mini, last here today at 4:12 PM."
     private func noteThisMac() {
+        // It is leaving the list: the last turn with iCloud must not put it back.
+        guard !isLeaving else { return }
         let ms = now().timeIntervalSince1970 * 1000
         let seen = ledger.records[macRecord]?.payload["seen"].flatMap(Double.init) ?? 0
         guard ms - seen > 1_800_000 || ledger.records[macRecord]?.payload["name"] != macName || ledger.records[macRecord]?.payload.isDeleted == true else { return }
