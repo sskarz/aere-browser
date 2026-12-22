@@ -189,6 +189,14 @@ RESTORE_UNSUPPORTED = {"safari": "Safari runs on the owner's own profile and res
                                  "Settings > General > Safari opens with: All windows from last session; the harness "
                                  "never changes a setting, so this row is not measured"}
 SWITCH_KEYS = {"safari": ("ctrl+shift+tab", "ctrl+tab")}   # default ⌘1 / ⌘2; with two tabs ⌃⇥ / ⌃⇧⇥ toggle too
+# Where a new tab lands differs (Aere and Zen put it on top, Ardia keeps a start tab first), so "tab 1" is not the same
+# tab in every browser. The keys are therefore probed before any timing (probe_switch_keys): each of PROBE_KEYS is
+# pressed and the page that reports itself shown tells which tab it opened. SWITCH_KEYS is only for browsers whose
+# digit keys are not tried (Safari: they can open favourites instead).
+PROBE_KEYS = ("cmd+1", "cmd+2", "cmd+3", "cmd+4")
+# A new window of these shows the tabs of the first one, so a URL typed over the shown page would replace the marker
+# page: the new window's page gets its own tab (cmd+T), which is closed again before the window.
+SHARED_TABS = ("aere", "zen")
 NEW_WINDOW_KEYS = {"safari-private": "cmd+shift+n"}          # default ⌘N
 CONTENT_PARAS, LONG_PARAS = 120, 800
 # summary rows, Ardia's ids: (id, label, unit, per-run median first). Rows marked "x" are cross-checks.
@@ -773,6 +781,11 @@ try {{
   new PerformanceObserver(l => {{ for (const e of l.getEntries()) if (e.name === 'first-contentful-paint') fcp(e.startTime); }})
     .observe({{type: 'paint', buffered: true}});
 }} catch (e) {{ requestAnimationFrame(t => fcp(t)); }}
+let shown = 0;
+document.addEventListener('visibilitychange', () => {{
+  if (document.visibilityState === 'visible')
+    navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-shown-' + (++shown), at: performance.timeOrigin + performance.now()}}));
+}});
 let k = 0;
 setInterval(() => {{ document.getElementById('clock').textContent = String(++k); }}, 1000);
 </script>"""
@@ -1319,6 +1332,35 @@ class RealWorld(bb.Session):
             time.sleep(0.05)
         return None
 
+    def shown_count(self, gid):
+        return sum(1 for k in list(self.server.beacons) if k.startswith(f"{gid}-shown-"))
+
+    def probe_switch_keys(self, name, root, wid, g1, g2, rec):
+        """(key that shows page g1, key that shows page g2), found by pressing PROBE_KEYS while g2 is shown. Untimed.
+        Raises when no key shows one of them: a wrong key must never be timed."""
+        if name in SWITCH_KEYS:
+            rec["switchKeys"] = list(SWITCH_KEYS[name])
+            return SWITCH_KEYS[name]
+        found = {}
+        for want in (g1, g2):
+            for key in PROBE_KEYS:
+                if key in found.values():
+                    continue
+                before = self.shown_count(want)
+                self.front(root, wid)
+                self.inp(root, "key", key)
+                end = time.time() + 1.2
+                while time.time() < end and self.shown_count(want) == before:
+                    time.sleep(0.05)
+                if self.shown_count(want) > before:
+                    found[want] = key
+                    break
+            else:
+                raise RuntimeError(f"no key of {PROBE_KEYS} shows {want}")
+        rec["switchKeys"], rec["switchKeysProbed"] = [found[g1], found[g2]], True
+        time.sleep(0.6)
+        return found[g1], found[g2]
+
     @staticmethod
     def sleep_until(t):
         while time.time() < t:
@@ -1622,8 +1664,7 @@ class RealWorld(bb.Session):
         if not self.wait_beacon(f"{g2}-fcp", 15):
             raise RuntimeError("tab 2's marker page did not load")
         time.sleep(1.5)
-        keys = SWITCH_KEYS.get(name, ("cmd+1", "cmd+2"))
-        rec["switchKeys"] = list(keys)
+        keys = self.probe_switch_keys(name, root, wid, g1, g2, rec)
         shown = g2
         for i in range(self.args.switch_n):
             to = 0 if i % 2 == 0 else 1
@@ -1668,14 +1709,19 @@ class RealWorld(bb.Session):
                 opened["w"] = nw
                 our_windows.add(nw["id"])
                 item["windowRegion"] = item["paintRegion"] = {k: nw[k] for k in "xywh"}
-                self.inp(root, "key", "cmd+l")
-                time.sleep(0.4)
+                self.inp(root, "key", "cmd+t" if name in SHARED_TABS else "cmd+l")
+                time.sleep(0.8 if name in SHARED_TABS else 0.4)
                 self.inp(root, "type", self.server.color_url(gi, "violet", False))
                 time.sleep(0.4)
                 item["tAct"] = self.inp(root, "key", "return")["postedAt"]
                 time.sleep(1.5)
             self.sample(rec, f"{tag}-newwindow{i}", "newwindow", newwindow)
             nw = self.window_by_id(opened["w"]["id"]) if opened.get("w") else None
+            if nw and name in SHARED_TABS and self.wait_beacon(f"{gi}-fcp", 3):
+                self.front(root, nw["id"])      # only the violet tab, and only once it is known to have loaded
+                self.inp(root, "key", "cmd+w")
+                time.sleep(0.8)
+                nw = self.window_by_id(nw["id"])
             if nw and self.frame_is_unique(nw):
                 self.bb("close", root, f'frame:{nw["x"]},{nw["y"]},{nw["w"]},{nw["h"]}')
                 time.sleep(1.0)
@@ -1766,8 +1812,7 @@ class RealWorld(bb.Session):
         self.new_tab(root, wid, self.server.page_url(gid, 2))
         if not self.wait_beacon(f"{gid}-p2-fcp", 15):
             rec.setdefault("pagesNotReported", []).append(2)
-        keys = SWITCH_KEYS.get(name, ("cmd+1", "cmd+2"))
-        rec["switchKeys"] = list(keys)
+        keys = self.probe_switch_keys(name, root, wid, f"{gid}-p1", f"{gid}-p2", rec)
         count = [0]
 
         def switch():       # two switches a second

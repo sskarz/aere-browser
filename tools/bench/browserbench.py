@@ -153,11 +153,15 @@ MM_OPTIONS = [("test-interval", "30"), ("display", "minimal"), ("tiles", "big"),
               ("warmup-length", "2000"), ("warmup-frame-count", "30"), ("first-frame-minimum-length", "0")]
 FPS_PLACEHOLDER = "__FPS__"     # the bb-go page replaces it with its measured rAF rate rounded to 60 or 120
 # user.js prefs of every throwaway Gecko profile (browser.startup.homepage is added per launch: the start page)
+# Tab sleeping is switched off in the throwaway profiles wherever a browser has a setting for it, so that every browser
+# holds the same pages. BENCH_TAB_SLEEP=shipped leaves each browser's own default (the separate "as shipped" memory row).
+TAB_SLEEP = "shipped" if os.environ.get("BENCH_TAB_SLEEP") == "shipped" else "off"
 GECKO_PREFS = [("browser.shell.checkDefaultBrowser", "false"), ("browser.startup.page", "1"),
                ("browser.aboutwelcome.enabled", "false"), ("browser.startup.homepage_override.mstone", '"ignore"'),
                ("datareporting.policy.dataSubmissionEnabled", "false"),
                ("toolkit.telemetry.reportingpolicy.firstRun", "false"), ("app.update.auto", "false"),
-               ("browser.sessionstore.resume_from_crash", "false")]
+               ("browser.sessionstore.resume_from_crash", "false"),
+               *([("browser.tabs.unloadOnLowMemory", "false")] if TAB_SLEEP == "off" else [])]
 ZEN_PREFS = GECKO_PREFS + [("zen.welcome-screen.seen", "true")]
 # Firefox's own first-run pieces: welcome / onboarding (about:welcome, the "import from another browser" step is part
 # of it), the Terms of Use / pre-onboarding modal (TelemetryReportingPolicy: termsofuse.bypassNotification,
@@ -427,7 +431,8 @@ def copy_profile_template(template, dest):
 # unless started with `--data-dir <path>` (its own switch; unknown --switches still go to Chromium). Its first launch
 # shows onboarding (skipped with --no-onboarding) and opens a URL handed in from outside in a small "Little Ardia"
 # window whose title is not the page's; this seed (its session.json settings) opens it as a tab of the main window.
-ARDIA_SEED = {"settings": {"openLinksInLittleArdia": False, "littleArdiaOpensNewTabLinks": False}, "version": 11}
+ARDIA_SEED = {"settings": {"openLinksInLittleArdia": False, "littleArdiaOpensNewTabLinks": False,
+                           **({"memorySaver": False} if TAB_SLEEP == "off" else {})}, "version": 11}
 
 
 def seed_ardia(data_dir):
@@ -453,10 +458,16 @@ def seed_dia_instance(template, profile):
         raise RuntimeError("a Dia copy must not share the template's path")
     with tempfile.TemporaryDirectory() as tmp:
         plist = os.path.join(tmp, "dia.plist")
-        if subprocess.run(["defaults", "export", src, plist], capture_output=True).returncode != 0:
+        def exported(domain):       # `defaults export` of a domain that does not exist writes an empty dictionary
+            if subprocess.run(["defaults", "export", domain, plist], capture_output=True).returncode != 0:
+                return {}
+            with open(plist, "rb") as f:
+                return plistlib.load(f)
+        d = exported(src)
+        if not d and os.path.abspath(template) == os.path.expanduser("~/Library/Application Support/Dia"):
+            d = exported("company.thebrowser.dia")      # Dia's own default profile keeps this state in its main domain
+        if not d:
             return False
-        with open(plist, "rb") as f:
-            d = plistlib.load(f)
         for k in ("persistedWindowData", "machineID"):
             d.pop(k, None)
         with open(plist, "wb") as f:
@@ -1552,6 +1563,7 @@ class Session:
         if self.args.aere_app and os.path.exists(self.args.aere_app):
             short, build, bid = plist_version(self.args.aere_app)
             v["aere"] = f"{short} ({build}) {bid}"
+        v["tabSleep"] = TAB_SLEEP
         v["benchmarks"] = {k: b["name"] for k, b in BENCHMARKS.items()}
         return v
 
