@@ -16,6 +16,8 @@ final class SyncMac {
     private(set) var center: SyncCenter!
     private(set) var notices: [SyncCenter.Notice] = []
     private(set) var backups = 0
+    /// How many of them were to stay for a month.
+    private(set) var keptBackups = 0
     var canBackUp = true
     /// How far this Mac's clock is off.
     var clockError: TimeInterval = 0
@@ -37,8 +39,9 @@ final class SyncMac {
         settings = AereSettings(options: options)
         transport = PracticeSyncTransport(cloud: cloud)
         center = SyncCenter(workspace: workspace, settings: settings, store: store, transport: transport, macName: name, machine: name,
-                            now: { [unowned self] in Date().addingTimeInterval(clockError) }) { [unowned self] in
+                            now: { [unowned self] in Date().addingTimeInterval(clockError) }) { [unowned self] isOnlyWayBack in
             backups += 1
+            if isOnlyWayBack { keptBackups += 1 }
             return canBackUp
         }
         center.isPersonBusy = { false }

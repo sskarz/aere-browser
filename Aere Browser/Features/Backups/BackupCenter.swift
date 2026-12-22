@@ -204,7 +204,7 @@ final class BackupCenter {
 
     /// Back Up Now. One at a time (a second press while one runs is refused, not queued); `now` is injected by tests.
     @discardableResult
-    func performBackup(now: Date = Date()) async -> Result<BackupListing, BackupError> {
+    func performBackup(now: Date = Date(), keepFor seconds: TimeInterval? = nil) async -> Result<BackupListing, BackupError> {
         guard !isRunning else { return .failure(.alreadyRunning) }
         guard let store = AereAppController.shared.store else { return .failure(.storeUnavailable) }
         let options = resolvedOptions()
@@ -244,7 +244,8 @@ final class BackupCenter {
         let finished: Result<BackupListing, BackupError> = await Task.detached {
             do {
                 let listing = try BackupFiles.finishBackup(partial: folders.partial, final: folders.final, storageRoot: storageRoot,
-                                                           settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now)
+                                                           settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now,
+                                                           keepUntil: seconds.map { now.addingTimeInterval($0) })
                 var protected: Set<String> = [listing.name]
                 if let pending = Self.pendingRestoreName(in: options.backupsRoot) { protected.insert(pending) }
                 BackupFiles.rotate(in: options.backupsRoot, protected: protected, takenOff: takenOffNames, maxBytes: options.maxBytes, now: now)

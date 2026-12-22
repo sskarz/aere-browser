@@ -16,8 +16,8 @@ extension SystemServices {
             return
         }
         let name = syncArgument("--sync-mac-name=", arguments)
-        let center = SyncCenter(workspace: workspace, settings: .shared, store: store, transport: transport, macName: name ?? SyncCenter.thisMacName) {
-            if case .success = await BackupCenter.shared.performBackup() { true } else { false }
+        let center = SyncCenter(workspace: workspace, settings: .shared, store: store, transport: transport, macName: name ?? SyncCenter.thisMacName) { isOnlyWayBack in
+            if case .success = await BackupCenter.shared.performBackup(keepFor: isOnlyWayBack ? BackupFiles.replacedKeepSeconds : nil) { true } else { false }
         }
         SyncCenter.setShared(center)
         Task { await center.open { SyncSetup.shared.show($0) } }

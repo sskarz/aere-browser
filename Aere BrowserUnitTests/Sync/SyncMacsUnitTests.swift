@@ -37,7 +37,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         assertSame()
         XCTAssertEqual(b.workspace.items.values.filter { $0.section == .pinned }.count, 3)
         XCTAssertEqual(b.workspace.visibleSpaces.count, 1)
-        XCTAssertEqual(b.backups, 1)
+        XCTAssertEqual([b.backups, b.keptBackups], [1, 1])
     }
 
     func testUsingWhatIsInICloudReplacesThisMacsThingsAfterABackup() async throws {
@@ -285,6 +285,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         assertSame()
         XCTAssertTrue(a.center.isOn)
         XCTAssertEqual(a.backups, backups + 1)
+        XCTAssertEqual(a.keptBackups, 0, "it goes on from where it was: nothing here is replaced")
         XCTAssertNotNil(b.item("news"))
     }
 

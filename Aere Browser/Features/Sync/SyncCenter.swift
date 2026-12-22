@@ -64,7 +64,8 @@ final class SyncCenter {
     private let machine: String
     private let now: () -> Date
     /// A backup of everything on this Mac. False: it couldn't be made, so nothing is replaced.
-    private let backUp: () async -> Bool
+    /// True: what this Mac has is about to be put together with iCloud's or replaced, so this backup stays for a month.
+    private let backUp: (Bool) async -> Bool
 
     private(set) var isOpen = false
     private(set) var isOn = false
@@ -95,7 +96,7 @@ final class SyncCenter {
     var isPersonBusy: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
 
     init(workspace: Workspace, settings: AereSettings, store: AereStore, transport: any SyncTransport, macName: String = SyncCenter.thisMacName,
-         machine: String = SyncCenter.thisMachine, now: @escaping () -> Date = Date.init, backUp: @escaping () async -> Bool) {
+         machine: String = SyncCenter.thisMachine, now: @escaping () -> Date = Date.init, backUp: @escaping (Bool) async -> Bool) {
         self.workspace = workspace
         self.settings = settings
         self.store = store
@@ -385,7 +386,7 @@ final class SyncCenter {
         guard !isOn, let found else { throw TurnOnError.nothingFound }
         let hasThings = Self.ledger(mac: "", found.records).records.values.contains { $0.kind != nil && $0.kind != .mac && $0.isAlive }
         let isResuming = found.account == accountID && !ledger.records.isEmpty && hasThings
-        if !found.records.isEmpty, await !backUp() { throw TurnOnError.noBackup }
+        if !found.records.isEmpty, await !backUp(!isResuming) { throw TurnOnError.noBackup }
         // Someone else may have signed in while the question was up.
         guard case .success(found.account) = await transport.account() else { throw TurnOnError.accountChanged }
         guard !isOn else { return }
