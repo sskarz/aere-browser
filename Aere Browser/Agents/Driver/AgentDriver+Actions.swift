@@ -804,7 +804,7 @@ extension AgentDriver {
                              nextStep: "Use `type` to enter text.")
         }
         // (QA) WebKit hands a ⌘ key the page didn't use to the main menu, so ⌘N / ⌘W / ⌘T … would run Aere's own commands
-        // (windows opened, tabs closed). Only ⌘A and ⌘Z / ⇧⌘Z (run as editing actions) and ⌘ with a named key
+        // (windows opened, tabs closed). Only ⌘A and ⌘Z / ⇧⌘Z (taken back when unused, `AgentInput.takeBack`) and ⌘ with a named key
         // (arrows, Backspace: text editing) are sent.
         if key.modifiers.contains(.command), key.name.count == 1, !["a", "z"].contains(key.name.lowercased()) {
             throw AgentError(code: .invalidArguments, message: "\(Self.quoted(keyText, 40)) is a browser shortcut, not a page key.",

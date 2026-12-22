@@ -15,6 +15,7 @@
 
 import AppKit
 import Foundation
+import ObjectiveC
 import WebKit
 
 @MainActor
@@ -93,6 +94,10 @@ enum AgentInput {
             // A character with no ANSI key (é, 日): delivered as a key-less character.
             return Key(name: main, characters: main, keyCode: 0, modifiers: modifiers)
         }
+        // "Meta+Z" is how a shortcut is written, not ⇧⌘Z (which is redo): with ⌘ or ⌃ only a written "Shift" is one.
+        if character.isUppercase, !modifiers.contains(.shift), !modifiers.isDisjoint(with: [.command, .control]) {
+            return Key(name: main, characters: String(lower), keyCode: code, modifiers: modifiers)
+        }
         var flags = modifiers
         if character.isUppercase || shifted.contains(character) { flags.insert(.shift) }
         return Key(name: main, characters: main, keyCode: code, modifiers: flags)
@@ -104,8 +109,8 @@ enum AgentInput {
         return ["c", "x", "v"].contains(key.name.lowercased())
     }
 
-    /// One key press (down, up) to the web view. ⌘A and ⌘Z also run the editing command (a plain key event doesn't
-    /// reach the Edit menu's actions).
+    /// One key press (down, up) to the web view. ⌘A also selects all; ⌘Z / ⇧⌘Z undo or redo when the page leaves the key
+    /// unused (`takeBack`).
     static func press(_ key: Key, in webView: WKWebView) {
         guard let window = webView.window else { return }
         AgentInputHooks.deliveringAgentInput {
@@ -117,16 +122,83 @@ enum AgentInput {
                                                    context: nil, characters: key.characters,
                                                    charactersIgnoringModifiers: key.characters.lowercased(),
                                                    isARepeat: false, keyCode: key.keyCode) else { continue }
-                if type == .keyDown { webView.keyDown(with: event) } else { webView.keyUp(with: event) }
-            }
-            if key.modifiers.contains(.command), key.name.count == 1 {
-                switch key.name.lowercased() {
-                case "a": NSApp.sendAction(#selector(NSText.selectAll(_:)), to: webView, from: nil)
-                case "z": NSApp.sendAction(Selector(key.modifiers.contains(.shift) ? "redo:" : "undo:"), to: webView, from: nil)
-                default: break
+                if type == .keyDown {
+                    if let command = EditCommand(key) { claim(event, command, for: webView) }
+                    webView.keyDown(with: event)
+                } else {
+                    webView.keyUp(with: event)
                 }
             }
+            if EditCommand(key) == .selectAll { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: webView, from: nil) }
         }
+    }
+
+    // MARK: ⌘A, ⌘Z, ⇧⌘Z
+
+    /// The ⌘ + letter keys an agent may press.
+    enum EditCommand: Equatable {
+        case selectAll, undo, redo
+
+        init?(_ key: Key) {
+            guard key.modifiers.contains(.command), key.name.count == 1 else { return nil }
+            switch key.name.lowercased() {
+            case "a": self = .selectAll
+            case "z": self = key.modifiers.contains(.shift) ? .redo : .undo
+            default: return nil
+            }
+        }
+    }
+
+    /// What an agent's ⌘ key event was for, kept on the event itself.
+    private final class Claim {
+        let command: EditCommand
+        weak var webView: WKWebView?
+
+        init(command: EditCommand, webView: WKWebView) {
+            self.command = command
+            self.webView = webView
+        }
+    }
+
+    private static var claimKey: UInt8 = 0
+    private static var resendMonitor: Any?
+
+    /// WebKit gives a ⌘ key the page didn't use back to the app (`NSApp.sendEvent` with the same event), which would run
+    /// the Edit menu's command on whatever has the keyboard: the user's own text. An agent's key is taken back here first.
+    private static func claim(_ event: NSEvent, _ command: EditCommand, for webView: WKWebView) {
+        objc_setAssociatedObject(event, &claimKey, Claim(command: command, webView: webView), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        guard resendMonitor == nil else { return }
+        resendMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated { takeBack(event) } ? nil : event
+        }
+    }
+
+    /// Tests: how many agent keys came back unused and were stopped here.
+    private(set) static var takenBackCount = 0
+
+    /// True when `event` is an agent's ⌘ key coming back unused: it goes no further, and ⌘Z / ⇧⌘Z undo or redo the agent's
+    /// own page. A page that handles ⌘Z itself (most rich-text editors) never gets here, so nothing is undone twice.
+    private static func takeBack(_ event: NSEvent) -> Bool {
+        guard let claim = objc_getAssociatedObject(event, &claimKey) as? Claim else { return false }
+        takenBackCount += 1
+        // `AereWebView` has an undo manager of its own; any other view's is its window's, with the user's edits in it.
+        if claim.command != .selectAll, let webView = claim.webView as? AereWebView {
+            runUndo(claim.command, on: webView.undoManager)
+        }
+        return true
+    }
+
+    /// Undo or redo through `manager`, only when it can't raise (`UndoManager` does when asked inside a nested group or an
+    /// undo): an exception through a Swift task crashes Aere later (lesson 2333). Returns whether it ran.
+    @discardableResult
+    static func runUndo(_ command: EditCommand, on manager: UndoManager?) -> Bool {
+        guard let manager, manager.groupingLevel <= 1, !manager.isUndoing, !manager.isRedoing else { return false }
+        switch command {
+        case .undo where manager.canUndo: manager.undo()
+        case .redo where manager.canRedo: manager.redo()
+        default: return false
+        }
+        return true
     }
 
     // MARK: Mouse

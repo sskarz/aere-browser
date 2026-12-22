@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 import XCTest
 
@@ -40,5 +41,50 @@ final class AgentDriverUnitTests: AereUnitTestCase {
         XCTAssertNil(AgentFrameHelloRouter.helloPath(["type": "hello", "path": ["1"]]))
         XCTAssertNil(AgentFrameHelloRouter.helloPath(["type": "hello", "path": [1], "x": 1]))
         XCTAssertNil(AgentFrameHelloRouter.helloPath(["type": "HELLO", "path": [1]]))
+    }
+
+    /// (Lesson 2333) With ⌘ or ⌃ a capital letter is how the shortcut is written; only a written Shift is one.
+    func testShortcutLettersNeedAWrittenShift() throws {
+        let undo = try XCTUnwrap(AgentInput.parse("Meta+Z"))
+        XCTAssertEqual(undo.modifiers, [.command])
+        XCTAssertEqual(undo.characters, "z")
+        XCTAssertEqual(AgentInput.EditCommand(undo), .undo)
+        XCTAssertEqual(AgentInput.EditCommand(try XCTUnwrap(AgentInput.parse("Meta+z"))), .undo)
+        for redo in ["Meta+Shift+Z", "Shift+Meta+z"] {
+            XCTAssertEqual(AgentInput.EditCommand(try XCTUnwrap(AgentInput.parse(redo))), .redo, redo)
+        }
+        XCTAssertEqual(AgentInput.EditCommand(try XCTUnwrap(AgentInput.parse("Meta+A"))), .selectAll)
+        XCTAssertNil(AgentInput.EditCommand(try XCTUnwrap(AgentInput.parse("Z"))))
+        XCTAssertNil(AgentInput.EditCommand(try XCTUnwrap(AgentInput.parse("Control+Z"))))
+        // A capital typed on its own is still ⇧ + the letter.
+        let capital = try XCTUnwrap(AgentInput.parse("Z"))
+        XCTAssertEqual(capital.modifiers, [.shift])
+        XCTAssertEqual(capital.characters, "Z")
+    }
+
+    /// (Lesson 2333) Undo and redo run only where `UndoManager` can't raise: an exception through a Swift task crashes Aere later.
+    func testRunUndoNeverAsksAManagerThatWouldRaise() {
+        final class Box { var value = 0 }
+        let box = Box(), manager = UndoManager()
+        manager.groupsByEvent = false
+        func set(_ value: Int) {
+            let old = box.value
+            manager.registerUndo(withTarget: box) { _ in MainActor.assumeIsolated { set(old) } }
+            box.value = value
+        }
+        XCTAssertFalse(AgentInput.runUndo(.undo, on: nil))
+        XCTAssertFalse(AgentInput.runUndo(.undo, on: manager), "nothing to undo")
+        XCTAssertFalse(AgentInput.runUndo(.redo, on: manager), "nothing to redo")
+        manager.beginUndoGrouping()
+        set(1)
+        manager.beginUndoGrouping()
+        XCTAssertFalse(AgentInput.runUndo(.undo, on: manager), "inside a nested group")
+        manager.endUndoGrouping()
+        manager.endUndoGrouping()
+        XCTAssertTrue(AgentInput.runUndo(.undo, on: manager))
+        XCTAssertEqual(box.value, 0)
+        XCTAssertTrue(AgentInput.runUndo(.redo, on: manager))
+        XCTAssertEqual(box.value, 1)
+        XCTAssertFalse(AgentInput.runUndo(.selectAll, on: manager), "not an undo")
     }
 }
