@@ -1,0 +1,228 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import WebKit
+import XCTest
+
+/// (2026-12-22, agents do more with fewer calls) What a read reaches (controls in headings, spreadsheet cells, draggable
+/// cards), elements called by name, and the actions agents missed: double click, hover, drag, editing part of a text.
+extension AgentDriverE2ETests {
+    private static let reachPath = "/agent/reach"
+    private static let latePath = "/agent/reach-late"
+
+    private func openReachPage() async throws -> WebKitTab {
+        fixtureServer.registerRoute(Self.reachPath) { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Reach</title><style>
+            #menu span { display: none } #menu:hover span { display: inline }
+            #board { display: flex; gap: 20px } .column { width: 160px; min-height: 120px; border: 1px solid gray }
+            .card { padding: 8px; margin: 6px; border: 1px solid gray } #track { width: 300px; height: 24px; background: silver }
+            #knob { width: 24px; height: 24px; background: navy }
+            </style></head><body>
+            <h1>Reach</h1>
+            <h2>Order 1042 <button aria-label="Order settings" onclick="say('settings')">⚙</button></h2>
+            <ul>
+              <li>Order 1 <button onclick="say('edit 1')">Edit</button></li>
+              <li>Order 2 <button onclick="say('edit 2')">Edit</button></li>
+            </ul>
+            <p id="said">Nothing yet</p>
+            <label>Street <input id="street" value="12 Oak Lane, Springfield"></label>
+            <label>Notes <textarea id="notes">red apples and red pears</textarea></label>
+            <div id="menu" tabindex="0" role="button">Account<span> shown on hover</span></div>
+            <table role="grid"><tr><td role="gridcell" tabindex="-1" id="cell" ondblclick="say('cell opened')">Budget 40</td></tr></table>
+            <div id="board">
+              <div class="column" role="list" aria-label="To do"><div class="card" role="listitem" draggable="true" id="card">Write the report</div>
+                <div class="card" role="listitem" draggable="true" id="other">Call the bank</div></div>
+              <div class="column" role="list" aria-label="Done" id="done"><div class="card" role="listitem" draggable="true" id="last">Pay the rent</div></div>
+            </div>
+            <div id="track"><div id="knob" role="slider" tabindex="0" aria-label="Volume" aria-valuenow="0"></div></div>
+            <div id="end" role="button" tabindex="0" style="margin-left:260px;width:60px">Loud</div>
+            <button onclick="setTimeout(function () { var b = document.createElement('button'); b.textContent = 'Confirm';
+              b.onclick = function () { say('confirmed') }; document.body.appendChild(b) }, 0)">Remove item</button>
+            <script>
+            function say(text) { document.getElementById('said').textContent = text }
+            var dragged = null;
+            document.querySelectorAll('.card').forEach(function (card) {
+              card.addEventListener('dragstart', function (e) { dragged = card; e.dataTransfer.setData('text/plain', card.id) });
+              card.addEventListener('dragover', function (e) { e.preventDefault() });
+              card.addEventListener('drop', function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var box = card.getBoundingClientRect(), below = e.clientY > box.top + box.height / 2;
+                card.parentNode.insertBefore(document.getElementById(e.dataTransfer.getData('text/plain')), below ? card.nextSibling : card);
+              });
+            });
+            var held = false, knob = document.getElementById('knob');
+            knob.addEventListener('mousedown', function () { held = true });
+            document.addEventListener('mousemove', function (e) { if (held) knob.setAttribute('aria-valuenow', Math.round(e.clientX)) });
+            document.addEventListener('mouseup', function () { held = false });
+            </script></body></html>
+            """)
+        }
+        return try await openAgentTab(path: Self.reachPath, title: "Reach")
+    }
+
+    private func said(_ tab: WebKitTab) async throws -> String? {
+        try await pageString("document.getElementById('said').textContent", in: tab)
+    }
+
+    private func doneColumn(_ tab: WebKitTab) async throws -> String? {
+        try await pageString("Array.from(document.querySelectorAll('#done .card')).map(function (c) { return c.id }).join(',')", in: tab)
+    }
+
+    private func failure(_ work: () async throws -> AgentRef) async throws -> AgentError {
+        do {
+            let ref = try await work()
+            XCTFail("expected an error, got \(ref)")
+        } catch let error as AgentError {
+            return error
+        }
+        throw XCTSkip("no error")
+    }
+
+    /// A button inside a heading, a spreadsheet's cell and a card that only answers to dragging all get refs.
+    func testReadReachesHeadingButtonsCellsAndDraggableCards() async throws {
+        let tab = try await openReachPage()
+        let text = try await overview(tab)
+        let settings = try actRef("button \"Order settings\"", in: text)
+        _ = try await agentDriver.click(id(tab), ref: settings)
+        let saidSettings = try await said(tab)
+        XCTAssertEqual(saidSettings, "settings")
+        XCTAssertNotNil(ref(of: "Budget 40", in: text), text)
+        let card = try XCTUnwrap(text.split(separator: "\n").first { $0.contains("Write the report") }, text)
+        XCTAssertTrue(card.contains("draggable") && !refs(in: String(card)).isEmpty, String(card))
+    }
+
+    /// Names: a role and a name, the words beside it, a field by its label; several matches list them, none says what is close.
+    func testElementsCanBeCalledByName() async throws {
+        let tab = try await openReachPage()
+        func named(_ name: String, field: Bool = false) async throws -> AgentRef {
+            try await agentDriver.named(name, field: field, in: id(tab), allowedFrameOrigins: nil)
+        }
+        let edit = try await named("button \"Edit\" in \"Order 2\"")
+        _ = try await agentDriver.click(id(tab), ref: edit)
+        let saidEdit = try await said(tab)
+        XCTAssertEqual(saidEdit, "edit 2")
+        let bare = try await named("Edit in Order 2")
+        XCTAssertEqual(bare, edit, "without its quotes, as a shell passes it")
+        let street = try await named("Street", field: true)
+        _ = try await agentDriver.type(id(tab), ref: street, text: "4 Elm Road", submit: false)
+        let typed = try await pageString("document.getElementById('street').value", in: tab)
+        XCTAssertEqual(typed, "4 Elm Road")
+
+        let several = try await failure { try await named("Edit") }
+        XCTAssertEqual(several.code, .invalidArguments)
+        XCTAssertTrue(several.message.contains("matches 2 things") && several.message.contains(edit.rawValue), several.message)
+        let missing = try await failure { try await named("button \"Teleport\"") }
+        XCTAssertEqual(missing.code, .staleRef)
+        // Only frames that may be read are looked at.
+        let hidden = try await failure {
+            try await agentDriver.named("Street", field: true, in: id(tab), allowedFrameOrigins: ["https://elsewhere.example"])
+        }
+        XCTAssertFalse((hidden.message + (hidden.nextStep ?? "")).contains("Street"), "\(hidden)")
+    }
+
+    /// A batch step can name what an earlier step brings up.
+    func testABatchNamesWhatAnEarlierStepBringsUp() async throws {
+        let tab = try await openReachPage()
+        var remove = AgentStep(tool: .click)
+        remove.ref = "button \"Remove item\""
+        var confirm = AgentStep(tool: .click)
+        confirm.ref = "button \"Confirm\""
+        let reply = try await agentDriver.batch(id(tab), steps: [remove, confirm], allowedFrameOrigins: nil)
+        XCTAssertTrue(reply.effect.hasPrefix("ok batch"), reply.effect)
+        let saidConfirmed = try await said(tab)
+        XCTAssertEqual(saidConfirmed, "confirmed")
+    }
+
+    func testDoubleClickAndHover() async throws {
+        let tab = try await openReachPage()
+        let text = try await overview(tab)
+        let cell = try actRef("Budget 40", in: text)
+        let reply = try await agentDriver.click(id(tab), ref: cell, double: true)
+        XCTAssertTrue(reply.effect.hasPrefix("ok double-click \(cell)") || reply.effect.hasPrefix("ok click \(cell)"), reply.effect)
+        let opened = try await said(tab)
+        XCTAssertEqual(opened, "cell opened")
+
+        let menu = try actRef("\"Account", in: text)
+        let hover = try await agentDriver.hover(id(tab), ref: menu)
+        XCTAssertTrue(hover.effect.hasPrefix("ok hover \(menu)"), hover.effect)
+        let shown = try await pageString("getComputedStyle(document.querySelector('#menu span')).display", in: tab)
+        XCTAssertEqual(shown, "inline", "the pointer rests on it")
+    }
+
+    /// HTML5 drag and drop (a card board): after a card, before a card.
+    func testDragMovesACard() async throws {
+        let tab = try await openReachPage()
+        let text = try await overview(tab)
+        let card = try actRef("Write the report", in: text), other = try actRef("Call the bank", in: text)
+        let last = try actRef("Pay the rent", in: text)
+        let after = try await agentDriver.drag(id(tab), ref: card, to: last, place: .after)
+        XCTAssertTrue(after.effect.hasPrefix("ok drag \(card)"), after.effect)
+        let first = try await doneColumn(tab)
+        XCTAssertEqual(first, "last,card")
+        _ = try await agentDriver.drag(id(tab), ref: other, to: last, place: .before)
+        let second = try await doneColumn(tab)
+        XCTAssertEqual(second, "other,last,card")
+    }
+
+    /// A page that follows the mouse itself (a slider, a canvas) gets a real press, moves and a release.
+    func testDragWithTheMouse() async throws {
+        let tab = try await openReachPage()
+        let text = try await overview(tab)
+        let knob = try actRef("\"Volume\"", in: text), end = try actRef("\"Loud\"", in: text)
+        _ = try await agentDriver.drag(id(tab), ref: knob, to: end, place: nil)
+        let value = try await pageString("document.getElementById('knob').getAttribute('aria-valuenow')", in: tab)
+        XCTAssertGreaterThan(Int(value ?? "") ?? 0, 200, "the page saw the mouse reach the target")
+        let held = try await pageString("String(held)", in: tab)
+        XCTAssertEqual(held, "false", "the button was let go")
+    }
+
+    /// Adding to a text and changing some of its words leave the rest as it was.
+    func testTypeAppendsAndReplacesPartOfAText() async throws {
+        let tab = try await openReachPage()
+        let text = try await overview(tab)
+        let street = try actRef("\"Street\"", in: text), notes = try actRef("\"Notes\"", in: text)
+        _ = try await agentDriver.type(id(tab), ref: street, text: " 62704", submit: false, edit: .append)
+        _ = try await agentDriver.type(id(tab), ref: street, text: "14 Oak", submit: false, edit: .replacing("12 Oak"))
+        let value = try await pageString("document.getElementById('street').value", in: tab)
+        XCTAssertEqual(value, "14 Oak Lane, Springfield 62704")
+
+        // Words that are there twice, or not at all, change nothing.
+        for words in ["red", "green"] {
+            let error = try await expectFailure {
+                try await self.agentDriver.type(self.id(tab), ref: notes, text: "blue", submit: false, edit: .replacing(words))
+            }
+            XCTAssertEqual(error.code, .invalidArguments, "\(words): \(error.message)")
+        }
+        let untouched = try await pageString("document.getElementById('notes').value", in: tab)
+        XCTAssertEqual(untouched, "red apples and red pears")
+    }
+
+    /// `find` with words that are nowhere side by side still finds the lines that have them.
+    func testFindFallsBackToTheWords() async throws {
+        let tab = try await openReachPage()
+        let exact = try await agentDriver.find(id(tab), query: "Write the report")
+        XCTAssertFalse(exact.text.contains("0 exact"), exact.text)
+        let loose = try await agentDriver.find(id(tab), query: "report write")
+        XCTAssertTrue(loose.text.contains("0 exact") && loose.text.contains("Write the report"), loose.text)
+    }
+
+    /// A page that says "Loading…" is read once its content is there; full mode folds nothing.
+    func testReadWaitsForALoadingPageAndFullModeFoldsNothing() async throws {
+        fixtureServer.registerRoute(Self.latePath) { _ in
+            .html("""
+            <!doctype html><html><head><title>Late</title></head><body><main id="app">Loading…</main><script>
+            setTimeout(function () {
+              var rows = ''; for (var i = 1; i <= 60; i++) rows += '<li><a href="#r' + i + '">Row number ' + i + '</a></li>';
+              document.getElementById('app').innerHTML = '<h1>Orders</h1><ul>' + rows + '</ul>';
+            }, 500);
+            </script></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: Self.latePath, title: "Late")
+        let text = try await overview(tab)
+        XCTAssertTrue(text.contains("Orders"), text)
+        let full = try await agentDriver.read(id(tab), mode: .full, ref: nil).text
+        XCTAssertTrue(full.contains("Row number 1\"") && full.contains("Row number 31") && full.contains("Row number 60"), full)
+    }
+}

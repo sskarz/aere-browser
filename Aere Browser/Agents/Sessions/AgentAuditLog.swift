@@ -24,12 +24,19 @@ nonisolated enum AgentAuditText {
     /// The `action` of a tool call. `fieldKind` is what the driver said the ref was (nil = unknown); `frameOrigin` is
     /// set when the checked origin was a frame's, not the page's.
     static func action(for step: AgentStep, fieldKinds: [AgentRef: AgentFieldKind] = [:], frameOrigin: String? = nil) -> String {
-        func ref(_ value: AgentRef?) -> String { value.map { String($0.rawValue.prefix(24)) } ?? "?" }
+        // (2026-12-22) A call refused before its element's name became a ref: the name (page text) isn't kept, only what is
+        // shaped like a ref.
+        func ref(_ value: AgentRef?) -> String {
+            guard let raw = value?.rawValue else { return "?" }
+            return raw.count <= 24 && raw.wholeMatch(of: /(?:f\d+)?[A-Za-z]{1,6}\d+/) != nil ? raw : "(by name)"
+        }
         func kind(_ value: AgentRef?) -> String { value.flatMap { fieldKinds[$0] }?.rawValue ?? "unknown" }
         var text: String
         switch step.tool {
         case .navigate: text = "navigate \(cleanedURL(step.url))"
-        case .click: text = "click \(ref(step.ref))"
+        case .click: text = "\(step.double == true ? "double-click" : "click") \(ref(step.ref))"
+        case .hover: text = "hover \(ref(step.ref))"
+        case .drag: text = "drag \(ref(step.ref)) to \(ref(step.to))"
         case .type: text = "type \(ref(step.ref)) len=\(step.text?.count ?? 0) field=\(kind(step.ref))"
         case .fill:
             let fields = step.fields ?? []

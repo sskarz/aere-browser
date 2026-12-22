@@ -64,6 +64,24 @@ function isDisclosureSummary(element) {
   return false;
 }
 
+// (2026-12-22) Things an agent acts on that have no control role of their own: something the page made draggable, or a
+// cell, card or list item the keyboard can stop on (a spreadsheet's cells). They used to have no ref at all.
+const HANDLE_ROLES = new Set(['generic', 'gridcell', 'cell', 'columnheader', 'rowheader', 'listitem', 'row', 'article']);
+function isDraggableElement(element) {
+  return element.getAttribute('draggable') === 'true';
+}
+function isHandle(node) {
+  if (!node.ref) return false;
+  if (isDraggableElement(node.el)) return true;
+  if (!HANDLE_ROLES.has(node.role)) return false;
+  const stop = node.el.getAttribute('tabindex');
+  if (stop === null || !/^\s*-?\d+\s*$/.test(stop)) return false;
+  // Roving focus: only one cell of a grid has tabindex 0, the others have -1.
+  if (node.role === 'gridcell') return true;
+  if (parseInt(stop, 10) < 0) return false;
+  return node.role !== 'generic' || ((node.children.length > 0 || !!node.name) && node.children.every(c => typeof c === 'string'));
+}
+
 function hasPointerCursor(node) {
   return node.box.cursor === 'pointer';
 }
@@ -114,7 +132,8 @@ function generateAriaTree(rootElement) {
     const name = getElementAccessibleName(element, false);
     const receives = receivesPointerEvents(element);
     const box = computeBox(element);
-    if (role === 'generic' && box.inline && D.childNodes(element).length === 1 && D.nodeType(D.childNodes(element)[0]) === Node.TEXT_NODE)
+    if (role === 'generic' && box.inline && D.childNodes(element).length === 1 && D.nodeType(D.childNodes(element)[0]) === Node.TEXT_NODE &&
+        !isDraggableElement(element))
       return null;
     const result = { role, name: normalizeWhiteSpace(name.text), children: [], props: {}, box, receivesPointerEvents: receives, active, el: element };
     nameSourceElements.set(result, name.elements);
@@ -339,6 +358,8 @@ const unwrapSingleChildGenerics = {
     if (node.role !== 'generic' || node.name || node.children.length > 1 || !node.children.every(child => typeof child !== 'string' && !!child.ref))
       return;
     if (!node.children.length && isClickTargetRoot(node, ctx))
+      return;
+    if (node.ref && isDraggableElement(node.el))
       return;
     return 'unwrap';
   },
@@ -649,7 +670,61 @@ function wantsRef(node, ctx) {
   if (node.role === 'iframe' || node.editable) return true;
   if (LETTERS[node.role] || CONTROL_ROLES.has(node.role)) return true;
   // A clickable thing with no role of its own (cursor: pointer, the outermost of its kind).
-  return !!node.ref && hasPointerCursor(node) && !ctx.inClickable;
+  if (!!node.ref && hasPointerCursor(node) && !ctx.inClickable) return true;
+  return isHandle(node);
+}
+
+// The text of a handle that holds nothing else to act on goes on its own line: as its name, or as its value when it has
+// a name of its own (a spreadsheet cell labelled "Marketing Q1" showing "$1,200").
+function foldHandle(node, ctx) {
+  if (node.role === 'row' || !isHandle(node) || LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable) return;
+  const parts = [];
+  const plain = (n) => n.children.every((c) => {
+    if (typeof c === 'string') { parts.push(c); return true; }
+    if (c.role === 'iframe' || wantsRef(c, ctx)) return false;
+    if (!c.children.length) { if (c.name) parts.push(c.name); return true; }
+    return plain(c);
+  });
+  if (!plain(node)) return;
+  const text = normalizeWhiteSpace(parts.join(' '));
+  if (text.length > NAME_CAP) return;
+  if (!node.name) node.name = text;
+  else if (text && text !== node.name) node.value = text;
+  node.children = [];
+}
+
+// A heading's words when the distiller left them to its children, and the links in it that only point back at it
+// (a docs page's "#" beside every heading).
+function headingParts(node) {
+  const words = [], selfLinks = new Set();
+  let linkWords = '';
+  const walk = (n) => {
+    for (const c of n.children) {
+      if (typeof c === 'string') { words.push(c); continue; }
+      if (c.role === 'link' && /^#./.test(c.props.url || '')) {
+        let target = null;
+        try { target = D.getElementById(node.el.ownerDocument, decodeURIComponent(c.props.url.slice(1))); } catch {}
+        if (target && (target.contains(node.el) || node.el.contains(target))) {
+          selfLinks.add(c);
+          linkWords = linkWords || c.name || c.children.filter(x => typeof x === 'string').join(' ');
+          continue;
+        }
+      }
+      if (LETTERS[c.role] || CONTROL_ROLES.has(c.role) || c.editable || c.role === 'iframe') continue;
+      if (!c.children.length && c.name) words.push(c.name);
+      walk(c);
+    }
+  };
+  walk(node);
+  return { text: normalizeWhiteSpace(words.join(' ')) || linkWords, selfLinks };
+}
+
+function renderControls(node, depth, out, ctx, skip) {
+  for (const child of node.children) {
+    if (typeof child === 'string' || skip.has(child)) continue;
+    if (child.role === 'iframe' || wantsRef(child, ctx)) renderNode(child, depth, out, ctx);
+    else renderControls(child, depth, out, ctx, skip);
+  }
 }
 
 function stateText(node) {
@@ -665,6 +740,7 @@ function stateText(node) {
   if (node.invalid) out.push('invalid');
   if (node.active) out.push('focused');
   if (node.level && node.role === 'heading') out.push('level=' + node.level);
+  if (isDraggableElement(node.el)) out.push('draggable');
   return out.join(' ');
 }
 
@@ -797,8 +873,9 @@ function renderInline(node, depth, ctx) {
 
 function nodeLine(node, ref, ctx) {
   const parts = [ctx.prefix + ref];
-  if (node.role === 'generic') parts.push('clickable');
+  if (node.role === 'generic') parts.push(hasPointerCursor(node) ? 'clickable' : 'item');
   else if (node.editable) parts.push('editable');
+  else if (ctx.inRow && node.name && /cell$|header$/.test(node.role)) {}  // the row's bars already say it is a cell
   else parts.push(node.role);
   let name = node.name;
   if (!name && node.role === 'generic') {
@@ -848,8 +925,16 @@ function renderNode(node, depth, out, ctx) {
   }
   if (ctx.depthLimit && depth > ctx.depthLimit) return;
 
-  const needsRef = wantsRef(node, ctx);
+  foldHandle(node, ctx);
+  let needsRef = wantsRef(node, ctx);
+  // A row that is only a handle keeps its one-line form, with its ref in front.
+  const rowHandle = needsRef && role === 'row' && ctx.mode !== 'interactive' && !(hasPointerCursor(node) && !ctx.inClickable);
+  if (rowHandle) needsRef = false;
   if (needsRef) {
+    // (2026-12-22) Links and buttons inside a heading were never shown: a shop's product links, an "Edit" button beside
+    // a section's title. They come under the heading's own line now.
+    const heading = role === 'heading' ? headingParts(node) : null;
+    if (heading && !node.name) node.name = heading.text;
     const ref = refFor(node.el, node);
     describeRef(ref, node);
     const line = nodeLine(node, ref, ctx);
@@ -866,9 +951,10 @@ function renderNode(node, depth, out, ctx) {
       return;
     }
     out.push({ d: depth, s: line, el: node.el, node });
-    if (role === 'heading' || node.editable || role === 'textbox' || role === 'searchbox') return;
+    if (node.editable || role === 'textbox' || role === 'searchbox') return;
     const wasClickable = ctx.inClickable;
     if (hasPointerCursor(node)) ctx.inClickable = true;
+    if (heading) { renderControls(node, depth + 1, out, ctx, heading.selfLinks); ctx.inClickable = wasClickable; return; }
     if (node.children.every(c => typeof c === 'string') && (role === 'generic' || node.name)) { ctx.inClickable = wasClickable; return; }
     renderChildren(node, depth + 1, out, ctx);
     ctx.inClickable = wasClickable;
@@ -895,6 +981,15 @@ function renderNode(node, depth, out, ctx) {
     const cells = node.children;
     const pieces = [];
     let simple = true;
+    let handle = '';
+    if (rowHandle) {
+      const ref = refFor(node.el, node);
+      describeRef(ref, node);
+      handle = ctx.prefix + ref + ' ';
+    }
+    const mark = handle && isDraggableElement(node.el) ? 'draggable ' : '';
+    const wasInRow = ctx.inRow;
+    ctx.inRow = true;
     for (const cell of cells) {
       if (typeof cell === 'string') { pieces.push(cell); continue; }
       const tmp = [];
@@ -903,11 +998,12 @@ function renderNode(node, depth, out, ctx) {
       if (tmp.length > 1 || tmp.some(l => l.marker !== undefined)) { simple = false; break; }
       pieces.push(tmp.length ? tmp[0].s : (cell.name || ''));
     }
+    ctx.inRow = wasInRow;
     if (simple) {
-      if (pieces.some(p => p)) out.push({ d: depth, s: '| ' + pieces.join(' | ') + ' |', el: node.el });
+      if (pieces.some(p => p)) out.push({ d: depth, s: handle + mark + '| ' + pieces.join(' | ') + ' |', el: node.el });
       return;
     }
-    out.push({ d: depth, s: 'row' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el });
+    out.push({ d: depth, s: handle + mark + 'row' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el });
     renderChildren(node, depth + 1, out, ctx);
     return;
   }
@@ -926,6 +1022,14 @@ function renderNode(node, depth, out, ctx) {
   const state = stateText(node);
   out.push({ d: depth, s: role + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + (state ? ' ' + state : '') + (tmp.length ? ':' : ''), el: node.el });
   for (const line of tmp) out.push(line);
+}
+
+function eachNode(node, visit) {
+  for (const child of node.children) {
+    if (typeof child === 'string') continue;
+    visit(child);
+    eachNode(child, visit);
+  }
 }
 
 function describeRef(ref, node) {
@@ -971,6 +1075,7 @@ function makeContext(options) {
     frames: [],
     path: framePath(),
     inClickable: false,
+    inRow: false,
     fieldMemo: new WeakMap(),
     touched: (() => { const el = lastTouched && lastTouched.deref(); return el && el.isConnected ? el : null; })(),
   };
@@ -1105,7 +1210,213 @@ function find(query, options) {
       hits.push(ctx.prefix + describe(toggle) + ' collapsed, hides ' + quote(match, 80) + ': click ' + ctx.prefix + toggle + ', then find again');
     }
   }
-  return { text: hits.join('\n'), total, shown: hits.length, counter, path: ctx.path, frames: ctx.frames };
+  // (2026-12-22) Several words that never stand together ("add to cart walnut desk"): the lines holding all of them,
+  // counting the item a control sits in, else the lines holding most of them. Said as such, so it isn't read as a match.
+  let loose = '';
+  const words = m ? [] : Array.from(new Set(normalizeWhiteSpace(String(query)).toLowerCase().split(' ').filter(w => w.length > 1)));
+  if (!total && words.length > 1) {
+    const scored = [];
+    for (const line of lines) {
+      if (line.marker !== undefined || line.fold || scored.length >= 400) continue;
+      const own = line.s.toLowerCase();
+      if (!words.some(w => own.includes(w))) continue;
+      const context = line.el && (line.text || CONTROL_ROLES.has(line.node && line.node.role)) ? contextHint(line.el) : '';
+      const all = own + ' ' + context.toLowerCase();
+      scored.push({ line, context, own, score: words.filter(w => all.includes(w)).length });
+    }
+    const best = scored.reduce((most, x) => Math.max(most, x.score), 0);
+    if (best > 1) {
+      loose = best === words.length ? 'all' : 'some';
+      for (const { line, context, own, score } of scored) {
+        if (score !== best) continue;
+        total++;
+        if (hits.length >= 12) continue;
+        let text = line.s.startsWith('- ') ? line.s.slice(2) : line.s;
+        if (line.text) text = (line.el ? ctx.prefix + moreRef(line.el) + ' ' : '') + 'text ' + quote(text, 160);
+        hits.push(text + (context && !own.includes(context.toLowerCase()) && !/ in:"/.test(text) ? ' in:' + quote(context, 40) : ''));
+      }
+    }
+  }
+  return { text: hits.join('\n'), total, shown: hits.length, loose, counter, path: ctx.path, frames: ctx.frames };
+}
+
+// --- naming an element instead of using its ref (2026-12-22) ---
+//
+// Everything that takes a ref also takes what a person would say: button "Add to cart", "Email", or either with
+// in "Walnut desk" for the one in that row, card or section. The answer is one ref, or what to choose between.
+
+const ROLE_WORDS = {
+  field: null, input: null, textfield: null, text: null, box: null,
+  dropdown: ['combobox', 'listbox'], select: ['combobox', 'listbox'], menu: ['combobox', 'listbox', 'menuitem', 'button'],
+  textbox: ['textbox', 'searchbox', 'editable'], textarea: ['textbox', 'editable'], editor: ['editable', 'textbox'],
+  toggle: ['switch', 'checkbox'], switch: ['switch', 'checkbox'], checkbox: ['checkbox', 'switch'],
+  cell: ['gridcell', 'cell', 'columnheader', 'rowheader'], gridcell: ['gridcell', 'cell'],
+  card: ['listitem', 'article', 'generic', 'link'], item: ['listitem', 'article', 'generic', 'option', 'menuitem', 'treeitem'],
+  clickable: ['generic'], icon: ['button', 'link', 'img', 'generic'], image: ['img', 'image'],
+  menuitem: ['menuitem', 'menuitemcheckbox', 'menuitemradio'],
+};
+const NAMED_FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'switch', 'radio',
+  'spinbutton', 'slider', 'editable']);
+
+function roleOf(node) { return node.editable ? 'editable' : node.role; }
+
+function parseNaming(query) {
+  let text = normalizeWhiteSpace(String(query));
+  let within = null;
+  const tail = /\s+in:?\s*["“]([^"”]+)["”]$/i.exec(text);
+  if (tail && tail.index > 0) { within = tail[1]; text = text.slice(0, tail.index); }
+  const known = (word) => {
+    const w = word.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(ROLE_WORDS, w) || LETTERS[w] || CONTROL_ROLES.has(w) || w === 'listitem' ||
+      w === 'article' || w === 'editable' || w === 'row';
+  };
+  const quoted = /^(?:([a-z]+)\s*)?["“](.+)["”]$/i.exec(text);
+  if (quoted && (!quoted[1] || known(quoted[1])))
+    return { within, options: [{ role: quoted[1] ? quoted[1].toLowerCase() : null, name: quoted[2].replace(/\\(["\\])/g, '$1') }] };
+  const options = [{ role: null, name: text }];
+  const first = /^([a-z]+)\s+(.+)$/i.exec(text), last = /^(.+)\s+([a-z]+)$/i.exec(text);
+  if (first && known(first[1])) options.push({ role: first[1].toLowerCase(), name: first[2] });
+  if (last && known(last[2])) options.push({ role: last[2].toLowerCase(), name: last[1] });
+  return { within, options };
+}
+
+function locate(query, options) {
+  const answer = locateOnce(String(query), options || {});
+  if (answer.matches.length) return answer;
+  // A shell or a command line takes the quotes off: button Edit in Order 1042.
+  const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
+  const again = bare ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
+  return again && again.matches.length ? again : answer;
+}
+
+function locateOnce(query, options) {
+  bump(options.floor);
+  const root = openModal(document) || D.body(document);
+  const wanted = parseNaming(query);
+  if (!root || !wanted.options[0].name) return { matches: [], total: 0, counter };
+  const fold = (s) => normalizeWhiteSpace(s).toLowerCase().replace(/[\s:*…]+$/, '');
+  const ctx = makeContext({ refPrefix: options.refPrefix });
+  const all = [];
+  const collect = (node) => {
+    for (const child of node.children) {
+      if (typeof child === 'string') continue;
+      foldHandle(child, ctx);
+      const take = child.role !== 'iframe' && wantsRef(child, ctx);
+      if (take) {
+        const names = [child.name, child.props.placeholder];
+        if (child.role === 'heading') { child.name = child.name || headingParts(child).text; names.push(child.name); }
+        else if (!child.name && child.children.every(c => typeof c === 'string')) names.push(child.children.join(' '));
+        if (child.role === 'gridcell' && typeof child.value === 'string') names.push(child.value);
+        all.push({ node: child, el: child.el, role: roleOf(child), names: names.filter(Boolean).map(fold) });
+      }
+      const was = ctx.inClickable;
+      if (take && hasPointerCursor(child)) ctx.inClickable = true;
+      collect(child);
+      ctx.inClickable = was;
+    }
+  };
+  collect(treeFor(root).root);
+
+  const roleFits = (c, role) => {
+    if (!role) return true;
+    if (c.role === role) return true;
+    const roles = ROLE_WORDS[role];
+    return roles === null ? NAMED_FIELDS.has(c.role) : !!roles && roles.includes(c.role);
+  };
+  // Of the ones left, those inside the smallest thing on the page that also shows the words after `in`.
+  const inside = (list) => {
+    if (!wanted.within) return list;
+    const words = fold(wanted.within);
+    const homes = [];
+    for (const c of list) {
+      let home = parentElementOrShadowHost(c.el);
+      for (; home; home = parentElementOrShadowHost(home)) {
+        if (fold(home.textContent || '').includes(words) || fold(home.getAttribute('aria-label') || '').includes(words)) break;
+        if (home === root) { home = null; break; }
+      }
+      if (home) homes.push({ c, home });
+    }
+    return homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home))).map(a => a.c);
+  };
+  const narrow = (list) => {
+    if (options.field) { const fields = list.filter(c => NAMED_FIELDS.has(c.role)); if (fields.length) list = fields; }
+    else if (list.length > 1) { const real = list.filter(c => c.role !== 'heading' && c.role !== 'img'); if (real.length) list = real; }
+    list = inside(list);
+    if (list.length > 1) {
+      // An item around the very thing that was named isn't a second match; nor is the same link twice.
+      list = list.filter(a => !list.some(b => b !== a && a.el !== b.el && a.el.contains(b.el)));
+      const url = (c) => c.role === 'link' && c.el.href ? String(c.el.href) : null;
+      if (url(list[0]) && list.every(c => url(c) === url(list[0]))) list = [list[0]];
+    }
+    return list;
+  };
+  const answer = (list) => ({
+    matches: list.slice(0, 8).map(c => {
+      const ref = refFor(c.el, c.node);
+      if (c.node) describeRef(ref, c.node);
+      const context = CONTROL_ROLES.has(c.role) ? contextHint(c.el) : '';
+      return { ref, text: (c.node ? describe(ref) : ref + ' text') + (context ? ' in:' + quote(context, 40) : '') };
+    }), total: list.length, counter });
+
+  const levels = [(n, w) => n === w, (n, w) => n.startsWith(w), (n, w) => n.includes(w)];
+  for (const level of levels) {
+    for (const option of wanted.options) {
+      const name = fold(option.name);
+      if (!name) continue;
+      const found = narrow(all.filter(c => roleFits(c, option.role) && c.names.some(n => level(n, name))));
+      if (found.length) return answer(found);
+    }
+  }
+  // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
+  if (!options.field) {
+    const name = fold(wanted.options[0].name);
+    const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let n = walker.nextNode(); n && texts.length < 40; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (el && fold(n.nodeValue || '') === name && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
+    }
+    const found = wanted.options[0].role ? [] : narrow(texts);
+    if (found.length) return answer(found);
+  }
+  // Nothing: the controls that share the most words with it.
+  const words = fold(wanted.options[0].name).split(' ').filter(w => w.length > 2);
+  const near = all.map(c => ({ c, score: words.filter(w => c.names.some(n => n.includes(w))).length }))
+    .filter(x => x.score > 0 && (!options.field || NAMED_FIELDS.has(x.c.role))).sort((a, b) => b.score - a.score).slice(0, 5);
+  return { matches: [], total: 0, near: answer(near.map(x => x.c)).matches.map(x => x.text), counter };
+}
+
+// --- a page that is still loading (2026-12-22) ---
+//
+// Apps that fetch after they load show "Loading…" first; a read taken then is a wasted turn. Before the first read of an
+// address, a page that says it is loading gets a moment more. Once per address: a page that says so forever costs it once.
+let contentAwaited = null;
+const LOADING_WORDS = /^(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*$/i;
+function looksLoading() {
+  const root = D.body(document);
+  if (!root) return false;
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && isElementVisible(el);
+  };
+  for (const el of D.qsa(document, '[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])')) if (shown(el)) return true;
+  const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
+  let looked = 0;
+  for (let n = walker.nextNode(); n && looked < 3000; n = walker.nextNode(), looked++) {
+    const raw = n.nodeValue || '';
+    if (raw.length > 120 || !LOADING_WORDS.test(normalizeWhiteSpace(raw))) continue;
+    const el = n.parentElement;
+    if (el && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TITLE)$/.test(el.nodeName) && !el.closest('button,a,[role=button]') && shown(el)) return true;
+  }
+  return false;
+}
+async function awaitContent(ms) {
+  const place = location.href;
+  if (contentAwaited === place) return 0;
+  contentAwaited = place;
+  const start = performance.now();
+  while (looksLoading() && performance.now() - start < ms) await new Promise(r => setTimeout(r, 40));
+  return Math.round(performance.now() - start);
 }
 
 function describe(ref) {
@@ -1127,12 +1438,14 @@ function nearest(ref) {
   const walk = (node) => {
     if (found || typeof node === 'string') return;
     if (node.el !== stale && (node.editable ? 'editable' : node.role) === d.role && (node.name || '') === d.name &&
-        (LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable)) {
+        (LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable || (d.name && isHandle(node)))) {
       found = node;
       return;
     }
     node.children.forEach(walk);
   };
+  const ctx = makeContext({});
+  eachNode(tree.root, (node) => foldHandle(node, ctx));
   walk(tree.root);
   if (!found) return null;
   const newRefValue = refFor(found.el, found);
@@ -1254,6 +1567,8 @@ const api = Object.freeze({
   get armed() { return armed; },
   snapshot,
   find,
+  locate,
+  awaitContent,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
   element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
   refFor: (el) => (el && D.nodeType(el) === 1 ? refFor(el, null) : null),

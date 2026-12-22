@@ -298,4 +298,46 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(stale.code, 1, stale.stdout)
         XCTAssertTrue(stale.stderr.hasPrefix("staleRef:"), stale.stderr)
     }
+
+    /// (2026-12-22, fewer calls) `browser_act` with the real driver: a call before there is a tab says what the person has
+    /// open, `navigate` answers with the page, elements are called by name (a password field still refuses), a picture
+    /// comes in the answer.
+    func testBrowserActNeedsFewerCalls() async throws {
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        func act(_ command: String, _ args: [String] = []) async throws -> [String: Any] {
+            try required(await client.call(AgentMCPTools.actTool, ["command": command, "args": args]))
+        }
+
+        let early = try await act("read")
+        XCTAssertTrue(early.isToolError, early.resultText)
+        XCTAssertTrue(early.resultText.hasPrefix("noSuchTab:"), early.resultText)
+        XCTAssertGreaterThan(early.resultText.split(separator: "\n").count, 1, "what is open comes along: \(early.resultText)")
+
+        let navigate = try await act("navigate", [fixtureURL(BridgeRealPages.page).absoluteString])
+        XCTAssertFalse(navigate.isToolError, navigate.resultText)
+        XCTAssertTrue(navigate.resultText.hasPrefix("ok navigate"), navigate.resultText)
+        let page = try XCTUnwrap(untrustedBlocks(navigate.resultText).last?.body, navigate.resultText)
+        XCTAssertNotNil(realRef("button", "Go", in: page), "the page comes with the answer: \(navigate.resultText)")
+
+        let click = try await act("click", ["button \"Go\""])
+        XCTAssertFalse(click.isToolError, click.resultText)
+        XCTAssertTrue(click.resultText.contains("Clicked 1"), click.resultText)
+        let fill = try await act("fill", ["Name=Ada", "City=Paris"])
+        XCTAssertFalse(fill.isToolError, fill.resultText)
+        let tab = try await realAgentTab()
+        let filled = try await pageValue(tab, "[document.querySelector('[name=name]').value, document.querySelector('[name=city]').value].join('|')") as? String
+        XCTAssertEqual(filled, "Ada|Paris")
+        let password = try await act("type", ["Secret", "hunter2"])
+        XCTAssertTrue(password.isToolError && password.resultText.hasPrefix("blocked:"), password.resultText)
+        let missing = try await act("click", ["button \"Teleport\""])
+        XCTAssertTrue(missing.isToolError && missing.resultText.hasPrefix("staleRef:"), missing.resultText)
+
+        let shot = try await act("screenshot")
+        XCTAssertEqual(shot.blocks(ofType: "image").count, 1, shot.resultText)
+    }
 }

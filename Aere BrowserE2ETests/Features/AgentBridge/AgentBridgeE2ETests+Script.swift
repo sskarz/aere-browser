@@ -129,4 +129,28 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(deniedCode, 2)
         XCTAssertTrue(denied.stderrText.contains("notAllowed"), denied.stderrText)
     }
+
+    /// (2026-12-22) The ways agents write a script that used to fail: options as on the command line, browser_act's shape,
+    /// a wait, `.catch` on an answer; `fetch` says what to use instead.
+    func testScriptsTakeTheShapesAgentsWrite() async throws {
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Aere Browser Dev (aere command line)", always: true, via: "cli")
+        let script = """
+        aere.navigate(\(String(reflecting: fixtureURL("/bridge/page").absoluteString)));
+        print("mode", aere.read("--mode", "interactive").includes("Bridge Page"));
+        aere.act("click", ["b7"]);
+        aere.act("type", ["t2", "hello", "--submit"]);
+        await new Promise((done) => setTimeout(done, 20));
+        sleep(10);
+        const page = await aere.read().catch(() => "none");
+        print("caught", page.includes("Bridge Page"));
+        try { fetch("https://example.com") } catch (e) { print(e.message) }
+        """
+        let ran = try await runCLI(["script", "-e", script])
+        XCTAssertEqual(ran.code, 0, ran.stderr)
+        XCTAssertTrue(ran.stdout.contains("mode true") && ran.stdout.contains("caught true"), ran.stdout)
+        XCTAssertTrue(ran.stdout.contains("only through aere.* calls"), ran.stdout)
+        XCTAssertTrue(fake.completed.contains("click b7") && fake.completed.contains("type t2"), "\(fake.completed)")
+    }
 }

@@ -1,0 +1,43 @@
+# Agents do more with fewer calls (2026-12-22)
+
+Asked for by Sanskar: agents driving Aere should do at least as well as in other AI browsers. In the benchmark of 2026-12-22 (the same eight graded tasks, Claude Code) Aere passed 5 of 8 and used about twice the calls Ardia did. The recordings showed why: things on the page that had no ref, looking a ref up before every click, actions that didn't exist, and replies that made the agent ask again. Aere changes only its own tools and page view, never how an agent works.
+
+## What a read reaches
+
+| Was missing | Now |
+|---|---|
+| Buttons and links inside a heading | listed under the heading with their refs (a heading's link to itself is left out) |
+| Cards and rows that are only draggable, spreadsheet cells, focusable tiles | a ref each (`e12`), marked `draggable` when they are |
+| A page still saying "Loading…" | the read waits for the content, up to 1.5 s, once per address (`awaitContent`) |
+| `find` with words that aren't side by side | lines with all of the words, else some of them; the header says "0 exact matches" |
+| Folded lists when everything is needed | `read --mode full` folds and cuts nothing |
+
+## Naming an element
+
+Where a ref goes, what the element is called works too: `Save`, `button "Save"`, `"Edit" in "Order 1042"`, and for a field its label. `AgentDriver+Naming.swift` matches it against the same tree a read shows (`locate` in `AgentSnapshotScript.swift`).
+
+- **One match or nothing happens.** Several are an error that lists them with their refs; none is an error with the closest ones. Nothing is guessed.
+- **Safety is unchanged.** The session turns the name into a ref *before* it checks anything (`AgentSession+Naming.swift`), so grants, frame checks, password / card / code fields and the audit log see a ref as always. Only frames the session may already read are looked at. The audit log never keeps a name (page text): a call refused before its name became a ref is logged as "(by name)".
+- **In a batch** every name is looked up first. One that nothing has yet (an earlier step opens the dialog) stays a name, is authorized for the page itself, and is looked up when its step runs, in the page's own frame only. The driver's own check still refuses a secret field.
+
+## New actions
+
+- `click --double`, `hover`, and `drag <ref> <onto ref> [--before|--after]` (level: act, both ends checked). An element with HTML5 drag and drop gets the page's own drag events; anything else a real press, small moves and a release (`AgentDriver+Mouse.swift`). The button always comes up again, also when the person takes over halfway.
+- `type --append` adds at the end; `type --replace "old words"` changes only those words, which must be in the field exactly once.
+
+## Fewer round trips
+
+- `browser_act navigate` answers with the page. A call before there is a tab answers `noSuchTab` with what the person has open.
+- An action that changed most of a small page (up to 8,000 characters) answers with the whole page instead of no change list.
+- `browser_act screenshot` puts the picture in the answer (`inline: false` for the link).
+- Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before.
+- `aere script` takes the shapes agents write: `read("--mode", "text")`, `aere.act("click", ["b7"])`, `sleep(ms)`, `setTimeout`, `.catch` on an answer. `fetch` stays unavailable and says what to use.
+
+## Tests
+
+`AgentDriverE2ETests+Reach`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
+
+## Limits
+
+- A drag between two frames works only for pages that follow the mouse, not for HTML5 drag and drop.
+- An element that needs more than one row of context to be told apart still needs a ref.

@@ -38,6 +38,12 @@ protocol AgentDriving: AnyObject {
     func find(_ tab: AgentTabID, query: String, allowedFrameOrigins: Set<String>?) async throws -> AgentSnapshot
     func click(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentActionReply
     func type(_ tab: AgentTabID, ref: AgentRef, text: String, submit: Bool) async throws -> AgentActionReply
+    /// (2026-12-22) The same with a double click, or changing only part of what a field holds; `hover` rests the pointer
+    /// on an element, `drag` drops one element on another.
+    func click(_ tab: AgentTabID, ref: AgentRef, double: Bool) async throws -> AgentActionReply
+    func type(_ tab: AgentTabID, ref: AgentRef, text: String, submit: Bool, edit: AgentTextEdit) async throws -> AgentActionReply
+    func hover(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentActionReply
+    func drag(_ tab: AgentTabID, ref: AgentRef, to: AgentRef, place: AgentDropPlace?) async throws -> AgentActionReply
     func fill(_ tab: AgentTabID, fields: [AgentFillField]) async throws -> AgentActionReply
     func select(_ tab: AgentTabID, ref: AgentRef, values: [String]) async throws -> AgentActionReply
     /// `key` like "Enter", "Escape", "Meta+A", "Shift+Tab".
@@ -65,6 +71,10 @@ protocol AgentDriving: AnyObject {
     /// a ref (click, type, fill per field, select, scroll by ref) for the frame-origin grant check and the hard blocks
     /// (password / card / one-time-code fields are never typed into). Throws `.staleRef` like the actions.
     func target(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentTargetInfo
+    /// (2026-12-22) The ref of the one element called `name` ("Save", `button "Save"`, `"Edit" in "Order 1042"`), looked
+    /// for only in frames whose origin is in `allowedFrameOrigins`. `field`: something text or a value goes into.
+    /// Throws `.invalidArguments` saying what matches when it isn't exactly one, `.staleRef` when nothing does.
+    func named(_ name: String, field: Bool, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef
     /// Runs `js` in the `aere-agent` world (never the page world); the result as JSON text.
     func run(_ tab: AgentTabID, js: String) async throws -> String
     /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] = every
@@ -91,6 +101,31 @@ extension AgentDriving {
 
     /// Drivers without diffs have nothing to filter.
     func setFrameFilter(_ allowedFrameOrigins: Set<String>?, for tab: AgentTabID) async throws {}
+
+    /// (2026-12-22) Drivers without the newer actions (test fakes) say so; a plain click or type is the older call.
+    func click(_ tab: AgentTabID, ref: AgentRef, double: Bool) async throws -> AgentActionReply {
+        guard !double else { throw Self.unsupported("double-click") }
+        return try await click(tab, ref: ref)
+    }
+
+    func type(_ tab: AgentTabID, ref: AgentRef, text: String, submit: Bool, edit: AgentTextEdit) async throws -> AgentActionReply {
+        guard edit == .replaceAll else { throw Self.unsupported("change part of a field") }
+        return try await type(tab, ref: ref, text: text, submit: submit)
+    }
+
+    func hover(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentActionReply { throw Self.unsupported("hover") }
+
+    func drag(_ tab: AgentTabID, ref: AgentRef, to: AgentRef, place: AgentDropPlace?) async throws -> AgentActionReply {
+        throw Self.unsupported("drag")
+    }
+
+    func named(_ name: String, field: Bool, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
+        AgentRef(rawValue: name)  // a driver that can't look names up judges it as it is
+    }
+
+    private static func unsupported(_ what: String) -> AgentError {
+        AgentError(code: .unsupported, message: "This driver can't \(what).", nextStep: nil)
+    }
 
     /// Fails closed until the driver describes refs: sessions then refuse typing / filling and check clicks against the
     /// page's origin only. The driver replaces this with its own.

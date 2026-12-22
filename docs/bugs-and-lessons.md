@@ -6090,3 +6090,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CommandBarSuggestion.suggestions` (`answersStart`, `mentionRank`), `MeaningMatch.sharesSubject`, `TabsHistoryAnswerEngine.answers(for:)`.
 - **Fix / Mitigation:** Owner rule "Search first, except names": only an address, a visited site the text starts, or a command's name sits above the search. Answers go under Search and Ask; a command the text only mentions goes under the search. Pages found by meaning must share a word of the subject. Lesson: a guess about what was meant never takes Return away from what was typed.
 - **Verification:** `CommandBarCommandsUnitTests.testAQuestionIsSearchedFirstAndItsAnswersComeUnderIt`, `testKeywordPlusWordsSearchesFirstWithTheCommandUnderIt`, `CommandBarHistoryUnitTests.testPagesFoundByMeaningMustShareAWordOfTheSubject`, `AIExtrasE2ETests`, `LinksAIE2ETests.testBackfillCommandBarAndHistoryCard`.
+
+### 2334. Agents couldn't see a button inside a heading, or a card that only drags (2026-12-22)
+- **Area:** Agents, the page view (`read`, `find`)
+- **Symptom:** In the benchmark an agent never found the gear button beside an issue's title and failed the task; board cards and spreadsheet cells had no ref, so nothing could be done to them.
+- **Root Cause:** A heading was printed as its text and its children were never visited; refs went only to roles on a list of controls, so an element whose only behaviour is `draggable` or a grid's focus had none.
+- **Files / Symbols:** `AgentSnapshotScript.swift` (`headingParts`, `renderControls`, `isHandle`, `foldHandle`).
+- **Fix / Mitigation:** Controls in a heading are listed under it; draggable and focusable items get a ref. Lesson: when a page view leaves something out to be short, it may leave out text, never something that can be used.
+- **Verification:** `AgentDriverE2ETests.testReadReachesHeadingButtonsCellsAndDraggableCards`.
+
+### 2335. Opening a file's address kept an agent waiting 30 seconds (2026-12-22)
+- **Area:** Agents, `navigate`
+- **Symptom:** Opening a link to a .csv answered only after 30 s, with a timeout that said nothing about a file.
+- **Root Cause:** The load became a download, so the tab never showed a page and never failed; the wait looked only at the tab's loading state.
+- **Files / Symbols:** `AgentSession.waitForNavigation`, `fileInstead`; `AgentGateObserver` (signals the tab on a download).
+- **Fix / Mitigation:** The wait also ends on the gate's download event and says what became of it. The download question is unchanged. Lesson: a wait needs every way its event can end, not only success and failure.
+- **Verification:** `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`.

@@ -97,7 +97,7 @@ extension AgentSafety {
         var frameChecks: [String: AgentGrantLevel] = [:]
         let refs: [AgentRef] = {
             if step.tool == .fill { return (step.fields ?? []).map(\.ref) }
-            return step.ref.map { [$0] } ?? []
+            return [step.ref, step.to].compactMap { $0 }  // drag: what is dragged and what it is dropped on
         }()
         let types = step.tool == .type || step.tool == .fill
         if !refs.isEmpty {

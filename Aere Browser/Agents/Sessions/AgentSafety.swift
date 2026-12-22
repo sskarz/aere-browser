@@ -257,7 +257,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     nonisolated static func neededLevel(for tool: AgentTool) -> AgentGrantLevel? {
         switch tool {
         case .read, .find, .wait, .screenshot, .console, .network, .inspect, .scroll: .read
-        case .click, .type, .fill, .select, .key, .run: .act
+        case .click, .hover, .drag, .type, .fill, .select, .key, .run: .act
         // The user-context tools aren't page tools: `page` and `history` are gated by `authorizeUserPage` /
         // `authorizeHistory` (AgentSafety+UserContext.swift), `browser` needs none.
         case .navigate, .tabs, .handoff, .batch, .browser, .page, .history: nil

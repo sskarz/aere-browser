@@ -538,6 +538,8 @@ enum AgentPanePermissionText {
         case "run": return "wants to run JavaScript on a page in Aere"
         case "type", "fill", "select": return "wants to type into a page in Aere"
         case "click": return "wants to click on a page in Aere"
+        case "hover": return "wants to point at something on a page in Aere"
+        case "drag": return "wants to move something on a page in Aere"
         case "key": return "wants to press a key on a page in Aere"
         case "history": return "wants to look at your history in Aere"
         default: return "wants to use Aere's \(tool) tool"

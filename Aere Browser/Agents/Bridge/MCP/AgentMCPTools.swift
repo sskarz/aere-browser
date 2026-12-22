@@ -19,7 +19,7 @@ import Foundation
 
 nonisolated enum AgentMCPTools {
     static let core: [AgentTool] = [.navigate, .read, .find, .click, .type, .fill, .select, .key, .scroll, .wait, .tabs, .screenshot]
-    static let extra: [AgentTool] = [.batch, .console, .network, .inspect, .handoff, .run]
+    static let extra: [AgentTool] = [.batch, .console, .network, .inspect, .handoff, .run, .hover, .drag]
     /// (2026-12-12) The user's own context.
     static let user: [AgentTool] = [.browser, .page, .history]
     static var all: [AgentTool] { core + extra + user }
@@ -40,8 +40,9 @@ nonisolated enum AgentMCPTools {
                 "name": scriptTool,
                 "description": "Run JavaScript whose aere.* calls are Aere's commands, in order, in your browser session: "
                     + "aere.navigate(url), aere.read(), aere.click(ref), aere.type(ref, text, {submit: true}), "
-                    + "aere.fill({ref: value}), aere.find(words), aere.wait(\"text\", \"Done\"), … Calls return text and "
-                    + "throw on failure. Only what you print() or return comes back, so filter page text in the script.",
+                    + "aere.fill({ref: value}), aere.find(words), aere.wait(\"text\", \"Done\"), … A ref or a name: "
+                    + "aere.click('button \"Edit\" in \"Order 7\"'). Calls return text and throw on failure. Only what you "
+                    + "print() or return comes back.",
                 "inputSchema": ["type": "object",
                                 "properties": ["code": string, "timeout": ["type": "number", "description": "seconds, default 50"]] as [String: Any],
                                 "required": ["code"]] as [String: Any],
@@ -49,8 +50,9 @@ nonisolated enum AgentMCPTools {
             ],
             [
                 "name": actTool,
-                "description": "Run one Aere command: navigate, read, find, click, type, fill, select, key, scroll, wait, "
-                    + "tabs, screenshot, console, network, inspect, handoff, browser, page, history; help lists their arguments.",
+                "description": "Run one Aere command: navigate, read, find, click, type, fill, select, key, scroll, hover, "
+                    + "drag, wait, tabs, screenshot, console, network, inspect, handoff, browser, page, history; help lists their "
+                    + "arguments. navigate returns the page.",
                 "inputSchema": ["type": "object",
                                 "properties": ["command": ["type": "string", "description": "e.g. click"],
                                                "args": ["type": "array", "items": string, "description": "e.g. [\"b7\"]"] as [String: Any],
@@ -136,8 +138,10 @@ nonisolated enum AgentMCPTools {
         case .navigate: "Open a URL in your tab (newTab for another)."
         case .read: "Snapshot the page as text with refs like b7; ref narrows (an L ref unfolds a list), mode picks detail."
         case .find: "Find elements matching words; returns refs, or the collapsed toggle hiding a match."
-        case .click: "Click an element by ref."
-        case .type: "Type text into a field; submit presses Enter."
+        case .click: "Click an element by ref; double clicks twice."
+        case .hover: "Rest the pointer on an element."
+        case .drag: "Drag an element (ref) onto another (to), or before / after it (place)."
+        case .type: "Type text into a field; submit presses Enter, append adds to the end, replace names the words to change."
         case .fill: "Fill several fields at once."
         case .select: "Choose options (or files) of a select / file input."
         case .key: "Press a key, e.g. Enter, Escape, Meta+A."
@@ -163,8 +167,10 @@ nonisolated enum AgentMCPTools {
         case .navigate: (["url": string, "newTab": bool, "tab": string], ["url"])
         case .read: (["ref": string, "mode": ["enum": AgentSnapshotMode.allCases.map(\.rawValue)], "inline": bool, "tab": string], [])
         case .find: (["query": string, "tab": string], ["query"])
-        case .click: (["ref": string, "tab": string], ["ref"])
-        case .type: (["ref": string, "text": string, "submit": bool, "tab": string], ["ref", "text"])
+        case .click: (["ref": string, "double": bool, "tab": string], ["ref"])
+        case .hover: (["ref": string, "tab": string], ["ref"])
+        case .drag: (["ref": string, "to": string, "place": ["enum": ["before", "after"]], "tab": string], ["ref", "to"])
+        case .type: (["ref": string, "text": string, "submit": bool, "append": bool, "replace": string, "tab": string], ["ref", "text"])
         case .fill: (["fields": ["type": "array", "items": ["type": "object", "properties": ["ref": string, "value": string]]],
                       "tab": string], ["fields"])
         case .select: (["ref": string, "values": ["type": "array", "items": string], "tab": string], ["ref", "values"])
@@ -211,7 +217,7 @@ nonisolated enum AgentMCPTools {
     /// `AgentStep`'s coding keys (what a step may carry).
     static let stepKeys: Set<String> = ["tool", "tab", "ref", "url", "text", "submit", "fields", "values", "key", "direction",
                                         "amount", "wait", "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps",
-                                        "limit"]
+                                        "limit", "double", "to", "place", "append", "replace"]
     static let batchStepExample = #"{"tool":"click","ref":"b7"}"#
 
     /// One `batch` step as an `AgentStep` (#1553). A step is that tool's arguments plus `"tool"`; the shapes agents
