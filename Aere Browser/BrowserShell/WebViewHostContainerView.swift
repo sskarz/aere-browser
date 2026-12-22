@@ -509,12 +509,12 @@ final class WebViewHostContainerView: NSView {
     private func isBrandNewTab(_ tab: BrowserTabHandle) -> Bool {
         guard !shownTabIDs.contains(tab.id) else { return false }
         let state = tab.state
-        return !state.isHibernated && !state.canGoBack
+        return !state.isHibernated && !state.wokeFromSleep && !state.canGoBack
     }
 
     private func noteShown(_ tab: BrowserTabHandle) {
         if isBrandNewTab(tab), primaryPane.hostedTab != nil { freshTabsShownWithoutBlend += 1 }
-        // Bounded: ids of long-closed tabs are dropped, which only means such a tab, if it came back, would blend.
+        // Bounded: once forgotten, a tab still open skips the blend one more time.
         if shownTabIDs.count > 4_096 { shownTabIDs.removeAll(keepingCapacity: true) }
         shownTabIDs.insert(tab.id)
     }

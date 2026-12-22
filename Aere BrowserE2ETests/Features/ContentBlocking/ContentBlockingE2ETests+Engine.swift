@@ -354,6 +354,22 @@ extension ContentBlockingE2ETests {
             </body></html>
             """)
         }
+        // A page that polices its <style> elements from its own observer: Aere's must not fight it within one turn.
+        fixtureServer.registerRoute("/engine/extcss-style-fight") { _ in
+            .html("""
+            <!doctype html>
+            <html><head><meta charset="utf-8"><title>Style fight</title></head>
+            <body>
+              <div class="style-only-target">styled</div>
+              <script>
+                const drop = () => { const s = document.getElementById('aere-extcss-style'); if (s) s.remove(); };
+                new MutationObserver(drop).observe(document.documentElement, { childList: true, subtree: true });
+                drop();
+                setTimeout(() => { document.title = 'Style fight Done'; }, 500);
+              </script>
+            </body></html>
+            """)
+        }
         let feedList = """
         [Adblock Plus 2.0]
         127.0.0.1#?#div.item:has-text(Sponsored)
@@ -385,6 +401,11 @@ extension ContentBlockingE2ETests {
             XCTAssertTrue(done)
             let color = try await text("#results", in: tab)
             XCTAssertEqual(color, "rgb(1, 2, 3)")
+        }
+        try await scenario("style rules only: a page that keeps removing the style element doesn't freeze") {
+            let tab = browser.openTab(url: fixtureURL("/engine/extcss-style-fight", secondary: true))
+            let done = await waitUntil(timeout: 10) { tab.state.title == "Style fight Done" }
+            XCTAssertTrue(done)
         }
     }
 

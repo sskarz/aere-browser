@@ -690,16 +690,19 @@ nonisolated enum ExtendedCssEngine {
           if (target && typeof MutationObserver !== 'undefined') {
             // (Page speed 2026-12-18) Re-running every procedural selector over the whole document after each mutation
             // batch kept busy pages (maps, feeds) re-querying all the time. Now:
-            // • only style rules: the observer just puts the style element back if the page removed it;
-            // • procedural rules: at most one run per animation frame (so a new ad is hidden before it is painted),
-            //   spaced so these runs take at most ~1/8 of the time (a run costing 4 ms waits >= 32 ms), and none in a
-            //   hidden tab (no frames) until it is shown;
+            // • only style rules: the observer just puts the style element back if the page removed or emptied it, from
+            //   a timer (a page that removes it again from its own observer would otherwise never leave this turn);
+            // • procedural rules: at most one run per animation frame, spaced by 8x the last run's cost (a run costing
+            //   4 ms waits >= 32 ms), 1 s at most, and none in a hidden tab (no frames) until it is shown, except once
+            //   when it has loaded so that its first view is clean;
             // • text changes are watched only when a rule looks at text (:has-text / :contains).
             if (procRules.length === 0) {
               if (plainCss.length === 0) return;
+              let restoring = false;
               const keep = new MutationObserver(() => {
-                const el = document.getElementById('aere-extcss-style');
-                if (!el || !el.isConnected) { try { injectPlainStyle(); } catch (e) {} }
+                if (restoring) return;
+                restoring = true;
+                setTimeout(() => { restoring = false; try { injectPlainStyle(); } catch (e) {} }, 50);
               });
               keep.observe(target, { childList: true, subtree: true });
               return;
@@ -726,6 +729,7 @@ nonisolated enum ExtendedCssEngine {
             };
             obs = new MutationObserver(schedule);
             obs.observe(target, obsOpts);
+            window.addEventListener('load', () => { if (document.hidden) run(); }, { once: true });
           }
         })();
         """
