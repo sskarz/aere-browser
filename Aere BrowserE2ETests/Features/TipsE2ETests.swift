@@ -171,7 +171,15 @@ final class TipsE2ETests: AereE2ETestCase {
         press("aere.cueCard.go", in: window)
         let picks = await waitUntil { browser.capture.overlay != nil }
         XCTAssertTrue(picks)
-        _ = browser.cancelCapture()
+        // "Got it" waits until the picture's own card is gone: behind it nobody would see it.
+        let root = browser.rootView, page = root.container.convert(root.container.bounds, to: root)
+        driver.dragPath(from: root.convert(NSPoint(x: page.midX - 80, y: page.midY - 60), to: nil),
+                        to: root.convert(NSPoint(x: page.midX + 80, y: page.midY + 60), to: nil), steps: 6, in: window)
+        let taken = await waitUntil { browser.capture.cardLayer != nil }
+        XCTAssertTrue(taken)
+        await assertNoCard("The picture's card is up", in: browser)
+        XCTAssertTrue(browser.dismissCaptureCard())
+        await waitForCard("Got it", in: browser)
     }
 
     func testATipWaitsForWhatIsOpenAndForItsSwitch() async throws {

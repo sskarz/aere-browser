@@ -401,7 +401,7 @@ extension BrowserWindowController {
 
     /// The done card, once what the button started has left the screen.
     private func sayDone(_ card: CueCard, target: @escaping () -> NSRect?, tries: Int = 0) {
-        let isClear = !isInterruptedForTips && !showsNotice && learn.cards?.isShowing != true && learn.shown == nil
+        let isClear = !isInterruptedForTips && capture.cardLayer == nil && !showsNotice && learn.cards?.isShowing != true && learn.shown == nil
         guard isClear else {
             guard tries < 40 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.sayDone(card, target: target, tries: tries + 1) }

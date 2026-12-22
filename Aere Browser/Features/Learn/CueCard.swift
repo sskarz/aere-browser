@@ -378,7 +378,8 @@ final class CueCardView: FlippedDrawnView {
     @objc private func closePressed() { onClose?() }
 
     private var hasFoot: Bool { goButton != nil || otherButton != nil || pips != nil || !card.keys.isEmpty }
-    private var textHeight: CGFloat { SettingsText.height(textLabel, Self.width - 2 * Self.side) }
+    /// At the width `layout()` gives it: 4 pt less left room for a line that isn't there.
+    private var textHeight: CGFloat { SettingsText.height(textLabel, Self.width - 2 * Self.side + 4) }
 
     /// The paper's size (its shadow is drawn outside it).
     var paperSize: NSSize {

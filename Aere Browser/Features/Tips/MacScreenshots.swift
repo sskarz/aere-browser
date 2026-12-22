@@ -33,7 +33,9 @@ final class MacScreenshots {
         }
     }
 
-    private static var isUp: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty }
+    /// (`runningApplications(withBundleIdentifier:)` says for moments at a time that a running app isn't there: the card came
+    /// while the picture was still being taken.)
+    private static var isUp: Bool { NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app } }
 
     private static var front: BrowserWindowController? {
         NSApp.isActive ? AereAppController.shared.browserControllers.first { $0.window?.isKeyWindow == true } : nil
