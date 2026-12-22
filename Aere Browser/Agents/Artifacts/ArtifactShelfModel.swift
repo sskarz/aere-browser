@@ -49,7 +49,7 @@ struct ArtifactListItem: Equatable, Identifiable {
     var handle: String { "a\(number)" }
 
     /// What VoiceOver reads: "Artifact a4, Pricing page, page, version 3, by t3".
-    var spoken: String { "Artifact \(handle), \(title), \(kind.rawValue), version \(version), \(maker)" }
+    var spoken: String { "Artifact \(handle), \(title), \(kind.rawValue), version \(version), \(maker)" + (isNew ? ", new" : "") }
 }
 
 struct ArtifactShelfModel: Equatable {
@@ -72,9 +72,6 @@ struct ArtifactShelfModel: Equatable {
     mutating func markNew(madeBy chats: Set<UUID>) {
         for index in items.indices { items[index].isNew = chats.contains(items[index].chatKey) }
     }
-
-    /// How many artifacts each chat made, by its key (one pass).
-    var counts: [UUID: Int] { items.reduce(into: [:]) { $0[$1.chatKey, default: 0] += 1 } }
 
     /// The artifacts whose title or id has every word of `query` (all of them when it is empty), from one chat
     /// (`chat`) when a thread's chip filters the shelf.

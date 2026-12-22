@@ -110,10 +110,11 @@ These items are gone:
   through what it keeps.
 - **Groups**: Needs you, Ready for review, Working, Idle and Resolved (`aere.threads.group.<key>`). Empty groups are hidden.
   - **Ready for review** (2026-12-22): a thread at rest that finished since the person last looked at it, or whose pull
-    request is still open or a draft (`ProjectThreadsModel.waitsForReview`; it uses the state the row's own mark found).
+    request is still open or a draft (`ProjectThreadsModel.waitsForReview`). The 20 newest resting threads' pull requests are asked about at most
+    every ten minutes (`askForPullStates`), so a row that isn't on screen moves too.
   - **Resolved** starts folded, and opens by itself while it is the only group.
   - **Show more** (`aere.threads.more.<key>`): Ready for review, Idle and Resolved list six threads, then the rest on a
-    press. What needs the person or works now is always listed whole.
+    press, or on ↓ from the last row. What needs the person or works now is always listed whole.
   With no threads at all, the panel shows "Threads the coordinator starts show up here." and a New
   thread button (`aere.threads.empty`).
 - **Rows** (`aere.threads.row.N`): an `NSTableView` with row reuse (`ProjectThreadsRowView`).
@@ -122,8 +123,8 @@ These items are gone:
   - **Line 2**: the status line, up to two lines.
   - **Under it**, a line each on a small branch: PR "#110" (opens the link, or copies the number if there is none), the
     git branch (copies it) and "2 artifacts" (shows them on the shelf).
-  - **Pictures** (2026-12-22): up to three of its newest artifacts that have one, side by side. A press opens it. When they
-    are all it made, the "2 artifacts" line is left out.
+  - **Pictures** (2026-12-22): up to three of its newest artifacts that have one, side by side, as many as fit. A press opens it. When
+    they show all it made, the "2 artifacts" line is left out.
   - **Right-click**: Open, Open in a Tab, Rename…, Resolve or Reopen. Delete thread… is PR B.
   - **Drag**: dragging a row carries its "t3".
 - **Glyphs**: Working is the ink trail (still under Reduce Motion), Needs you is the red ring (played once per question),

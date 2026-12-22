@@ -86,8 +86,6 @@ final class AgentPaneUserRow: AgentPaneRowView {
         moreButton.action = #selector(morePressed)
         moreButton.refusesFirstResponder = true
         moreButton.isHidden = true
-        // (Clicking into styled words keeps their line spacing.)
-        text.allowsEditingTextAttributes = true
         [text, context, moreButton].forEach(addSubview)
         apply()
     }
@@ -133,6 +131,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         isLong = fold != nil
         isFolded = fold != nil && !(memory?.openMessages.contains(entry.id) ?? openedHere)
         let shown = isFolded ? fold?.shown ?? full : full
+        // (Clicking into styled words keeps their line spacing.)
+        text.allowsEditingTextAttributes = style.isRoomy
         if style.isRoomy {
             text.attributedStringValue = style.plain(shown)
         } else {
@@ -308,7 +308,7 @@ final class AgentPaneRelayRow: AgentPaneRowView {
 
     override func layout() {
         super.layout()
-        text.frame = NSRect(x: 0, y: 2, width: bounds.width, height: 18)
+        text.frame = style.isRoomy ? NSRect(x: 0, y: 2, width: bounds.width, height: 18) : NSRect(x: 0, y: 3, width: bounds.width, height: 16)
     }
 }
 
@@ -978,8 +978,10 @@ final class AgentPaneActivityRow: AgentPaneRowView {
 
     /// The person opened or folded the steps.
     func setOpen(_ open: Bool) {
-        guard open != isExpanded else { return }
+        let was = isExpanded
+        // (Kept also when nothing moves: steps under way would fold by themselves at the end.)
         userExpanded = open
+        guard open != was else { return }
         apply()
         onHeightChange?()
     }

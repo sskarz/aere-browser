@@ -162,6 +162,14 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         note.stepsButton.performClick(nil)
         XCTAssertEqual(rows[1].frame.height, 0)
 
+        // Steps under way are open already: one press folds them all, and they stay folded.
+        let running = page([person("Go"), worked(2), reported("t1"), steps()])
+        let live = try XCTUnwrap(running.noteRows.first)
+        XCTAssertEqual(live.stepsButton.accessibilityValue() as? String, "expanded")
+        live.stepsButton.performClick(nil)
+        XCTAssertEqual(live.stepsButton.accessibilityValue() as? String, "collapsed")
+        XCTAssertFalse(live.steps.contains(where: \.isExpanded))
+
         // Without a note the steps keep a line of their own.
         let alone = try XCTUnwrap(page([person("Go"), worked(2), said("Good.")]).rows[1] as? AgentPaneActivityRow)
         XCTAssertFalse(alone.isPartOfNote)

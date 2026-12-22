@@ -318,7 +318,12 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     func showSteps(_ steps: [AgentPaneActivityRow]) {
         self.steps = steps
         stepsButton.isHidden = steps.isEmpty
-        guard let first = steps.first else { return needsLayout = true }
+        guard let first = steps.first else {
+            // (Another note, or the steps' own line, has the identifier now.)
+            stepsButton.identifier = nil
+            stepsButton.setAccessibilityIdentifier(nil)
+            return needsLayout = true
+        }
         let count = steps.reduce(0) { $0 + $1.stepCount }
         let title = count == 0 ? first.shortTitle : "\(count) step\(count == 1 ? "" : "s")"
         if stepsButton.attributedTitle.string != "· " + title {
@@ -327,12 +332,15 @@ final class ProjectNoteLineRow: AgentPaneRowView {
             ])
         }
         ScribbleLabels.identify(stepsButton, AgentPaneActivityRow.toggleID(first.entry.id), label: title)
-        stepsButton.setAccessibilityValue(first.isExpanded ? "expanded" : "collapsed")
+        stepsButton.setAccessibilityValue(showsSteps ? "expanded" : "collapsed")
         needsLayout = true
     }
 
+    /// Any of them is open (steps under way open by themselves).
+    private var showsSteps: Bool { steps.contains(where: \.isExpanded) }
+
     @objc private func stepsPressed() {
-        guard let open = steps.first.map({ !$0.isExpanded }) else { return }
+        let open = !showsSteps
         steps.forEach { $0.setOpen(open) }
         stepsButton.setAccessibilityValue(open ? "expanded" : "collapsed")
     }

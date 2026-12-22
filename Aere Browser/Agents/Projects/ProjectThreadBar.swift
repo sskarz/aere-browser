@@ -103,10 +103,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     func beginRename() {
         guard !isRenaming, let model else { return }
         isRenaming = true
-        // Renamed without its id ("Fix export", not "t3 · Fix export").
-        var current = model.title
-        if let dot = current.range(of: " · "), current.hasPrefix("t") { current = String(current[dot.upperBound...]) }
-        renameField.stringValue = current
+        renameField.stringValue = model.title
         renameField.isHidden = false
         titleLabel.isHidden = true
         needsLayout = true

@@ -301,13 +301,30 @@ struct ProjectThreadsModel: Equatable {
     // MARK: Building
 
     /// (Roomier project page) A thread at rest waits to be looked at: it finished while the person was elsewhere, or a
-    /// pull request of its is still open. Nothing is asked of `gh` here (the row's own mark asks).
+    /// pull request of its is still open. Nothing is asked of `gh` here (`askForPullStates` and the row's own mark ask).
     @MainActor
     static func waitsForReview(isUnread: Bool, pulls: [PullRequest]) -> Bool {
         isUnread || pulls.contains { pr in
             switch pr.url.flatMap(AereInlineRefs.pull(in:)).flatMap({ AerePullRequests.info($0)?.state }) {
             case .open, .draft: true
             case .merged, .closed, nil: false
+            }
+        }
+    }
+
+    /// The threads `askForPullStates` asks about, and how old an open pull request's state may get there. (The calls come
+    /// out of the same small budget as the links in answers.)
+    static let maxAsked = 20
+    static let askAgainAfter: TimeInterval = 600
+
+    /// Asks for the state of the resting threads' pull requests, the newest threads first: a row further down, or behind
+    /// "Show more", has no mark on screen that asks.
+    @MainActor
+    func askForPullStates() {
+        for row in rows.filter({ $0.group == .idle || $0.group == .review }).sorted(by: Self.newestFirst).prefix(Self.maxAsked) {
+            for pull in row.pullRequests.compactMap({ $0.url.flatMap(AereInlineRefs.pull(in:)) }) {
+                if let known = AerePullRequests.info(pull), Date().timeIntervalSince(known.checkedAt) < Self.askAgainAfter { continue }
+                _ = AerePullRequests.state(of: pull)
             }
         }
     }

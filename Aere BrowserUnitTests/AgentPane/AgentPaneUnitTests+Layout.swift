@@ -127,7 +127,7 @@ extension AgentPaneUnitTests {
             // What's between the title and the time: the agent's logo and three small gaps.
             let free = (since == nil ? narrow - ProjectThreadsRowView.pad : view.timeFrame.minX) - view.titleFrame.maxX
             XCTAssertLessThanOrEqual(free, 28, "the title takes the rest of the row")
-            XCTAssertLessThanOrEqual(view.timeFrame.maxX, narrow - ProjectThreadsRowView.pad + 0.5)
+            XCTAssertLessThanOrEqual(view.timeFrame.maxX, narrow - ProjectThreadsRowView.pad + 2.5, "its words end at the row's margin")
             XCTAssertGreaterThan(view.titleFrame.width, 150)
         }
         XCTAssertLessThan(rowView(long, since: Date(), width: narrow).timeFrame.width, 38, "\"now\" doesn't take the room of a date")

@@ -105,16 +105,17 @@ extension AgentPaneUnitTests {
         let bar = ProjectThreadBar(frame: NSRect(x: 0, y: 0, width: 440, height: 46))
         var named: [String] = []
         bar.onRename = { named.append($0) }
-        bar.apply(.init(kind: .codex, title: "t3 · Fix export"))
+        bar.apply(.init(kind: .codex, title: "Fix export", threadID: "t3"))
         bar.beginRename()
         XCTAssertTrue(bar.isRenaming)
         XCTAssertEqual(bar.renameField.stringValue, "Fix export", "a thread is renamed without its id")
         bar.renameField.stringValue = "Fix the export"
-        bar.apply(.init(kind: .claude, title: "t4 · Write docs"))  // another thread opens
+        bar.apply(.init(kind: .claude, title: "tests · docs", threadID: "t4"))  // another thread opens
         XCTAssertFalse(bar.isRenaming)
         bar.endRename(commit: true)
         XCTAssertTrue(named.isEmpty, "the other thread isn't renamed")
         bar.beginRename()
+        XCTAssertEqual(bar.renameField.stringValue, "tests · docs", "all of its name, not only what looks like no id")
         bar.renameField.stringValue = "Write the docs"
         bar.endRename(commit: true)
         XCTAssertEqual(named, ["Write the docs"])
@@ -222,6 +223,14 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(more.accessibilityPerformPress())
         XCTAssertEqual(panel.shownRows.count, 30)
 
+        // ↓ on the last row listed opens the group too.
+        let keyed = threadsPanel(quiet)
+        let shown = keyed.shownRows
+        keyed.showMore(after: .thread(shown[0].id))
+        XCTAssertEqual(keyed.shownRows.count, short)
+        keyed.showMore(after: .thread(shown[short - 1].id))
+        XCTAssertEqual(keyed.shownRows.count, 20)
+
         XCTAssertEqual(threadsPanel(Array(quiet.prefix(short + 1))).shownRows.count, short + 1, "\"Show more\" never stands for one thread")
     }
 
@@ -241,6 +250,10 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(panel.filterMenu().items.filter { $0.state == .on }.count, 0, "an agent without threads isn't in the menu")
         XCTAssertEqual(ids(.everything), ["t1", "t2"])
         XCTAssertEqual(panel.filterMenu().items.filter { $0.state == .on }.map(\.title), ["Everything"])
+        // "2 artifacts" on a row brings the shelf back, so the filter goes.
+        panel.setFilter(.withArtifact)
+        panel.showArtifacts(of: drawn)
+        XCTAssertEqual(panel.filter, .everything)
         // A search inside a filter finds only what both keep.
         panel.setFilter(.withPullRequest)
         panel.setQuery("new")

@@ -200,6 +200,7 @@ extension BrowserWindowController {
         let thread = hasAgentPaneController ? agentPaneController.panelThread : nil
         let model = ProjectThreadsModel.build(for: project.id, shown: thread)
         desk.threadsPanel.apply(model)
+        model.askForPullStates()
         desk.showsThreads = true
         desk.threadsPanel.showThread(thread == nil ? nil : agentPaneController.threadPane?.view,
                                      thread.map { .init(kind: $0.choice.kind, title: ProjectSpaces.title(of: $0), threadID: ProjectSpaces.threadID(of: $0)) })

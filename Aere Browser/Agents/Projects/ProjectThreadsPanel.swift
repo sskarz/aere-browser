@@ -679,6 +679,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// A row's "▤ 2": the shelf shows only what that thread made ("Show all" goes back).
     func showArtifacts(of row: ProjectThreadsModel.Row) {
         shelfThread = (row.id.key, row.threadID ?? row.name)
+        // A filtered list has no shelf.
+        filter = .everything
+        filterButton.isOn = false
         // Its artifacts' names need not match what was searched for.
         if !query.isEmpty { setQuery("") } else { rebuild() }
         if !items.isEmpty { table.scrollRowToVisible(0) }
@@ -1529,7 +1532,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     /// The box's own top and bottom, a line under the row, the pictures, and what is between them.
     private static let top: CGFloat = 11, bottom: CGFloat = 13, titleHeight: CGFloat = 22
     static let leafHeight: CGFloat = 20, leafGap: CGFloat = 9
-    static let pictureSize = NSSize(width: 136, height: 88)
+    static let pictureSize = NSSize(width: 128, height: 84)
     static let pictureGap: CGFloat = 10
     /// A red row stands off the next one.
     private static let redGap: CGFloat = 4
@@ -1674,11 +1677,24 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         return found
     }
 
-    /// What hangs under a row: a line each for its PRs, its branch and its artifacts (when their pictures don't already
-    /// show them all), then the pictures side by side.
+    /// What can hang under a row: a line each for its PRs, its branch and its artifacts, then their pictures side by side.
     static func chips(of row: ProjectThreadsModel.Row) -> [Chip] {
         row.pullRequests.map(Chip.pullRequest) + (row.branch.map { [.branch($0)] } ?? [])
-            + (row.artifacts > row.pictures.count ? [.artifacts(row.artifacts)] : []) + row.pictures.map(Chip.picture)
+            + (row.artifacts > 0 ? [.artifacts(row.artifacts)] : []) + row.pictures.map(Chip.picture)
+    }
+
+    /// Those a row of `width` shows: as many pictures as fit, and "3 artifacts" unless the pictures show them all.
+    static func chips(of row: ProjectThreadsModel.Row, width: CGFloat) -> [Chip] {
+        let room = width - pad - (textX + 2) + 2
+        let fit = max(1, Int((room + pictureGap) / (pictureSize.width + pictureGap)))
+        let pictures = row.pictures.prefix(fit).map(Chip.picture)
+        return Self.chips(of: row).filter { chip in
+            switch chip {
+            case .pullRequest, .branch: true
+            case .artifacts(let count): count > pictures.count
+            case .picture: pictures.contains(chip)
+            }
+        }
     }
 
     /// (Roomier project page) The name alone; with its id while the search looks for it ("t3").
@@ -1712,7 +1728,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     /// The row's height at `width`: title, one or two status lines, and what hangs under them.
     static func height(for row: ProjectThreadsModel.Row, width: CGFloat) -> CGFloat {
         var h: CGFloat = top + titleHeight + 1 + CGFloat(statusLines(row.line, width: width)) * lineHeight
-        let chips = chips(of: row)
+        let chips = Self.chips(of: row, width: width)
         let lines = chips.filter { !$0.isPicture }.count
         h += CGFloat(lines) * (leafGap + leafHeight)
         if lines < chips.count { h += leafGap + pictureSize.height }
@@ -1924,15 +1940,15 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         // The leaves start at the words' ink.
         let leafX = x + 2
         var y = lineLabel.frame.maxY
-        for button in chipButtons where !button.chip.isPicture {
+        let shown = Self.chips(of: row, width: bounds.width)
+        for button in chipButtons { button.isHidden = !shown.contains(button.chip) }
+        for button in chipButtons where !button.isHidden && !button.chip.isPicture {
             y += Self.leafGap
             button.frame = NSRect(x: leafX, y: y, width: max(0, min(button.preferredWidth, bounds.width - pad - leafX)), height: Self.leafHeight)
             y += Self.leafHeight
         }
-        // As many pictures as fit, side by side.
         var pictureX = leafX
-        for button in chipButtons where button.chip.isPicture {
-            button.isHidden = pictureX > leafX && pictureX + Self.pictureSize.width > bounds.width - pad + 2
+        for button in chipButtons where !button.isHidden && button.chip.isPicture {
             button.frame = NSRect(origin: NSPoint(x: pictureX, y: y + Self.leafGap), size: Self.pictureSize)
             pictureX += Self.pictureSize.width + Self.pictureGap
         }
@@ -1965,8 +1981,8 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
 
     /// The line from the row's mark down to what hangs under it, with a small turn to each.
     private func drawBranches(_ ctx: CGContext, dark: Bool) {
-        var stops = chipButtons.filter { !$0.chip.isPicture }.map(\.frame.midY)
-        if let picture = chipButtons.first(where: { $0.chip.isPicture }) { stops.append(picture.frame.midY) }
+        var stops = chipButtons.filter { !$0.isHidden && !$0.chip.isPicture }.map(\.frame.midY)
+        if let picture = chipButtons.first(where: { !$0.isHidden && $0.chip.isPicture }) { stops.append(picture.frame.midY) }
         guard let last = stops.popLast() else { return }
         let x = glyphRect.midX, end = Self.textX - 6
         ctx.move(to: CGPoint(x: x, y: glyphRect.maxY + 6))
