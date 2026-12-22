@@ -100,7 +100,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertNotNil(a.item("news"))
         // A page someone has open doesn't vanish.
         let maps = try XCTUnwrap(b.item("maps"))
-        maps.tab?.load()
+        b.workspace.tab(for: maps)?.wake()
         _ = a.workspace.delete(try XCTUnwrap(a.item("maps")).id)
         rounds()
         XCTAssertEqual(b.item("maps")?.section, .today)

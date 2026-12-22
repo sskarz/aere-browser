@@ -170,7 +170,7 @@ extension SyncPayload: Codable {
     enum CodingKeys: String, CodingKey { case version = "v", fields = "f", gone = "x" }
 
     /// What a record may hold. More is not something Aere wrote.
-    static let maxFields = 64, maxValueLength = 32_768
+    nonisolated static let maxFields = 64, maxValueLength = 32_768
 
     nonisolated init(from decoder: any Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)

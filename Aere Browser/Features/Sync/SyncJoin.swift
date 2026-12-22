@@ -90,7 +90,7 @@ nonisolated enum SyncJoin {
 
         let cloudHas = Set(ledger.records.values.lazy.filter(\.isAlive).compactMap(\.kind))
         /// Spaces that stay because their profile is only on this Mac.
-        let ownSpaces = Set(left.lazy.filter { $0.kind == .space && shared(.profile, $0["profile"]) == nil }.map(\.id))
+        let ownSpaces = Set(left.filter { $0.kind == .space && shared(.profile, $0["profile"]) == nil }.map(\.id))
         func goes(_ entity: SyncEntity) -> Bool {
             switch (entity.kind, way) {
             case (.profile, _), (.choice, _), (.mac, _): false

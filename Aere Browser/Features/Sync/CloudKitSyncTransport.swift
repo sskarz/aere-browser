@@ -164,7 +164,7 @@ final class CloudKitSyncTransport: SyncTransport {
 
     // MARK: Records
 
-    private static func read(_ record: CKRecord) -> SyncCloudRecord {
+    nonisolated private static func read(_ record: CKRecord) -> SyncCloudRecord {
         let archiver = NSKeyedArchiver(requiringSecureCoding: true)
         record.encodeSystemFields(with: archiver)
         archiver.finishEncoding()
@@ -172,7 +172,7 @@ final class CloudKitSyncTransport: SyncTransport {
                                server: archiver.encodedData)
     }
 
-    private static func write(_ record: SyncCloudRecord, id: CKRecord.ID) -> CKRecord? {
+    nonisolated private static func write(_ record: SyncCloudRecord, id: CKRecord.ID) -> CKRecord? {
         guard let payload = record.payload else { return nil }
         var result: CKRecord?
         if let server = record.server, let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: server) {
