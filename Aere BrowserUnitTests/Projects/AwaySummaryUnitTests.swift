@@ -57,6 +57,29 @@ final class AwaySummaryUnitTests: AereUnitTestCase {
         XCTAssertEqual(try JSONDecoder().decode(AgentPaneCard.self, from: JSONEncoder().encode(old)), old)
     }
 
+    /// Aere's word for a thread never disagrees with the threads panel.
+    func testHowAThreadStandsFollowsThePanel() {
+        let expected: [(AgentPaneChatStatus.Kind?, Bool, AwaySummaries.News.Event?, AwaySummary.State)] = [
+            (.needsYou, false, .reported, .waiting), (.starting, false, .started, .working), (.waiting, false, nil, .working),
+            (.working, true, .reported, .working), (.failed, false, .ended, .failed), (.ready, true, .ended, .finished),
+            (nil, true, .reported, .finished), (.ready, false, .reported, .reported), (.resting, false, .ended, .paused),
+            (.ready, false, .failed, .failed), (nil, false, nil, .paused),
+        ]
+        for (kind, isResolved, last, state) in expected {
+            XCTAssertEqual(AwaySummaries.state(kind, isResolved: isResolved, last: last), state, "\(String(describing: kind)) \(String(describing: last))")
+        }
+    }
+
+    func testADeletedThreadLeavesTheLine() {
+        let one = part(.finished, "tidying the footer"), two = part(.paused, nil)
+        let card = AgentPaneCard(kind: .away(AwaySummary(parts: [one, two], away: "2 h")))
+        let left = card.without(thread: one.thread)
+        guard case .away(let summary)? = left?.kind else { return XCTFail() }
+        XCTAssertEqual(summary.parts, [two])
+        XCTAssertNil(left?.without(thread: two.thread), "nobody left: no card")
+        XCTAssertEqual(card.without(thread: UUID()), card)
+    }
+
     // MARK: What the model reads
 
     func testWhatTheModelReadsHasAFixedSize() throws {
@@ -93,6 +116,8 @@ final class AwaySummaryUnitTests: AereUnitTestCase {
             "Inspecting 4 repos": "a number nobody said", "Baking a chocolate cake": "nothing to do with it",
             "Inspecting `main` in the repos": "code", "Inspecting https://example.com repos": "an address",
             "Inspecting the repos. They look good": "two sentences",
+            "Inspecting the repos, which is done": "how it went", "Inspecting repos still": "how it stands",
+            "Finishing the repos": "how it stands, as if it were the work", "Bring the repos together": "not an -ing form",
             "Inspecting the repos and the website and then all of the other things that were there": "too long",
         ]
         for (answer, why) in refused { XCTAssertNil(AwayPhrase.accept(answer, for: input), why) }

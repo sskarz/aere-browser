@@ -86,6 +86,16 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         }
     }
 
+    /// The card once `key` was deleted for good; nil: nothing of it is left.
+    func without(thread key: UUID) -> AgentPaneCard? {
+        guard thread != key else { return nil }
+        guard case .away(var summary) = kind else { return self }
+        summary.parts.removeAll { $0.thread == key }
+        var card = self
+        card.kind = .away(summary)
+        return summary.parts.isEmpty ? nil : card
+    }
+
     var isWaiting: Bool {
         if case .permission(_, _, _, _, _, _, nil) = kind { return true }
         if case .question(_, _, _, _, nil) = kind { return true }

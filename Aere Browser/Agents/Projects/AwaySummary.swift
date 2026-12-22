@@ -183,21 +183,25 @@ nonisolated struct AwayPhraseInput: Equatable, Sendable {
 nonisolated enum AwayPhrase {
     static let words = 2...12
     static let maxCharacters = 90
-    private static let notVerbs: Set<String> = ["nothing", "something", "anything", "everything", "during", "morning", "evening"]
+    /// First words that aren't the work: no verbs, or how it stands (that is Aere's to say).
+    private static let notVerbs: Set<String> = ["nothing", "something", "anything", "everything", "during", "morning", "evening",
+                                                "being", "bring", "string", "spring", "finishing", "completing", "waiting", "failing"]
+    /// Words that say how it stands, further on ("fixing the login, which is done").
+    private static let standing: Set<String> = ["done", "finished", "completed", "failed", "still", "unfinished"]
 
     /// The answer as the line may show it; nil: the thread's title is better. It must be one short phrase that starts with
     /// an "-ing" word, name nothing the thread didn't (a word with a digit or a capital inside), and share a word with it.
     static func accept(_ answer: String, for input: AwayPhraseInput) -> String? {
         let trimmed = AgentAttentionCaption.singleLine(answer)
             .trimmingCharacters(in: CharacterSet(charactersIn: " .!…\"'“”‘’"))
-        guard trimmed.count <= maxCharacters, !trimmed.contains(where: { "`/\\<>{}[]|*_#:;\n".contains($0) }) else { return nil }
+        guard trimmed.count <= maxCharacters, !trimmed.contains(where: { ",`/\\<>{}[]|*_#:;\n".contains($0) }) else { return nil }
         // One phrase, not two sentences.
         guard !trimmed.contains(". "), !trimmed.contains("? "), !trimmed.contains("! ") else { return nil }
         var list = trimmed.split(separator: " ").map(String.init)
         guard words.contains(list.count) else { return nil }
         list[0] = list[0].lowercased()
         guard list[0].count >= 5, list[0].hasSuffix("ing"), list[0].allSatisfy({ $0.isASCII && $0.isLetter }),
-              !notVerbs.contains(list[0]) else { return nil }
+              !notVerbs.contains(list[0]), !list.contains(where: { standing.contains($0.lowercased()) }) else { return nil }
 
         let known = Set(input.blocks.flatMap { parts(of: $0.text) })
         let stems = Set(known.compactMap(stem))

@@ -6,7 +6,7 @@
 //  stands, and Apple's on-device model's phrase for what it worked on.
 //
 //  The phrases are made ahead, one small request per thread, while the person is still away (from `prepareAfter`): as a
-//  thread's turn ends, and once for the threads at work. So the card is whole when it appears and never changes under the
+//  thread's turn starts and ends, and once for the threads at work. So the card is whole when it appears and never changes under the
 //  person's eyes. A phrase that isn't ready, was refused (AI or its switch off, no model, low battery) or doesn't pass
 //  `AwayPhrase.accept` leaves the thread's title in its place. Through `AIService` like every AI feature; the threads'
 //  words are data blocks, never instructions, and nothing is kept but the phrase on the card.
@@ -65,6 +65,7 @@ enum AwaySummaries {
     /// The person left at `date`: phrases are made from `prepareAfter` on.
     static func wentAway(at date: Date) {
         reset()
+        guard isOn else { return }
         let wait = max(0, prepareAfter - Date().timeIntervalSince(date))
         timer = Task {
             try? await Task.sleep(for: .seconds(wait))
@@ -75,12 +76,15 @@ enum AwaySummaries {
     /// Away long enough: the threads that had news by now, and those at work or waiting for the person.
     private static func prepareAll() {
         isDue = true
-        let news = waiting
-        waiting = [:]
-        for (key, input) in news { ask(about: key, input) }
+        // At work: with their words as they are now, not as they were at their last news.
         for project in Set(ProjectSpaces.allChats.compactMap(\.projectSpaceID)) {
-            for thread in ProjectSpaces.threads(in: project) where news[thread.projectKey] == nil && isUnderWay(thread) { prepare(thread) }
+            for thread in ProjectSpaces.threads(in: project) where isUnderWay(thread) {
+                waiting[thread.projectKey] = nil
+                prepare(thread)
+            }
         }
+        for (key, input) in waiting { ask(about: key, input) }
+        waiting = [:]
     }
 
     /// Forgets every phrase and stops those being made.
@@ -96,15 +100,20 @@ enum AwaySummaries {
 
     // MARK: The phrases
 
+    /// AI and its switch are on (off: nothing is read, kept or timed).
+    private static var isOn: Bool { AereSettings.shared.aiFeatureEnabled(.awaySummary) }
+
     /// Has the model say what `thread` works on (once the person is away long enough). `words`: what it said last.
     static func prepare(_ thread: AgentPaneChat, words: String? = nil) {
-        guard let input = input(for: thread, words: words) else { return }
+        guard isOn, let input = input(for: thread, words: words) else { return }
         // Its words as they are now: a thread that is done can be closed by then.
         if isDue { ask(about: thread.projectKey, input) } else { waiting[thread.projectKey] = input }
     }
 
     /// One request, unless the model read the same words before.
     private static func ask(about key: UUID, _ input: AwayPhraseInput) {
+        // It has something else to do now: whatever becomes of this request, the older phrase is not about it.
+        if let kept = phrases[key]?.input, !kept.asksTheSame(as: input) { phrases[key] = nil }
         let service = AereAppController.shared.aiService
         guard service.refusal(for: .awaySummary, isIncognito: false) == nil else { return }
         guard phrases[key]?.input != input, pending[key]?.input != input else { return }
@@ -133,13 +142,16 @@ enum AwaySummaries {
         AwayPhraseInput(title: name(of: thread), asks: asks(of: thread), lastWords: words ?? ProjectInbox.lastWords(of: thread))
     }
 
-    /// What the thread was asked, oldest first: the person's and the coordinator's messages, not Aere's own.
+    /// What the thread was asked, oldest first: the person's and the coordinator's messages, not Aere's own. Those it hasn't
+    /// got yet (its agent is still starting) count too.
     private static func asks(of thread: AgentPaneChat) -> [String] {
-        thread.entries.compactMap { entry -> String? in
+        // Forwarded to several threads, the coordinator's note says which part is this one's.
+        func ask(_ text: String, _ note: String?) -> String { note.map { "\($0) \(text)" } ?? text }
+        let read = thread.entries.compactMap { entry -> String? in
             guard case .user(let text, _) = entry.kind, entry.from != AgentPaneChat.aereNoteSource else { return nil }
-            // Forwarded to several threads, the coordinator's note says which part is this one's.
-            return entry.note.map { "\($0) \(text)" } ?? text
+            return ask(text, entry.note)
         }
+        return read + thread.queuedMessages.filter { $0.from != AgentPaneChat.aereNoteSource }.map { ask($0.text, $0.forward?.note) }
     }
 
     /// Its title; until it has one (its first turn runs), what it was asked.
@@ -164,8 +176,25 @@ enum AwaySummaries {
         return AwaySummary(parts: parts, away: away)
     }
 
-    private static func isWorking(_ thread: AgentPaneChat) -> Bool { thread.isBusy || thread.isWorkingInBackground }
-    private static func isUnderWay(_ thread: AgentPaneChat) -> Bool { thread.pendingPermission != nil || isWorking(thread) }
+    private static func isUnderWay(_ thread: AgentPaneChat) -> Bool {
+        [.waiting, .working].contains(state(ProjectSpaces.status(of: thread).kind, isResolved: false, last: nil))
+    }
+
+    /// How a thread stands, as the threads panel shows it (`kind`; nil: its chat isn't open), then by what it did last.
+    static func state(_ kind: AgentPaneChatStatus.Kind?, isResolved: Bool, last: News.Event?) -> AwaySummary.State {
+        switch kind {
+        case .needsYou: return .waiting
+        case .working, .starting, .waiting: return .working
+        case .failed: return .failed
+        case .ready, .resting, .ended, nil: break
+        }
+        if isResolved { return .finished }
+        return switch last {
+        case .failed: .failed
+        case .reported: .reported
+        case .started, .ended, .artifact, nil: .paused
+        }
+    }
 
     private static func part(_ key: UUID, in project: UUID, live: [AgentPaneChat], news: [News]) -> AwaySummary.Part? {
         // Being deleted: Undo may bring it back, the line needn't name it.
@@ -175,13 +204,10 @@ enum AwaySummaries {
         let record = ProjectChatStore.record(key)
         guard chat != nil || record?.projectID == project else { return nil }
         let title = chat.map(name(of:)) ?? record?.title ?? ""
-        let last = news.last { $0.thread == key && $0.event != .artifact }?.event
-        let state: AwaySummary.State = if chat?.pendingPermission != nil { .waiting }
-            else if chat.map(isWorking) == true { .working }
-            else if record?.resolved == true { .finished }
-            else if last == .failed || chat?.hasFailed == true { .failed }
-            else if last == .reported { .reported }
-            else { .paused }
+        // It reported before the person left, and made something after it.
+        let earlier: News.Event? = chat?.reportedThisTurn == true ? .reported : nil
+        let last = news.last { $0.thread == key && $0.event != .artifact }?.event ?? earlier
+        let state = Self.state(chat.map { ProjectSpaces.status(of: $0).kind }, isResolved: record?.resolved == true, last: last)
         // A phrase about something asked before the newest message isn't about this work.
         let phrase = phrases[key].flatMap { kept in
             chat.flatMap { input(for: $0) }.map { $0.asksTheSame(as: kept.input) } ?? true ? kept.phrase : nil

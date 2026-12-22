@@ -390,6 +390,12 @@ enum ProjectInbox {
         if event != .artifact { AwaySummaries.prepare(thread, words: words) }
     }
 
+    /// A thread got something to do while Aere is in the background: its phrase is made while it works.
+    static func turnStarted(_ chat: AgentPaneChat) {
+        guard awaySince != nil, chat.projectSpaceID != nil, !chat.isCoordinator else { return }
+        AwaySummaries.prepare(chat)
+    }
+
     static func wentAway(at date: Date = Date()) {
         awaySince = date
         awayNews = [:]
@@ -534,7 +540,7 @@ enum ProjectInbox {
 
     /// (Managing things) A thread was deleted for good: what was kept about it for the coordinator goes with it.
     static func forget(thread key: UUID, label: String?, in project: UUID) {
-        kept[project]?.removeAll { $0.thread == key }
+        kept[project] = kept[project]?.compactMap { $0.without(thread: key) }
         if let label, let lines = notes[project] {
             let left = lines.filter { !isLine($0, about: label) }
             notes[project] = left.contains { !$0.hasPrefix("- (older") } ? left : nil
