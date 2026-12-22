@@ -34,8 +34,8 @@ the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-lan
     once.
   - empty state: "No threads yet. Press + or type @claude in the Command Bar."
 - **Threads** are the chats started on the project's page (the Agents side with the project open), or by its coordinator.
-  With the Tabs side in front, the pane's + and `@agent` start plain chats, although the Space remembers its open project
-  (2026-12-22, `BrowserWindowController.projectInFront`). Threads work in the project folder:
+  Beside a web page the pane's + starts plain chats, although the Space remembers its open project (2026-12-22,
+  `AgentPaneController.currentProject`), and so does `@agent` with the Tabs side in front (`projectInFront`). Threads work in the project folder:
   a git project gets **its own copy** (a git worktree, step 1) unless the picker says "In this folder"; a plain folder
   is worked in directly. A finished turn the person hasn't looked at shows "Ready to review" until they open it.
 - **Needs you** (inbox menu): permission requests ("Needs you: …"), finished work not yet seen ("Ready to review: …"),

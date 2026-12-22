@@ -32,8 +32,9 @@ extension BrowserWindowController {
 
     var openProjectID: UUID? { openProject?.id }
 
-    /// (2026-12-22) The open project while the Agents side shows it. A Space remembers its open project on the Tabs side
-    /// too; there new chats (the pane's +, "@agent") are the person's own, never threads of a project that isn't on screen.
+    /// (2026-12-22) The open project while the Agents side shows. A Space remembers its open project on the Tabs side too;
+    /// there "@agent" starts a plain chat, never a thread of a project that isn't on screen. (The pane has its own, stricter
+    /// `AgentPaneController.currentProject`: it can be beside a page while the Space is on its Agents side.)
     var projectInFront: AereProject? { projectSide == .agents ? openProject : nil }
 
     /// (PR 3) Opens `id`'s page on the Agents side (nil: the plain new chat): the chat box for its next thread, its
@@ -210,17 +211,6 @@ extension BrowserWindowController {
         if hasAgentPaneController {
             agentPaneController.refreshProjectPage()
             agentPaneController.threadPane?.refreshProjectPage()
-        }
-    }
-
-    /// Opens the pane where a project wants it: on the Agents side the chat fills the window (the desk); elsewhere the
-    /// pane opens as the person placed it.
-    func openAgentPaneForProject() {
-        let pane = agentPaneController
-        if projectSide == .agents {
-            pane.openAsDesk()
-        } else if !pane.isOpen {
-            pane.open(animated: true)
         }
     }
 }

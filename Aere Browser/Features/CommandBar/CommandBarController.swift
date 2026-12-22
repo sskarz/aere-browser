@@ -895,7 +895,7 @@ final class CommandBarController: NSObject {
     var spacesProvider: () -> [(id: UUID, name: String)] = { [] }
     /// (M6) App commands the window offers (Air Traffic Control, content blocking, …).
     var commandsProvider: () -> [AppCommand] = { [] }
-    /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
+    /// (Project Spaces, step 2) Whether a project's page is in front (the @agent rows say "thread").
     var agentThreadsInProjectProvider: () -> Bool = { false }
     /// (PR 3) The window profile's projects (Open project rows).
     /// (Agent experience PR C) "Open artifact" rows for the typed text (none in a private window).

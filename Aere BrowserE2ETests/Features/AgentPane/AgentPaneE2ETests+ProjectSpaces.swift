@@ -90,7 +90,7 @@ extension AgentPaneE2ETests {
         _ = try paneView(controller)
 
         paneMakeProject(controller, projectSpace.id, folder: first)
-        ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
+        controller.setProjectSide(.agents)  // its page: beside a web page the pane keeps the person's own folder
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
         XCTAssertEqual(panes.nextWorkplace.folder, first, "the open picker shows the new project's folder")
 
