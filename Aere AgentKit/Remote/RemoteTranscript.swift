@@ -1,0 +1,170 @@
+//
+//  RemoteTranscript.swift
+//  AereAgentKit
+//
+//  (Your Machines, step 1, 2026-12-22) Keeping a chat the same on two Macs: the host fits a chat under the wire's limits
+//  and says what changed since what it last sent; the client applies that. A change only fits the revision before it: when
+//  one is missing, `apply` says so and the client asks for the whole chat again.
+//
+
+import Foundation
+
+extension RemoteChat {
+    /// The newest entries that fit (`RemoteWire`'s limits), their long texts cut.
+    nonisolated public func fitted(maxBytes: Int = RemoteWire.maxChatBytes) -> RemoteChat {
+        var fitted = self
+        fitted.state = state.fitted()
+        var kept: [RemoteEntry] = []
+        var bytes = 0
+        for entry in entries.suffix(RemoteWire.maxEntries).reversed() {
+            let entry = entry.fitted()
+            bytes += entry.roughBytes
+            if bytes > maxBytes, !kept.isEmpty { break }
+            kept.append(entry)
+        }
+        fitted.entries = kept.reversed()
+        fitted.isCut = isCut || kept.count < entries.count
+        return fitted
+    }
+
+    /// What turns `self` into `next` (both fitted). Nil: nothing changed. `next.revision` is ignored: a change is always
+    /// the next revision.
+    nonisolated public func change(to next: RemoteChat) -> RemoteChatChange? {
+        var change = RemoteChatChange(chat: id, revision: revision + 1)
+        var changed = false
+        if next.state != state { change.state = next.state; changed = true }
+        if next.isCut != isCut { change.isCut = next.isCut; changed = true }
+
+        // Entries leave only from the front (a long chat is trimmed); anything else is sent again from where it differs.
+        let dropped = next.entries.first.map { first in entries.firstIndex { $0.id == first.id } ?? entries.count } ?? entries.count
+        if dropped > 0 { change.dropped = dropped; changed = true }
+        let old = entries.dropFirst(dropped)
+        var same = 0
+        for (a, b) in zip(old, next.entries) {
+            guard a == b else { break }
+            same += 1
+        }
+        guard same < old.count || same < next.entries.count else { return changed ? change : nil }
+        if old.count == next.entries.count, same == old.count - 1, let last = old.last, let new = next.entries.last,
+           let grew = last.growth(to: new) {
+            change.grew = grew
+        } else {
+            change.from = same
+            change.entries = Array(next.entries.dropFirst(same))
+        }
+        return change
+    }
+
+    /// False: it doesn't fit (a change is missing), and nothing was changed.
+    @discardableResult
+    nonisolated public mutating func apply(_ change: RemoteChatChange) -> Bool {
+        guard change.chat == id, change.revision == revision + 1 else { return false }
+        var entries = entries
+        if let dropped = change.dropped {
+            guard (0...entries.count).contains(dropped) else { return false }
+            entries.removeFirst(dropped)
+        }
+        if let from = change.from {
+            guard (0...entries.count).contains(from) else { return false }
+            entries.removeSubrange(from...)
+            entries += change.entries ?? []
+        }
+        if let grew = change.grew {
+            guard !entries.isEmpty else { return false }
+            entries[entries.count - 1].text += grew
+        }
+        self.entries = entries
+        if let state = change.state { self.state = state }
+        if let isCut = change.isCut { self.isCut = isCut }
+        revision = change.revision
+        return true
+    }
+}
+
+extension RemoteEntry {
+    /// The text `next` has more than this entry, when that is all that differs.
+    nonisolated func growth(to next: RemoteEntry) -> String? {
+        // By bytes: a letter can join the one before it ("e" + an accent), and the whole must still come out the same.
+        guard next.text.utf8.count > text.utf8.count, next.text.utf8.starts(with: text.utf8) else { return nil }
+        var same = next
+        same.text = text
+        guard same == self else { return nil }
+        return String(next.text.utf8.dropFirst(text.utf8.count))
+    }
+
+    nonisolated func fitted() -> RemoteEntry {
+        var entry = self
+        entry.text = RemoteWire.clipped(text, to: RemoteWire.maxTextCharacters)
+        if var activity = entry.activity {
+            activity.thought = RemoteWire.clipped(activity.thought, to: RemoteWire.maxToolCharacters)
+            activity.tools = activity.tools.map { $0.fitted() }
+            entry.activity = activity
+        }
+        // A card is JSON: half of one is none. The words in `text` stay.
+        if let card, card.utf8.count > RemoteWire.maxTextCharacters { entry.card = nil }
+        return entry
+    }
+
+    /// About how much of a line it takes.
+    nonisolated var roughBytes: Int {
+        var bytes = 80
+        for part in [text, card, context, activity?.thought] { bytes += part?.utf8.count ?? 0 }
+        for file in files ?? [] { bytes += file.utf8.count + 4 }
+        for tool in activity?.tools ?? [] { bytes += tool.roughBytes }
+        return bytes
+    }
+}
+
+extension RemoteTool {
+    nonisolated func fitted() -> RemoteTool {
+        var tool = self
+        let limit = RemoteWire.maxToolCharacters
+        tool.title = RemoteWire.clipped(title, to: 1_000)
+        tool.detail = detail.map { RemoteWire.clipped($0, to: limit) }
+        tool.output = output.map { RemoteWire.clipped($0, to: limit) }
+        tool.paths = paths.map { Array($0.prefix(20)) }
+        tool.changes = changes.map { changes in
+            changes.prefix(8).map { change in
+                Change(path: change.path, old: change.old.map { RemoteWire.clipped($0, to: limit) }, new: RemoteWire.clipped(change.new, to: limit))
+            }
+        }
+        return tool
+    }
+
+    nonisolated var roughBytes: Int {
+        var bytes = 120
+        for part in [title, detail, output, summary] { bytes += part?.utf8.count ?? 0 }
+        for path in paths ?? [] { bytes += path.utf8.count + 4 }
+        for change in changes ?? [] {
+            for part in [change.path, change.old, change.new] { bytes += 20 + (part?.utf8.count ?? 0) }
+        }
+        return bytes
+    }
+}
+
+extension RemoteChatState {
+    nonisolated func fitted() -> RemoteChatState {
+        var state = self
+        state.waiting = waiting.prefix(20).map { RemoteWire.clipped($0, to: RemoteWire.maxToolCharacters) }
+        // What is asked is never cut: a permission is answered on what it shows. Its long output isn't part of the question.
+        state.ask?.tool.output = ask?.tool.output.map { RemoteWire.clipped($0, to: RemoteWire.maxToolCharacters) }
+        return state
+    }
+}
+
+/// Which presses were already done, so one sent twice (the connection dropped before the answer) is done once.
+nonisolated public struct RemotePresses: Sendable {
+    private var answers: [String: String?] = [:]
+    private var order: [String] = []
+    private var limit: Int
+
+    public init(limit: Int = 500) { self.limit = max(1, limit) }
+
+    /// Outer nil: not done yet. Inner: the problem it was answered with (nil: it went well).
+    public func answer(to id: String) -> String?? { answers[id] }
+
+    public mutating func note(_ id: String, problem: String?) {
+        if answers.updateValue(problem, forKey: id) == nil { order.append(id) }
+        while order.count > limit { answers.removeValue(forKey: order.removeFirst()) }
+    }
+}
