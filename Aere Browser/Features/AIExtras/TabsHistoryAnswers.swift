@@ -229,7 +229,7 @@ final class TabsHistoryAnswerEngine {
                 // (2026-12-21) A time phrase already narrows the pages; without one, a page found only by meaning must also
                 // share a word of the subject ("do i need to pay for …" listed an unrelated page named "Ask").
                 found = text + scored.filter { $0.score >= best - Self.scoreWindow }.map(\.hit)
-                    .filter { windowed || MeaningMatch.sharesSubject(parsed.content, title: $0.title) }
+                    .filter { windowed || MeaningMatch.sharesSubject(parsed.content, title: $0.title, url: $0.url) }
             }
             var seen = Set<String>()
             for hit in found {

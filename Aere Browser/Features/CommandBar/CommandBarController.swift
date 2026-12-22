@@ -149,8 +149,11 @@ struct CommandBarSuggestion: Equatable {
                 return nil
             }
             if title.hasPrefix(folded) { return 3 }
-            if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
-            if command.keywords.contains(where: startsWith) { return mentionRank }
+            let begun = command.keywords.filter { $0.hasPrefix(lowered) }
+            // (2026-12-21) One everyday word that only opens a longer alias is a search: "the" is not Edit Space Colour
+            // ("theme colour"), "some" not Report a Bug ("something went wrong"). "hist" and "clear hist" still are names.
+            if begun.contains(where: { !$0.contains(" ") }) || (!begun.isEmpty && lowered.contains(" ")) { return 4 }
+            if !begun.isEmpty || command.keywords.contains(where: startsWith) { return mentionRank }
             return nil
         }
         let ranked = commands.enumerated().compactMap { index, command in rank(command).map { (command, $0, index) } }
@@ -158,22 +161,9 @@ struct CommandBarSuggestion: Equatable {
         func commandRow(_ command: AppCommand) -> CommandBarSuggestion {
             CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open", action: .command(command))
         }
-        // (2026-12-21) Only a command the text names, or starts to name, may sit above the search. One it merely mentions
-        // ("canvas login") goes under it.
-        let named = ranked.filter { $0.1 < mentionRank }
-        // (2026-12-13) "yt cats": a site-search keyword, a space and words searches that site straight away (no Tab).
-        // It goes above the commands the text matches loosely ("w" + words is not Write a Note), but below a command whose
-        // exact title or exact alias is the whole text, which still runs.
-        if let row = siteSearchRow(for: query, in: siteSearches) {
-            results += named.filter { $0.1 <= 1 }.map { commandRow($0.0) }
-            results.append(row)
-            results += named.filter { $0.1 > 1 }.map { commandRow($0.0) }
-        } else {
-            results += named.map { commandRow($0.0) }
-        }
         // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
         // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
-        // address the user visits it at, as the first row (Firefox's origin autofill; HistorySuggestions.swift).
+        // address the user visits it at, above the search (Firefox's origin autofill; HistorySuggestions.swift).
         let pages = HistorySuggestions.clean(history)
         var offered = Set<String>()
         // (2026-12-13) A word searched first (`deploy.sh`) opens first only when History has that exact site, never one
@@ -183,13 +173,29 @@ struct CommandBarSuggestion: Equatable {
             guard let searchFirst else { return top }
             return HistorySuggestions.site(of: top.url) == HistorySuggestions.site(of: searchFirst) ? top : nil
         }
-        if let top {
+        // (2026-12-21) Only what the text names, or starts to name, may sit above the search: a command, or a visited site.
+        // A command the text merely mentions ("canvas login") goes under it.
+        let exact = ranked.filter { $0.1 <= 1 }.map { commandRow($0.0) }
+        let started = ranked.filter { $0.1 > 1 && $0.1 < mentionRank }.map { commandRow($0.0) }
+        // (2026-12-13) "yt cats": a site-search keyword, a space and words searches that site straight away (no Tab).
+        // It goes above the commands the text matches loosely ("w" + words is not Write a Note), but below a command whose
+        // exact title or exact alias is the whole text, which still runs.
+        if let row = siteSearchRow(for: query, in: siteSearches) {
+            results += exact + [row] + started
+        } else if let top {
             var address = top.url.absoluteString
             if address.hasSuffix("/") { address.removeLast() }
-            results.append(CommandBarSuggestion(kind: .address, title: address, subtitle: "Open",
-                                                action: .open(top.url), pageURL: top.url))
+            let row = CommandBarSuggestion(kind: .address, title: address, subtitle: "Open", action: .open(top.url),
+                                           pageURL: top.url)
             offered.insert(HistorySuggestions.pageKey(top.url))
-        } else if let url = AddressResolver.url(from: query) ?? openedName {
+            // (2026-12-21) "git" opens a visited github.com, not New Feed Folder from GitHub (whose alias it starts), and so
+            // does "github", an alias too: the site has that very name. Any other whole name still runs its command.
+            let named = HistorySuggestions.site(of: top.url).hasPrefix(lowered + ".") && ranked.first?.1 != 0
+            results += named ? [row] + exact + started : exact + [row] + started
+        } else {
+            results += exact + started
+        }
+        if top == nil, let url = AddressResolver.url(from: query) ?? openedName {
             // (Decisions 2026-12-13) `openedName`: a name searched first that this profile opened before opens first.
             results.append(CommandBarSuggestion(kind: .address, title: url.absoluteString, subtitle: "Open",
                                                 action: .open(url)))
@@ -289,8 +295,11 @@ struct CommandBarSuggestion: Equatable {
         // (2026-12-21) Only pages that also share a word of the subject: by the score alone, "do i need to pay for …" listed
         // old searches about something else.
         if pages.count < 3 {
-            let related = meaning.filter { !HistorySuggestions.isPassThrough($0) && MeaningMatch.sharesSubject(query, title: $0.title) }
-            for hit in related.prefix(3) where !offered.contains(HistorySuggestions.pageKey(hit.url)) {
+            let related = meaning.filter {
+                !offered.contains(HistorySuggestions.pageKey($0.url)) && !HistorySuggestions.isPassThrough($0)
+                    && MeaningMatch.sharesSubject(query, title: $0.title, url: $0.url)
+            }
+            for hit in related.prefix(3) {
                 guard results.count < maxRows + maxWebSuggestionRows else { break }
                 offered.insert(HistorySuggestions.pageKey(hit.url))
                 let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title

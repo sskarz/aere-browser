@@ -752,7 +752,10 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertTrue(marked?.subtitle.contains("by meaning") ?? false)
             XCTAssertLessThanOrEqual(suggestions.filter(\.isMeaningMatch).count, 3)
             // (2026-12-21) Found by meaning alone, with no word in common: only the History card offers it.
-            let alone = try await commandBarRows(for: "cycling routes", window: window)
+            _ = try await commandBarRows(for: "cycling routes", window: window)
+            _ = await waitUntil { (try? self.browser.commandBar.isQueryingHistory) == false }
+            try? await Task.sleep(for: .milliseconds(600))  // the meaning pass runs after the text matches
+            let alone = readRows()
             XCTAssertFalse(alone.contains { $0.title == "Bike paths in Lisbon" }, "\(alone)")
         }
         try await scenario("HistoryIndexSmokeE2ETests.testHistoryCardByMeaningToggleAndMissingAssetsNotice") {

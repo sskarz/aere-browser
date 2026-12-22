@@ -132,18 +132,22 @@ nonisolated enum MeaningMatch {
         "anyone", "something", "without", "between", "before", "after", "take", "long", "new", "free", "am", "they", "them",
     ]
 
-    /// (2026-12-21) Whether `text` and a page's title have a word of the subject in common. The Command Bar needs it for a
-    /// History page found by meaning that nobody asked for: on the real embedder a similar score says little (32 everyday
-    /// searches over 30 pages gave 9 right rows and 75 wrong ones, wrong pairs up to 0.889, right ones from 0.79, and no
-    /// cut-off tells them apart). The History card's "By meaning" search, which the user turns on, keeps every match.
-    static func sharesSubject(_ text: String, title: String) -> Bool {
+    /// (2026-12-21) Whether `text` and a page (its title and address words, what it is indexed by) have a word of the subject in
+    /// common. The Command Bar needs it for a History page found by meaning that nobody asked for: on the real embedder a
+    /// similar score says little (32 everyday searches over 30 pages gave 9 right rows and 75 wrong ones, wrong pairs up to
+    /// 0.889, right ones from 0.79, and no cut-off tells them apart). The History card's "By meaning" search, which the user
+    /// turns on, keeps every match.
+    static func sharesSubject(_ text: String, title: String, url: URL) -> Bool {
         let subject = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
             .filter { !fillerWords.contains($0) && !AnswerQuestion.stopWords.contains($0) }.joined(separator: " ")
-        var name = title
-        // "flights to rome - Google Search": the engine's name is not what that page was about.
+        let subjectWords = words(subject)
+        // Text without spaces between words (Japanese, Chinese) can't be compared this way: the score decides alone.
+        if subject.unicodeScalars.contains(where: { $0.properties.isIdeographic || (0x3040...0x30FF).contains($0.value) }) { return true }
+        var page = HistoryIndexText.titleText(title: title, url: url)
+        // "flights to rome - Google Search": the search engine's name is not what that page was about.
         if let dash = title.range(of: " - ", options: .backwards), title.lowercased().hasSuffix(" search") {
-            name = String(title[..<dash.lowerBound])
+            page = String(title[..<dash.lowerBound])
         }
-        return !words(subject).isDisjoint(with: words(name))
+        return !subjectWords.isDisjoint(with: words(page))
     }
 }

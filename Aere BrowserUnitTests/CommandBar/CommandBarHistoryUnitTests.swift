@@ -199,15 +199,37 @@ final class CommandBarHistoryUnitTests: AereUnitTestCase {
                                                     searchTemplate: Self.template, meaning: found)
         XCTAssertEqual(list.map(\.title), [question, "Control iPhone by voice with Skydive", "ChatGPT plans and pricing"], describe(list))
         XCTAssertEqual(list.map(\.isMeaningMatch), [false, true, true])
-        for (text, title, shares) in [
-            ("flight booking", "Hotel booking confirmation", true), ("cheap flights", "Flight to Lisbon", true),
-            ("how much does it cost", "how much have i spent - Google Search", false),
-            ("delete google account", "cookie dough - Google Search", false),
-            ("google account", "Google Account help", true), ("search the web", "webkit search", false),
-            ("", "Anything", false), ("what is it", "What is it", false),
+        for (text, title, address, shares) in [
+            ("flight booking", "Hotel booking confirmation", "https://a.test/", true),
+            ("cheap flights", "Flight to Lisbon", "https://a.test/", true),
+            ("how much does it cost", "how much have i spent - Google Search", "https://www.google.com/search", false),
+            ("delete google account", "cookie dough - Google Search", "https://www.google.com/search", false),
+            ("google account", "Help", "https://support.google.com/accounts", true),
+            ("skydive pricing", "Plans", "https://skydive.dev/", true),
+            ("skydive pricing", "", "https://a.test/skydive", true),
+            ("skydive pricing", "Plans", "https://a.test/", false),
+            ("東京 天気", "東京の天気予報", "https://a.test/", true),
+            ("", "Anything", "https://a.test/", false), ("what is it", "What is it", "https://a.test/", false),
         ] {
-            XCTAssertEqual(MeaningMatch.sharesSubject(text, title: title), shares, "\(text) / \(title)")
+            XCTAssertEqual(MeaningMatch.sharesSubject(text, title: title, url: URL(string: address)!), shares, "\(text) / \(title)")
         }
+    }
+
+    /// (2026-12-21) The start of a visited site beats a command it only starts an alias of, and a site of exactly that name
+    /// beats an alias too ("github"); any other whole name still runs its command. Search is right after them.
+    func testAVisitedSiteComesBeforeCommandsTheTextOnlyStarts() {
+        func list(_ text: String, _ visited: [HistoryHit]) -> [CommandBarSuggestion] {
+            CommandBarSuggestion.suggestions(for: text, entries: [], spaces: [], history: visited,
+                                             searchTemplate: Self.template, commands: AppCommand.allCases)
+        }
+        let github = [hit("https://github.com/acme/app", "acme/app", frecency: 9)]
+        for typed in ["git", "github", "github.com"] {
+            XCTAssertEqual(list(typed, github).first?.action, .open(URL(string: "https://github.com/")!), describe(list(typed, github)))
+        }
+        XCTAssertEqual(list("github", []).first?.action, .command(.newGitHubLiveFolder), "Not visited: the alias runs")
+        let printables = [hit("https://printables.com/", "Printables", frecency: 9)]
+        XCTAssertEqual(list("print", printables).prefix(2).map(\.kind), [.command, .address], describe(list("print", printables)))
+        XCTAssertEqual(list("printa", printables).prefix(2).map(\.kind), [.address, .search], describe(list("printa", printables)))
     }
 
     func testAnOpenTabHidesTheSamePageInHistoryWhateverItsScheme() {

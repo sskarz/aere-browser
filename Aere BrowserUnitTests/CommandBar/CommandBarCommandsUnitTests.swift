@@ -62,6 +62,12 @@ final class CommandBarCommandsUnitTests: AereUnitTestCase {
             XCTAssertEqual(commandIn(list.dropFirst().first), expected, "\(typed): \(describe(list))")
         }
         XCTAssertEqual(commandIn(rows("capture whole").first), .captureWholePage, "The start of a name still runs it")
+        XCTAssertEqual(commandIn(rows("clear hist").first), .clearBrowsingData, "…and the start of a longer alias")
+        // One everyday word that only opens a longer alias ("theme colour", "something went wrong") is a search.
+        for typed in ["the", "some", "weak", "get", "inst"] {
+            XCTAssertEqual(rows(typed).first?.kind, .search, "\(typed): \(describe(rows(typed)))")
+            XCTAssertTrue(rows(typed).contains { $0.kind == .command }, "Still offered under it: \(typed)")
+        }
         XCTAssertEqual(commandIn(rows("canvas").first), .newEasel)
         XCTAssertEqual(commandIn(rows("hist").first), .showHistory, "A prefix still runs it")
         XCTAssertEqual(commandIn(rows("easels").first), .newEasel, "A plural still runs it")
@@ -233,10 +239,12 @@ final class CommandBarCommandsUnitTests: AereUnitTestCase {
         // The search engine's suggestions go under leading answers, and the first row is the typed text's own search.
         let suggested = list(question, leads: true, ask: ask, web: ["skydive pricing"])
         XCTAssertEqual(suggested.map(\.kind), [.search, .askAI, .tabAnswer, .historyAnswer, .searchSuggestion], describe(suggested))
-        // A leading answer still replaces the plain row of the same tab, and commands the text mentions sit above the answers.
+        // A leading answer replaces the plain row of the same tab ("voice skydive" matches its title).
+        let plain = list("voice skydive", leads: true, ask: ask)
+        XCTAssertEqual(plain.filter { $0.action == .switchTab(tab) }.map(\.kind), [.tabAnswer], describe(plain))
+        // Commands the text mentions sit between Ask and the answers.
         let both = list("history skydive", leads: true, ask: ask)
         XCTAssertEqual(both.prefix(2).map(\.kind), [.search, .askAI], describe(both))
-        XCTAssertEqual(both.filter { $0.action == .switchTab(tab) }.map(\.kind), [.tabAnswer], describe(both))
         XCTAssertEqual(both.lastIndex { $0.kind == .command }.map { $0 + 1 }, both.firstIndex { $0.kind == .tabAnswer }, describe(both))
     }
 
