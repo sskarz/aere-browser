@@ -20,3 +20,8 @@
 2026-12-22 04:57:43 end launch-r2 exit 0
 2026-12-22 04:58:45 start speedometer-r2: free memory 82 %, swap 0.25M
 2026-12-22 05:07:42 end speedometer-r2 exit 0
+2026-12-22 05:08:43 start launch-r3: free memory 82 %, swap 0.25M
+2026-12-22 05:18:28 end launch-r3 exit 0
+2026-12-22 05:19:29 start speedometer-r3: free memory 82 %, swap 0.25M
+2026-12-22 05:33:59 end speedometer-r3 exit 0
+2026-12-22 05:33:59 steps done: launch-r1 speedometer-r1 launch-r2 speedometer-r2 launch-r3 speedometer-r3

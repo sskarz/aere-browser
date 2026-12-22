@@ -1,5 +1,5 @@
 {
- "written": "2026-12-22T05:07:57",
+ "written": "2026-12-22T05:34:12",
  "browsers": [
   "aere",
   "safari",
@@ -19,58 +19,58 @@
    "unit": "ms",
    "browsers": {
     "aere": {
-     "median": 527.45,
-     "min": 525.2,
+     "median": 525.2,
+     "min": 525.1,
      "max": 529.7,
-     "n": 2
+     "n": 3
     },
     "safari": {
-     "median": 954.55,
+     "median": 956.4,
      "min": 936.3,
      "max": 972.8,
-     "n": 2
+     "n": 3
     },
     "chrome": {
-     "median": 665.55,
+     "median": 766.5,
      "min": 564.6,
-     "max": 766.5,
-     "n": 2
+     "max": 782.9,
+     "n": 3
     },
     "firefox": {
-     "median": 1078.65,
-     "min": 1068.5,
+     "median": 1068.5,
+     "min": 1064.3,
      "max": 1088.8,
-     "n": 2
+     "n": 3
     },
     "zen": {
-     "median": 1219.8,
+     "median": 1227.6,
      "min": 1174.3,
      "max": 1265.3,
-     "n": 2
+     "n": 3
     },
     "helium": {
-     "median": 771.9,
+     "median": 777.9,
      "min": 765.9,
-     "max": 777.9,
-     "n": 2
+     "max": 946.9,
+     "n": 3
     },
     "ardia": {
-     "median": 1903.55,
-     "min": 1894.3,
+     "median": 1894.3,
+     "min": 1873.8,
      "max": 1912.8,
-     "n": 2
+     "n": 3
     },
     "dia": {
-     "median": 1360.35,
+     "median": 1356.9,
      "min": 1349.5,
      "max": 1371.2,
-     "n": 2
+     "n": 3
     },
     "aside": {
-     "median": 2388.1,
+     "median": 2390.8,
      "min": 2385.4,
-     "max": 2390.8,
-     "n": 2
+     "max": 2395.5,
+     "n": 3
     }
    },
    "notes": {}
@@ -81,58 +81,58 @@
    "unit": "ms",
    "browsers": {
     "aere": {
-     "median": 487.05,
+     "median": 487.0,
      "min": 425.8,
      "max": 529.7,
-     "n": 4
+     "n": 6
     },
     "safari": {
-     "median": 954.55,
+     "median": 956.4,
      "min": 936.3,
      "max": 972.8,
-     "n": 2
+     "n": 3
     },
     "chrome": {
      "median": 526.45,
      "min": 469.2,
-     "max": 766.5,
-     "n": 4
+     "max": 782.9,
+     "n": 6
     },
     "firefox": {
      "median": 1078.65,
      "min": 913.9,
      "max": 1133.9,
-     "n": 4
+     "n": 6
     },
     "zen": {
-     "median": 1194.25,
+     "median": 1214.2,
      "min": 1174.3,
-     "max": 1214.2,
-     "n": 2
+     "max": 1227.6,
+     "n": 3
     },
     "helium": {
      "median": 638.35,
      "min": 496.8,
-     "max": 777.9,
-     "n": 4
+     "max": 946.9,
+     "n": 6
     },
     "ardia": {
-     "median": 1221.75,
+     "median": 1212.2,
      "min": 548.5,
      "max": 1912.8,
-     "n": 4
+     "n": 6
     },
     "dia": {
-     "median": 1360.35,
+     "median": 1356.9,
      "min": 1349.5,
      "max": 1371.2,
-     "n": 2
+     "n": 3
     },
     "aside": {
      "median": 2269.55,
-     "min": 2112.4,
-     "max": 2390.8,
-     "n": 4
+     "min": 2111.0,
+     "max": 2395.5,
+     "n": 6
     }
    },
    "notes": {}
@@ -143,40 +143,40 @@
    "unit": "ms",
    "browsers": {
     "aere": {
-     "median": 462.1,
+     "median": 456.7,
      "min": 442.3,
      "max": 481.9,
-     "n": 2
+     "n": 3
     },
     "chrome": {
-     "median": 478.75,
+     "median": 475.6,
      "min": 469.2,
      "max": 488.3,
-     "n": 2
+     "n": 3
     },
     "firefox": {
-     "median": 1023.9,
+     "median": 1089.2,
      "min": 913.9,
      "max": 1133.9,
-     "n": 2
+     "n": 3
     },
     "helium": {
-     "median": 503.8,
+     "median": 502.7,
      "min": 496.8,
      "max": 510.8,
-     "n": 2
+     "n": 3
     },
     "ardia": {
-     "median": 548.85,
+     "median": 549.2,
      "min": 548.5,
-     "max": 549.2,
-     "n": 2
+     "max": 550.6,
+     "n": 3
     },
     "aside": {
-     "median": 2133.05,
-     "min": 2112.4,
+     "median": 2112.4,
+     "min": 2111.0,
      "max": 2153.7,
-     "n": 2
+     "n": 3
     }
    },
    "notes": {
@@ -191,58 +191,58 @@
    "unit": "ms",
    "browsers": {
     "aere": {
-     "median": 424.1,
-     "min": 423.6,
+     "median": 423.6,
+     "min": 414.2,
      "max": 424.6,
-     "n": 2
+     "n": 3
     },
     "safari": {
-     "median": 867.3,
+     "median": 868.4,
      "min": 850.5,
      "max": 884.1,
-     "n": 2
+     "n": 3
     },
     "chrome": {
-     "median": 624.75,
+     "median": 715.2,
      "min": 529.3,
      "max": 720.2,
-     "n": 2
+     "n": 3
     },
     "firefox": {
-     "median": 1007.4,
+     "median": 1006.6,
      "min": 995.4,
      "max": 1019.4,
-     "n": 2
+     "n": 3
     },
     "zen": {
-     "median": 1135.45,
+     "median": 1131.9,
      "min": 1115.6,
      "max": 1155.3,
-     "n": 2
+     "n": 3
     },
     "helium": {
-     "median": 751.0,
+     "median": 769.8,
      "min": 732.2,
-     "max": 769.8,
-     "n": 2
+     "max": 926.1,
+     "n": 3
     },
     "ardia": {
-     "median": 1880.45,
-     "min": 1869.6,
+     "median": 1869.6,
+     "min": 1863.3,
      "max": 1891.3,
-     "n": 2
+     "n": 3
     },
     "dia": {
-     "median": 1322.05,
-     "min": 1320.7,
+     "median": 1320.7,
+     "min": 1316.7,
      "max": 1323.4,
-     "n": 2
+     "n": 3
     },
     "aside": {
-     "median": 2357.6,
+     "median": 2347.3,
      "min": 2344.6,
      "max": 2370.6,
-     "n": 2
+     "n": 3
     }
    },
    "notes": {}
@@ -253,40 +253,40 @@
    "unit": "ms",
    "browsers": {
     "aere": {
-     "median": 402.6,
+     "median": 402.8,
      "min": 388.5,
      "max": 416.7,
-     "n": 2
+     "n": 3
     },
     "chrome": {
-     "median": 450.5,
-     "min": 445.5,
+     "median": 445.5,
+     "min": 432.4,
      "max": 455.5,
-     "n": 2
+     "n": 3
     },
     "firefox": {
-     "median": 970.1,
+     "median": 1039.3,
      "min": 858.3,
      "max": 1081.9,
-     "n": 2
+     "n": 3
     },
     "helium": {
-     "median": 451.8,
+     "median": 453.4,
      "min": 450.2,
-     "max": 453.4,
-     "n": 2
+     "max": 458.7,
+     "n": 3
     },
     "ardia": {
-     "median": 555.65,
-     "min": 554.9,
+     "median": 554.9,
+     "min": 530.1,
      "max": 556.4,
-     "n": 2
+     "n": 3
     },
     "aside": {
-     "median": 2106.4,
+     "median": 2084.3,
      "min": 2070.6,
      "max": 2142.2,
-     "n": 2
+     "n": 3
     }
    },
    "notes": {}
