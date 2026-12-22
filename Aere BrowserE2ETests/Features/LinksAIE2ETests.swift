@@ -734,11 +734,11 @@ final class LinksAIE2ETests: AereE2ETestCase {
             resetLinksAI()
             fixtureServer.clearRequests()
             let window = hiStart()
-            try await seed(sample)
+            try await seed(sample + [("/more/cycling-paths", "Cycling paths")])
             let tab = try await openTabAndWait(fixtureURL("/page-a?title=Cycling%20Open%20Tab"))
             _ = tab
             let storeRef = try store
-            _ = await waitUntilAsync { await storeRef.historyCount() >= 4 }
+            _ = await waitUntilAsync { await storeRef.historyCount() >= 5 }
             let rows = try await commandBarRows(for: "cycling lisbon", window: window, waitFor: "history")
             let kinds = rows.map(\.kind)
             XCTAssertTrue(rows.contains { $0.title == "Bike paths in Lisbon" }, "\(rows)")
@@ -752,9 +752,10 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertTrue(marked?.subtitle.contains("by meaning") ?? false)
             XCTAssertLessThanOrEqual(suggestions.filter(\.isMeaningMatch).count, 3)
             // (2026-12-21) Found by meaning alone, with no word in common: only the History card offers it.
+            // "Cycling paths" shares a word and arrives in the same pass, so once it shows the other one was left out.
             _ = try await commandBarRows(for: "cycling routes", window: window)
-            _ = await waitUntil { (try? self.browser.commandBar.isQueryingHistory) == false }
-            try? await Task.sleep(for: .milliseconds(600))  // the meaning pass runs after the text matches
+            let arrived = await waitUntil { self.readRows().contains { $0.title == "Cycling paths" } }
+            XCTAssertTrue(arrived, "\(readRows())")
             let alone = readRows()
             XCTAssertFalse(alone.contains { $0.title == "Bike paths in Lisbon" }, "\(alone)")
         }
