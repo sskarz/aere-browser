@@ -29,7 +29,7 @@ A tab of the window (`LearnWindowState`, `BrowserWindowController+Learn.swift`) 
 
 ## The five quick moves
 
-`PracticeWalk.swift`: Go anywhere (⌘T), Side by side, Sort the pile, Take a picture, Just the page. Each is over when its move was used, however it was done; nothing goes on by itself. A tab that a step needs comes back if it was closed. Without Group Tabs (on-device AI off or not there) there are four.
+`PracticeWalk.swift`: Go anywhere (⌘T), Side by side, Sort the pile, Take a picture, Just the page. Each is over when its move was used, however it was done; nothing goes on by itself. A tab that a step needs comes back if it was closed. On-device AI starts switched off; sorting is shown all the same, and its card says where to turn it on. Only where Group Tabs can never run (the Mac can't, or the person switched it off) there are four.
 
 They happen in a practice window (`openPracticeWindow(over:)`, `Workspace.practice`): a throwaway Space in memory, never stored, with made-up pages (`PracticePages.swift`) whose addresses end in `.example` and whose HTML is in the app, so nothing is asked from the network, their icons included. A page that is brought back (⇧⌘T, after a crash or a nap) is written again. Group Tabs there gives a written answer in place of the model's. Links from other apps never open in it, it is never restored, and closing it in any way ends the walk.
 

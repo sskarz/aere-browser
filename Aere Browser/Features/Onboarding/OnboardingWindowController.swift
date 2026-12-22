@@ -399,7 +399,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         cue.onOther = later
         cue.onClose = later
-        cue.show(CueCard(title: "Five quick moves?", text: "About a minute, in a practice Space. None of your own tabs are touched.",
+        cue.show(CueCard(title: AereAppController.shared.canPractiseSorting ? "Five quick moves?" : "Four quick moves?", text: "About a minute, in a practice Space. None of your own tabs are touched.",
                          button: "Show Me", other: "Maybe Later"))
     }
 

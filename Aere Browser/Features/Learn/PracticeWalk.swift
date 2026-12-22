@@ -25,10 +25,11 @@ final class PracticeWalk {
             }
         }
 
-        /// The steps of a walk; without Group Tabs (on-device AI isn't there or is off) there are four moves.
+        /// The steps of a walk; where Group Tabs can never run (this Mac can't, or it was switched off) there are four moves.
         static func all(canSort: Bool) -> [Step] { allCases.filter { $0 != .sort || canSort } }
 
-        func card(in steps: [Step]) -> CueCard {
+        /// `needsAI`: on-device AI is still off, so sorting works here but asks to be turned on in the person's own tabs.
+        func card(in steps: [Step], needsAI: Bool = false) -> CueCard {
             let moves = steps.filter { $0.move != nil }
             guard let move, let now = moves.firstIndex(of: self) else {
                 return CueCard(title: "That’s the lot",
@@ -37,6 +38,7 @@ final class PracticeWalk {
             }
             let text = switch self {
             case .split: "Drag this tab to the side of the page. Both stay open."
+            case .sort where needsAI: "One press puts loose tabs into named folders. For your own tabs, turn on On-Device AI in Settings."
             case .sort: "One press puts loose tabs into named folders. Undo is always there."
             case .shot: "Press these, then point at any part of the page and click."
             case .hide: "Tuck the sidebar away. Press again, or touch the edge, to get it back."
@@ -56,6 +58,7 @@ final class PracticeWalk {
     }
 
     let steps: [Step]
+    private let needsAI: Bool
     private(set) var step: Step
     private(set) var outcome: Outcome?
     private unowned let window: BrowserWindowController
@@ -69,9 +72,10 @@ final class PracticeWalk {
     /// How long things take: next to nothing under tests.
     private static var pace: TimeInterval { AereLaunchOptions.current.isXCTestHost ? 0.05 : 1 }
 
-    init(window: BrowserWindowController, canSort: Bool, onEnd: @escaping (Outcome) -> Void) {
+    init(window: BrowserWindowController, canSort: Bool, needsAI: Bool, onEnd: @escaping (Outcome) -> Void) {
         self.window = window
         self.onEnd = onEnd
+        self.needsAI = needsAI
         steps = Step.all(canSort: canSort)
         step = steps[0]
     }
@@ -97,7 +101,7 @@ final class PracticeWalk {
         layer.onGo = { [weak self] in self?.end(.finished) }
         layer.onOther = { [weak self] in self?.end(.learnMore) }
         layer.onClose = { [weak self] in self?.end(.left) }
-        layer.show(step.card(in: steps), target: { [weak self] in self?.target(of: step) },
+        layer.show(step.card(in: steps, needsAI: needsAI), target: { [weak self] in self?.target(of: step) },
                    way: { [weak self] in step == .split ? self.flatMap { $0.window.splitGlide(of: $0.tabToBring) } : nil })
         layer.onFollow = { [weak self] in self?.mend(step) }
         guard isAlreadyDone else { return }

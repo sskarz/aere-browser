@@ -150,7 +150,8 @@ extension BrowserWindowController {
         hideTidyNotices()
         stopWatchingForModelReady()
         let service = AereAppController.shared.aiService
-        if let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito && !workspace.isPractice) {
+        // (Learn Aere) Practising needs no model: the answer is written down (`PracticePage.sort`).
+        if !workspace.isPractice, let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito) {
             tidy.finish(.refused(AIService.code(failure)))
             showAINotice(failure)
             return

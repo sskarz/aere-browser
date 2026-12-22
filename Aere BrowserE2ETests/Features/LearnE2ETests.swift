@@ -179,12 +179,12 @@ final class LearnE2ETests: AereE2ETestCase {
         try await openTabAndWait(fixtureURL("/page-a"))
         let browser = try browser, home = try mainWindow(of: browser)
         let items = Set(browser.workspace.items.keys), selected = browser.selectedItemID
-        enableAI()
+        enableAI(false)  // as on a new Mac: sorting is shown all the same
 
         let practice = try XCTUnwrap(app.startFiveMoves()), window = try XCTUnwrap(practice.window)
         XCTAssertTrue(app.startFiveMoves() === practice, "Asked again: the same window")
         let walk = try XCTUnwrap(practice.learn.walk), layer = practice.cueCards
-        XCTAssertEqual(walk.steps, PracticeWalk.Step.all(canSort: walk.steps.contains(.sort)))
+        XCTAssertEqual(walk.steps, PracticeWalk.Step.all(canSort: true))
         func reached(_ step: PracticeWalk.Step, _ line: UInt = #line) async {
             let there = await waitUntil(timeout: 10) { walk.step == step && layer.isShowing && !layer.isCelebrating }
             XCTAssertTrue(there, "Expected \(step), at \(walk.step) (\(String(describing: layer.card?.title)))", line: line)
@@ -214,13 +214,12 @@ final class LearnE2ETests: AereE2ETestCase {
         layer.follow()
         XCTAssertTrue(layer.isCelebrating)
         XCTAssertEqual(layer.paperFrame, paper, "The card stays put for its stamp, not off to the next tab")
-        if walk.steps.contains(.sort) {
-            await reached(.sort)
-            XCTAssertNil(practice.currentSplitGroup)
-            practice.rootView.sidebar.tidyTabsButton.performClick(nil)
-            let sorted = await waitUntil(timeout: 10) { practice.workspace.todayFolders(in: practice.currentSpace).count == 3 }
-            XCTAssertTrue(sorted, "Three folders")
-        }
+        await reached(.sort)
+        XCTAssertEqual(layer.card?.text.contains("turn on On-Device AI"), true)
+        XCTAssertNil(practice.currentSplitGroup)
+        practice.rootView.sidebar.tidyTabsButton.performClick(nil)
+        let sorted = await waitUntil(timeout: 10) { practice.workspace.todayFolders(in: practice.currentSpace).count == 3 }
+        XCTAssertTrue(sorted, "Three folders")
         await reached(.shot)
         XCTAssertTrue(practice.perform(.captureRegion))
         let picking = await waitUntil { practice.capture.overlay?.window != nil }

@@ -27,13 +27,19 @@ extension AereAppController {
         guard let home = orderedBrowserControllers.first(where: { !$0.isIncognito }) ?? openBrowserWindow() else { return nil }
         if !launchOptions.isNonIntrusiveTesting { NSApp.activate() }
         let practice = openPracticeWindow(over: home)
-        let canSort = AereSettings.shared.aiFeatureSwitch(.tidyTabs) && aiService.refusal(for: .tidyTabs, isIncognito: false) == nil
-        let walk = PracticeWalk(window: practice, canSort: canSort) { [weak self, weak practice, weak home] outcome in
+        let needsAI = aiService.refusal(for: .tidyTabs, isIncognito: false) != nil
+        let walk = PracticeWalk(window: practice, canSort: canPractiseSorting, needsAI: needsAI) { [weak self, weak practice, weak home] outcome in
             self?.endFiveMoves(outcome, practice: practice, home: home)
         }
         practice.learn.walk = walk
         walk.start()
         return practice
+    }
+
+    /// On-device AI starts switched off, and sorting is worth knowing before it is on: only a Mac that can't run it, or a
+    /// person who switched Group Tabs off, is not shown it.
+    var canPractiseSorting: Bool {
+        AereSettings.shared.aiFeatureSwitch(.tidyTabs) && aiService.modelAvailability != .unavailable(.deviceNotEligible)
     }
 
     /// The practice window folds itself away and the person's own window is back.
