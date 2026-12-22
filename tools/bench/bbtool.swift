@@ -306,7 +306,16 @@ func checkFront() {
     guard let want = ProcessInfo.processInfo.environment["BB_FRONT_PID"], let pid = Int32(want) else { return }
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
     if front != pid { fail("frontmost app is pid \(front), not \(pid): input stopped") }
+    if let owner = systemDialogOwner { fail("a system dialog (\(owner)) is on screen: input stopped") }
 }
+
+/// A permission prompt takes the keyboard without becoming the frontmost app, so a Return key could answer it for the
+/// person. Looked up once per command: cheap, and the same for every browser.
+let systemDialogOwner: String? = {
+    let owners: Set<String> = ["UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "universalAccessAuthWarn"]
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { $0[kCGWindowOwnerName as String] as? String }.first { owners.contains($0) }
+}()
 
 func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     var flags: CGEventFlags = []

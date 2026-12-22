@@ -28,6 +28,9 @@ macOS refuses access to the profile folders of Safari, Chrome and Firefox; that 
 - Aere keeps at most 10 background tabs loaded by default. Its round 2 memory was 473 MB at 10 tabs and 491 MB at 20,
   so the 20-tab value was probably not like for like.
 - System audio is muted for every browser, the video power row included; the script checks it before each chunk.
+- A macOS permission prompt (Local Network, for a test build of Aere) was on screen when the run was due to start. Input
+  now stops while one is up, so no key can answer it. Launch and Speedometer send no keys, so they may run with it on
+  screen, for every browser alike; `with-prompt.txt` in the results lists those chunks. The other rows wait.
 - Not matched: Safari (no tab-sleep setting, no restore row), and each browser's own blocking (kept on purpose).
 
 ## Plan (`tools/bench/new-mini-run.sh`)
