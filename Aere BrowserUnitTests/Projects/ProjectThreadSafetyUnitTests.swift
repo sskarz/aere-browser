@@ -125,3 +125,23 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         XCTAssertFalse(AereProjects.isThreadScratchName("project-0a1b2c"))
     }
 }
+
+/// (2026-12-18, thread safety PR 2) How a thread's branch check reads, and what the person's fix request asks.
+@MainActor
+final class ProjectThreadMergeUnitTests: AereUnitTestCase {
+    func testACheckReadsInOneLine() {
+        XCTAssertEqual(ProjectThreadMerge.Check(target: "main", ahead: 2, conflicts: []).line, "Merges cleanly into main")
+        XCTAssertEqual(ProjectThreadMerge.Check(target: "main", ahead: 1, conflicts: ["a", "b", "c", "d"]).line,
+                       "Conflicts with main in a, b, c, …")
+        let both = ProjectThreadMerge.Check(target: "dev", ahead: 1, conflicts: [], others: [("t2", ["App.tsx"]), ("t4", ["x", "y"])])
+        XCTAssertEqual(both.line, "Merges cleanly into dev; conflicts with t2 in App.tsx, t4 in x, y")
+        XCTAssertNotEqual(both, ProjectThreadMerge.Check(target: "dev", ahead: 1, conflicts: []), "a new clash counts as a change")
+    }
+
+    func testTheFixRequestNamesTheBranchAndFiles() {
+        let source = ProjectThreadMerge.Source(root: URL(fileURLWithPath: "/tmp/recipes"), branch: "aere/claude-3f2a", label: "t2")
+        XCTAssertEqual(ProjectThreadMerge.fixRequest(source, target: "main", files: ["README.md"]),
+                       "Your branch aere/claude-3f2a conflicts with main in README.md. Merge main into your branch, fix the conflicts, "
+                           + "commit, and report when it merges cleanly.")
+    }
+}

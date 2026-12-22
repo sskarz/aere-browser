@@ -745,6 +745,15 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Thread safety PR 2) Words Aere suggests the person send (Ask tN to Fix Conflicts): put in the box, before what is
+    /// typed, for the person to read, change and send. Never sent by Aere.
+    func suggestInBox(_ text: String) {
+        // (Review) Asked twice: in the box once.
+        if draftToRestore?.text.contains(text) == true { return }
+        draftToRestore = (draftToRestore.map { $0.text + "\n" + text } ?? text, draftToRestore?.files ?? [])
+        onChange?(.queue)
+    }
+
     /// The pane takes the text and files to put back into the box.
     func takeDraftToRestore() -> (text: String, files: [AgentPaneAttachment])? {
         defer { draftToRestore = nil }
@@ -3007,6 +3016,8 @@ final class AgentPaneChat {
             }
         case .toolCall(let raw):
             let call = Self.bounded(raw)
+            // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
+            if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
             defer { claimAwaitingCards(); queueSawStep(call) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
@@ -3021,6 +3032,8 @@ final class AgentPaneChat {
             }
         case .toolCallUpdate(let raw):
             let call = Self.bounded(raw)
+            // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
+            if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
             defer { claimAwaitingCards(); queueSawStep(call) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
