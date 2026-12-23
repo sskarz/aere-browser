@@ -90,7 +90,7 @@ function hasPointerCursor(node) {
 // would overflow the JavaScript stack on a 10,000-deep page. Real pages stay far below it.
 const MAX_DOM_DEPTH = 1200;
 
-function generateAriaTree(rootElement) {
+function generateAriaTree(rootElement, keepLines) {
   let nextKey = 0;
   const visited = new Set();
   const nameSourceElements = new Map();
@@ -114,6 +114,11 @@ function generateAriaTree(rootElement) {
       computeRef(node);
       return node;
     }
+    // (2026-12-23) A line break is a space in the words around it, not a thing of its own ("Main St<br>Oslo" read "Main StOslo").
+    if (element.nodeName === 'BR') return null;
+    // Text mode: code keeps its lines (`keepLines`), unless there are fields in it.
+    if (keepLines && element.nodeName === 'PRE' && !element.isContentEditable && !element.querySelector('input,textarea,select,button,iframe,[contenteditable]'))
+      return { role: 'preformatted', name: '', children: [], props: {}, box: computeBox(element), receivesPointerEvents: true, active, el: element };
     let role = getAriaRole(element) || 'generic';
     // (M18 finish) A <details>'s own <summary> is its disclosure button (what WebKit and the other engines expose to
     // assistive tech); Playwright's role table leaves it out, so it had no ref and a closed <details> could not be
@@ -220,7 +225,7 @@ function generateAriaTree(rootElement) {
       }
       ariaNode.children.push(childAriaNode);
     }
-    if (!(childAriaNode && (childAriaNode.editable || childAriaNode.role === 'iframe')))
+    if (!(childAriaNode && (childAriaNode.editable || childAriaNode.role === 'iframe' || childAriaNode.role === 'preformatted')))
       processElement(childAriaNode || ariaNode, element, ariaChildren, visible, level);
     if (elementInfo) {
       for (const contributor of nameSourceElements.get(childAriaNode) || []) {
@@ -974,7 +979,7 @@ function plainNode(node, depth, out, ctx) {
         value = inside.filter(l => l.marker === undefined).map(l => l.s).join(' ') || el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow') || '';
       }
     }
-    push(node.name && node.name !== value ? node.name + ': ' + value : value);
+    push(node.name && node.name !== value && !ctx.valueOnly ? node.name + ': ' + value : value);
     return;
   }
   const words = node.children.filter(c => typeof c === 'string').join(' ');
@@ -998,6 +1003,10 @@ function renderNode(node, depth, out, ctx) {
     ctx.frames.push({ marker: index, path, x: left, y: top, width: node.el.clientWidth, height: node.el.clientHeight });
     out.push({ d: depth, s: (ctx.plain ? 'frame' : ctx.prefix + ref + ' iframe') + (node.name ? ' ' + quote(node.name, ctx.uncapped ? 0 : NAME_CAP) : '') + ':', el: node.el, node });
     out.push({ d: depth + 1, s: '\u0001F' + index, marker: index });
+    return;
+  }
+  if (role === 'preformatted') {
+    for (const line of String(node.el.innerText || '').replace(/\s+$/, '').split('\n')) out.push({ d: depth, s: line.trimEnd(), el: node.el, text: true });
     return;
   }
   if (ctx.depthLimit && depth > ctx.depthLimit) return;
@@ -1112,7 +1121,11 @@ function renderNode(node, depth, out, ctx) {
       ((role === 'group' || role === 'region') && !node.name)) {
     // A node whose only text became its name (the distiller drops a single child equal to the name) still says it,
     // generic included (#1551: every closed <details>' summary text vanished from overview reads).
-    if (!node.children.length && node.name) { pushText(node.name, node.el, depth, out, ctx); return; }
+    if (!node.children.length && node.name) {
+      // Text mode: the tip of something that shows nothing isn't on the page.
+      if (ctx.plain && !node.el.shadowRoot && !normalizeWhiteSpace(node.el.textContent || '')) return;
+      pushText(node.name, node.el, depth, out, ctx); return;
+    }
     renderChildren(node, depth, out, ctx);
     return;
   }
@@ -1219,12 +1232,12 @@ function linesToText(lines, baseDepth) {
   return out.join('\n');
 }
 
-function treeFor(root) {
-  return generateAriaTree(root);
+function treeFor(root, ctx) {
+  return generateAriaTree(root, !!ctx && ctx.plain);
 }
 
 function renderRoot(root, ctx, topFold) {
-  const tree = treeFor(root);
+  const tree = treeFor(root, ctx);
   const lines = [];
   const top = tree.root;
   // The root fragment's own children (the element itself is the first and only child unless it was unwrapped).
@@ -1276,6 +1289,17 @@ function fileStart(pre, ctx) {
   return shown.join('\n');
 }
 
+// An element's own words, without what a password, card or code editor in it holds.
+function shownText(el) {
+  let text = normalizeWhiteSpace(el.innerText || el.textContent || '');
+  for (const editor of [el, ...el.querySelectorAll('[contenteditable],[role="textbox"]')]) {
+    if (editor.nodeName === 'INPUT' || editor.nodeName === 'TEXTAREA' || !editor.isContentEditable || !isSecretField(editor)) continue;
+    const secret = normalizeWhiteSpace(editor.innerText || editor.textContent || '');
+    if (secret) text = text.split(secret).join('(hidden)');
+  }
+  return text;
+}
+
 function snapshot(options) {
   options = options || {};
   bump(options.floor);
@@ -1295,7 +1319,7 @@ function snapshot(options) {
     if (!el) return { stale: true, nearest: nearest(ref), counter };
     if (ref[0] === 'x') {
       if (el === file) return { text: fileText(ref), counter, path: ctx.path, frames: [] };
-      const words = normalizeWhiteSpace(el.innerText || el.textContent || ''), cap = ctx.plain || ctx.uncapped ? TEXT_CAP : 20000;
+      const words = shownText(el), cap = ctx.plain || ctx.uncapped ? TEXT_CAP : 20000;
       return { text: cleanLine(words.slice(0, cap)) + (words.length > cap ? '\n(text cut at ' + cap + ' characters)' : ''), counter, path: ctx.path, frames: [] };
     }
     if (el.localName === 'select') ctx.wholeLists = true;
@@ -1309,7 +1333,7 @@ function snapshot(options) {
       const mains = Array.from(D.qsa(doc, 'main, [role="main"]')).filter(e => isElementVisible(e) && !isElementHiddenForAria(e));
       if (mains.some(e => normalizeWhiteSpace(e.innerText || '').length >= MAIN_ENOUGH)) ctx.leftOut = [];
     }
-    lines = modal ? (() => { const out = []; const tree = treeFor(modal); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; })()
+    lines = modal ? (() => { const out = []; const tree = treeFor(modal, ctx); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; })()
                   : renderRoot(root, ctx, true);
   }
   uncutWhenShort(lines, ctx);
@@ -1370,10 +1394,12 @@ function plainWords(node, ctx, between) {
 }
 // Column names: said once each, col3 for one without a name.
 function keysOf(names) {
-  const seen = new Set();
+  const seen = new Set(), last = new Map();
   return names.map((name, i) => {
-    let key = name || 'col' + (i + 1);
-    for (let n = 2; seen.has(key); n++) key = (name || 'col' + (i + 1)) + ' ' + n;
+    const base = name || 'col' + (i + 1);
+    let key = base, n = last.get(base) || 1;
+    while (seen.has(key)) key = base + ' ' + ++n;
+    last.set(base, n);
     seen.add(key);
     return key;
   });
@@ -1393,7 +1419,7 @@ function tableGrid(node) {
       const section = tr.parentNode && tr.parentNode.nodeName;
       const cells = Array.from(tr.cells).map(td => ({
         wide: Math.min(td.colSpan || 1, 200), tall: td.rowSpan === 0 ? 1000 : Math.min(td.rowSpan || 1, 1000), node: nodes.get(td),
-        head: td.nodeName === 'TH' || (nodes.get(td) || {}).role === 'columnheader' }));
+        head: td.nodeName === 'TH' || (nodes.get(td) || {}).role === 'columnheader', side: /^row/i.test(td.getAttribute('scope') || '') }));
       return { el: tr, section: tr.parentNode, cells, shown: nodes.has(tr) || cells.some(c => c.node), named: section === 'THEAD', foot: section === 'TFOOT' };
     });
   }
@@ -1409,12 +1435,16 @@ function tableGrid(node) {
     const cells = els.map(el => ({ column: number(el, 'aria-colindex'), wide: Math.min(number(el, 'aria-colspan') || 1, 200),
       tall: Math.min(number(el, 'aria-rowspan') || 1, 1000), node: nodes.get(el), head: el.nodeName === 'TH' || el.getAttribute('role') === 'columnheader' }));
     if (!cells.length) continue;
-    const at = number(row.el, 'aria-rowindex'), same = at && byNumber.get(at);
-    if (same && same.section !== row.el.parentNode) { same.cells.push(...cells); same.links.push(row); continue; }
-    const made = { el: row.el, section: row.el.parentNode, cells, shown: true, links: [row] };
-    if (at) byNumber.set(at, made);
+    // The same row number in another part of the grid is the rest of the row; not when the body counts from 1 again.
+    const top = cells.some(c => c.head), at = number(row.el, 'aria-rowindex'), key = (top ? 'h' : 'b') + at, same = at && byNumber.get(key);
+    const taken = same ? new Set(same.cells.map(c => c.column)) : null;
+    if (same && same.section !== row.el.parentNode && !cells.some(c => c.column && taken.has(c.column))) { same.cells.push(...cells); same.links.push(row); continue; }
+    const made = { el: row.el, section: row.el.parentNode, cells, shown: true, links: [row], top, at };
+    if (at) byNumber.set(key, made);
     rows.push(made);
   }
+  // A grid that reuses its rows as it scrolls has them in any order; their numbers have the right one.
+  if (rows.every(r => r.at)) rows.sort((a, b) => (a.top ? 0 : 1) - (b.top ? 0 : 1) || a.at - b.at);
   // Column numbers count only when every cell has one; those the grid leaves out leave no gap.
   if (rows.every(r => r.cells.every(c => c.column))) {
     const columns = Array.from(new Set(rows.flatMap(r => r.cells.flatMap(c => Array.from({ length: c.wide }, (_, i) => c.column + i))))).sort((a, b) => a - b);
@@ -1424,24 +1454,42 @@ function tableGrid(node) {
   return rows;
 }
 
-function tableRows(node, ctx) {
+// The one field that is all a cell holds: the column says what it is, so its value is the cell's.
+function onlyField(node) {
+  const inside = node.children.filter(c => typeof c !== 'string' || normalizeWhiteSpace(c));
+  if (inside.length !== 1 || typeof inside[0] === 'string') return null;
+  const child = inside[0];
+  return FIELD_ROLES.has(child.role) || child.editable ? child : child.role === 'generic' || CELL_ROLES.has(child.role) ? onlyField(child) : null;
+}
+function cellWords(node, ctx) {
+  const field = onlyField(node);
+  if (!field || /^(?:checkbox|radio|switch)$/.test(field.role)) return plainWords(node, ctx, ' ');
+  ctx.valueOnly = true;
+  try { return plainWords(field, ctx, ' ') === field.name && !field.value ? '' : plainWords(field, ctx, ' '); } finally { ctx.valueOnly = false; }
+}
+
+// `above`: column names from a header that is a table of its own (it stays in sight while the rows scroll).
+function tableRows(node, ctx, above) {
   const grid = tableGrid(node), notes = [];
   const byEl = new Map();
   eachNode(node, n => { if (n.role === 'row') byEl.set(n.el, n); });
   // Every cell to its column; one that reaches down fills the rows below it.
+  const MOST_COLUMNS = 1000;
   let reach = [], section = null, wide = 0;
   for (const row of grid) {
     if (row.section !== section) { reach = []; section = row.section; }  // a cell never reaches out of its part of the table
     row.values = []; row.heads = []; row.spanned = [];
-    const put = (i, value, head, spanned) => { row.values[i] = value; row.heads[i] = head; row.spanned[i] = spanned; };
+    const put = (i, value, head, spanned) => { if (i < MOST_COLUMNS) { row.values[i] = value; row.heads[i] = head; row.spanned[i] = spanned; } };
     reach.forEach((r, i) => { if (r && r.left > 0) { put(i, r.value, r.head, r.spanned); r.left--; } });
     let next = 0;
     for (const cell of row.cells) {
       if (cell.at === undefined) { while (next in row.values) next++; } else next = cell.at;
-      const value = cell.node ? plainWords(cell.node, ctx, ' ') : '';
-      for (let i = 0; i < cell.wide; i++) {
-        put(next + i, value, cell.head, i > 0);
-        if (cell.tall > 1) reach[next + i] = { value, head: cell.head, spanned: i > 0, left: cell.tall - 1 };
+      if (next >= MOST_COLUMNS) break;
+      const value = cell.node ? cellWords(cell.node, ctx) : '';
+      const head = cell.head && !cell.side;
+      for (let i = 0; i < cell.wide && next + i < MOST_COLUMNS; i++) {
+        put(next + i, value, head, i > 0);
+        if (cell.tall > 1) reach[next + i] = { value, head, spanned: i > 0, left: cell.tall - 1 };
       }
       next += cell.wide;
     }
@@ -1449,20 +1497,25 @@ function tableRows(node, ctx) {
   }
   // A header over several columns names each of them; a value over several is said once.
   const values = (row, all) => Array.from({ length: wide }, (_, i) => (all || !row.spanned[i]) && row.values[i] || '');
-  const shown = grid.filter(r => r.shown);
+  const shown = grid.filter(r => r.shown && r.values.some(Boolean));
   // Column names: the rows on top that hold only headers (empty corners aside), joined where there are several ("2024 Q1").
   // One header across the whole table is a title over a group of rows, not a name.
-  const isTitle = (row) => wide > 1 && row.cells.length === 1 && row.cells[0].wide >= wide;
-  const isHead = (row) => row.named || (row.heads.some(h => h) && row.values.every((v, i) => row.heads[i] || !v));
+  // A row's own header stands at its side ("9:00", "Refunds") and names no column.
+  const named = shown.some(r => r.named);
+  const isHead = (row) => named ? !!row.named : row.cells.every(c => c.head) ? !(wide > 1 && row.values.filter(Boolean).length === 1)
+    : row.values.every((v, i) => row.heads[i] || !v) && row.values.some((v, i) => i > 0 && v);
+  const isTitle = (row, next) => wide > 1 && row.cells.length === 1 && row.cells[0].wide >= wide && (row.cells[0].head || row.named || (!!next && isHead(next)));
+  const isFilter = (row) => row.cells.every(c => !c.node || onlyField(c.node) || !cellWords(c.node, ctx));  // a search field under each name
   const heads = [];
   let at = 0;
-  for (; at < shown.length && (isHead(shown[at]) || (isTitle(shown[at]) && !heads.length)); at++) {
-    if (!isTitle(shown[at])) heads.push(values(shown[at], true));
-    else if (heads.length) break;
-    else notes.push('Over the table: ' + quote(shown[at].values[0], 120) + '.');
+  for (; at < shown.length; at++) {
+    const row = shown[at];
+    if (!heads.length && isTitle(row, shown[at + 1])) notes.push('Over the table: ' + quote(row.values[0], 120) + '.');
+    else if (isHead(row) && !isTitle(row)) { if (!isFilter(row)) heads.push(values(row, true)); }
+    else break;
   }
   const names = Array.from({ length: wide }, (_, i) => Array.from(new Set(heads.map(h => h[i]).filter(Boolean))).join(' '));
-  const keys = keysOf(names);
+  const keys = keysOf(!heads.length && above && above.length === wide ? above : names);
   const again = new Set(heads.map(h => h.join('\n')));
   const cells = [], links = [], foot = [];
   for (const row of shown.slice(at)) {
@@ -1478,7 +1531,7 @@ function tableRows(node, ctx) {
   const said = Number(node.el.getAttribute('aria-rowcount'));
   if (said > grid.length) notes.push('The table says it has ' + said + ' rows; the page holds ' + grid.length + ' of them now.');
   if (foot.length) notes.push('Its last line, left out of the rows: ' + foot.join('; ').slice(0, 300) + '.');
-  return { rows, note: notes.join(' ') };
+  return { rows, note: notes.join(' '), names: heads.length ? names : null };
 }
 
 // Comma, semicolon or tab separated text with "quoted, fields", up to `most` records.
@@ -1498,7 +1551,7 @@ function records(text, mark, most) {
       row.push(field); field = '';
       if (row.length > 1 || row[0].trim()) rows.push(row);
       row = [];
-      if (rows.length >= most) return rows;
+      if (rows.length >= most) { field = ''; break; }
     } else field += c;
   }
   if (field || row.length) { row.push(field); rows.push(row); }
@@ -1507,15 +1560,18 @@ function records(text, mark, most) {
 function separated(text) {
   const said = /^\s*sep=(.)\r?\n/.exec(text);  // Excel's own first line
   if (said) return records(text.slice(said[0].length), said[1], MAX_ROWS + 2);
-  // The mark that splits the first records into the same number of fields.
+  // The mark that splits most of the first records into the same number of fields. What stands above the first of those is a title.
   let best = null;
   for (const mark of ['\t', ';', ',', '|']) {
-    const sample = records(text, mark, 20);
-    const width = sample.length ? sample[0].length : 0;
-    const fit = sample.filter(r => r.length === width).length / (sample.length || 1);
-    if (width > 1 && (fit > 0.5 || width > 2 && fit === 0.5) && sample.length > 1 && (!best || fit > best.fit || (fit === best.fit && width > best.width))) best = { mark, fit, width };
+    const sample = records(text, mark, 20), count = new Map();
+    for (const r of sample) count.set(r.length, (count.get(r.length) || 0) + 1);
+    let width = 0;
+    for (const [w, n] of count) if (!width || n > count.get(width) || (n === count.get(width) && w > width)) width = w;
+    const fit = (count.get(width) || 0) / (sample.length || 1);
+    if (width > 1 && (fit > 0.5 || width > 2 && fit === 0.5) && sample.length > 1 && (!best || fit > best.fit || (fit === best.fit && width > best.width)))
+      best = { mark, fit, width, from: sample.findIndex(r => r.length === width) };
   }
-  if (best) return records(text, best.mark, MAX_ROWS + 2);
+  if (best) return records(text, best.mark, MAX_ROWS + 2 + best.from).slice(best.from);
   const isTable = /csv|tab-separated/i.test(document.contentType || '') || /\.(?:csv|tsv)$/i.test(location.pathname);
   return isTable ? records(text, text.slice(0, 2000).includes('\t') ? '\t' : ',', MAX_ROWS + 2) : null;
 }
@@ -1593,13 +1649,25 @@ function rows(options) {
       if (child.el !== target) visit(child, skip);
     }
   };
-  visit(treeFor(root).root, false);
-  let found = tables.concat(lists).filter(n => n.el === target);
+  visit(treeFor(root, ctx).root, false);
+  let above = null, found = tables.concat(lists).filter(n => n.el === target);
   if (!found.length) {
     // A table that only lays the page out (no headers, and one row or another table in it) counts when there is nothing else.
     const hasHead = (n) => rowNodes(n, []).some(r => r.children.some(c => c.role === 'columnheader'));
     const data = tables.filter(n => hasHead(n) || (rowNodes(n, []).length > 1 && !holds(n, c => TABLE_ROLES.has(c.role))));
     found = data.length ? data : lists.length ? lists : tables;
+    // One without any row (a box around a title) isn't the one that was meant either, while there is another. One that has only
+    // headers names the columns of the rows beside it.
+    if (found === data && data.length <= 8 && tables.length <= 20) {
+      const read = new Map(tables.map(n => [n, tableRows(n, ctx)]));
+      let filled = data.filter(n => read.get(n).rows.length);
+      if (!filled.length) filled = tables.filter(n => read.get(n).rows.length && !holds(n, c => TABLE_ROLES.has(c.role)));
+      if (filled.length === 1 && !read.get(filled[0]).names) {
+        const head = data.map(n => read.get(n)).find(r => !r.rows.length && r.names);
+        if (head) above = head.names;
+      }
+      if (filled.length || lists.length) found = filled.length ? filled : lists;
+    }
   }
   if (!found.length) return answer({ error: 'There is no table or list ' + (target ? 'in it.' : modal ? 'there.' : 'on this page.') });
   if (found.length > 1) {
@@ -1607,7 +1675,7 @@ function rows(options) {
       choices: found.slice(0, 8).map(n => ctx.prefix + refFor(n.el, n) + ' ' + n.role + (n.name ? ' ' + quote(n.name, 40) : '') + ' (' +
         (TABLE_ROLES.has(n.role) ? rowNodes(n, []) : itemNodes(n, [])).length + ')') });
   }
-  if (TABLE_ROLES.has(found[0].role)) return answer(tableRows(found[0], ctx));
+  if (TABLE_ROLES.has(found[0].role)) return answer(tableRows(found[0], ctx, above));
   return answer({ rows: itemNodes(found[0], []).map(item => {
     const url = firstLink(item);
     return Object.assign({ text: plainWords(item, ctx, ' | ') }, url ? { url } : {});

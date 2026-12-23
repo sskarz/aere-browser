@@ -6407,6 +6407,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** `<label><input type=checkbox> Use key <input type=password></label>` read as `checkbox "Use key hunter2"`, though the field itself said "(hidden)". Found in review; older than the change it was found in.
 - **Root Cause:** An accessible name includes the value of a field that stands inside the label. Only the field's own line was masked.
 - **Files / Symbols:** `getTextAlternativeInternal` in `AgentRoleUtilsScript.swift`.
-- **Fix / Mitigation:** A password, card or code field adds nothing to another thing's name.
-- **Verification:** `testASecretFieldInsideALabelIsNotInItsName`.
+- **Fix / Mitigation:** A password, card or code field adds nothing to another thing's name. The same for the rest of a long text (`read x1`): it came from `innerText`, with a one-time code typed into a `contenteditable` in it (`shownText`).
+- **Verification:** `testASecretFieldInsideALabelIsNotInItsName`, `testTheRestOfATextLeavesOutASecretEditor`.
 - **Lesson:** A secret has to be left out where text is gathered, not where one line is written.
+
+### 2376. Words around a line break were read as one (2026-12-23)
+- **Area:** Agent driver
+- **Symptom:** `1 Main St<br>Oslo` was read as "1 Main StOslo", and a column named `Ship<br>date` as "Shipdate". Agents copied addresses wrong, and scripts didn't find the column. Found in review; as old as the page view itself.
+- **Root Cause:** The page view puts words next to each other when nothing stands between them. A `<br>` was an empty element without a role, which was dropped with nothing in its place.
+- **Files / Symbols:** `toAriaNode`, `generateAriaTree` in `AgentSnapshotScript.swift`.
+- **Fix / Mitigation:** A `<br>` is a space in the words around it.
+- **Verification:** `testRowsKeepTheirHeadersAndWordsApart`, `testTextModeKeepsTheLinesOfCode`.
+- **Lesson:** Compare what a page says with what a person sees between the words too, not only with the words.
