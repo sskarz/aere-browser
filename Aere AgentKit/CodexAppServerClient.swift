@@ -60,6 +60,8 @@ public actor CodexAppServerClient: AgentChatClient {
     private var exitedEmitted = false
     private var closed = false
     private var nextPermission = 1
+    /// `AgentChatPermissionRequest.newRun()`
+    private let askRun = AgentChatPermissionRequest.newRun()
     private enum PermissionKind { case command, fileChange, elicitation }
     private var permissions: [String: (id: AgentJSON, kind: PermissionKind, options: Set<String>)] = [:]
     /// (Decision cards) Questions asked one card at a time: `request_user_input` (by question id) or an MCP server's
@@ -974,7 +976,7 @@ public actor CodexAppServerClient: AgentChatClient {
 
     /// (Decision cards) The run's question as a card.
     private func askNext(_ asked: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun)) {
-        let key = "q-\(nextPermission)"
+        let key = "q-\(askRun)-\(nextPermission)"
         nextPermission += 1
         questionRuns[key] = asked
         continuation.yield(.permissionRequest(.asking(asked.run.current, id: key, form: asked.form)))
@@ -1336,7 +1338,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 // (Review R3-4 / SEC-B2) The server asks, not Codex: its cards say so.
                 let server = String(AgentChatText.line((params["serverName"] as? String) ?? "").prefix(60))
                 for index in form.indices { form[index].question.source = server.isEmpty ? "An MCP server" : server }
-                askNext((id, .form(form), "form-\(nextPermission)", AgentChatQuestionRun(form.map(\.question))))
+                askNext((id, .form(form), "form-\(askRun)-\(nextPermission)", AgentChatQuestionRun(form.map(\.question))))
                 return
             }
             let server = (params["serverName"] as? String) ?? "mcp"
@@ -1356,7 +1358,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 channel.reply(to: id, result: ["answers": [String: Any]()])
                 return
             }
-            askNext((id, .userInput(ids: asked.map(\.id)), "form-\(nextPermission)", AgentChatQuestionRun(asked.map(\.question))))
+            askNext((id, .userInput(ids: asked.map(\.id)), "form-\(askRun)-\(nextPermission)", AgentChatQuestionRun(asked.map(\.question))))
         case "applyPatchApproval", "execCommandApproval":
             channel.reply(to: id, result: ["decision": "denied"])
         default:
@@ -1375,7 +1377,7 @@ public actor CodexAppServerClient: AgentChatClient {
             reply((id, kind, []), .cancelled)
             return
         }
-        let key = "perm-\(nextPermission)"
+        let key = "perm-\(askRun)-\(nextPermission)"
         nextPermission += 1
         permissions[key] = (id, kind, Set(options.map(\.id)))
         continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))

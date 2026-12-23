@@ -27,6 +27,21 @@ extension RemoteChat {
         return fitted
     }
 
+    /// Only the newest `most` entries, for a phone. The host's changes still fit it: `apply` knows how many are missing.
+    nonisolated public func ending(_ most: Int, maxBytes: Int = RemoteWire.maxEndingBytes) -> RemoteChat {
+        var count = 0, bytes = 0
+        for entry in entries.suffix(max(1, most)).reversed() {
+            bytes += entry.roughBytes
+            if bytes > maxBytes, count > 0 { break }
+            count += 1
+        }
+        guard count < entries.count else { return self }
+        var ending = self
+        ending.entries = Array(entries.suffix(count))
+        ending.hidden = entries.count - count
+        return ending
+    }
+
     /// What turns `self` into `next` (both fitted). Nil: nothing changed. `next.revision` is ignored: a change is always
     /// the next revision.
     nonisolated public func change(to next: RemoteChat) -> RemoteChatChange? {
@@ -60,20 +75,25 @@ extension RemoteChat {
     nonisolated public mutating func apply(_ change: RemoteChatChange) -> Bool {
         guard change.chat == id, change.revision == revision + 1 else { return false }
         var entries = entries
+        // The host counts from its first entry, also where this side has only the end.
+        var hidden = max(0, hidden ?? 0)
         if let dropped = change.dropped {
-            guard (0...entries.count).contains(dropped) else { return false }
-            entries.removeFirst(dropped)
+            guard (0...hidden + entries.count).contains(dropped) else { return false }
+            entries.removeFirst(max(0, dropped - hidden))
+            hidden = max(0, hidden - dropped)
         }
         if let from = change.from {
-            guard (0...entries.count).contains(from) else { return false }
-            entries.removeSubrange(from...)
+            guard (0...hidden + entries.count).contains(from) else { return false }
+            entries.removeSubrange(max(0, from - hidden)...)
             entries += change.entries ?? []
+            hidden = min(hidden, from)
         }
         if let grew = change.grew {
             guard !entries.isEmpty else { return false }
             entries[entries.count - 1].text += grew
         }
         self.entries = entries
+        if self.hidden != nil { self.hidden = hidden == 0 ? nil : hidden }
         if let state = change.state { self.state = state }
         if let isCut = change.isCut { self.isCut = isCut }
         revision = change.revision

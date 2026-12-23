@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import AppKit
+import CoreImage
 import XCTest
 
 /// (Your Machines) One app plays both Macs: the line between them is a pair of functions instead of `ssh`, everything else is
@@ -960,5 +961,109 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { KeepWorking.shared.shown == nil }
         XCTAssertNil(KeepWorking.shared.shown)
         _ = machine
+    }
+
+    /// (iPhone) What the app on a phone says and hears, without the app.
+    private final class Phone {
+        let identity = RemoteIdentity()
+        private(set) var events: [RemoteEvent] = []
+        private(set) var code: String?
+        private(set) var isIn = false
+        private var handshake: RemoteDeviceHandshake?
+        private var connection: RemoteHostConnection?
+
+        func connect(as kind: RemoteDeviceKind = .phone) {
+            connection?.closed()
+            isIn = false
+            code = nil
+            events = []
+            handshake = RemoteDeviceHandshake(identity: identity, name: "Sam\u{2019}s iPhone", kind: kind, knownHost: nil)
+            connection = RemoteHost.shared.open(caller: nil, send: { [weak self] line in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.hear(line) } }
+            }, close: {})
+            handshake.map { connection?.receive(RemoteWire.line($0.hello)) }
+        }
+        private func hear(_ line: Data) {
+            if isIn { return RemoteWire.read(RemoteNumbered.self, from: line)?.event.map { events.append($0) } ?? () }
+            switch RemoteWire.read(RemoteGreeting.self, from: line).flatMap({ handshake?.receive($0) }) {
+            case .send(let greeting): connection?.receive(RemoteWire.line(greeting))
+            case .showCode(let code): self.code = code
+            case .welcome: isIn = true
+            default: break
+            }
+        }
+        func ask(_ request: RemoteRequest) { connection?.receive(RemoteWire.line(request)) }
+        func answer(to id: String) -> String?? { events.lazy.compactMap { if case .done(id, let problem) = $0 { problem as String?? } else { nil } }.first }
+        var chat: RemoteChat? { events.lazy.compactMap { if case .chat(let chat) = $0 { chat } else { nil } }.last }
+        var projects: [RemoteProjects] { events.compactMap { if case .projects(let projects) = $0 { projects } else { nil } } }
+    }
+
+    /// (iPhone) A phone gets lost more easily than a Mac. What always holds is decided at the Mac, whatever the phone asks for.
+    func testAPhoneMayAllowOnceAndNothingThatLasts() async throws {
+        let (_, _, window, _, coordinator, _) = try await machinesRig()
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && phone.code != nil }
+        let asking = try XCTUnwrap(RemoteHost.shared.asking)
+        XCTAssertTrue(asking.isPhone)
+        XCTAssertEqual(phone.code, asking.code)
+        await paneSnapshot(window, "machines-allow-phone-light")
+        RemoteHost.shared.answer(allow: true, code: asking.code)
+        _ = await waitUntil(timeout: 5) { !phone.projects.isEmpty }
+        XCTAssertEqual(phone.projects.first?.projects.map(\.name), ["Field Notes"])
+        XCTAssertNotNil(phone.projects.first?.projects.first?.icon)
+        XCTAssertNil(phone.projects.first?.opensPorts, "sites of this Mac aren't for phones")
+
+        // The question waits; its picture was sent already.
+        XCTAssertTrue(coordinator.send("[ask always]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil && phone.projects.count > 1 }
+        XCTAssertNil(phone.projects.last?.projects.first?.icon)
+        let key = coordinator.projectKey
+        phone.ask(.watch(chat: key, have: nil, most: 1))
+        _ = await waitUntil(timeout: 5) { phone.chat?.state.ask != nil }
+        let chat = try XCTUnwrap(phone.chat), question = try XCTUnwrap(chat.state.ask)
+        XCTAssertEqual(chat.entries.count, 1)
+        XCTAssertGreaterThan(chat.hidden ?? 0, 0)
+
+        // Another question's id, and one of an agent that is gone, answer nothing.
+        phone.ask(.answer(id: "old", chat: key, request: "perm-1", option: "allow", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "old") != nil }
+        XCTAssertEqual(phone.answer(to: "old"), .some(RemoteHostActions.notWaiting))
+        // Nor does a rule for the whole project come from a phone.
+        phone.ask(.card(id: "always", chat: key, card: UUID(), action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "always") != nil }
+        XCTAssertEqual(phone.answer(to: "always"), .some(RemotePhoneLimits.onlyOnTheMac))
+        // Nor the agent's own "always".
+        phone.ask(.answer(id: "agents", chat: key, request: question.id, option: "always", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "agents") != nil }
+        XCTAssertEqual(phone.answer(to: "agents"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertNotNil(coordinator.pendingPermission)
+
+        phone.ask(.answer(id: "once", chat: key, request: question.id, option: "allow", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "once") != nil && coordinator.pendingPermission == nil }
+        XCTAssertEqual(phone.answer(to: "once"), .some(nil))
+        XCTAssertNil(coordinator.pendingPermission)
+
+        // Its key says "a Mac" the next time: it stays the phone that was allowed.
+        phone.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { phone.isIn }
+        XCTAssertTrue(phone.isIn, "no second question")
+        phone.ask(.card(id: "again", chat: key, card: UUID(), action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "again") != nil }
+        XCTAssertEqual(phone.answer(to: "again"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [true])
+    }
+
+    /// (iPhone) The code for the phone's camera is the link itself.
+    func testTheSetupCodeReadsAsTheLink() throws {
+        let text = "aere-setup:" + String(repeating: "aB3-_", count: 130)
+        let image = try XCTUnwrap(RemoteGuideQR.modules(of: text))
+        let big = try XCTUnwrap(CGContext(data: nil, width: image.width * 6, height: image.height * 6, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        big.interpolationQuality = .none
+        big.draw(image, in: CGRect(x: 0, y: 0, width: big.width, height: big.height))
+        let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let read = detector.features(in: CIImage(cgImage: try XCTUnwrap(big.makeImage()))).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+        XCTAssertEqual(read, [text])
     }
 }

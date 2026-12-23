@@ -90,6 +90,8 @@ public actor ACPClient: AgentChatClient {
     private var usageAskedAt: Date?
     private var usageAsking = false
     private var nextPermission = 1
+    /// `AgentChatPermissionRequest.newRun()`
+    private let askRun = AgentChatPermissionRequest.newRun()
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
     /// (Decision cards) A form the agent asked (`elicitation/create`), one question on screen at a time: by the waiting
@@ -765,7 +767,7 @@ public actor ACPClient: AgentChatClient {
             guard permissions.count + questionRuns.count < Self.maxPendingPermissions else {
                 return channel.reply(to: id, result: ["action": "cancel"])
             }
-            askNext((id, fields, "form-\(nextPermission)", AgentChatQuestionRun(fields.map(\.question))))
+            askNext((id, fields, "form-\(askRun)-\(nextPermission)", AgentChatQuestionRun(fields.map(\.question))))
         case "fs/read_text_file":
             guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }
             guard let path = params["path"] as? String else { return channel.replyError(to: id, code: -32602, message: "path is required.") }
@@ -797,7 +799,7 @@ public actor ACPClient: AgentChatClient {
 
     /// (Decision cards) The form's question as a card.
     private func askNext(_ asked: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], form: String, run: AgentChatQuestionRun)) {
-        let key = "q-\(nextPermission)"
+        let key = "q-\(askRun)-\(nextPermission)"
         nextPermission += 1
         questionRuns[key] = asked
         continuation.yield(.permissionRequest(.asking(asked.run.current, id: key, form: asked.form)))
@@ -824,7 +826,7 @@ public actor ACPClient: AgentChatClient {
         let toolID = (toolObject["toolCallId"] as? String) ?? "tool"
         var call = merged(toolID, from: toolObject)
         if call.title.isEmpty { call.title = "Tool call" }
-        let key = "perm-\(nextPermission)"
+        let key = "perm-\(askRun)-\(nextPermission)"
         nextPermission += 1
         permissions[key] = (id, Set(options.map(\.id)))
         continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))

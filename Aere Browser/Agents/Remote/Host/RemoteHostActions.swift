@@ -17,7 +17,8 @@ enum RemoteHostActions {
     static let notWaiting = "That question was already answered, or the agent moved on."
 
     /// Nil: done. Otherwise why not, in words for the person on the other Mac.
-    static func perform(_ request: RemoteRequest, device: String) async -> String? {
+    /// `isPhone`: held to `RemotePhoneLimits`.
+    static func perform(_ request: RemoteRequest, device: String, isPhone: Bool = false) async -> String? {
         switch request {
         case .send(_, let project, let chat, let text): return await send(text, to: chat, in: project)
         case .stop(_, let chat):
@@ -28,7 +29,8 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
             guard let waiting = chat.pendingPermission, waiting.id == request else { return notWaiting }
             if let option {
-                guard waiting.options.contains(where: { $0.id == option }) else { return notWaiting }
+                guard let picked = waiting.options.first(where: { $0.id == option }) else { return notWaiting }
+                guard !isPhone || waiting.question != nil || RemotePhoneLimits.mayAnswer(kind: picked.kind) else { return RemotePhoneLimits.onlyOnTheMac }
                 chat.answerPermission(requestID: request, optionID: option)
             } else if let words, waiting.question != nil, !words.isEmpty, words.allSatisfy({ $0.count <= RemoteWire.maxMessageCharacters }) {
                 chat.answerQuestion(requestID: request, words: words)
@@ -42,6 +44,7 @@ enum RemoteHostActions {
             chat.moveInQuestions(requestID: request, back ? .back : .keep)
             return nil
         case .card(_, let key, let card, let action, let words):
+            guard !isPhone || RemotePhoneLimits.mayPress(card: action) else { return RemotePhoneLimits.onlyOnTheMac }
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)

@@ -20,13 +20,16 @@ import Foundation
 
 nonisolated public enum RemoteWire {
     /// Both sides send theirs; the lower one is spoken. A side that can't go that low says so (`RemoteTrouble`).
-    public static let version = 1
+    /// 2 (2026-12-23): a device says what kind it is, and can ask for the end of a chat only.
+    public static let version = 2
     public static let oldestVersion = 1
 
     /// The longest line either side reads (the agent socket's own limit).
     public static let maxLineBytes = 8 * 1024 * 1024
     /// What one chat's lines are fitted under, so a line never comes near `maxLineBytes`.
     public static let maxChatBytes = 3 * 1024 * 1024
+    /// The same for a phone, which asks for the end of a chat only.
+    public static let maxEndingBytes = 400 * 1024
     /// The newest entries of a chat that travel.
     public static let maxEntries = 200
     public static let maxToolCharacters = 4_000
@@ -71,7 +74,8 @@ nonisolated public enum RemoteWire {
 nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// Show this chat from now on: the host sends all of it, then its changes. `have`: how far this device is with it already;
     /// if the host still knows what came after that, only that is sent.
-    case watch(chat: UUID, have: RemoteMark?)
+    /// `most`: only so many of its newest entries (a phone on the road). More: `watch` again with a higher number.
+    case watch(chat: UUID, have: RemoteMark?, most: Int? = nil)
     case unwatch(chat: UUID)
     /// The person here looked at this chat after its turn ended (`RemoteChatState.isUnseen`).
     case seen(chat: UUID)
@@ -157,7 +161,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
 nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
-    /// The app's `ProjectIcon`, as JSON (each app draws what it knows of it).
+    /// The app's `ProjectIcon`, as JSON (each app draws what it knows of it). To a phone only when it changed: nil is as before.
     public var icon: String?
     /// "aere-docs · own copy per thread": words, never a path.
     public var folderLine: String
@@ -271,6 +275,8 @@ nonisolated public struct RemoteChat: Codable, Equatable, Sendable {
     public var entries: [RemoteEntry]
     /// Earlier entries stayed on the host.
     public var isCut: Bool
+    /// This many more are to be had there: only the end was asked for (`RemoteRequest.watch`).
+    public var hidden: Int?
 
     public init(id: UUID, project: UUID, revision: Int, state: RemoteChatState, entries: [RemoteEntry], isCut: Bool = false) {
         self.id = id

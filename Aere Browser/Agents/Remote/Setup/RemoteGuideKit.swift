@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import CoreImage.CIFilterBuiltins
 
 /// One page of the guide: its parts, and buttons at the bottom.
 class RemoteGuideView: FlippedDrawnView {
@@ -397,5 +398,62 @@ final class RemoteGuideLinkBox: FlippedDrawnView, SettingsMeasured {
         let edge = CGPath(roundedRect: bounds.insetBy(dx: 1.2, dy: 1.2), cornerWidth: 12, cornerHeight: 12, transform: nil)
         ScribbleFlat.fill(ctx, edge, .settingsHover, dark: dark)
         ScribbleFlat.stroke(ctx, edge, .ink, width: ScribbleFlat.line, dark: dark)
+    }
+}
+
+/// (iPhone) The setup link as a picture for the phone's camera. Black on white in dark mode too: cameras want that.
+final class RemoteGuideQR: FlippedDrawnView, SettingsMeasured {
+    private let note = SettingsText.note("Or scan this with Aere on your iPhone.")
+    private var modules: CGImage?
+    private var link: String?
+    private static let side: CGFloat = 190
+
+    init() {
+        super.init(frame: .zero)
+        addSubview(note)
+        ScribbleLabels.identify(self, "aere.guide.host.qr", label: "Setup code for your iPhone")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(link: String) {
+        guard link != self.link else { return }
+        self.link = link
+        modules = Self.modules(of: link)
+        needsDisplay = true
+    }
+
+    /// One pixel for each square, with the empty edge a reader needs.
+    static func modules(of text: String) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "L"
+        guard let image = filter.outputImage else { return nil }
+        return CIContext(options: [.useSoftwareRenderer: true]).createCGImage(image, from: image.extent)
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat { SettingsText.height(note, width) + 8 + Self.side }
+
+    override func layout() {
+        super.layout()
+        note.frame = NSRect(x: 0, y: 0, width: bounds.width, height: SettingsText.height(note, bounds.width))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, let modules else { return }
+        let card = CGRect(x: 0, y: note.frame.maxY + 8, width: Self.side, height: Self.side)
+        ctx.addPath(CGPath(roundedRect: card, cornerWidth: 12, cornerHeight: 12, transform: nil))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fillPath()
+        ctx.interpolationQuality = .none
+        // Upright in a flipped view.
+        let place = card.insetBy(dx: 10, dy: 10)
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: place.minY + place.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(modules, in: place)
+        ctx.restoreGState()
     }
 }

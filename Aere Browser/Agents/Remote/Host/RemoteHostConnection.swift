@@ -14,8 +14,11 @@ import Foundation
 final class RemoteHostConnection {
     /// The device's public key, once it was let in.
     private(set) var device: String?
+    private(set) var isPhone = false
     /// The chats on the device's screen.
     private(set) var watched: Set<UUID> = []
+    /// Of these it wants only so many of the newest entries.
+    private var ends: [UUID: Int] = [:]
     /// The chats a device may look at together (a window shows two).
     static let maxWatched = 8
 
@@ -72,26 +75,29 @@ final class RemoteHostConnection {
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)
-        case .proved(let device, let name, let code): host?.proved(self, device: device, name: name, code: code)
+        case .proved(let device, let name, let kind, let code): host?.proved(self, device: device, name: name, kind: kind, code: code)
         }
     }
 
     private func take(_ request: RemoteRequest) {
         switch request {
         case .ping: send(.pong)
-        case .watch(let key, let have):
+        case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
             watched.remove(key)
+            ends[key] = most
             host?.watch(key, from: have, on: self)
         case .unwatch(let key):
             watched.remove(key)
+            ends[key] = nil
             host?.followStreams()
         case .seen(let key):
             guard watched.contains(key) else { return }
             RemoteHostActions.seen(key)
         case .port(let stream, let message):
-            guard let device, let host, host.isStillAllowed(device) else { return }
+            // A phone has no use for them (`projects` doesn't offer it).
+            guard !isPhone, let device, let host, host.isStillAllowed(device) else { return }
             ports.hear(message, on: stream)
         case .stop:
             // Not behind a message that is still waking an agent.
@@ -101,13 +107,13 @@ final class RemoteHostConnection {
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
-            let earlier = host.work[device]
+            let earlier = host.work[device], isPhone = isPhone
             host.work[device] = Task { @MainActor [weak self] in
                 await earlier?.value
                 guard host.isStillAllowed(device) else { return }
                 // Sent twice while the first was still on its way.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
-                let problem = await RemoteHostActions.perform(request, device: device)
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: isPhone)
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 // The connection may have been made again meanwhile.
                 for connection in host.connections where connection.device == device { connection.send(.done(id: id, problem: problem)) }
@@ -122,10 +128,11 @@ final class RemoteHostConnection {
         sendLine(RemoteWire.line(RemoteGreeting.waiting(code: code)))
     }
 
-    func welcome(_ device: String) {
+    func welcome(_ device: String, isPhone: Bool) {
         guard !isEnded else { return }
         isWaiting = false
         self.device = device
+        self.isPhone = isPhone
         sendLine(RemoteWire.line(RemoteGreeting.welcome(app: RemoteMac.appVersion)))
         show(RemoteHostChats.projects())
         host?.followPullStates()
@@ -162,11 +169,19 @@ final class RemoteHostConnection {
 
     func watches(_ key: UUID) -> Bool { watched.contains(key) }
     func startWatching(_ key: UUID) { watched.insert(key) }
+    /// All of a chat, or its end where the device asked for that.
+    func send(chat: RemoteChat) { send(.chat(ends[chat.id].map { chat.ending($0) } ?? chat)) }
 
     func show(_ projects: RemoteProjects) {
         guard projects != lastProjects else { return }
+        let had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
-        send(.projects(projects))
+        guard isPhone else { return send(.projects(projects)) }
+        // The list goes out with every change of a thread: a phone on the road gets each picture once.
+        var light = projects
+        light.opensPorts = nil
+        for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }
+        send(.projects(light))
     }
 }
 

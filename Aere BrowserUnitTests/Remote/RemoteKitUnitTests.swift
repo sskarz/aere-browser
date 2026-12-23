@@ -14,7 +14,7 @@ final class RemoteWireUnitTests: XCTestCase {
     func testLinesComeBackAsTheyWere() throws {
         let chat = UUID(), project = UUID()
         let requests: [RemoteRequest] = [
-            .watch(chat: chat, have: nil), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .seen(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
+            .watch(chat: chat, have: nil), .watch(chat: chat, have: nil, most: 40), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .seen(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
             .stop(id: "2", chat: chat), .answer(id: "3", chat: chat, request: "r", option: nil, words: ["a", "b"]),
             .card(id: "4", chat: chat, card: UUID(), action: "start.0", words: nil), .ping,
             .port(stream: 3, .open(port: 3_000)), .port(stream: 3, .bytes(Data([0, 10, 255]))), .port(stream: 3, .took(3)),
@@ -261,12 +261,12 @@ final class RemoteTranscriptUnitTests: XCTestCase {
 
 /// Bug class: a device that was away shows an old chat as if it were the present, or two devices show different ones.
 final class RemoteStreamUnitTests: XCTestCase {
-    private func chat(_ texts: [String], turn: Int? = nil, seconds: Double? = nil) -> RemoteChat {
+    private func chat(_ texts: [String], turn: Int? = nil, seconds: Double? = nil, firstID: Int = 0) -> RemoteChat {
         var state = RemoteChatState(title: "T", agent: "claude", agentName: "Claude Code")
         state.turn = turn
         state.turnSeconds = seconds
         return RemoteChat(id: Self.id, project: Self.id, revision: 1, state: state,
-                          entries: texts.enumerated().map { RemoteEntry(id: $0.offset, kind: "assistant", text: $0.element) })
+                          entries: texts.enumerated().map { RemoteEntry(id: firstID + $0.offset, kind: "assistant", text: $0.element) })
     }
     private static let id = UUID()
 
@@ -306,6 +306,34 @@ final class RemoteStreamUnitTests: XCTestCase {
         XCTAssertNil(stream.missed(since: start), "the whole chat is less")
     }
 
+    /// A phone has only the end of a chat, and gets the same changes as everyone.
+    func testTheEndOfAChatFollowsTheWholeOne() {
+        func texts(_ from: Int, _ to: Int) -> RemoteChat { chat((from...to).map { "line \($0)" }, firstID: from) }
+        var stream = RemoteStream(texts(0, 9))
+        var end = stream.chat.ending(3)
+        XCTAssertEqual(end.entries.map(\.text), ["line 7", "line 8", "line 9"])
+        XCTAssertEqual(end.hidden, 7)
+        func follow(_ next: RemoteChat, _ what: String) {
+            guard let change = stream.update(to: next) else { return XCTFail("no change: \(what)") }
+            XCTAssertTrue(end.apply(change), what)
+            XCTAssertEqual(end.entries, Array(stream.chat.entries.suffix(end.entries.count)), what)
+            XCTAssertEqual((end.hidden ?? 0) + end.entries.count, stream.chat.entries.count, what)
+            XCTAssertEqual(end.mark, stream.chat.mark, what)
+        }
+        follow(texts(0, 10), "one more")
+        var grown = texts(0, 10)
+        grown.entries[10].text += " and more"
+        follow(grown, "the last one grows")
+        var early = grown
+        early.entries[2].text = "changed"
+        follow(early, "one it doesn't have changed: all from there came")
+        XCTAssertEqual(end.hidden, 2)
+        follow(texts(5, 12), "the front was trimmed")
+        XCTAssertNil(end.hidden)
+        XCTAssertEqual(stream.chat.ending(99), stream.chat)
+        XCTAssertEqual(texts(0, 9).ending(5, maxBytes: 1).entries.count, 1, "the newest one always")
+    }
+
     func testARunningClockIsNoNews() {
         var stream = RemoteStream(chat(["a"], turn: 5, seconds: 1))
         XCTAssertNil(stream.update(to: chat(["a"], turn: 5, seconds: 9)))
@@ -333,14 +361,15 @@ final class RemoteHandshakeUnitTests: XCTestCase {
 
     func testANewDeviceShowsTheSameDigitsOnBothMacs() throws {
         var met = greet()
-        guard case .proved(let id, let name, let code)? = met.proved else { return XCTFail("not proved") }
+        guard case .proved(let id, let name, let kind, let code)? = met.proved else { return XCTFail("not proved") }
         XCTAssertEqual(id, mac.id)
         XCTAssertEqual(name, "MacBook")
+        XCTAssertEqual(kind, .mac)
         XCTAssertNotNil(code.wholeMatch(of: #/\d{3} \d{3}/#), code)
         // Its own digits, whatever was sent.
         XCTAssertEqual(met.device.receive(.waiting(code: "000 000")), .showCode(code))
         XCTAssertEqual(met.device.receive(.welcome(app: "1.0")), .welcome(host: mini.id, hostName: "Mac mini", app: "1.0"))
-        guard case .proved(_, _, let other)? = greet().proved else { return XCTFail("not proved") }
+        guard case .proved(_, _, _, let other)? = greet().proved else { return XCTFail("not proved") }
         XCTAssertNotEqual(code, other, "each time its own (one in a million aside)")
     }
 
@@ -350,7 +379,8 @@ final class RemoteHandshakeUnitTests: XCTestCase {
             if case .proved? = met.proved { return false }
             return true
         }
-        XCTAssertTrue(changed { if case .hello(let v, let o, let d, _, let n) = $0 { .hello(version: v, oldest: o, device: d, name: "Other", sealed: n) } else { $0 } })
+        XCTAssertTrue(changed { if case .hello(let v, let o, let d, _, let n, let k) = $0 { .hello(version: v, oldest: o, device: d, name: "Other", sealed: n, kind: k) } else { $0 } })
+        XCTAssertTrue(changed { if case .hello(let v, let o, let d, let m, let n, _) = $0 { .hello(version: v, oldest: o, device: d, name: m, sealed: n, kind: "phone") } else { $0 } })
         XCTAssertTrue(changed { if case .challenge(let v, let h, _, let n, let s) = $0 { .challenge(version: v, host: h, name: "Fake", nonce: n, signature: s) } else { $0 } })
         XCTAssertTrue(changed { if case .prove(_, let n) = $0 { .prove(signature: Data(count: 64).base64EncodedString(), nonce: n) } else { $0 } })
         // Other bytes than those promised at the start.
@@ -363,7 +393,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
     func testTheDevicesBytesStayHiddenUntilTheHostAnswered() throws {
         var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil)
         var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
-        guard case .hello(_, _, _, _, let sealed) = device.hello, case .send(let challenge) = host.receive(device.hello),
+        guard case .hello(_, _, _, _, let sealed, _) = device.hello, case .send(let challenge) = host.receive(device.hello),
               case .send(.prove(_, let nonce)) = device.receive(challenge) else { return XCTFail("no handshake") }
         XCTAssertNotEqual(sealed, nonce)
         XCTAssertEqual(sealed, RemoteNonce.sealed(nonce))
@@ -375,6 +405,48 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertFalse(mini.vouched(for: RemoteIdentity().id, voucher), "for that device alone")
         XCTAssertFalse(mini.vouched(for: mac.id, mac.voucher(for: mac.id)), "a device can't vouch for itself")
         XCTAssertFalse(mini.vouched(for: mac.id, nil))
+    }
+
+    func testAPhoneSaysSoAndStaysOne() {
+        var phone = RemoteDeviceHandshake(identity: mac, name: "iPhone", kind: .phone, knownHost: nil)
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        guard case .send(let challenge) = host.receive(phone.hello), case .send(let proof) = phone.receive(challenge),
+              case .proved(_, _, let kind, let code) = host.receive(proof) else { return XCTFail("not proved") }
+        XCTAssertEqual(kind, .phone)
+        XCTAssertEqual(phone.receive(.waiting(code: "")), .showCode(code))
+        let voucher = mini.voucher(for: mac.id, kind: .phone)
+        XCTAssertTrue(mini.vouched(for: mac.id, kind: .phone, voucher))
+        XCTAssertFalse(mini.vouched(for: mac.id, voucher), "a phone in the list can't be made a Mac by hand")
+        XCTAssertEqual(RemoteDeviceKind(said: "watch"), .phone, "one it doesn't know may do as little")
+    }
+
+    /// An Aere from before phones would let it do all a Mac may.
+    func testAPhoneWantsAHostThatKnowsPhones() {
+        var phone = RemoteDeviceHandshake(identity: mac, name: "iPhone", kind: .phone, knownHost: nil)
+        guard case .hello(_, let oldest, _, _, _, _) = phone.hello else { return XCTFail() }
+        XCTAssertEqual(oldest, 2)
+        let nonce = Data(count: 32).base64EncodedString()
+        XCTAssertEqual(phone.receive(.challenge(version: 1, host: mini.id, name: "Mac mini", nonce: nonce, signature: "")), .refused(.hostIsOlder))
+    }
+
+    /// Beta 46 and 47 speak version 1: their hello has no kind, and neither side's digits may count it.
+    func testAMacFromBeforePhonesStillComesIn() throws {
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        let nonce = RemoteNonce.make()
+        let hello = try XCTUnwrap(RemoteWire.read(RemoteGreeting.self, from: Data(#"{"hello":{"version":1,"oldest":1,"device":"\#(mac.id)","name":"MacBook","sealed":"\#(RemoteNonce.sealed(nonce))"}}"#.utf8)))
+        guard case .send(.challenge(let version, let id, let name, let hostNonce, _)) = host.receive(hello) else { return XCTFail("refused") }
+        XCTAssertEqual(version, 1)
+        let digest = RemoteTranscriptDigest(version: 1, device: mac.id, deviceName: "MacBook", deviceSealed: RemoteNonce.sealed(nonce), kind: nil,
+                                            host: id, hostName: name, hostNonce: hostNonce)
+        guard case .proved(_, _, let kind, _) = host.receive(.prove(signature: mac.sign(digest.signed(by: .device)), nonce: nonce)) else { return XCTFail("not proved") }
+        XCTAssertEqual(kind, .mac)
+    }
+
+    func testWhatAPhoneMayPress() {
+        for kind in ["allow_once", "reject_once", "reject_always"] { XCTAssertTrue(RemotePhoneLimits.mayAnswer(kind: kind)) }
+        for kind in ["allow_always", "allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
+        for action in [nil, "allowOnce", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
+        for action in ["allowAlways", "use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
     }
 
     func testAnotherMacUnderTheSameNameIsNoticedBeforeAnythingIsProved() {
