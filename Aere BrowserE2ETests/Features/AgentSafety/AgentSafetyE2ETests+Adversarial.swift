@@ -102,7 +102,7 @@ extension AgentSafetyE2ETests {
         let session = try await openAgentSession()
         grantDirectly(originA, .read, to: session)
         let opening = navigateTask(session, fixtureURL("/agents/spam").absoluteString)
-        _ = try await waitForCard()
+        _ = try await waitForCard(timeout: 15)  // the window, the tab and the page's load are in it too
         let tab = try XCTUnwrap(session.liveTabs.last)
         let started = Date()
         var ticks = 0
