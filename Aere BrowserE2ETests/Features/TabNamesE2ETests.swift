@@ -112,6 +112,29 @@ final class TabNamesE2ETests: AereE2ETestCase {
         }
     }
 
+    /// ⌘Z and ⇧⌘Z in a text field of the browser window (#2349): the field's typing is in its own undo manager, not the
+    /// window's.
+    func testUndoAndRedoWhileTypingANewName() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let favorite = try await openTabAndWait(fixtureURL("/page-a"))
+        browser.workspace.addToFavorites(favorite.id)
+        try chooseMenuItem("aere.menu.renameTab", for: .item(favorite.id), in: browser)
+        let field = try textField("aere.renameInput", in: window)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let before = editor.string
+        editor.selectAll(nil)
+        editor.insertText("Mail", replacementRange: editor.selectedRange())
+        XCTAssertEqual(editor.string, "Mail")
+        let undo = Selector(("undo:")), redo = Selector(("redo:"))
+        XCTAssertTrue(window.validateMenuItem(NSMenuItem(title: "Undo", action: undo, keyEquivalent: "")), "Edit ▸ Undo is on")
+        XCTAssertTrue(editor.tryToPerform(undo, with: nil))
+        XCTAssertEqual(editor.string, before)
+        XCTAssertTrue(window.validateMenuItem(NSMenuItem(title: "Redo", action: redo, keyEquivalent: "")), "Edit ▸ Redo is on")
+        XCTAssertTrue(editor.tryToPerform(redo, with: nil))
+        XCTAssertEqual(editor.string, "Mail")
+    }
+
     func testPrivateNamesAreNeverWritten() async throws {
         let controller = AereAppController.shared.openIncognitoWindow()
         let item = try XCTUnwrap(controller.workspace.items.values.first { $0.kind == .tab } ?? {

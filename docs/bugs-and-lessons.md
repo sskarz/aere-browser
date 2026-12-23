@@ -6208,3 +6208,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `NSView.refreshHoverArea` (ScribbleControls.swift).
 - **Fix / Mitigation:** An area that is there with the same options stays: `.inVisibleRect` already moves it along with its view. Lesson: replace a tracking area only when its options change.
 - **Verification:** `PerfAndDeadCodeE2ETests.testShellQAHoverAreasSurviveResizes` (the same area after a row moved).
+
+### 2349. ⌘Z did nothing in the text fields of the browser window (2026-12-22)
+- **Area:** Edit ▸ Undo / Redo: Rename, New Note, a project's instructions, every other card
+- **Symptom:** A wrong paste over long instructions couldn't be taken back. The Command Bar was fine: it is a panel of its own.
+- **Root Cause:** `BrowserWindow.undo` asked the window's undo manager. A text field's editor keeps its typing in a manager of the field's cell.
+- **Files / Symbols:** `BrowserWindow.undo` / `redo` / `validateMenuItem`, `managerForUndo`.
+- **Fix / Mitigation:** The tidy's manager when it is offered, else the first responder's, else the window's. Lesson: a window that overrides `undo:` must ask the first responder's manager.
+- **Verification:** `TabNamesE2ETests.testUndoAndRedoWhileTypingANewName`.

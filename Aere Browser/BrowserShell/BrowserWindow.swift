@@ -115,12 +115,18 @@ final class BrowserWindow: NSWindow {
     }
 
     /// Edit ▸ Undo / Redo (⌘Z, ⇧⌘Z) reaching the window itself: nothing else in the chain took them. NSWindow's own
-    /// handler uses its private manager, so the window's undo manager (above) is used explicitly.
-    @objc func undo(_ sender: Any?) { undoManager?.undo() }
-    @objc func redo(_ sender: Any?) { undoManager?.redo() }
+    /// handler uses its private manager, so the manager is picked here: the window's own (above) for a tidy, else the
+    /// first responder's. A text field's editor keeps its typing in a manager of the field's cell, never in the window's
+    /// (#2349).
+    @objc func undo(_ sender: Any?) { managerForUndo?.undo() }
+    @objc func redo(_ sender: Any?) { managerForUndo?.redo() }
+
+    private var managerForUndo: UndoManager? {
+        undoManagerProvider?(firstResponder) ?? firstResponder?.undoManager ?? undoManager
+    }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)), let manager = undoManagerProvider?(firstResponder) {
+        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)), let manager = managerForUndo {
             let isUndo = item.action == #selector(undo(_:))
             item.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
             return isUndo ? manager.canUndo : manager.canRedo
