@@ -1625,6 +1625,17 @@ extension WebKitTab: WKNavigationDelegate {
             }
         }
         if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
+        // (Your Machines) A site on another Mac that leads to a second server there by that Mac's own "localhost".
+        if navigationAction.targetFrame?.isMainFrame == true, (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET",
+           navigationAction.navigationType == .linkActivated || AgentNavigationHooks.isRedirect(navigationAction),
+           let target = navigationAction.request.url, let moved = RemotePages.shared.follow(target, from: webView.url) {
+            decisionHandler(.cancel)
+            Task { @MainActor [weak self, weak webView] in
+                guard let url = await moved(), let self, !self.isClosed else { return }
+                webView?.load(URLRequest(url: url))
+            }
+            return
+        }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
         if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
            !Self.isUsersOwnNavigation(navigationAction),

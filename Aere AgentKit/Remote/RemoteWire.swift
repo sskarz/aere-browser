@@ -86,6 +86,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case move(id: String, chat: UUID, request: String, back: Bool)
     /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
     case register(id: String, key: String)
+    /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
+    case port(stream: Int, RemotePortMessage)
     case ping
 
     /// The press this is, for the ones that do something.
@@ -93,7 +95,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _): id
-        case .watch, .unwatch, .seen, .ping: nil
+        case .watch, .unwatch, .seen, .port, .ping: nil
         }
     }
 }
@@ -125,6 +127,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case gone(chat: UUID)
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
+    case port(stream: Int, RemotePortMessage)
     case pong
     /// The host ends the connection and says why; the client doesn't connect again by itself for these.
     case ended(RemoteEnding)
@@ -143,7 +146,12 @@ nonisolated public enum RemoteEnding: String, Codable, Equatable, Sendable {
 
 nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
-    public init(_ projects: [RemoteProject]) { self.projects = projects }
+    /// Sites that run there can be opened from here (`RemoteRequest.port`). Nil: an Aere from before that.
+    public var opensPorts: Bool?
+    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil) {
+        self.projects = projects
+        self.opensPorts = opensPorts
+    }
 }
 
 nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifiable {

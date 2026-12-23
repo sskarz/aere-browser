@@ -73,7 +73,7 @@ nonisolated enum HelperDevices {
         }
         print("\(asking.name) wants to open this Mac's projects.")
         print("It shows the number \(asking.code) while it waits. Allow it only if yours does.")
-        print("It can then read chats, send messages and answer questions from agents here, until you remove it in Settings.")
+        print("It can then read chats, send messages, answer questions from agents and open sites that run here, until you remove it in Settings.")
         print("Type yes to allow: ", terminator: "")
         fflush(stdout)
         let isYes = readLine()?.trimmingCharacters(in: .whitespaces).lowercased() == "yes"

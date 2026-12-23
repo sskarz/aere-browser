@@ -81,7 +81,7 @@ extension BrowserWindowController {
         let view = RemoteProjectView(frame: .zero)
         view.onOpenLink = { [weak self] url in
             guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
-            if scheme == "mailto" { NSWorkspace.shared.open(url) } else { self?.openTab(url: url, inBackground: false) }
+            if scheme == "mailto" { NSWorkspace.shared.open(url) } else { self?.openRemoteLink(url) }
         }
         view.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .problem) }
         view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
@@ -92,6 +92,23 @@ extension BrowserWindowController {
         }
         remote.view = view
         return view
+    }
+
+    /// A link in a chat of another Mac. "localhost:3000" there is a site of that Mac's.
+    private func openRemoteLink(_ url: URL) {
+        guard let machine = remote.open?.machine else {
+            openTab(url: url, inBackground: false)
+            return
+        }
+        Task { @MainActor [weak self] in
+            let answer = await RemotePages.shared.open(url, from: machine)
+            guard let self, !self.isClosingWindow else { return }
+            switch answer {
+            case .asItIs: self.openTab(url: url, inBackground: false)
+            case .open(let moved): self.openTab(url: moved, inBackground: false)
+            case .problem(let words): self.rootView.pageNotice.show(words, kind: .problem)
+            }
+        }
     }
 
     /// The window is closing.

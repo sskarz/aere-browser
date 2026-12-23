@@ -667,6 +667,11 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(KeepWorking.shared.isOn)
         page.rowSet.toggles["aere.settings.machines.keepWorking"]?.performClick(nil)
         XCTAssertFalse(KeepWorking.shared.isOn)
+        XCTAssertTrue(RemotePages.shared.isOn, "on until it is switched off")
+        page.rowSet.toggles["aere.settings.machines.pages"]?.performClick(nil)
+        XCTAssertFalse(RemotePages.shared.isOn)
+        page.rowSet.toggles["aere.settings.machines.pages"]?.performClick(nil)
+        XCTAssertTrue(RemotePages.shared.isOn)
         page.rowSet.toggles["aere.settings.machines.shares"]?.performClick(nil)
         XCTAssertFalse(RemoteHost.shared.isSharing)
         _ = await waitUntil(timeout: 5) { link.state == .trouble(.sharingOff) }
@@ -684,6 +689,111 @@ extension AgentPaneE2ETests {
         page.refresh()
         XCTAssertEqual(page.rowSet.buttons["aere.settings.machines.add"]?.isEnabled, false)
         XCTAssertEqual(page.addRow.notes.first?.stringValue, "Turn on agents first, in the AI Agents section.")
+    }
+
+    // MARK: Pages from the other Mac (step 4)
+
+    /// Opens a link of the other Mac's chat and returns the tab it came up in.
+    private func openTheirPage(_ url: URL, _ controller: BrowserWindowController) async -> BrowserTabHandle? {
+        let before = controller.selectedTab?.id
+        controller.remotePage.onOpenLink?(url)
+        _ = await waitUntil(timeout: 8) { !controller.isShowingRemoteProject && controller.selectedTab?.id != before && controller.selectedTab?.state.isLoading == false }
+        return controller.selectedTab
+    }
+
+    /// "localhost:…" in a chat of the other Mac is a site there: it opens here, says whose it is, and what it leads to is there too.
+    func testAPageThatRunsOnTheOtherMacOpensHere() async throws {
+        let (_, controller, _, space, _, pipes) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        XCTAssertTrue(link.opensPorts)
+        let big = Data(repeating: 0x61, count: 3 * RemotePort.window)
+        fixtureServer.registerRoute("/their/page") { _ in
+            .html("<html><head><title>Garden</title></head><body><script>fetch('/their/big').then(r => r.text()).then(t => document.title = 'Garden ' + t.length)</script></body></html>")
+        }
+        fixtureServer.registerRoute("/their/big") { _ in .init(contentType: "text/plain", body: big) }
+        controller.openRemoteProject(space, on: machine.id)
+        let there = try XCTUnwrap(fixtureServer.primaryBaseURL.port)
+        let page = try XCTUnwrap(URL(string: "http://0.0.0.0:\(there)/their/page"))
+        let tab = await openTheirPage(page, controller)
+        _ = await waitUntil(timeout: 10) { tab?.state.title == "Garden \(big.count)" }
+        XCTAssertEqual(tab?.state.title, "Garden \(big.count)", "all of a file bigger than what may be under way arrived")
+        let site = try XCTUnwrap(RemotePages.shared.site(of: tab?.state.url), "it has a port of its own here")
+        XCTAssertNotEqual(site.localPort, there)
+        _ = await waitUntil(timeout: 5) { controller.rootView.sidebar.addressPill.shownText.hasPrefix("localhost:\(there) on Mac mini") }
+        XCTAssertTrue(controller.rootView.sidebar.addressPill.shownText.hasPrefix("localhost:\(there) on Mac mini"), controller.rootView.sidebar.addressPill.shownText)
+        XCTAssertTrue(pipes.all[0].sent.contains { String(decoding: $0, as: UTF8.self).contains("\"open\"") }, "over the line that is there")
+
+        // A second link to it uses the same port here.
+        controller.openRemoteProject(space, on: machine.id)
+        _ = await openTheirPage(page, controller)
+        XCTAssertEqual(RemotePages.shared.site(of: controller.selectedTab?.state.url), RemotePages.shared.site(of: tab?.state.url))
+
+        // It sends the page on to another server of that Mac, which listens on ::1 only.
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        fixtureServer.registerRoute("/their/login") { _ in
+            .init(statusCode: 302, statusText: "Found", headers: ["Location": "http://localhost:\(second)/page-b"], body: Data())
+        }
+        controller.openRemoteProject(space, on: machine.id)
+        let login = await openTheirPage(try XCTUnwrap(URL(string: "http://localhost:\(there)/their/login")), controller)
+        _ = await waitUntil(timeout: 10) { login?.state.title == "Page B" }
+        XCTAssertEqual(login?.state.title, "Page B")
+        XCTAssertEqual(RemotePages.shared.site(of: login?.state.url)?.port, second)
+    }
+
+    /// Nothing runs there, that Mac is away, the switch is off, a port of the system's: each says so, and nothing of this Mac's opens instead.
+    func testAPageThatCantComeFromTheOtherMacSaysWhy() async throws {
+        let patience = RemotePages.patience
+        RemotePages.patience = 0.5
+        addTeardownBlock { MainActor.assumeIsolated { RemotePages.patience = patience } }
+        let (_, controller, _, space, _, pipes) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        // A port that was free a moment ago.
+        let gone = LocalHTTPFixtureServer()
+        try gone.start()
+        let port = try XCTUnwrap(gone.primaryBaseURL.port)
+        gone.stop()
+        controller.openRemoteProject(space, on: machine.id)
+        let tab = await openTheirPage(try XCTUnwrap(URL(string: "http://localhost:\(port)/")), controller)
+        _ = await waitUntil(timeout: 10) { tab?.state.title.hasPrefix("Nothing runs on") == true }
+        XCTAssertEqual(tab?.state.title, "Nothing runs on localhost:\(port) on Mac mini")
+
+        let page = try XCTUnwrap(URL(string: "http://localhost:3000/"))
+        guard case .problem = await RemotePages.shared.open(try XCTUnwrap(URL(string: "http://localhost:22/")), from: machine.id) else { return XCTFail("a port of the system's") }
+        let site = try XCTUnwrap(URL(string: "https://example.com/"))
+        let ordinary = await RemotePages.shared.open(site, from: machine.id)
+        XCTAssertEqual(ordinary, .asItIs)
+        RemotePages.shared.set(false)
+        guard case .problem(let off) = await RemotePages.shared.open(page, from: machine.id) else { return XCTFail("switched off") }
+        XCTAssertTrue(off.contains("Open their pages here"))
+        RemotePages.shared.set(true)
+
+        // The line breaks: the tab says so in the place of an error of WebKit's, and has the page again afterwards.
+        RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "ssh: connect to host mini port 22: Connection refused") }
+        pipes.all[0].end(255, "")
+        _ = await waitUntil(timeout: 5) { !link.isOn }
+        guard case .problem(let away) = await RemotePages.shared.open(page, from: machine.id) else { return XCTFail("that Mac is away") }
+        XCTAssertEqual(away, "Mac mini isn\u{2019}t connected right now.")
+        tab?.reload()
+        _ = await waitUntil(timeout: 12) { tab?.state.title == "Mac mini can\u{2019}t be reached" }
+        XCTAssertEqual(tab?.state.title, "Mac mini can\u{2019}t be reached")
+    }
+
+    /// The home Mac's side: no port of the system's, and nothing stays open once the device's connection is over.
+    func testTheHomeMacClosesItsSitesWithTheConnection() async throws {
+        fixtureServer.registerRoute("/their/slow") { _ in .init(contentType: "text/plain", body: Data("x".utf8), delay: 30) }
+        var said: [RemotePortMessage] = []
+        let ports = RemoteHostPorts { _, message in said.append(message) }
+        ports.hear(.open(port: 22), on: 1)
+        XCTAssertEqual(said, [.shut(problem: .refused)])
+        let there = try XCTUnwrap(fixtureServer.primaryBaseURL.port)
+        ports.hear(.open(port: there), on: 2)
+        ports.hear(.bytes(Data("GET /their/slow HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8)), on: 2)
+        _ = await waitUntil(timeout: 5) { said.count > 1 }
+        XCTAssertEqual(ports.count, 1)
+        ports.endAll()
+        XCTAssertEqual(ports.count, 0)
+        ports.hear(.bytes(Data("more".utf8)), on: 2)
+        XCTAssertEqual(ports.count, 0, "a stream that is over isn't made again")
     }
 
     /// (Step 3) With the last window closed and nothing at work, this Mac's projects still open from the other one.

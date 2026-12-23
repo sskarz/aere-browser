@@ -5,8 +5,8 @@ to them, and answer what agents ask. The agents, files, sign-ins and chats stay 
 no Aere account and no Aere server: Macs talk over the person's own SSH, and Tailscale is only a way to reach a Mac from
 elsewhere.
 
-Step 1 (this page): both Macs run Aere, and Aere has to be open on the one that has the project. Not there yet: catching up on
-long chats piece by piece, working with Aere closed, browser tools across Macs, the list of machines in iCloud, Linux and iPhone.
+Step 1 (this page): both Macs run Aere, and Aere has to be open on the one that has the project. Not there yet: agents
+that use the other Mac's browser, the list of machines in iCloud, Linux and iPhone.
 
 ## What the person sees
 
@@ -40,6 +40,29 @@ Settings ▸ Your Machines ▸ Keep agents working when Aere is closed (`KeepWor
   and the move to Applications.
 - **Limits.** After a restart of the Mac nothing works until Aere is opened. The Mac may sleep as always, unless "Keep this Mac
   awake for them" is on. A device that asks to be let in for the first time waits until a window is open.
+
+## Pages from the other Mac
+
+An agent on the mini starts a site and writes "It runs on http://localhost:3000". On the MacBook that address would be the
+MacBook's own. Pressed in a chat of the mini, the link opens the mini's site here, and the address field says
+**localhost:3000 on Mac mini**. Settings ▸ Your Machines ▸ **Open their pages here** (`RemotePages`, on at first) switches it off.
+
+    page ─▶ 127.0.0.1:43000 here (`RemotePages`) ─ the line that is there anyway ─▶ mini: localhost:3000 (`RemoteHostPorts`)
+
+- **Which links.** http and https to localhost, 127.0.0.1, 0.0.0.0 and ::1 (`RemotePort.local`). Every other link opens as before.
+- **A port of its own.** Each site of each Mac gets a port from 43000 up on this Mac's loopback address and keeps it, so its tab
+  works again after a relaunch. It is never the site's own number: that one stays free for a server of the person's here. A
+  site that wasn't opened from a chat for a month, or whose Mac was removed, isn't listened for any more.
+- **On from there.** A link or a redirect in such a page to another "localhost" port means the same Mac (`RemotePages.follow`, asked by
+  `WebKitTab`). A script or a form that sends to a fixed `http://localhost:8000` still goes to this Mac.
+- **Beside the chats.** The bytes travel as `RemotePortMessage` lines, 64 KB each. A stream stops at 512 KB that weren't taken yet, so
+  a big file holds up neither the chats nor the memory. 96 connections at once.
+- **When it can't.** Nothing runs there, or that Mac is away: the tab gets a short page that says so (`RemotePageAnswer`). After a relaunch
+  it waits up to 12 seconds for the connection first.
+- **Who can reach what.** Only an allowed device, only the home Mac's own loopback address, only ports from 1024 up. The Allow question
+  says it. On this Mac the port is open to every program here, like that of any server for development.
+- **Cookies.** The page is in the person's ordinary profile, and browsers share the cookies of "localhost" among all its ports: such
+  a site and one that runs on this Mac see each other's.
 
 ## The setup guide
 
@@ -88,8 +111,8 @@ made.
   changes, the same ones to every device that shows it (`RemoteTranscript`, `RemoteStream`). A device that lost its connection
   says how far it was and gets only what it missed; after ten minutes, or many changes, it gets the whole chat. A press
   carries an id: sent again after a broken line, it is done once.
-- **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards. The
-  same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
+- **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards, open
+  sites that run there (above). The same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
 - **Questions.** A question that holds up the agent's turn takes the message box's place, as at home. One it doesn't wait for
   (`RemoteAsk.holdsTurn` is false: `ask_person`, Codex outside its Plan mode) leaves the box, and its text shows only on the card.
 - **Seen.** A turn that ended while nobody looked is new on every Mac (`RemoteChatState.isUnseen`) until the person looks at the

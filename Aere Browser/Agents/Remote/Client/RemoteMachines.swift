@@ -97,6 +97,7 @@ final class RemoteMachines {
         guard let machine = machine(id) else { return }
         forget(machine)
         save(list.filter { $0.id != id })
+        RemotePages.shared.follow()
     }
 
     private func forget(_ machine: RemoteMachine) {
@@ -123,6 +124,7 @@ final class RemoteMachines {
             links = [:]
             observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
             observers = []
+            RemotePages.shared.follow()
             if hadAny { changed() }
             return
         }
@@ -134,6 +136,8 @@ final class RemoteMachines {
             links[machine.id] = link
             link.connect()
         }
+        // After the connections: a page that asks at once waits for its own.
+        RemotePages.shared.follow()
     }
 
     private func observe() {
@@ -155,6 +159,7 @@ final class RemoteMachines {
     func endAll() { links.values.forEach { $0.close() } }
 
     func resetForTests() {
+        RemotePages.shared.resetForTests()
         endAll()
         links = [:]
         loaded = nil
