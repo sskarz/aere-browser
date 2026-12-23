@@ -30,6 +30,8 @@
 //                                                   those that say "Private"
 //
 //   bbtool key <combo>...                         → real key presses (HID tap), e.g. cmd+l return; prints postedAt
+//   bbtool alternate <key1> <key2> <ms> <seconds> → one of the two keys every <ms>, in turn, from this one process
+//                                                   (a new process per key costs more CPU than some browsers' switch)
 //   bbtool type <text>                            → types the text (unicode key events, HID tap)
 //   bbtool move|click <x> <y>                     → moves the pointer / clicks there (points, top-left origin)
 //   bbtool scroll <x> <y> <px> <steps> <ms>       → pixel scroll stream over the point (positive = page down)
@@ -311,11 +313,12 @@ func checkFront() {
 
 /// A permission prompt takes the keyboard without becoming the frontmost app, so a Return key could answer it for the
 /// person. Looked up once per command: cheap, and the same for every browser.
-let systemDialogOwner: String? = {
+func dialogOnScreen() -> String? {
     let owners: Set<String> = ["UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "universalAccessAuthWarn"]
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { $0[kCGWindowOwnerName as String] as? String }.first { owners.contains($0) }
-}()
+}
+let systemDialogOwner = dialogOnScreen()
 
 func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     var flags: CGEventFlags = []
@@ -538,6 +541,22 @@ case "key":
         Thread.sleep(forTimeInterval: 0.03)
     }
     emit(["ok": true, "postedAt": postedAt])
+
+case "alternate":
+    guard args.count == 6, let first = parseCombo(args[2]), let second = parseCombo(args[3]), let ms = Double(args[4]),
+          ms >= 100, let seconds = Double(args[5]) else { fail("usage: alternate <key1> <key2> <ms> <seconds>") }
+    var pressed = 0
+    let began = Date()
+    while Double(pressed) * ms / 1000 < seconds {
+        // The run loop, not a sleep: NSWorkspace learns which app is in front from it.
+        RunLoop.current.run(until: began.addingTimeInterval(Double(pressed) * ms / 1000))
+        if pressed % 10 == 9, let owner = dialogOnScreen() { fail("a system dialog (\(owner)) is on screen: input stopped") }
+        let (code, flags) = pressed % 2 == 0 ? first : second
+        _ = postKey(code, flags)
+        pressed += 1
+    }
+    RunLoop.current.run(until: began.addingTimeInterval(seconds))
+    emit(["ok": true, "pressed": pressed, "seconds": Date().timeIntervalSince(began)])
 
 case "type":
     // type <text>: the text as typed characters (unicode key events through the HID tap), 15 ms apart.

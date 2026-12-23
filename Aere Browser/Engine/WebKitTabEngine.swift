@@ -267,11 +267,8 @@ final class WebKitTabEngine: TabEngine {
         } else {
             configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = dataStore(for: profile)
-            // (M17) The first web view after a launch prewarm takes the pool that holds the prewarmed process.
-            if let pool = Self.prewarmedPool {
-                Self.prewarmedPool = nil
-                configuration.processPool = pool
-            }
+            // (M17) The first web view after a prewarm (launch, Command Bar) takes the pool that holds the process.
+            if let pool = Self.takePrewarmedPool() { configuration.processPool = pool }
             isExtensionConfig = false
         }
         configuration.applicationNameForUserAgent = Self.safariApplicationName
@@ -419,6 +416,39 @@ final class WebKitTabEngine: TabEngine {
         guard pool.responds(to: selector) else { return }
         pool.perform(selector)
         prewarmedPool = pool
+    }
+
+    /// (Speed round 2, 2026-12-23) Longest a process started for the Command Bar waits for its page.
+    static let newTabProcessLifetime: TimeInterval = 30
+    /// Lets go of a process no page took. Only one started for the Command Bar: the launch's waits as before.
+    private static var unusedProcess: DispatchWorkItem?
+
+    /// The Command Bar opened for a new tab: the page's web process starts while the address is typed, so Return doesn't
+    /// wait for it. Taken by the next web view like the launch's (`prewarmedPool`), else dropped after a while.
+    static func prewarmForNewTab() {
+        guard !AereLaunchOptions.current.isUITesting,
+              AereAppController.shared.memoryPressure.level == .normal else { return }
+        if prewarmedPool == nil {
+            prewarmWebProcess()
+        } else if unusedProcess == nil {
+            return
+        }
+        unusedProcess?.cancel()
+        let drop = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                unusedProcess = nil
+                prewarmedPool = nil
+            }
+        }
+        unusedProcess = drop
+        DispatchQueue.main.asyncAfter(deadline: .now() + newTabProcessLifetime, execute: drop)
+    }
+
+    private static func takePrewarmedPool() -> WKProcessPool? {
+        unusedProcess?.cancel()
+        unusedProcess = nil
+        defer { prewarmedPool = nil }
+        return prewarmedPool
     }
 
     // MARK: Tabs

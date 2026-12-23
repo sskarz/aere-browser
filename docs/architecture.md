@@ -483,6 +483,7 @@ Details and every number: `docs/features/m17-performance.md`. No schema change, 
   - `WebKitTabEngine.enableHiddenPageTimerBackoff` turns on the private `_hiddenPageDOMTimerThrottlingAutoIncreases` (Safari does too), so that alignment keeps growing while the tab stays hidden. It is guarded with `responds(to:)`.
 - **Launch.**
   - `WebKitTabEngine.prewarmWebProcess()` runs in `applicationWillFinishLaunching` for real launches only. It starts a web process in a pool that only the first web view takes, because sharing one pool across all tabs changed process reuse after crashes (#263).
+  - The Command Bar starts one the same way when it opens for a new tab (`prewarmForNewTab()`); without a page it is dropped after 30 s.
   - `BrowserWindowController(…, wakesSelection: false)` and `restoreWindows(_:wakesSelections:)` keep a launch from a link from loading the old selection before the link. Restored selections wake 0.5 s later (`deferredRestoreWakeDelay`).
   - Most of the remaining launch time is before Aere's code runs (dyld, AppKit, SwiftUI scene setup).
 - **Release binary.** Dead-code stripping and symbol stripping are on for Release only, and the dSYM is still produced.
