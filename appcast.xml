@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.45)</title>
+            <pubDate>Wed, 23 Dec 2026 01:22:52 +0000</pubDate>
+            <sparkle:version>1073</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.45</link>
+            <description sparkle:format="markdown"><![CDATA[Projects get their own tools and models; agents ask questions on a new card and reach more of a page; unsent text in a chat stays; and a crash after an agent's undo is fixed.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.45/Aere-Browser-1.0.0-1073.dmg" length="32370694" type="application/octet-stream" sparkle:edSignature="KVXPQUOGs3+pr7z8T63mm5NY1fDQfwPhWukzbHLkpSCKZ+Mx5uFeofoEPKuBh6i4+0gxjYhx6TkWtytEUqa5Bg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.44)</title>
             <pubDate>Tue, 22 Dec 2026 06:32:33 +0000</pubDate>
             <sparkle:version>1009</sparkle:version>
@@ -102,17 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Agent chats queue, steer and take screenshots like each agent's own terminal, projects get a shared memory, and nothing pops in when you switch Spaces.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.36/Aere-Browser-1.0.0-969.dmg" length="28472951" type="application/octet-stream" sparkle:edSignature="e2R/ZI4O5c6FrgcmcbKS4vThFpa61JLtdMMd3rd+hLyXUvtnZr1OBrN85jT1/X/DbScce2HedHFPldcRL766Cg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.35)</title>
-            <pubDate>Thu, 17 Dec 2026 16:39:48 +0000</pubDate>
-            <sparkle:version>949</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.35</link>
-            <description sparkle:format="markdown"><![CDATA[Sign agents in without Terminal, threads show your own words, and almost everything in Library, Settings and the Agents side can be renamed, removed and undone.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.35/Aere-Browser-1.0.0-949.dmg" length="26842854" type="application/octet-stream" sparkle:edSignature="ZFMQG6G7V78gbC1FQOj8uutMpYQBwuonxYboGlYEdaIWnSrdkcU/PkFdEMjFYu2IYWA3ZTEdK0TaY1uvq6RGDQ=="/>
         </item>
     </channel>
 </rss>
