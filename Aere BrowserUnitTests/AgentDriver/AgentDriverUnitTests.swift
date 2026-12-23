@@ -7,6 +7,21 @@ import XCTest
 /// `AgentDriverE2ETests+QA`, whose tests on real pages stay in the E2E tier.
 @MainActor
 final class AgentDriverUnitTests: AereUnitTestCase {
+    /// (2026-12-23) `wait time 500` was 30 s without a word: a number that can't be seconds is milliseconds, and the reply
+    /// says so.
+    func testWaitTimeReadsMillisecondsToo() {
+        let cases: [(String?, Double, Bool)] = [
+            ("2", 2, false), ("0.5", 0.5, false), ("2s", 2, false), ("500ms", 0.5, false), (" 1500 MS ", 1.5, false), ("0", 0, false),
+            ("30", 30, false), ("45", 30, true), ("99", 30, true), ("100", 0.1, true), ("500", 0.5, true), ("120s", 30, true),
+            ("60000", 30, true), ("-3", 0, false), (nil, 1, false), ("", 1, false), ("soon", 1, true), ("nan", 1, true),
+        ]
+        for (value, seconds, isNoted) in cases {
+            let wait = AgentDriver.waitTime(value)
+            XCTAssertEqual(wait.seconds, seconds, accuracy: 0.0001, value ?? "nil")
+            XCTAssertEqual(wait.note != nil, isNoted, "\(value ?? "nil"): \(wait.note ?? "no note")")
+        }
+    }
+
     /// The native side drops malformed relay messages (what a forged `aereAgent` message from the agent world's
     /// own listeners, or a bug, could send).
     func testQANativeRelayShapesAreValidated() throws {

@@ -217,12 +217,16 @@ final class AgentBridgeConsent {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
     }
 
+    /// (2026-12-23) A permission card that lay over this one is gone: a second click must not land on these buttons.
+    func restartCardGuard() { shownCard?.restartGuard() }
+
     private func finishCurrent(_ answer: Answer, record: Bool) {
         timeout?.cancel()
         timeout = nil
         shownCard?.onAnswer = nil
         shownCard?.removeFromSuperview()
         shownCard = nil
+        AgentSafety.shared?.presenter.shownCard?.restartGuard()
         guard !queue.isEmpty else { return }
         let question = queue.removeFirst()
         if record { answers.append((question.clientID, question.displayName, answer)) }
@@ -261,7 +265,7 @@ final class AgentConsentCardView: ScribbleDrawnView {
     /// Presses ignored because they came too soon (tests).
     private(set) var ignoredPresses = 0
 
-    private let shownAt = ProcessInfo.processInfo.systemUptime
+    private var shownAt = ProcessInfo.processInfo.systemUptime
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let originLabel = NSTextField(wrappingLabelWithString: "")
@@ -322,6 +326,8 @@ final class AgentConsentCardView: ScribbleDrawnView {
         button.refusesFirstResponder = true
         addSubview(button)
     }
+
+    func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
 
     private var acceptsAnswer: Bool {
         guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay else {

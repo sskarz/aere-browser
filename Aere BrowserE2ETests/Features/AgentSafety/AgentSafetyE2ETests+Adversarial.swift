@@ -144,7 +144,12 @@ extension AgentSafetyE2ETests {
         let webView = try XCTUnwrap(tab.webView)
         let nav = navigateTask(session, urlB("/safety/other").absoluteString, tab: AgentTabID(tab.id), newTab: false)
         let card = try await waitForCard()
+        // (2026-12-23) The person looks at the agent window: the card is over the page the keys go to.
+        AereAppController.shared.frontBrowserForTests = agentWindowController
+        defer { AereAppController.shared.frontBrowserForTests = nil }
+        safety.presenter.placeAgain()
         let window = try XCTUnwrap(card.window)
+        XCTAssertTrue(window === webView.window)
         _ = await waitUntil(timeout: 2) { window.firstResponder != nil }
 
         // A press right away: ignored.

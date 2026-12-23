@@ -1853,6 +1853,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshDownloadActivity()  // (2026-12-10) the listed downloads follow the profile in front
         recentTabs.noteSelected(selectedItemID)
         HandoffController.shared.selectionChanged(in: self)
+        AgentSafety.shared?.presenter.placeAgain()
         linkPreviews.selectionDidChange()
         workspace.reconcileHistoryDwells()
         cancelCaptureIfTargetChanged()

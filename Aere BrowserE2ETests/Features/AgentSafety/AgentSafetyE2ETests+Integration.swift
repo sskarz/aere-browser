@@ -104,7 +104,7 @@ extension AgentSafetyE2ETests {
     // MARK: Tests
 
     /// navigate to an ungranted origin shows the card, a real press on Read lets it load, the marks are up; a click on a
-    /// read-only grant asks for act in the agent window; typing into a password field is refused and audited; typed
+    /// read-only grant asks for act in the window the person has in front (and goes along to the tab's own); typing into a password field is refused and audited; typed
     /// text is nowhere in the database; every row carries the session id and the agent name.
     func testRealPathCardReadThenActThenPasswordRefused() async throws {
         let fake = realRig()
@@ -127,12 +127,32 @@ extension AgentSafetyE2ETests {
         }
         XCTAssertTrue(marked, "row, card, chip and pill are marked")
 
-        // Read works on the read grant; a click needs act: the act card appears in the agent window.
+        // Read works on the read grant; a click needs act. (2026-12-23) The agent window is behind the person's, so the card
+        // is in the person's window; it goes along when they bring the tab in front.
         guard case .snapshot = try await session.perform(agentStep(.read)) else { return XCTFail("a snapshot") }
         let click = performTask(session, agentStep(.click, ref: "b1"))
         let actCard = try await waitForCard()
         XCTAssertEqual(actCard.question, .act(origin: originA))
-        XCTAssertTrue(actCard.window === window, "the act card is drawn in the agent window")
+        let personsWindow = try browser.window
+        XCTAssertTrue(actCard.window === personsWindow, "the act card is drawn in the person's window")
+        let guardBefore = AgentGrantCardView.answerGuardDelay
+        AgentGrantCardView.answerGuardDelay = 60
+        AereAppController.shared.frontBrowserForTests = agentWindowController
+        safety.presenter.placeAgain()
+        XCTAssertTrue(actCard.window === window && safety.presenter.shownCard === actCard, "it goes along when the agent window is in front")
+        XCTAssertFalse(actCard.isGuardOver, "its buttons wait again where it came up")
+        AgentGrantCardView.answerGuardDelay = guardBefore
+        AereAppController.shared.frontBrowserForTests = nil
+        safety.presenter.placeAgain()
+        XCTAssertTrue(actCard.window === personsWindow, "and back")
+        // The window it is in closes: the question stays, in another one.
+        let extra = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
+        AereAppController.shared.frontBrowserForTests = extra
+        safety.presenter.placeAgain()
+        XCTAssertTrue(actCard.window === extra.window)
+        extra.window?.close()
+        AereAppController.shared.frontBrowserForTests = nil
+        XCTAssertTrue(actCard.window === personsWindow && safety.presenter.shownCard === actCard, "the card outlives its window")
         try await answerCard("aere.agentGrant.act", scope: "task")
         _ = try await click.value
         XCTAssertEqual(tab.state.title, "clicked")
@@ -154,6 +174,56 @@ extension AgentSafetyE2ETests {
         let raw = try await rawAuditText()
         XCTAssertFalse(raw.contains(secret), "typed text is nowhere in the database")
         XCTAssertFalse(raw.contains("Hunter2"))
+    }
+
+    /// (2026-12-23) A page that asks while its agent does nothing asks in its own window, not over the person's; the agent's
+    /// question goes before it, and the page's comes back after.
+    func testAPagesOwnQuestionStaysWithItsTabAndWaitsForTheAgents() async throws {
+        _ = realRig()
+        let grace = AgentAttentionCall.afterCall
+        AgentAttentionCall.afterCall = 0
+        defer { AgentAttentionCall.afterCall = grace }
+        let session = try await openAgentSession()
+        let tab = try await formTab(session, level: .read)
+        let webView = try XCTUnwrap(tab.webView)
+        _ = try await webView.evaluateJavaScript("setTimeout(function () { location.href = '\(urlB("/safety/other").absoluteString)' }, 0); 0")
+        let pages = try await waitForCard()
+        XCTAssertEqual(pages.question, .open(origin: originB))
+        XCTAssertTrue(pages.window === (try agentWindow()), "a page's own question stays with its tab")
+
+        // The agent works in another tab: this page still doesn't ask in its name.
+        _ = try await formTab(session, level: .read)
+        XCTAssertTrue(pages.window === (try agentWindow()))
+        let click = performTask(session, agentStep(.click, ref: "b1"))
+        let agents = try await waitForCardChange(from: pages)
+        XCTAssertEqual(agents.question, .act(origin: originA))
+        XCTAssertTrue(agents.window === (try browser.window), "the agent's is where the person looks, and first")
+        try await answerCard("aere.agentGrant.deny")
+        await expectFailure(click, .notGranted)
+        let back = try await waitForCardChange(from: agents)
+        XCTAssertEqual(back.question, .open(origin: originB), "the page's question comes back")
+        XCTAssertTrue(back.window === (try agentWindow()))
+
+        // A call works on that tab: its page's question comes to the person too.
+        var read = agentStep(.read)
+        read.tab = AgentTabID(tab.id)
+        let reading = performTask(session, read)
+        let moved = await waitUntil(timeout: 5) { back.window === (try? self.browser.window) }
+        XCTAssertTrue(moved && safety.presenter.shownCard === back)
+        _ = await reading.result
+
+        // What the call itself needs still goes first, also over that one.
+        var press = agentStep(.click, ref: "b1")
+        press.tab = AgentTabID(tab.id)
+        let pressing = performTask(session, press)
+        let own = try await waitForCardChange(from: back)
+        XCTAssertEqual(own.question, .act(origin: originA))
+        try await answerCard("aere.agentGrant.deny")
+        await expectFailure(pressing, .notGranted)
+        let again = try await waitForCardChange(from: own)
+        XCTAssertEqual(again.question, .open(origin: originB))
+        safety.presenter.cancelAll()
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0)
     }
 
     /// A pop-up from the session's page (a granted destination) joins `tabs()`; an ungranted one doesn't open.

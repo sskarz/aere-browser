@@ -56,6 +56,28 @@ enum AgentMonitorLayout {
     static let pillMarkInset: CGFloat = 8
     /// Margin from the screen's visible frame (bottom-right corner).
     static let screenMargin: CGFloat = 16
+    /// How tall the card gets once the agent has a page (one session, the tallest viewport).
+    static var tallestCardHeight: CGFloat {
+        headerHeight + 6 + (viewportWidth * 0.8).rounded() + 9 + captionHeight + 6 + buttonHeight + pad + 2 + AereTheme.shadowOffset
+    }
+
+    /// Where the panel (`size`, with `outset` around the card) starts: the bottom-right corner of `visible`, or just left
+    /// of an open Agent pane there when there's room.
+    static func startOrigin(size: NSSize, outset: CGFloat, in visible: NSRect, panes: [NSRect]) -> NSPoint {
+        var x = visible.maxX - screenMargin - size.width + outset
+        let y = visible.minY + screenMargin - outset
+        // (2026-12-23) The first card often has no page yet and is a third as tall: it fitted under the pane, then grew up
+        // over the question in it, whose Allow couldn't be pressed. The place is chosen for the card it will become.
+        let height = max(size.height, tallestCardHeight + 2 * outset)
+        // (2026-12-14) Not over an open Agent pane on the side (it covered the permission card's buttons and the composer).
+        // Right to left, so a move past one pane is checked against the panes further left.
+        for pane in panes.sorted(by: { $0.maxX > $1.maxX }) {
+            guard NSRect(x: x, y: y, width: size.width, height: height).intersects(pane) else { continue }
+            let left = pane.minX - screenMargin - size.width + outset
+            if left >= visible.minX { x = left }
+        }
+        return NSPoint(x: x, y: y)
+    }
     /// The viewport's height / width: the page's own aspect, clamped.
     static func viewportAspect(for pageSize: NSSize?) -> CGFloat {
         guard let size = pageSize, size.width >= 2, size.height >= 2 else { return 0.625 }
@@ -179,18 +201,7 @@ final class AgentMonitorPanel: NSPanel {
         if firstPlacement {
             let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            var x = visible.maxX - AgentMonitorLayout.screenMargin - size.width + outset
-            let y = visible.minY + AgentMonitorLayout.screenMargin - outset
-            // (2026-12-14) Not over an open Agent pane on the side (it covered the permission card's buttons and the
-            // composer): it starts just left of the pane instead, when there's room there.
-            // Right to left, so a move past one pane is checked against the panes further left.
-            for pane in Self.openAgentPaneRects().sorted(by: { $0.maxX > $1.maxX }) {
-                let target = NSRect(x: x, y: y, width: size.width, height: size.height)
-                guard target.intersects(pane) else { continue }
-                let left = pane.minX - AgentMonitorLayout.screenMargin - size.width + outset
-                if left >= visible.minX { x = left }
-            }
-            origin = NSPoint(x: x, y: y)
+            origin = AgentMonitorLayout.startOrigin(size: size, outset: outset, in: visible, panes: Self.openAgentPaneRects())
         } else {
             origin = NSPoint(x: frame.maxX - size.width, y: frame.minY)
         }

@@ -89,6 +89,7 @@ final class KeepWorking {
         app.saveWindowSession(closing: window)
         leaveScreen(window, isLast ? .withAere : .closed)
         app.browserWindowLeft(window)
+        AgentSafety.shared?.presenter.placeAgain()  // a question in it goes to a window that is still open
         unloadPages(of: window.workspace)
         leaveNextFullScreen()
         look()

@@ -737,6 +737,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     }
 
     func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {
+        AgentAttentionCall.opened(child, from: parent)
         guard let context = session(of: child) else { return }
         adoptedChildren += 1
         // (Lend a tab, review 3) `WebKitTab.inheritAgentControl` copied the parent's state, pause included. The person

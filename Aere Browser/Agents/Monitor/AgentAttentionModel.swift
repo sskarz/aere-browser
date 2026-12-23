@@ -385,20 +385,58 @@ final class AgentAttentionModel {
 final class AgentAttentionCall {
     private let session: AgentSession
     private var began = false
+    /// The tabs this call works on, and the pop-ups they opened meanwhile.
+    private var tabs: Set<UUID> = []
+    private static var running: [AgentAttentionCall] = []
+    /// When the last call on a tab ended (tab ids).
+    private static var endedAt: [UUID: TimeInterval] = [:]
+    /// How long after a call its page may still act on it (a button that asks the server, then opens the checkout). Tests.
+    nonisolated(unsafe) static var afterCall: TimeInterval = 3
 
     init(session: AgentSession) { self.session = session }
 
+    /// (2026-12-23) A call on `tab` is being carried out, or just was: what the tab asks the person now is the agent's
+    /// doing, and what it asks at any other time is its page's. Per tab: one the agent left behind can't ask in its name.
+    static func isBehindWhatHappens(in tab: WebKitTab?) -> Bool {
+        guard let tab else { return false }
+        if running.contains(where: { $0.tabs.contains(tab.id) }) { return true }
+        return endedAt[tab.id].map { ProcessInfo.processInfo.systemUptime - $0 < afterCall } ?? false
+    }
+
+    /// `parent`'s page opened `child`: a pop-up of the agent's doing asks as its opener would.
+    static func opened(_ child: WebKitTab, from parent: WebKitTab) {
+        for call in running where call.tabs.contains(parent.id) { call.tabs.insert(child.id) }
+        endedAt[child.id] = endedAt[parent.id]
+    }
+
+    private func works(on tab: WebKitTab?) {
+        guard let tab, tabs.insert(tab.id).inserted else { return }
+        if !Self.running.contains(where: { $0 === self }) { Self.running.append(self) }
+        AgentSafety.shared?.presenter.agentCalls(on: tab.id)
+    }
+
+    private func leavesTabs() {
+        let now = ProcessInfo.processInfo.systemUptime
+        Self.endedAt = Self.endedAt.filter { now - $0.value < Self.afterCall }
+        for tab in tabs { Self.endedAt[tab] = now }
+        tabs = []
+        Self.running.removeAll { $0 === self }
+    }
+
     func begin(_ step: AgentStep, tab: WebKitTab?) {
+        works(on: tab)
         guard !began else { return }
         began = AgentAttentionModel.shared.begin(session: session, step: step, tab: tab)
     }
 
     func tab(_ tab: WebKitTab) {
+        works(on: tab)
         guard began else { return }
         AgentAttentionModel.shared.setTab(session.id, tab.id)
     }
 
     func end(_ error: Error?) {
+        leavesTabs()
         guard began else { return }
         began = false
         AgentAttentionModel.shared.end(session: session.id, error: error.map { $0 as? AgentError ?? AgentError.make(.internalError, $0.localizedDescription) })

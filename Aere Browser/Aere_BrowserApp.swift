@@ -1214,6 +1214,7 @@ final class AereAppController {
     func noteActiveBrowser(_ controller: BrowserWindowController) {
         lastActiveBrowser = controller
         if !launchOptions.isXCTestHost, !controller.isIncognito { activeMainWindow = controller.window }
+        AgentSafety.shared?.presenter.placeAgain()
     }
 
     /// (Play-test 2026-12-13) File ▸ Close Tab (⌘W). With Settings in front it closes Settings; with Onboarding in
