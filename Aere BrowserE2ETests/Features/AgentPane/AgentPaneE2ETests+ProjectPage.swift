@@ -137,6 +137,44 @@ extension AgentPaneE2ETests {
 
     // MARK: The panel
 
+    /// (Play-test, #2350) The New thread card lies over the list: a click on the card never folds the group under it.
+    func testClicksOnTheNewThreadCardStayOnTheCard() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Card site")
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        let panel = controller.projectDesk.threadsPanel
+        panel.reduceMotion = { true }
+        panel.onStartThread?(.claude, "Write the FAQ")
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 1 }
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let heading = try XCTUnwrap(panel.headings.values.first)
+        panel.openNewThreadCard()
+        window.layoutIfNeeded()
+        let card = panel.newThreadCard
+        let under = heading.convert(heading.bounds, to: card).intersection(card.bounds)
+        XCTAssertGreaterThan(under.height, 20, "the heading is under the card")
+        let root = try XCTUnwrap(window.contentView)
+        for x in [card.bounds.minX + 6, card.taskField.frame.midX, card.bounds.maxX - 12] {
+            for y in [under.minY + 6, under.midY, under.maxY - 6] {
+                let point = card.convert(NSPoint(x: x, y: y), to: nil)
+                let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point)
+                XCTAssertTrue(hit?.isDescendant(of: card) == true, "(\(x), \(y)) lands on the card, not on \(String(describing: hit))")
+                let folded = panel.folded
+                driver.clickInWindow(at: point, in: window)
+                XCTAssertEqual(panel.folded, folded, "(\(x), \(y)) folds nothing")
+            }
+        }
+        // A real click that the card lets go still reaches the heading, and AppKit does that only for real ones: here the
+        // card must have its own press and release.
+        for selector in [#selector(NSResponder.mouseDown(with:)), #selector(NSResponder.mouseUp(with:))] {
+            XCTAssertNotEqual(class_getMethodImplementation(ProjectNewThreadCard.self, selector),
+                              class_getMethodImplementation(NSView.self, selector), "\(selector) ends on the card")
+        }
+        XCTAssertFalse(card.isHidden)
+    }
+
     func testANewThreadFromPlusStartsUnderWorkingAndSearchFindsIt() async throws {
         let rig = paneRig()
         let (controller, window, space) = try pageProject("Plus site")

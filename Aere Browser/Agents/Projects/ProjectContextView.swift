@@ -975,6 +975,10 @@ final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    /// A click on the card ends here. The list lies under it, and a release that nothing on the card took folded the
+    /// group there (#2350).
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     func prepare(agents: [AgentPaneAgentKind], chosen: AgentPaneAgentKind?) {
         self.agents = agents

@@ -6216,3 +6216,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `BrowserWindow.undo` / `redo` / `validateMenuItem`, `managerForUndo`.
 - **Fix / Mitigation:** The tidy's manager when it is offered, else the first responder's, else the window's. Lesson: a window that overrides `undo:` must ask the first responder's manager.
 - **Verification:** `TabNamesE2ETests.testUndoAndRedoWhileTypingANewName`.
+
+### 2350. A click on the New thread card folded the group under it (2026-12-22)
+- **Area:** Project page, threads panel, the New thread card
+- **Symptom:** With threads listed, a click into "What should this thread do?" folded or unfolded "Ready for review", which lies under the card.
+- **Root Cause:** The card took the click (hit testing was right) but handled neither the press nor the release, so AppKit passed them on, and the heading in the list got the release. Only real clicks do it: AppKit doesn't pass on one that a test sends to the window or to the view.
+- **Files / Symbols:** `ProjectNewThreadCard.mouseDown` / `mouseUp`.
+- **Fix / Mitigation:** The card ends them itself, as `OverlayCardView` does. Lesson: a card that lies over a list must take both the press and the release.
+- **Verification:** `AgentPaneE2ETests.testClicksOnTheNewThreadCardStayOnTheCard`, and seven real clicks across the card in the play-test app.
