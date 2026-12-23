@@ -343,10 +343,16 @@ final class SpaceBezelView: NSView {
 }
 
 extension NSView {
-    /// Replaces `slot` with a fresh enter / exit tracking area over the visible rect.
+    /// Keeps one enter / exit tracking area over the visible rect in `slot`. AppKit moves it along with the view
+    /// (`.inVisibleRect`), so one that is there stays: a new one in its place never hears that the pointer left the
+    /// old one, and a row that moved away under a still pointer stayed lit (#2348).
     func refreshHoverArea(_ slot: inout NSTrackingArea?, active: NSTrackingArea.Options = .activeInKeyWindow) {
-        if let slot { removeTrackingArea(slot) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, active, .inVisibleRect], owner: self, userInfo: nil)
+        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, active, .inVisibleRect]
+        if let slot {
+            if slot.options == options, trackingAreas.contains(slot) { return }
+            removeTrackingArea(slot)
+        }
+        let area = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
         addTrackingArea(area)
         slot = area
     }

@@ -6200,3 +6200,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** 608 at least, which has room for Sync's row too. On a screen lower than that the list still scrolls. Lesson: a new section is also a taller smallest window.
 - **Verification:** `AIFoundationE2ETests.testOffByDefaultFakeEngineSettingsTabAndBuiltExecutable` (every section fits at the smallest height).
 - **Same run, the tests' own faults:** `startAgentsForPane` comes before `paneRig`, which turns Agents on too: the other way round nothing starts the socket. A chat box nobody wrote in starts again when the project's tools change, so a test asks for the coordinator again afterwards. `BridgeMCPClient.call` drops a protocol error; use `request` to read one. A plugin's new version is offered only from the same place as the old one. A frame that is removed never says that its cookie schedule ended. `AereMotion.finishAll()` doesn't end a tab blend that still waits for its page to paint: wait for `tabBlendIsFading` first.
+
+### 2348. Sidebar rows stayed lit after the pointer had left them (2026-12-22)
+- **Area:** Hover: sidebar rows, buttons, the media card
+- **Symptom:** The pointer rests on a row, ⌘T puts a new tab above it, the row moves down and stays lit with its close button. Up to three rows were lit at once. Beta 45 did it too.
+- **Root Cause:** `refreshHoverArea` took the tracking area away and added a new one each time AppKit asked for an update. The new one never saw the pointer inside, so it never said that the pointer left.
+- **Files / Symbols:** `NSView.refreshHoverArea` (ScribbleControls.swift).
+- **Fix / Mitigation:** An area that is there with the same options stays: `.inVisibleRect` already moves it along with its view. Lesson: replace a tracking area only when its options change.
+- **Verification:** `PerfAndDeadCodeE2ETests.testShellQAHoverAreasSurviveResizes` (the same area after a row moved).
