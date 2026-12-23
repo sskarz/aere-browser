@@ -15,10 +15,10 @@
 //  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.historyKey(profileID:)`.
 //
 //  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
-//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this order); Always allow keeps
-//  that for the site (an upload has neither: this file, this once). The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
-//  hard blocks (password, card and code fields) still apply whatever the answer. `answer(_:)` gives any answer directly
-//  (tests of the gate's finer levels).
+//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this
+//  order); Always allow keeps that for the site. An upload has neither: this file, this once. The old Once / This task /
+//  This session picker and the Read vs Read-and-act split are gone; the hard blocks (password, card and code fields)
+//  still apply whatever the answer. `answer(_:)` gives any answer directly (tests of the gate's finer levels).
 //
 
 import AppKit

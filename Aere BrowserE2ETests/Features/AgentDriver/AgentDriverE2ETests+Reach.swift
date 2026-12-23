@@ -403,11 +403,11 @@ extension AgentDriverE2ETests {
         }
         // The one Delete there is now is another order's.
         _ = try await pageString("orders = ['Order 2']; drawOrders(); ''", in: tab)
-        let gone = try await failure { try await agentDriver.click(id(tab), ref: delete) }
+        let gone = try await expectFailure { try await agentDriver.click(id(tab), ref: delete) }
         XCTAssertEqual(gone.code, .staleRef)
         // Two that can't be told apart.
         _ = try await pageString("orders = ['Order 1', 'Order 1']; drawOrders(); ''", in: tab)
-        let several = try await failure { try await agentDriver.click(id(tab), ref: delete) }
+        let several = try await expectFailure { try await agentDriver.click(id(tab), ref: delete) }
         XCTAssertEqual(several.code, .staleRef)
         let said = try await pageString("document.getElementById('out').textContent", in: tab)
         XCTAssertEqual(said, "Sam 2", "nothing was deleted")

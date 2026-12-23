@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import WebKit
 
 @MainActor
 enum AgentDriverFeature {
