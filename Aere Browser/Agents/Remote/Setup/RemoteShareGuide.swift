@@ -224,7 +224,10 @@ final class RemoteShareGuide: NSObject {
             page = .done(name: new.name)
             return view.show([RemoteGuideText("Done", .title, identifier: "aere.guide.host.done"),
                               RemoteGuideText("\u{201C}\(new.name)\u{201D} can open this Mac\u{2019}s projects. Remove it any time in Settings, Your Machines."),
-                              RemoteGuideText("Leave Aere open here: the agents work inside it.")], close: "Done")
+                              RemoteGuideText(KeepWorking.shared.isOn
+                                  ? "Its agents keep working when you close Aere here."
+                                  : "Leave Aere open here: the agents work inside it. Settings, Your Machines can keep them working when Aere is closed.")],
+                             close: "Done")
         }
         if case .allow = page {
             page = .refused

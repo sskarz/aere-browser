@@ -340,6 +340,14 @@ final class RemoteMachineLink {
         connect()
     }
 
+    /// The person wants something from there now: the next try doesn't wait its turn. The waiting time stays as it was, for a Mac
+    /// that is really away.
+    func tryNow() {
+        guard case .trouble(let why) = state, triesAgain(why), pipe == nil else { return }
+        attempt = max(0, attempt - 1)
+        connect()
+    }
+
     func sleep() {
         guard isOn else { return }
         letGo()

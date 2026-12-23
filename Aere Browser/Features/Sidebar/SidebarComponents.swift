@@ -314,18 +314,25 @@ final class AddressPillView: ScribbleDrawnView {
         let font = label.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
         if isDeveloper {
             // The whole address (host:port stays in front: AppKit cuts the path's tail when it doesn't fit).
-            let text = isOnOtherMac && !devPath.isEmpty ? fullHost + "  " + devPath : fullHost + devPath
+            let gap = isOnOtherMac && !devPath.isEmpty ? "  " : ""
+            let text = (isOnOtherMac ? otherMacHost(in: width, font) : fullHost) + gap + devPath
             if label.stringValue != text { label.stringValue = text }
-            toolTip = text
+            toolTip = fullHost + gap + devPath
             return
         }
-        // "localhost:3000 on Mac mini" has no parts to drop: its front says what it is.
         label.lineBreakMode = isOnOtherMac ? .byTruncatingTail : .byTruncatingHead
-        let text = width < 1 || isOnOtherMac ? fullHost : URLDisplay.shortened(host: fullHost) { candidate in
+        let text = isOnOtherMac ? otherMacHost(in: width, font) : width < 1 ? fullHost : URLDisplay.shortened(host: fullHost) { candidate in
             (candidate as NSString).size(withAttributes: [.font: font]).width + 5 <= width
         }
         if label.stringValue != text { label.stringValue = text }
         toolTip = fullHost
+    }
+
+    /// "localhost:3000 on Mac mini", or ":3000 on Mac mini" where that is too long: which Mac it is matters most.
+    private func otherMacHost(in width: CGFloat, _ font: NSFont) -> String {
+        guard width >= 1, fullHost.hasPrefix("localhost:"),
+              (fullHost as NSString).size(withAttributes: [.font: font]).width + 5 > width else { return fullHost }
+        return String(fullHost.dropFirst("localhost".count))
     }
 
     override func draw(_ dirtyRect: NSRect) {

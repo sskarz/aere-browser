@@ -779,8 +779,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(tab?.state.title, "Garden \(big.count)", "all of a file bigger than what may be under way arrived")
         let site = try XCTUnwrap(RemotePages.shared.site(of: tab?.state.url), "it has a port of its own here")
         XCTAssertNotEqual(site.localPort, there)
-        _ = await waitUntil(timeout: 5) { controller.rootView.sidebar.addressPill.shownText.hasPrefix("localhost:\(there) on Mac mini") }
-        XCTAssertTrue(controller.rootView.sidebar.addressPill.shownText.hasPrefix("localhost:\(there) on Mac mini"), controller.rootView.sidebar.addressPill.shownText)
+        let pill = controller.rootView.sidebar.addressPill
+        _ = await waitUntil(timeout: 5) { pill.shownText.contains(":\(there) on Mac mini") }
+        XCTAssertTrue(pill.shownText.contains(":\(there) on Mac mini"), "which Mac it is shows at any width: \(pill.shownText)")
+        XCTAssertEqual(pill.toolTip?.hasPrefix("localhost:\(there) on Mac mini"), true)
         XCTAssertTrue(pipes.all[0].sent.contains { String(decoding: $0, as: UTF8.self).contains("\"open\"") }, "over the line that is there")
 
         // A second link to it uses the same port here.
@@ -856,6 +858,7 @@ extension AgentPaneE2ETests {
         RemotePages.shared.set(true)
 
         // The line breaks: the tab says so in the place of an error of WebKit's, and has the page again afterwards.
+        let works = RemoteMachines.pipeOverride
         RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "ssh: connect to host mini port 22: Connection refused") }
         pipes.all[0].end(255, "")
         _ = await waitUntil(timeout: 5) { !link.isOn }
@@ -864,6 +867,24 @@ extension AgentPaneE2ETests {
         tab?.reload()
         _ = await waitUntil(timeout: 12) { tab?.state.title == "Mac mini can\u{2019}t be reached" }
         XCTAssertEqual(tab?.state.title, "Mac mini can\u{2019}t be reached")
+
+        // It is back. The next try by itself is some time away: a reload doesn't wait for it.
+        for _ in 0..<5 {
+            link.connect()
+            _ = await waitUntil(timeout: 5) { if case .trouble = link.state { true } else { false } }
+        }
+        XCTAssertFalse(link.mayComeBackSoon)
+        RemoteMachines.pipeOverride = works
+        RemotePages.patience = 12
+        tab?.reload()
+        _ = await waitUntil(timeout: 12) { tab?.state.title.hasPrefix("Nothing runs on") == true }
+        XCTAssertEqual(tab?.state.title, "Nothing runs on localhost:\(port) on Mac mini", "that Mac answers again")
+
+        // Switched off, a tab from before says why it stays empty.
+        RemotePages.shared.set(false)
+        tab?.reload()
+        _ = await waitUntil(timeout: 10) { tab?.state.navigationFailure != nil }
+        XCTAssertEqual(tab?.state.navigationFailure?.title, "This page is on Mac mini")
     }
 
     /// The home Mac's side: no port of the system's, and nothing stays open once the device's connection is over.

@@ -45,7 +45,7 @@ Settings ▸ Your Machines ▸ Keep agents working when Aere is closed (`KeepWor
 
 An agent on the mini starts a site and writes "It runs on http://localhost:3000". On the MacBook that address would be the
 MacBook's own. Pressed in a chat of the mini, the link opens the mini's site here, and the address field says
-**localhost:3000 on Mac mini**. Settings ▸ Your Machines ▸ **Open their pages here** (`RemotePages`, on at first) switches it off.
+**localhost:3000 on Mac mini** (":3000 on Mac mini" where that is too long). Settings ▸ Your Machines ▸ **Open their pages here** (`RemotePages`, on at first) switches it off.
 
     page ─▶ 127.0.0.1:43000 here (`RemotePages`) ─ the line that is there anyway ─▶ mini: localhost:3000 (`RemoteHostPorts`)
 
@@ -63,7 +63,8 @@ MacBook's own. Pressed in a chat of the mini, the link opens the mini's site her
   a big file fills no memory, and all streams of a line together at 1 MB, so at 10 Mbit/s a chat waits about a second at
   most. 96 connections at once.
 - **When it can't.** Nothing runs there, or that Mac is away: the tab gets a short page that says so (`RemotePageAnswer`), for http; an https
-  site gives WebKit's own error. After a relaunch it waits up to 12 seconds for the connection first.
+  site gives WebKit's own error. It waits up to 12 seconds for the connection first, and a reload asks a Mac that was away again at once
+  (`RemotePages.visits`). With the switch off, a tab from before says so.
 - **Who can reach what.** Only an allowed device, only the home Mac's own loopback address, only ports from 1024 up and never 43000 to
   43999, where a third Mac's sites would be. That is any server there, a database too. The Allow question says it. On this
   Mac the port is open to every program here, like that of any server for development.

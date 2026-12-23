@@ -6360,3 +6360,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `RemoteChatView.wordsWhileAway`, `RemoteMachines.successors`, `BrowserWindowController.chatControlsOnCard`.
 - **Fix / Mitigation:** Words by the reason; the page follows the new entry; the notice stands above a chat's box and cards, in this Mac's own chats too.
 - **Verification:** `AgentPaneE2ETests.testARemovedDeviceIsOutAtOnce`, `.testAMacThatIsSetUpAgainKeepsItsProjectOpen`, `.testANoticeLeavesTheMessageBoxFree`.
+
+### 2368. A page of the other Mac stayed away long after that Mac was back (2026-12-23)
+- **Area:** Pages from the other Mac (Your Machines, step 4)
+- **Symptom:** With the other Mac open again, reloading its page went on saying "can't be reached" for half a minute, and after a long absence it would have for up to five.
+- **Root Cause:** The connection is tried again after 2, 4, 8 … 300 seconds. A reload only looked whether it was there.
+- **Files / Symbols:** `RemotePages.visits`, `RemoteMachineLink.tryNow`, `WebKitTab` (the main frame's decision).
+- **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
+- **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.

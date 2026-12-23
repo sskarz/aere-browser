@@ -1478,6 +1478,7 @@ extension WebKitTab: WKNavigationDelegate {
                 if policy == .allow {
                     self?.mainFrameNavigationAllowedAt = Date()
                     self?.lastAllowedAddress = navigationAction.request.url
+                    RemotePages.shared.visits(navigationAction.request.url)
                 }
                 restoreAware(policy)
             }
@@ -2164,7 +2165,8 @@ extension WebKitTab: WKNavigationDelegate {
     private func handleFailure(_ error: Error) {
         stopRequestedAt = nil
         syncState()
-        if let failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
+        if var failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
+            if let why = RemotePages.shared.whyOff(failure.failingURL) { (failure.title, failure.message) = why }
             state.navigationFailure = failure
             if failure.isCertificateFailure { inspectCertificate(of: error, for: failure) }
         }

@@ -81,6 +81,21 @@ final class RemotePages {
         return "localhost:\(site.port) on \(machine.name)"
     }
 
+    /// A tab goes to `url` (reload, Back, a link): a Mac that wasn't there a while ago is asked again now. What the page itself
+    /// asks for doesn't, or one that looks for its server every second would keep `ssh` busy.
+    func visits(_ url: URL?) {
+        guard isOn, let site = site(of: url) else { return }
+        RemoteMachines.shared.link(site.machine)?.tryNow()
+    }
+
+    /// Why nothing answers at `url`, when it is a tab left from before "Open their pages here" was switched off.
+    func whyOff(_ url: URL?) -> (title: String, message: String)? {
+        guard !isOn, let port = url.flatMap(RemotePort.local), let site = sites.first(where: { $0.localPort == port }),
+              let machine = RemoteMachines.shared.machine(site.machine) else { return nil }
+        return ("This page is on \(machine.name)",
+                "To see it here, turn on \u{201C}Open their pages here\u{201D} in Settings, Your Machines. Then reload.")
+    }
+
     enum Answer: Equatable {
         /// Not an address of the kind: it opens as it is.
         case asItIs
