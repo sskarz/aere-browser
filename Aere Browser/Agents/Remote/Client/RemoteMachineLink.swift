@@ -415,6 +415,9 @@ final class RemoteMachineLink {
         ask(.unwatch(chat: chat))
     }
 
+    /// The person looked at `chat` after its turn ended. Lost with the connection: then they look again.
+    func saySeen(_ chat: UUID) { if isOn { ask(.seen(chat: chat)) } }
+
     // MARK: Presses
 
     /// Sends what the person did there. `done` gets the problem in plain words, or nil once that Mac did it.

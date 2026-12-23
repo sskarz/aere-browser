@@ -142,6 +142,7 @@ final class RemoteHost {
     func closed(_ connection: RemoteHostConnection) {
         connections.removeAll { $0 === connection }
         followStreams()
+        followPullStates()
         if asking?.connection === connection { settle() }
         if connection.device != nil { changed() }
     }
@@ -341,11 +342,32 @@ final class RemoteHost {
         }
     }
 
+    /// While a device is connected, pull requests are looked at again now and then: whether a thread is ready for review
+    /// depends on them, and nobody may have the project open here. How old a state may get is `askForPullStates`'s own.
+    func followPullStates() {
+        guard connections.contains(where: { $0.device != nil }) else {
+            pullStates?.invalidate()
+            pullStates = nil
+            return
+        }
+        guard pullStates == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: ProjectThreadsModel.askAgainAfter / 2, repeats: true) { _ in
+            MainActor.assumeIsolated { RemoteHost.shared.projectsChanged() }
+        }
+        timer.tolerance = 30
+        pullStates = timer
+    }
+    private(set) var pullStates: Timer?
+
     private func observe() {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { RemoteHost.shared.projectsChanged() }
+            },
+            // A pull request that opened or merged moves its thread between Ready for review and Idle.
+            center.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { RemoteHost.shared.projectsChanged() }
             },
             center.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil, queue: .main) { note in
@@ -359,6 +381,7 @@ final class RemoteHost {
         settle()
         for connection in connections { connection.end(.quitting) }
         connections = []
+        followPullStates()
         presses = [:]
         work = [:]
         mayRegister = []

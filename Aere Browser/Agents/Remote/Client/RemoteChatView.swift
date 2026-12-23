@@ -35,12 +35,19 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     private weak var link: RemoteMachineLink?
     private var shown: RemoteChat?
     private var isWatching = false
-    private var observer: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
     /// When the running turn began, on this Mac's clock.
     private var turn: (number: Int?, began: Date)?
     private var ticking: Timer?
     /// Sent, and that Mac hasn't said that it has it yet.
     private var sending: [(id: UUID, text: String)] = []
+    /// The person did something with this chat in front, and the connection has held since: what ends now is seen. After a
+    /// connection came back by itself nobody may be here.
+    private var isAttended = false
+    /// That Mac was told that the turn that ended was seen, and hasn't said so yet.
+    private var saidSeen = false
+    /// (Tests) Whether a window is the one the person works in.
+    static var isInFront: (NSWindow) -> Bool = { NSApp.isActive && $0.isKeyWindow }
     /// What was typed for each chat that isn't on screen.
     private var drafts: [UUID: String] = [:]
 
@@ -81,20 +88,34 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
         [transcript, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
-        observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
             let key = note.userInfo?["chat"] as? UUID, change = note.userInfo?["change"] as? RemoteChatChange
             let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
             MainActor.assumeIsolated {
                 guard let self, let link = self.link, sender == ObjectIdentifier(link), key == self.place?.chat else { return }
                 self.follow(change)
             }
+        })
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let window = note.object.map { ObjectIdentifier($0 as AnyObject) }
+                MainActor.assumeIsolated {
+                    guard let self, let own = self.window, window == ObjectIdentifier(own) else { return }
+                    self.lookedAt()
+                }
+            })
         }
+        // Scrolled by hand, not by an answer that grows.
+        observers.append(center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: transcript, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookedAt() }
+        })
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     isolated deinit {
-        observer.map(NotificationCenter.default.removeObserver)
+        observers.forEach(NotificationCenter.default.removeObserver)
         ticking?.invalidate()
         if isWatching, let chat = place?.chat { link?.unwatch(chat) }
     }
@@ -119,13 +140,18 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
             }
+            // It was in front until now.
+            lookedAt()
             stopWatching()
             self.place = place
             self.link = link
+            isAttended = false
+            saidSeen = false
             shown = nil
             turn = nil
             setCard(nil)
             startWatching()
+            lookedAt()
         }
         if changed { follow(nil) } else { refreshState() }
     }
@@ -134,6 +160,29 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         super.viewDidMoveToWindow()
         // Off screen, that Mac needn't send it.
         if window == nil { stopWatching() } else { startWatching(); follow(nil) }
+        lookedAt()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        lookedAt()
+    }
+
+    // MARK: Seen
+
+    /// The person just did something here, or this chat came in front or left it.
+    private func lookedAt() {
+        isAttended = isOn && window.map(Self.isInFront) == true
+        saySeen()
+    }
+
+    /// A thread that finished waits under Ready for review, on both Macs, until the person looked at it on one of them.
+    private func saySeen() {
+        if !isOn { isAttended = false; saidSeen = false }
+        guard shown?.state.isUnseen == true else { saidSeen = false; return }
+        guard isAttended, !saidSeen, !isHiddenOrHasHiddenAncestor, let chat = place?.chat, let link else { return }
+        saidSeen = true
+        link.saySeen(chat)
     }
 
     private func startWatching() {
@@ -221,6 +270,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         }
         refreshWorking()
         refreshCard()
+        saySeen()
         needsLayout = true
     }
 
@@ -374,6 +424,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.offersSendWhileRunning = composerCard.isTurnRunning && !composerCard.textView.string.isEmpty
         composerCard.needsLayout = true
         needsLayout = true
+        lookedAt()
     }
 
     // MARK: Layout

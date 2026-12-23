@@ -80,6 +80,7 @@ enum RemoteOut {
         tool.detail = call.detail
         tool.output = call.output
         tool.summary = call.summary
+        tool.words = ProjectToolNames.words(for: call)
         if !call.paths.isEmpty { tool.paths = call.paths }
         if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText) } }
         return tool
@@ -150,10 +151,12 @@ enum RemoteIn {
     }
 
     static func tool(_ remote: RemoteTool) -> AgentChatToolCall {
-        AgentChatToolCall(id: remote.id, title: remote.title, kind: remote.kind, status: AgentChatToolStatus(rawValue: remote.status) ?? .inProgress,
-                          detail: remote.detail, output: remote.output,
-                          diffs: (remote.changes ?? []).map { AgentChatDiff(path: $0.path, oldText: $0.old, newText: $0.new) },
-                          paths: remote.paths ?? [], summary: remote.summary)
+        var call = AgentChatToolCall(id: remote.id, title: remote.title, kind: remote.kind,
+                                     status: AgentChatToolStatus(rawValue: remote.status) ?? .inProgress, detail: remote.detail, output: remote.output,
+                                     diffs: (remote.changes ?? []).map { AgentChatDiff(path: $0.path, oldText: $0.old, newText: $0.new) },
+                                     paths: remote.paths ?? [], summary: remote.summary)
+        call.words = remote.words.map { AgentAttentionCaption.singleLine($0, limit: 160) }.flatMap { $0.isEmpty ? nil : $0 }
+        return call
     }
 
     static func ask(_ remote: RemoteAsk) -> AgentChatPermissionRequest {

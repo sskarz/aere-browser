@@ -70,6 +70,12 @@ made.
   same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
 - **Questions.** A question that holds up the agent's turn takes the message box's place, as at home. One it doesn't wait for
   (`RemoteAsk.holdsTurn` is false: `ask_person`, Codex outside its Plan mode) leaves the box, and its text shows only on the card.
+- **Seen.** A turn that ended while nobody looked is new on every Mac (`RemoteChatState.isUnseen`) until the person looks at the
+  chat on one of them. Another Mac says so (`RemoteRequest.seen`) only while its window is in front and the person did something
+  there since it connected: a connection that comes back by itself marks nothing.
+- **Pull requests.** While a device is connected, the home Mac asks for the states of the threads' pull requests again now and then
+  (`RemoteHost.followPullStates`), so Ready for review is right there too with no project open at home.
+- **Names of tools.** Only the home Mac knows its projects' tools: it sends its words along (`RemoteTool.words`).
 - **Reconnecting** (`RemoteMachineLink`): by itself after a drop and after sleep, waiting 2 s, 4 s, … up to 5 minutes. Not after a
   No or a removal. A changed host key is tried again only for a Mac that was open before: on another network a stranger may have
   its address. SSH refuses it each time until the right Mac answers.

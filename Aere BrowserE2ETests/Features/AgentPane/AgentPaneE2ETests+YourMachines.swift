@@ -196,6 +196,76 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.entries.contains { $0.from == AgentPaneChat.codexAnswerSource }, "Codex got the answers")
     }
 
+    /// A turn that ended while nobody looked waits on both Macs until the person looks at it on one of them. A connection
+    /// that comes back by itself is nobody looking.
+    func testAFinishedTurnIsSeenFromTheOtherMac() async throws {
+        let inFront = RemoteChatView.isInFront
+        var isInFront = false
+        RemoteChatView.isInFront = { _ in isInFront }
+        addTeardownBlock { MainActor.assumeIsolated { RemoteChatView.isInFront = inFront } }
+        let (_, controller, window, space, coordinator, pipes) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        let key = coordinator.projectKey
+        XCTAssertTrue(coordinator.send("Hello", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.hasUnseenFinish && link.chats[key]?.state.isUnseen == true }
+        XCTAssertTrue(coordinator.hasUnseenFinish, "its window there is in the background")
+        XCTAssertEqual(link.chats[key]?.state.isUnseen, true)
+
+        // The connection drops and comes back while the window is in front.
+        isInFront = true
+        let old = try XCTUnwrap(pipes.all.last)
+        old.end(255, "")
+        link.connect()
+        _ = await waitUntil(timeout: 5) { link.isOn && pipes.all.last !== old && link.chats[key]?.state.isUnseen == true }
+        XCTAssertTrue(link.isOn)
+        XCTAssertFalse(try XCTUnwrap(pipes.all.last).sent.contains { RemoteWire.read(RemoteRequest.self, from: $0) == .seen(chat: key) },
+                       "nobody did anything there")
+        XCTAssertTrue(coordinator.hasUnseenFinish)
+
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        _ = await waitUntil(timeout: 5) { !coordinator.hasUnseenFinish && link.chats[key]?.state.isUnseen == nil }
+        XCTAssertFalse(coordinator.hasUnseenFinish)
+        XCTAssertNil(link.chats[key]?.state.isUnseen)
+
+        // And one that ends while they look at it.
+        XCTAssertTrue(coordinator.send("Again", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.phase == .ready && !coordinator.hasUnseenFinish && link.chats[key]?.state.turnSeconds == nil }
+        XCTAssertFalse(coordinator.hasUnseenFinish)
+    }
+
+    /// Nobody has the project open at home: a pull request that merges still moves its thread on the other Mac.
+    func testAPullRequestThatMergesMovesItsThreadOnTheOtherMac() async throws {
+        let (_, controller, _, space, _, _) = try await machinesRig()
+        var state = AerePullRequests.State.open
+        // Asked long ago: old enough to be asked again whenever it is looked at.
+        AerePullRequests.testAnswer = { _ in AerePullRequests.Info(state: state, title: "Docs", checkedAt: .distantPast) }
+        addTeardownBlock { MainActor.assumeIsolated { AerePullRequests.resetForTests() } }
+        let result = await ProjectMCPTools.startThread(.claude, task: "Write the docs", in: space, byCoordinator: nil,
+                                                       owner: controller.agentPaneController)
+        guard case .success(let started) = result else { return XCTFail("the thread didn't start: \(result)") }
+        let thread = started.chat
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        ProjectSpaces.addReport(from: thread, text: "Opened https://github.com/acme/app/pull/42 for review.")
+        ProjectSpaces.markReportsRead(in: space, all: true)
+        thread.markSeen()
+
+        let (_, link) = try await addMachine()
+        XCTAssertNotNil(RemoteHost.shared.pullStates, "looked at again while a device is connected")
+        let group = { link.projects?.first?.threads.first { $0.id == thread.projectKey }?.group }
+        _ = await waitUntil(timeout: 5) { group() == "review" }
+        XCTAssertEqual(group(), "review", "its pull request is open")
+        state = .merged
+        RemoteHost.shared.pullStates?.fire()
+        _ = await waitUntil(timeout: 5) { group() == "idle" }
+        XCTAssertEqual(group(), "idle")
+
+        link.close()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.connections.isEmpty }
+        XCTAssertNil(RemoteHost.shared.pullStates, "nobody to tell")
+    }
+
     /// The host did it, but the line dropped before it could say so: the same press goes again and is done once.
     func testAMessageOnABrokenLineArrivesOnce() async throws {
         let (_, controller, _, space, coordinator, pipes) = try await machinesRig()

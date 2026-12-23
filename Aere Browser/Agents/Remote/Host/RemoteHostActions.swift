@@ -45,8 +45,16 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
-        case .watch, .unwatch, .ping: return nil
+        case .watch, .unwatch, .seen, .ping: return nil
         }
+    }
+
+    /// The person looked at a chat on their other Mac: it no longer waits to be looked at on either.
+    static func seen(_ key: UUID) {
+        guard case .live(let chat) = RemoteHostChats.find(key) else { return }
+        chat.markSeen()
+        // As at home: its reports leave the inbox, and the coordinator's chat holds every report's card.
+        if let project = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: project, of: ObjectIdentifier(chat), all: chat.isCoordinator) }
     }
 
     // MARK: Writing

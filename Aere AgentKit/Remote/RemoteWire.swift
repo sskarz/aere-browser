@@ -73,6 +73,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// if the host still knows what came after that, only that is sent.
     case watch(chat: UUID, have: RemoteMark?)
     case unwatch(chat: UUID)
+    /// The person here looked at this chat after its turn ended (`RemoteChatState.isUnseen`).
+    case seen(chat: UUID)
     /// `chat` nil: the project's coordinator, started if the project has none yet.
     case send(id: String, project: UUID, chat: UUID?, text: String)
     case stop(id: String, chat: UUID)
@@ -91,7 +93,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _): id
-        case .watch, .unwatch, .ping: nil
+        case .watch, .unwatch, .seen, .ping: nil
         }
     }
 }
@@ -181,7 +183,7 @@ nonisolated public struct RemoteThread: Codable, Equatable, Sendable, Identifiab
     /// The agent's raw kind ("claude"); one this app doesn't know is drawn by its name.
     public var agent: String
     public var agentName: String
-    /// "needsYou", "working", "idle", "resolved".
+    /// "needsYou", "review", "working", "idle", "resolved".
     public var group: String
     public var line: String
     public var since: Date?
@@ -223,6 +225,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var asksMore: Int
     /// Why nothing can be sent to it now ("This project is archived."). Nil: it takes messages.
     public var closed: String?
+    /// A turn ended and the person hasn't looked at it since, on any Mac.
+    public var isUnseen: Bool?
 
     public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
                 line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,
@@ -340,6 +344,8 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     }
     public var id: String
     public var title: String
+    /// What the host calls it, where it knows better than the title: "Discord: send message".
+    public var words: String?
     public var kind: String
     /// `AgentChatToolStatus`'s raw value.
     public var status: String

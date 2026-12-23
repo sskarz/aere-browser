@@ -52,6 +52,21 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(RemoteOut.ask(request, holdsTurn: false).holdsTurn, false)
     }
 
+    /// Only the Mac a project lives on knows its tools: their names travel, on a question and on a step.
+    @MainActor
+    func testAProjectsToolKeepsItsNameOnTheOtherMac() {
+        var call = AgentChatToolCall(id: "c", title: "mcp__discord_3f9a__send_message", kind: "other", status: .pending, detail: #"{"channel":"releases"}"#)
+        XCTAssertNil(RemoteOut.tool(call).words, "nothing is made up for a tool nobody knows")
+        call.words = "Discord: send message"
+        let there = RemoteIn.tool(RemoteOut.tool(call))
+        XCTAssertEqual(there.title, call.title, "what the agent sent comes along")
+        XCTAssertEqual(AgentPanePermissionText.present(there, agentName: "Codex").title, "Codex wants to use Discord: send message")
+        XCTAssertEqual(AgentPaneToolText.phrase(for: there).rest, "Discord: send message")
+        var odd = RemoteOut.tool(call)
+        odd.words = " \n "
+        XCTAssertNil(RemoteIn.tool(odd).words)
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)

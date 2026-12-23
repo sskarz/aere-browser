@@ -85,6 +85,9 @@ final class RemoteHostConnection {
         case .unwatch(let key):
             watched.remove(key)
             host?.followStreams()
+        case .seen(let key):
+            guard watched.contains(key) else { return }
+            RemoteHostActions.seen(key)
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, let device else { return }
@@ -120,6 +123,7 @@ final class RemoteHostConnection {
         self.device = device
         sendLine(RemoteWire.line(RemoteGreeting.welcome(app: RemoteMac.appVersion)))
         show(RemoteHostChats.projects())
+        host?.followPullStates()
     }
 
     func refuse(_ why: RemoteRefusal) {

@@ -14,7 +14,7 @@ final class RemoteWireUnitTests: XCTestCase {
     func testLinesComeBackAsTheyWere() throws {
         let chat = UUID(), project = UUID()
         let requests: [RemoteRequest] = [
-            .watch(chat: chat, have: nil), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
+            .watch(chat: chat, have: nil), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .seen(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
             .stop(id: "2", chat: chat), .answer(id: "3", chat: chat, request: "r", option: nil, words: ["a", "b"]),
             .card(id: "4", chat: chat, card: UUID(), action: "start.0", words: nil), .ping,
         ]
@@ -113,6 +113,15 @@ final class RemoteTranscriptUnitTests: XCTestCase {
         check(chat([a]), chat([b]))
         let flag = RemoteEntry(id: 1, kind: "agent", text: "🇫"), whole = RemoteEntry(id: 1, kind: "agent", text: "🇫🇷")
         check(chat([flag]), chat([whole]))
+    }
+
+    func testAFinishedTurnThatWasSeenIsNews() {
+        let old = chat([RemoteEntry(id: 1, kind: "agent", text: "Done")])
+        var finished = old
+        finished.state.isUnseen = true
+        XCTAssertEqual(check(old, finished)?.state?.isUnseen, true)
+        XCTAssertNotNil(check(finished, old)?.state)
+        XCTAssertNil(check(finished, old)?.state?.isUnseen)
     }
 
     func testNothingChangedSendsNothing() {

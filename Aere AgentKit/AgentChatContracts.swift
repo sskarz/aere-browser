@@ -375,6 +375,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     /// (Friendly steps, 2026-12-16) What the step is for in the agent's own words, when its input carries one (the
     /// `description` a shell call gives: "Show working tree status"). One line, at most 200 characters.
     public var summary: String?
+    /// (Your Machines) What the Mac this call runs on says it is ("Discord: send message"): only that Mac knows its projects' tools.
+    public var words: String?
     public static let maxSummaryCharacters = 200
 
     public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,

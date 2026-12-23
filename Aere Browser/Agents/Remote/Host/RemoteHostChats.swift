@@ -18,7 +18,10 @@ enum RemoteHostChats {
         let open = AereProjects.allOpen()
         let profiles = AereAppController.shared.workspace?.profiles ?? []
         return RemoteProjects(open.map { project in
-            let rows = travelling(ProjectThreadsModel.build(for: project.id, shown: nil))
+            let model = ProjectThreadsModel.build(for: project.id, shown: nil)
+            // No page of this project needs to be open here for that (`RemoteHost.followPullStates`).
+            model.askForPullStates()
+            let rows = travelling(model)
             return RemoteProject(id: project.id, name: project.name, icon: RemoteOut.icon(project.icon),
                                  folderLine: AgentPaneController.folderLine(of: project),
                                  profile: profiles.count > 1 ? profiles.first { $0.id == project.profileID }?.name : nil,
@@ -101,12 +104,14 @@ enum RemoteHostChats {
         let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
         var closed: String?
         if case .failed(let why) = chat.phase { closed = why }
-        return RemoteChatState(title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
-                               isCoordinator: chat.isCoordinator, status: RemoteOut.status(status.kind), line: status.line,
-                               turnSeconds: started.map { max(0, Date().timeIntervalSince($0)) },
-                               turn: started.map { Int($0.timeIntervalSinceReferenceDate * 1000) },
-                               waiting: waiting,
-                               ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
-                               asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
+        var state = RemoteChatState(title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
+                                    isCoordinator: chat.isCoordinator, status: RemoteOut.status(status.kind), line: status.line,
+                                    turnSeconds: started.map { max(0, Date().timeIntervalSince($0)) },
+                                    turn: started.map { Int($0.timeIntervalSinceReferenceDate * 1000) },
+                                    waiting: waiting,
+                                    ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
+                                    asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
+        if chat.hasUnseenFinish { state.isUnseen = true }
+        return state
     }
 }
