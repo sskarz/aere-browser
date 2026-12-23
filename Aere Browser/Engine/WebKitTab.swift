@@ -1100,7 +1100,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         let anchor = menu.items.firstIndex { $0.identifier?.rawValue == AereWebView.openLinkInNewWindowIdentifier }
         menu.insertItem(item, at: anchor.map { $0 + 1 } ?? 0)
         // (M16d) "Preview Link" right after it (its card says why when AI can't run).
-        if menu.item(withIdentifier: "aere.menu.previewLink") == nil {
+        if profile.guest == nil, menu.item(withIdentifier: "aere.menu.previewLink") == nil {
             let preview = ClosureMenuItem(title: "Preview Link", identifier: "aere.menu.previewLink") { [weak self] in
                 self?.requestLinkPreview(url)
             }
@@ -1125,7 +1125,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// view's modifier-key changes report: the link under the pointer (nil: none) and the modifiers. The page can't
     /// cause either: both come from native events.
     func handleLinkHover(url: URL?, flags: NSEvent.ModifierFlags) {
-        guard !isClosed else { return }
+        // (Your Machines, step 4b) Nothing is fetched for a link of another Mac's agent.
+        guard !isClosed, profile.guest == nil else { return }
         hoveredLinkURL = url
         host?.tab(self, didHoverLink: url, modifiers: flags)
     }
@@ -1138,6 +1139,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func requestPeek(_ url: URL) {
         guard !isClosed else { return }
+        // (Your Machines, step 4b) A Peek has the person's sign-ins and no permission gate: a page of another Mac's agent gets a
+        // tab of the same session.
+        if profile.guest != nil, let engine, let host { return openInNewTab(url, isBehind: false, engine: engine, host: host) }
         host?.tab(self, didRequestPeek: url)
     }
 
@@ -1617,6 +1621,8 @@ extension WebKitTab: WKNavigationDelegate {
         guard AgentNavigationHooks.applies(to: self) else { return true }
         var request = agentRequest(for: action)
         request.kind = .popup
+        // (Your Machines) "localhost" on a page of another Mac: asked about by the address it has here.
+        if let here = request.url.flatMap({ RemotePages.shared.address(of: $0, on: webView?.url) }) { request.url = here }
         return AgentNavigationHooks.resolveNow(request, in: self)
     }
 
@@ -1663,6 +1669,10 @@ extension WebKitTab: WKNavigationDelegate {
             let flags = action.modifierFlags, isClick = action.navigationType == .linkActivated && opener == nil
             let isPeek = isClick && Self.isPeekClick(action), isNewTab = isClick && (flags.contains(.command) || action.buttonNumber == 4)
             if isPeek || isNewTab, !agentAllowsPopup(action) { return true }
+            if let session = state.agentControl?.sessionID, !RemoteGuests.shared.mayOpen(port, for: session) {
+                AgentSafety.shared?.noteMainFrameDenial(self, reason: "this chat shows pages of too many servers there already")
+                return true
+            }
             isFollowingToOtherMac = true
             Task { @MainActor [weak self, weak webView] in
                 let url = await RemotePages.shared.moved(target, to: port, of: machine)

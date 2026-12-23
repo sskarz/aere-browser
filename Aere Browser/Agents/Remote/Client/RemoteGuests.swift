@@ -52,6 +52,8 @@ final class RemoteGuests {
     private var refusals: [UUID: (count: Int, until: Date)] = [:]
     /// The ports of its Mac a chat opened pages at.
     private var ports: [Guest: Set<Int>] = [:]
+    /// Chats with a step that was stopped while others went on: its question may still be up.
+    private var strays: Set<Guest> = []
     /// Tabs a chat's steps are opening right now.
     private var coming: [Guest: Int] = [:]
     /// The site the person allowed on the first card, by its address on its own Mac, until it has one here.
@@ -110,6 +112,7 @@ final class RemoteGuests {
             do { answer = .success(try await self.perform(step, for: guest, agent: agent)) } catch { answer = .failure(error) }
             // Stopped meanwhile: nobody waits for it.
             guard self.steps.removeValue(forKey: id) != nil else { return }
+            if self.strays.contains(guest) { self.dropped(guest) }
             self.followWaits()
             self.say(answer, id, to: machine)
         }
@@ -171,12 +174,15 @@ final class RemoteGuests {
 
     /// A step nobody waits for was taken out. With the last one of a chat its question goes, about this Mac or about a site.
     private func dropped(_ guest: Guest) {
-        guard let session = sessions[guest], !steps.values.contains(where: { $0.guest == guest }) else { return }
+        guard let session = sessions[guest] else { return }
+        guard !steps.values.contains(where: { $0.guest == guest }) else { strays.insert(guest); return }
+        strays.remove(guest)
         if opening[guest] != nil { close(guest) } else { AgentSafety.shared?.presenter.cancel(session: session) }
     }
 
     private func close(_ guest: Guest) {
         ports[guest] = nil
+        strays.remove(guest)
         guard let session = sessions.removeValue(forKey: guest) else { return }
         answers[session] = nil
         AgentSessionManager.shared.closeSession(session)
@@ -246,10 +252,9 @@ final class RemoteGuests {
     /// The address `url` has here. Its site gets a port now if it has none.
     private func address(_ url: URL, for guest: Guest, session: AgentSession) async throws -> String {
         guard RemotePages.shared.site(of: url)?.machine != guest.machine, let port = RemotePort.local(url) else { return url.absoluteString }
-        guard ports[guest]?.contains(port) == true || (ports[guest]?.count ?? 0) < Self.maxPorts else {
+        guard mayOpen(port, for: session.id) else {
             throw AgentError.make(.unsupported, "This chat shows pages of \(Self.maxPorts) servers there already.", "Use one of those.")
         }
-        ports[guest, default: []].insert(port)
         switch await RemotePages.shared.open(url, from: guest.machine) {
         case .open(let moved):
             // The answer on the first card was about this page.
@@ -261,6 +266,15 @@ final class RemoteGuests {
         case .problem(let words): throw AgentError.make(.unsupported, words)
         case .asItIs: return url.absoluteString
         }
+    }
+
+    /// Whether the chat behind `session` may have one more server of its Mac here (counted from now on), also where a link or a
+    /// redirect leads. True for this Mac's own agents.
+    func mayOpen(_ port: Int, for session: AgentSessionID) -> Bool {
+        guard let guest = sessions.first(where: { $0.value == session })?.key else { return true }
+        guard ports[guest]?.contains(port) == true || (ports[guest]?.count ?? 0) < Self.maxPorts else { return false }
+        ports[guest, default: []].insert(port)
+        return true
     }
 
     private func session(of guest: Guest) -> AgentSession? { sessions[guest].flatMap { AgentSessionManager.shared.sessions[$0] } }

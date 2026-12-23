@@ -1025,6 +1025,88 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(guests.first?.liveTabs.count, RemoteGuests.maxTabs)
     }
 
+    /// Where a page of theirs can lead: never out of the chat's own session, to a server the person allowed also in a new window, and to
+    /// so many servers only.
+    func testAPageOfTheOtherMacsAgentStaysInItsSession() async throws {
+        let (controller, machine, _, agent, _, there) = try await guestsRig()
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/garden"]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        let guest = try XCTUnwrap(guests.first), tab = try XCTUnwrap(guest.liveTabs.first)
+
+        // A Peek would have the person's sign-ins.
+        tab.requestPeek(try XCTUnwrap(tab.state.url))
+        XCTAssertNil(controller.peek)
+        _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 2 && guest.liveTabs.allSatisfy { !$0.state.isLoading } }
+        XCTAssertEqual(guest.liveTabs.count, 2, "a tab of the chat's instead")
+        XCTAssertEqual(guest.liveTabs.map { $0.webView?.configuration.websiteDataStore.isPersistent }, [false, false])
+
+        // A new window to another server over there: only once that one is allowed.
+        let window = "window.open('http://localhost:\(second)/page-b'); true"
+        _ = try await tab.webView?.evaluateJavaScript(window)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(guest.liveTabs.count, 2)
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+        let site = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(second)/page-b", "--new-tab"]) }
+        XCTAssertFalse(site.isError, site.text)
+        XCTAssertEqual(guest.liveTabs.count, 3)
+        _ = try await tab.webView?.evaluateJavaScript(window)
+        _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 4 && guest.liveTabs.last?.state.title == "Page B" }
+        XCTAssertEqual(guest.liveTabs.count, 4)
+        XCTAssertEqual(RemotePages.shared.site(of: guest.liveTabs.last?.state.url)?.port, second)
+
+        // Each server takes a port here. A redirect counts like an address the agent gives.
+        for port in 1...(RemoteGuests.maxPorts - 2) { XCTAssertTrue(RemoteGuests.shared.mayOpen(port, for: guest.id)) }
+        XCTAssertFalse(RemoteGuests.shared.mayOpen(7_000, for: guest.id))
+        XCTAssertTrue(RemoteGuests.shared.mayOpen(second, for: guest.id), "one it has already")
+        fixtureServer.registerRoute("/their/hop") { _ in
+            .init(statusCode: 302, statusText: "Found", headers: ["Location": "http://localhost:7001/"], body: Data())
+        }
+        let hop = await act(agent, "navigate", ["http://localhost:\(there)/their/hop"])
+        XCTAssertTrue(hop.isError && hop.text.contains("too many servers"), hop.text)
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+        XCTAssertEqual(RemotePages.shared.localPorts(of: machine.id).count, 2)
+    }
+
+    /// Its questions wait behind the ones of this Mac's own agents, a few at a time, and one that nobody waits for any more goes.
+    func testQuestionsOfTheOtherMacsAgentsKnowTheirPlace() async throws {
+        let (_, machine, coordinator, agent, _, there) = try await guestsRig()
+        let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/garden"]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        let guest = try XCTUnwrap(guests.first), own = try XCTUnwrap(coordinator.session?.id)
+        var refused = 0
+        for number in 0..<6 {
+            presenter.enqueue(.open(origin: "http://theirs\(number).example"), tab: nil, session: guest.id, agent: "Claude Code", from: .call) { if $0 == .deny { refused += 1 } }
+        }
+        XCTAssertEqual(presenter.pendingCount, AgentGrantPresenter.maxOfGuests)
+        XCTAssertEqual(refused, 6 - AgentGrantPresenter.maxOfGuests)
+        presenter.enqueue(.open(origin: "http://ours.example"), tab: nil, session: own, agent: "Claude Code", from: .call) { _ in }
+        XCTAssertEqual(presenter.shownCard?.question, .open(origin: "http://ours.example"), "this Mac's own first")
+        presenter.cancel(session: own)
+        XCTAssertEqual(presenter.shownCard?.question, .open(origin: "http://theirs0.example"), "then theirs again")
+        presenter.cancelAll()
+        XCTAssertEqual(refused, 6, "each is answered once")
+
+        // One step asks and is stopped while another one of the chat's goes on.
+        fixtureServer.registerRoute("/their/slow") { _ in .init(contentType: "text/html", body: Data("<title>Slow</title>".utf8), delay: 2) }
+        func begin(_ id: String, _ url: String) throws {
+            var step = AgentStep(tool: .navigate)
+            step.url = url
+            step.newTab = true
+            RemoteGuests.shared.browse(id, chat: coordinator.projectKey, agent: "Claude Code", step: String(decoding: try JSONEncoder().encode(step), as: UTF8.self), from: machine.id)
+        }
+        try begin("slow", "http://localhost:\(there)/their/slow")
+        try begin("asks", "http://localhost:\(second)/page-b")
+        _ = await waitUntil(timeout: 5) { presenter.shownCard != nil }
+        XCTAssertNotNil(presenter.shownCard)
+        RemoteGuests.shared.stop("asks", from: machine.id)
+        _ = await waitUntil(timeout: 10) { presenter.shownCard == nil }
+        XCTAssertNil(presenter.shownCard, "gone with the chat's last step at the latest")
+        XCTAssertEqual(guests.count, 1)
+    }
+
     /// A chat there ends while this Mac can't hear it: its tab closes once they are connected again. So does a question about a site.
     func testWhatEndedWhileTheLineWasDownEndsHereToo() async throws {
         let (_, machine, coordinator, agent, pipes, there) = try await guestsRig()

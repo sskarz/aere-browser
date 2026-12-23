@@ -288,13 +288,17 @@ final class AgentGrantPresenter {
     static let maxQueued = 8
     /// Questions one tab's page may have waiting of its own (`Asker.page`).
     static let maxPerPage = 2
+    /// (Your Machines, step 4b) Questions of other Macs' agents, and of their pages, that wait at a time: this Mac's own have the rest.
+    static let maxOfGuests = 4
 
     /// Who is behind a question, in the order they come up.
-    enum Asker: Int {
+    enum Asker: Int, CaseIterable {
         /// An agent's call asks for itself, before it does anything (`ask`).
         case call
         /// A page asks while a call works on its tab, or just after.
         case pageInCall
+        /// (Your Machines, step 4b) The two above, of another Mac's agent: this Mac's own come first.
+        case guest
         /// A page asks by itself.
         case page
     }
@@ -307,6 +311,7 @@ final class AgentGrantPresenter {
         var resume: (AgentGrantAnswer) -> Void
         var offersAlways = true
         var from: Asker
+        var isGuests = false
         /// The question is about the tab's own page (`enqueue`).
         var holdsCall = true
         /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
@@ -363,14 +368,17 @@ final class AgentGrantPresenter {
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
                  holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true,
                  resume: @escaping (AgentGrantAnswer) -> Void) {
-        let from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
+        var from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
+        let isGuests = AgentSessionDirectory.session(session)?.guestOf != nil
+        if isGuests, from != .page { from = .guest }
+        let ofGuests = queue.filter(\.isGuests).count + (current?.isGuests == true ? 1 : 0)
         // Only a call's own questions can fill the queue: one of a page's goes for a question that comes before it, and one
         // tab's page has two of its own waiting at most.
         let isFromSamePage = { (asked: Pending) in asked.from == .page && asked.tab != nil && asked.tab?.id == tab?.id }
         let ofThisPage = queue.filter(isFromSamePage).count + (current.map(isFromSamePage) == true ? 1 : 0)
         let outranked = queue.count >= Self.maxQueued ? queue.lastIndex { $0.from.rawValue > from.rawValue } : nil
         let isFull = queue.count >= Self.maxQueued && outranked == nil
-        guard !isFull, from != .page || ofThisPage < Self.maxPerPage else {
+        guard !isFull, from != .page || ofThisPage < Self.maxPerPage, !isGuests || ofGuests < Self.maxOfGuests else {
             overflowDenials += 1
             return resume(.deny)
         }
@@ -390,7 +398,7 @@ final class AgentGrantPresenter {
             resume(answer)
         }
         let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
-                              offersAlways: offersAlways, from: from, holdsCall: holdsCall,
+                              offersAlways: offersAlways, from: from, isGuests: isGuests, holdsCall: holdsCall,
                               tabWasSessions: tab?.state.agentControl?.sessionID == session)
         queue.append(pending)
         putFirstThingsFirst()
@@ -406,7 +414,7 @@ final class AgentGrantPresenter {
     }
 
     private func sortQueue() {
-        queue = [Asker.call, .pageInCall, .page].flatMap { asker in queue.filter { $0.from == asker } }
+        queue = Asker.allCases.flatMap { asker in queue.filter { $0.from == asker } }
     }
 
     /// (2026-12-23) An agent's call works on `tab` now. What its page asked before about itself matters to that call (a
@@ -415,9 +423,9 @@ final class AgentGrantPresenter {
         let isPages = { (asked: Pending) in asked.holdsCall && asked.from == .page && asked.tab?.id == tab }
         let isShown = current.map(isPages) == true
         guard isShown || queue.contains(where: isPages) else { return }
-        for index in queue.indices where isPages(queue[index]) { queue[index].from = .pageInCall }
+        for index in queue.indices where isPages(queue[index]) { queue[index].from = queue[index].isGuests ? .guest : .pageInCall }
         if isShown {
-            current?.from = .pageInCall
+            current?.from = current?.isGuests == true ? .guest : .pageInCall
             startTimeout()
         }
         putFirstThingsFirst()

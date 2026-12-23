@@ -54,7 +54,7 @@ MacBook's own. Pressed in a chat of the mini, the link opens the mini's site her
 - **A port of its own.** Each site of each Mac gets a port from 43000 up on this Mac's loopback address and keeps it, so its tab
   works again after a relaunch. It is never the site's own number: that one stays free for a server of the person's here. A
   site that wasn't opened from a chat for a month, or whose Mac was removed, isn't listened for any more. A Mac
-  has 20 at most: its oldest goes for a new one. New sites take the ports in turn, so an old tab doesn't show another site.
+  has 20 at most: its oldest that no tab shows goes for a new one. New sites take the ports in turn, so an old tab doesn't show another site.
 - **On from there.** A link, a redirect or a new window in such a page to another "localhost" port means the same Mac
   (`RemotePages.follow`, asked by `WebKitTab`). Still going to this Mac: a script, a frame or a form that uses a fixed
   `http://localhost:8000`, and a sign-in at another site that comes back to "localhost".
@@ -85,7 +85,7 @@ agents use this browser?** with the agent and the page it wants to open.
 | Deny | No, and for a minute no chat of that Mac asks again (twice as long after each further no, an hour at most). The agent goes on in its own browser |
 
 Nobody there to answer isn't a no: the agent hears that, and may ask again later. One question about a Mac is up at a time; its other
-chats wait for the answer.
+chats wait for the answer. This Mac's own agents ask first.
 
 Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at first), Always, Never (`RemoteGuests.Use`,
 `RemoteMachine.browserUse`). Never ends at once what is open.
@@ -99,8 +99,10 @@ Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at f
   (`TabProfile.guest`): neither the person's sign-ins nor the ones this Mac's own agents use. What the person always allows those doesn't
   count either. What the person has open or visited (`browser`, `page`, `history`) is refused, and no tab can be lent.
 - **"localhost" is the mini's.** Its page comes over as above ("Pages from the other Mac"), and the agent reads the address it knows.
-  A site gets its port here only after the person said yes. A link or a redirect from there to "localhost" is moved to the port that site
-  has here before the permission gate looks at it.
+  No site gets a port here before the person let that Mac's agents in. A link or a redirect from there to "localhost" is moved to the
+  port that site has here before the permission gate looks at it. A new window to a site that isn't allowed yet is refused, as for any agent.
+- **It stays in its session.** What would open in a Peek (⇧-click) becomes one more tab of the chat's, because a Peek has the person's
+  sign-ins. No link previews.
 - **This Mac's own servers are out of reach**, by every spelling (`RemotePort.isLoopback`) and in every way a page can ask: an address,
   a redirect, a frame, a form (`AgentSafety.guestRefusal`), and what a script or a picture loads (`RemoteGuestShield`, a content rule list
   that leaves only the ports of that Mac's sites). A frame of a device in the network, such as a router, needs an OK for its address first.

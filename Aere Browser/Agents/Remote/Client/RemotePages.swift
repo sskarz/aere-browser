@@ -28,7 +28,7 @@ final class RemotePages {
         var lastUsed: Date
     }
 
-    /// Of one Mac. Its oldest goes for a new one; one that wasn't opened for a month isn't listened for any more.
+    /// Of one Mac. Its oldest that no tab shows goes for a new one; one that wasn't opened for a month isn't listened for any more.
     private static let maxSites = 20
     private static let lifetime: TimeInterval = 30 * 24 * 3_600
     /// How long a page waits for a line that is just being made (after a relaunch, say).
@@ -75,8 +75,21 @@ final class RemotePages {
         return listeners[port] == nil ? nil : sites.first { $0.localPort == port }
     }
 
-    /// The ports the sites of `machine` have here.
-    func localPorts(of machine: UUID) -> [Int] { sites.filter { $0.machine == machine }.map(\.localPort).sorted() }
+    /// The ports the sites of `machine` have here, as far as Aere has them now.
+    func localPorts(of machine: UUID) -> [Int] { sites.filter { $0.machine == machine && listeners[$0.localPort] != nil }.map(\.localPort).sorted() }
+
+    /// Where `target` ("http://localhost:8000/") on the page `current` of another Mac is here. Nil: not such an address, or that
+    /// site has no port here yet.
+    func address(of target: URL, on current: URL?) -> URL? {
+        guard isOn, let from = site(of: current), site(of: target) == nil, let port = RemotePort.local(target),
+              let there = sites.first(where: { $0.machine == from.machine && $0.port == port }), listeners[there.localPort] != nil else { return nil }
+        return RemotePort.moved(target, to: there.localPort)
+    }
+
+    /// The ports whose page is in an open tab.
+    private var shownPorts: Set<Int> {
+        Set(AereAppController.shared.openWorkspaces.flatMap(\.items.values).compactMap { $0.tab?.state.url.flatMap(RemotePort.local) })
+    }
 
     /// "localhost:3000 on Mac mini", for the address field.
     func shownHost(of url: URL?) -> String? {
@@ -197,7 +210,12 @@ final class RemotePages {
                 stop(candidate)
                 return first.localPort
             }
-            while case let own = list.filter({ $0.machine == machine }), own.count >= Self.maxSites, let oldest = own.min(by: { $0.lastUsed < $1.lastUsed }) {
+            let shown = shownPorts
+            while case let own = list.filter({ $0.machine == machine }), own.count >= Self.maxSites {
+                guard let oldest = own.filter({ !shown.contains($0.localPort) }).min(by: { $0.lastUsed < $1.lastUsed }) else {
+                    stop(candidate)
+                    return nil
+                }
                 stop(oldest.localPort)
                 list.removeAll { $0 == oldest }
                 forget(oldest.localPort)
@@ -255,7 +273,11 @@ final class RemotePages {
 
     private func stop(_ port: Int) {
         starting.remove(port)
-        listeners.removeValue(forKey: port)?.cancel()
+        guard let listener = listeners.removeValue(forKey: port) else { return }
+        listener.cancel()
+        // Another program may get it: no page of an agent of that Mac reaches it any more.
+        guard let machine = sites.first(where: { $0.localPort == port })?.machine else { return }
+        Task { await RemoteGuestShield.shared.sitesChanged(of: machine) }
     }
 
     /// At launch, and when the list of Macs or a switch changed: listens for the tabs that may still be open.
@@ -274,7 +296,10 @@ final class RemotePages {
                 for wait in [0, 0.5, 1, 2, 5, 15] {
                     try? await Task.sleep(for: .seconds(wait))
                     guard wanted.contains(port) else { return }
-                    if await start(port) { return }
+                    if await start(port) {
+                        if let machine = sites.first(where: { $0.localPort == port })?.machine { await RemoteGuestShield.shared.sitesChanged(of: machine) }
+                        return
+                    }
                 }
             }
         }
