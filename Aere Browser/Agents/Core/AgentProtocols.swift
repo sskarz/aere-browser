@@ -200,8 +200,9 @@ protocol AgentSessionHandle: AnyObject {
     /// (2026-12-22) Whether reading the page now in `tab` (nil = the current one) needs no question to the person.
     func mayReadWithoutAsking(_ tab: AgentTabID?) -> Bool
     /// (2026-12-23) Opens the address of the page the user is looking at in a first tab of the session's own, when opening
-    /// and reading it needs no question. Nil: it would (or the session has a tab, or there is no such page).
-    func openUsersAddress() async throws -> AgentActionReply?
+    /// and reading it needs no question. Nil: it would (or the session has a tab, or there is no such page). `tool`: what the
+    /// agent called, `read` or `page`.
+    func openUsersAddress(for tool: AgentTool) async throws -> AgentActionReply?
 }
 
 /// Read-only view of grants (Settings ▸ Agents lists them; the bridge words its errors with them). Grants are only

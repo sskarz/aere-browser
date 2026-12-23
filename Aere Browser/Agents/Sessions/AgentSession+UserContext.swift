@@ -103,7 +103,10 @@ extension AgentSession {
     /// where the agent could have opened and read it without a question: never the user's tab itself (`page` asks for that),
     /// a page agents don't touch, a checkout, a watched site (bank, health, government), or an address with something in it that is
     /// never told (`AgentUserContext.cleaned`: a query can carry a token). What follows a # is left out, as `browser` does.
-    func openUsersAddress() async throws -> AgentActionReply? {
+    /// The same for a first `page`, whose card nobody answers when the person has left (2 of 16 runs waited two minutes for it).
+    /// Not in a chat of Aere's own pane: there "this page" is the person's tab as they see it, and they are there to answer. Nor
+    /// with something after the # (an app keeps its place there), or when that tab may be read already.
+    func openUsersAddress(for tool: AgentTool) async throws -> AgentActionReply? {
         guard !isClosed, AereSettings.shared.agentsEnabled, !hasHadTab, !triedUsersAddress, let checker = AgentSafetyServices.checker,
               let front = try? userWindow().selectedTab as? WebKitTab, !front.isClosed, !front.isAgentControlled,
               !front.profile.isIncognito, let url = front.state.currentItemURL ?? front.state.url,
@@ -112,6 +115,10 @@ extension AgentSession {
               AgentHardBlocks.reason(for: url) == nil, !AgentHardBlocks.isCheckout(url),
               let origin = AgentOrigin.string(of: url), let host = AgentOrigin.host(of: origin), !AgentHardBlocks.isWatchModeHost(host),
               checker.hasReadGrant(origin, on: front, session: self) else { return nil }
+        if tool == .page {
+            guard homeWindow == nil, (url.fragment ?? "").isEmpty,
+                  !checker.maySeeUserSelection(origin: origin, profileID: front.profile.id, session: self) else { return nil }
+        }
         // The person's tab may be signed in where the agent's isn't: a redirect to a sign-in on another site, or anything else that
         // would need a question, is refused without one.
         triedUsersAddress = true

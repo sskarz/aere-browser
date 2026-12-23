@@ -381,6 +381,37 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(second.isToolError || second.resultText.contains(AgentMCPServer.openedUsersAddress), second.resultText)
     }
 
+    /// A first `page` on a site the agent may open does the same instead of a card nobody may be there to answer. The second one
+    /// asks for the person's own tab, and so does the first where the address isn't all of it (something after a #).
+    func testTheFirstPageOpensTheUsersAddress() async throws {
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Claude Code", always: true)
+        let page = fixtureURL(BridgeRealPages.page).absoluteString
+        for (address, asks) in [(page, false), (page + "#part", true)] {
+            let opened = try await openTabAndWait(URL(string: address)!)
+            let front = try XCTUnwrap(opened as? WebKitTab)
+            let client = try mcpClient()
+            _ = await client.initialize()
+            if !asks {
+                let first = try required(await client.call(AgentMCPTools.actTool, ["command": "page", "args": [String]()]))
+                XCTAssertTrue(first.resultText.hasPrefix(AgentMCPServer.openedInsteadOfPage), first.resultText)
+                let body = try XCTUnwrap(untrustedBlocks(first.resultText).last?.body, first.resultText)
+                XCTAssertNotNil(realRef("button", "Go", in: body), "the page comes with the answer: \(first.resultText)")
+                XCTAssertFalse(front.isAgentControlled, "the user's own tab stays theirs")
+                XCTAssertNil(AgentSafety.shared?.presenter.shownCard, "nobody is asked")
+            }
+            let id = client.send("tools/call", ["name": AgentMCPTools.actTool, "arguments": ["command": "page", "args": [String]()]])
+            let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+            _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
+            XCTAssertEqual(presenter.shownCard?.question, .userPage(origin: originA), address)
+            try await pressGrantCard("aere.agentGrant.deny")
+            let refused = try required(await client.response(id, timeout: 15)?["result"] as? [String: Any])
+            XCTAssertTrue(refused.isToolError && refused.resultText.hasPrefix("notGranted:"), "\(address): \(refused.resultText)")
+        }
+    }
+
     /// (Review) The person is signed in, the agent's tab isn't, and the site sends it to a sign-in elsewhere: nobody asked to go
     /// there, so no card comes up, the tab goes, and the agent hears what the person has open. That was the only try.
     func testTheFirstReadNeverAsksAboutARedirect() async throws {
