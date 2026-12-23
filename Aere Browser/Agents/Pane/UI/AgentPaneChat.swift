@@ -1335,6 +1335,27 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// (After beta 45) "While you were away" in a coordinator's box nobody wrote in yet: one, the newest. Not saved with the
+    /// chat, the inbox keeps it (`ProjectInbox.showAwayLine`).
+    func showAwayLine(_ card: AgentPaneCard) {
+        let shown = entries.compactMap { entry -> UUID? in
+            guard case .card(let card) = entry.kind, case .away = card.kind else { return nil }
+            return card.id
+        }
+        guard shown != [card.id] else { return }
+        takeOut(cards: Set(shown))
+        appendEntry(.card(card))
+        scheduleFlush()
+    }
+
+    /// Takes these cards' rows out (they come again elsewhere in the chat).
+    func takeOut(cards ids: Set<UUID>) {
+        let isIts: (AgentPaneEntry) -> Bool = { if case .card(let card) = $0.kind { ids.contains(card.id) } else { false } }
+        guard entries.contains(where: isIts) else { return }
+        entries.removeAll(where: isIts)
+        rowsWereReplaced()
+    }
+
     /// (Project memory, part 3) One quiet line from Aere ("Aere tidied this project's memory…"), saved with the chat and
     /// never sent to the agent.
     func appendAereNotice(_ text: String) {

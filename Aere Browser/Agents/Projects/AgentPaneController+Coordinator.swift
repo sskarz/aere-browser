@@ -227,7 +227,7 @@ extension AgentPaneController {
         } else if chat.isCoordinator {
             switch chat.phase {
             case .ready, .idle, .starting, .resting:
-                pane.composer.placeholder = chat.isNewChat || chat.entries.isEmpty ? "What should we work on in \(project.name)?"
+                pane.composer.placeholder = chat.entries.isEmpty || chat.isNewCoordinatorBox ? "What should we work on in \(project.name)?"
                     : "Message the coordinator…"
             default: break
             }

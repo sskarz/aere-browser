@@ -6183,3 +6183,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `MiniplayerController.toggleMute`, `unmuteScript`, `onDidChangeMute`; `BrowserWindowController` (`media.onMute`, `muteDidChange`); `FavoriteTileView.muteButton`, `FavoriteSoundButton`, `ScribbleIconButton.showSound`; `TabWebState.personMutedMedia` (removed: every mute by the person is `isAudioMuted` now).
 - **Fix / Mitigation:** One mute per tab, used by the row, the tile, the media card and the miniplayer. Unmuting also clears the page's own mute, so there is sound. It stays through the next video and page, until unmuted. Lesson: what the person asks of a tab is kept where the page can't write; page state is only a report.
 - **Verification:** `MediaE2ETests.testMiniplayerScribbleHoverHUDAndPlaybackControls` (a page that unmutes its video at once), `testTabMuteAndTheMiniPlayerWithManyAudibleTabs` (the tile's speaker), the mini-player scenario of `MediaE2ETests` (row and card agree).
+
+### 2346. "While you were away" stayed out of sight until the coordinator was written to (2026-12-22)
+- **Area:** A project's page, away mode
+- **Symptom:** In a project whose threads were started by hand, coming back to Aere showed no "New · you were away" line. It came up only after the first message to the coordinator (seen in beta 45).
+- **Root Cause:** `ProjectInbox.post` keeps every card while the coordinator is a box nobody wrote in. That is right for the chips and reports, which are the start of its history, but the away line is only of use at once.
+- **Files / Symbols:** `ProjectInbox.showAwayLine`, `putIn`; `AgentPaneChat.showAwayLine`, `takeOut(cards:)`; `AgentPaneController.startChat`.
+- **Fix / Mitigation:** The box shows the newest away line, and the inbox keeps it until the first message puts all kept cards in, in order. Lesson: what waits for a later moment needs a look at each kind of thing in the queue.
+- **Verification:** `AgentPaneE2ETests.testAwayLineShowsInACoordinatorsBoxNobodyWroteIn`.

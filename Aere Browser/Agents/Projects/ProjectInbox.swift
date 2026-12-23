@@ -90,7 +90,7 @@ enum ProjectInbox {
             defer { if let thread = card.thread, ProjectDeletion.isHidden(thread: thread) { coordinator.setCardsAside(of: thread) } }
             // (Review) Live before its first message went (queued): older kept cards go in first, in order.
             if let older = kept.removeValue(forKey: project), !older.isEmpty {
-                for card in older { coordinator.appendCard(card) }
+                putIn(older, coordinator)
                 saveSoon(project)
             }
             coordinator.appendCard(card)
@@ -112,7 +112,24 @@ enum ProjectInbox {
         if list.count > maxKeptCards { list.removeFirst(list.count - maxKeptCards) }
         kept[project] = list
         saveSoon(project)
+        if let box = ProjectSpaces.coordinator(in: project) { showAwayLine(in: box) }
         ProjectSpaces.changed()
+    }
+
+    /// (After beta 45) The box of a coordinator nobody wrote to yet takes no cards, but "While you were away" is for now:
+    /// the box shows the newest one, which stayed out of sight until the first message. It stays kept like the other cards:
+    /// they all go in, in order, with that message, and until then every new box (another agent, a relaunch) shows it.
+    static func showAwayLine(in chat: AgentPaneChat) {
+        guard chat.isNewCoordinatorBox, chat.phase != .closed, let project = chat.projectSpaceID,
+              ProjectChatStore.isLoaded, ProjectChatStore.coordinatorRecord(in: project) == nil,
+              let card = kept[project]?.last(where: { if case .away = $0.kind { true } else { false } }) else { return }
+        chat.showAwayLine(card)
+    }
+
+    /// Kept cards go into the coordinator's chat, in order: a line its box showed already goes to its place among them.
+    private static func putIn(_ cards: [AgentPaneCard], _ chat: AgentPaneChat) {
+        chat.takeOut(cards: Set(cards.map(\.id)))
+        for card in cards { chat.appendCard(card) }
     }
 
     /// (Agent experience PR C) A thread's artifact: as `post`, but several changes to one artifact in a row stay one card.
@@ -141,7 +158,7 @@ enum ProjectInbox {
     static func coordinatorReady(_ chat: AgentPaneChat) {
         guard chat.isCoordinator, let project = chat.projectSpaceID else { return }
         if let cards = kept.removeValue(forKey: project), !cards.isEmpty {
-            for card in cards { chat.appendCard(card) }
+            putIn(cards, chat)
             ProjectDeletion.pendingThreads.keys.forEach(chat.setCardsAside)
             saveSoon(project)
         }

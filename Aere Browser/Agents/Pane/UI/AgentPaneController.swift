@@ -1339,6 +1339,7 @@ final class AgentPaneController {
             chat.threadOrigin = project.origin ?? (project.startedByCoordinator ? .coordinator : .person)
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
             if let first = project.firstMessage { chat.deliver(first.text, from: first.from, forward: project.firstForward) }
+            if resume == nil { ProjectInbox.showAwayLine(in: chat) }
         } else if let firstMessage {
             chat.deliver(firstMessage.text, from: firstMessage.from)
         }
