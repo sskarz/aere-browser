@@ -7,7 +7,11 @@
 //  device that was allowed gets any. One `stream` is one connection of the page's.
 //
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// What either side says about one stream.
