@@ -6304,3 +6304,43 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `RemoteJoinGuide.showTrouble`, `RemoteTroubleText`, `RemoteThread.isUnseen/branch/pulls`, `AgentPaneComposerTextView.draw`, `ProjectSectionView.smallCaps`.
 - **Fix / Mitigation:** Own words for a used link; `.removed` offers the guide where the key came from a link; the list carries what hangs under a row at home, and only the address of a pull request is taken as one; both texts are cut with dots. Lesson: an attributed string needs its own paragraph style, `lineBreakMode` on the label does nothing for it.
 - **Verification:** `RemoteHostUnitTests.testAThreadsDotBranchAndPullRequestsTravel`, `.testAMacSetUpWithALinkIsSetUpAgainWithOne`, `AgentPaneE2ETests.testTheGuideConnectsTwoMacs`.
+
+### 2361. An agent's first read of an app was the empty frame around it (2026-12-23)
+- **Area:** Agent driver, page view
+- **Symptom:** In the benchmark on beta 46, at least 10 of 16 runs got a page with no main part, an empty title or "Loading..." from `navigate`, and read again or slept.
+- **Root Cause:** `awaitContent` looked once for loading words, right after the load ended. An app that hadn't drawn anything yet had none, so the page counted as ready, for good.
+- **Files / Symbols:** `contentPending` in `AgentSnapshotScript.swift`, `AgentDriver.awaitContent`.
+- **Fix / Mitigation:** The first read at an address waits until the page is quiet, has something in it and says nothing about loading, each with its own cap. The app keeps the time: a page's own timers run once a second in a tab that isn't on screen.
+- **Verification:** `testReadWaitsForAPageThatFillsInAfterItLoaded`.
+
+### 2362. `wait time 500` waited 30 seconds (2026-12-23)
+- **Area:** Agent driver, waits
+- **Symptom:** A benchmark script with `wait time 500`, `400` and `300` in it lost over a minute.
+- **Root Cause:** The value is seconds and was cut to 30 without a word.
+- **Files / Symbols:** `AgentDriver.waitTime`.
+- **Fix / Mitigation:** `500ms` and `2s` work; a plain number of 100 or more is milliseconds. The reply says what was waited whenever it isn't what was written. A limit that changes what was asked for must be said.
+- **Verification:** `testWaitTimeReadsMillisecondsToo`.
+
+### 2363. Agents guessed at options they couldn't see (2026-12-23)
+- **Area:** Agent driver, page view and `select`
+- **Symptom:** Both booking runs on beta 46 chose "Seattle, WA (SEA)" from a list whose option is "Seattle–Tacoma, WA (SEA)" and failed.
+- **Root Cause:** A list showed 12 options and "+9 more", also when the list itself was read, so there was no way to see the rest.
+- **Files / Symbols:** `wholeLists` in `AgentSnapshotScript.swift`, `closestFirst` in `AgentActionScript.swift`.
+- **Fix / Mitigation:** Short lists are shown whole, long ones when they are asked for. A wrong name is answered with the closest options first. (A first version took the only option with the same words; the review showed it picking 11/12 for 12/11 and "Decline insurance" for "insurance".)
+- **Verification:** `testLongListsShowTheirOptionsAndNameTheClosest`.
+
+### 2364. A question waited unseen behind the person's window (2026-12-23)
+- **Area:** Agent safety, permission card
+- **Symptom:** An agent's checkout question got no answer and was refused after 120 s.
+- **Root Cause:** The card was drawn in the agent window, which opens behind the person's windows and never comes forward by itself.
+- **Files / Symbols:** `AgentGrantPresenter.controller(for:)`, `placeAgain()`, `AereAppController.noteActiveBrowser`.
+- **Fix / Mitigation:** The card comes up in the window the person is looking at and goes along when they go to another one. A checkout asked about away from its page has "Show page". Questions a page starts by itself stay with their tab.
+- **Verification:** `testRealPathCardReadThenActThenPasswordRefused`.
+
+### 2365. The agent monitor grew over the question in the Agent pane (2026-12-23)
+- **Area:** Agent monitor, placement
+- **Symptom:** In a play-test, Codex and Antigravity asked in the side pane whether they may use Aere; the floating monitor lay over the question's Allow and Don't allow.
+- **Root Cause:** The monitor starts left of an open pane it would cover, but looked only at the size of its first card. Without a page that card is a third as tall and fitted under the window; it then grew upwards.
+- **Files / Symbols:** `AgentMonitorLayout.startOrigin`, `tallestCardHeight`.
+- **Fix / Mitigation:** The place is chosen for the height the card gets with a page.
+- **Verification:** `testMonitorStartsBesideAnOpenAgentPaneItWouldGrowOver`.

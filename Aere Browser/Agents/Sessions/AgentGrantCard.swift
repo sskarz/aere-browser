@@ -71,13 +71,18 @@ final class AgentGrantCardView: ScribbleDrawnView {
     var onAnswer: ((AgentGrantAnswer) -> Void)?
     /// Presses ignored because they came too soon (tests).
     private(set) var ignoredEarlyPresses = 0
-    private let shownAt = ProcessInfo.processInfo.systemUptime
+    private var shownAt = ProcessInfo.processInfo.systemUptime
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let denyButton = ScribbleNSButton(frame: .zero)
     private let alwaysButton = ScribbleNSButton(frame: .zero)
     private let allowButton = ScribbleNSButton(frame: .zero)
+    private let showButton = ScribbleNSButton(frame: .zero)
+    /// (2026-12-23) A checkout asked about in another window than its page has "Show page": the person can look at the order
+    /// before they answer (its tab comes in front, and the card with it).
+    var onShowPage: (() -> Void)?
+    var offersShowPage = false { didSet { showButton.isHidden = !offersShowPage } }
     private var cardRect: NSRect = .zero
 
     static let cardWidth: CGFloat = 400
@@ -136,7 +141,10 @@ final class AgentGrantCardView: ScribbleDrawnView {
         if case .download = question {
             configure(allowButton, "Download", "aere.agentGrant.allow", .primary, #selector(downloadPressed))
         } else {
-            if case .checkout = question {} else if offersAlways {
+            if case .checkout = question {
+                configure(showButton, "Show page", "aere.agentGrant.showPage", .secondary, #selector(showPagePressed))
+                showButton.isHidden = true
+            } else if offersAlways {
                 configure(alwaysButton, "Always allow", "aere.agentGrant.always", .secondary, #selector(alwaysPressed))
             }
             configure(allowButton, "Allow", "aere.agentGrant.allow", .primary, #selector(allowPressed))
@@ -162,6 +170,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         addSubview(button)
     }
 
+    /// The card moved under the pointer (another window): its buttons wait again, as on a new card.
+    func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
+
     var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay }
 
     private var acceptsAnswer: Bool {
@@ -177,6 +188,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
     @objc private func allowPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .session)) } }
     /// Read and act on this site from now on.
     @objc private func alwaysPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .folder)) } }
+    @objc private func showPagePressed() { if acceptsAnswer { onShowPage?() } }
     @objc private func downloadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .read, scope: .once)) } }
 
     /// Gives `answer` as if a button said it (past the guard). Tests use it for the gate's finer levels (read only,
@@ -220,6 +232,10 @@ final class AgentGrantCardView: ScribbleDrawnView {
             let size = alwaysButton.intrinsicContentSize
             alwaysButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
         }
+        if showButton.superview != nil {
+            let size = showButton.intrinsicContentSize
+            showButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
+        }
         let denySize = denyButton.intrinsicContentSize
         denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: max(denySize.width, 72), height: denySize.height)
         needsDisplay = true
@@ -257,6 +273,18 @@ final class AgentGrantPresenter {
     /// Unanswered after this long = deny.
     nonisolated(unsafe) static var answerTimeout: TimeInterval = 120
     static let maxQueued = 8
+    /// Questions one tab's page may have waiting of its own (`Asker.page`).
+    static let maxPerPage = 2
+
+    /// Who is behind a question, in the order they come up.
+    enum Asker: Int {
+        /// An agent's call asks for itself, before it does anything (`ask`).
+        case call
+        /// A page asks while a call works on its tab, or just after.
+        case pageInCall
+        /// A page asks by itself.
+        case page
+    }
 
     private struct Pending {
         var question: AgentGrantQuestion
@@ -265,6 +293,9 @@ final class AgentGrantPresenter {
         weak var tab: WebKitTab?
         var resume: (AgentGrantAnswer) -> Void
         var offersAlways = true
+        var from: Asker
+        /// The question is about the tab's own page (`enqueue`).
+        var holdsCall = true
         /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
         /// `page` question isn't): if it no longer is when its turn comes (taken back, the session let it go), the
         /// question is refused instead of shown.
@@ -280,6 +311,9 @@ final class AgentGrantPresenter {
     private var timeout: DispatchWorkItem?
     /// (Review round, #1647) The shown card's tab-closed watch (`WebKitTab.watchClose`; was a 0.5 s timer).
     private var watcher: (tab: WebKitTab, token: UUID?)?
+    /// The window the card is in is closing: the card goes to another one instead of with it.
+    private var hostWatch: NSObjectProtocol?
+    private weak var closing: BrowserWindowController?
     /// Cards shown (tests).
     private(set) var shownCount = 0
     /// Questions refused because the queue was full (tests).
@@ -292,20 +326,36 @@ final class AgentGrantPresenter {
              offersAlways: Bool = true) async -> AgentGrantAnswer {
         await withCheckedContinuation { continuation in
             enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
-                    offersAlways: offersAlways) { continuation.resume(returning: $0) }
+                    from: .call, offersAlways: offersAlways) { continuation.resume(returning: $0) }
         }
     }
 
     /// Callback form (the gate's `askUser`).
     /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
     /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
+    /// `from` left out: a page's question, `.pageInCall` when a call on the tab is running or just ended. The card is in the
+    /// window the person looks at, except a `.page` one: that is in its tab's window.
     /// `offersAlways` false: the card has no "Always allow" (a tab the person lent).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
-                 holdsCall: Bool = true, offersAlways: Bool = true, resume: @escaping (AgentGrantAnswer) -> Void) {
-        guard queue.count < Self.maxQueued else {
+                 holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true,
+                 resume: @escaping (AgentGrantAnswer) -> Void) {
+        let from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
+        // Only a call's own questions can fill the queue: one of a page's goes for a question that comes before it, and one
+        // tab's page has two of its own waiting at most.
+        let isFromSamePage = { (asked: Pending) in asked.from == .page && asked.tab != nil && asked.tab?.id == tab?.id }
+        let ofThisPage = queue.filter(isFromSamePage).count + (current.map(isFromSamePage) == true ? 1 : 0)
+        let outranked = queue.count >= Self.maxQueued ? queue.lastIndex { $0.from.rawValue > from.rawValue } : nil
+        let isFull = queue.count >= Self.maxQueued && outranked == nil
+        guard !isFull, from != .page || ofThisPage < Self.maxPerPage else {
             overflowDenials += 1
             return resume(.deny)
         }
+        var dropped: Pending?
+        if let outranked {
+            dropped = queue.remove(at: outranked)
+            overflowDenials += 1
+        }
+        defer { dropped?.resume(.deny) }
         // (2026-12-18, card waits) The session waits on the person from now until the answer (any way it comes): a
         // script's time limit leaves this out (`AgentUserWait`).
         let waitToken = holdsCall ? AgentUserWait.shared.begin(AgentUserWait.key(session: session)) : nil
@@ -315,15 +365,119 @@ final class AgentGrantPresenter {
             if let tabToken { AgentUserWait.shared.end(tabToken) }
             resume(answer)
         }
-        queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
-                             offersAlways: offersAlways, tabWasSessions: tab?.state.agentControl?.sessionID == session))
+        let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
+                              offersAlways: offersAlways, from: from, holdsCall: holdsCall,
+                              tabWasSessions: tab?.state.agentControl?.sessionID == session)
+        queue.append(pending)
+        putFirstThingsFirst()
         showNextIfNeeded()
     }
 
-    private func controller(for tab: WebKitTab?) -> BrowserWindowController? {
-        let controllers = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito }
+    /// The first in `Asker`'s order comes first, also before one that is up (that one goes back in the queue).
+    private func putFirstThingsFirst() {
+        sortQueue()
+        guard let shown = current, let first = queue.first, first.from.rawValue < shown.from.rawValue else { return }
+        takeDown()
+        queue.insert(shown, at: queue.firstIndex { $0.from.rawValue >= shown.from.rawValue } ?? queue.count)
+    }
+
+    private func sortQueue() {
+        queue = [Asker.call, .pageInCall, .page].flatMap { asker in queue.filter { $0.from == asker } }
+    }
+
+    /// (2026-12-23) An agent's call works on `tab` now. What its page asked before about itself matters to that call (a
+    /// `navigate` waits for it), so it comes to the person too, with its full time; a question of the call's own goes before it.
+    func agentCalls(on tab: UUID) {
+        let isPages = { (asked: Pending) in asked.holdsCall && asked.from == .page && asked.tab?.id == tab }
+        let isShown = current.map(isPages) == true
+        guard isShown || queue.contains(where: isPages) else { return }
+        for index in queue.indices where isPages(queue[index]) { queue[index].from = .pageInCall }
+        if isShown {
+            current?.from = .pageInCall
+            startTimeout()
+        }
+        putFirstThingsFirst()
+        placeAgain()
+        showNextIfNeeded()
+    }
+
+    private func startTimeout() {
+        timeout?.cancel()
+        guard let token = current?.token else { return }
+        let work = DispatchWorkItem { [weak self] in self?.finish(token: token, .deny) }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
+    }
+
+    /// The window the question is put in. (2026-12-23) When an agent asks: the window the person is looking
+    /// at. It was the tab's own, and the agent window opens behind the person's windows and never comes forward by itself:
+    /// a card in it waited unseen until its 120 s were up and the answer was no (a checkout in the benchmark). The card says
+    /// which agent and site. A question a page asks by itself, with no agent at work, stays with its tab: a page
+    /// can't put questions over the person's own.
+    private func controller(for next: Pending) -> BrowserWindowController? {
+        let controllers = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito && $0 !== closing }
+        let home = homeController(for: next.tab, among: controllers)
+        guard next.from != .page else { return home }
+        let windows = AgentSessionManager.shared.windows
+        if let front = AereAppController.shared.currentBrowser, controllers.contains(where: { $0 === front }),
+           front.window?.isMiniaturized == false, !windows.isAgentWindow(front) || Self.isLookedAt(front) { return front }
+        if let home, !windows.isAgentWindow(home), Self.isOnScreen(home) { return home }
+        return controllers.first { !windows.isAgentWindow($0) && Self.isOnScreen($0) } ?? home
+    }
+
+    private static func isLookedAt(_ controller: BrowserWindowController) -> Bool {
+        controller.window?.isKeyWindow == true || controller.window?.isMainWindow == true
+            || AereAppController.shared.frontBrowserForTests === controller
+    }
+
+    private static func isOnScreen(_ controller: BrowserWindowController) -> Bool {
+        controller.window?.isVisible == true && controller.window?.isMiniaturized == false
+    }
+
+    /// The person went to another window, or the card's window closes: the card goes where they are, and its buttons wait
+    /// again (it may come up under the pointer).
+    func placeAgain() {
+        guard let card = shownCard, let current, let host = controller(for: current), host.window != nil else { return }
+        guard card.window !== host.window else {
+            card.offersShowPage = current.tab.map { host.selectedTabID != $0.id } ?? false  // another tab was selected
+            return
+        }
+        card.removeFromSuperview()
+        AgentBridgeConsent.shared.restartCardGuard()
+        place(card, in: host)
+        card.restartGuard()
+    }
+
+    private func place(_ card: AgentGrantCardView, in host: BrowserWindowController) {
+        card.offersShowPage = current?.tab.map { host.selectedTabID != $0.id } ?? false
+        card.frame = host.rootView.bounds
+        host.rootView.addSubview(card, positioned: .above, relativeTo: nil)
+        card.needsLayout = true
+        card.layoutSubtreeIfNeeded()
+        stopWatchingHost()
+        guard let window = host.window else { return }
+        hostWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak host] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.closing = host
+                self.placeAgain()
+                self.closing = nil
+            }
+        }
+    }
+
+    private func stopWatchingHost() {
+        if let hostWatch { NotificationCenter.default.removeObserver(hostWatch) }
+        hostWatch = nil
+    }
+
+    private func homeController(for tab: WebKitTab?, among controllers: [BrowserWindowController]) -> BrowserWindowController? {
         if let tab {
             if let shown = controllers.first(where: { $0.selectedTabID == tab.id }) { return shown }
+            // Not selected anywhere: the window on its Space (the agent window), before any window that knows the tab.
+            if let there = controllers.first(where: { c in c.workspace.items[tab.id].map { c.workspace.isItem($0, visibleIn: c.currentSpace) } ?? false }) {
+                return there
+            }
             if let owner = controllers.first(where: { $0.workspace.items[tab.id] != nil }) { return owner }
         }
         return controllers.first
@@ -338,25 +492,24 @@ final class AgentGrantPresenter {
             next.resume(.deny)
             return showNextIfNeeded()
         }
-        guard let host = controller(for: next.tab), host.window != nil else {
+        guard let host = controller(for: next), host.window != nil else {
             next.resume(.deny)
             return showNextIfNeeded()
         }
         let card = AgentGrantCardView(question: next.question, agentName: next.agentName, offersAlways: next.offersAlways)
         let token = next.token
         card.onAnswer = { [weak self] answer in self?.finish(token: token, answer) }
-        card.frame = host.rootView.bounds
-        host.rootView.addSubview(card, positioned: .above, relativeTo: nil)
-        card.needsLayout = true
-        card.layoutSubtreeIfNeeded()
+        card.onShowPage = { [weak self] in
+            guard let current = self?.current, current.token == token, let tab = current.tab else { return }
+            AgentMonitorController.expandHandler(AgentMonitorExpandRequest(sessionID: current.session, tabID: tab.id, fromTakeOver: false))
+        }
         current = next
         shownCard = card
+        place(card, in: host)
         shownCount += 1
         // (M18b) The session waits for the user while its card is on screen.
         attentionToken = AgentAttentionModel.shared.needsYou(next.session, AgentAttentionModel.note(for: next.question))
-        let work = DispatchWorkItem { [weak self] in self?.finish(token: token, .deny) }
-        timeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
+        startTimeout()
         if let watched = watcher { watched.tab.unwatchClose(watched.token) }
         watcher = nil
         if let tab = next.tab {
@@ -370,18 +523,26 @@ final class AgentGrantPresenter {
 
     private func finish(token: UUID, _ answer: AgentGrantAnswer) {
         guard let done = current, done.token == token else { return }
+        takeDown()
+        done.resume(answer)
+        showNextIfNeeded()
+    }
+
+    /// The card goes, with everything that belongs to it; its question is the caller's to answer or to queue again.
+    private func takeDown() {
+        guard let done = current else { return }
         current = nil
         timeout?.cancel()
         timeout = nil
         if let watched = watcher { watched.tab.unwatchClose(watched.token) }
         watcher = nil
+        stopWatchingHost()
         shownCard?.onAnswer = nil
         shownCard?.removeFromSuperview()
         shownCard = nil
         if let attentionToken { AgentAttentionModel.shared.clear(attentionToken, session: done.session) }
         attentionToken = nil
-        done.resume(answer)
-        showNextIfNeeded()
+        AgentBridgeConsent.shared.restartCardGuard()  // that kind of card may have been under this one
     }
 
     /// The session ended or its task ended: its cards and queued questions are denied.

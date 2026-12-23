@@ -226,6 +226,98 @@ extension AgentDriverE2ETests {
         XCTAssertTrue(full.contains("Row number 1\"") && full.contains("Row number 31") && full.contains("Row number 60"), full)
     }
 
+    /// (2026-12-23) A page that loads, then asks for its data, is read with the data in it: an empty main part, an empty
+    /// title, a disabled "Loading..." button and content that is still coming all count as not there yet. One that never
+    /// fills in costs a second, once.
+    func testReadWaitsForAPageThatFillsInAfterItLoaded() async throws {
+        let pages: [(path: String, body: String, needle: String)] = [
+            ("empty-main", "<nav>Shop</nav><main id='app' aria-label='Orders'></main><script>setTimeout(function () { app.textContent = 'Three orders' }, 400)</script>",
+             "Three orders"),
+            ("empty-title", "<main><h1 id='app'></h1><p>Calendar</p></main><script>setTimeout(function () { app.textContent = 'June' }, 400)</script>",
+             "June"),
+            ("button", "<main><h1>Ledger</h1><button id='app' disabled>Loading...</button></main><script>setTimeout(function () { "
+                + "app.textContent = 'Save ledger'; app.disabled = false }, 600)</script>", "Save ledger"),
+            ("no-main", "<div id='app'></div><script>setTimeout(function () { app.innerHTML = '<nav>Bookings</nav>'; "
+                + "setTimeout(function () { app.innerHTML += '<main>Two flights</main>' }, 60) }, 40)</script>", "Two flights"),
+        ]
+        for page in pages {
+            let path = "/agent/fills-in-\(page.path)"
+            fixtureServer.registerRoute(path) { _ in
+                .html("<!doctype html><html><head><title>Fills in</title></head><body>\(page.body)</body></html>")
+            }
+            let tab = try await openAgentTab(path: path, title: "Fills in")
+            let text = try await overview(tab)
+            XCTAssertTrue(text.contains(page.needle), "\(page.path): \(text)")
+        }
+
+        // Finished pages that look odd aren't waited for: a web component, a heading drawn as a picture, a box still called skeleton.
+        let odd = "/agent/fills-in-odd"
+        fixtureServer.registerRoute(odd) { _ in
+            .html("<!doctype html><html><head><title>Odd</title></head><body><h1 aria-label='Acme'></h1><div class='skeleton-box'>Ready</div>"
+                + "<main><my-app></my-app></main><script>document.querySelector('my-app').attachShadow({ mode: 'open' }).innerHTML = '<p>Inside</p>'</script></body></html>")
+        }
+        let oddTab = try await openAgentTab(path: odd, title: "Odd")
+        let settled = await waitUntilAsync {
+            (try? await self.pageString("String(performance.now() - performance.getEntriesByType('navigation')[0].loadEventEnd > 200)", in: oddTab)) == "true"
+        }
+        XCTAssertTrue(settled, "loaded a moment ago")
+        let start = Date()
+        _ = try await overview(oddTab)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.8)
+
+        let path = "/agent/never-fills-in"
+        fixtureServer.registerRoute(path) { _ in
+            .html("<!doctype html><html><head><title>Bare</title></head><body><h1></h1><main>Words</main></body></html>")
+        }
+        let tab = try await openAgentTab(path: path, title: "Bare")
+        let first = Date()
+        _ = try await overview(tab)
+        XCTAssertLessThan(Date().timeIntervalSince(first), 2.5)
+        let second = Date()
+        _ = try await overview(tab)
+        XCTAssertLessThan(Date().timeIntervalSince(second), 0.8, "waited for once")
+    }
+
+    /// (2026-12-23) A list's options are all there when they are short or asked for, and a wrong name is answered
+    /// with the closest ones first. None is picked for the agent.
+    func testLongListsShowTheirOptionsAndNameTheClosest() async throws {
+        let path = "/agent/reach-options"
+        let airports = ["Austin, TX (AUS)", "Boston, MA (BOS)", "Chicago, IL (ORD)", "Dallas, TX (DFW)", "Denver, CO (DEN)", "Houston, TX (IAH)",
+                        "Las Vegas, NV (LAS)", "Miami, FL (MIA)", "New York, NY (JFK)", "New York, NY (LGA)", "Oakland, CA (OAK)", "Phoenix, AZ (PHX)",
+                        "Portland, OR (PDX)", "Seattle–Tacoma, WA (SEA)", "No travel insurance"]
+        let list = airports.map { "<option>\($0)</option>" }.joined()
+        let shelves = (1...120).map { "<option>Warehouse shelf number \($0)</option>" }.joined()
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Options</title></head><body><main>
+            <label>From <select id="from">\(list)</select></label><label>Shelf <select id="shelf">\(shelves)</select></label></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Options")
+        let text = try await overview(tab)
+        XCTAssertTrue(text.contains("Seattle–Tacoma, WA (SEA)") && text.contains("Warehouse shelf number 12") && text.contains("+108 more"), text)
+        let shelf = try XCTUnwrap(ref(of: "combobox \"Shelf\"", in: text))
+        let all = try await agentDriver.read(id(tab), mode: .overview, ref: shelf).text
+        XCTAssertTrue(all.contains("Warehouse shelf number 120") && !all.contains(" more"), all)
+
+        let found = try await agentDriver.find(id(tab), query: "shelf").text
+        XCTAssertFalse(found.contains("shelf number 120"), "find doesn't write whole lists out: \(found)")
+
+        let from = try XCTUnwrap(ref(of: "combobox \"From\"", in: text))
+        for wrong in ["Seattle, WA (SEA)", "travel insurance", "Austin"] {
+            do {
+                _ = try await agentDriver.select(id(tab), ref: from, values: [wrong])
+                XCTFail("\(wrong) was taken")
+            } catch let error as AgentError {
+                XCTAssertEqual(error.code, .invalidArguments, "\(wrong): \(error.message)")
+                let closest = ["Seattle, WA (SEA)": "Seattle–Tacoma, WA (SEA)", "travel insurance": "No travel insurance", "Austin": "Austin, TX (AUS)"][wrong] ?? ""
+                XCTAssertTrue(error.nextStep?.contains("Options, closest first: \(closest)") == true, "\(error)")
+            }
+        }
+        let kept = try await pageString("document.getElementById('from').value", in: tab)
+        XCTAssertEqual(kept, "Austin, TX (AUS)", "nothing was picked for the agent")
+    }
+
     /// (Review) Nothing is guessed: part of a name isn't the name, and a row that lacks the thing doesn't lend another row's.
     func testANameNeverTakesSomethingElse() async throws {
         let path = "/agent/reach-names"

@@ -29,6 +29,18 @@ extension AgentBridgeUnitTests {
         XCTAssertThrowsError(try AgentBridgeCLI.parse(["drag", "e4"], files: [:]))
         XCTAssertEqual(try step("read", "--full").mode, .full)
         XCTAssertEqual(try step("read", "--mode", "full").mode, .full)
+        // (2026-12-23) The mode as a plain word; a thing with that name needs its quotes, and an explicit mode wins.
+        for mode in ["full", "interactive", "text", "overview"] {
+            let bare = try step("read", mode)
+            XCTAssertEqual(bare.mode?.rawValue, mode)
+            XCTAssertNil(bare.ref)
+        }
+        XCTAssertEqual(try step("read", "\"full\"").ref, "\"full\"")
+        XCTAssertEqual(try step("read", "Full").ref, "Full")
+        XCTAssertEqual(try step("read", "full", "report").ref, "full report")
+        let both = try step("read", "text", "--mode", "full")
+        XCTAssertEqual(both.ref, "text")
+        XCTAssertEqual(both.mode, .full)
         XCTAssertEqual(try step("type", "t2", "x").textEdit, .replaceAll)
         XCTAssertEqual(try step("type", "t2", "x", "--append").textEdit, .append)
         XCTAssertEqual(try step("type", "t2", "x", "--replace", "old words").textEdit, .replacing("old words"))
