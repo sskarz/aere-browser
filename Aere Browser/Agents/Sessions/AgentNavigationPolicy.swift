@@ -401,6 +401,10 @@ extension AgentSafety {
             gateNotes[key] = GateNote(decision: "denied:\(reason)", asked: "deny")
             return completion(false)
         }
+        if quietOpenings.contains(session.id) {
+            gateNotes[key] = GateNote(decision: "denied:\(reason)")
+            return completion(false)
+        }
         let post = isPost(request)
         let isCheckout = request.kind != .download && AgentHardBlocks.isCheckout(url)
         let question: AgentGrantQuestion

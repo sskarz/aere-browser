@@ -124,6 +124,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// file there is shown (`showsAsText`).
     var openingAddresses: [AgentSessionID: [URL]] = [:]
     var openedLoads: Set<UUID> = []
+    /// (2026-12-23) Sessions whose first read is opening the address in front (`AgentSession.openUsersAddress`): nobody asked to
+    /// go anywhere, so whatever that load would ask about (a redirect to another site, a file) is refused without a card.
+    var quietOpenings: Set<AgentSessionID> = []
     /// Sessions the user allowed to use `run` (default none).
     private(set) var runAllowed: Set<AgentSessionID> = []
     /// Tabs adopted as a session's through `tabDidOpenChild` (tests).
@@ -196,6 +199,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         newTabCheckouts = [:]
         openingAddresses = [:]
         openedLoads = []
+        quietOpenings = []
         presenter.reset()
         grants.reset()
         strict.reset()
@@ -624,6 +628,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         grants.sessionDidEnd(session)
         dropCheckouts(of: session)
         openingAddresses[session] = nil
+        quietOpenings.remove(session)
         presenter.cancel(session: session)
         strict.sessionDidEnd(session)
         runAllowed.remove(session)
@@ -700,10 +705,11 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         guard isEnabled, let session = session(of: tab) else { throw AgentUploadPolicy.notShared(file) }
         let task = session.taskID
         let question = AgentGrantQuestion.upload(origin: site, file: file.path)
-        let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: false)
+        let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: false, endsWithCall: true)
         writeAudit(session: session, tool: .select, origin: site, action: Self.cardText(question),
-                   decision: "asked:\(answer.auditWord)", scope: answer == .deny ? nil : .once, profileID: session.profileID)
+                   decision: Task.isCancelled ? "asked:withdrawn" : "asked:\(answer.auditWord)", scope: answer == .deny ? nil : .once, profileID: session.profileID)
         guard session.taskID == task else { throw AgentError.stoppedByUser }
+        try Task.checkCancellation()
         guard answer != .deny else {
             throw AgentError(code: .notGranted, message: "The user didn't allow uploading \(AgentGrantCardView.fileName(file.path)).",
                              nextStep: "Don't try again: tell the user which file the page needs and let them decide.")

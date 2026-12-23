@@ -814,7 +814,7 @@ extension AgentDriver {
             refuse(error.message)
         case .success(let now):
             // What was asked about may go in; what a shared folder held must still be in one.
-            guard now.map(\.url) == urls, zip(armed.files, now).allSatisfy({ !$0.isShared || $1.isShared }) else {
+            guard zip(armed.files, now).allSatisfy({ $0.url == $1.url && $0.stamp == $1.stamp && (!$0.isShared || $1.isShared) }) else {
                 return refuse("a file changed meanwhile")
             }
             guard armed.site == nil || armed.site == site else { return refuse("another site asked for the file") }

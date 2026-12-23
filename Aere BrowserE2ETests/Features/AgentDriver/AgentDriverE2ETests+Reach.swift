@@ -368,49 +368,59 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(order, "bca")
     }
 
-    /// (2026-12-23) A page that builds its controls anew on every change: a ref goes on to the same control drawn again, and
-    /// never to one that only looks like it.
-    func testARefStaysWithItsControlWhenThePageDrawsItAgain() async throws {
+    /// (2026-12-23) A page that builds its controls anew on every change: the ref of a field or a choice goes on to the same one
+    /// drawn again, never to one that only looks like it, and a button's never moves.
+    func testARefStaysWithItsFieldWhenThePageDrawsItAgain() async throws {
         let path = "/agent/reach-redraw"
         fixtureServer.registerRoute(path) { _ in
             .html("""
             <!doctype html><html><head><title>Redraw</title></head><body><main><h1>Seats</h1>
             <fieldset><legend>Choose a seat for</legend><div id="who"></div></fieldset>
             <button id="seat" onclick="taken++; drawWho()">24F</button>
-            <ul id="orders"></ul><p id="out"></p></main><script>
-            var taken = 0, orders = ['Order 1'];
+            <table><tbody id="orders"></tbody></table><p id="out"></p></main><script>
+            var taken = 0;
             function say(what) { document.getElementById('out').textContent = what }
             function drawWho() {
               document.getElementById('who').innerHTML = ['Jordan', 'Sam'].map(function (n) {
                 return '<label><input type="radio" name="who" onclick="say(\\'' + n + ' \\' + taken)">' + n + '</label>' }).join('');
             }
-            function drawOrders() {
+            function drawOrders(orders) {
               document.getElementById('orders').innerHTML = orders.map(function (o) {
-                return '<li><h2>' + o + '</h2><button onclick="say(\\'deleted ' + o + '\\')">Delete</button></li>' }).join('');
+                return '<tr><td>Dec 4</td><td>' + o + '</td><td><input type="checkbox" aria-label="Pick" onclick="say(\\'picked ' + o + '\\')">'
+                  + '<button onclick="say(\\'deleted ' + o + '\\')">Delete</button></td></tr>' }).join('');
             }
-            drawWho(); drawOrders();
+            drawWho(); drawOrders(['INV-1']);
             </script></body></html>
             """)
         }
         let tab = try await openAgentTab(path: path, title: "Redraw")
         let text = try await overview(tab)
-        let sam = try actRef("radio \"Sam\"", in: text), seat = try actRef("button \"24F\"", in: text), delete = try actRef("button \"Delete\"", in: text)
+        let sam = try actRef("radio \"Sam\"", in: text), seat = try actRef("button \"24F\"", in: text)
+        let pick = try actRef("checkbox \"Pick\"", in: text), delete = try actRef("button \"Delete\"", in: text)
+        func said() async throws -> String { try await pageString("document.getElementById('out').textContent", in: tab) }
         for round in 1...2 {
             _ = try await agentDriver.click(id(tab), ref: seat)
             _ = try await agentDriver.click(id(tab), ref: sam)
-            let said = try await pageString("document.getElementById('out').textContent", in: tab)
-            XCTAssertEqual(said, "Sam \(round)", "the ref from the first read still means Sam")
+            let now = try await said()
+            XCTAssertEqual(now, "Sam \(round)", "the ref from the first read still means Sam")
         }
-        // The one Delete there is now is another order's.
-        _ = try await pageString("orders = ['Order 2']; drawOrders(); ''", in: tab)
-        let gone = try await expectFailure { try await agentDriver.click(id(tab), ref: delete) }
-        XCTAssertEqual(gone.code, .staleRef)
-        // Two that can't be told apart.
-        _ = try await pageString("orders = ['Order 1', 'Order 1']; drawOrders(); ''", in: tab)
-        let several = try await expectFailure { try await agentDriver.click(id(tab), ref: delete) }
-        XCTAssertEqual(several.code, .staleRef)
-        let said = try await pageString("document.getElementById('out').textContent", in: tab)
-        XCTAssertEqual(said, "Sam 2", "nothing was deleted")
+        // The one row there is now is another invoice's; then two that can't be told apart.
+        for orders in ["['INV-2']", "['INV-1', 'INV-1']"] {
+            _ = try await pageString("drawOrders(\(orders)); ''", in: tab)
+            for ref in [pick, delete] {
+                let gone = try await expectFailure { try await self.agentDriver.click(self.id(tab), ref: ref) }
+                XCTAssertEqual(gone.code, .staleRef, "\(ref) with \(orders)")
+            }
+        }
+        // The same row again: the choice is found, a button still isn't.
+        _ = try await pageString("drawOrders(['INV-1']); ''", in: tab)
+        let button = try await expectFailure { try await self.agentDriver.click(self.id(tab), ref: delete) }
+        XCTAssertEqual(button.code, .staleRef)
+        let before = try await said()
+        XCTAssertEqual(before, "Sam 2", "nothing was picked or deleted")
+        _ = try await agentDriver.click(id(tab), ref: pick)
+        let after = try await said()
+        XCTAssertEqual(after, "picked INV-1")
     }
 
     /// (2026-12-23) Names as agents copy them out of a read or a find, and parts of the page for a read of only that.
@@ -422,6 +432,7 @@ extension AgentDriverE2ETests {
             <!doctype html><html><head><title>Copied</title></head><body><nav aria-label="Folders"><a href="/x">Inbox</a></nav>
             <main><h1>Week</h1><div id="event"><span>Pipeline review</span> - <span>10:00</span></div>
             <button id="more">Load more (10 remaining)</button><button id="mail">\(long)</button>
+            <a href="/m">Main</a><button>Delete (3 selected)</button><button>Upgrade (30 days free then 99)</button>
             <section aria-label="Results"><p>Three found</p></section></main></body></html>
             """)
         }
@@ -446,8 +457,12 @@ extension AgentDriverE2ETests {
         XCTAssertTrue(main.text.contains("Load more") && !main.text.contains("Inbox"), main.text)
         let results = try await agentDriver.read(id(tab), mode: .overview, ref: try await named("region \"Results\"", .area))
         XCTAssertTrue(results.text.contains("Three found") && !results.text.contains("Load more"), results.text)
-        let clicked = try await failure { try await named("main") }
-        XCTAssertEqual(clicked.code, .staleRef, "a part of the page is only for reading")
+        let link = try await named("main")
+        XCTAssertEqual(link, try actRef("link \"Main\"", in: text), "a part of the page is only for reading")
+        for other in ["Delete", "Upgrade"] {
+            let missing = try await failure { try await named("button \"\(other)\"") }
+            XCTAssertEqual(missing.code, .staleRef, "\(other) is not the button with more to its name")
+        }
     }
 
     /// (2026-12-23) Suggestions follow a pause in the typing: the reply to `type` has them, not what the list held before.

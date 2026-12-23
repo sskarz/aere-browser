@@ -118,7 +118,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
             title = "\(agentName) wants to read your page on \(host)"
             message = "It can read the text of the page you have open there. It can't click or type on it."
         case .upload(_, let file):
-            title = "\(agentName) wants to upload \(Self.fileName(file)) to \(host)"
+            title = "\(agentName) wants to upload “\(Self.fileName(file))” to \(host)"
             message = "\(host) gets a copy of this file from \(Self.folderName(file)). Allow covers this file, this once."
         case .checkout:
             title = "\(agentName) wants to check out on \(host)"
@@ -346,11 +346,28 @@ final class AgentGrantPresenter {
     var pendingCount: Int { queue.count + (current == nil ? 0 : 1) }
 
     /// Asks the user. Resolves with the answer; `.deny` for a full queue, a missing window, a closed tab or a timeout.
+    /// `endsWithCall`: the answer is kept nowhere, so when the call that asked is cancelled the card goes with it (an Allow
+    /// would do nothing). Any other card stays: its answer is a grant the agent's next try finds.
     func ask(_ question: AgentGrantQuestion, tab: WebKitTab?, session: any AgentSessionContext,
-             offersAlways: Bool = true) async -> AgentGrantAnswer {
-        await withCheckedContinuation { continuation in
-            enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
-                    from: .call, offersAlways: offersAlways) { continuation.resume(returning: $0) }
+             offersAlways: Bool = true, endsWithCall: Bool = false) async -> AgentGrantAnswer {
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
+                        from: .call, offersAlways: offersAlways, token: token) { continuation.resume(returning: $0) }
+            }
+        } onCancel: {
+            // On the main actor, so after the question is in the queue also when the call was cancelled before it asked.
+            if endsWithCall { Task { @MainActor [weak self] in self?.withdraw(token) } }
+        }
+    }
+
+    /// The question `token` is about nothing any more: it is denied, on screen or waiting.
+    private func withdraw(_ token: UUID) {
+        if let index = queue.firstIndex(where: { $0.token == token }) {
+            queue.remove(at: index).resume(.deny)
+        } else {
+            finish(token: token, .deny)
         }
     }
 
@@ -361,7 +378,7 @@ final class AgentGrantPresenter {
     /// window the person looks at, except a `.page` one: that is in its tab's window.
     /// `offersAlways` false: the card has no "Always allow" (a tab the person lent).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
-                 holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true,
+                 holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true, token: UUID = UUID(),
                  resume: @escaping (AgentGrantAnswer) -> Void) {
         let from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
         // Only a call's own questions can fill the queue: one of a page's goes for a question that comes before it, and one
@@ -391,7 +408,7 @@ final class AgentGrantPresenter {
         }
         let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
                               offersAlways: offersAlways, from: from, holdsCall: holdsCall,
-                              tabWasSessions: tab?.state.agentControl?.sessionID == session)
+                              tabWasSessions: tab?.state.agentControl?.sessionID == session, token: token)
         queue.append(pending)
         putFirstThingsFirst()
         showNextIfNeeded()

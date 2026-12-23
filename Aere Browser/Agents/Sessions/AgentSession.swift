@@ -73,7 +73,11 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     // MARK: Tabs
 
+    /// Whether the session ever had a tab: only its very first read opens the address in front (`openUsersAddress`).
+    private(set) var hasHadTab = false
+
     func adopt(_ tab: WebKitTab) {
+        hasHadTab = true
         if !tabIDs.contains(tab.id) {
             tabIDs.append(tab.id)
             ProjectSpaces.changed()  // (Project Spaces, step 2) the tab moves under its thread in a project's sidebar

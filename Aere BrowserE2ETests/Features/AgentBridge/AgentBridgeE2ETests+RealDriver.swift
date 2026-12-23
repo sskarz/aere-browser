@@ -381,6 +381,34 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(second.isToolError || second.resultText.contains(AgentMCPServer.openedUsersAddress), second.resultText)
     }
 
+    /// (Review) The person is signed in, the agent's tab isn't, and the site sends it to a sign-in elsewhere: nobody asked to go
+    /// there, so no card comes up, the tab goes, and the agent hears what the person has open. That was the only try.
+    func testTheFirstReadNeverAsksAboutARedirect() async throws {
+        let path = "/bridge/dashboard", elsewhere = fixtureServer.secondaryBaseURL.absoluteString + "/bridge/sign-in"
+        fixtureServer.registerRoute("/bridge/sign-in") { _ in .html("<!doctype html><title>Sign In</title><p>Who are you?</p>") }
+        fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>Dashboard</title><p>Hello</p>") }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try await openTabAndWait(fixtureURL(path))
+        fixtureServer.registerRoute(path) { _ in .html("", statusCode: 302, statusText: "Found", headers: ["Location": elsewhere]) }
+        let shown = AgentSafety.shared?.presenter.shownCount
+        for round in 1...2 {
+            let reply = try required(await client.call(AgentMCPTools.actTool, ["command": "read", "args": [String]()]))
+            XCTAssertTrue(reply.isToolError && reply.resultText.hasPrefix("noSuchTab:"), "\(round): \(reply.resultText)")
+            XCTAssertTrue(reply.resultText.contains("Tab in front"), "\(round): \(reply.resultText)")
+        }
+        XCTAssertEqual(AgentSafety.shared?.presenter.shownCount, shown, "nobody is asked")
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/bridge/sign-in"), 0)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: path), 2, "the person's load and one try")
+        let session = try XCTUnwrap(AgentMCPServer.liveServers.first?.session)
+        let tabs = try await session.tabs()
+        XCTAssertFalse(tabs.contains(where: \.isAgentControlled), "the tab is gone")
+    }
+
     /// (Review) A batch step gets the checks of a call of its own when it runs: on a checkout page the click before it opened, the
     /// person is asked, and nothing is pressed without their OK.
     func testABatchCantNameItsWayIntoACheckout() async throws {

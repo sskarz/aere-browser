@@ -130,13 +130,13 @@ One table in `AgentHardBlocks.rules`: `file:`, `about:` (blank main frame inert,
 (Sanskar's pick, 2026-12-23: "Ask me for each file".) `select <file field> <full path>` puts a file into a page's file field:
 
 - **In a folder the user shared** (Settings ▸ Agents, per session): at once, as before.
-- **Any other file:** a card first, one per file: "<Agent> wants to upload resume.txt to example.com", with the folder it is in
+- **Any other file:** a card first, one per file: "<Agent> wants to upload “resume.txt” to example.com", with the folder it is in
   (`AgentGrantQuestion.upload`, `AgentSafety.askUpload`). Allow is for that file, that site and that one upload; it is kept
-  nowhere and there is no "Always allow". Deny, no answer for 120 s, Stop or taking the tab over: nothing goes in. On a tab the
+  nowhere and there is no "Always allow". Deny, no answer for 120 s, Stop or taking the tab over: nothing goes in. The card goes when the agent's call is cancelled. On a tab the
   person lent, where shared folders don't count, every file is asked about.
 - **What the card says is what happens.** A link is asked about as the file it leads to. The site is the one of the frame the
   field is in. After the answer the field is looked up again (another page or site by then: nothing is uploaded), and when the
-  page takes the files (`AgentDriver.answerOpenPanel`) each path must still lead to the same file and the page asking must be
+  page takes the files (`AgentDriver.answerOpenPanel`) each path must still lead to the same file, unchanged (`File.stamp`: inode, size, date), and the page asking must be
   of the site on the card. A page that opens a file chooser by itself still gets nothing.
 - **Not asked:** a path that isn't a file, or two files for a field that takes one. The agent hears that at once.
 - **Audit:** `card upload <file> <site>` with the answer.
@@ -147,7 +147,7 @@ One table in `AgentHardBlocks.rules`: `file:`, `about:` (blank main frame inert,
 - **Only the named origins.** Each entry is lower-case `http://` or `https://`, then `127.0.0.1`, `localhost` or `[::1]`, then an optional port 1–65535; nothing else (no path, trailing `/`, query, user, wildcard, other host). Any bad entry, an empty list, more than 16 entries or the switch given twice refuses the whole switch. Origins are matched exactly (`AgentOrigin`): another port, scheme or loopback spelling is not covered.
 - **Only this launch.** Held in memory (`AgentLaunchGrants.active`), never written to the defaults, `agent_grants` or Settings; a launch without the switch holds nothing. It isn't shown in Settings and Forget This Site doesn't remove it.
 - **Only the pre-approved client.** At launch exactly one Connect key must be known (`aere.agents.bridge.clientTokens`) and answered "Always" (`aere.agents.bridge.allowedClients`); none or several refuse the switch. The grant then covers sessions whose client id is that key's `agent:<sha256>` through the same way in (MCP or command line), and only while the key is still known and allowed (revoking or reconnecting ends it). Unverified programs, other keys and the Agent pane see the normal card.
-- **Never over a hard block.** The grant is read + act (`AgentCoverage(level: .act, scope: .session)`) and enters only through `AgentGrants.coverage`, which `authorize`, `authorizeNavigation` and the gate consult after hard blocks: blocked pages (payment, OAuth, security), password / card / one-time-code fields, private windows and watch mode still refuse; a checkout still asks on its own card every time (the grant never answers it); downloads still ask on their card (the gate asks before looking at grants); uploads use only folders granted in Aere's UI. The `page` key (the "read your page" card for the person's own tab) is covered read only, for the same origins and client, as that card's Always allow would; `history` and lent tabs are never covered.
+- **Never over a hard block.** The grant is read + act (`AgentCoverage(level: .act, scope: .session)`) and enters only through `AgentGrants.coverage`, which `authorize`, `authorizeNavigation` and the gate consult after hard blocks: blocked pages (payment, OAuth, security), password / card / one-time-code fields, private windows and watch mode still refuse; a checkout still asks on its own card every time (the grant never answers it); downloads still ask on their card (the gate asks before looking at grants); an upload from outside the folders shared in Aere's UI still asks for each file. The `page` key (the "read your page" card for the person's own tab) is covered read only, for the same origins and client, as that card's Always allow would; `history` and lent tabs are never covered.
 - **One line at launch** (`agent-launch-grants` log category): the origins, the client's name, way in and id prefix, or why the switch was refused. Audit rows of calls it covers read `allowed` with scope `session` (no separate marker yet).
 
 ## Audit log

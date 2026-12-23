@@ -554,50 +554,101 @@ function elementFor(ref) {
 
 // --- a ref whose element the page drew again (2026-12-23) ---
 //
-// Many apps build a list or a form anew on every change, so a ref from the last read was gone in the middle of a script
-// though the very same button was still there. Such a ref goes on to the new element when there is no doubt which one it
-// is: the control was the only one on the page with its role and name, exactly one has them now, and it stands in the
-// same place (page address, dialog, row, card or section). A Delete whose row is gone never becomes the next row's.
-const REMEMBER_MOST = 1500;   // a page with more controls than this isn't remembered
+// Some pages build a list or a form anew on every change, so the ref of a field or a suggestion from the last read was gone
+// in the middle of a script though it was still there. Such a ref goes on to the new element when there is no doubt which one
+// it is: it was the only one on the page with its role and name, exactly one has them now, and what stands around it reads
+// the same (placeOf). Only things that are filled in or picked: a button, link or menu item does something at once, and the
+// one drawn next may belong to another row, message or question. Those stay stale.
+const FOLLOWED = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'radio', 'checkbox', 'option']);
+const REMEMBER_MOST = 500;    // a page with more of them than this isn't remembered
 let lost = null;              // the last ref nothing was found for, not looked for again at once (a wait asks every 25 ms)
 
-function canFollow(node) {
-  return !!node.name && (CONTROL_ROLES.has(node.role) || !!node.editable || isHandle(node));
+const NOT_LOOSE = /^(?:A|BUTTON|LABEL|OPTION|SELECT|TEXTAREA|SUMMARY)$/;
+const NOT_LOOSE_ROLE = /^(?:button|link|option|radio|checkbox|switch|tab|menuitem\w*|combobox|textbox|searchbox)$/;
+function hashOf(text, from) {
+  let h = from;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
 }
-function placeOf(node, modal) {
-  let dialog = '';
-  if (modal) {
-    const heading = headingIn(modal);
-    dialog = 'dialog ' + normalizeWhiteSpace(modal.getAttribute('aria-label') || (heading && heading.textContent) || '');
+function valueHash(el) {
+  if (!/^(?:INPUT|TEXTAREA|SELECT)$/.test(el.nodeName) || /^(?:password|checkbox|radio|file)$/.test(el.type) || !el.value) return 0;
+  return hashOf(String(el.value), 2166136261);
+}
+// What an element says, each looked at once per pass: all its words and pictures as one number, what its fields hold as
+// another, and how many words belong to no control ("loose").
+function sayingOf(el, seen) {
+  const known = seen.get(el);
+  if (known) return known;
+  const said = { text: 2166136261, values: valueHash(el), loose: 0 };
+  for (const name of ['aria-label', 'title', 'alt', 'src', 'href']) {
+    const v = el.getAttribute(name);
+    if (v) said.text = hashOf(name + '=' + v, said.text);
   }
-  return location.href + '\n' + dialog + '\n' + contextHint(node.el);
+  const take = (parent) => {
+    for (let n = parent.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3) {
+        const t = normalizeWhiteSpace(n.nodeValue || '');
+        if (!t) continue;
+        said.text = hashOf(t + '\n', said.text);
+        said.loose += t.split(' ').filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+      } else if (n.nodeType === 1 && !/^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.nodeName)) {
+        const inner = sayingOf(n, seen);
+        said.text = hashOf(String(inner.text), said.text);
+        said.values = (said.values + inner.values) >>> 0;
+        said.loose += inner.loose;
+      }
+    }
+  };
+  if (el.shadowRoot) take(el.shadowRoot);
+  if (el.nodeName !== 'TEXTAREA' && el.nodeName !== 'SELECT') take(el);
+  if (NOT_LOOSE.test(el.nodeName) || NOT_LOOSE_ROLE.test(el.getAttribute('role') || '')) said.loose = 0;
+  seen.set(el, said);
+  return said;
 }
+// Where a control stands: the page's address, all its open dialog says, the last heading before it, and all that the nearest
+// part around it says that has words of its own (two or more; of a list or table the whole row). null: nothing tells it apart.
+function placeOf(el, modal, seen) {
+  let home = parentElementOrShadowHost(el);
+  while (home && sayingOf(home, seen).loose < 2) home = parentElementOrShadowHost(home);
+  if (!home) return null;
+  const row = el.closest('li,tr,article,[role=row],[role=listitem],[role=article]');
+  if (row && row !== home && row.contains(home)) home = row;
+  if (!seen.headings) seen.headings = D.qsa(document, 'h1,h2,h3,h4,h5,h6,[role=heading],legend,caption');
+  let low = 0, high = seen.headings.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (seen.headings[middle].compareDocumentPosition(el) & 4) low = middle + 1; else high = middle;
+  }
+  const said = sayingOf(home, seen);
+  return [location.href, modal ? sayingOf(modal, seen).text : '', low ? normalizeWhiteSpace(seen.headings[low - 1].textContent || '') : '',
+    said.text, (said.values - valueHash(el)) >>> 0].join('\n');
+}
+const keyOf = (node) => roleOf(node) + '\n' + node.name;
 function followables(tree) {
-  const ctx = makeContext({});
   const all = [];
-  eachNode(tree.root, (node) => { foldHandle(node, ctx); if (canFollow(node)) all.push(node); });
+  eachNode(tree.root, (node) => { if (node.name && FOLLOWED.has(node.role)) all.push(node); });
   return all;
 }
-// After a render of the whole page (or its open dialog): which controls can be told apart later.
+// After a render of the whole page (or its open dialog): which of them can be told apart later.
 function remember(tree, modal) {
-  const all = followables(tree);
-  const count = new Map();
-  const keyOf = (node) => roleOf(node) + '\n' + node.name;
+  const all = followables(tree), count = new Map(), seen = new Map();
   for (const node of all) count.set(keyOf(node), (count.get(keyOf(node)) || 0) + 1);
   for (const node of all) {
     const d = descOf.get(refOf.get(node.el));
-    if (d) d.only = all.length <= REMEMBER_MOST && count.get(keyOf(node)) === 1 ? { key: keyOf(node), place: placeOf(node, modal) } : null;
+    if (d) d.only = all.length <= REMEMBER_MOST && count.get(keyOf(node)) === 1 ? { key: keyOf(node), place: placeOf(node.el, modal, seen) } : null;
   }
 }
 function follow(ref) {
-  const only = descOf.get(ref)?.only;
-  if (!only || !armed || (lost && lost.ref === ref && performance.now() - lost.at < 200)) return null;
-  lost = { ref, at: performance.now() };
+  const only = descOf.get(ref)?.only, start = performance.now();
+  if (!only || !only.place || !armed || (lost && lost.ref === ref && start < lost.until)) return null;
   const modal = openModal(document), root = modal || D.body(document);
   if (!root) return null;
-  const same = followables(treeFor(root)).filter((node) => roleOf(node) + '\n' + node.name === only.key);
-  if (same.length !== 1 || placeOf(same[0], modal) !== only.place) return null;
-  lost = null;
+  const same = followables(treeFor(root)).filter((node) => keyOf(node) === only.key);
+  if (same.length !== 1 || placeOf(same[0].el, modal, new Map()) !== only.place) {
+    const now = performance.now();
+    lost = { ref, until: now + 4 * (now - start) };
+    return null;
+  }
   const el = same[0].el, own = refOf.get(el);
   if (own && own !== ref) { movedTo.delete(own); movedTo.set(ref, own); }
   else { refOf.set(el, ref); byRef.set(ref, new WeakRef(el)); }
@@ -1559,6 +1610,17 @@ function locateOnce(query, options) {
       return { ref, text: (c.node ? describe(ref) : ref + ' text') + (context ? ' in:' + quote(context, 40) : '') };
     }), total: list.length, counter });
 
+  // (2026-12-23) A part of the page, for a read of only that: main, region "Results". Before a link that is called Main.
+  const part = options.area ? /^([a-z]+)(?:\s+["“](.+)["”])?$/i.exec(normalizeWhiteSpace(String(query))) : null;
+  const area = part && PART_ROLES.has(part[1].toLowerCase()) ? part[1].toLowerCase() : null;
+  if (area) {
+    const parts = [];
+    eachNode(tree.root, (node) => {
+      if (node.role === area && (!part[2] || fold(node.name || '') === fold(part[2]))) parts.push({ node, el: node.el, role: area, names: [] });
+    });
+    if (parts.length) return answer(parts);
+  }
+
   // Only the whole name counts: Send isn't Don't send, Delete isn't Undelete. What merely contains it is offered below.
   let elsewhere = [];
   for (const option of wanted.options) {
@@ -1572,7 +1634,10 @@ function locateOnce(query, options) {
   // (2026-12-23) Two ways a name copied or remembered from a read differs from the whole one: cut where the read cut it
   // ("Lena Vogt Nov 4 Re: Kontor …"), or without the count behind it (Load more (10 remaining)). Only when one has it.
   const isCut = (name) => /…$/.test(name) && fold(name).length >= 20;
-  const uncounted = (name) => name.replace(/\s*\((?:\d[^()]*)\)$/, '');
+  // Only a count, and never for what can't be taken back: Delete isn't "Delete (3 selected)".
+  const COUNT = /\s*\(\d[\d.,]*(?:\s(?:remaining|more|left|new|unread|items?|results?))?\)$/;
+  const LASTING = /^(?:delete|remove|clear|discard|archive|approve|reject|confirm|send|submit|pay|buy|order|purchase|place|transfer)\b/;
+  const uncounted = (name) => LASTING.test(name) ? name : name.replace(COUNT, '');
   for (const option of wanted.options) {
     const name = fold(option.name);
     if (!name) continue;
@@ -1580,19 +1645,8 @@ function locateOnce(query, options) {
       c.names.some(n => isCut(option.name) ? n.startsWith(name) : n !== name && uncounted(n) === name)));
     if (found.length === 1) return answer(found);
   }
-  // (2026-12-23) A part of the page, for a read of only that: main, region "Results". main is the whole page where it has none.
-  if (options.area) {
-    const part = /^([a-z]+)(?:\s+["“](.+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
-    const role = part && PART_ROLES.has(part[1].toLowerCase()) ? part[1].toLowerCase() : null;
-    if (role) {
-      const parts = [];
-      eachNode(tree.root, (node) => {
-        if (node.role === role && (!part[2] || fold(node.name || '') === fold(part[2]))) parts.push({ node, el: node.el, role, names: [] });
-      });
-      if (parts.length) return answer(parts);
-      if (role === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
-    }
-  }
+  // main is the whole page where it has none.
+  if (area === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
   // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
   if (!options.field) {
     const name = fold(wanted.options[0].name);

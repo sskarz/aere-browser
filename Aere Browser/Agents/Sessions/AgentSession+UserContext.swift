@@ -104,7 +104,7 @@ extension AgentSession {
     /// a page agents don't touch, a checkout, a watched site (bank, health, government), or an address with something in it that is
     /// never told (`AgentUserContext.cleaned`: a query can carry a token). What follows a # is left out, as `browser` does.
     func openUsersAddress() async throws -> AgentActionReply? {
-        guard !isClosed, AereSettings.shared.agentsEnabled, liveTabs.isEmpty, let checker = AgentSafetyServices.checker,
+        guard !isClosed, AereSettings.shared.agentsEnabled, !hasHadTab, let checker = AgentSafetyServices.checker,
               let front = try? userWindow().selectedTab as? WebKitTab, !front.isClosed, !front.isAgentControlled,
               !front.profile.isIncognito, let url = front.state.currentItemURL ?? front.state.url,
               let address = AgentUserContext.cleaned(url, dropQuery: true),
@@ -112,7 +112,20 @@ extension AgentSession {
               AgentHardBlocks.reason(for: url) == nil, !AgentHardBlocks.isCheckout(url),
               let origin = AgentOrigin.string(of: url), let host = AgentOrigin.host(of: origin), !AgentHardBlocks.isWatchModeHost(host),
               checker.hasReadGrant(origin, on: front, session: self) else { return nil }
-        return try await navigate(address, tab: nil, newTab: false)
+        // The person's tab may be signed in where the agent's isn't: a redirect to a sign-in on another site, or anything else that
+        // would need a question, ends this without one, and the tab goes.
+        let safety = checker as? AgentSafety
+        safety?.quietOpenings.insert(id)
+        defer { safety?.quietOpenings.remove(id) }
+        do {
+            return try await navigate(address, tab: nil, newTab: true)
+        } catch {
+            // Only this one's: with a second tab, another call of the session works too.
+            if liveTabs.count == 1, let tab = liveTabs.first, !isLent(tab.id) {
+                AereAppController.shared.openWorkspaces.first { $0.items[tab.id] != nil }?.closeItem(tab.id)
+            }
+            throw error
+        }
     }
 
     /// The live address of a sidebar item (its tab's when loaded).

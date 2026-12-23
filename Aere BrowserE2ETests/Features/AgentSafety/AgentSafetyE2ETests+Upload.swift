@@ -78,7 +78,7 @@ extension AgentSafetyE2ETests {
         let card = try await waitForCard()
         XCTAssertEqual(card.question, .upload(origin: originA, file: resume.path))
         let texts = card.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(texts.contains { $0.contains("resume.txt") && $0.contains(AgentOrigin.display(originA)) }, "\(texts)")
+        XCTAssertTrue(texts.contains { $0.contains("“resume.txt”") && $0.contains(AgentOrigin.display(originA)) }, "\(texts)")
         XCTAssertTrue(texts.contains { $0.contains(folder.lastPathComponent) }, "the folder is said: \(texts)")
         XCTAssertTrue(driver.findViews(identifier: "aere.agentGrant.always", in: try XCTUnwrap(card.window)).isEmpty)
         let before = try await shownFiles(tab)
@@ -116,6 +116,23 @@ extension AgentSafetyE2ETests {
         let shown = safety.presenter.shownCount
         await expectFailure(upload([resume, photo], into: "Resume", session), .invalidArguments)
         XCTAssertEqual(safety.presenter.shownCount, shown)
+    }
+
+    /// (Review) The answer is kept nowhere, so the card goes when the call that asked is cancelled: an Allow would do nothing.
+    func testAnUploadCardGoesWithItsCall() async throws {
+        let (session, _, folder) = try await uploadRig()
+        let resume = try file("resume.txt", "hello", in: folder)
+        let call = upload([resume], into: "Resume", session)
+        _ = try await waitForCard()
+        call.cancel()
+        await expectFailure(call, .cancelled)
+        let gone = await waitUntil(timeout: 5) { self.safety.presenter.shownCard == nil && self.safety.presenter.pendingCount == 0 }
+        XCTAssertTrue(gone)
+        let again = upload([resume], into: "Resume", session)
+        _ = try await waitForCard()
+        XCTAssertEqual(safety.presenter.pendingCount, 1, "one question, not two")
+        try await answerCard("aere.agentGrant.allow")
+        _ = try await again.value
     }
 
     /// A shared folder's files need no question; a frame of another site is named on the card.
@@ -157,6 +174,15 @@ extension AgentSafetyE2ETests {
         try FileManager.default.createSymbolicLink(at: notes, withDestinationURL: secret)
         try await answerCard("aere.agentGrant.allow")
         await expectFailure(swapped, .notGranted)
+        // Another plain file put in its place.
+        try FileManager.default.removeItem(at: notes)
+        try Data("notes".utf8).write(to: notes)
+        let replaced = upload([notes], into: "Resume", session)
+        _ = try await waitForCard()
+        try FileManager.default.removeItem(at: notes)
+        try FileManager.default.copyItem(at: secret, to: notes)
+        try await answerCard("aere.agentGrant.allow")
+        await expectFailure(replaced, .notGranted)
         let shown = try await shownFiles(tab)
         XCTAssertEqual(shown, "none")
 

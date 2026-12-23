@@ -172,6 +172,16 @@ nonisolated enum AgentUploadPolicy {
     struct File: Equatable {
         var url: URL
         var isShared: Bool
+        /// Which file it was, its size and when it was last changed: another one put in its place while the user was asked isn't
+        /// the one on the card.
+        var stamp: String
+
+        static func stamp(of url: URL) -> String {
+            let about = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
+            let changed = (about[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+            return [about[.systemNumber], about[.systemFileNumber], about[.size]].map { ($0 as? NSNumber)?.stringValue ?? "?" }
+                .joined(separator: " ") + " \(changed)"
+        }
     }
 
     /// The files for `paths` when every one is an existing regular file; else an error that says what to do.
@@ -192,7 +202,8 @@ nonisolated enum AgentUploadPolicy {
                 return .failure(AgentError(code: .invalidArguments, message: "\(url.lastPathComponent) isn't a file that exists.",
                                            nextStep: "Check the path; folders can't be uploaded."))
             }
-            files.append(File(url: url, isShared: roots.contains { url.path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }))
+            files.append(File(url: url, isShared: roots.contains { url.path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") },
+                              stamp: File.stamp(of: url)))
         }
         return .success(files)
     }
