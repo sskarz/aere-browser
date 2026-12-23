@@ -50,7 +50,7 @@ rounds() {  # <suite function> <variant>...
     for v in "${order[@]}"; do "$run" "$r" "$v" || return 1; done
   done
 }
-# New tabs, everything as shipped: with the change, and with new tabs fading in after a fixed wait (slower than beta 45).
+# New tabs, everything as shipped: with the change, and with new tabs fading in once painted (not quite beta 45).
 newtab() { chunk "tabops-r$1-$2" "$2" tabops "${2/after/none}" --tabops-n 8 --switch-n 10 --baseline-seconds 0; }
 # Local pages only, so ad blocking is off in every one: its lists would be compiled during the measured minutes.
 power() { chunk "power-r$1-$2" "$2" power "blocking,${2/after/none}" --baseline-seconds 60; }

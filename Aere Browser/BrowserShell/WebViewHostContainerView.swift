@@ -100,11 +100,8 @@ final class WebViewHostContainerView: NSView {
         finishTabBlend()
         landSplitCollapse()
         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
-        // (Perf 2026-12) A tab with no page yet lands at once, as in Safari and Chrome: holding it under the old page for
-        // the paint grace and then fading it in kept a fresh tab off screen ~60-80 ms longer than the page needed.
         let page = FirstView(of: tab)
-        if page == .empty, primaryPane.hostedTab != nil { freshTabsShownWithoutBlend += 1 }
-        var outgoing = (suppressNextTabBlend || page == .empty) ? nil : outgoingPageForBlend(to: tab)
+        var outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
         if outgoing != nil, let covering, covering.superview == nil {
             outgoing = covering === tab?.contentView ? nil : covering
         }
@@ -505,17 +502,20 @@ final class WebViewHostContainerView: NSView {
         weak var incoming: BrowserTabHandle?
         var run: AereMotion.Run?
         var plan: AereMotion.Plan
+        /// (Perf 2026-12) False for a tab just opened: its page takes the card the moment it has painted, without the
+        /// fade that would keep it from being fully there for another 0.1 s.
+        var fades = true
         var waiting: ObservationLoop?
         var timeout: DispatchWorkItem?
         var cancelCommitNotice: (() -> Void)?
     }
     private var tabBlend: TabBlend?
-    /// Tab switches that skipped the blend because the tab had no page yet (tests).
-    private(set) var freshTabsShownWithoutBlend = 0
+    /// Tabs just opened that took the card without a fade (tests).
+    private(set) var freshTabsShownWithoutFade = 0
 
     /// What there is to see of a tab at the moment it is selected (read before its web view goes into the card).
     private enum FirstView {
-        /// Nothing, and nothing to wait for: a tab just opened (⌘T, a link opened in a new tab) whose page hasn't arrived.
+        /// Nothing: a tab just opened (⌘T, a link opened in a new tab) whose page hasn't arrived.
         case empty
         /// A page that was in a window before: WebKit itself waits for its picture when it comes back.
         case seen
@@ -541,9 +541,9 @@ final class WebViewHostContainerView: NSView {
     /// Tab-switch blends started / finished (tests).
     private(set) var tabBlendsStarted = 0
     private(set) var tabBlendsFinished = 0
-    /// First views that faded in because WebKit said the page was on screen, not because the wait was over (tests).
+    /// First views that came in because WebKit said the page was on screen, not because the wait was over (tests).
     private(set) var firstViewsPaintedInTime = 0
-    /// Longest a new page that has not painted yet stays covered by the old one before fading in anyway.
+    /// Longest the old page covers a tab just opened. Short: what shows after it is the empty card of a slow page.
     static let blendPaintGrace: TimeInterval = AereMotion.Timing.tabPaintGrace
     /// The same for a page that is there but never painted, or on its way back from sleep.
     static let firstPaintWait: TimeInterval = AereMotion.Timing.tabFirstPaintWait
@@ -552,7 +552,7 @@ final class WebViewHostContainerView: NSView {
     var blendGhostWebView: WKWebView? { tabBlend?.outgoing }
     /// Whether the card's page takes no clicks for now, because the old one still covers it (tests).
     var primaryPaneIsPassive: Bool { primaryPane.isPassive }
-    /// Whether the fade has started (false while the new page is still painting).
+    /// Whether the fade has started (false while the new page is still painting, and always for a tab just opened).
     var tabBlendIsFading: Bool { tabBlend?.run != nil }
     /// The new page's opacity as set (tests: 0 while covered, 1 after).
     var incomingPageOpacity: Float { primaryPane.layer?.opacity ?? 1 }
@@ -591,8 +591,14 @@ final class WebViewHostContainerView: NSView {
         switch page {
         case .seen:
             startFade()
-        case .empty, .other:
+        case .other:
             startFade(after: Self.blendPaintGrace)
+        case .empty:
+            // A fast page is there within the grace, and the empty card never shows between the two.
+            tabBlend?.fades = false
+            primaryPane.isPassive = true
+            startFade(after: Self.blendPaintGrace)
+            startFadeOncePainted(tab)
         case .unpainted, .waking:
             // The old page stays up until the new one is on screen, but not longer than the wait.
             // What is on screen isn't the page a click would reach, so clicks and swipes wait too.
@@ -632,7 +638,7 @@ final class WebViewHostContainerView: NSView {
         }
     }
 
-    /// Starts the fade if `web` is still the page waiting to come in.
+    /// Starts the fade (or lands a tab just opened) if `web` is still the page waiting to come in.
     @discardableResult
     private func startFade(showing web: WKWebView?) -> Bool {
         guard let web, let blend = tabBlend, blend.run == nil, blend.incoming?.contentView === web else { return false }
@@ -650,6 +656,11 @@ final class WebViewHostContainerView: NSView {
         blend.cancelCommitNotice = nil
         tabBlend = blend
         primaryPane.isPassive = false
+        guard blend.fades else {
+            freshTabsShownWithoutFade += 1
+            endTabBlend()
+            return
+        }
         let run = AereMotion.start(.tabSwitch, plan: blend.plan,
                                    steps: [.init(layer: layer, keyPath: "opacity", from: Float(0), to: Float(1))]) { [weak self] in
             self?.endTabBlend()

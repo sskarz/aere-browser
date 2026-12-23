@@ -31,8 +31,8 @@ the Mini in `~/aere-bench-stash/speed46-20261223/`.
 - The harness counts a page as shown partway through its fade, so it misses most of the gain. "Fully shown" was read from
   the 64 recordings, a measure added after they were made.
 - The price: beta 46 shows the empty card for about 31 ms (14 to 51) before the page, in all 32 new tabs, and 4 of them
-  had a nearly white frame in between. Beta 45 showed neither. The follow-up is to keep the old page over the card until
-  the new one has painted.
+  had a nearly white frame in between. Beta 45 showed neither. Fixed after these runs: the old page covers the card until
+  the new one has painted, 80 ms at most.
 - The page reports its first paint at about 87 ms in both, and nothing in the window changes before about 120. The
   harness's clock flash, in a tab already open, also comes about 50 ms late, so much of that gap may be drawing and
   recording delay.
@@ -54,8 +54,8 @@ the Mini in `~/aere-bench-stash/speed46-20261223/`.
   row is too high for every browser.
 - Not comparable with the table above: no other browser ran, and ad blocking was off.
 
-`freshskip` is not the old behaviour: it waits a fixed 80 ms before the fade, where beta 45 often began sooner. It gave 180
-ms for a new tab against 155, which overstates the gain. Compare with a build of the old code, as above.
+`freshskip` was not the old behaviour that night: it waited a fixed 80 ms before the fade, where beta 45 often began sooner.
+It gave 180 ms for a new tab against 155, which overstates the gain. (It now fades in once painted, still not beta 45.) Compare with a build of the old code, as above.
 
 The sections below were written before these runs.
 
