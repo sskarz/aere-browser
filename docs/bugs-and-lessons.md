@@ -6191,3 +6191,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ProjectInbox.showAwayLine`, `putIn`; `AgentPaneChat.showAwayLine`, `takeOut(cards:)`; `AgentPaneController.startChat`.
 - **Fix / Mitigation:** The box shows the newest away line, and the inbox keeps it until the first message puts all kept cards in, in order. Lesson: what waits for a later moment needs a look at each kind of thing in the queue.
 - **Verification:** `AgentPaneE2ETests.testAwayLineShowsInACoordinatorsBoxNobodyWroteIn`.
+
+### 2347. The last section of Settings was cut off in the smallest window (2026-12-22)
+- **Area:** Settings window, the sidebar
+- **Symptom:** With "Your Machines" added, the last row of the sidebar was under the window's edge at its smallest height, with nothing to say that the list scrolls.
+- **Root Cause:** The smallest height (540) was measured for twelve sections. A new section needs 33 pt more.
+- **Files / Symbols:** `AereSettingsTabsView.minimumSize`, `SettingsSidebarView.layout`.
+- **Fix / Mitigation:** 608 at least, which has room for Sync's row too. On a screen lower than that the list still scrolls. Lesson: a new section is also a taller smallest window.
+- **Verification:** `AIFoundationE2ETests.testOffByDefaultFakeEngineSettingsTabAndBuiltExecutable` (every section fits at the smallest height).
+- **Same run, the tests' own faults:** `startAgentsForPane` comes before `paneRig`, which turns Agents on too: the other way round nothing starts the socket. A chat box nobody wrote in starts again when the project's tools change, so a test asks for the coordinator again afterwards. `BridgeMCPClient.call` drops a protocol error; use `request` to read one. A plugin's new version is offered only from the same place as the old one. A frame that is removed never says that its cookie schedule ended. `AereMotion.finishAll()` doesn't end a tab blend that still waits for its page to paint: wait for `tabBlendIsFading` first.

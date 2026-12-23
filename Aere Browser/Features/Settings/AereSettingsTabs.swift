@@ -31,9 +31,9 @@ final class AereSettingsTabsView: NSView {
         let make: @MainActor () -> AereSettingsPage
     }
 
-    /// The window's size the first time, and the smallest it can be made.
+    /// The window's size the first time, and the smallest it can be made: every section shows in the sidebar, Sync's too.
     static let defaultSize = NSSize(width: 900, height: 700)
-    static let minimumSize = NSSize(width: 900, height: 540)
+    static let minimumSize = NSSize(width: 900, height: 608)
     static let sidebarWidth: CGFloat = SettingsSidebarView.width
     /// The width of a page at the window's first size.
     static let pageWidth: CGFloat = defaultSize.width - sidebarWidth
