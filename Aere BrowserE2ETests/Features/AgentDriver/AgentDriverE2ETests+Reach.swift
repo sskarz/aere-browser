@@ -549,9 +549,83 @@ extension AgentDriverE2ETests {
         let vendors = try await rows(csv).rows
         XCTAssertEqual(vendors, [["Vendor": "Nim;bus", "Amount": "12,50", "Note": "said \"hi\""], ["Vendor": "Bo", "Amount": "2", "Note": ""]])
 
+        fixtureServer.registerRoute("/agent/rows.json") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "text/plain", body: Data(#"{"total":2,"items":[{"id":12345678901234567890},{"id":7}]}"#.utf8))
+        }
+        let json = try await openAgentTab(path: "/agent/rows.json", title: nil)
+        let items = try await agentDriver.read(id(json), mode: .rows, ref: nil).text
+        XCTAssertTrue(items.contains(#""rows":[{"id":"12345678901234567890"},{"id":7}]"#), "a long id keeps its digits: \(items)")
+
         fixtureServer.registerRoute("/agent/rows-none") { _ in .html("<!doctype html><title>None</title><p>Only words</p>") }
         let none = try await openAgentTab(path: "/agent/rows-none", title: "None")
         let nothing = await agentErrorOf("no table") { _ = try await self.rows(none) }
         XCTAssertEqual(nothing?.code, .invalidArguments)
+    }
+
+    /// Merged cells, headers in two rows, a hidden cell and a total: every value under its own column.
+    func testRowsOfTablesWithMergedCells() async throws {
+        fixtureServer.registerRoute("/agent/rows-merged") { _ in
+            .html("""
+            <!doctype html><html><head><title>Merged</title></head><body><table>
+            <thead><tr><th rowspan="2">Region</th><th rowspan="2">City</th><th colspan="2">2024</th></tr><tr><th>Q1</th><th>Q2</th></tr></thead>
+            <tbody><tr><td rowspan="2">North</td><td>Oslo</td><td>5</td><td>6</td></tr><tr><td>Bergen</td><td>7</td><td>8</td></tr>
+            <tr><td>South</td><td style="visibility:hidden">secret city</td><td>9</td><td>10</td></tr></tbody>
+            <tfoot><tr><td colspan="2">Total</td><td>21</td><td>24</td></tr></tfoot></table></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: "/agent/rows-merged", title: "Merged")
+        let merged = try await rows(tab)
+        XCTAssertEqual(merged.rows, [["Region": "North", "City": "Oslo", "2024 Q1": "5", "2024 Q2": "6"],
+                                     ["Region": "North", "City": "Bergen", "2024 Q1": "7", "2024 Q2": "8"],
+                                     ["Region": "South", "City": "", "2024 Q1": "9", "2024 Q2": "10"]])
+        XCTAssertTrue(merged.note?.contains("Total | 21 | 24") == true, "a total is told, never one of the rows")
+    }
+
+    /// A table inside a frame counts when the page's own part has none; one in a frame the user hasn't allowed is named.
+    func testRowsInAFrame() async throws {
+        fixtureServer.registerRoute("/agent/rows-inner") { _ in .html(Self.pricesPage(rows: 3, words: 5)) }
+        fixtureServer.registerRoute("/agent/rows-outer") { _ in
+            .html("<!doctype html><title>Outer</title><h1>Report</h1><iframe src=\"/agent/rows-inner\" width=\"600\" height=\"400\"></iframe>")
+        }
+        let tab = try await openAgentTab(path: "/agent/rows-outer", title: "Outer", frames: 1)
+        let plans = try await rows(tab).rows
+        XCTAssertEqual(plans.count, 3)
+        XCTAssertEqual(plans.first?["Plan"], "Plan 1")
+    }
+
+    /// What a password or card field holds is in nothing a read says, also when it stands in another control's label.
+    func testASecretFieldInsideALabelIsNotInItsName() async throws {
+        let path = "/agent/reach-label"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Label</title></head><body><main><h1>Keys</h1>
+            <table><caption>Key <input type="password" value="hunter2-value"></caption><tr><th>Use</th></tr>
+            <tr><td><label><input type="checkbox"> Use key <input type="password" value="hunter2-value"></label></td></tr></table>
+            <label><input type="radio"> Card <input autocomplete="cc-number" value="4111111111111111"></label></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Label")
+        for mode in AgentSnapshotMode.allCases {
+            let read = try await agentDriver.readWhole(id(tab), mode: mode, ref: nil, allowedFrameOrigins: nil)
+            for text in [read.text, read.whole ?? ""] {
+                XCTAssertFalse(text.contains("hunter2") || text.contains("4111"), "\(mode): \(text)")
+            }
+            XCTAssertTrue(read.text.contains("Use"), "\(mode): \(read.text)")
+        }
+    }
+
+    /// Long names, values and addresses are whole too in what a script gets.
+    func testAScriptGetsLongAddresses() async throws {
+        let path = "/agent/reach-long", tail = String(repeating: "q", count: 200) + "-end"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Long</title></head><body><main><a href="/file/\(tail)">Report</a>
+            <label>Note <input value="\(String(repeating: "v", count: 300))-value-end"></label></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Long")
+        let read = try await agentDriver.readWhole(id(tab), mode: .overview, ref: nil, allowedFrameOrigins: nil)
+        XCTAssertTrue(read.whole?.contains(tail) == true && read.whole?.contains("-value-end") == true, read.whole ?? "nil")
+        XCTAssertFalse(read.text.contains(tail), read.text)
     }
 }

@@ -6401,3 +6401,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `plainNode` in `AgentSnapshotScript.swift`, `AgentDriver.joinedSnapshot`.
 - **Fix / Mitigation:** Text mode renders the same tree as every other read, without refs. It names what it left out around the main part.
 - **Verification:** `testTextModeKeepsTables`.
+
+### 2375. A password could be read as part of a label (2026-12-23)
+- **Area:** Agent driver, safety
+- **Symptom:** `<label><input type=checkbox> Use key <input type=password></label>` read as `checkbox "Use key hunter2"`, though the field itself said "(hidden)". Found in review; older than the change it was found in.
+- **Root Cause:** An accessible name includes the value of a field that stands inside the label. Only the field's own line was masked.
+- **Files / Symbols:** `getTextAlternativeInternal` in `AgentRoleUtilsScript.swift`.
+- **Fix / Mitigation:** A password, card or code field adds nothing to another thing's name.
+- **Verification:** `testASecretFieldInsideALabelIsNotInItsName`.
+- **Lesson:** A secret has to be left out where text is gathered, not where one line is written.

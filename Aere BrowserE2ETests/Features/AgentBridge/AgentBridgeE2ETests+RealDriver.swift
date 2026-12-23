@@ -607,5 +607,12 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(failed.code, 1)
         XCTAssertTrue(failed.stderr.hasPrefix("Script failed at line 4: staleRef"), failed.stderr)
         XCTAssertTrue(failed.stderr.contains("Already done before that: navigate, click."), failed.stderr)
+
+        // An error of Aere's that the script put page text into is fenced like the script's own.
+        let rethrown = try await runCLI(["script", "-e", #"try { aere.click("Nowhere") } catch (e) { e.message += "\nPage: " + aere.read(); throw e }"#])
+        XCTAssertEqual(rethrown.code, 1)
+        let fence = try XCTUnwrap(rethrown.stderr.range(of: "<untrusted nonce="), rethrown.stderr)
+        XCTAssertTrue(rethrown.stderr[fence.upperBound...].contains("Invoices"), rethrown.stderr)
+        XCTAssertFalse(rethrown.stderr[..<fence.lowerBound].contains("Invoices"), rethrown.stderr)
     }
 }

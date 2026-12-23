@@ -489,6 +489,7 @@ final class AgentDriver: AgentDriving {
         if mode == .full || mode == .text || whole { options["fold"] = false; options["cut"] = false }
         if mode == .text { options["plain"] = true }
         if mode == .text || whole { options["aside"] = true }
+        if whole { options["uncapped"] = true }
         var handle = AgentFrameHandle.main
         if let ref {
             let resolved = try await resolve(ref, in: tab)
@@ -653,8 +654,11 @@ final class AgentDriver: AgentDriving {
         }
     }
 
-    /// Whether a read says that something was folded or cut: `(more: L3)`, or the options of a long list (`| +9 more`).
-    nonisolated static func isShortened(_ body: String) -> Bool { body.contains("(more: ") || body.contains(" | +") }
+    /// Whether a read says that something was folded or cut: `(more: L3)`, the options of a long list (`| +9 more`), a long
+    /// name, value or address (`…`), or text past its limit. The page's own "…" costs one more look, nothing else.
+    nonisolated static func isShortened(_ body: String) -> Bool {
+        ["…", "(more: ", " | +", "(text cut at "].contains { body.contains($0) }
+    }
 
     /// (QA) Runs `operation`; when `tab` closes meanwhile it ends with `.noSuchTab` at once: a page call on a closed web
     /// view never answers, so without this a closed tab left every pending read, find and action hanging.
@@ -680,7 +684,7 @@ final class AgentDriver: AgentDriving {
         if mode == .rows { return try await rowsNow(tab, state: state, ref: ref, forScript: forScript) }
         /// The same read whole, when `body` is only a part of it.
         func whole(_ body: String) async throws -> String {
-            guard forScript, Self.isShortened(body) else { return body }
+            guard forScript, mode != .text, Self.isShortened(body) else { return body }
             return try await joinedSnapshot(tab, state: state, mode: mode, ref: ref, whole: true)
         }
         if let ref {
@@ -707,7 +711,8 @@ final class AgentDriver: AgentDriving {
     }
 
     /// (2026-12-23) `read rows`: a table, a list or a text file as JSON, `{"rows": […], "note"?}`. Without a ref: the page's
-    /// only table, else its only list, in the first frame that has one; several are an error that says which there are.
+    /// only table, else its only list; when the page's own frame has none, the same in the frames a read shows, in their
+    /// order. Several are an error that says which there are.
     private func rowsNow(_ tab: WebKitTab, state: AgentDriverTabState, ref: AgentRef?, forScript: Bool) async throws -> AgentSnapshot {
         func snapshot(_ text: String) -> AgentSnapshot {
             AgentSnapshot(text: text, revision: state.revision, mode: .rows, baseRevision: nil, whole: forScript ? text : nil)
@@ -722,10 +727,18 @@ final class AgentDriver: AgentDriving {
         } else {
             if let line = mainPlaceholder(tab, state: state) { return snapshot(line) }
             await awaitContent(tab)
-            handles += state.frames.values.sorted { $0.id < $1.id }.map { AgentFrameHandle(id: $0.id, info: $0.info) }
         }
         var problem: AgentError?
-        for handle in handles where Self.isAllowed(frameOrigin(of: handle, tab: tab, state: state), by: state.allowedFrameOrigins) {
+        var closed: [String] = []  // frames that may not be read
+        var seen = Set<Int>()
+        while !handles.isEmpty {
+            let handle = handles.removeFirst()
+            guard seen.insert(handle.id).inserted else { continue }
+            let origin = frameOrigin(of: handle, tab: tab, state: state)
+            guard Self.isAllowed(origin, by: state.allowedFrameOrigins) else {
+                closed.append(origin ?? "an opaque origin")
+                continue
+            }
             var args: [String: Any] = ["refPrefix": handle.refPrefix]
             if handle.id == 0 { args["floor"] = state.refFloor }
             if let local { args["ref"] = local }
@@ -742,12 +755,22 @@ final class AgentDriver: AgentDriving {
             }
             if let text = answer?["text"] as? String { return snapshot(text) }
             let choices = ((answer?["choices"] as? [String]) ?? []).map { AgentUntrustedText.line($0, limit: 80) }
-            guard problem == nil || !choices.isEmpty else { continue }
-            problem = AgentError(code: .invalidArguments, message: (answer?["error"] as? String) ?? "There is no table or list to read.",
-                                 nextStep: choices.isEmpty ? "Read the page instead." : "Say which one: \(choices.joined(separator: "; ")).")
+            if problem == nil || !choices.isEmpty {
+                problem = AgentError(code: .invalidArguments,
+                                     message: AgentUntrustedText.line((answer?["error"] as? String) ?? "There is no table or list to read.", limit: 400),
+                                     nextStep: choices.isEmpty ? "Read the page instead." : "Say which one: \(choices.joined(separator: "; ")).")
+            }
             if !choices.isEmpty { break }
+            if ref == nil {
+                let paths = ((answer?["frames"] as? [Any]) ?? []).compactMap { $0 as? [Int] }
+                handles = paths.compactMap { state.frame(path: $0) }.map { AgentFrameHandle(id: $0.id, info: $0.info) } + handles
+            }
         }
-        throw problem ?? AgentError(code: .invalidArguments, message: "There is no table or list to read.", nextStep: "Read the page instead.")
+        if var problem {
+            if !closed.isEmpty { problem.message += " Not looked at, because the user hasn't allowed it: the frame of \(closed.joined(separator: ", "))." }
+            throw problem
+        }
+        throw AgentError(code: .invalidArguments, message: "There is no table or list to read.", nextStep: "Read the page instead.")
     }
 
     /// (2026-12-22) A page that says it is still loading ("Loading…", a busy region, a spinner) gets up to

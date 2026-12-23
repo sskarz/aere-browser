@@ -232,7 +232,7 @@ nonisolated enum HelperScript {
           error.exitCode = answer.exitCode;
           const match = /^([A-Za-z]+): /.exec(text);
           error.code = code || (match ? match[1] : undefined);
-          Object.defineProperty(error, 'aereCall', { value: command });
+          Object.defineProperty(error, 'aereCall', { value: error.message });
           throw error;
         }
         let result = answer.output;
@@ -332,8 +332,10 @@ nonisolated enum HelperScript {
         // (2026-12-23) A script that ends with what navigate said has seen nothing of the page yet: it comes along.
         const said = value === undefined ? lastPrinted : value;
         if (opened && (said === undefined || said === opened.answer)) {
-          const answer = JSON.parse(pageAfter(opened.tab || ''));
-          if (answer.exitCode === 0 && answer.output) value = (value === undefined ? '' : value + '\n') + unfenced(answer.output);
+          const tab = opened.tab || '';
+          if (value !== undefined) emit(format(value));  // out already, should the page take too long
+          const answer = JSON.parse(pageAfter(tab));
+          value = answer.exitCode === 0 && answer.output ? unfenced(answer.output) : undefined;
         }
         global.__aereOutcome = JSON.stringify({ ok: true, text: value === undefined ? '' : format(value) });
       };
@@ -346,7 +348,8 @@ nonisolated enum HelperScript {
           else if (error && typeof error.line === 'number' && String(error.sourceURL || '').endsWith('aere-script.js')) line = error.line - 1;
           const message = error instanceof Error ? String(error.message || error) : format(error);
           const exitCode = error && typeof error.exitCode === 'number' ? error.exitCode : 1;
-          const fromAere = !!(error && error.aereCall);
+          // Only while it says what Aere said: a script may have added page text to it, which must be fenced.
+          const fromAere = !!(error && error.aereCall) && error.aereCall === message;
           global.__aereOutcome = JSON.stringify({ ok: false, message: message, line: line, exitCode: exitCode, fromAere: fromAere });
         } catch (e) {
           global.__aereOutcome = JSON.stringify({ ok: false, message: 'the script threw something that can\'t be shown', line: 0, exitCode: 1 });
