@@ -116,7 +116,7 @@ final class CloudKitSyncTransport: SyncTransport {
     /// once (seen twice on 2026-12-23), so the first is given 12 seconds without an answer and is then asked again.
     func everything() async throws -> [SyncCloudRecord] {
         do { return try await everything(patience: 12) } catch let error as CKError where error.code == .networkFailure {
-            return try await everything(patience: 30)
+            return try await everything(patience: 60)
         }
     }
 
