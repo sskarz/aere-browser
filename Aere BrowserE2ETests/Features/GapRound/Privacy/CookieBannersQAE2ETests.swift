@@ -163,7 +163,9 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         """
         fixtureServer.registerRoute("/qa/sp-late") { _ in .html(lateSP) }
         let ads = (0..<8).map { _ in "<iframe src=\"\(frame)/qa/ad-frame\" width=\"120\" height=\"40\"></iframe>" }.joined()
-        route("/qa/ad-frames", "Ad frames", CookieBannerFixtures.sourcepoint(frameURL: "\(frame)/qa/sp-late") + ads)
+        // The answered banner is hidden, not removed: a removed frame's script can't say that it ended.
+        let hides = "<script>function done(r) { window.__result = r; document.querySelector('[data-root]').style.display = 'none'; }</script>"
+        route("/qa/ad-frames", "Ad frames", CookieBannerFixtures.sourcepoint(frameURL: "\(frame)/qa/sp-late") + ads + hides)
     }
 
     // MARK: Helpers

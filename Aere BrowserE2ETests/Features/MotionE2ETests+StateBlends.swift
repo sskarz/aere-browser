@@ -384,6 +384,8 @@ extension MotionE2ETests {
         sleeper.hibernate()
         browser.selectTab(id: sleeper.id)
         XCTAssertTrue(container.hasTabBlend, "a waking tab keeps the old page up while it paints")
+        let fading = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+        XCTAssertTrue(fading, "and fades in once it has")
         AereMotion.finishAll()
         XCTAssertFalse(container.hasTabBlend)
         XCTAssertEqual(opacity(container.incomingPageLayer), 1)
