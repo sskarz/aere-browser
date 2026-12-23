@@ -250,6 +250,18 @@ extension AgentDriverE2ETests {
             XCTAssertTrue(text.contains(page.needle), "\(page.path): \(text)")
         }
 
+        // Finished pages that look odd aren't waited for: a web component, a heading drawn as a picture, a box still called skeleton.
+        let odd = "/agent/fills-in-odd"
+        fixtureServer.registerRoute(odd) { _ in
+            .html("<!doctype html><html><head><title>Odd</title></head><body><h1 aria-label='Acme'></h1><div class='skeleton-box'>Ready</div>"
+                + "<main><my-app></my-app></main><script>document.querySelector('my-app').attachShadow({ mode: 'open' }).innerHTML = '<p>Inside</p>'</script></body></html>")
+        }
+        let oddTab = try await openAgentTab(path: odd, title: "Odd")
+        try await Task.sleep(for: .milliseconds(200))
+        let start = Date()
+        _ = try await overview(oddTab)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.8)
+
         let path = "/agent/never-fills-in"
         fixtureServer.registerRoute(path) { _ in
             .html("<!doctype html><html><head><title>Bare</title></head><body><h1></h1><main>Words</main></body></html>")
@@ -263,9 +275,9 @@ extension AgentDriverE2ETests {
         XCTAssertLessThan(Date().timeIntervalSince(second), 0.8, "waited for once")
     }
 
-    /// (2026-12-23) A list's options are all there when they are short or asked for, and a near-miss that can only be one of
-    /// them is that one, said so. Two that fit, too few words, or the opposite are an error, as before.
-    func testLongListsShowTheirOptionsAndTakeANearMiss() async throws {
+    /// (2026-12-23) A list's options are all there when they are short or asked for, and a wrong name is answered
+    /// with the closest ones first. None is picked for the agent.
+    func testLongListsShowTheirOptionsAndNameTheClosest() async throws {
         let path = "/agent/reach-options"
         let airports = ["Austin, TX (AUS)", "Boston, MA (BOS)", "Chicago, IL (ORD)", "Dallas, TX (DFW)", "Denver, CO (DEN)", "Houston, TX (IAH)",
                         "Las Vegas, NV (LAS)", "Miami, FL (MIA)", "New York, NY (JFK)", "New York, NY (LGA)", "Oakland, CA (OAK)", "Phoenix, AZ (PHX)",
@@ -285,22 +297,22 @@ extension AgentDriverE2ETests {
         let all = try await agentDriver.read(id(tab), mode: .overview, ref: shelf).text
         XCTAssertTrue(all.contains("Warehouse shelf number 120") && !all.contains(" more"), all)
 
+        let found = try await agentDriver.find(id(tab), query: "shelf").text
+        XCTAssertFalse(found.contains("shelf number 120"), "find doesn't write whole lists out: \(found)")
+
         let from = try XCTUnwrap(ref(of: "combobox \"From\"", in: text))
-        let near = try await agentDriver.select(id(tab), ref: from, values: ["Seattle, WA (SEA)"])
-        XCTAssertTrue(near.effect.contains("Seattle–Tacoma, WA (SEA)"), near.effect)
-        XCTAssertTrue(near.effect.contains("has no option"), "the reply says it isn't quite what was asked: \(near.effect)")
-        let picked = try await pageString("document.getElementById('from').value", in: tab)
-        XCTAssertEqual(picked, "Seattle–Tacoma, WA (SEA)")
-        for wrong in ["New York, NY", "travel insurance", "Austin", "Seattle, WA (PDX)"] {
+        for wrong in ["Seattle, WA (SEA)", "travel insurance", "Austin"] {
             do {
                 _ = try await agentDriver.select(id(tab), ref: from, values: [wrong])
                 XCTFail("\(wrong) was taken")
             } catch let error as AgentError {
                 XCTAssertEqual(error.code, .invalidArguments, "\(wrong): \(error.message)")
+                let closest = ["Seattle, WA (SEA)": "Seattle–Tacoma, WA (SEA)", "travel insurance": "No travel insurance", "Austin": "Austin, TX (AUS)"][wrong] ?? ""
+                XCTAssertTrue(error.nextStep?.contains("Options, closest first: \(closest)") == true, "\(error)")
             }
         }
         let kept = try await pageString("document.getElementById('from').value", in: tab)
-        XCTAssertEqual(kept, "Seattle–Tacoma, WA (SEA)")
+        XCTAssertEqual(kept, "Austin, TX (AUS)", "nothing was picked for the agent")
     }
 
     /// (Review) Nothing is guessed: part of a name isn't the name, and a row that lacks the thing doesn't lend another row's.

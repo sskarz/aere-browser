@@ -152,11 +152,12 @@ together in the QA stream. What changed because of it, and what is now decided:
 - **One card per (session, origin, level).** Five concurrent calls that need act on the same site used to stack five
   identical cards; they now wait for the first answer and re-check the grant (a `once` answer is spent by its call, so the next
   one asks again). A waiter whose session ended meanwhile gets `.noSession`, no card.
-- **Where the card shows:** where the person is looking. For a call on an agent tab that is the tab's window (the agent
-  window) when it is in front, else the person's front window (2026-12-23: the agent window never comes forward by itself,
-  and a card in it ran out its 120 s unseen). The first navigation of a session (no tab yet, so no agent window) also asks
-  in the front window. When the person brings the agent's tab in front, or closes the window the card is in, the card
-  goes along to the tab's window and its buttons wait their 0.5 s again (`AgentGrantPresenter.follow`).
+- **Where the card shows:** in the window the person is looking at, when an agent waits for the answer (2026-12-23: it was
+  the tab's own; the agent window never comes forward by itself, and a card in it ran out its 120 s unseen). When they go to
+  another window, or close the one the card is in, the card goes along and its buttons wait their 0.5 s again
+  (`AgentGrantPresenter.placeAgain`). A checkout asked about away from its page has "Show page", so the order can be
+  looked at first. A question no agent waits for (a download or pop-up the page started) stays in its tab's window: a page
+  can't put questions over the person's own.
 - **Check, then use (TOCTOU).** `authorize` describes every ref (and every step of a batch, every field of a fill) right before
   the driver call, each time; nothing is cached between calls. Between the describe and the driver's own action only one
   main-actor hop remains, and the driver's own re-check of the element it types into is the driver area's to keep. A
@@ -174,7 +175,7 @@ together in the QA stream. What changed because of it, and what is now decided:
 
 | File | Test | What it proves |
 |---|---|---|
-| `+Integration` | `testRealPathCardReadThenActThenPasswordRefused` | Real sessions + real safety: ungranted navigate shows the card, a real press on Read loads, marks up, act card in the agent window, password / card / code fields refused and audited, typed text nowhere in the database, rows carry session id and agent name |
+| `+Integration` | `testRealPathCardReadThenActThenPasswordRefused` | Real sessions + real safety: ungranted navigate shows the card, a real press on Read loads, marks up, act card in the person's window and going along with them, password / card / code fields refused and audited, typed text nowhere in the database, rows carry session id and agent name |
 | | `testPopupJoinsTheSessionsTabs` | Ungranted pop-up doesn't open; granted pop-up joins `tabs()` through `tabDidOpenChild` |
 | | `testStopEndsTheTaskAndItsGrants` | ⌘. ends task grants, keeps session grants, next call `.paused` |
 | | `testStopWhileACardIsUp` | Card goes, call returns `.paused`, no request reached the server |

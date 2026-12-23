@@ -946,7 +946,7 @@ function renderNode(node, depth, out, ctx) {
     // Options of a closed <select>: one inline line.
     if (role === 'combobox' && node.el instanceof HTMLSelectElement) {
       const options = Array.from(node.el.options || []).map(o => normalizeWhiteSpace(o.label || o.text) + (o.selected ? '*' : ''));
-      // (2026-12-23) All of them when they are short or were asked for (this one ref, or full mode): an agent guessed at the
+      // (2026-12-23) All of them when they are short or were asked for (this list's own ref, or full mode): an agent guessed at the
       // name of an option that stood behind +9 more.
       const fits = options.length <= 40 && options.join(' | ').length <= 600;
       const most = ctx.wholeLists ? 300 : fits ? 40 : 12;
@@ -1076,7 +1076,7 @@ function makeContext(options) {
     prefix: typeof options.refPrefix === 'string' && /^(f\d+)?$/.test(options.refPrefix) ? options.refPrefix : '',
     fold: options.fold !== false,
     cut: options.cut !== false,
-    wholeLists: options.cut === false || !!options.ref,
+    wholeLists: options.wholeLists === true,  // every option of a long list (snapshot decides; find never)
     frames: [],
     path: framePath(),
     inClickable: false,
@@ -1158,7 +1158,7 @@ function fileStart(pre, ctx) {
 function snapshot(options) {
   options = options || {};
   bump(options.floor);
-  const ctx = makeContext(options);
+  const ctx = makeContext(Object.assign({}, options, { wholeLists: options.cut === false }));
   const doc = document;
   const file = filePre();
   if (file && !options.ref) {
@@ -1176,6 +1176,7 @@ function snapshot(options) {
       if (el === file) return { text: fileText(ref), counter, path: ctx.path, frames: [] };
       return { text: cleanLine(normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 20000)), counter, path: ctx.path, frames: [] };
     }
+    if (el.localName === 'select') ctx.wholeLists = true;
     lines = renderRoot(el, ctx, false);
   } else {
     const modal = openModal(doc);
@@ -1546,7 +1547,9 @@ function looksLoading() {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && isElementVisible(el);
   };
-  for (const el of D.qsa(document, '[aria-busy="true"],[role="progressbar"]:not([aria-valuenow]),[class*="skeleton" i],[class*="shimmer" i]')) if (shown(el)) return true;
+  for (const el of D.qsa(document, '[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])')) if (shown(el)) return true;
+  // A grey stand-in for text. One with words in it is the finished content in a box that kept its name.
+  for (const el of D.qsa(document, '[class*="skeleton" i],[class*="shimmer" i]')) if (!hasText(el) && shown(el)) return true;
   const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
   let looked = 0;
   for (let n = walker.nextNode(); n && looked < 3000; n = walker.nextNode(), looked++) {
@@ -1557,14 +1560,18 @@ function looksLoading() {
   }
   return false;
 }
-// Nothing to see or use in el: no text, picture, frame or control.
-function isBare(el) {
-  if (el.shadowRoot || within(el, 'img,svg,canvas,video,iframe,object,embed,input,select,textarea,button').length) return false;
+function hasText(el) {
   const walker = D.createTreeWalker(document, el, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (normalizeWhiteSpace(n.nodeValue || '') && n.parentElement && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentElement.nodeName)) return false;
+    if (normalizeWhiteSpace(n.nodeValue || '') && n.parentElement && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentElement.nodeName)) return true;
   }
-  return true;
+  return false;
+}
+// Nothing to see or use in el: no text, picture, frame or control, nothing in a web component, no name of its own.
+function isBare(el) {
+  if (el.shadowRoot || el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby')) return false;
+  if (within(el, 'img,svg,canvas,video,iframe,object,embed,input,select,textarea,button').length || hasText(el)) return false;
+  return !within(el, '*').some((x) => x.shadowRoot);
 }
 function looksEmpty() {
   const body = D.body(document);

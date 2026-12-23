@@ -706,12 +706,7 @@ extension AgentDriver {
                                            arguments: ["ref": target.localRef, "values": values])
         if answer["ok"] as? Bool == true {
             if let selected = answer["selected"] as? [String] {
-                let picked = selected.map { Self.quoted($0, 40) }.joined(separator: ", ")
-                // Said in every reply, a fill's and a batch's too: the option isn't quite the one that was named.
-                if let close = answer["close"] as? [String], !close.isEmpty {
-                    ctx.notes.append("\(target.ref) has no option \(close.map { Self.quoted($0, 40) }.joined(separator: ", ")); picked the only one with those words, \(picked)")
-                }
-                return "select \(target.ref) \(picked)"
+                return "select \(target.ref) " + selected.map { Self.quoted($0, 40) }.joined(separator: ", ")
             }
             return "select \(target.ref) → \(AgentUntrustedText.line((answer["value"] as? String) ?? "", limit: 80))"
         }
@@ -720,7 +715,7 @@ extension AgentDriver {
         switch answer["reason"] as? String {
         case "no-option":
             throw AgentError(code: .invalidArguments, message: "\(target.ref) has no option \(Self.quoted((answer["wanted"] as? String) ?? "", 40)).",
-                             nextStep: "Options: \(options). Use a label or value from that list.")
+                             nextStep: "Options, closest first: \(options). Use a label or value from that list.")
         case "option-disabled":
             throw AgentError(code: .notInteractable, message: "That option of \(target.ref) is disabled.", nextStep: "Pick another option.")
         case "single":

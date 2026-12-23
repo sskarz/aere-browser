@@ -6317,14 +6317,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Agent driver, page view and `select`
 - **Symptom:** Both booking runs on beta 46 chose "Seattle, WA (SEA)" from a list whose option is "Seattle–Tacoma, WA (SEA)" and failed.
 - **Root Cause:** A list showed 12 options and "+9 more", also when the list itself was read, so there was no way to see the rest.
-- **Files / Symbols:** `wholeLists` in `AgentSnapshotScript.swift`, `closeOption` in `AgentActionScript.swift`.
-- **Fix / Mitigation:** Short lists are shown whole, long ones when they are asked for. A near miss that only one option can mean is taken and named in the reply.
-- **Verification:** `testLongListsShowTheirOptionsAndTakeANearMiss`.
+- **Files / Symbols:** `wholeLists` in `AgentSnapshotScript.swift`, `closestFirst` in `AgentActionScript.swift`.
+- **Fix / Mitigation:** Short lists are shown whole, long ones when they are asked for. A wrong name is answered with the closest options first. (A first version took the only option with the same words; the review showed it picking 11/12 for 12/11 and "Decline insurance" for "insurance".)
+- **Verification:** `testLongListsShowTheirOptionsAndNameTheClosest`.
 
 ### 2363. A question waited unseen behind the person's window (2026-12-23)
 - **Area:** Agent safety, permission card
 - **Symptom:** An agent's checkout question got no answer and was refused after 120 s.
 - **Root Cause:** The card was drawn in the agent window, which opens behind the person's windows and never comes forward by itself.
-- **Files / Symbols:** `AgentGrantPresenter.controller(for:)`, `follow(tab:)`, `AgentMonitorController.bringAgentTabInFront`.
-- **Fix / Mitigation:** The card comes up in the window in front and goes along when the person brings the agent's tab in front.
+- **Files / Symbols:** `AgentGrantPresenter.controller(for:)`, `placeAgain()`, `AereAppController.noteActiveBrowser`.
+- **Fix / Mitigation:** The card comes up in the window the person is looking at and goes along when they go to another one. A checkout asked about away from its page has "Show page". Questions a page starts by itself stay with their tab.
 - **Verification:** `testRealPathCardReadThenActThenPasswordRefused`.

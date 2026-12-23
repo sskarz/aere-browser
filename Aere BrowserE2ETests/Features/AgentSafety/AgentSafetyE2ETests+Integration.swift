@@ -135,10 +135,24 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(actCard.question, .act(origin: originA))
         let personsWindow = try browser.window
         XCTAssertTrue(actCard.window === personsWindow, "the act card is drawn in the person's window")
-        safety.presenter.follow(tab: UUID())
-        XCTAssertTrue(actCard.window === personsWindow, "another tab's card stays")
-        safety.presenter.follow(tab: tab.id)
-        XCTAssertTrue(actCard.window === window && safety.presenter.shownCard === actCard, "it goes along to the tab's window")
+        let guardBefore = AgentGrantCardView.answerGuardDelay
+        AgentGrantCardView.answerGuardDelay = 60
+        AereAppController.shared.frontBrowserForTests = agentWindowController
+        safety.presenter.placeAgain()
+        XCTAssertTrue(actCard.window === window && safety.presenter.shownCard === actCard, "it goes along when the agent window is in front")
+        XCTAssertFalse(actCard.isGuardOver, "its buttons wait again where it came up")
+        AgentGrantCardView.answerGuardDelay = guardBefore
+        AereAppController.shared.frontBrowserForTests = nil
+        safety.presenter.placeAgain()
+        XCTAssertTrue(actCard.window === personsWindow, "and back")
+        // The window it is in closes: the question stays, in another one.
+        let extra = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
+        AereAppController.shared.frontBrowserForTests = extra
+        safety.presenter.placeAgain()
+        XCTAssertTrue(actCard.window === extra.window)
+        extra.window?.close()
+        AereAppController.shared.frontBrowserForTests = nil
+        XCTAssertTrue(actCard.window === personsWindow && safety.presenter.shownCard === actCard, "the card outlives its window")
         try await answerCard("aere.agentGrant.act", scope: "task")
         _ = try await click.value
         XCTAssertEqual(tab.state.title, "clicked")

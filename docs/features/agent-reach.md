@@ -46,7 +46,7 @@ Where a ref goes, what the element is called works too: `Save`, `button "Save"`,
 
 - (2026-12-23) `read full` is the mode, as agents write it; something called that is `read '"full"'`.
 - `wait time` takes `2`, `2s` or `500ms`. A plain number of 100 or more is milliseconds, and the reply says so (it was 30 s, silently).
-- `select` takes a near miss (`Seattle, WA (SEA)` for `Seattle–Tacoma, WA (SEA)`) when all its words, two at least, stand in one option only and make up two thirds of it, and the option doesn't add a "no" or "without". The reply names what was picked. Anything else is an error with the options, as before.
+- A `select` with a name the list doesn't have answers with the options that share the most words first. None is picked for the agent: 12/11 isn't 11/12, and "No insurance" isn't insurance.
 - `click`, `type` and `fill` on a file field say how a file gets in (`select` with its full path). Which files may be used is unchanged.
 
 ## Text files on allowed sites
@@ -61,9 +61,10 @@ A text file is read line by line: the first 100 lines (6,000 characters), then `
 
 ## Tests
 
-`AgentDriverE2ETests+Reach` (`testReadWaitsForAPageThatFillsInAfterItLoaded`, `testLongListsShowTheirOptionsAndTakeANearMiss` for the 2026-12-23 changes), `AgentDriverUnitTests.testWaitTimeReadsMillisecondsToo`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
+`AgentDriverE2ETests+Reach` (`testReadWaitsForAPageThatFillsInAfterItLoaded`, `testLongListsShowTheirOptionsAndNameTheClosest` for the 2026-12-23 changes), `AgentDriverUnitTests.testWaitTimeReadsMillisecondsToo`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
 
 ## Limits
 
+- A request that is still running isn't seen: a page that has its title and some words, and gets its data more than 120 ms later without saying so, is read without the data.
 - A drag between two frames works only for pages that follow the mouse, not for HTML5 drag and drop.
 - An element that needs more than one row of context to be told apart still needs a ref.
