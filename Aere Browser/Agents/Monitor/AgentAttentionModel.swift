@@ -372,6 +372,8 @@ final class AgentAttentionModel {
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: let it read your page?"))
         case .checkout:
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an order on \(host)?"))
+        case .upload:
+            return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an upload to \(host)?"))
         }
     }
 

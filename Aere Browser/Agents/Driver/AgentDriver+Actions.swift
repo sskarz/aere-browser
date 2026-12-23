@@ -494,7 +494,7 @@ extension AgentDriver {
     /// (2026-12-23) How a file goes into a file field, said by every action that isn't it (click, type, fill): agents tried
     /// three of them before `select`.
     nonisolated static func fileFieldStep(_ ref: AgentRef) -> String {
-        "use select \(ref) with the file's full path (files in folders the user shares in Settings ▸ Agents)"
+        "use select \(ref) with the file's full path (the user is asked about each file that isn't in a folder they share in Settings ▸ Agents)"
     }
 
     nonisolated static func fileFieldError(_ ref: AgentRef) -> AgentError {
@@ -651,6 +651,7 @@ extension AgentDriver {
                                           arguments: ["ref": target.localRef, "tail": tail ?? "", "before": before,
                                                       "base": ["mouseup": baseline.0, "keyup": baseline.1]])
         if after["reason"] as? String == "sensitive" { throw AgentError.sensitiveField }
+        if !submit, target.frame.id == 0, after["suggests"] as? Bool == true { ctx.suggests = true }
         // The nib rests where the typed text ends.
         if !target.viaJS, let caret = after["caret"] as? [String: Any], let x = caret["x"] as? Double, let y = caret["y"] as? Double,
            let webView = try? webViewForInput(tab), let offset = try? await frameOffset(target.frame, in: tab) {
@@ -736,16 +737,42 @@ extension AgentDriver {
         }
     }
 
-    private func upload(_ ctx: AgentActionContext, target: AgentTarget, paths: [String]) async throws -> String {
+    /// Files in a folder the user shared go right in. For any other the user is asked, file by file (Sanskar, 2026-12-23).
+    private func upload(_ ctx: AgentActionContext, target found: AgentTarget, paths: [String]) async throws -> String {
         let tab = ctx.tab
-        let folders = uploadFolders?(AgentTabID(tab.id)) ?? []
-        let urls: [URL]
-        switch AgentUploadPolicy.validate(paths: paths, folders: folders) {
-        case .failure(let error): throw error
-        case .success(let valid): urls = valid
+        var target = found
+        let files = try AgentUploadPolicy.files(at: paths, folders: uploadFolders?(AgentTabID(tab.id)) ?? []).get()
+        var site: String?
+        var unshared: [URL] = []
+        for file in files where !file.isShared && !unshared.contains(file.url) { unshared.append(file.url) }
+        if let first = unshared.first {
+            guard let ask = AgentDriveGuard.askUpload else { throw AgentUploadPolicy.notShared(first) }
+            guard let origin = frameOrigin(of: target.frame, tab: tab, state: ctx.state) else {
+                throw AgentError(code: .notAllowed, message: "Aere can't tell which site this file field belongs to.",
+                                 nextStep: "Ask the user to add the file themselves.")
+            }
+            if files.count > 1 {
+                let takesSeveral = try await callAgent("const el = __aereAgent.element(args.ref); return !!(el && el.multiple);",
+                                                       in: tab, frame: target.frame, arguments: ["ref": target.localRef]) as? Bool
+                guard takesSeveral == true else {
+                    throw AgentError(code: .invalidArguments, message: "\(target.ref) takes one file.", nextStep: "Pass one path.")
+                }
+            }
+            for file in unshared {
+                try await ask(tab, file, origin)
+                try ctx.ensureStillDriving("upload")
+            }
+            // The answer took its time: the field has to be there still, on the site that was on the card.
+            target = try await locate(target.ref, ctx: ctx, scroll: true, hit: false)
+            guard target.kind == .file, frameOrigin(of: target.frame, tab: tab, state: ctx.state) == origin else {
+                throw AgentError(code: .pageError, message: "The page changed while the user was asked, so nothing was uploaded.",
+                                 nextStep: "Read the page again.")
+            }
+            site = origin
+            ctx.navigationClock = Date()
         }
         let state = ctx.state.actions
-        state.armedUpload = (urls, Date())
+        state.armedUpload = AgentArmedUpload(files: files, site: site)
         state.uploadAnswer = nil
         defer { state.armedUpload = nil }
         try await clickTarget(target, ctx: ctx)
@@ -759,15 +786,15 @@ extension AgentDriver {
                              nextStep: "Check that \(target.ref) is the file input (or its button), then read the page.")
         }
         if answer != "ok" {
-            throw AgentError(code: .notGranted, message: "The upload was refused: \(answer).", nextStep: "Pick files inside a shared folder.")
+            throw AgentError(code: .notGranted, message: "The upload was refused: \(answer).", nextStep: "Read the page, then try again.")
         }
-        let names = urls.map(\.lastPathComponent)
+        let names = files.map(\.url.lastPathComponent)
         return "select \(target.ref) → uploaded \(names.count == 1 ? names[0] : "\(names.count) files (\(names.joined(separator: ", ")))")"
     }
 
-    /// The open-panel hook for agent tabs: never the real panel. A page's request gets the armed files (checked again
-    /// against the granted folders) or nothing.
-    func answerOpenPanel(_ tab: WebKitTab, parameters: WKOpenPanelParameters,
+    /// The open-panel hook for agent tabs: never the real panel. A page's request gets the armed files (checked again: a path
+    /// that leads to another file now is refused, and so is another site than the one the user was asked about) or nothing.
+    func answerOpenPanel(_ tab: WebKitTab, parameters: WKOpenPanelParameters, site: String?,
                          completion: @escaping @MainActor ([URL]?) -> Void) {
         defer { AgentTabEvents.signal(tab.id) }  // the upload's wait reads the answer
         guard let actions = states[tab.id]?.actions else { completion(nil); return }
@@ -777,19 +804,23 @@ extension AgentDriver {
             return
         }
         actions.armedUpload = nil
-        let folders = uploadFolders?(AgentTabID(tab.id)) ?? []
-        switch AgentUploadPolicy.validate(paths: armed.urls.map(\.path), folders: folders) {
-        case .failure(let error):
-            actions.uploadAnswer = error.message
+        func refuse(_ why: String) {
+            actions.uploadAnswer = why
             completion(nil)
-        case .success(let urls):
-            if urls.count > 1, !parameters.allowsMultipleSelection {
-                actions.uploadAnswer = "the page takes one file"
-                completion(nil)
-            } else {
-                actions.uploadAnswer = "ok"
-                completion(urls)
+        }
+        let urls = armed.files.map(\.url)
+        switch AgentUploadPolicy.files(at: urls.map(\.path), folders: uploadFolders?(AgentTabID(tab.id)) ?? []) {
+        case .failure(let error):
+            refuse(error.message)
+        case .success(let now):
+            // What was asked about may go in; what a shared folder held must still be in one.
+            guard zip(armed.files, now).allSatisfy({ $0.url == $1.url && $0.stamp == $1.stamp && (!$0.isShared || $1.isShared) }) else {
+                return refuse("a file changed meanwhile")
             }
+            guard armed.site == nil || armed.site == site else { return refuse("another site asked for the file") }
+            guard urls.count == 1 || parameters.allowsMultipleSelection else { return refuse("the page takes one file") }
+            actions.uploadAnswer = "ok"
+            completion(urls)
         }
     }
 

@@ -6368,3 +6368,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `RemotePages.visits`, `RemoteMachineLink.tryNow`, `WebKitTab` (the main frame's decision).
 - **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
 - **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.
+
+### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
+- **Area:** Agent driver, settle
+- **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.
+- **Root Cause:** The quick settle ends 24 ms after an action that changed nothing. Suggestion lists wait for a pause in the typing (150 to 300 ms), then often fetch.
+- **Files / Symbols:** `settleNow`, `suggests` in `AgentActionScript.swift`, `AgentActionContext.suggests`.
+- **Fix / Mitigation:** After typing into a combobox or search field the page gets up to 350 ms to begin to change, and longer while it says it is loading (1.2 s at most).
+- **Verification:** `testTypingWaitsForSuggestions`.
+
+### 2372. An agent's first read of a session was always refused (2026-12-23)
+- **Area:** Agent bridge, sessions
+- **Symptom:** All 16 benchmark runs began with a `read` that answered `noSuchTab`; two then waited two minutes on a question about the person's own tab.
+- **Root Cause:** A session has no tab until `navigate`, and agents mean the page the person has in front.
+- **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietTabs`, `AgentMCPServer.run`.
+- **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
+- **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.

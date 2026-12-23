@@ -125,13 +125,29 @@ One table in `AgentHardBlocks.rules`: `file:`, `about:` (blank main frame inert,
 - Password, card, card code and one-time-code fields stay refused, `run` is refused there, a pop-up to a checkout is refused, and wallets (Google Pay, PayPal), `/payment`, `/payments`, `/pay/` and `/billing` pages are still never opened. So is a checkout on a site watch mode covers (banks, health, government; a shop with such a word in its name counts too). The `page` tool and lending a tab still refuse checkouts.
 - Known limits: a shop that sells without a checkout address (a one-click button, `/checkout.php`, `#/checkout`) isn't noticed, as before; an app that never changes its checkout address, or whose confirmation address has none of the known words, could take a second order within the same pass; a sign-in between the Allow and the checkout that takes over 5 minutes asks again; a shop whose checkout moves to another host asks a second time.
 
+### Uploads
+
+(Sanskar's pick, 2026-12-23: "Ask me for each file".) `select <file field> <full path>` puts a file into a page's file field:
+
+- **In a folder the user shared** (Settings ▸ Agents, per session): at once, as before.
+- **Any other file:** a card first, one per file: "<Agent> wants to upload “resume.txt” to example.com", with the folder it is in
+  (`AgentGrantQuestion.upload`, `AgentSafety.askUpload`). Allow is for that file, that site and that one upload; it is kept
+  nowhere and there is no "Always allow". Deny, no answer for 120 s, Stop or taking the tab over: nothing goes in. The card goes when the agent's call is cancelled or the agent quits. On a tab the
+  person lent, where shared folders don't count, every file is asked about.
+- **What the card says is what happens.** A link is asked about as the file it leads to. The site is the one of the frame the
+  field is in. After the answer the field is looked up again (another page or site by then: nothing is uploaded), and when the
+  page takes the files (`AgentDriver.answerOpenPanel`) each path must still lead to the same file, unchanged (`File.stamp`: inode, size, date), and the page asking must be
+  of the site on the card. A page that opens a file chooser by itself still gets nothing.
+- **Not asked:** a path that isn't a file, or two files for a field that takes one. The agent hears that at once.
+- **Audit:** `card upload <file> <site>` with the answer.
+
 ## Launch grants (Dev only, agent benchmark)
 (2026-12-18) `--agent-grant-origins=<origin>,<origin>,…` pre-grants sites for one launch so the agent benchmark (`tools/agent-bench`, `aere_side.py`) runs without a person answering cards. Code: `Agents/Sessions/AgentLaunchGrants.swift`, one hook in `AgentGrants.coverage` / `grantedOrigins`, read at launch by `AgentBridgeFeature.install`. Tests: `AgentLaunchGrantsUnitTests`, `AgentSafetyE2ETests+LaunchGrants`.
 - **Dev only.** Compiled only with `AERE_DEV` (the Dev flavor in either configuration: the bench copy is a Release build of the Dev flavor, so not `#if DEBUG`); at run time also refused unless `AereBuildIdentity.isDev` and the bundle id is `com.sanskarthapa.Aere-Browser.dev`, `…dev.bench` or a play-test copy `…dev.playtest<10 hex>` (whole id). `tools/make-aere-browser-dmg.sh` refuses a Release app that contains the switch.
 - **Only the named origins.** Each entry is lower-case `http://` or `https://`, then `127.0.0.1`, `localhost` or `[::1]`, then an optional port 1–65535; nothing else (no path, trailing `/`, query, user, wildcard, other host). Any bad entry, an empty list, more than 16 entries or the switch given twice refuses the whole switch. Origins are matched exactly (`AgentOrigin`): another port, scheme or loopback spelling is not covered.
 - **Only this launch.** Held in memory (`AgentLaunchGrants.active`), never written to the defaults, `agent_grants` or Settings; a launch without the switch holds nothing. It isn't shown in Settings and Forget This Site doesn't remove it.
 - **Only the pre-approved client.** At launch exactly one Connect key must be known (`aere.agents.bridge.clientTokens`) and answered "Always" (`aere.agents.bridge.allowedClients`); none or several refuse the switch. The grant then covers sessions whose client id is that key's `agent:<sha256>` through the same way in (MCP or command line), and only while the key is still known and allowed (revoking or reconnecting ends it). Unverified programs, other keys and the Agent pane see the normal card.
-- **Never over a hard block.** The grant is read + act (`AgentCoverage(level: .act, scope: .session)`) and enters only through `AgentGrants.coverage`, which `authorize`, `authorizeNavigation` and the gate consult after hard blocks: blocked pages (payment, OAuth, security), password / card / one-time-code fields, private windows and watch mode still refuse; a checkout still asks on its own card every time (the grant never answers it); downloads still ask on their card (the gate asks before looking at grants); uploads use only folders granted in Aere's UI. The `page` key (the "read your page" card for the person's own tab) is covered read only, for the same origins and client, as that card's Always allow would; `history` and lent tabs are never covered.
+- **Never over a hard block.** The grant is read + act (`AgentCoverage(level: .act, scope: .session)`) and enters only through `AgentGrants.coverage`, which `authorize`, `authorizeNavigation` and the gate consult after hard blocks: blocked pages (payment, OAuth, security), password / card / one-time-code fields, private windows and watch mode still refuse; a checkout still asks on its own card every time (the grant never answers it); downloads still ask on their card (the gate asks before looking at grants); an upload from outside the folders shared in Aere's UI still asks for each file. The `page` key (the "read your page" card for the person's own tab) is covered read only, for the same origins and client, as that card's Always allow would; `history` and lent tabs are never covered.
 - **One line at launch** (`agent-launch-grants` log category): the origins, the client's name, way in and id prefix, or why the switch was refused. Audit rows of calls it covers read `allowed` with scope `session` (no separate marker yet).
 
 ## Audit log
@@ -272,7 +288,7 @@ Requests landed and what changed in Sessions:
 - **Upload folders.** `AgentSafety.wireDriver(_:)` sets `driver.uploadFolders` (on install when a driver exists, whenever a session
   uses the driver, and before the driver's first `attach`). `AgentSafety.grantUploadFolder(_:for:)` / `revokeUploadFolders(for:)`
   are the only ways in (Aere's UI; no tool call reaches them): session scope, memory only, folders only, standardized with
-  symlinks resolved, dropped at `sessionDidEnd`. Default `[]`: every upload is refused.
+  symlinks resolved, dropped at `sessionDidEnd`. Default `[]`: the user is asked about every file ("Uploads" above).
 - **Take over.** `AgentSession.takeOver` tells the checker (`tabWasPaused`), which denies that tab's open and queued cards; a
   waiting call whose tab is paused reports `.paused`, not `.notGranted`.
 
@@ -516,7 +532,7 @@ person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(f
   profile's "Always" grants never apply, so acting there asks even when the session may act on the same site in its own
   tabs. Cards about a lent tab show no **Always allow** (`AgentGrantCardView(offersAlways:)`), and an "Always" answer that
   reaches `record` anyway is kept as a session grant for that tab, never stored for a profile. `run` is refused on a lent
-  tab whatever the session's setting, and the session's upload folders don't apply there (`uploadFolders(for:)`).
+  tab whatever the session's setting, and the session's upload folders don't apply there (`uploadFolders(for:)`): every file is asked about.
   Strict mode's list (one per session) lets the session's and its lent tabs' origins through (`AgentGrants.strictOrigins`).
 - **Pop-ups from a lent tab.** A tab a lent tab's page opens runs on the same data, so `AgentSessionManager.tabDidOpenChild`
   adopts it as lent too (`adoptLent`; its `lentTabID` is the lent tab's, copied by `WebKitTab.inheritAgentControl`): it

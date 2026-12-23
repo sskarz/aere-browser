@@ -39,7 +39,7 @@ nonisolated enum AgentMCPTools {
             [
                 "name": scriptTool,
                 "description": "Run JavaScript whose aere.* calls are Aere's commands, in order, in your browser session: "
-                    + "aere.navigate(url), aere.read(), aere.click(ref), aere.type(ref, text, {submit: true}), "
+                    + "aere.navigate(url), aere.read(), aere.read(\"main\"), aere.click(ref), aere.type(ref, text, {submit: true}), "
                     + "aere.fill({ref: value}), aere.find(words), aere.wait(\"text\", \"Done\"), … A ref or a name: "
                     + "aere.click('button \"Edit\" in \"Order 7\"'). Calls return text and throw on failure. Only what you "
                     + "print() or return comes back.",
