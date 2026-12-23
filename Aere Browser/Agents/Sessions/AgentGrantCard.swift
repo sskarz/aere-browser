@@ -15,10 +15,10 @@
 //  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.historyKey(profileID:)`.
 //
 //  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
-//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this order); Always allow keeps
-//  that for the site. The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
-//  hard blocks (password, card and code fields) still apply whatever the answer. `answer(_:)` gives any answer directly
-//  (tests of the gate's finer levels).
+//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this
+//  order); Always allow keeps that for the site. An upload has neither: this file, this once. The old Once / This task /
+//  This session picker and the Read vs Read-and-act split are gone; the hard blocks (password, card and code fields)
+//  still apply whatever the answer. `answer(_:)` gives any answer directly (tests of the gate's finer levels).
 //
 
 import AppKit
@@ -40,9 +40,12 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     /// (2026-12-22) Open a shop's checkout, for this order only (`AgentSafety+Checkout.swift`). Never "Always allow".
     case checkout(origin: String)
 
+    /// (2026-12-23) Put a file (its full path) into a page, this once. Never "Always allow".
+    case upload(origin: String, file: String)
+
     var origin: String {
         switch self {
-        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin): origin
+        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin), .upload(let origin, _): origin
         case .history: AgentOrigin.history
         case .userPage(let origin): AgentOrigin.pagePrefix + origin  // display form; the stored key adds the profile
         }
@@ -114,6 +117,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .userPage:
             title = "\(agentName) wants to read your page on \(host)"
             message = "It can read the text of the page you have open there. It can't click or type on it."
+        case .upload(_, let file):
+            title = "\(agentName) wants to upload “\(Self.fileName(file, limit: 48))” to \(host)"
+            message = "\(host) gets a copy of this file from \(Self.folderName(file)). Allow covers this file, this once."
         case .checkout:
             title = "\(agentName) wants to check out on \(host)"
             message = "Allow covers this one order: it can fill in the checkout and place the order. It never types into password, card or code fields."
@@ -140,6 +146,8 @@ final class AgentGrantCardView: ScribbleDrawnView {
         configure(denyButton, "Deny", "aere.agentGrant.deny", .secondary, #selector(denyPressed))
         if case .download = question {
             configure(allowButton, "Download", "aere.agentGrant.allow", .primary, #selector(downloadPressed))
+        } else if case .upload = question {
+            configure(allowButton, "Allow", "aere.agentGrant.allow", .primary, #selector(uploadPressed))
         } else {
             if case .checkout = question {
                 configure(showButton, "Show page", "aere.agentGrant.showPage", .secondary, #selector(showPagePressed))
@@ -190,6 +198,23 @@ final class AgentGrantCardView: ScribbleDrawnView {
     @objc private func alwaysPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .folder)) } }
     @objc private func showPagePressed() { if acceptsAnswer { onShowPage?() } }
     @objc private func downloadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .read, scope: .once)) } }
+
+    @objc private func uploadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .once)) } }
+
+    /// The name of the file at `path` for a card: one line with no bidi or control characters, and its ending always shown.
+    nonisolated static func fileName(_ path: String, limit: Int = 80) -> String {
+        let name = AgentUntrustedText.line((path as NSString).lastPathComponent, limit: 1000)
+        guard name.count > limit else { return name.isEmpty ? "a file" : name }
+        let end = limit * 2 / 5
+        return "\(name.prefix(limit - 1 - end))…\(name.suffix(end))"
+    }
+
+    /// The folder of the file at `path`, as the person knows it ("~/Documents/Taxes").
+    nonisolated static func folderName(_ path: String) -> String {
+        let folder = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+        let line = AgentUntrustedText.line(folder, limit: 2000)
+        return line.count > 240 ? "\(line.prefix(120))…\(line.suffix(119))" : line
+    }
 
     /// Gives `answer` as if a button said it (past the guard). Tests use it for the gate's finer levels (read only,
     /// once, this task) that the card no longer offers.
@@ -322,11 +347,28 @@ final class AgentGrantPresenter {
     var pendingCount: Int { queue.count + (current == nil ? 0 : 1) }
 
     /// Asks the user. Resolves with the answer; `.deny` for a full queue, a missing window, a closed tab or a timeout.
+    /// `endsWithCall`: the answer is kept nowhere, so when the call that asked is cancelled the card goes with it (an Allow
+    /// would do nothing). Any other card stays: its answer is a grant the agent's next try finds.
     func ask(_ question: AgentGrantQuestion, tab: WebKitTab?, session: any AgentSessionContext,
-             offersAlways: Bool = true) async -> AgentGrantAnswer {
-        await withCheckedContinuation { continuation in
-            enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
-                    from: .call, offersAlways: offersAlways) { continuation.resume(returning: $0) }
+             offersAlways: Bool = true, endsWithCall: Bool = false) async -> AgentGrantAnswer {
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
+                        from: .call, offersAlways: offersAlways, token: token) { continuation.resume(returning: $0) }
+            }
+        } onCancel: {
+            // On the main actor, so after the question is in the queue also when the call was cancelled before it asked.
+            if endsWithCall { Task { @MainActor [weak self] in self?.withdraw(token) } }
+        }
+    }
+
+    /// The question `token` is about nothing any more: it is denied, on screen or waiting.
+    private func withdraw(_ token: UUID) {
+        if let index = queue.firstIndex(where: { $0.token == token }) {
+            queue.remove(at: index).resume(.deny)
+        } else {
+            finish(token: token, .deny)
         }
     }
 
@@ -337,7 +379,7 @@ final class AgentGrantPresenter {
     /// window the person looks at, except a `.page` one: that is in its tab's window.
     /// `offersAlways` false: the card has no "Always allow" (a tab the person lent).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
-                 holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true,
+                 holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true, token: UUID = UUID(),
                  resume: @escaping (AgentGrantAnswer) -> Void) {
         let from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
         // Only a call's own questions can fill the queue: one of a page's goes for a question that comes before it, and one
@@ -367,7 +409,7 @@ final class AgentGrantPresenter {
         }
         let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
                               offersAlways: offersAlways, from: from, holdsCall: holdsCall,
-                              tabWasSessions: tab?.state.agentControl?.sessionID == session)
+                              tabWasSessions: tab?.state.agentControl?.sessionID == session, token: token)
         queue.append(pending)
         putFirstThingsFirst()
         showNextIfNeeded()
@@ -554,6 +596,13 @@ final class AgentGrantPresenter {
         queue = rest
         mine.forEach { $0.resume(.deny) }
         if let current, current.session == session { finish(token: current.token, .deny) }
+    }
+
+    /// The agent of `session` has gone (its connection takes no more calls): its questions about uploads are denied.
+    func withdrawUploads(session: AgentSessionID) {
+        for asked in queue + [current].compactMap({ $0 }) where asked.session == session {
+            if case .upload = asked.question { withdraw(asked.token) }
+        }
     }
 
     /// The user took over (or stopped) `tab`: its card and queued questions are denied at once.

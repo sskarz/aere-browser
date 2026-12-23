@@ -6369,7 +6369,23 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
 - **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.
 
-### 2369. A late answer could have met another question of the same agent (2026-12-23)
+### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
+- **Area:** Agent driver, settle
+- **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.
+- **Root Cause:** The quick settle ends 24 ms after an action that changed nothing. Suggestion lists wait for a pause in the typing (150 to 300 ms), then often fetch.
+- **Files / Symbols:** `settleNow`, `suggests` in `AgentActionScript.swift`, `AgentActionContext.suggests`.
+- **Fix / Mitigation:** After typing into a combobox or search field the page gets up to 350 ms to begin to change, and longer while it says it is loading (1.2 s at most).
+- **Verification:** `testTypingWaitsForSuggestions`.
+
+### 2372. An agent's first read of a session was always refused (2026-12-23)
+- **Area:** Agent bridge, sessions
+- **Symptom:** All 16 benchmark runs began with a `read` that answered `noSuchTab`; two then waited two minutes on a question about the person's own tab.
+- **Root Cause:** A session has no tab until `navigate`, and agents mean the page the person has in front.
+- **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietTabs`, `AgentMCPServer.run`.
+- **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
+- **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.
+
+### 2373. A late answer could have met another question of the same agent (2026-12-23)
 - **Area:** Agents' questions, Your Machines
 - **Symptom:** None seen; found while planning the iPhone app. A question's id was `perm-1`, `perm-2` … and began again with every start of the agent.
 - **Root Cause:** The home Mac compares an answer with the chat, the question's id and the option's id. After a restart of the agent all three can be the same for a new question, so an answer pressed on another device before that could allow something else.
@@ -6377,7 +6393,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `perm-<run>-<number>`, with a random run. Lesson: an id that leaves the process has to be unique beyond it.
 - **Verification:** By reading; the case was not reproduced and has no test of its own.
 
-### 2370. The iPhone's SSH line died after a while, or crashed (2026-12-23)
+### 2374. The iPhone's SSH line died after a while, or crashed (2026-12-23)
 - **Area:** iPhone app, `PhoneSSHPipe`
 - **Symptom:** Against a real OpenSSH server the line ended at every change of session keys, and once ended the program with "Fatal access conflict".
 - **Root Cause:** swift-nio-ssh asks for the host key again at each change of keys; the code took the second time for another machine that came too late. And it opened the channel from inside that very question, while the handler was still working.

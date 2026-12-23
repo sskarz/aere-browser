@@ -79,16 +79,33 @@ protocol AgentDriving: AnyObject {
     /// (password / card / one-time-code fields are never typed into). Throws `.staleRef` like the actions.
     func target(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentTargetInfo
     /// (2026-12-22) The ref of the one element called `name` ("Save", `button "Save"`, `"Edit" in "Order 1042"`), looked
-    /// for only in frames whose origin is in `allowedFrameOrigins`. `field`: something text or a value goes into.
+    /// for only in frames whose origin is in `allowedFrameOrigins`, as something `use` can work with.
     /// Throws `.invalidArguments` saying what matches when it isn't exactly one, `.staleRef` when nothing does.
-    func named(_ name: String, field: Bool, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef
+    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef
     /// Runs `js` in the `aere-agent` world (never the page world); the result as JSON text.
     func run(_ tab: AgentTabID, js: String) async throws -> String
-    /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] = every
-    /// upload is refused. Uploads: `select(tab, ref: <file input ref>, values: [absolute file paths])`; the driver
+    /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] =
+    /// the user is asked about every file. Uploads: `select(tab, ref: <file input ref>, values: [absolute file paths])`; the driver
     /// answers WebKit's open panel (`AgentDriverHooks.openPanel`) only with files that resolve (symlinks resolved,
-    /// standardized) inside one of these folders.
+    /// standardized) inside one of these folders, or that the user allowed for this upload.
     var uploadFolders: (@MainActor (AgentTabID) -> [URL])? { get set }
+}
+
+/// What a name given in place of a ref is looked up for.
+nonisolated enum AgentNameUse: Sendable {
+    case element
+    /// Text or a value goes into it.
+    case field
+    /// Something is only read or looked at: a part of the page counts too (`main`, `region "Results"`).
+    case area
+
+    init(_ tool: AgentTool) {
+        switch tool {
+        case .type, .fill, .select: self = .field
+        case .read, .screenshot, .inspect: self = .area
+        default: self = .element
+        }
+    }
 }
 
 extension AgentDriving {
@@ -131,7 +148,7 @@ extension AgentDriving {
         try await batch(tab, steps: steps, allowedFrameOrigins: allowedFrameOrigins)
     }
 
-    func named(_ name: String, field: Bool, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
+    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
         AgentRef(rawValue: name)  // a driver that can't look names up judges it as it is
     }
 
@@ -173,6 +190,9 @@ protocol AgentSessionHandle: AnyObject {
     func perform(_ step: AgentStep) async throws -> AgentToolResult
     /// (2026-12-22) Whether reading the page now in `tab` (nil = the current one) needs no question to the person.
     func mayReadWithoutAsking(_ tab: AgentTabID?) -> Bool
+    /// (2026-12-23) Opens the address of the page the user is looking at in a first tab of the session's own, when opening
+    /// and reading it needs no question. Nil: it would (or the session has a tab, or there is no such page).
+    func openUsersAddress() async throws -> AgentActionReply?
 }
 
 /// Read-only view of grants (Settings ▸ Agents lists them; the bridge words its errors with them). Grants are only

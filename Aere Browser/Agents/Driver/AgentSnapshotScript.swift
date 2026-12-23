@@ -1306,6 +1306,8 @@ const ROLE_WORDS = {
   clickable: ['generic'], icon: ['button', 'link', 'img', 'generic'], image: ['img', 'image'],
   menuitem: ['menuitem', 'menuitemcheckbox', 'menuitemradio'],
 };
+const PART_ROLES = new Set(['main', 'navigation', 'banner', 'contentinfo', 'complementary', 'search', 'form', 'region', 'article',
+  'group', 'table', 'grid', 'list', 'tabpanel', 'dialog', 'alertdialog']);
 const NAMED_FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'switch', 'radio',
   'spinbutton', 'slider', 'editable']);
 
@@ -1460,7 +1462,8 @@ function locateOnce(query, options) {
       ctx.inClickable = was;
     }
   };
-  collect(treeFor(root).root);
+  const tree = treeFor(root);
+  collect(tree.root);
 
   const roleFits = (c, role) => {
     if (!role) return true;
@@ -1498,6 +1501,17 @@ function locateOnce(query, options) {
       return { ref, text: (c.node ? describe(ref) : ref + ' text') + (context ? ' in:' + quote(context, 40) : '') };
     }), total: list.length, counter });
 
+  // (2026-12-23) A part of the page, for a read of only that: main, region "Results". Before a link that is called Main.
+  const part = options.area ? /^([a-z]+)(?:\s+["“](.+)["”])?$/i.exec(normalizeWhiteSpace(String(query))) : null;
+  const area = part && PART_ROLES.has(part[1].toLowerCase()) ? part[1].toLowerCase() : null;
+  if (area) {
+    const parts = [];
+    eachNode(tree.root, (node) => {
+      if (node.role === area && (!part[2] || fold(node.name || '') === fold(part[2]))) parts.push({ node, el: node.el, role: area, names: [] });
+    });
+    if (parts.length) return answer(parts);
+  }
+
   // Only the whole name counts: Send isn't Don't send, Delete isn't Undelete. What merely contains it is offered below.
   let elsewhere = [];
   for (const option of wanted.options) {
@@ -1508,16 +1522,40 @@ function locateOnce(query, options) {
     if (found.length) return answer(found);
     if (!elsewhere.length) elsewhere = named;
   }
+  // (2026-12-23) Two ways a name copied or remembered from a read differs from the whole one: cut where the read cut it
+  // ("Lena Vogt Nov 4 Re: Kontor …"), or without the count behind it (Load more (10 remaining)). Only when one has it.
+  const isCut = (name) => /…$/.test(name) && fold(name).length >= 20;
+  // Only a count, and only behind what shows more of something: Delete isn't "Delete (3 selected)".
+  const uncounted = (name) => /^(?:load|show|see|view|more)\b/.test(name)
+    ? name.replace(/\s*\(\d[\d.,]*(?:\s(?:remaining|more|left|new|unread|items?|results?))?\)$/, '') : name;
+  for (const option of wanted.options) {
+    const name = fold(option.name);
+    if (!name) continue;
+    const found = narrow(all.filter(c => roleFits(c, option.role) &&
+      c.names.some(n => isCut(option.name) ? n.startsWith(name) : n !== name && uncounted(n) === name)));
+    if (found.length === 1) return answer(found);
+  }
+  // main is the whole page where it has none.
+  if (area === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
   // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
   if (!options.field) {
     const name = fold(wanted.options[0].name);
     const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
     const texts = [];
-    for (let n = walker.nextNode(); n && texts.length < 40; n = walker.nextNode()) {
-      const el = n.parentElement;
-      if (el && fold(n.nodeValue || '') === name && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
+    // text "…" is how find writes them. Its words may stand in several parts of one line (Pipeline review, then 10:00).
+    const isText = !wanted.options[0].role || wanted.options[0].role === 'text';
+    const cut = isCut(wanted.options[0].name);
+    const says = (el) => textOf(el).some(t => cut ? t.startsWith(name) : fold(t) === name);
+    for (let n = walker.nextNode(); isText && n && texts.length < 40; n = walker.nextNode()) {
+      const own = fold(n.nodeValue || '');
+      if (!own || !(cut ? own.startsWith(name) || name.startsWith(own) : name.startsWith(own))) continue;
+      let el = n.parentElement;
+      for (let up = 0; el && own !== name && !says(el); up++, el = el.parentElement) {
+        if (el === root || up === 4 || textOf(el)[0].length > name.length + 40) { el = null; break; }
+      }
+      if (el && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
     }
-    const found = wanted.options[0].role ? [] : narrow(texts);
+    const found = isText ? narrow(texts) : [];
     if (found.length) return answer(found);
   }
   // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
@@ -1539,7 +1577,7 @@ let contentAwaited = null;
 const STILL_MS = 120;     // the page counts as filled in after this long without a change
 const FILLING_MS = 600;   // the most a page that only keeps changing gets
 const EMPTY_MS = 1000;    // the most a page with an empty main part gets
-const LOADING_WORDS = /^(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*$/i;
+const LOADING_WORDS = /^(?:(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*|searching\b[^.!?…]{0,40}(?:\.{3}|…))$/i;
 function looksLoading() {
   const root = D.body(document);
   if (!root) return false;
@@ -1766,6 +1804,7 @@ const api = Object.freeze({
   locate,
   fileText,
   contentPending,
+  looksLoading,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
   element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
   refFor: (el) => (el && D.nodeType(el) === 1 ? refFor(el, null) : null),

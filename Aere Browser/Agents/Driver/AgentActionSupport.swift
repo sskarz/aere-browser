@@ -8,12 +8,20 @@
 //    • `AgentGateObserver`: watches the navigation gate's questions and answers while an action runs, so the effect
 //      line can say "download of x.zip was denied" or "navigation to … was blocked". It wraps the hooks only for the
 //      duration of an action and puts them back afterwards; it never answers a question itself.
-//    • `AgentUploadPolicy`: which files an upload may use (inside a folder the user granted, symlinks resolved).
+//    • `AgentUploadPolicy`: which files an upload may use without asking (inside a folder the user granted, symlinks resolved).
 //    • Dialog helpers: which prompts block the page, how they read in an effect line.
 //
 
 import AppKit
 import Foundation
+
+/// Files on their way into a page's file field.
+nonisolated struct AgentArmedUpload {
+    var files: [AgentUploadPolicy.File]
+    /// The site the user allowed the files outside the shared folders for (nil: there are none).
+    var site: String?
+    var armedAt = Date()
+}
 
 /// What the actions remember for one attached tab. Lives in `AgentDriverTabState.actions`, so it goes with the tab's
 /// attachment (detach) and is purged when the tab closes.
@@ -21,7 +29,7 @@ import Foundation
 final class AgentActionsState {
     let dev = AgentDevData()
     /// Files the next file chooser of the page gets (armed by `select` on a file input, consumed by the open-panel hook).
-    var armedUpload: (urls: [URL], armedAt: Date)?
+    var armedUpload: AgentArmedUpload?
     /// The last upload answer: the files given, or why the page's request was refused.
     var uploadAnswer: String?
     /// The text typed for the pending `prompt()` dialog (accepted with Enter).
@@ -159,38 +167,51 @@ final class AgentGateObserver {
 nonisolated enum AgentUploadPolicy {
     static let maxFiles = 20
 
-    /// The files for `paths` when every one is an existing regular file (symlinks resolved, `..` removed) inside one of
-    /// `folders`; else a `.notGranted` / `.invalidArguments` error that says what to do.
-    static func validate(paths: [String], folders: [URL]) -> Result<[URL], AgentError> {
+    /// One file of an upload: its real path (symlinks resolved, `..` removed), and whether a folder the user shared holds it.
+    /// Any other file needs the user's OK first (`AgentDriveGuard.askUpload`).
+    struct File: Equatable {
+        var url: URL
+        var isShared: Bool
+        /// Which file it was, its size and when it was last changed: another one put in its place while the user was asked isn't
+        /// the one on the card.
+        var stamp: String
+
+        static func stamp(of url: URL) -> String {
+            let about = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
+            let changed = (about[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+            return [about[.systemNumber], about[.systemFileNumber], about[.size]].map { ($0 as? NSNumber)?.stringValue ?? "?" }
+                .joined(separator: " ") + " \(changed)"
+        }
+    }
+
+    /// The files for `paths` when every one is an existing regular file; else an error that says what to do.
+    static func files(at paths: [String], folders: [URL]) -> Result<[File], AgentError> {
         guard !paths.isEmpty, paths.count <= maxFiles else {
             return .failure(AgentError(code: .invalidArguments, message: "Upload 1 to \(maxFiles) files at a time.",
                                        nextStep: "Pass absolute file paths in `values`."))
         }
-        guard !folders.isEmpty else {
-            return .failure(AgentError(code: .notGranted, message: "No folder is shared with agents for uploads.",
-                                       nextStep: "Ask the user to share a folder in Settings ▸ Agents, then try again."))
-        }
         let roots = folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
-        var urls: [URL] = []
+        var files: [File] = []
         for path in paths {
-            guard path.hasPrefix("/") else {
-                return .failure(AgentError(code: .invalidArguments, message: "\(path) isn't an absolute path.",
-                                           nextStep: "Use the full path of a file in a shared folder."))
+            guard path.hasPrefix("/"), !path.contains("\0") else {
+                return .failure(AgentError(code: .invalidArguments, message: "\(AgentUntrustedText.line(path, limit: 200)) isn't an absolute path.",
+                                           nextStep: "Use the file's full path."))
             }
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
-            let inside = roots.contains { root in url.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
-            guard inside else {
-                return .failure(AgentError(code: .notGranted,
-                                           message: "\(url.lastPathComponent) isn't inside a folder shared with agents.",
-                                           nextStep: "Ask the user to share the folder (Settings ▸ Agents), or pick a file from a shared one."))
-            }
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
                 return .failure(AgentError(code: .invalidArguments, message: "\(url.lastPathComponent) isn't a file that exists.",
                                            nextStep: "Check the path; folders can't be uploaded."))
             }
-            urls.append(url)
+            files.append(File(url: url, isShared: roots.contains { url.path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") },
+                              stamp: File.stamp(of: url)))
         }
-        return .success(urls)
+        return .success(files)
+    }
+
+    /// Nobody can be asked about `file`.
+    static func notShared(_ file: URL) -> AgentError {
+        AgentError(code: .notGranted, message: "\(file.lastPathComponent) isn't inside a folder shared with agents.",
+                   nextStep: "Ask the user to share its folder (Settings ▸ Agents), or pick a file from a shared one.")
     }
 }
 

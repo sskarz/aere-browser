@@ -439,6 +439,13 @@ function caretPoint(el) {
     return mid;
   } catch { return null; }
 }
+// (2026-12-23) A field that answers typing with a list of its own (people, cities, search results), usually a moment later.
+function suggests(el) {
+  const has = (name, words) => words.test(el.getAttribute(name) || '');
+  if (el.closest('[role=combobox]') || has('aria-autocomplete', /^(?:list|both)$/i) || has('aria-haspopup', /^listbox$/i)) return true;
+  if (String(el.type || '').toLowerCase() === 'search' || has('role', /^searchbox$/i)) return true;
+  return /\b(?:search|find|filter)\b/i.test((el.getAttribute('placeholder') || '') + ' ' + nameOf(el));
+}
 async function afterText(ref, tail, before, base) {
   arm();
   const el = A.element(ref);
@@ -455,7 +462,7 @@ async function afterText(ref, tail, before, base) {
     }
   }
   const text = readText(el);
-  return { ok: true, value: (type === 'password' || secretKind(el)) ? null : text.slice(0, 200), length: text.length, type, fallback: !!fallback, inputs: Object.assign({}, cnt), caret: caretPoint(el) };
+  return { ok: true, value: (type === 'password' || secretKind(el)) ? null : text.slice(0, 200), length: text.length, type, suggests: suggests(el), fallback: !!fallback, inputs: Object.assign({}, cnt), caret: caretPoint(el) };
 }
 
 // ---- dragging (2026-12-22) ----
@@ -581,9 +588,9 @@ function awaitInput(base, which, ms) {
     return { got: which === 'key' ? cnt.keyup > base.keyup : cnt.mouseup > base.mouseup, inputs: Object.assign({}, cnt) };
   });
 }
-async function settle(quiet, cap, quick) {
+async function settle(quiet, cap, quick, first) {
   arm(); holds++;
-  try { return await settleNow(quiet, cap, +quick || 0); } finally {
+  try { return await settleNow(quiet, cap, +quick || 0, +first || 0); } finally {
     holds--;
     // The action is over: back to idle watching (the next call arms again).
     if (holds === 0) { if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; } watching = 'idle'; }
@@ -593,16 +600,22 @@ async function settle(quiet, cap, quick) {
 // `quick` > 0, also done once `quick` ms have passed with no DOM change since the settle began and no sign of a
 // navigation in the last second: an action whose effect was immediate (a checkbox, a typed value, a menu its handler
 // opened at once) doesn't wait out the full quiet window. A page that changes during those first ms gets the full rule.
-function settleNow(quiet, cap, quick) {
+// (2026-12-23) With `first` > 0 (typed into a field that suggests) the page gets that long to begin to change: these lists
+// follow a pause in the typing, so the reply showed what the list had held before. One that says it is loading is waited for.
+function settleNow(quiet, cap, quick, first) {
   const start = now();
   seenStyle = new WeakSet();
   return new Promise((resolve) => {
     const tick = () => {
       const t = now();
       const idle = t - lastAt;
+      if (first > 0 && t - start < cap) {
+        if (lastMutAt < start && t - start < first) return void setTimeout(tick, Math.max(3, Math.min(20, first - (t - start))));
+        if (idle >= quiet && A.looksLoading()) return void setTimeout(tick, 50);
+      }
       if (idle >= quiet) return resolve({ epoch, waited: Math.round(t - start), capped: false });
       if (t - start >= cap) return resolve({ epoch, waited: Math.round(t - start), capped: true });
-      const stillQuick = quick > 0 && lastMutAt < start && t - navHintAt > 1000;
+      const stillQuick = quick > 0 && !first && lastMutAt < start && t - navHintAt > 1000;
       if (stillQuick && t - start >= quick) {
         return resolve({ epoch, waited: Math.round(t - start), capped: false, quick: true });
       }
