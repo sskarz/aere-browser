@@ -28,11 +28,11 @@ enum AgentInputHosting {
     }
 
     static func host(_ tab: WebKitTab) {
-        guard !tab.isClosed, tab.isAgentControlled, let webView = tab.webView, webView.window == nil else { return }
+        guard !tab.isClosed, tab.isAgentControlled, let webView = tab.webView, webView.shownWindow == nil else { return }
         if let controller = AgentSessionManager.shared.windows.controllers.first(where: { canSelect(tab, in: $0) }) {
             controller.selectTab(id: tab.id)
             controller.window?.contentView?.layoutSubtreeIfNeeded()
-            if tab.webView === webView, webView.window != nil {
+            if tab.webView === webView, webView.shownWindow != nil {
                 WebKitTab.ignoreWindowOcclusion(webView)
                 return
             }

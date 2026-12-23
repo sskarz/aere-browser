@@ -30,7 +30,7 @@ enum AgentWatchMode {
 
     /// True when a person can see `tab`'s live page right now (see the file comment).
     static func isInFront(_ tab: WebKitTab) -> Bool {
-        guard let view = tab.webView, let window = view.window else { return false }
+        guard let view = tab.webView, let window = view.shownWindow else { return false }
         if window is AgentMonitorPanel {
             let monitor = AgentMonitorController.shared
             return !monitor.isFolded && monitor.lentWebView === view && view.superview === monitor.lensView

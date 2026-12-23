@@ -363,7 +363,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // it, nor while it is the session's current tab), and never while its web view is in a visible window (the
         // monitor's lens, the off-screen input host, a window that shows it).
         guard let webView, !isClosed, !isHostedInMiniplayer, state.pendingPrompt == nil, state.agentAllowsSleep(),
-              !(state.agentControl != nil && webView.window?.isVisible == true) else {
+              !(state.agentControl != nil && webView.shownWindow?.isVisible == true) else {
             completion(false)
             return
         }
@@ -2445,7 +2445,7 @@ extension WebKitTab: WKUIDelegate {
         // (M18) Uploads in an agent-controlled tab are answered by the driver (granted folders only).
         if isAgentControlled, let answer = AgentDriverHooks.openPanel,
            answer(self, parameters, frame, completionHandler) { return }
-        engine.presentOpenPanel(parameters, for: webView.window, completion: completionHandler)
+        engine.presentOpenPanel(parameters, for: webView.shownWindow, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,

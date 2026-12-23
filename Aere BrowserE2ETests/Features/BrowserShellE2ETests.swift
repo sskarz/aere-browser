@@ -527,12 +527,12 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let otherTab = try await openTabAndWait(fixtureURL("/page-b"))
         let browser = try browser
         XCTAssertEqual(browser.tabs.first?.id, otherTab.id, "New tabs land at the top of Today")
-        XCTAssertNil(formWebView.superview, "Background tab's web view is detached, not destroyed")
+        XCTAssertNil(formWebView.shownWindow, "Background tab's web view is out of sight, not destroyed")
 
         XCTAssertTrue(driver.pressElement(identifier: "aere.tabRow.\(formTab.id.uuidString)", in: window))
         XCTAssertEqual(browser.selectedTabID, formTab.id)
         XCTAssertTrue(try webView(of: formTab) === formWebView, "Same WKWebView instance after switching back")
-        XCTAssertNotNil(formWebView.superview)
+        XCTAssertNotNil(formWebView.shownWindow)
         let value = try await evaluateJavaScript("document.getElementById('name-input').value", in: formWebView) as? String
         XCTAssertEqual(value, "SafeValue", "Form state survives the switch")
         let tokenAfter = try await text("#load-token", in: formTab)

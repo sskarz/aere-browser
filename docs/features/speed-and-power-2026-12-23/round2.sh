@@ -56,9 +56,8 @@ speed() {   # Speedometer with Aere's data kept, so its ad lists are ready befor
     --settle 60 --expect-fps 60 --benchmarks speedometer --browsers "$browser" --plan speedometer:1; }
 for part in ${PARTS:-newtab switch speed power}; do
   case "$part" in
-    newtab) abba newtab none warm ;;
-    # `dropview` off is the new behaviour: the last page stays in the window.
-    switch) abba switch none dropview && switch 5 dropview && switch 6 none && switch 7 none chrome && switch 8 none safari ;;
+    newtab) newtab 1 none && newtab 2 none ;;
+    switch) abba switch none keep && switch 5 keep && switch 6 none && switch 7 none chrome && switch 8 none safari ;;
     speed) # Whenever the kept data was wiped (this script or another chunk did), an uncounted run gets the lists again.
            rm -rf "$OUT/speed-r0-none.done" "$OUT/speed-r0-none"
            zsh "$H/cleanup-bench-app.sh" >> "$OUT/run.log" 2>&1

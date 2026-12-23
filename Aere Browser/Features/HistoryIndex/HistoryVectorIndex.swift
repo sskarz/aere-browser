@@ -163,7 +163,7 @@ final class HistoryVectorIndex {
         dwellTasks[itemID] = nil
         guard settings().aiFeatureEnabled(.historySearch), settings().aiFeatureEnabled(.historyPageText) else { return }
         // Still the page the user stayed on, shown on screen.
-        guard let webTab = tab as? WebKitTab, webTab.state.url == url, webTab.webView?.window != nil,
+        guard let webTab = tab as? WebKitTab, webTab.state.url == url, webTab.webView?.shownWindow != nil,
               isSelectedAndShown(itemID: itemID) else { return }
         if AIPolicy.powerRestriction(for: .automatic, ai().powerSnapshot) != nil {
             blockedByPowerCount += 1

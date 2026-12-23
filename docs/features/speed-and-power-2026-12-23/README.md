@@ -2,7 +2,22 @@
 
 The owner asked for every area where Aere is behind to be looked at. Seven code readings (power, new tabs, tab switching,
 Speedometer, page loads, wakeups, the benchmark itself) came first. This page keeps what they found, what was changed, and
-what is still a guess. Numbers from the Mac mini are added once they exist.
+what is still a guess. The numbers are from the Mac mini (M5 Pro) on December 23.
+
+## Results
+
+| | Aere before | Aere now | Chrome | Safari |
+|---|---|---|---|---|
+| Tab switch, page fully shown (median of 60) | 120 ms | 96 ms | | |
+| Tab switch, page first seen (median; slowest) | 89 ms; 165 | 64 ms; 85 | 69 ms; 78 | 96 ms; 182 |
+| Tab switches slower than 100 ms | 24 of 60 | 0 of 60 | | |
+| Speedometer 3.1 | 58.7 (December 22) | 61.5 | 61.4 (December 22) | 62.3, see below |
+
+- Chrome and Safari are one run of 20 switches each. Every tab time carries about 55 ms of screen recording delay.
+- Tab switch "now" was measured with the trial version of the change.
+- Speedometer: most of the gain is the first round's, and that Aere's ad lists were ready before the test began. Safari's
+  three runs count as provisional: its page drew 30 frames a second, not 60.
+- New tabs: no change this round (141 ms).
 
 ## Changed
 
@@ -15,9 +30,12 @@ what is still a guess. Numbers from the Mac mini are added once they exist.
   matching took about 4.5 ms on that machine.
   One intended difference: an address with a user name (`https://example.com:x@other.site/`) no longer counts as
   example.com for an exception (once the index is there).
-- **A web process starts when the Command Bar opens for a new tab** (`WebKitTabEngine.prewarmForNewTab`). Each tab has its
-  own process pool (lesson #263), so every new tab started a process after Return. The bar's process waits up to 30 s for
-  a page, is taken by the next web view, and isn't started while memory is short.
+- **The page left last stays in the window, hidden** (`WebViewHostContainerView.keepReady`). WebKit holds up the app for a
+  page that comes back into a window until the page's process, slowed down while hidden, has drawn it
+  (`WebPageProxy::dispatchActivityStateChange`); a page that was only hidden is shown at once. One page per window, for a
+  minute at most; it goes at once when it loads something else, when the card changes size or shows a Split View, a
+  Sketchbook or another Space, and when memory is short. An agent's page is never kept. Code that asks whether a page is on
+  screen or free asks `shownWindow`, which is nil for a kept page.
 - **The benchmark's keys come from one process** (`bbtool alternate`). It used to start a helper for every key press, which
   cost more CPU than the switch it asked for, and gave about 1.6 switches a second, not 2.
 - **The power suite measures the keys alone** (`switch-none`: Shift at the same pace, before and after), idles before and after, and keeps every
@@ -25,25 +43,29 @@ what is still a guess. Numbers from the Mac mini are added once they exist.
 - **Tab timings also have `fullMs`**, the frame where the fade is over. `ms` is the frame where the page's pixels first
   read as its colour, partway through a fade.
 
+## Tried and left out
+
+- **A web process started when the Command Bar opens for a new tab.** The page drew its first frame 12 ms sooner, but the tab
+  was there no sooner (141 ms with it, 141 and 146 without). Not worth a process that is often thrown away.
+- **Pages without the swipe's `wheel` listener.** Speedometer 61.9 instead of 61.5. The back / forward swipe needs it.
+- **No ad blocking.** Speedometer 63.1. That is what blocking costs there, after the work of December 9.
+
 ## Trial switches
 
 `probe-switches.patch` (never merged) adds `--perf-off=` to a throwaway build. It has the ones of the first round, and:
 
 | Switch | Off means |
 |---|---|
-| `warm` | no process started for the Command Bar |
 | `siterules` | every page rule tested, as before |
 | `swipe` | no `wheel` listener in pages: Speedometer may pay for it, because WebKit keeps event regions for pages that have one |
-| `dropview` | the last page stays in the window, hidden, for up to a minute instead of being taken out |
+| `keep` | the page left last leaves the window at once, as before |
 
-`round2.sh` runs new tabs (`warm`), tab switches (`dropview`, with Chrome and Safari beside), Speedometer (`swipe`,
+`round2.sh` runs new tabs, tab switches (`keep`, with Chrome and Safari beside), Speedometer (`swipe`,
 `blocking`, with Safari beside, Aere's data kept) and power (Aere, Chrome, Safari, then the other way round).
 
 ## What the readings found, not acted on yet
 
-- **Tab switching.** About half of Aere's switches are as fast as Chrome's; the others lose about 50 ms inside WebKit, which
-  lets a hidden page's process rest and waits for it again when its view returns to the window. `dropview` tests a way
-  around part of that.
+- **Tab switching.** A switch to any page but the one left last still waits for WebKit as before.
 - **Power while switching.** Beyond the fade and the rounded corners (0.09 W together) no large drawing cost was found. Most
   of the gap of December 22 was gone the night after with the same code, so it may have been the order of the runs. If
   switching costs less than 0.1 W more than Chrome's with the keys taken off, there is nothing left to look for.

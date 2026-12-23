@@ -6408,3 +6408,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CloudKitSyncTransport.handleEvent`, `.fetchedDatabaseChanges`.
 - **Fix / Mitigation:** The event only makes Aere read the zone from its start. That read says whether it is gone.
 - **Verification:** By hand against real iCloud.
+
+### 2376. Every other switch back to a tab took twice as long (2026-12-23)
+- **Area:** Tab switch, WebKit
+- **Symptom:** Going back and forth between two tabs, 24 of 60 switches took 100 to 165 ms; Chrome's took 52 to 78.
+- **Root Cause:** The page that is left was taken out of the window. When such a page returns, WebKit blocks the app until the page's process, slowed down while hidden, has drawn it. That wait depends on "in a window", not on "visible".
+- **Files / Symbols:** `WebViewHostContainerView.keepReady`, `AereWebView.isKeptReady`, `WKWebView.shownWindow`.
+- **Fix / Mitigation:** The page left last stays in the window in a hidden view until something else needs the place, or a minute has passed. Everything that read `webView.window` as "on screen" or "free" reads `shownWindow`.
+- **Verification:** `MotionE2ETests.testTabSwitchGhostCrossfadesLandsAndNeverPilesUp` (the page left last stays ready); `round2.sh`, `PARTS=switch`.

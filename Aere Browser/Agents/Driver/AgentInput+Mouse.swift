@@ -16,7 +16,7 @@ extension AgentInput {
 
     private static func mouse(_ type: NSEvent.EventType, at point: CGPoint, in webView: WKWebView, number: Int, clicks: Int = 1,
                               pressure: Float = 0) -> NSEvent? {
-        guard let window = webView.window else { return nil }
+        guard let window = webView.shownWindow else { return nil }
         return NSEvent.mouseEvent(with: type, location: webView.convert(point, to: nil), modifierFlags: [],
                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                   context: nil, eventNumber: number, clickCount: clicks, pressure: pressure)

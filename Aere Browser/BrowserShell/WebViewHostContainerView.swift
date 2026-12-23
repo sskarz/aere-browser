@@ -102,11 +102,12 @@ final class WebViewHostContainerView: NSView {
         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
         let page = FirstView(of: tab)
         var outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
-        if outgoing != nil, let covering, covering.superview == nil {
+        if outgoing != nil, let covering, covering.shownWindow == nil {
             outgoing = covering === tab?.contentView ? nil : covering
         }
         removeEasel()
         showPrimary(tab)
+        if tab == nil { dropKeptPage() }
         if isTransitioning { paintBackdrop() }
         if let outgoing, let tab { beginTabBlend(from: outgoing, to: tab, page: page) }
     }
@@ -119,6 +120,7 @@ final class WebViewHostContainerView: NSView {
     /// (M6) Shows an Easel canvas full-card (the selected tab's web view is detached, like a tab switch).
     func show(easel view: NSView) {
         finishTabBlend()
+        dropKeptPage()
         landSplitCollapse()
         // (2026-12-17) A slide to an empty Space has the start page lent out: a refresh meanwhile must not take it back
         // under the Sketchbook (the incoming side would turn to the bare face until landing).
@@ -192,6 +194,7 @@ final class WebViewHostContainerView: NSView {
     /// Shows a Split View: `layout.tabs` side by side, `layout.focusedIndex` marked as the focused pane.
     func showSplit(_ layout: SplitContainerView.Layout) {
         finishTabBlend()
+        dropKeptPage()
         // (Ink spring) The page that fills the card is one of the panes: the split opens around it.
         let moves = splitChangesMove
         var opening: SplitContainerView.Opening?
@@ -238,7 +241,10 @@ final class WebViewHostContainerView: NSView {
             // The page panes always fill the card, also on every frame of a sidebar collapse: the page's moving edge
             // is the card's moving edge (page-edge-collapse.md).
             let content = clipView.bounds
-            if primaryPane.frame.size != content.size { landSplitCollapse() }
+            if primaryPane.frame.size != content.size {
+                landSplitCollapse()
+                dropKeptPage()  // its picture has the old size
+            }
             let pushed = content.offsetBy(dx: spaceOutgoingOffset, dy: 0)
             setContentFrame(primaryPane, pushed)
             setContentFrame(splitView, pushed)
@@ -299,6 +305,7 @@ final class WebViewHostContainerView: NSView {
                         borrowing restView: NSView? = nil, split: SplitContainerView.Layout? = nil) -> Bool {
         endSpacePreview()
         finishTabBlend()
+        dropKeptPage()
         landSplitMotion()
         hasSpacePush = true
         spacePushesBegun += 1
@@ -314,7 +321,7 @@ final class WebViewHostContainerView: NSView {
         previewPane.frame = clipView.bounds.offsetBy(dx: CGFloat(spacePreviewDirection) * clipView.bounds.width, dy: 0)
         clipView.addSubview(previewPane, positioned: .above, relativeTo: nil)
         var live = false
-        if let tab, let web = tab.contentView as? WKWebView, web.window == nil {
+        if let tab, let web = tab.contentView as? WKWebView, web.shownWindow == nil {
             spacePreviewTab = tab
             spacePreviewWebView = web
             spacePreviewsBegun += 1
@@ -326,7 +333,7 @@ final class WebViewHostContainerView: NSView {
             web.beginBackdrop(fallback: cold ? face.resolved(dark: dark) : nil)
             live = true
         } else if let split, split.tabs.count > 1,
-                  split.tabs.allSatisfy({ ($0.contentView as? WKWebView).map { $0.window == nil } ?? false }) {
+                  split.tabs.allSatisfy({ ($0.contentView as? WKWebView).map { $0.shownWindow == nil } ?? false }) {
             // (2026-12-17, no pop-in) A Split View target: its panes, live, in a split of the push's own. Landing's
             // `showSplit` moves each web view into the card's split (the same views: nothing reloads).
             let preview = previewSplit
@@ -698,7 +705,7 @@ final class WebViewHostContainerView: NSView {
         CATransaction.commit()
         if !blend.outgoingIsLeaving, blend.outgoing.superview === blendGhost {
             blend.outgoing.autoresizingMask = blend.outgoingMask
-            blend.outgoing.removeFromSuperview()
+            if !keepReady(blend.outgoing) { blend.outgoing.removeFromSuperview() }
         }
         if blend.outgoingIsLeaving {
             // (#923) We are inside AppKit's removal of the leaving web view (`willRemoveSubview`): hiding the ghost now
@@ -713,6 +720,66 @@ final class WebViewHostContainerView: NSView {
             blendGhost.isHidden = true
         }
         tabBlendsFinished += 1
+    }
+
+    // MARK: The page left last (going back to it)
+
+    /// (Speed round 2, 2026-12-23) WebKit holds up the whole app for a page that comes back into a window until the page's
+    /// process, slowed down while hidden, has drawn it: 50 ms and more on every other switch. A page that is only hidden
+    /// has its picture still. So the page left last stays in the window for a while, hidden. One page per window; WebKit
+    /// slows it down like any background tab.
+    private(set) weak var keptPage: AereWebView?
+    private var keptPageDrop: DispatchWorkItem?
+    static let keptPageLife: TimeInterval = 60
+    private lazy var keptHost: PassthroughView = {
+        let host = PassthroughView()
+        host.isHidden = true
+        host.setAccessibilityHidden(true)
+        host.onSubviewRemoved = { [weak self] view in
+            (view as? AereWebView)?.isKeptReady = false
+            guard let self, self.keptPage === view else { return }
+            self.keptPage = nil
+            self.keptPageDrop?.cancel()
+            self.keptPageDrop = nil
+        }
+        clipView.addSubview(host, positioned: .below, relativeTo: nil)
+        return host
+    }()
+
+    /// Keeps the page that just left the card. False: it leaves the window, as every page before it.
+    private func keepReady(_ page: WKWebView) -> Bool {
+        guard let page = page as? AereWebView, let tab = page.tab, !tab.isClosed, window != nil,
+              page.pageWasInWindow, page.fullscreenState == .notInFullscreen,
+              // An agent's page goes where its input and the monitor need it, a miniplayer's to the miniplayer.
+              !tab.isAgentControlled, !tab.isHostedInMiniplayer,
+              !isTransitioning, !hasSpacePush,
+              AereAppController.shared.memoryPressure.level == .normal else { return false }
+        dropKeptPage()
+        // As when it leaves the window: no keyboard, no card of the page's.
+        if let window, let focus = window.firstResponder as? NSView, focus.isDescendant(of: page) { window.makeFirstResponder(nil) }
+        tab.webViewDidLoseFocus()
+        keptHost.frame = primaryPane.frame
+        page.isKeptReady = true
+        keptPage = page
+        keptHost.addSubview(page)
+        let drop = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dropKeptPage() } }
+        keptPageDrop = drop
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.keptPageLife, execute: drop)
+        // (#2343) Another window may show this tab without its page.
+        AereAppController.shared.pageMayBeFree(tab)
+        return true
+    }
+
+    /// The kept page leaves the window, like every other background tab's.
+    func dropKeptPage() { keptPage?.removeFromSuperview() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // (Private lock) Out of the window with everything in it. Not in the middle of AppKit's own move (#923).
+        guard window == nil, keptPage != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { if self?.window == nil { self?.dropKeptPage() } }
+        }
     }
 
     // MARK: Sidebar transition (smooth sidebar collapse #460-#469, page edge #500-#509)
@@ -738,6 +805,7 @@ final class WebViewHostContainerView: NSView {
     /// view.
     func beginTransition() {
         finishTabBlend()
+        dropKeptPage()
         landSplitMotion()
         isTransitioning = true
         // (#466, #635) The card's edge artwork is not redrawn on every frame of the movement: its strips keep their
@@ -879,7 +947,8 @@ final class TabPaneView: FlippedView {
 
     /// (#2343) The pane shows `tab`, but its page was taken out and is in no view now: `show(tab:)` puts it back.
     func isMissingPage(of tab: BrowserTabHandle) -> Bool {
-        isActive && hostedTab === tab && tab.contentView.map { $0.superview == nil } == true
+        isActive && hostedTab === tab
+            && tab.contentView.map { $0.superview == nil || ($0 as? AereWebView)?.isKeptReady == true } == true
     }
 
     /// Releases the hosted web view / start page and stops watching the tab.

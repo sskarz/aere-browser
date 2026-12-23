@@ -480,10 +480,10 @@ Details and every number: `docs/features/m17-performance.md`. No schema change, 
 - **One suggestion card.** `SuggestionsLayer`, `SuggestionsCard` and `SuggestionRowView` (`BrowserShell/SuggestionsLayer.swift`) are generic over a kind per feature: identifiers, sizes, and when the 0.5 s click guard re-arms. The old password and address names remain as typealiases.
 - **Background tabs.**
   - A tab that isn't selected is not in any window, so WebKit treats it as a hidden page: no rendering, and DOM timers aligned to 1 s.
+  - One exception: the page left last stays in its window for up to a minute, in a hidden view (`WebViewHostContainerView.keepReady`), so going back to it doesn't wait for WebKit. It is a hidden page to WebKit too. Ask `WKWebView.shownWindow`, not `window`, whether a page is on screen or free to be shown elsewhere.
   - `WebKitTabEngine.enableHiddenPageTimerBackoff` turns on the private `_hiddenPageDOMTimerThrottlingAutoIncreases` (Safari does too), so that alignment keeps growing while the tab stays hidden. It is guarded with `responds(to:)`.
 - **Launch.**
   - `WebKitTabEngine.prewarmWebProcess()` runs in `applicationWillFinishLaunching` for real launches only. It starts a web process in a pool that only the first web view takes, because sharing one pool across all tabs changed process reuse after crashes (#263).
-  - The Command Bar starts one the same way when it opens for a new tab (`prewarmForNewTab()`); without a page it is dropped after 30 s.
   - `BrowserWindowController(…, wakesSelection: false)` and `restoreWindows(_:wakesSelections:)` keep a launch from a link from loading the old selection before the link. Restored selections wake 0.5 s later (`deferredRestoreWakeDelay`).
   - Most of the remaining launch time is before Aere's code runs (dyld, AppKit, SwiftUI scene setup).
 - **Release binary.** Dead-code stripping and symbol stripping are on for Release only, and the dSYM is still produced.

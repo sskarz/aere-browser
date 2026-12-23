@@ -1,5 +1,5 @@
 diff --git a/Aere Browser/BrowserShell/WebViewHostContainerView.swift b/Aere Browser/BrowserShell/WebViewHostContainerView.swift
-index 9b44583b..35137ac5 100644
+index 2a7a0de6..b1c4841c 100644
 --- a/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
 +++ b/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
 @@ -101,7 +101,7 @@ final class WebViewHostContainerView: NSView {
@@ -8,10 +8,10 @@ index 9b44583b..35137ac5 100644
          let page = FirstView(of: tab)
 -        var outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
 +        var outgoing = suppressNextTabBlend || PerfProbe.isOff("blend") ? nil : outgoingPageForBlend(to: tab)
-         if outgoing != nil, let covering, covering.superview == nil {
+         if outgoing != nil, let covering, covering.shownWindow == nil {
              outgoing = covering === tab?.contentView ? nil : covering
          }
-@@ -595,7 +595,7 @@ final class WebViewHostContainerView: NSView {
+@@ -602,7 +602,7 @@ final class WebViewHostContainerView: NSView {
              startFade(after: Self.blendPaintGrace)
          case .empty:
              // A fast page is there within the grace, and the empty card never shows between the two.
@@ -20,44 +20,16 @@ index 9b44583b..35137ac5 100644
              primaryPane.isPassive = true
              startFade(after: Self.blendPaintGrace)
              startFadeOncePainted(tab)
-@@ -683,6 +683,27 @@ final class WebViewHostContainerView: NSView {
-         finishTabBlend()
-     }
- 
-+    /// PROBE `dropview` off: the last page stays in the window, hidden, so WebKit doesn't rebuild its place in it.
-+    private lazy var keptHost: PassthroughView = {
-+        let host = PassthroughView()
-+        host.isHidden = true
-+        host.setAccessibilityHidden(true)
-+        clipView.addSubview(host, positioned: .below, relativeTo: nil)
-+        return host
-+    }()
-+    private var keptDrop: DispatchWorkItem?
-+    private func keepInWindow(_ web: WKWebView) {
-+        keptHost.frame = primaryPane.frame
-+        for view in keptHost.subviews where view !== web { view.removeFromSuperview() }
-+        keptHost.addSubview(web)
-+        keptDrop?.cancel()
-+        let drop = DispatchWorkItem { [weak self] in
-+            MainActor.assumeIsolated { self?.keptHost.subviews.forEach { $0.removeFromSuperview() } }
-+        }
-+        keptDrop = drop
-+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: drop)
-+    }
-+
-     private func endTabBlend() {
-         guard let blend = tabBlend else { return }
-         tabBlend = nil
-@@ -698,7 +719,7 @@ final class WebViewHostContainerView: NSView {
-         CATransaction.commit()
-         if !blend.outgoingIsLeaving, blend.outgoing.superview === blendGhost {
-             blend.outgoing.autoresizingMask = blend.outgoingMask
--            blend.outgoing.removeFromSuperview()
-+            if PerfProbe.isOff("dropview") { keepInWindow(blend.outgoing) } else { blend.outgoing.removeFromSuperview() }
-         }
-         if blend.outgoingIsLeaving {
-             // (#923) We are inside AppKit's removal of the leaving web view (`willRemoveSubview`): hiding the ghost now
-@@ -1268,9 +1289,11 @@ private final class CardClipView: ScribbleDrawnView {
+@@ -749,7 +749,7 @@ final class WebViewHostContainerView: NSView {
+     /// Keeps the page that just left the card. False: it leaves the window, as every page before it.
+     private func keepReady(_ page: WKWebView) -> Bool {
+         guard let page = page as? AereWebView, let tab = page.tab, !tab.isClosed, window != nil,
+-              page.pageWasInWindow, page.fullscreenState == .notInFullscreen,
++              !PerfProbe.isOff("keep"), page.pageWasInWindow, page.fullscreenState == .notInFullscreen,
+               // An agent's page goes where its input and the monitor need it, a miniplayer's to the miniplayer.
+               !tab.isAgentControlled, !tab.isHostedInMiniplayer,
+               !isTransitioning, !hasSpacePush,
+@@ -1337,9 +1337,11 @@ private final class CardClipView: ScribbleDrawnView {
      override init(frame frameRect: NSRect) {
          super.init(frame: frameRect)
          wantsLayer = true
@@ -73,10 +45,10 @@ index 9b44583b..35137ac5 100644
  
      required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 diff --git a/Aere Browser/Engine/WebKitTabEngine.swift b/Aere Browser/Engine/WebKitTabEngine.swift
-index 6cf94ee4..9820f929 100644
+index f7c26b78..3bd030d7 100644
 --- a/Aere Browser/Engine/WebKitTabEngine.swift	
 +++ b/Aere Browser/Engine/WebKitTabEngine.swift	
-@@ -273,6 +273,8 @@ final class WebKitTabEngine: TabEngine {
+@@ -276,6 +276,8 @@ final class WebKitTabEngine: TabEngine {
          }
          configuration.applicationNameForUserAgent = Self.safariApplicationName
          configuration.preferences.isElementFullscreenEnabled = true
@@ -85,15 +57,6 @@ index 6cf94ee4..9820f929 100644
          configuration.preferences.isFraudulentWebsiteWarningEnabled = true
          // (2026-12-10 round 2) Page web views let WebKit ask for every window a script opens: `createWebViewWith` decides
          // (a gesture opens it, else the site's pop-up answer; `PopupBlocker`), so a blocked one can be shown and a
-@@ -426,7 +428,7 @@ final class WebKitTabEngine: TabEngine {
-     /// The Command Bar opened for a new tab: the page's web process starts while the address is typed, so Return doesn't
-     /// wait for it. Taken by the next web view like the launch's (`prewarmedPool`), else dropped after a while.
-     static func prewarmForNewTab() {
--        guard !AereLaunchOptions.current.isUITesting,
-+        guard !AereLaunchOptions.current.isUITesting, !PerfProbe.isOff("warm"),
-               AereAppController.shared.memoryPressure.level == .normal else { return }
-         if prewarmedPool == nil {
-             prewarmWebProcess()
 diff --git a/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift b/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift
 index a607164d..cb281873 100644
 --- a/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift	
@@ -134,7 +97,7 @@ index bd174403..ddd73503 100644
      }
  
 diff --git a/Aere Browser/Features/WebContent/WebContentServices.swift b/Aere Browser/Features/WebContent/WebContentServices.swift
-index 67c5c953..381a9d71 100644
+index 67c5c953..4c51b3da 100644
 --- a/Aere Browser/Features/WebContent/WebContentServices.swift	
 +++ b/Aere Browser/Features/WebContent/WebContentServices.swift	
 @@ -91,7 +91,7 @@ final class WebContentServices: WebContentConfigurator {
@@ -186,8 +149,8 @@ index 67c5c953..381a9d71 100644
 +
 +/// THROWAWAY perf probe (never merged): `--perf-off=` any of `freshskip` (new tabs fade in once painted), `blend` (no tab
 +/// fade), `clip` (square page corners), `extcss`, `cookies`, `blocking`, `rebuild` (page scripts kept across pages),
-+/// `hiddenrun` (hidden pages are suspended), `warm` (no process started for the Command Bar), `siterules` (every page rule
-+/// tested), `swipe` (no wheel listener in pages), `dropview` (the last page stays in the window, hidden).
++/// `hiddenrun` (hidden pages are suspended), `siterules` (every page rule
++/// tested), `swipe` (no wheel listener in pages), `keep` (the page left last leaves the window at once).
 +enum PerfProbe {
 +    static let off: Set<String> = {
 +        for arg in ProcessInfo.processInfo.arguments where arg.hasPrefix("--perf-off=") {

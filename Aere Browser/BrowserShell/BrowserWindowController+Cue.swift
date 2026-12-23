@@ -80,7 +80,7 @@ extension BrowserWindowController: CueActing {
     func cuePress(_ item: CuePageItem, in list: CuePageList,
                     stillWanted: @escaping () -> Bool) async -> CuePressResult {
         // Only the tab the list was read from, while it is still the one shown.
-        guard let tab = cueTab, tab.id == list.tabID, let webView = tab.webView, webView.window != nil else { return .gone }
+        guard let tab = cueTab, tab.id == list.tabID, let webView = tab.webView, webView.shownWindow != nil else { return .gone }
         guard abs(webView.magnification - 1) < 0.001 else { return .magnified }
         guard stillWanted() else { return .stopped }
         let place: [String: Any] = ["gen": list.generation, "i": item.index]
@@ -92,7 +92,7 @@ extension BrowserWindowController: CueActing {
         }
         // Esc, a tab switch or a pinch while the page answered: nothing is clicked.
         guard stillWanted() else { return .stopped }
-        guard (selectedTab as? WebKitTab) === tab, tab.webView === webView, webView.window != nil else { return .gone }
+        guard (selectedTab as? WebKitTab) === tab, tab.webView === webView, webView.shownWindow != nil else { return .gone }
         guard abs(webView.magnification - 1) < 0.001 else { return .magnified }
         let point = CGPoint(x: x * webView.pageZoom, y: y * webView.pageZoom)
         guard webView.bounds.insetBy(dx: 1, dy: 1).contains(point) else { return .failed }

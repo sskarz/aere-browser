@@ -1991,12 +1991,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         switch intent {
         case .newTab:
             commandBar.show(mode: .newTab, prefill: nil, over: window, anchor: anchor)
-            // Once the bar is up, so it never waits for this.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                MainActor.assumeIsolated {
-                    if self?.commandBar.isVisible == true { WebKitTabEngine.prewarmForNewTab() }
-                }
-            }
         case .splitPane:
             if selectedTab != nil, (currentSplitGroup?.itemIDs.count ?? 1) < SplitGroup.maxPanes {
                 commandBar.show(mode: .splitPane, prefill: nil, over: window, anchor: anchor)
