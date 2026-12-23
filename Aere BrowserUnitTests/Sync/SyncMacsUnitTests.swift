@@ -271,23 +271,69 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(c.backups, 0, "nothing was replaced, so no backup has to stay for a month")
     }
 
-    func testTurningOnAgainAfterTheCopyWasMadeAnewSendsEverything() async throws {
+    /// Bug class: a Mac that had joined keeps its own ids. The copy it makes anew has the same things under other names, so a
+    /// Mac that went on from where it was got every Space and profile twice.
+    func testTurningOnAgainAfterTheCopyWasMadeAnewJoinsIt() async throws {
         let (a, b) = try await pair()
         ["bread", "news"].forEach { a.pin($0) }
         rounds()
         await a.center.turnOff()
-        let problem = await b.center.deleteCloudCopy()
-        XCTAssertNil(problem)
-        _ = b.workspace.delete(try XCTUnwrap(b.item("news")).id)
-        try await b.turnOn()
+        try await makeAnew(b, without: "news")
         let backups = a.backups
         try await a.turnOn()
         rounds()
-        assertSame()
-        XCTAssertTrue(a.center.isOn)
+        assertEverythingOnce(a, b)
         XCTAssertEqual(a.backups, backups + 1)
-        XCTAssertEqual(a.keptBackups, 0, "it goes on from where it was: nothing here is replaced")
-        XCTAssertNotNil(b.item("news"))
+    }
+
+    /// Bug class: the copy was deleted and made again while this Mac wasn't looking, and only its change token is refused.
+    func testACopyMadeAnewUnnoticedTurnsSyncOffAndCanBeJoined() async throws {
+        let (a, b) = try await pair()
+        ["bread", "news"].forEach { a.pin($0) }
+        rounds()
+        a.transport.onlyTokensRunOut = true
+        try await makeAnew(b, without: "news")
+        let before = a.sidebar
+        a.sync()
+        XCTAssertFalse(a.center.isOn)
+        XCTAssertEqual(a.center.offReason, .copyDeleted)
+        XCTAssertEqual(a.sidebar, before, "nothing of the new copy is taken in unasked")
+        try await a.turnOn()
+        rounds()
+        assertEverythingOnce(a, b)
+    }
+
+    private func makeAnew(_ mac: SyncMac, without page: String) async throws {
+        let problem = await mac.center.deleteCloudCopy()
+        XCTAssertNil(problem)
+        _ = mac.workspace.delete(try XCTUnwrap(mac.item(page)).id)
+        try await mac.turnOn()
+    }
+
+    private func assertEverythingOnce(_ a: SyncMac, _ b: SyncMac, line: UInt = #line) {
+        assertSame(line: line)
+        for mac in [a, b] {
+            XCTAssertTrue(mac.center.isOn, line: line)
+            XCTAssertEqual(mac.center.waitingCount, 0, line: line)
+            XCTAssertNotNil(mac.item("news"), line: line)
+            XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned }.count, 2, line: line)
+            XCTAssertEqual(mac.workspace.visibleSpaces.count, 1, line: line)
+            XCTAssertEqual(mac.workspace.visibleProfiles.count, 1, line: line)
+            XCTAssertEqual(mac.center.macs.count, 2, "a Mac that joined anew is on the list once", line: line)
+        }
+    }
+
+    /// Bug class: a tab's new name waited until the person left Aere.
+    func testANameGivenToATabIsNotedByItself() async throws {
+        let (a, _) = try await pair()
+        let tab = a.pin("bread")
+        rounds()
+        // What the pin announced still waits its hour here; nothing after it would be looked at.
+        try await a.relaunch()
+        a.center.changeDelay = .zero
+        TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: tab)
+        let isWaiting = await waitUntil { a.center.waitingCount > 0 }
+        XCTAssertTrue(isWaiting)
     }
 
     /// Bug class: a database whose version was set back has the tables of the later steps already. Such a step has to pass over

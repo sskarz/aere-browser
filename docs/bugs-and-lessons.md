@@ -6385,7 +6385,31 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
 - **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.
 
-### 2373. A late answer could have met another question of the same agent (2026-12-23)
+### 2373. Sync said "Up to date" without having asked iCloud (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After a relaunch, or while Aere stayed in front, another Mac's changes didn't come, and the page said "Up to date". Leaving Aere and coming back brought them within a second.
+- **Root Cause:** `CKSyncEngine.fetchChanges()` asks iCloud only when a push or the engine's own coming-to-the-front event told it that there is something. Otherwise it returns at once, without an error. Aere also never registered for pushes, which CloudKit doesn't do for an app.
+- **Files / Symbols:** `CloudKitSyncTransport.readZone`, `SyncCenter.someTimePassed`.
+- **Fix / Mitigation:** Aere reads its zone itself, with its own change token, and says "Up to date" only after a real read. It registers for pushes and asks every five minutes in front. Reading past the engine also means doing what the engine does: checking whose iCloud it is before and after, and noticing that a copy was deleted and made anew when only the token is refused (`isAnotherCopy`). The engine sends by itself right after a launch, before anything was read, so it only gets something to send inside a round that has read the zone (`isSending`). Such a copy may have the same things under other ids, so sync turns off as after any deletion, and turning it on again joins it.
+- **Verification:** `testACopyMadeAnewUnnoticedTurnsSyncOffAndCanBeJoined`, and by hand against real iCloud; the pretend iCloud always answers and can't show this. CloudKit sends no push to the Mac that made the change, so two copies on one Mac can't show pushes.
+
+### 2374. After a conflict the agreed record waited for the next look (2026-12-23)
+- **Area:** Sync
+- **Symptom:** Two copies renamed the same Space; the merged record went out 80 seconds later.
+- **Root Cause:** The engine keeps a refused record on its list and sends it when macOS finds it convenient.
+- **Files / Symbols:** `CloudKitSyncTransport.sentRecords`, `syncNow`.
+- **Fix / Mitigation:** A conflict starts a round at once, at most five in a row. It runs outside the engine's own task: asking the engine for anything from inside one of its events isn't allowed.
+- **Verification:** By hand against real iCloud.
+
+### 2375. Sync turned itself off a second after it was turned on again (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After "Delete Copy", turning sync on again on the same Mac ended with "The copy in iCloud was deleted".
+- **Root Cause:** A `CKSyncEngine` without saved state is first told what happened before, the old zone's deletion included. Aere took that for a new one.
+- **Files / Symbols:** `CloudKitSyncTransport.handleEvent`, `.fetchedDatabaseChanges`.
+- **Fix / Mitigation:** The event only makes Aere read the zone from its start. That read says whether it is gone.
+- **Verification:** By hand against real iCloud.
+
+### 2390. A late answer could have met another question of the same agent (2026-12-23)
 - **Area:** Agents' questions, Your Machines
 - **Symptom:** None seen; found while planning the iPhone app. A question's id was `perm-1`, `perm-2` … and began again with every start of the agent.
 - **Root Cause:** The home Mac compares an answer with the chat, the question's id and the option's id. After a restart of the agent all three can be the same for a new question, so an answer pressed on another device before that could allow something else.
@@ -6393,7 +6417,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `perm-<run>-<number>`, with a random run. Lesson: an id that leaves the process has to be unique beyond it.
 - **Verification:** By reading; the case was not reproduced and has no test of its own.
 
-### 2374. The iPhone's SSH line died after a while, or crashed (2026-12-23)
+### 2391. The iPhone's SSH line died after a while, or crashed (2026-12-23)
 - **Area:** iPhone app, `PhoneSSHPipe`
 - **Symptom:** Against a real OpenSSH server the line ended at every change of session keys, and once ended the program with "Fatal access conflict".
 - **Root Cause:** swift-nio-ssh asks for the host key again at each change of keys; the code took the second time for another machine that came too late. And it opened the channel from inside that very question, while the handler was still working.
