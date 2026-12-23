@@ -41,7 +41,7 @@ struct AskScreen: View {
         }
         .onPaper()
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .principal) { PageTitle(title: link.project(project)?.name ?? "", line: link.thread(chat)?.title ?? link.name) } }
+        .toolbar { ToolbarItem(placement: .principal) { PageTitle(title: link.project(project)?.name ?? "", line: link.project(project)?.coordinator?.id == chat ? "On \(link.name)" : link.thread(chat)?.title ?? link.name) } }
         .watching(chat, on: link)
         .onChange(of: current, initial: true) { _, new in
             guard let new else { return }
@@ -77,6 +77,7 @@ struct AskScreen: View {
                 } else {
                     PermissionView(ask: PhoneAsk(shown, mac: link.name), who: who, place: link.project(project)?.folderLine ?? "", since: link.thread(chat)?.since, isOff: isOff,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, "It knows, and looks for another way.") })
+                        .id(shown.id)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -138,8 +139,23 @@ private struct PermissionView: View {
     let isOff: Bool
     let allow: (RemoteAsk.Option) -> Void
     let deny: (RemoteAsk.Option) -> Void
+    /// The end of what it wants was on screen once: only then it can be allowed.
+    @State private var isRead = false
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
+        // The buttons stand below the page, not over it: what they cover would count as seen.
+        VStack(spacing: 0) {
+            ScrollViewReader { page in
+                scroll
+                if !size.isAccessibilitySize { BottomBar { buttons { withAnimation { page.scrollTo(Self.end, anchor: .bottom) } } }.disabled(isOff) }
+            }
+        }
+    }
+
+    private static let end = "end"
+
+    private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 17) {
                 Text("Let \(who) \(ask.verb)?").font(.display).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
@@ -153,6 +169,7 @@ private struct PermissionView: View {
                         }
                     }
                 }
+                Color.clear.frame(height: 1).id(Self.end).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { if $0 { isRead = true } }
                 if ask.isCut {
                     Label("This is only the start of it. Read the rest and allow it on the Mac.", systemImage: "scissors").font(.subheadline.bold()).foregroundStyle(Color.signal)
                 }
@@ -167,19 +184,25 @@ private struct PermissionView: View {
                     if let since { GridRow { Text("Asked").soft(); Text(since, format: .relative(presentation: .named)).bold() } }
                 }
                 .font(.subheadline)
+                // Large letters: buttons that stay would leave no room to read.
+                if size.isAccessibilitySize { VStack(spacing: 10) { buttons {} }.disabled(isOff) }
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomBar {
-                ForEach(ask.allow, id: \.id) { option in
-                    Button { allow(option) } label: { Label(ask.allow.count == 1 ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)
-                }
-                if let option = ask.deny { Button("Don\u{2019}t Allow") { deny(option) }.buttonStyle(.ink) }
-                if ask.hasMoreOnTheMac, !ask.isCut { Text("\u{201C}Always allow\u{201D} can only be set on the Mac.").font(.small).soft() }
+    }
+
+    @ViewBuilder private func buttons(showRest: @escaping () -> Void) -> some View {
+        if !ask.allow.isEmpty, !isRead, !size.isAccessibilitySize {
+            Button("Show the Rest", action: showRest).buttonStyle(.inkPrimary)
+        } else {
+            ForEach(ask.allow, id: \.id) { option in
+                Button { allow(option) } label: { Label(ask.allow.count == 1 ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)
             }
-            .disabled(isOff)
+        }
+        if let option = ask.deny { Button("Don\u{2019}t Allow") { deny(option) }.buttonStyle(.ink) }
+        if ask.hasMoreOnTheMac, !ask.isCut {
+            Text("\u{201C}Always allow\u{201D} can only be set on the Mac.").font(.small).soft().fixedSize(horizontal: false, vertical: true)
         }
     }
 }

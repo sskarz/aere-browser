@@ -40,7 +40,7 @@ struct HomeScreen: View {
             }
             .padding(18)
         }
-        .refreshable { await macs.wake(); try? await Task.sleep(for: .seconds(1)) }
+        .refreshable { macs.wake(); try? await Task.sleep(for: .seconds(1)) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomBar(color: .moss) {
                 Button("New Message") { app.sheet = .write(to: nil) }.buttonStyle(.inkPrimary).disabled(!macs.links.contains { !$0.projects.isEmpty })

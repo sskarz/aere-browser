@@ -91,6 +91,8 @@ struct CodeView: View {
             }
         }
         .font(.code)
+        // The app's rounded letters win over a font's own design.
+        .fontDesign(.monospaced)
         .textSelection(.enabled)
         .background(Color.codeBack, in: .rect(cornerRadius: 11))
     }

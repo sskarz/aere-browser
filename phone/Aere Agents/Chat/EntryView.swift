@@ -111,7 +111,7 @@ private struct StepView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(PhoneText.step(tool)).foregroundStyle(tool.status == "failed" ? Color.signal : .inkSoft)
             if tool.title != PhoneText.step(tool), !tool.title.isEmpty {
-                Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).lineLimit(4).textSelection(.enabled)
+                Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }
             ForEach(Array((tool.changes ?? []).enumerated()), id: \.offset) { _, change in
                 DiffView(path: change.path, lines: PhoneDiffLine.lines(old: change.old, new: change.new), most: 30)
@@ -129,7 +129,7 @@ struct DiffView: View {
     var body: some View {
         let shown = lines.prefix(most ?? .max)
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: path).font(.system(.caption, design: .monospaced, weight: .bold))
+            Text(verbatim: path).font(.system(.caption, design: .monospaced, weight: .bold)).fontDesign(.monospaced)
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -140,7 +140,7 @@ struct DiffView: View {
                 }
                 if shown.count < lines.count { Text("\(lines.count - shown.count) more lines on the Mac").font(.small) }
             }
-            .font(.system(.caption, design: .monospaced))
+            .font(.system(.caption, design: .monospaced)).fontDesign(.monospaced)
             .padding(11)
             .background(Color.codeBack, in: .rect(cornerRadius: 11))
         }
