@@ -6224,3 +6224,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ProjectNewThreadCard.mouseDown` / `mouseUp`.
 - **Fix / Mitigation:** The card ends them itself, as `OverlayCardView` does. Lesson: a card that lies over a list must take both the press and the release.
 - **Verification:** `AgentPaneE2ETests.testClicksOnTheNewThreadCardStayOnTheCard`, and seven real clicks across the card in the play-test app.
+
+### 2351. A program that connected to the agent socket and hung up at once ended Aere (2026-12-22)
+- **Area:** Agent bridge, the listening socket
+- **Symptom:** Aere was gone, without a crash report or a question. launchd's log said "exited due to SIGPIPE". Every program of the same user could cause it by connecting to `aere.sock` and closing at once.
+- **Root Cause:** `SO_NOSIGPIPE` was set on the accepted socket. macOS refuses that (EINVAL) once the other side has hung up, as does `F_SETNOSIGPIPE`, so the first answer raised SIGPIPE.
+- **Files / Symbols:** `AgentBridgeListener.start`.
+- **Fix / Mitigation:** The listening socket has `SO_NOSIGPIPE`, and accepted sockets inherit it. Lesson: set it on the listener, and look at launchd's log when an app is gone without a crash report.
+- **Verification:** `AgentBridgeUnitTests.testACallerThatHungUpGetsASocketWithoutSIGPIPE`, and 200 connections closed at once against the play-test app.
