@@ -56,8 +56,11 @@ final class AppModel {
     private init() {
         let folder = URL.applicationSupportDirectory.appending(path: "Aere Agents", directoryHint: .isDirectory)
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
-        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlerts.service, group: PhoneAlerts.accessGroup), name: UIDevice.current.name))
+        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name))
         if UserDefaults.standard.bool(forKey: "demo") { demo = PhoneDemo.macs() }
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
+        }
         #if DEBUG
         if let name = UserDefaults.standard.string(forKey: "page") { Task { await show(name) } }
         #endif
@@ -137,7 +140,7 @@ final class AppModel {
     #endif
 
     /// A tap on an alert. The page asks the Mac itself and says so if the question is over.
-    func open(_ alert: RemoteAlert?) {
+    func open(_ alert: PhoneAlert?) {
         if demo != nil { stopLookingAround() }
         sheet = nil
         guard let alert, let place = macs.place(of: alert) else { path = []; return }

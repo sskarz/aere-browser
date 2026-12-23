@@ -19,8 +19,14 @@ final class PhoneAlertTests: XCTestCase {
                                                                         group: question == nil ? "working" : "needsYou", question: question.map { "\(chat.uuidString)|\($0)" })])
     }
 
-    @MainActor private func macs(_ mac: FakeMac) throws -> PhoneMacs {
-        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
+    @MainActor private func macs(_ mac: FakeMac, alerts: Bool = false) throws -> PhoneMacs {
+        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
+        var kept = PhoneMac(mac.link)
+        if alerts {
+            let key = mac.identity.alertKey(for: "phone")
+            mac[\.offer] = RemoteAlertOffer(isPossible: true, key: key)
+            kept.alertKey = key.name
+        }
         _ = keys.save(me.secret, as: "identity")
         _ = keys.save(key.secret, as: kept.keyName)
         mac[\.keys] = [key.publicLine]
@@ -31,8 +37,8 @@ final class PhoneAlertTests: XCTestCase {
         return PhoneMacs(file: file, world: mac.world(keys))
     }
 
-    private func alert(_ mac: FakeMac, ask: String = "perm-1", deny: String? = "no") -> RemoteAlert {
-        RemoteAlert(host: mac.identity.id, title: "t4, Grid", line: "Wants to run: ls", project: project, chat: chat, ask: ask, deny: deny)
+    private func alert(_ mac: FakeMac, ask: String = "perm-1", deny: String? = "no") -> PhoneAlert {
+        PhoneAlert(RemoteAlert(title: "t4, Grid", line: "Wants to run: ls", project: project, chat: chat, ask: ask, deny: deny), key: mac.identity.alertKey(for: "phone").name, id: "x")
     }
 
     /// Off, on, an alert that opens, off again: then its key is gone.
@@ -48,19 +54,19 @@ final class PhoneAlertTests: XCTestCase {
         let problem = await link.setAlerts(true, account: "a")
         XCTAssertNil(problem)
         XCTAssertTrue(link.hasAlerts)
-        let sent = alert(mac), sealed = RemoteSealedAlert(sent, id: "x-1", for: [mac.identity.alertKey(for: "other"), mac.identity.alertKey(for: "phone")]).data
-        let read = try XCTUnwrap(PhoneAlerts.open(sealed, id: "x-1", keys: mac.alertKeys))
-        XCTAssertEqual(read.line, sent.line)
-        let info = PhoneAlerts.note(read, id: "x-1", in: ["ck": 1])
-        XCTAssertEqual(PhoneAlerts.alert(in: info), read)
-        XCTAssertEqual(PhoneAlerts.id(in: info), "x-1")
-        XCTAssertEqual(info.count, 3, "what came with it stays")
-        XCTAssertNil(PhoneAlerts.open(sealed, id: "x-2", keys: mac.alertKeys))
+        let key = mac.identity.alertKey(for: "phone"), sent = alert(mac).alert, sealed = try XCTUnwrap(key.seal(sent, id: "x-1"))
+        let read = try XCTUnwrap(PhoneAlert(sealed, to: key.name, id: "x-1", keys: mac.alertKeys))
+        XCTAssertEqual(read.alert.line, sent.line)
+        let info = read.noted(in: ["ck": 1])
+        XCTAssertEqual(PhoneAlert(in: info), read)
+        XCTAssertEqual(info.count, 2, "what came with it stays")
+        XCTAssertNil(PhoneAlert(sealed, to: key.name, id: "x-2", keys: mac.alertKeys))
+        XCTAssertNil(PhoneAlert(sealed, to: "other", id: "x-1", keys: mac.alertKeys))
 
         let off = await link.setAlerts(false, account: nil)
         XCTAssertNil(off)
         XCTAssertFalse(link.hasAlerts)
-        XCTAssertNil(PhoneAlerts.open(sealed, id: "x-1", keys: mac.alertKeys))
+        XCTAssertNil(PhoneAlert(sealed, to: key.name, id: "x-1", keys: mac.alertKeys))
     }
 
     @MainActor func testAnAereWithoutAlertsSaysNothing() async throws {
@@ -90,7 +96,7 @@ final class PhoneAlertTests: XCTestCase {
     // MARK: Don't Allow on the lock screen
 
     @MainActor func testNoIsSaidWithTheAppClosed() async throws {
-        let mac = FakeMac(), macs = try macs(mac)
+        let mac = FakeMac(), macs = try macs(mac, alerts: true)
         let problem = await macs.decline(alert(mac), within: 5)
         XCTAssertNil(problem)
         guard case .answer(_, let to, "perm-1", "no", nil)? = mac.requests.last(where: { $0.pressID != nil }) else { return XCTFail("\(mac.requests)") }
@@ -99,7 +105,7 @@ final class PhoneAlertTests: XCTestCase {
     }
 
     @MainActor func testNoThatDoesntArriveSaysSo() async throws {
-        let mac = FakeMac(), macs = try macs(mac)
+        let mac = FakeMac(), macs = try macs(mac, alerts: true)
         mac[\.reachable] = false
         let unreached = await macs.decline(alert(mac), within: 0.3)
         XCTAssertEqual(unreached, "Mac mini couldn\u{2019}t be reached, so it still waits.")
@@ -110,12 +116,13 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertEqual(macs.links[0].state, .off)
         let noNo = await macs.decline(alert(mac, deny: nil), within: 0.3)
         XCTAssertNotNil(noNo)
-        let stranger = await macs.decline(RemoteAlert(host: "x", title: "", line: "", chat: chat, ask: "a", deny: "no"), within: 0.3)
+        // From another Mac, whatever it says: only the key that opened it counts.
+        let stranger = await macs.decline(PhoneAlert(alert(mac).alert, key: "x", id: "x"), within: 0.3)
         XCTAssertNotNil(stranger)
     }
 
     @MainActor func testAnAlertGoesWhenItsQuestionIsOver() async throws {
-        let mac = FakeMac(), macs = try macs(mac)
+        let mac = FakeMac(), macs = try macs(mac, alerts: true)
         mac[\.projects] = [site("perm-1")]
         XCTAssertFalse(macs.isOver(alert(mac)), "not known before that Mac was asked")
         macs.wake()
@@ -125,5 +132,21 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertEqual(macs.place(of: alert(mac))?.chat, chat)
         mac.send(.projects(RemoteProjects([site(nil)])))
         await wait("over") { macs.isOver(alert(mac)) }
+    }
+
+    /// iOS started the app for an alert before the phone was unlocked: its list can't be read yet, and isn't taken for empty.
+    @MainActor func testAListThatCantBeReadYetIsReadLater() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        // A folder in its place exists and can't be read.
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let mac = FakeMac(), macs = PhoneMacs(file: file, world: mac.world())
+        XCTAssertTrue(macs.links.isEmpty)
+        XCTAssertFalse(macs.isOver(alert(mac)), "nothing is known yet")
+        try FileManager.default.removeItem(at: file)
+        try JSONEncoder().encode([PhoneMac(mac.link)]).write(to: file)
+        macs.wake()
+        XCTAssertEqual(macs.links.map(\.name), ["Mac mini"])
+        macs.sleep()
     }
 }

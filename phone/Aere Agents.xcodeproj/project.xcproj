@@ -28,11 +28,11 @@
           "target": "Aere Agents",
           "exclusions": [
             "Aere Agents.entitlements",
+            "Info.plist",
           ],
         },
       ],
-    },
-    {
+    }, {
       "kind": "folder",
       "path": "Aere Alert",
       "target-membership": [
@@ -47,8 +47,7 @@
           ],
         },
       ],
-    },
-    {
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -73,7 +72,7 @@
         {
           "kind": "copy",
           "name": "Embed Extensions",
-          "bundle-base-path": "plug-ins-directory",
+          "bundle-base-path": "plugins-directory",
         },
       ],
       "package-product-members": [
@@ -92,13 +91,13 @@
         "DEVELOPMENT_TEAM": "UK7W47N4TX",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "Aere Agents/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Aere Agents",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
         "INFOPLIST_KEY_NSCameraUsageDescription": "To scan the setup code that Aere shows on your Mac.",
         "INFOPLIST_KEY_NSFaceIDUsageDescription": "To make sure it is you who allows something on your Mac.",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "To reach your Mac when both are on the same Wi-Fi.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
-        "INFOPLIST_KEY_UIBackgroundModes": "remote-notification",
         "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait",
         "LD_RUNPATH_SEARCH_PATHS": [

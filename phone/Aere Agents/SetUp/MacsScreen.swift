@@ -44,7 +44,7 @@ struct MacsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { link in
-                Button("Remove", role: .destructive) { app.path = []; app.macs.remove(link) }
+                Button("Remove", role: .destructive) { app.path = []; Alerts.shared.forget(link); app.macs.remove(link) }
             } message: { _ in Text("Nothing on the Mac is deleted. To use it from here again, scan a new code there.") }
         }
     }

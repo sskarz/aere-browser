@@ -45,9 +45,9 @@ final class AlertService: UNNotificationServiceExtension {
         guard let note = CKNotification(fromRemoteNotificationDictionary: request.content.userInfo) as? CKQueryNotification, let record = note.recordID else { return delivery.finish() }
         CKContainer(identifier: RemoteAlertAccount.container).privateCloudDatabase.fetch(withRecordID: record) { found, error in
             let id = record.recordName
-            if let data = found?[RemoteAlertAccount.field] as? Data,
-               let alert = PhoneAlerts.open(data, id: id, keys: KeychainPhoneKeys(service: PhoneAlerts.service, group: PhoneAlerts.accessGroup)) {
-                delivery.finish { PhoneAlertNote.fill($0, with: alert, id: id) }
+            if let sealed = found?[RemoteAlertAccount.field] as? Data, let key = found?[RemoteAlertAccount.address] as? String,
+               let alert = PhoneAlert(sealed, to: key, id: id, keys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup)) {
+                delivery.finish { PhoneAlertNote.fill($0, with: alert) }
             } else if (error as? CKError)?.code == .unknownItem {
                 // The Mac takes an alert back as soon as its question is answered. iOS shows this one all the same.
                 delivery.finish {

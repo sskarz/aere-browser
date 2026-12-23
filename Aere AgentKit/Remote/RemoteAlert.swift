@@ -17,8 +17,6 @@ import CryptoKit
 import Foundation
 
 nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
-    /// The Mac's id (`RemoteIdentity.id`).
-    public var host: String
     /// "t3, New grid"
     public var title: String
     /// "Wants to run: git push"
@@ -31,8 +29,7 @@ nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
     public var deny: String?
     public var at: Date
 
-    public init(host: String, title: String, line: String, project: UUID? = nil, chat: UUID? = nil, ask: String? = nil, deny: String? = nil, at: Date = Date()) {
-        self.host = host
+    public init(title: String, line: String, project: UUID? = nil, chat: UUID? = nil, ask: String? = nil, deny: String? = nil, at: Date = Date()) {
         self.title = title
         self.line = line
         self.project = project
@@ -51,7 +48,7 @@ nonisolated public struct RemoteAlertKey: Codable, Equatable, Sendable {
     public var secret: Data
     public init(secret: Data) { self.secret = secret }
 
-    /// Says nothing about the key; the phone finds the right one by it.
+    /// Says nothing about the key. The alert is addressed to it, and the phone finds the key by it.
     public var name: String { SHA256.hash(data: Data("aere-alert-name ".utf8) + secret).prefix(8).map { String(format: "%02x", $0) }.joined() }
 
     /// All alerts are a multiple of this long, so their length says little.
@@ -69,21 +66,6 @@ nonisolated public struct RemoteAlertKey: Codable, Equatable, Sendable {
               let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: secret), authenticating: Data(id.utf8)) else { return nil }
         return RemoteWire.read(RemoteAlert.self, from: plain)
     }
-}
-
-/// One alert for several phones: by the name of each one's key.
-nonisolated public struct RemoteSealedAlert: Codable, Equatable, Sendable {
-    public var copies: [String: Data]
-
-    public init(_ alert: RemoteAlert, id: String, for keys: [RemoteAlertKey]) {
-        copies = keys.reduce(into: [:]) { $0[$1.name] = $1.seal(alert, id: id) }
-    }
-
-    public init?(_ data: Data) {
-        guard let read = RemoteWire.read(RemoteSealedAlert.self, from: data) else { return nil }
-        self = read
-    }
-    public var data: Data { RemoteWire.line(self) }
 }
 
 extension RemoteIdentity {
@@ -108,7 +90,8 @@ nonisolated public enum RemoteAlertAccount {
     public static let container = "iCloud.com.sanskarthapa.Aere-Browser"
     public static let zone = "Alerts"
     public static let recordType = "AereAlert"
-    public static let field = "sealed"
+    /// The alert, and the name of the key it is for: each phone is subscribed to its own only.
+    public static let field = "sealed", address = "to"
 }
 
 /// Where a phone stands with a Mac's alerts. Sent to phones only, after the welcome and when it changed.
@@ -135,6 +118,9 @@ nonisolated public struct RemoteAlertPlan: Sendable {
     /// An agent that asks and asks doesn't ring all night.
     public static let mostPerHour = 40
 
+    /// One that didn't go out is tried again after so long.
+    static let retry: TimeInterval = 60
+
     public struct Step: Equatable, Sendable {
         /// The questions to tell of now, with the alert's id.
         public var send: [String: String] = [:]
@@ -146,7 +132,10 @@ nonisolated public struct RemoteAlertPlan: Sendable {
 
     private struct Ask {
         var since: Date
+        /// Once it was tried. It stays the same for the next try: the first may have got through and only its answer lost.
         var alert: String?
+        var isOut = false
+        var notBefore: Date?
     }
     private var asks: [String: Ask] = [:]
     private var sent: [Date] = []
@@ -165,24 +154,33 @@ nonisolated public struct RemoteAlertPlan: Sendable {
         for key in waiting.sorted() {
             let ask = asks[key] ?? Ask(since: now)
             asks[key] = ask
-            guard ask.alert == nil else { continue }
-            let due = ask.since.addingTimeInterval(seen.contains(key) ? Self.waitWhenSeen : Self.wait)
+            guard !ask.isOut else { continue }
+            func lookAt(_ time: Date) { step.next = min(step.next ?? time, time) }
+            let due = max(ask.since.addingTimeInterval(seen.contains(key) ? Self.waitWhenSeen : Self.wait), ask.notBefore ?? .distantPast)
             guard now >= due else {
-                let look = seen.contains(key) ? min(due, now.addingTimeInterval(Self.lookAgain)) : due
-                step.next = min(step.next ?? look, look)
+                lookAt(seen.contains(key) ? min(due, now.addingTimeInterval(Self.lookAgain)) : due)
                 continue
             }
-            guard sent.count < Self.mostPerHour else {
-                let free = (sent.first ?? now).addingTimeInterval(3600)
-                step.next = min(step.next ?? free, free)
-                continue
+            if ask.alert == nil {
+                guard sent.count < Self.mostPerHour else {
+                    lookAt((sent.first ?? now).addingTimeInterval(3600))
+                    continue
+                }
+                sent.append(now)
             }
-            let id = prefix + UUID().uuidString.lowercased()
+            let id = ask.alert ?? prefix + UUID().uuidString.lowercased()
             asks[key]?.alert = id
-            sent.append(now)
+            asks[key]?.isOut = true
             step.send[key] = id
         }
         step.withdraw.sort()
         return step
+    }
+
+    /// The alert didn't get out.
+    public mutating func failed(_ alert: String, now: Date = Date()) {
+        guard let key = asks.first(where: { $0.value.alert == alert })?.key else { return }
+        asks[key]?.isOut = false
+        asks[key]?.notBefore = now.addingTimeInterval(Self.retry)
     }
 }

@@ -1056,12 +1056,19 @@ extension AgentPaneE2ETests {
 
     /// Instead of iCloud.
     final class AlertCarrier: RemoteAlertCarrier {
-        var sent: [String: Data] = [:]
+        var sent: [String: (sealed: Data, address: String)] = [:]
+        var fails = false
         var taken: [String] = []
         var cleaned: [String] = []
         func account() async -> Result<String, RemoteAlertProblem> { .success("me") }
-        func send(_ data: Data, id: String) async { sent[id] = data }
-        func withdraw(_ ids: [String]) async { taken += ids }
+        func send(_ sealed: Data, to address: String, id: String) async -> Bool {
+            if !fails { sent[id] = (sealed, address) }
+            return !fails
+        }
+        func withdraw(_ ids: [String]) async -> Bool {
+            taken += ids
+            return true
+        }
         func withdrawAll(startingWith prefix: String) async { cleaned.append(prefix) }
     }
 
@@ -1098,14 +1105,20 @@ extension AgentPaneE2ETests {
         await alerts.settled()
         XCTAssertEqual(carrier.sent.count, 0, "the person is at this Mac and sees it")
         isHere = false
+        carrier.fails = true
         alerts.look(now: start.addingTimeInterval(31))
-        alerts.look(now: start.addingTimeInterval(40))
         await alerts.settled()
+        carrier.fails = false
+        XCTAssertEqual(carrier.sent.count, 0)
+        for seconds in [100.0, 110] {
+            alerts.look(now: start.addingTimeInterval(seconds))
+            await alerts.settled()
+        }
         XCTAssertEqual(carrier.sent.count, 1)
-        let (id, data) = try XCTUnwrap(carrier.sent.first)
+        let (id, sent) = try XCTUnwrap(carrier.sent.first)
         XCTAssertTrue(id.hasPrefix(try XCTUnwrap(carrier.cleaned.first)))
-        let copies = try XCTUnwrap(RemoteSealedAlert(data)).copies
-        let alert = try XCTUnwrap(copies[key.name].flatMap { key.open($0, id: id) })
+        XCTAssertEqual(sent.address, key.name)
+        let alert = try XCTUnwrap(key.open(sent.sealed, id: id))
         XCTAssertEqual(alert.project, space)
         XCTAssertEqual(alert.chat, coordinator.projectKey)
         XCTAssertEqual(alert.ask, coordinator.pendingPermission?.id)

@@ -14,12 +14,13 @@ public enum PhoneAlertNote {
     public static let permission = "aere.permission", plain = "aere.plain"
     public static let denyAction = "aere.deny"
 
-    public static func fill(_ content: UNMutableNotificationContent, with alert: RemoteAlert, id: String) {
+    public static func fill(_ content: UNMutableNotificationContent, with opened: PhoneAlert) {
+        let alert = opened.alert
         content.title = alert.title
         content.body = alert.line
         content.categoryIdentifier = alert.deny == nil ? plain : permission
         content.threadIdentifier = alert.chat?.uuidString ?? "aere"
-        content.userInfo = PhoneAlerts.note(alert, id: id, in: content.userInfo)
+        content.userInfo = opened.noted(in: content.userInfo)
     }
 }
 #endif

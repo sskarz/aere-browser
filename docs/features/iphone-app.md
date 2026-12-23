@@ -60,10 +60,11 @@ And in the app:
     Mac: an agent waits ─▶ sealed record in the person's own iCloud ─▶ Apple's push ─▶ the phone's extension opens it
 
 - **When** (`RemoteAlertPlan`): a question in a project waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
-  another device. Once for each question, at most 40 an hour, none from a muted project.
+  another device. Once for each question, at most 40 an hour, none from a muted project. One that doesn't get out is tried again each minute.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
-  over its own line (`RemoteAlertKey`), so iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
-  extension puts the words in, and without them those stay.
+  over its own line (`RemoteAlertKey`), and addressed to that key, so each phone rings for its own only. iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
+  extension puts the words in, and without them those stay. A command is shown itself; a title is in quotes, since an agent writes it.
+- **From whom**: the key that opened an alert says which Mac it is from, not the alert.
 - **Over**: the Mac deletes the record when the question is answered. The phone hears that quietly, when iOS lets it, and takes the alert
   away; opening the app does the same. At its next start Aere deletes what a quit left behind.
 - **Don't Allow** works from the lock screen: the app gets about 20 seconds in the background to reach the Mac, and says so when it
@@ -79,9 +80,12 @@ in the Mac app already; Sync passes over that zone. A build without it (docs/dev
 Before a release:
 
 1. The App IDs `com.sanskarthapa.Aere-Agents` and `com.sanskarthapa.Aere-Agents.Alert` get iCloud with that container; the first one Push Notifications too.
-2. A Dev Mac and a phone built from Xcode turn alerts on once. That makes the record type `AereAlert` and both subscriptions in Development.
+2. A Dev Mac and a phone built from Xcode turn alerts on once, and "Try It" arrives. That makes the record type `AereAlert` and both subscriptions in Development.
    Production refuses subscriptions that were never in Development.
-3. Deploy the schema. It can't be taken back.
+3. Look whether the pushes also show up on the person's Macs under Aere's name, "An agent needs you": an app that uses the same container
+   [is reported](https://developer.apple.com/forums/thread/853420) to get them too. If so, alerts get a container of their own (`RemoteAlertAccount.container`,
+   the Mac's Sync entitlements and both of the phone's), before the next step.
+4. Deploy the schema. It can't be taken back.
 
 Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
