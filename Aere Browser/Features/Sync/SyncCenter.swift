@@ -248,7 +248,7 @@ final class SyncCenter {
         if hasNew { changed() }
     }
 
-    private var macRecord: String { SyncKind.mac.recordName(macID) }
+    var macRecord: String { SyncKind.mac.recordName(macID) }
 
     /// "Mac mini, last here today at 4:12 PM."
     private func noteThisMac() {
@@ -370,12 +370,15 @@ final class SyncCenter {
             found = (account, records)
             let ledger = Self.ledger(mac: macID, records)
             guard ledger.records.values.contains(where: { $0.kind != nil && $0.kind != .mac && $0.isAlive }) else { return .first }
-            if account == accountID, !self.ledger.records.isEmpty { return .resume }
+            if account == accountID, wasPart(of: records) { return .resume }
             let last = ledger.records.values.filter { $0.kind != .mac }.map(\.payload.lastStamp).max()
             let mac = last.flatMap { ledger.records[SyncKind.mac.recordName($0.mac)]?.payload["name"] }.map { SharedSpaceText.line($0, limit: 60) }
             return .join(SyncJoin.preview(entities(), ledger), mac: mac, lastChange: last.map { Date(timeIntervalSince1970: Double($0.ms) / 1000) })
         }
     }
+
+    /// This Mac synced with this very copy before. One that was deleted and made again is joined like any other.
+    private func wasPart(of records: [SyncCloudRecord]) -> Bool { !ledger.records.isEmpty && records.contains { $0.name == macRecord } }
 
     private static func ledger(mac: String, _ records: [SyncCloudRecord]) -> SyncLedger {
         var ledger = SyncLedger(mac: mac)
@@ -389,7 +392,7 @@ final class SyncCenter {
     func turnOn(_ way: SyncJoin.Way = .keepBoth) async throws {
         guard !isOn, let found else { throw TurnOnError.nothingFound }
         let hasThings = Self.ledger(mac: "", found.records).records.values.contains { $0.kind != nil && $0.kind != .mac && $0.isAlive }
-        let isResuming = found.account == accountID && !ledger.records.isEmpty && hasThings
+        let isResuming = found.account == accountID && hasThings && wasPart(of: found.records)
         // Someone else may have signed in while the question was up, or while the backup was made. Asked before it too: a try that
         // fails leaves no backup that stays for a month.
         guard case .success(found.account) = await transport.account() else { throw TurnOnError.accountChanged }
@@ -405,9 +408,7 @@ final class SyncCenter {
         isOn = true
         engineState = nil
         if isResuming {
-            // It was on here before: both sides say what changed since. The copy may have been deleted and made again meanwhile.
-            let there = Set(found.records.map(\.name))
-            for record in ledger.records.values where record.server != nil && !there.contains(record.name) { ledger.forgetServer(name: record.name) }
+            // It was on here before: both sides say what changed since.
             noteChanges()
             for record in found.records { ledger.merge(name: record.name, payload: record.payload, server: record.server) }
             ledger.write(macRecord, ["removed": nil], now: now())
@@ -604,15 +605,7 @@ extension SyncCenter: SyncTransportOwner {
         transport.changesAreWaiting()
     }
 
-    func transportHasOnly(_ names: Set<String>) {
-        let lost = ledger.records.values.filter { $0.server != nil && !names.contains($0.name) }.map(\.name)
-        guard !lost.isEmpty else { return }
-        // A Mac that turned sync on for the new copy did so under a new id. One that is still here under the old says so itself.
-        for name in lost where ledger.records[name]?.kind == .mac && name != macRecord { ledger.delete(name, now: now()) }
-        transportMissing(lost)
-    }
-
-    var isInCloud: Bool { ledger.records.values.contains { $0.server != nil } }
+    var savedNames: Set<String> { Set(ledger.records.values.filter { $0.server != nil }.map(\.name)) }
 
     func transportState(_ state: Data) {
         guard isOn else { return }
