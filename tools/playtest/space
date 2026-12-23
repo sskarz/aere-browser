@@ -3,7 +3,8 @@
 # next to the real screen's play-test and next to tools/e2e.sh runs. The guest is macOS under Tart (tart.run); the app is
 # built on this Mac and copied in, and tools/playtest/pt runs inside exactly as it does here.
 #
-#   space setup                   once per Mac: fetch the macOS image and make the base every space is copied from (~35 GB)
+#   space setup                   once per Mac: fetch the macOS image and make the base every space is copied from (33.7 GB download,
+#                                 about 40 GB on disk)
 #   space start [pt start options] build first with tools/playtest/pt build. Takes a free space (--wait[=MIN] to queue),
 #                                 boots a fresh copy of the base, copies the build and starts the app in it
 #   space sync                    copy a newer build into this checkout's space (then: space restart)
@@ -13,7 +14,8 @@
 #   space list                    who holds which space
 #   space exec <command> …        run something else inside (looking into a problem)
 #
-#   AERE_SPACE_MEMORY=6144        megabytes per virtual Mac        AERE_SPACE_CPU=4    processors per virtual Mac
+#   AERE_SPACE_MEMORY=4096        megabytes per virtual Mac (6144 for many heavy pages)
+#   AERE_SPACE_CPU=4              processors per virtual Mac
 #
 # Two at once is Apple's limit for macOS guests on one Mac. A space nobody used for 60 minutes can be taken over.
 # Not for: speed or power numbers, smooth motion by eye, camera, Touch ID, iCloud. Those need the real Mac.
@@ -116,10 +118,10 @@ cmd_setup() {
   (( free > 80 )) || die "only $free GB free; the image and two spaces need about 80"
   VM="$VM_BASE-new"
   if ! vm_exists "$VM"; then
-    print "==> Fetching $IMAGE (about 25 GB the first time)"
+    print "==> Fetching $IMAGE (33.7 GB the first time, about 40 GB on disk)"
     tart clone "$IMAGE" "$VM" || die "could not fetch the image"
   fi
-  tart set "$VM" --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-6144}" --display 1728x1117pt || die "tart set failed"
+  tart set "$VM" --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" --display 1728x1117pt || die "tart set failed"
   boot "$VM" || { tart stop "$VM"; die "the base did not start"; }
   guest /bin/zsh -c 'defaults -currentHost write com.apple.screensaver idleTime 0; sw_vers -productVersion' || die "could not prepare the base"
   # A normal shutdown, so what was written is on the disk that gets copied.
@@ -131,14 +133,28 @@ cmd_setup() {
 }
 
 send() {   # send <host folder> <guest folder> <names…>: copies them in (links, permissions and signatures kept)
-  local from="$1" to="$2" sent; shift 2
-  tar --no-mac-metadata -C "$from" -cf - -- "$@" | tart exec -i "$VM" /bin/zsh -c 'mkdir -p "$1" && tar -xf - -C "$1"' - "$to"
-  sent=("${pipestatus[@]}")
-  (( sent[1] == 0 && sent[2] == 0 )) || die "could not copy into the space"
+  local from="$1" to="$2" parts piece sum ok=1; shift 2
+  # `tart exec` drops the connection when about 30 MB arrive in one go, so the archive goes in small pieces.
+  parts="$(mktemp -d "$LOCKS/send.XXXXXX")" || die "cannot create a folder in $LOCKS"
+  tar --no-mac-metadata -C "$from" -cf - -- "$@" | split -a 3 -b 8m - "$parts/"
+  [[ "${pipestatus[*]}" == "0 0" ]] || { rm -rf "$parts"; die "could not pack $* from $from"; }
+  sum="$(cat "$parts"/* | shasum | cut -c1-40)"
+  guest /bin/rm -f /tmp/aere-space-send.tar || ok=0
+  for piece in "$parts"/*; do
+    (( ok )) || break
+    tart exec -i "$VM" /bin/zsh -c 'cat >> /tmp/aere-space-send.tar' < "$piece" || ok=0
+  done
+  rm -rf "$parts"
+  (( ok )) && guest /bin/zsh -c '
+    [[ "$(shasum /tmp/aere-space-send.tar | cut -c1-40)" == "$2" ]] || { print -u2 "the copy arrived damaged"; exit 1; }
+    mkdir -p "$1" && tar -xf /tmp/aere-space-send.tar -C "$1" && rm -f /tmp/aere-space-send.tar' - "$to" "$sum" \
+    || die "could not copy into the space"
 }
 
+tool_name() { print -r -- "ptool-$(shasum "$HERE/ptool.swift" | cut -c1-12)"; }
+
 cmd_sync() {
-  local config products tool
+  local config products
   config="$(cat "$DD/playtest-config" 2>/dev/null)"; [[ "$config" == Release ]] || config=Debug
   products="$DD/Build/Products/$config"
   [[ -d "$products/$APP_NAME.app" ]] || die "no play-test build in $DD; run: tools/playtest/pt build"
@@ -153,8 +169,27 @@ cmd_sync() {
   send "$ROOT/tools" "$ROOT/tools" playtest
   # The guest has no Swift compiler: give it the ptool this Mac compiled (pt finds it by its source's checksum).
   "$HERE/pt" perm >/dev/null || die "could not compile ptool"
-  tool="ptool-$(shasum "$HERE/ptool.swift" | cut -c1-12)"
-  send "/tmp/aere-playtest-$(id -un)/tool" "$GUEST_BASE/tool" "$tool"
+  send "/tmp/aere-playtest-$(id -un)/tool" "$GUEST_BASE/tool" "$(tool_name)"
+}
+
+# A fresh copy of the base greets its first screenshot with macOS's question whether tart-guest-agent may record the
+# screen (it takes the front, so no key arrives), and shows a banner that Tart runs in the background (it makes the
+# pointer commands refuse). Both are the guest's own: answer the question and close the banner, there only.
+settle() {
+  guest /bin/zsh -c '
+    asked=0 closed=0
+    "$1" shot /tmp/aere-space-settle.png --screen --pid "$(pgrep -x Dock)" --any-app >/dev/null
+    for i in {1..20}; do
+      if (( ! asked )) && q="$(pgrep -x UserNotificationCenter)" \
+         && "$1" find "tart-guest-agent” is requesting to bypass" --pid "$q" --any-app 2>/dev/null | grep -q "\"count\":[1-9]"; then
+        "$1" press title:=Allow --pid "$q" --any-app | grep -q "\"pressed\":true" && asked=1
+      fi
+      (( closed )) || { "$1" close-banners --pid "$(pgrep -x NotificationCenter)" --any-app 2>/dev/null | grep -q "\"closed\":[1-9]" && closed=1; }
+      (( asked && closed )) && break
+      sleep 0.5
+    done
+    rm -f /tmp/aere-space-settle.png
+    print "    screen recording question answered: $asked, banner closed: $closed"' - "$GUEST_BASE/tool/$(tool_name)"
 }
 
 # Paths in the guest's answers are written as this Mac's, where the same files are after pull_shots.
@@ -185,10 +220,11 @@ cmd_start() {
   VM="aere-space-$n"
   starting="$n"     # until it runs, any way out gives the space back (the traps below)
   tart clone "$VM_BASE" "$VM" || die "could not copy the base"
-  tart set "$VM" --random-mac --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-6144}" || die "tart set failed"
+  tart set "$VM" --random-mac --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" || die "tart set failed"
   boot "$VM" || die "the virtual Mac did not start"
   cmd_sync
   run_pt start "${rest[@]}" || die "the app did not start in the space"
+  settle; run_pt front >/dev/null
   starting=""
   : > "$LOCKS/$n/used"
   print "==> In space $n (its own screen and pointer). Next: tools/playtest/space <pt command>; space stop when done"
