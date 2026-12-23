@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 import XCTest
 
@@ -105,5 +106,28 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertFalse(card.viewport.isHidden)
         XCTAssertFalse(row.contains(where: \.isHidden))
         XCTAssertEqual(card.frame.height, withPage)
+    }
+
+    /// (2026-12-23, play-test) The first card has no page yet and fits under a window with the Agent pane open; with a page
+    /// it grew up over the question in the pane, so its Allow couldn't be pressed.
+    func testMonitorStartsBesideAnOpenAgentPaneItWouldGrowOver() {
+        let card = AgentMonitorCardView(frame: .zero)
+        card.layout(aspect: 0.8, thumbnailCount: 0)
+        XCTAssertEqual(AgentMonitorLayout.tallestCardHeight, card.frame.height, accuracy: 1)
+        let grown = card.frame.size
+        card.layout(aspect: 0.8, thumbnailCount: 0, hasPage: false)
+        let small = card.frame.size
+        let screen = NSRect(x: 0, y: 70, width: 1728, height: 1014)
+        let pane = NSRect(x: 1360, y: 240, width: 364, height: 788)
+
+        let start = AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: [pane])
+        XCTAssertFalse(NSRect(origin: start, size: small).intersects(pane))
+        XCTAssertFalse(NSRect(origin: start, size: grown).intersects(pane), "the grown card leaves the pane free")
+
+        // No pane, or one well above the grown card: the screen's corner.
+        let corner = NSPoint(x: screen.maxX - AgentMonitorLayout.screenMargin - small.width, y: screen.minY + AgentMonitorLayout.screenMargin)
+        XCTAssertEqual(AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: []), corner)
+        let high = NSRect(x: 1360, y: corner.y + grown.height + 1, width: 364, height: 400)
+        XCTAssertEqual(AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: [high]), corner)
     }
 }

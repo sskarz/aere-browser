@@ -6336,3 +6336,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentGrantPresenter.controller(for:)`, `placeAgain()`, `AereAppController.noteActiveBrowser`.
 - **Fix / Mitigation:** The card comes up in the window the person is looking at and goes along when they go to another one. A checkout asked about away from its page has "Show page". Questions a page starts by itself stay with their tab.
 - **Verification:** `testRealPathCardReadThenActThenPasswordRefused`.
+
+### 2365. The agent monitor grew over the question in the Agent pane (2026-12-23)
+- **Area:** Agent monitor, placement
+- **Symptom:** In a play-test, Codex and Antigravity asked in the side pane whether they may use Aere; the floating monitor lay over the question's Allow and Don't allow.
+- **Root Cause:** The monitor starts left of an open pane it would cover, but looked only at the size of its first card. Without a page that card is a third as tall and fitted under the window; it then grew upwards.
+- **Files / Symbols:** `AgentMonitorLayout.startOrigin`, `tallestCardHeight`.
+- **Fix / Mitigation:** The place is chosen for the height the card gets with a page.
+- **Verification:** `testMonitorStartsBesideAnOpenAgentPaneItWouldGrowOver`.
