@@ -11,7 +11,11 @@
 //  (docs/development.md, "Sync"), so `isAvailable` is asked before anything here is touched.
 //
 
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import CloudKit
 import CryptoKit
 import Foundation
@@ -147,7 +151,11 @@ final class CloudKitSyncTransport: SyncTransport {
         if kept.engine == nil { engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))]) }
         // iCloud's word that another Mac changed something comes as a push, and an app has to ask macOS for those itself (Apple's
         // QA1917). They are silent, so nobody is asked for permission. The Mac that made a change doesn't get one.
+        #if os(macOS)
         NSApp?.registerForRemoteNotifications()
+        #else
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
         listWaiting()
         let network = NWPathMonitor()
         network.pathUpdateHandler = { [weak self] path in

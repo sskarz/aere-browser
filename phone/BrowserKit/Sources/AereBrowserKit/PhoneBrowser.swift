@@ -1,0 +1,116 @@
+//
+//  PhoneBrowser.swift
+//  AereBrowserKit
+//
+//  (iPhone browser) What the screens look at and call: the sidebar, search, History and sync together. The pages themselves are the app's.
+//
+
+import Foundation
+import Observation
+
+@MainActor @Observable
+public final class PhoneBrowser {
+    public private(set) var sidebar: PhoneSidebar
+    public let sync: PhoneSync
+    @ObservationIgnored public let store: PhoneStore
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing.
+    init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: String, defaults: UserDefaults = .standard) {
+        store = PhoneStore(folder: folder)
+        self.defaults = defaults
+        let kept = store.kept()
+        sidebar = kept?.sidebar ?? PhoneSidebar()
+        sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
+        engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
+        suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        sync.sidebar = { [unowned self] in sidebar }
+        sync.setSidebar = { [unowned self] in sidebar = $0 }
+        sync.resume(kept)
+    }
+
+    /// `machine`: tells this phone from one its backup was put on.
+    #if os(iOS)
+    public convenience init(folder: URL, phoneName: String, machine: String) {
+        self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine)
+    }
+    #endif
+
+    // MARK: The app comes and goes
+
+    public func wake() { sync.wake() }
+
+    /// Before the app is stopped.
+    public func sleep() async {
+        saveNow()
+        await sync.sleep()
+        store.finish()
+    }
+
+    // MARK: The sidebar
+
+    /// Every change of the person's goes through here.
+    @discardableResult
+    public func change<Answer>(_ body: (inout PhoneSidebar) -> Answer) -> Answer {
+        var new = sidebar
+        let answer = body(&new)
+        guard new != sidebar else { return answer }
+        sidebar = new
+        sync.sidebarChanged()
+        if saving == nil {
+            saving = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { self?.saveNow() }
+            }
+        }
+        return answer
+    }
+
+    private func saveNow() {
+        saving?.cancel()
+        saving = nil
+        store.keep(sidebar)
+    }
+
+    // MARK: Search
+
+    private static let engineKey = "browser.searchEngine", suggestsKey = "browser.suggestions"
+    private var engine: SearchEngine
+    /// What is typed goes to the search engine for its suggestions (never addresses, numbers or what looks like a password).
+    public var suggests: Bool { didSet { defaults.set(suggests, forKey: Self.suggestsKey) } }
+
+    public nonisolated struct Engine: Hashable, Identifiable, Sendable {
+        public let id: String
+        public let name: String
+    }
+    public static let engines = SearchEngine.allCases.map { Engine(id: $0.rawValue, name: $0.displayName) }
+    public var engineID: String {
+        get { engine.rawValue }
+        set {
+            engine = SearchEngine(rawValue: newValue) ?? engine
+            defaults.set(engine.rawValue, forKey: Self.engineKey)
+        }
+    }
+
+    /// At once, from what the phone knows. `suggestions` as `suggest` answered for this text or the start of it.
+    public func rows(for text: String, suggestions: [String] = []) async -> [PhoneSearchRow] {
+        let hits = await store.search(text, profile: sidebar.space.profile, limit: HistorySuggestions.fetchLimit)
+        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, engine: engine)
+    }
+
+    #if !os(Linux)
+    /// Asks the search engine, when what is typed may go there.
+    public func suggest(for text: String) async -> [String] {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard suggests, SearchSuggestionPolicy.verdict(for: query) == .send, let template = engine.suggestionTemplate,
+              let url = AddressResolver.searchURL(for: query, template: template), case .suggestions(let list) = await SearchSuggestionFetcher.fetch(url, for: query) else { return [] }
+        return list
+    }
+    #endif
+
+    /// What Return does: the first row.
+    public func url(for text: String) -> URL? { AddressResolver.url(from: text) ?? AddressResolver.searchURL(for: text, template: engine.template) }
+    /// It was typed without "https://", so plain http may be tried when that fails.
+    public static func mayFallBack(_ url: URL) -> Bool { SchemelessAddresses.contains(url) }
+}

@@ -1,0 +1,88 @@
+//
+//  PhonePageRules.swift
+//  AereBrowserKit
+//
+//  (iPhone browser) What a page may do, and what is said when it can't be shown. No WebKit in here, so it is tested anywhere.
+//
+
+import Foundation
+
+public nonisolated enum PhonePageRules {
+    public nonisolated enum Answer: Equatable, Sendable {
+        case load
+        /// Another app opens it, and only once the person said so: `mailto:`, `tel:`, a shop's own app.
+        case ask(URL)
+        case refuse
+    }
+
+    private static let web: Set<String> = ["http", "https", "about", "blob", "data"]
+    /// Nothing a page has a use for: the phone's own files, and addresses that only mean something to WebKit.
+    private static let never: Set<String> = ["file", "javascript", "webkit-extension", "x-web-search"]
+
+    /// `isTouched`: it came from the person's own press. A page can't call up other apps by itself.
+    public static func answer(for url: URL?, isMainFrame: Bool, isTouched: Bool) -> Answer {
+        guard let url, let scheme = url.scheme?.lowercased(), !never.contains(scheme) else { return .refuse }
+        if web.contains(scheme) { return .load }
+        return isMainFrame && isTouched ? .ask(url) : .refuse
+    }
+
+    /// "Open Mail?": who would take it, as far as that is known.
+    public static func question(for url: URL, from page: URL?) -> (title: String, detail: String) {
+        let site = page.map { URLDisplay.host(of: $0) } ?? "This page"
+        let app = switch url.scheme?.lowercased() {
+        case "mailto": "Mail"
+        case "tel", "telprompt": "Phone"
+        case "sms", "imessage": "Messages"
+        case "facetime", "facetime-audio": "FaceTime"
+        case "itms-apps", "itms-appss", "itms": "the App Store"
+        case "maps": "Maps"
+        default: "another app"
+        }
+        // (Only what is behind the colon: a number or address to check, never a whole hidden text.)
+        let who = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased()) ? PageText.singleLine(String(url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }).removingPercentEncoding ?? "", limit: 60) : ""
+        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to use \(who).")
+    }
+
+    /// As the bar at the bottom shows it.
+    public static func shownHost(_ url: URL?) -> String { url.map { URLDisplay.host(of: $0) } ?? "" }
+    public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
+    public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
+    public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }
+
+    public nonisolated struct Problem: Equatable, Sendable {
+        public let title: String
+        public let detail: String
+        /// Asking again could help.
+        public var canRetry = true
+    }
+
+    /// `code`: of `NSURLErrorDomain`. Nil: nothing to say, the person or the page went on.
+    public static func problem(code: Int, host: String) -> Problem? {
+        let host = host.isEmpty ? "This page" : host
+        switch code {
+        case NSURLErrorCancelled, 102, 204: return nil  // (102, 204: WebKit's own for "turned into something else")
+        case NSURLErrorNotConnectedToInternet, NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed:
+            return Problem(title: "You\u{2019}re offline", detail: "Aere loads this page when you\u{2019}re back online.")
+        case NSURLErrorNetworkConnectionLost: return Problem(title: "The connection was lost", detail: "\(host) stopped answering in the middle.")
+        case NSURLErrorTimedOut: return Problem(title: "\(host) takes too long", detail: "It may be busy, or your connection is slow.")
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return Problem(title: "There is no \(host)", detail: "Look at the address again: a letter may be wrong.")
+        case NSURLErrorCannotConnectToHost: return Problem(title: "\(host) doesn\u{2019}t answer", detail: "The site may be down for a while.")
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
+             NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired:
+            return Problem(title: "\(host) can\u{2019}t prove who it is", detail: "Someone could be listening in, so Aere didn\u{2019}t open it.")
+        case NSURLErrorAppTransportSecurityRequiresSecureConnection: return Problem(title: "\(host) isn\u{2019}t private", detail: "It has no encrypted address, so Aere didn\u{2019}t open it.", canRetry: false)
+        case NSURLErrorHTTPTooManyRedirects: return Problem(title: "\(host) goes round in circles", detail: "It keeps sending you on. Deleting its cookies can help.")
+        case NSURLErrorUnsupportedURL, NSURLErrorBadURL: return Problem(title: "Aere can\u{2019}t open this address", detail: "It isn\u{2019}t a web page.", canRetry: false)
+        default: return Problem(title: "\(host) didn\u{2019}t open", detail: "Something went wrong on the way.")
+        }
+    }
+
+    // MARK: A page for an agent
+
+    /// What goes to the Mac: the person's words, then the address. Never the page's title or text, which the page wrote and an agent might follow.
+    public static func handOff(_ words: String, page: URL?) -> String? {
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, let page, let address = SharedSpaceText.address(page.absoluteString) else { return nil }
+        return "\(words)\n\nThe page: \(address.absoluteString)"
+    }
+}

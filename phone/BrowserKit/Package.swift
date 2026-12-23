@@ -1,0 +1,46 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// What the iPhone's browser is made of apart from its screens: Spaces and tabs, sync, History, and what a search offers. It builds
+// and tests on Linux too (docs/features/iphone-browser.md, "Tests").
+//
+// Sources/AereBrowserKit/Mac holds relative links to the Mac app's own files, no copies: both sides decide the same way.
+
+// The Mac app's own settings, since its files are in here.
+let macSettings: [SwiftSetting] = [
+    .swiftLanguageMode(.v5),
+    .defaultIsolation(MainActor.self),
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+    .enableUpcomingFeature("MemberImportVisibility"),
+]
+
+#if os(Linux)
+/// What talks to a server or to iCloud.
+let onlyApple = ["Mac/CloudKitSyncTransport.swift", "Mac/SearchSuggestionRequest.swift", "Mac/StatelessSession.swift"]
+#else
+let onlyApple: [String] = []
+#endif
+
+var targets: [Target] = [
+    .target(name: "AereBrowserKit",
+            dependencies: [.product(name: "PublicSuffixList", package: "swift-psl"),
+                           .target(name: "SQLite3", condition: .when(platforms: [.linux]))],
+            exclude: onlyApple,
+            swiftSettings: macSettings),
+    .testTarget(name: "AereBrowserKitTests", dependencies: ["AereBrowserKit"], swiftSettings: [.swiftLanguageMode(.v5)]),
+]
+#if os(Linux)
+// Apple's systems have this module.
+targets.append(.systemLibrary(name: "SQLite3"))
+#else
+targets[0].dependencies.removeLast()
+#endif
+
+let package = Package(
+    name: "AereBrowserKit",
+    platforms: [.iOS(.v26), .macOS(.v26)],
+    products: [.library(name: "AereBrowserKit", targets: ["AereBrowserKit"])],
+    dependencies: [.package(url: "https://github.com/ameshkov/swift-psl", from: "1.1.0")],
+    targets: targets
+)
