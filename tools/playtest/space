@@ -10,6 +10,8 @@
 #   space sync                    copy a newer build into this checkout's space (then: space restart)
 #   space <pt command> …          any other pt command, run in the space: key, type, click, drag, scroll, find, wait, text,
 #                                 tree, state, restart, status … Screenshots (space shot) are copied back to this Mac
+#   space reset [pt start options] a clean Aere in the same virtual Mac (seconds; space restart keeps the data)
+#   space appearance dark|light   switch the virtual Mac's appearance while Aere is open
 #   space stop                    throw the virtual Mac away and free the space
 #   space list                    who holds which space
 #   space exec <command> …        run something else inside (looking into a problem)
@@ -265,6 +267,19 @@ case "$cmd" in
   stop|clean) release "$n"; print "==> Space $n is free again" ;;
   sync) cmd_sync; print "==> Copied; run: tools/playtest/space restart" ;;
   exec) guest "$@" ;;
+  reset) run_pt stop >/dev/null; run_pt start "$@" ;;
+  appearance)
+    [[ "${1:-}" == (dark|light) ]] || die "usage: space appearance dark|light"
+    # The switch System Settings uses; System Events would need an Automation permission in the guest.
+    guest /usr/bin/osascript -l JavaScript -e '
+      ObjC.bindFunction("dlopen", ["void *", ["char *", "int"]])
+      ObjC.bindFunction("SLSSetAppearanceThemeLegacy", ["void", ["bool"]])
+      ObjC.bindFunction("SLSGetAppearanceThemeLegacy", ["bool", []])
+      function run(a) {
+        $.dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", 1)
+        $.SLSSetAppearanceThemeLegacy(a[0] == "dark")
+        return $.SLSGetAppearanceThemeLegacy() ? "dark" : "light"
+      }' "$1" ;;
   shot) run_pt shot "$@"; rc=$?; pull_shots; exit $rc ;;
   *) run_pt "$cmd" "$@" ;;
 esac
