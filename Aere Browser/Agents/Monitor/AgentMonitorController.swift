@@ -578,6 +578,8 @@ final class AgentMonitorController {
             if controller.selectedTabID != tabID { controller.selectTab(id: tabID) }
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate()
+            // A question about this tab that came up in the person's own window comes along.
+            AgentSafety.shared?.presenter.follow(tab: tabID)
         }
     }
 

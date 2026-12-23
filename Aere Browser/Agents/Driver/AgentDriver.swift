@@ -382,10 +382,10 @@ final class AgentDriver: AgentDriving {
     func staleError(_ ref: AgentRef, nearest: String?, prefix: String) -> AgentError {
         if let nearest = nearest.map({ AgentUntrustedText.line($0, limit: 24) }), !nearest.isEmpty {
             return AgentError(code: .staleRef, message: "\(ref) is no longer on the page.",
-                              nextStep: "The nearest current match is \(prefix)\(nearest): use it, or read the page again.")
+                              nextStep: "The nearest current match is \(prefix)\(nearest): use it, or read the page again. Names keep working when a page redraws.")
         }
         return AgentError(code: .staleRef, message: "\(ref) is no longer on the page.",
-                          nextStep: "Read the page again for current refs.")
+                          nextStep: "Read the page again for current refs, or use its name, like button \"Save\": a name still works after the page loads or redraws.")
     }
 
     /// The offset of `frame`'s viewport in the main frame's viewport (CSS px), from the rects each parent reports.
@@ -692,13 +692,17 @@ final class AgentDriver: AgentDriving {
 
     /// (2026-12-22) A page that says it is still loading ("Loading…", a busy region, a spinner) gets up to
     /// `contentWait` seconds more before it is first read at an address: the read would only have shown the "Loading…".
-    /// Once per address, in the main frame; a page that isn't loading answers at once.
+    /// (2026-12-23) So does one that is still filling in: apps fetch after they load, and a read taken the moment the load
+    /// ended had an empty page, or the frame of one, in most benchmark runs. Once per address, in the main frame.
     static let contentWait: TimeInterval = 1.5
 
     func awaitContent(_ tab: WebKitTab) async {
         _ = try? await raced(tab, timeout: Self.contentWait + 1) {
-            try await self.callAgent("return await __aereAgent.awaitContent(args.ms);", in: tab,
-                                     arguments: ["ms": Self.contentWait * 1000])
+            while try await self.callAgent("return __aereAgent.contentPending(args.ms);", in: tab,
+                                           arguments: ["ms": Self.contentWait * 1000]) as? Bool == true {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            return true
         }
     }
 

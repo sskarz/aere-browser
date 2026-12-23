@@ -152,8 +152,11 @@ together in the QA stream. What changed because of it, and what is now decided:
 - **One card per (session, origin, level).** Five concurrent calls that need act on the same site used to stack five
   identical cards; they now wait for the first answer and re-check the grant (a `once` answer is spent by its call, so the next
   one asks again). A waiter whose session ended meanwhile gets `.noSession`, no card.
-- **Where the card shows:** for a call on an existing agent tab, in that tab's window (the agent window); for the first
-  navigation of a session (no tab yet, so no agent window) in the user's front window, which is where they are looking.
+- **Where the card shows:** where the person is looking. For a call on an agent tab that is the tab's window (the agent
+  window) when it is in front, else the person's front window (2026-12-23: the agent window never comes forward by itself,
+  and a card in it ran out its 120 s unseen). The first navigation of a session (no tab yet, so no agent window) also asks
+  in the front window. When the person brings the agent's tab in front, or closes the window the card is in, the card
+  goes along to the tab's window and its buttons wait their 0.5 s again (`AgentGrantPresenter.follow`).
 - **Check, then use (TOCTOU).** `authorize` describes every ref (and every step of a batch, every field of a fill) right before
   the driver call, each time; nothing is cached between calls. Between the describe and the driver's own action only one
   main-actor hop remains, and the driver's own re-check of the element it types into is the driver area's to keep. A

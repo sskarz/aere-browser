@@ -104,7 +104,7 @@ extension AgentSafetyE2ETests {
     // MARK: Tests
 
     /// navigate to an ungranted origin shows the card, a real press on Read lets it load, the marks are up; a click on a
-    /// read-only grant asks for act in the agent window; typing into a password field is refused and audited; typed
+    /// read-only grant asks for act in the window the person has in front (and goes along to the tab's own); typing into a password field is refused and audited; typed
     /// text is nowhere in the database; every row carries the session id and the agent name.
     func testRealPathCardReadThenActThenPasswordRefused() async throws {
         let fake = realRig()
@@ -127,12 +127,18 @@ extension AgentSafetyE2ETests {
         }
         XCTAssertTrue(marked, "row, card, chip and pill are marked")
 
-        // Read works on the read grant; a click needs act: the act card appears in the agent window.
+        // Read works on the read grant; a click needs act. (2026-12-23) The agent window is behind the person's, so the card
+        // is in the person's window; it goes along when they bring the tab in front.
         guard case .snapshot = try await session.perform(agentStep(.read)) else { return XCTFail("a snapshot") }
         let click = performTask(session, agentStep(.click, ref: "b1"))
         let actCard = try await waitForCard()
         XCTAssertEqual(actCard.question, .act(origin: originA))
-        XCTAssertTrue(actCard.window === window, "the act card is drawn in the agent window")
+        let personsWindow = try browser.window
+        XCTAssertTrue(actCard.window === personsWindow, "the act card is drawn in the person's window")
+        safety.presenter.follow(tab: UUID())
+        XCTAssertTrue(actCard.window === personsWindow, "another tab's card stays")
+        safety.presenter.follow(tab: tab.id)
+        XCTAssertTrue(actCard.window === window && safety.presenter.shownCard === actCard, "it goes along to the tab's window")
         try await answerCard("aere.agentGrant.act", scope: "task")
         _ = try await click.value
         XCTAssertEqual(tab.state.title, "clicked")

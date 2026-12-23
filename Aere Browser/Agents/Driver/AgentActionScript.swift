@@ -240,6 +240,20 @@ function probe(ref, opts) {
 // ---- values ----
 const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 function fire(el, names) { for (const n of names) el.dispatchEvent(new Event(n, { bubbles: true })); }
+// (2026-12-23) Seattle, WA (SEA) for the option Seattle–Tacoma, WA (SEA): every word asked for, two at least, stands in one
+// option only, and makes up two thirds of it. Anything looser is a guess (Red isn't Dark red), and so is one that turns
+// the words round (Travel insurance isn't No travel insurance). The answer names the pick.
+const TURNS_ROUND = /^(?:no|not|non|none|never|without|except|excluding|don|isn|pas|sans|sin|kein|keine|nicht|ohne)$/;
+function closeOption(options, wanted) {
+  const words = (s) => new Set(norm(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  const asked = words(wanted);
+  if (asked.size < 2) return null;
+  const having = options.filter((o) => { const has = words(o.label || o.text); return Array.from(asked).every((w) => has.has(w)); });
+  if (having.length !== 1) return null;
+  const all = words(having[0].label || having[0].text);
+  if (Array.from(all).some((w) => TURNS_ROUND.test(w) && !asked.has(w))) return null;
+  return asked.size * 3 >= all.size * 2 ? having[0] : null;
+}
 function setValue(ref, values) {
   arm();
   const el = A.element(ref);
@@ -249,10 +263,11 @@ function setValue(ref, values) {
   if (tag === 'select') {
     const options = Array.from(el.options);
     if (!el.multiple && values.length > 1) return { ok: false, reason: 'single', options: options.map((o) => norm(o.label || o.text)).slice(0, 30) };
-    const picked = [];
+    const picked = [], close = [];
     for (const v of values) {
-      const o = options.find((x) => x.value === v) || options.find((x) => norm(x.label || x.text) === norm(v)) ||
+      let o = options.find((x) => x.value === v) || options.find((x) => norm(x.label || x.text) === norm(v)) ||
         options.find((x) => norm(x.label || x.text).toLowerCase() === norm(v).toLowerCase());
+      if (!o) { o = closeOption(options, v); if (o) close.push(String(v)); }
       if (!o) return { ok: false, reason: 'no-option', wanted: v, options: options.map((x) => norm(x.label || x.text)).slice(0, 30) };
       if (o.disabled) return { ok: false, reason: 'option-disabled', wanted: v };
       picked.push(o);
@@ -260,7 +275,7 @@ function setValue(ref, values) {
     if (el.multiple) { for (const o of options) o.selected = picked.includes(o); }
     else { el.selectedIndex = picked[0].index; }
     fire(el, ['input', 'change']);
-    return { ok: true, selected: Array.from(el.selectedOptions).map((o) => norm(o.label || o.text)), inputs: Object.assign({}, cnt) };
+    return { ok: true, close, selected: Array.from(el.selectedOptions).map((o) => norm(o.label || o.text)), inputs: Object.assign({}, cnt) };
   }
   if (tag === 'input') {
     const type = (el.type || '').toLowerCase();

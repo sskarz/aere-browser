@@ -71,7 +71,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
     var onAnswer: ((AgentGrantAnswer) -> Void)?
     /// Presses ignored because they came too soon (tests).
     private(set) var ignoredEarlyPresses = 0
-    private let shownAt = ProcessInfo.processInfo.systemUptime
+    private var shownAt = ProcessInfo.processInfo.systemUptime
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
@@ -161,6 +161,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         button.refusesFirstResponder = true
         addSubview(button)
     }
+
+    /// The card moved under the pointer (another window): its buttons wait again, as on a new card.
+    func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
 
     var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay }
 
@@ -280,6 +283,8 @@ final class AgentGrantPresenter {
     private var timeout: DispatchWorkItem?
     /// (Review round, #1647) The shown card's tab-closed watch (`WebKitTab.watchClose`; was a 0.5 s timer).
     private var watcher: (tab: WebKitTab, token: UUID?)?
+    /// The window the card is in is closing: the card goes to the tab's own window instead of with it.
+    private var hostWatch: NSObjectProtocol?
     /// Cards shown (tests).
     private(set) var shownCount = 0
     /// Questions refused because the queue was full (tests).
@@ -320,8 +325,58 @@ final class AgentGrantPresenter {
         showNextIfNeeded()
     }
 
+    /// The window the question is put in: the tab's own, unless that is the agent window and the person is somewhere else.
+    /// (2026-12-23) The agent window opens behind the person's windows and never comes forward by itself, so a card in it
+    /// waited unseen until its 120 s were up and the answer was no (a checkout in the benchmark). The card then comes up in
+    /// the window in front, as an agent's first question ("wants to use Aere") always has. It says which agent and site.
     private func controller(for tab: WebKitTab?) -> BrowserWindowController? {
         let controllers = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito }
+        let home = homeController(for: tab, among: controllers)
+        guard let home, AgentSessionManager.shared.windows.isAgentWindow(home), !Self.isLookedAt(home) else { return home }
+        if let front = AereAppController.shared.currentBrowser, front !== home, Self.isOnScreen(front),
+           controllers.contains(where: { $0 === front }), !AgentSessionManager.shared.windows.isAgentWindow(front) { return front }
+        return home
+    }
+
+    private static func isLookedAt(_ controller: BrowserWindowController) -> Bool {
+        controller.window?.isKeyWindow == true || controller.window?.isMainWindow == true
+    }
+
+    private static func isOnScreen(_ controller: BrowserWindowController) -> Bool {
+        controller.window?.isVisible == true && controller.window?.isMiniaturized == false
+    }
+
+    /// The person asked to see `tab` (the monitor's Expand): a card about it that came up elsewhere goes along.
+    func follow(tab: UUID) {
+        guard let card = shownCard, let shown = current?.tab, shown.id == tab,
+              let home = homeController(for: shown, among: AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito }),
+              home.window != nil, card.window !== home.window else { return }
+        card.removeFromSuperview()
+        place(card, in: home)
+        card.restartGuard()
+    }
+
+    private func place(_ card: AgentGrantCardView, in host: BrowserWindowController) {
+        card.frame = host.rootView.bounds
+        host.rootView.addSubview(card, positioned: .above, relativeTo: nil)
+        card.needsLayout = true
+        card.layoutSubtreeIfNeeded()
+        stopWatchingHost()
+        guard let window = host.window else { return }
+        hostWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let tab = self.current?.tab else { return }
+                self.follow(tab: tab.id)
+            }
+        }
+    }
+
+    private func stopWatchingHost() {
+        if let hostWatch { NotificationCenter.default.removeObserver(hostWatch) }
+        hostWatch = nil
+    }
+
+    private func homeController(for tab: WebKitTab?, among controllers: [BrowserWindowController]) -> BrowserWindowController? {
         if let tab {
             if let shown = controllers.first(where: { $0.selectedTabID == tab.id }) { return shown }
             if let owner = controllers.first(where: { $0.workspace.items[tab.id] != nil }) { return owner }
@@ -345,12 +400,9 @@ final class AgentGrantPresenter {
         let card = AgentGrantCardView(question: next.question, agentName: next.agentName, offersAlways: next.offersAlways)
         let token = next.token
         card.onAnswer = { [weak self] answer in self?.finish(token: token, answer) }
-        card.frame = host.rootView.bounds
-        host.rootView.addSubview(card, positioned: .above, relativeTo: nil)
-        card.needsLayout = true
-        card.layoutSubtreeIfNeeded()
         current = next
         shownCard = card
+        place(card, in: host)
         shownCount += 1
         // (M18b) The session waits for the user while its card is on screen.
         attentionToken = AgentAttentionModel.shared.needsYou(next.session, AgentAttentionModel.note(for: next.question))
@@ -375,6 +427,7 @@ final class AgentGrantPresenter {
         timeout = nil
         if let watched = watcher { watched.tab.unwatchClose(watched.token) }
         watcher = nil
+        stopWatchingHost()
         shownCard?.onAnswer = nil
         shownCard?.removeFromSuperview()
         shownCard = nil

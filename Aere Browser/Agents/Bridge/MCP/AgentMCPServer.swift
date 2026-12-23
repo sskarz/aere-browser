@@ -320,13 +320,14 @@ final class AgentMCPServer {
     /// `browser_act`'s help: the command line's commands, as browser_act arguments.
     static let actHelp = """
     browser_act {"command": "<command>", "args": [...], "tab": "<id>"?}. Commands and their args:
-      navigate <url> [--new-tab] (returns the page, or a text file such as a CSV) · read [ref] [--mode overview|interactive|text|full] · find <words…>
+      navigate <url> [--new-tab] (returns the page, or a text file such as a CSV) · read [ref] [overview|interactive|text|full] · find <words…>
       click <ref> [--double] · hover <ref> · drag <ref> <onto ref> [--before|--after] · key <key>
       type <ref> <text> [--submit] [--append | --replace "old words"] · fill <ref>=<value>… · select <ref> <value>…
-      scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S]
+      scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S] (time in seconds)
       tabs · screenshot [ref] [--boxes] · console [--since N] · network [--since N] · inspect <ref> · handoff
       browser (what the user has open) · page (the user's page) · history [words…] [--limit N]
-    A <ref> is one from read, like b7, or a name: Save, button "Save", "Edit" in "Order 7". read --mode full folds nothing.
+    A <ref> is one from read, like b7, or a name: Save, button "Save", "Edit" in "Order 7" (a name still works after the page changes). read full folds nothing.
+    A file goes into a file field with select <ref> <full path>.
     Example: {"command": "type", "args": ["t2", "hello", "--submit"]}. For several steps, use browser_script.
     """
 

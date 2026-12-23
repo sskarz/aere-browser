@@ -277,6 +277,14 @@ extension AgentDriverE2ETests {
         let text = try await overview(tab)
         let input = try actRef("Resume", in: text)
 
+        // (2026-12-23) Typing and filling say how a file gets in.
+        let filled = try await expectFailure {
+            try await self.agentDriver.fill(self.id(tab), fields: [AgentFillField(ref: input, value: allowed.path)])
+        }
+        XCTAssertTrue(filled.nextStep?.contains("select \(input)") == true, "\(filled)")
+        let typed = try await expectFailure { try await self.agentDriver.type(self.id(tab), ref: input, text: allowed.path, submit: false) }
+        XCTAssertTrue(typed.nextStep?.contains("select \(input)") == true, "\(typed)")
+
         // No folder shared: refused with a next step, no panel.
         let none = try await expectFailure { try await self.agentDriver.select(self.id(tab), ref: input, values: [allowed.path]) }
         XCTAssertEqual(none.code, .notGranted)

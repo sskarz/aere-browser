@@ -8,9 +8,20 @@ Asked for by Sanskar: agents driving Aere should do at least as well as in other
 |---|---|
 | Buttons and links inside a heading | listed under the heading with their refs (a heading's link to itself is left out) |
 | Cards and rows that are only draggable, spreadsheet cells, focusable tiles | a ref each (`e12`), marked `draggable` when they are |
-| A page still saying "Loading…" | the read waits for the content, up to 1.5 s, once per address (`awaitContent`) |
+| A page still saying "Loading…", or loaded but still empty or changing | the read waits for the content, once per address (`awaitContent`, below) |
+| A list's options behind "+9 more" | all of them when they are short (40 options, 600 characters), when the list itself is read, or in full mode |
 | `find` with words that aren't side by side | lines with all of the words, else some of them; the header says "0 exact matches" |
 | Folded lists when everything is needed | `read --mode full` folds and cuts nothing |
+
+## The first read of a page
+
+(2026-12-23) Apps load, then fetch. A read taken the moment the load ended had an empty page, or only its frame, in at least 10 of 16 benchmark runs, and the agent read again or wrote its own fixed sleeps. Before the first read at an address the driver now asks the page every 25 ms (`contentPending` in `AgentSnapshotScript.swift`) until
+
+- nothing has changed for 120 ms and no fetch of the page's own ended in that time (at most 600 ms, so a ticking page doesn't hold it up),
+- the main part (or the whole page without one) and the first heading have something in them (at most 1 s), and
+- nothing says it is loading: a loading word, also on a button that is off, a busy region, a spinner, a skeleton (at most 1.5 s).
+
+A page that finished a while ago answers at once. The app keeps the time, because WebKit slows the timers of a tab that isn't on screen to one a second.
 
 ## Naming an element
 
@@ -33,6 +44,11 @@ Where a ref goes, what the element is called works too: `Save`, `button "Save"`,
 - Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before, except for text files (below).
 - `aere script` takes the shapes agents write: `read("--mode", "text")`, `aere.act("click", ["b7"])`, `sleep(ms)`, `setTimeout`, `.catch` on an answer. `fetch` stays unavailable and says what to use.
 
+- (2026-12-23) `read full` is the mode, as agents write it; something called that is `read '"full"'`.
+- `wait time` takes `2`, `2s` or `500ms`. A plain number of 100 or more is milliseconds, and the reply says so (it was 30 s, silently).
+- `select` takes a near miss (`Seattle, WA (SEA)` for `Seattle–Tacoma, WA (SEA)`) when all its words, two at least, stand in one option only and make up two thirds of it, and the option doesn't add a "no" or "without". The reply names what was picked. Anything else is an error with the options, as before.
+- `click`, `type` and `fill` on a file field say how a file gets in (`select` with its full path). Which files may be used is unchanged.
+
 ## Text files on allowed sites
 
 (Sanskar's call, 2026-12-22.) `navigate` to a CSV, TSV, plain text, Markdown or JSON address the site sends as a download shows it in the tab as text, when the session may read that site (`AgentSafety.showsAsText`, asked by `WebKitTab`'s response policy). WebKit locks an attachment it displays (no script runs in it, the agent's included), so `AgentTextFile` takes the bytes of the same request and loads them as plain text under the file's address. They pass through a temporary file that is deleted at once; nothing reaches Downloads and no card comes up. At most 10 MB; when the tab goes somewhere else or the person takes over first, the file is dropped. Reloading the address (also when a sleeping tab wakes) is a download again, which asks. Everything else is a download as before and asks: files a page starts itself (the reply names the address to open instead), other file types, and HTML, XML or SVG sent as a file, which would run as one of the site's pages.
@@ -45,7 +61,7 @@ A text file is read line by line: the first 100 lines (6,000 characters), then `
 
 ## Tests
 
-`AgentDriverE2ETests+Reach`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
+`AgentDriverE2ETests+Reach` (`testReadWaitsForAPageThatFillsInAfterItLoaded`, `testLongListsShowTheirOptionsAndTakeANearMiss` for the 2026-12-23 changes), `AgentDriverUnitTests.testWaitTimeReadsMillisecondsToo`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
 
 ## Limits
 

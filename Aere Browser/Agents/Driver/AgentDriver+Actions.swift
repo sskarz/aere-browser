@@ -418,6 +418,7 @@ extension AgentDriver {
         let target = try await locate(ref, ctx: ctx)
         guard double else {
             try await clickTarget(target, ctx: ctx)
+            if target.kind == .file { ctx.notes.append("a file field opens no window here: \(Self.fileFieldStep(ref))") }
             return "click \(ref)"
         }
         guard !target.viaJS else {
@@ -483,9 +484,21 @@ extension AgentDriver {
         case .value:
             try await refuseIfSecret(target, ctx: ctx)
             _ = try await setValue(ctx, target, values: [field.value])
+        case .file:
+            throw Self.fileFieldError(field.ref)
         default:
             _ = try await typeInto(ctx, field.ref, text: field.value, submit: false)
         }
+    }
+
+    /// (2026-12-23) How a file goes into a file field, said by every action that isn't it (click, type, fill): agents tried
+    /// three of them before `select`.
+    nonisolated static func fileFieldStep(_ ref: AgentRef) -> String {
+        "use select \(ref) with the file's full path (files in folders the user shares in Settings ▸ Agents)"
+    }
+
+    nonisolated static func fileFieldError(_ ref: AgentRef) -> AgentError {
+        AgentError(code: .invalidArguments, message: "\(ref) is a file field.", nextStep: "To upload, \(fileFieldStep(ref)).")
     }
 
     // MARK: Password, card and one-time-code fields (review round, #1670–#1671)
@@ -566,8 +579,7 @@ extension AgentDriver {
             try await refuseIfSecret(target, ctx: ctx)
             return try await setValue(ctx, target, values: [text])
         case .file:
-            throw AgentError(code: .invalidArguments, message: "\(ref) is a file input.",
-                             nextStep: "Use `select` with the absolute path of a file in a shared folder.")
+            throw Self.fileFieldError(ref)
         case .text, .editable:
             return try await typeInto(ctx, ref, text: text, submit: submit, located: target, edit: edit)
         default:
@@ -694,7 +706,12 @@ extension AgentDriver {
                                            arguments: ["ref": target.localRef, "values": values])
         if answer["ok"] as? Bool == true {
             if let selected = answer["selected"] as? [String] {
-                return "select \(target.ref) " + selected.map { Self.quoted($0, 40) }.joined(separator: ", ")
+                let picked = selected.map { Self.quoted($0, 40) }.joined(separator: ", ")
+                // Said in every reply, a fill's and a batch's too: the option isn't quite the one that was named.
+                if let close = answer["close"] as? [String], !close.isEmpty {
+                    ctx.notes.append("\(target.ref) has no option \(close.map { Self.quoted($0, 40) }.joined(separator: ", ")); picked the only one with those words, \(picked)")
+                }
+                return "select \(target.ref) \(picked)"
             }
             return "select \(target.ref) → \(AgentUntrustedText.line((answer["value"] as? String) ?? "", limit: 80))"
         }

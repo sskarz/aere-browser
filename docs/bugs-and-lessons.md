@@ -6296,3 +6296,35 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `TranslationE2ETests.openCard`, `CaptureE2ETests.partAPartNearThePointerIsFoundAndHoldsSteady`.
 - **Fix / Mitigation:** `openCard` waits for the button. The capture check now says the outcome, the page, the pick count and the first responder when it fails.
 - **Verification:** `tools/e2e.sh --verify=20` for both. The capture one stays open.
+
+### 2360. An agent's first read of an app was the empty frame around it (2026-12-23)
+- **Area:** Agent driver, page view
+- **Symptom:** In the benchmark on beta 46, at least 10 of 16 runs got a page with no main part, an empty title or "Loading..." from `navigate`, and read again or slept.
+- **Root Cause:** `awaitContent` looked once for loading words, right after the load ended. An app that hadn't drawn anything yet had none, so the page counted as ready, for good.
+- **Files / Symbols:** `contentPending` in `AgentSnapshotScript.swift`, `AgentDriver.awaitContent`.
+- **Fix / Mitigation:** The first read at an address waits until the page is quiet, has something in it and says nothing about loading, each with its own cap. The app keeps the time: a page's own timers run once a second in a tab that isn't on screen.
+- **Verification:** `testReadWaitsForAPageThatFillsInAfterItLoaded`.
+
+### 2361. `wait time 500` waited 30 seconds (2026-12-23)
+- **Area:** Agent driver, waits
+- **Symptom:** A benchmark script with `wait time 500`, `400` and `300` in it lost over a minute.
+- **Root Cause:** The value is seconds and was cut to 30 without a word.
+- **Files / Symbols:** `AgentDriver.waitTime`.
+- **Fix / Mitigation:** `500ms` and `2s` work; a plain number of 100 or more is milliseconds. The reply says what was waited whenever it isn't what was written. A limit that changes what was asked for must be said.
+- **Verification:** `testWaitTimeReadsMillisecondsToo`.
+
+### 2362. Agents guessed at options they couldn't see (2026-12-23)
+- **Area:** Agent driver, page view and `select`
+- **Symptom:** Both booking runs on beta 46 chose "Seattle, WA (SEA)" from a list whose option is "Seattle–Tacoma, WA (SEA)" and failed.
+- **Root Cause:** A list showed 12 options and "+9 more", also when the list itself was read, so there was no way to see the rest.
+- **Files / Symbols:** `wholeLists` in `AgentSnapshotScript.swift`, `closeOption` in `AgentActionScript.swift`.
+- **Fix / Mitigation:** Short lists are shown whole, long ones when they are asked for. A near miss that only one option can mean is taken and named in the reply.
+- **Verification:** `testLongListsShowTheirOptionsAndTakeANearMiss`.
+
+### 2363. A question waited unseen behind the person's window (2026-12-23)
+- **Area:** Agent safety, permission card
+- **Symptom:** An agent's checkout question got no answer and was refused after 120 s.
+- **Root Cause:** The card was drawn in the agent window, which opens behind the person's windows and never comes forward by itself.
+- **Files / Symbols:** `AgentGrantPresenter.controller(for:)`, `follow(tab:)`, `AgentMonitorController.bringAgentTabInFront`.
+- **Fix / Mitigation:** The card comes up in the window in front and goes along when the person brings the agent's tab in front.
+- **Verification:** `testRealPathCardReadThenActThenPasswordRefused`.
