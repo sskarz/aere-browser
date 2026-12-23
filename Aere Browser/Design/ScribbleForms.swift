@@ -166,7 +166,10 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
         ScribbleLabels.makePlain(field, font: font, multiline: true, placeholder: placeholder)
         field.delegate = self
         ScribbleLabels.identify(field, identifier, label: placeholder)
-        guard let scroll else { return addSubview(field) }
+        guard let scroll else {
+            addSubview(field)
+            return
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
