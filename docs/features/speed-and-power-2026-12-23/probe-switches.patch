@@ -28,7 +28,7 @@ index 2a7a0de6..b1c4841c 100644
 +              !PerfProbe.isOff("keep"), page.pageWasInWindow, page.fullscreenState == .notInFullscreen,
                // An agent's page goes where its input and the monitor need it, a miniplayer's to the miniplayer.
                !tab.isAgentControlled, !tab.isHostedInMiniplayer,
-               !isTransitioning, !hasSpacePush,
+               !isTransitioning, !hasSpacePush, !hasPagePopUp,
 @@ -1337,9 +1337,11 @@ private final class CardClipView: ScribbleDrawnView {
      override init(frame frameRect: NSRect) {
          super.init(frame: frameRect)

@@ -19,7 +19,8 @@ what is still a guess. The numbers are from the Mac mini (M5 Pro) on December 23
   three runs count as provisional: its page drew 30 frames a second, not 60.
 - New tabs: no change this round (141 ms).
 
-Chip power (`chip_power.py`), two runs each, Aere before the tab switch change; the screen itself isn't in it:
+Chip power (`chip_power.py`), two runs each, Aere before the tab switch change and **with ad blocking off** (`round2.sh` starts
+the power part that way); the screen itself isn't in it:
 
 | | Aere | Chrome | Safari |
 |---|---|---|---|
@@ -27,7 +28,7 @@ Chip power (`chip_power.py`), two runs each, Aere before the tab switch change; 
 | Scrolling, above its own idle | 0.33 / 0.27 W | 0.32 / 0.31 W | 0.41 / 0.40 W |
 | Two tab switches a second, above the key presses alone | 0.21 / 0.20 W | 0.21 / 0.21 W | 0.41 / 0.43 W |
 
-Aere is level with Chrome. macOS's own drawing (WindowServer) takes 76 to 78 ms of CPU a second while Aere switches and 50 to
+Aere without ad blocking is level with Chrome. macOS's own drawing (WindowServer) takes 76 to 78 ms of CPU a second while Aere switches and 50 to
 52 for Chrome, probably the fade; it doesn't show in the chip's power.
 
 ## Changed
@@ -77,7 +78,7 @@ Aere is level with Chrome. macOS's own drawing (WindowServer) takes 76 to 78 ms 
 ## What the readings found, not acted on yet
 
 - **Tab switching.** A switch to any page but the one left last still waits for WebKit as before.
-- **Power while switching.** Level with Chrome (above), so nothing is left to look for.
+- **Power while switching.** Level with Chrome with ad blocking off (above).
 - **Page loads.** Beyond the rule matching: a new tab's pool has no spare process for the first cross-site move, and
   certificate checks pass through the main thread. Both need private WebKit settings, so the owner decides.
 - **Wakeups.** About 2 mW is at stake. Left alone.

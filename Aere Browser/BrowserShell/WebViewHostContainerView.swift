@@ -753,7 +753,7 @@ final class WebViewHostContainerView: NSView {
               page.pageWasInWindow, page.fullscreenState == .notInFullscreen,
               // An agent's page goes where its input and the monitor need it, a miniplayer's to the miniplayer.
               !tab.isAgentControlled, !tab.isHostedInMiniplayer,
-              !isTransitioning, !hasSpacePush,
+              !isTransitioning, !hasSpacePush, !hasPagePopUp,
               AereAppController.shared.memoryPressure.level == .normal else { return false }
         dropKeptPage()
         // As when it leaves the window: no keyboard, no card of the page's.
@@ -769,6 +769,16 @@ final class WebViewHostContainerView: NSView {
         // (#2343) Another window may show this tab without its page.
         AereAppController.shared.pageMayBeFree(tab)
         return true
+    }
+
+    /// A date picker, a field's suggestions, a colour or a "fill this in" bubble is open. WebKit closes a page's own only
+    /// when the page leaves the window, so that page isn't kept (its picker stayed on screen over the next tab).
+    private var hasPagePopUp: Bool {
+        if NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible { return true }
+        let webKit = Bundle(for: WKWebView.self)
+        return window?.attachedSheet != nil || window?.childWindows?.contains {
+            Bundle(for: type(of: $0)) == webKit || String(describing: type(of: $0)).contains("Popover")
+        } == true
     }
 
     /// The kept page leaves the window, like every other background tab's.
