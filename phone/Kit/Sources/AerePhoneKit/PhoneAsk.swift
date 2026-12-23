@@ -44,8 +44,8 @@ public struct PhoneAsk: Equatable, Sendable {
         let detail = (tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // With a reason in `detail` (Codex), the input stands apart.
         let whole = (tool.input ?? tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        var input = Self.object(whole)
-        let reason = tool.input != nil && Self.object(detail) == nil && !Self.looksLikeJSON(detail) ? detail : ""
+        var input = RemoteAskText.object(whole)
+        let reason = tool.input != nil && RemoteAskText.object(detail) == nil && !Self.looksLikeJSON(detail) ? detail : ""
         let kind = tool.kind.lowercased()
         (verb, lead) = switch kind {
         case "execute": ("run this", "It will run exactly this on \(mac)")
@@ -61,10 +61,10 @@ public struct PhoneAsk: Equatable, Sendable {
         why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
 
         // The input has the command as it is; the title may be a shortened one.
-        let command = kind == "execute" ? Self.command(in: input) : nil
+        let command = kind == "execute" ? RemoteAskText.command(in: input) : nil
         if let command {
             parts.append(.code(PhoneText.visible(command)))
-            for name in Self.commandNames { input?[name] = nil }
+            for name in RemoteAskText.commandNames { input?[name] = nil }
             input?["description"] = nil
             if !Self.folded(command).hasPrefix(Self.folded(title)), !title.isEmpty { parts.append(.note("It calls this: " + PhoneText.visible(title))) }
         } else {
@@ -95,22 +95,7 @@ public struct PhoneAsk: Equatable, Sendable {
         hasMoreOnTheMac = isCut || ask.options.contains { $0.kind.hasPrefix("allow") && $0.kind != "allow_once" }
     }
 
-    private static let commandNames = ["command", "cmd", "CommandLine"]
     private static func looksLikeJSON(_ text: String) -> Bool { text.hasPrefix("{") || text.hasPrefix("[") }
-
-    private static func object(_ text: String) -> [String: Any]? {
-        guard text.hasPrefix("{"), text.hasSuffix("}") else { return nil }
-        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
-    }
-
-    private static func command(in input: [String: Any]?) -> String? {
-        // Two of them: it isn't clear which one runs, so all of the input is shown.
-        let given = commandNames.compactMap { input?[$0] }
-        guard given.count == 1 else { return nil }
-        if let text = given[0] as? String { return text.isEmpty ? nil : text }
-        // ["bash", "-lc", "…"]: each part apart, so that none hides in another.
-        return (given[0] as? [String]).flatMap { $0.isEmpty ? nil : $0.map { $0.contains(" ") ? "\u{201C}\($0)\u{201D}" : $0 }.joined(separator: " ") }
-    }
 
     private static func text(_ value: Any?) -> String {
         if let text = value as? String { return text }

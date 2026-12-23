@@ -38,10 +38,11 @@ final class RemoteAlertCloud: RemoteAlertCarrier {
         return .failure(.init(words: "iCloud isn\u{2019}t answering on \(RemoteMac.name). Try again in a moment."))
     }
 
-    func send(_ data: Data, id: String) async {
+    func send(_ sealed: Data, to address: String, id: String) async -> Bool {
         let record = CKRecord(recordType: RemoteAlertAccount.recordType, recordID: CKRecord.ID(recordName: id, zoneID: Self.zoneID))
-        record[RemoteAlertAccount.field] = data as NSData
-        await trying("an alert didn't go out") {
+        record[RemoteAlertAccount.field] = sealed as NSData
+        record[RemoteAlertAccount.address] = address as NSString
+        return await trying("an alert didn't go out") {
             do { _ = try await self.database.save(record) } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
                 _ = try await self.database.save(CKRecordZone(zoneID: Self.zoneID))
                 _ = try await self.database.save(record)
@@ -51,9 +52,14 @@ final class RemoteAlertCloud: RemoteAlertCarrier {
         }
     }
 
-    func withdraw(_ ids: [String]) async {
+    func withdraw(_ ids: [String]) async -> Bool {
         await trying("an alert couldn't be taken back") {
-            _ = try await self.database.modifyRecords(saving: [], deleting: ids.map { CKRecord.ID(recordName: $0, zoneID: Self.zoneID) }, atomically: false)
+            // iCloud takes at most 400 at a time.
+            for start in stride(from: 0, to: ids.count, by: 200) {
+                let part = ids[start..<min(start + 200, ids.count)].map { CKRecord.ID(recordName: $0, zoneID: Self.zoneID) }
+                let result = try await self.database.modifyRecords(saving: [], deleting: part, atomically: false)
+                for case .failure(let error) in result.deleteResults.values where ![.unknownItem, .zoneNotFound, .userDeletedZone].contains((error as? CKError)?.code) { throw error }
+            }
         }
     }
 
@@ -70,21 +76,22 @@ final class RemoteAlertCloud: RemoteAlertCarrier {
         } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
             return
         } catch { Self.log.error("old alerts couldn't be found: \(Self.code(error), privacy: .public)") }
-        // iCloud takes at most 400 at a time.
-        for start in stride(from: 0, to: old.count, by: 200) { await withdraw(Array(old[start..<min(start + 200, old.count)])) }
+        if !old.isEmpty { _ = await withdraw(old) }
     }
 
-    /// Up to three times, where iCloud says that waiting helps. Later than that an alert is no use.
-    private func trying(_ what: String, _ body: () async throws -> Void) async {
+    /// Up to three times, where iCloud says that waiting helps. False: `RemoteHostAlerts` tries again later.
+    private func trying(_ what: String, _ body: () async throws -> Void) async -> Bool {
         for attempt in 1...3 {
-            do { return try await body() } catch {
+            do { try await body(); return true } catch {
                 let wait = (error as? CKError)?.retryAfterSeconds ?? ([.networkFailure, .networkUnavailable].contains((error as? CKError)?.code) ? 3 : nil)
                 guard attempt < 3, let wait, wait <= 30 else {
-                    return Self.log.error("\(what, privacy: .public): \(Self.code(error), privacy: .public)")
+                    Self.log.error("\(what, privacy: .public): \(Self.code(error), privacy: .public)")
+                    return false
                 }
                 try? await Task.sleep(for: .seconds(wait))
             }
         }
+        return false
     }
 
     nonisolated private static func code(_ error: any Error) -> String { (error as? CKError).map { "CloudKit \($0.code.rawValue)" } ?? String(describing: type(of: error)) }

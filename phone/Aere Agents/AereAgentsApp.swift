@@ -6,6 +6,7 @@
 //  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens.
 //
 
+import AereAgentKit
 import AerePhoneKit
 import SwiftUI
 

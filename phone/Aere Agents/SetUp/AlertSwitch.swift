@@ -15,6 +15,7 @@ struct AlertSwitch: View {
     @State private var isBusy = false
     @State private var outcome: Alerts.Outcome?
     @State private var isTrying = false
+    @AppStorage(Alerts.otherAccountKey) private var isOtherAccount = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -30,7 +31,9 @@ struct AlertSwitch: View {
                     Button("Open Settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.buttonStyle(.inkSmall)
                 case .problem(let words): Text(words).font(.subheadline)
                 case .done, nil:
-                    if isTrying {
+                    if isOtherAccount, link.hasAlerts {
+                        Text("This iPhone\u{2019}s Apple Account changed, so alerts don\u{2019}t get here. Turn them off and on again.").font(.subheadline)
+                    } else if isTrying {
                         Text("Lock your iPhone now. An alert comes in about ten seconds.").font(.subheadline)
                     } else if link.hasAlerts {
                         Button("Try It") { tryIt() }.buttonStyle(.inkSmall).disabled(isBusy || !link.isFresh)

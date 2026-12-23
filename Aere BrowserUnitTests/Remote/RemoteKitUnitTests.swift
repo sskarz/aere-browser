@@ -607,7 +607,7 @@ final class RemoteSSHUnitTests: XCTestCase {
     // MARK: Alerts for a phone
 
     func testAnAlertOpensOnlyForItsPhoneAndUnderItsName() throws {
-        let mac = RemoteIdentity(), alert = RemoteAlert(host: mac.id, title: "t3, Grid", line: "Wants to run: ls", at: Date(timeIntervalSince1970: 5))
+        let mac = RemoteIdentity(), alert = RemoteAlert(title: "t3, Grid", line: "Wants to run: ls", at: Date(timeIntervalSince1970: 5))
         let mine = mac.alertKey(for: "phone"), other = mac.alertKey(for: "other")
         XCTAssertEqual(mine, mac.alertKey(for: "phone"), "the same every time")
         XCTAssertNotEqual(mine.name, other.name)
@@ -619,10 +619,31 @@ final class RemoteSSHUnitTests: XCTestCase {
         var longer = alert
         longer.line += " -la /tmp"
         XCTAssertEqual(mine.seal(longer, id: "a")?.count, sealed.count, "its length doesn't say what it is")
-        let both = try XCTUnwrap(RemoteSealedAlert(RemoteSealedAlert(alert, id: "a", for: [mine, other]).data))
-        XCTAssertEqual(Set(both.copies.keys), [mine.name, other.name])
-        XCTAssertFalse(String(decoding: both.data, as: UTF8.self).contains("Grid"))
-        XCTAssertNil(RemoteSealedAlert(Data("no".utf8)))
+        XCTAssertFalse(String(decoding: sealed, as: UTF8.self).contains("Grid"))
+        XCTAssertNil(mine.open(Data("no".utf8), id: "a"))
+    }
+
+    func testAnAlertThatDidntGoOutIsTriedAgainUnderItsName() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var plan = RemoteAlertPlan(prefix: "")
+        _ = plan.update(waiting: ["a"], seen: [], now: start)
+        let first = plan.update(waiting: ["a"], seen: [], now: start.addingTimeInterval(10)).send["a"]!
+        plan.failed(first, now: start.addingTimeInterval(20))
+        XCTAssertEqual(plan.update(waiting: ["a"], seen: [], now: start.addingTimeInterval(21)), .init(next: start.addingTimeInterval(80)))
+        XCTAssertEqual(plan.update(waiting: ["a"], seen: [], now: start.addingTimeInterval(80)).send, ["a": first], "it may have got through")
+        plan.failed(first, now: start.addingTimeInterval(81))
+        XCTAssertEqual(plan.update(waiting: [], seen: [], now: start.addingTimeInterval(82)).withdraw, [first], "for the same reason")
+    }
+
+    /// A title is the agent's own words: an alert shows the command, or says whose words they are.
+    func testAnAlertSaysWhatReallyRuns() {
+        func line(_ kind: String, _ title: String, _ input: String? = nil) -> String { RemoteAskText.line(kind: kind, title: title, input: input) }
+        XCTAssertEqual(line("execute", "Check status", #"{"command":"git push --force"}"#), "Wants to run: git push --force")
+        XCTAssertEqual(line("execute", "x", #"{"command":"ls # all\nrm -r a"}"#), "Wants to run: ls # all \u{21B5} rm -r a")
+        XCTAssertEqual(line("execute", "Check status"), "Wants to run a command: \u{201C}Check status\u{201D}")
+        XCTAssertEqual(line("execute", "x", #"{"command":"a","cmd":"b"}"#), "Wants to run a command: \u{201C}x\u{201D}")
+        XCTAssertEqual(line("edit", "app\u{2800}.swift"), "Wants to change a file: \u{201C}app\u{27E8}U+2800\u{27E9}.swift\u{201D}")
+        XCTAssertEqual(line("new kind", ""), "Wants to do something")
     }
 
     func testAnAlertWaitsForAPersonWhoIsThereAndGoesWithItsQuestion() {
