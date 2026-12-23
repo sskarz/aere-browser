@@ -105,7 +105,8 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
     }
 
     func testOnlyTheCardsInViewHaveViews() {
-        let shelf = ArtifactShelfView(frame: NSRect(x: 0, y: 0, width: 340, height: 148))
+        // The usual panel: two whole cards a page.
+        let shelf = ArtifactShelfView(frame: NSRect(x: 0, y: 0, width: ProjectThreadsPanel.defaultWidth, height: 176))
         shelf.show(.init(items: (1...500).map { item($0, "Page \($0)", at: TimeInterval(-$0)) }))
         shelf.layoutSubtreeIfNeeded()
         XCTAssertLessThan(shelf.shownCards.count, 8)
