@@ -204,13 +204,24 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(back.question, .open(origin: originB), "the page's question comes back")
         XCTAssertTrue(back.window === (try agentWindow()))
 
-        // A call on that tab waits for the question too: it is the agent's now, and comes to the person.
+        // A call works on that tab: its page's question comes to the person too.
         var read = agentStep(.read)
         read.tab = AgentTabID(tab.id)
         let reading = performTask(session, read)
         let moved = await waitUntil(timeout: 5) { back.window === (try? self.browser.window) }
         XCTAssertTrue(moved && safety.presenter.shownCard === back)
         _ = await reading.result
+
+        // What the call itself needs still goes first, also over that one.
+        var press = agentStep(.click, ref: "b1")
+        press.tab = AgentTabID(tab.id)
+        let pressing = performTask(session, press)
+        let own = try await waitForCardChange(from: back)
+        XCTAssertEqual(own.question, .act(origin: originA))
+        try await answerCard("aere.agentGrant.deny")
+        await expectFailure(pressing, .notGranted)
+        let again = try await waitForCardChange(from: own)
+        XCTAssertEqual(again.question, .open(origin: originB))
         safety.presenter.cancelAll()
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0)
     }

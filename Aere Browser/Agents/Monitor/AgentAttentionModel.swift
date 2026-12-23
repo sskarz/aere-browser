@@ -385,9 +385,10 @@ final class AgentAttentionModel {
 final class AgentAttentionCall {
     private let session: AgentSession
     private var began = false
-    /// The tabs this call works on. The counts are per tab (tab ids).
+    /// The tabs this call works on, and the pop-ups they opened meanwhile.
     private var tabs: Set<UUID> = []
-    private static var running: [UUID: Int] = [:]
+    private static var running: [AgentAttentionCall] = []
+    /// When the last call on a tab ended (tab ids).
     private static var endedAt: [UUID: TimeInterval] = [:]
     /// How long after a call its page may still act on it (a button that asks the server, then opens the checkout). Tests.
     nonisolated(unsafe) static var afterCall: TimeInterval = 3
@@ -398,30 +399,28 @@ final class AgentAttentionCall {
     /// doing, and what it asks at any other time is its page's. Per tab: one the agent left behind can't ask in its name.
     static func isBehindWhatHappens(in tab: WebKitTab?) -> Bool {
         guard let tab else { return false }
-        if running[tab.id] != nil { return true }
+        if running.contains(where: { $0.tabs.contains(tab.id) }) { return true }
         return endedAt[tab.id].map { ProcessInfo.processInfo.systemUptime - $0 < afterCall } ?? false
     }
 
     /// `parent`'s page opened `child`: a pop-up of the agent's doing asks as its opener would.
     static func opened(_ child: WebKitTab, from parent: WebKitTab) {
-        if isBehindWhatHappens(in: parent) { endedAt[child.id] = ProcessInfo.processInfo.systemUptime }
+        for call in running where call.tabs.contains(parent.id) { call.tabs.insert(child.id) }
+        endedAt[child.id] = endedAt[parent.id]
     }
 
     private func works(on tab: WebKitTab?) {
         guard let tab, tabs.insert(tab.id).inserted else { return }
-        Self.running[tab.id, default: 0] += 1
+        if !Self.running.contains(where: { $0 === self }) { Self.running.append(self) }
         AgentSafety.shared?.presenter.agentCalls(on: tab.id)
     }
 
     private func leavesTabs() {
         let now = ProcessInfo.processInfo.systemUptime
         Self.endedAt = Self.endedAt.filter { now - $0.value < Self.afterCall }
-        for tab in tabs {
-            let left = (Self.running[tab] ?? 0) - 1
-            Self.running[tab] = left > 0 ? left : nil
-            Self.endedAt[tab] = now
-        }
+        for tab in tabs { Self.endedAt[tab] = now }
         tabs = []
+        Self.running.removeAll { $0 === self }
     }
 
     func begin(_ step: AgentStep, tab: WebKitTab?) {

@@ -166,16 +166,18 @@ together in the QA stream. What changed because of it, and what is now decided:
   another window, or close the one the card is in, the card goes along and its buttons wait their 0.5 s again
   (`AgentGrantPresenter.placeAgain`). A checkout asked about away from its page has "Show page", so the order can be
   looked at first. A question of a tab that no call of the agent works on, or did in the last 3 s, is the page's own doing: it stays in its
-  tab's window, so a page can't put questions over the person's own, and an agent's question goes before it (one that is up
-  goes back in the queue). A page has two such questions waiting at most. When a call starts on the tab, a question about the
-  tab's own page becomes the agent's, since the call waits for it.
+  tab's window, so a page can't put questions over the person's own. A page has two such questions
+  waiting at most; when a call starts on the tab, one about the tab's own page comes to the person too (a `navigate` waits for it).
+- **Which card goes first:** what a call itself asks for, then what a page asks while a call works on its tab, then what a page
+  asks by itself. One that is up goes back in the queue for one before it, and a full queue drops one of a page's for it, so a
+  page that asks and asks can't keep an agent's own question from the person (`AgentGrantPresenter.Asker`).
 - **Check, then use (TOCTOU).** `authorize` describes every ref (and every step of a batch, every field of a fill) right before
   the driver call, each time; nothing is cached between calls. Between the describe and the driver's own action only one
   main-actor hop remains, and the driver's own re-check of the element it types into is the driver area's to keep. A
   batch of [text field, password field] is refused whole and none of it reaches the driver; a text field that turned into a
   password field between two calls is refused on the second.
-- **Card spam:** a page that navigates 50 times to an ungranted origin gets one card up, 8 waiting, the other 41 denied; the
-  main thread keeps running; closing the tab denies the waiting cards.
+- **Card spam:** a page that navigates 50 times to an ungranted origin gets one card up, 8 waiting, the other 41 denied
+  (an agent's own question still gets in, and goes first); the main thread keeps running; closing the tab denies the waiting cards.
 - **Origins:** credentials are not part of an origin; `http://127.0.0.1:P@evil.example/` is `evil.example`; case and a trailing
   dot are normalized; default ports are dropped; `127.0.0.1`, `localhost` and `[::1]` and different ports are different
   origins; punycode and Unicode spellings map to a valid host. `javascript:`, `data:`, `blob:`, `file:`, `about:` (except the

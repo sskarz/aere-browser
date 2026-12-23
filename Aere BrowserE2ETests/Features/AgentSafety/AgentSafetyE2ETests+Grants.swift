@@ -210,28 +210,33 @@ extension AgentSafetyE2ETests {
     func testAPagesQuestionsNeverTakeTheAgentsPlace() async throws {
         let session = try startSafety()
         var refused = 0
-        func pageAsks(_ number: Int, in tab: WebKitTab?) {
+        func pageAsks(_ number: Int, in tab: WebKitTab?, _ from: AgentGrantPresenter.Asker) {
             safety.presenter.enqueue(.open(origin: "http://page\(number).example"), tab: tab, session: session.id, agent: "Claude Code",
-                                     holdsCall: false, followsPerson: false) { if $0 == .deny { refused += 1 } }
+                                     holdsCall: false, from: from) { if $0 == .deny { refused += 1 } }
         }
-        for number in 0..<9 { pageAsks(number, in: nil) }
-        XCTAssertEqual(safety.presenter.pendingCount, 9)
-        XCTAssertEqual(refused, 0)
-        let agents = Task { @MainActor in await self.safety.presenter.ask(.open(origin: self.originB), tab: nil, session: session) }
-        let isFirst = await waitUntil { self.safety.presenter.shownCard?.question == .open(origin: self.originB) }
-        XCTAssertTrue(isFirst, "the agent's question is up at once")
-        XCTAssertEqual(refused, 1, "one of the page's made room")
-        XCTAssertEqual(safety.presenter.pendingCount, 9)
-        try await answerCard("aere.agentGrant.deny")
-        let answer = await agents.value
-        XCTAssertEqual(answer, .deny)
-        XCTAssertEqual(safety.presenter.shownCard?.question, .open(origin: "http://page0.example"), "the page's first comes back")
-        safety.presenter.cancelAll()
-        XCTAssertEqual(refused, 9, "every question is answered once")
+        // By itself, and while a call works on its tab.
+        for from in [AgentGrantPresenter.Asker.page, .pageInCall] {
+            refused = 0
+            for number in 0..<9 { pageAsks(number, in: nil, from) }
+            XCTAssertEqual(safety.presenter.pendingCount, 9)
+            XCTAssertEqual(refused, 0)
+            let agents = Task { @MainActor in await self.safety.presenter.ask(.open(origin: self.originB), tab: nil, session: session) }
+            let isFirst = await waitUntil { self.safety.presenter.shownCard?.question == .open(origin: self.originB) }
+            XCTAssertTrue(isFirst, "the agent's question is up at once (\(from))")
+            // The one that was up went back in the queue, which already gave one of the page's up.
+            XCTAssertEqual(refused, 1, "one of the page's made room (\(from))")
+            XCTAssertEqual(safety.presenter.pendingCount, 9)
+            try await answerCard("aere.agentGrant.deny")
+            let answer = await agents.value
+            XCTAssertEqual(answer, .deny)
+            XCTAssertEqual(safety.presenter.shownCard?.question, .open(origin: "http://page0.example"), "the page's first comes back")
+            safety.presenter.cancelAll()
+            XCTAssertEqual(refused, 9, "every question is answered once (\(from))")
+        }
 
         let rig = try await gatedRig(session: session)
         refused = 0
-        for number in 0..<3 { pageAsks(number, in: rig.tab) }
+        for number in 0..<3 { pageAsks(number, in: rig.tab, .page) }
         XCTAssertEqual(refused, 1)
         XCTAssertEqual(safety.presenter.pendingCount, AgentGrantPresenter.maxPerPage)
         safety.presenter.cancelAll()

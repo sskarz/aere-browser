@@ -273,8 +273,18 @@ final class AgentGrantPresenter {
     /// Unanswered after this long = deny.
     nonisolated(unsafe) static var answerTimeout: TimeInterval = 120
     static let maxQueued = 8
-    /// Questions one tab's page may have waiting that no agent is behind.
+    /// Questions one tab's page may have waiting of its own (`Asker.page`).
     static let maxPerPage = 2
+
+    /// Who is behind a question, in the order they come up.
+    enum Asker: Int {
+        /// An agent's call asks for itself, before it does anything (`ask`).
+        case call
+        /// A page asks while a call works on its tab, or just after.
+        case pageInCall
+        /// A page asks by itself.
+        case page
+    }
 
     private struct Pending {
         var question: AgentGrantQuestion
@@ -283,9 +293,8 @@ final class AgentGrantPresenter {
         weak var tab: WebKitTab?
         var resume: (AgentGrantAnswer) -> Void
         var offersAlways = true
-        /// An agent's call is behind the question (it isn't a page's own doing): it comes up where the person is.
-        var followsPerson = true
-        /// A call that works on the tab waits for the answer (`enqueue`).
+        var from: Asker
+        /// The question is about the tab's own page (`enqueue`).
         var holdsCall = true
         /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
         /// `page` question isn't): if it no longer is when its turn comes (taken back, the session let it go), the
@@ -317,31 +326,33 @@ final class AgentGrantPresenter {
              offersAlways: Bool = true) async -> AgentGrantAnswer {
         await withCheckedContinuation { continuation in
             enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
-                    followsPerson: true, offersAlways: offersAlways) { continuation.resume(returning: $0) }
+                    from: .call, offersAlways: offersAlways) { continuation.resume(returning: $0) }
         }
     }
 
     /// Callback form (the gate's `askUser`).
     /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
     /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
-    /// `followsPerson`: an agent asks, so the card is in the window the person looks at. Left out: when a call on the tab
-    /// is running or just ended. A page that asks on its own does so in its tab's window.
+    /// `from` left out: a page's question, `.pageInCall` when a call on the tab is running or just ended. The card is in the
+    /// window the person looks at, except a `.page` one: that is in its tab's window.
     /// `offersAlways` false: the card has no "Always allow" (a tab the person lent).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
-                 holdsCall: Bool = true, followsPerson: Bool? = nil, offersAlways: Bool = true,
+                 holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true,
                  resume: @escaping (AgentGrantAnswer) -> Void) {
-        let follows = followsPerson ?? AgentAttentionCall.isBehindWhatHappens(in: tab)
-        // A page's own questions never take the agent's place: a full queue drops one of them for it, and a tab has two at most.
-        let pageAsked = { (asked: Pending) in !asked.followsPerson && asked.tab != nil && asked.tab?.id == tab?.id }
-        let isFull = follows ? queue.count >= Self.maxQueued && !queue.contains { !$0.followsPerson }
-            : queue.count >= Self.maxQueued || queue.filter(pageAsked).count + (current.map(pageAsked) == true ? 1 : 0) >= Self.maxPerPage
-        guard !isFull else {
+        let from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
+        // Only a call's own questions can fill the queue: one of a page's goes for a question that comes before it, and one
+        // tab's page has two of its own waiting at most.
+        let isFromSamePage = { (asked: Pending) in asked.from == .page && asked.tab != nil && asked.tab?.id == tab?.id }
+        let ofThisPage = queue.filter(isFromSamePage).count + (current.map(isFromSamePage) == true ? 1 : 0)
+        let outranked = queue.count >= Self.maxQueued ? queue.lastIndex { $0.from.rawValue > from.rawValue } : nil
+        let isFull = queue.count >= Self.maxQueued && outranked == nil
+        guard !isFull, from != .page || ofThisPage < Self.maxPerPage else {
             overflowDenials += 1
             return resume(.deny)
         }
         var dropped: Pending?
-        if queue.count >= Self.maxQueued, let last = queue.lastIndex(where: { !$0.followsPerson }) {
-            dropped = queue.remove(at: last)
+        if let outranked {
+            dropped = queue.remove(at: outranked)
             overflowDenials += 1
         }
         defer { dropped?.resume(.deny) }
@@ -355,31 +366,47 @@ final class AgentGrantPresenter {
             resume(answer)
         }
         let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
-                              offersAlways: offersAlways, followsPerson: follows, holdsCall: holdsCall,
+                              offersAlways: offersAlways, from: from, holdsCall: holdsCall,
                               tabWasSessions: tab?.state.agentControl?.sessionID == session)
         queue.append(pending)
-        putAgentsFirst()
+        putFirstThingsFirst()
         showNextIfNeeded()
     }
 
-    /// An agent's question goes before a page's own, also before one that is up: that one may be in a window nobody looks at.
-    private func putAgentsFirst() {
-        queue = queue.filter(\.followsPerson) + queue.filter { !$0.followsPerson }
-        guard let shown = current, !shown.followsPerson, queue.first?.followsPerson == true else { return }
+    /// The first in `Asker`'s order comes first, also before one that is up (that one goes back in the queue).
+    private func putFirstThingsFirst() {
+        sortQueue()
+        guard let shown = current, let first = queue.first, first.from.rawValue < shown.from.rawValue else { return }
         takeDown()
-        queue.insert(shown, at: queue.firstIndex { !$0.followsPerson } ?? queue.count)
+        queue.insert(shown, at: queue.firstIndex { $0.from.rawValue >= shown.from.rawValue } ?? queue.count)
     }
 
-    /// (2026-12-23) An agent's call works on `tab` now. A question its page asked before then holds that call up too, so it is
-    /// the agent's from here on: it would wait unseen in the agent window, and the call with it.
+    private func sortQueue() {
+        queue = [Asker.call, .pageInCall, .page].flatMap { asker in queue.filter { $0.from == asker } }
+    }
+
+    /// (2026-12-23) An agent's call works on `tab` now. What its page asked before about itself matters to that call (a
+    /// `navigate` waits for it), so it comes to the person too, with its full time; a question of the call's own goes before it.
     func agentCalls(on tab: UUID) {
-        let isHolding = { (asked: Pending) in asked.holdsCall && !asked.followsPerson && asked.tab?.id == tab }
-        guard current.map(isHolding) == true || queue.contains(where: isHolding) else { return }
-        for index in queue.indices where isHolding(queue[index]) { queue[index].followsPerson = true }
-        if current.map(isHolding) == true { current?.followsPerson = true }
-        putAgentsFirst()
+        let isPages = { (asked: Pending) in asked.holdsCall && asked.from == .page && asked.tab?.id == tab }
+        let isShown = current.map(isPages) == true
+        guard isShown || queue.contains(where: isPages) else { return }
+        for index in queue.indices where isPages(queue[index]) { queue[index].from = .pageInCall }
+        if isShown {
+            current?.from = .pageInCall
+            startTimeout()
+        }
+        putFirstThingsFirst()
         placeAgain()
         showNextIfNeeded()
+    }
+
+    private func startTimeout() {
+        timeout?.cancel()
+        guard let token = current?.token else { return }
+        let work = DispatchWorkItem { [weak self] in self?.finish(token: token, .deny) }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
     }
 
     /// The window the question is put in. (2026-12-23) When an agent asks: the window the person is looking
@@ -390,7 +417,7 @@ final class AgentGrantPresenter {
     private func controller(for next: Pending) -> BrowserWindowController? {
         let controllers = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito && $0 !== closing }
         let home = homeController(for: next.tab, among: controllers)
-        guard next.followsPerson else { return home }
+        guard next.from != .page else { return home }
         let windows = AgentSessionManager.shared.windows
         if let front = AereAppController.shared.currentBrowser, controllers.contains(where: { $0 === front }),
            front.window?.isMiniaturized == false, !windows.isAgentWindow(front) || Self.isLookedAt(front) { return front }
@@ -482,9 +509,7 @@ final class AgentGrantPresenter {
         shownCount += 1
         // (M18b) The session waits for the user while its card is on screen.
         attentionToken = AgentAttentionModel.shared.needsYou(next.session, AgentAttentionModel.note(for: next.question))
-        let work = DispatchWorkItem { [weak self] in self?.finish(token: token, .deny) }
-        timeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
+        startTimeout()
         if let watched = watcher { watched.tab.unwatchClose(watched.token) }
         watcher = nil
         if let tab = next.tab {
