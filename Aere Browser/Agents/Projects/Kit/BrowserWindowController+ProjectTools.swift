@@ -12,34 +12,41 @@ import Foundation
 
 extension BrowserWindowController {
     func wireProjectTools(_ context: ProjectContextView) {
-        context.onAddTool = { [weak self] in self?.editProjectTool(nil) }
+        context.onAddTool = { [weak self] in self?.showProjectMarket() }
         context.onEditTool = { [weak self] id in self?.editProjectTool(id) }
         context.onCheckTool = { [weak self] id in self?.checkProjectTool(id) }
         context.onSwitchTool = { [weak self] id, isOn in
             guard let self, let project = self.openProjectID else { return }
             ProjectKit.setOn(isOn, id, in: project)
-            self.projectToolsChanged(in: project)
+            self.projectKitChanged(in: project)
         }
         context.onRemoveTool = { [weak self] id in self?.removeProjectTool(id) }
     }
 
     /// (Play-test) A box nobody has written in yet is a new chat to the person, but its agent may be running already, and
-    /// agents read their tools only when they start: that box starts again, with what is typed in it.
-    private func projectToolsChanged(in project: UUID, says: Bool = true) {
+    /// agents read their tools and skills only when they start: that box starts again, with what is typed in it.
+    func projectKitChanged(in project: UUID, says: Bool = true) {
         refreshProjectDesk()
         if let box = agentPaneController.chat, box.projectSpaceID == project, box.isNewChat || box.isNewCoordinatorBox {
             agentPaneController.restartNewChat()
         }
-        if says { sayWhenToolsApply(in: project) }
+        if says { sayWhenKitApplies(in: project) }
     }
 
-    /// Open chats read the project's tools when their agent starts.
-    private func sayWhenToolsApply(in project: UUID) {
-        let hasOpenChat = ProjectSpaces.allChats.contains { chat in
+    /// Whether a chat of the project has its agent running.
+    func hasOpenChat(in project: UUID) -> Bool {
+        ProjectSpaces.allChats.contains { chat in
             chat.projectSpaceID == project && ![.closed, .resting].contains(chat.phase) && chat.agentProcessIdentifier != nil
         }
-        guard hasOpenChat else { return }
+    }
+
+    /// Open chats read the project's tools and skills when their agent starts.
+    /// False (and nothing said) when the project has none open.
+    @discardableResult
+    func sayWhenKitApplies(in project: UUID) -> Bool {
+        guard hasOpenChat(in: project) else { return false }
         rootView.pageNotice.show("New chats use this now. Open chats do when their agent next starts.", kind: .info)
+        return true
     }
 
     /// The card for tool `id`, or (nil) a new one.
@@ -52,8 +59,12 @@ extension BrowserWindowController {
         // The tool as the card has it (a new one keeps one id through its checks).
         let toolID = tool?.id ?? UUID()
         func made(_ draft: ProjectToolDraft) -> ProjectTool {
-            ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
-                        isOn: tool?.isOn ?? true)
+            var made = ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
+                                   isOn: tool?.isOn ?? true)
+            made.origin = tool?.origin
+            // (As it is now: the person may have signed in since the card opened. A sign-in is to one address.)
+            if let now = ProjectKit.tool(toolID, in: project), now.target == made.target { made.signIn = now.signIn }
+            return made
         }
         func typedKeys(_ draft: ProjectToolDraft) -> [String: String] {
             Dictionary(draft.filledKeys.compactMap { key in key.value.map { (key.name, $0) } }, uniquingKeysWith: { _, last in last })
@@ -69,42 +80,55 @@ extension BrowserWindowController {
                 }
                 keys.merge(kept) { typed, _ in typed }
             }
-            return await ProjectToolStarter.check(made(draft), keys: keys)
+            return await ProjectToolStarter.check(made(draft), keys: keys, in: project)
         }
         card.save = { draft, found in
             var tool = made(draft)
             tool.toolCount = found.problem == nil ? found.tools.count : nil
             tool.problem = found.problem
+            if let wanted = found.signIn {
+                tool.signIn = .init(isDone: tool.signIn?.isDone ?? false, metadata: wanted.metadata, scope: wanted.scope)
+            } else if found.problem == nil, tool.signIn?.isDone == false {
+                tool.signIn = nil
+            }
             return await ProjectKit.save(tool, keys: typedKeys(draft), in: project)
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
-        card.onSaved = { [weak self] in
+        card.onSaved = { [weak self, weak card] in
             guard let self else { return }
+            let wantsSignIn = card?.status.wantsSignIn == true
             self.dismissOverlay()
-            self.projectToolsChanged(in: project)
+            if wantsSignIn {
+                self.refreshProjectDesk()
+                return self.signInToProjectTool(toolID, startsAgain: true)
+            }
+            self.projectKitChanged(in: project)
         }
         presentCard(card, .centered)
     }
 
-    /// "Check Again" on a row.
-    func checkProjectTool(_ id: UUID) {
+    /// "Check Again" on a row. `done`: what was done to it just before.
+    func checkProjectTool(_ id: UUID, after done: String? = nil) {
         guard let project = openProjectID, let tool = ProjectKit.tool(id, in: project) else { return }
-        rootView.pageNotice.show("Checking \(tool.name)…", kind: .info)
+        rootView.pageNotice.show(done.map { "\($0) \(tool.name). Checking its tools…" } ?? "Checking \(tool.name)…", kind: .info)
         Task { @MainActor [weak self] in
             guard let keys = await ProjectKit.keys.keys(of: id, project: project) else {
                 self?.rootView.pageNotice.show("Aere couldn't read \(tool.name)’s key from your Keychain.", kind: .problem)
                 return
             }
-            let found = await ProjectToolStarter.check(tool, keys: keys)
+            let found = await ProjectToolStarter.check(tool, keys: keys, in: project)
             // (It may have been changed or removed while it was checked.)
             guard let now = ProjectKit.tool(id, in: project), now.target == tool.target, now.keyNames == tool.keyNames else { return }
-            ProjectKit.note(count: found.tools.count, problem: found.problem, of: id, in: project)
+            ProjectKit.note(found, of: id, in: project)
             self?.refreshProjectDesk()
-            if let problem = found.problem {
+            if found.signIn != nil {
+                self?.rootView.pageNotice.show("\(tool.name) wants you to sign in.", kind: .info)
+            } else if let problem = found.problem {
                 self?.rootView.pageNotice.show("\(tool.name) couldn’t start: \(problem)", kind: .problem)
             } else {
                 let count = found.tools.count
-                self?.rootView.pageNotice.show("\(tool.name) works: \(count) \(count == 1 ? "tool" : "tools").", kind: .saved)
+                let when = done != nil && self?.hasOpenChat(in: project) == true ? " Open chats have it when their agent next starts." : ""
+                self?.rootView.pageNotice.show("\(tool.name) works: \(count) \(count == 1 ? "tool" : "tools").\(when)", kind: .saved)
             }
         }
     }
@@ -113,13 +137,13 @@ extension BrowserWindowController {
     func removeProjectTool(_ id: UUID) {
         guard let project = openProjectID, let removed = ProjectKit.remove(id, in: project) else { return }
         let keys = Task { await ProjectKit.takeKeys(of: id, in: project) }
-        projectToolsChanged(in: project, says: false)  // (the Undo note stands there)
+        projectKitChanged(in: project, says: false)  // (the Undo note stands there)
         ItemUndoToast.show("Removed \(removed.tool.name) from the project", in: window,
                            failure: AereProjects.project(project) == nil ? "The project is gone" : "Already deleted") { [weak self] in
             guard ProjectKit.putBack(removed, in: project) else { return false }
             Task { @MainActor [weak self] in
                 await ProjectKit.giveBackKeys(await keys.value, of: id, in: project)
-                self?.projectToolsChanged(in: project, says: false)  // (with its keys: an agent that starts now needs them)
+                self?.projectKitChanged(in: project, says: false)  // (with its keys: an agent that starts now needs them)
             }
             self?.refreshProjectDesk()
             return true

@@ -1831,8 +1831,10 @@ final class AgentPaneChat {
                 await askAboutProjectServers(in: folder, source: projectServersSource)
                 guard phase == .starting else { return }
             }
+            let kit = await projectKit()
+            guard phase == .starting else { return }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
-                                                 profileID: profileID)
+                                                 profileID: profileID, kit: kit)
             // A fresh start: nothing from an earlier agent stands for this one.
             usageBeforeWake = AgentChatUsage()
             if !usage.isEmpty {
@@ -1850,6 +1852,7 @@ final class AgentPaneChat {
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
             // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
             options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
+            give(kit, to: &options, agent: info)
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -3274,6 +3277,7 @@ final class AgentPaneChat {
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .notice(let message):
+            if CodexAppServerClient.kitNotices.contains(message), hasSaid(message) { break }
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: false))
         case .forkedSession(let id):
             // Opened once this turn ends (`handOverFork`).
@@ -3896,9 +3900,11 @@ final class AgentPaneChat {
                     await self.askAboutProjectServers(in: folder, source: self.projectServersSource)
                     guard self.phase == .starting else { return }
                 }
+                let kit = await self.projectKit()
+                guard self.phase == .starting else { return }
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
-                                                     profileID: self.profileID)
+                                                     profileID: self.profileID, kit: kit)
                 self.usageBeforeWake = self.usage
                 self.attach(client)
                 let info = try await client.start()
@@ -3910,6 +3916,7 @@ final class AgentPaneChat {
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
                 // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
                 options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
+                self.give(kit, to: &options, agent: info)
                 self.isWaking = true
                 self.historyLoadedSeen = false
                 let cwd = self.sessionCwd
@@ -3946,6 +3953,75 @@ final class AgentPaneChat {
                 self.failWake("Couldn't pick this chat up again: \(why). Start a new chat to go on.")
             }
         }
+    }
+
+    /// (Project skills and instructions, 2026-12-22) What this chat's project has of its own beside its tools, made ready before
+    /// the agent starts: skills, instructions, and the servers of the agent's own settings it goes without. Empty outside a
+    /// project. What goes wrong is said once and never stops the chat.
+    private func projectKit() async -> ProjectChatKit {
+        guard let project = projectSpaceID else { return ProjectChatKit() }
+        var kit = ProjectChatKit()
+        let hasSkills = ProjectSkills.hasSkills(in: project), words = ProjectInstructions.text(in: project)
+        kit.hiddenServers = ProjectSharedTools.off(for: choice.kind, in: project)
+        guard hasSkills || !words.isEmpty || !kit.hiddenServers.isEmpty else { return kit }
+        if let problem = AgentPaneServices.launcher?.projectKitProblem(choice.kind) {
+            let on = kit.hiddenServers.isEmpty ? "" : " The tools you turned off in this project are on in it."
+            sayAboutKit(hasSkills || !words.isEmpty ? "\(problem) This chat goes on without them.\(on)"
+                : "\(choice.displayName) can't turn its own tools off for one project here, so they are on in this chat.")
+            return ProjectChatKit()
+        }
+        if !words.isEmpty {
+            kit.instructions = words
+            if choice.kind == .opencode {
+                do { kit.instructionsFile = try await ProjectInstructions.copy(in: project) } catch {
+                    sayAboutKit("The project's instructions couldn't be made ready: \(error.localizedDescription)")
+                }
+            }
+        }
+        guard hasSkills else { return kit }
+        if choice.kind == .claude {
+            let plugins = await ProjectPlugins.folders(in: project)
+            kit.plugins = plugins.folders
+            for plugin in plugins.failed { sayAboutKit("The plugin \(plugin.name) was left out: \(plugin.why)") }
+        }
+        do {
+            kit.skills = try await ProjectSkills.copy(for: choice.kind, in: project)
+            for skill in ProjectSkills.skills(in: project) where skill.isLeftOut {
+                sayAboutKit("The skill \(skill.name) was left out: \(skill.problem ?? "")")
+            }
+        } catch {
+            sayAboutKit("The project's skills couldn't be made ready: \(error.localizedDescription)")
+        }
+        return kit
+    }
+
+    private func give(_ kit: ProjectChatKit, to options: inout AgentChatSessionOptions, agent: AgentChatAgentInfo) {
+        options.hiddenServers = kit.hiddenServers
+        // (OpenCode reads its file: it was named when the agent was started.)
+        if let words = kit.instructions, choice.kind != .opencode {
+            options.projectInstructions = words
+            if !agent.acceptsInstructions {
+                sayAboutKit("This version of \(choice.displayName) can't take the project's instructions. Update it to use them here.")
+            }
+        }
+        options.pluginFolders = kit.plugins
+        guard let skills = kit.skills else { return }
+        options.skillsFolder = skills.skills
+        guard ProjectSkillCopies.readsExtraRoots(choice.kind) else { return }
+        options.additionalDirectories.append(skills.root)
+        if !agent.acceptsAdditionalDirectories {
+            sayAboutKit("This version of \(choice.displayName) can't load the project's skills. Update it to use them here.")
+        }
+    }
+
+    private func hasSaid(_ text: String) -> Bool {
+        entries.contains { if case .notice(text, _) = $0.kind { true } else { false } }
+    }
+
+    /// Once in a chat, however often its agent starts again (its saved lines count too).
+    private func sayAboutKit(_ text: String) {
+        guard phase == .starting, !hasSaid(text) else { return }
+        appendEntry(.notice(text: text, isProblem: true))
     }
 
     /// (Project tools, 2026-12-22) Some agents open a session only once its MCP servers answered. When that takes too long,

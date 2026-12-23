@@ -155,14 +155,24 @@ final class ScribbleMenuButton: NSView {
 final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
     let field = NSTextField(string: "")
     var onChange: (() -> Void)?
+    /// (Project instructions) For text longer than the box: the field is as tall as its text, in here.
+    private let scroll: NSScrollView?
 
     /// `font`: monospaced code by default; (Report Bug) a body font for prose.
-    init(identifier: String, placeholder: String, font: NSFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)) {
+    init(identifier: String, placeholder: String, font: NSFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+         scrolls: Bool = false) {
+        scroll = scrolls ? NSScrollView() : nil
         super.init(frame: .zero)
         ScribbleLabels.makePlain(field, font: font, multiline: true, placeholder: placeholder)
         field.delegate = self
         ScribbleLabels.identify(field, identifier, label: placeholder)
-        addSubview(field)
+        guard let scroll else { return addSubview(field) }
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = field
+        addSubview(scroll)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -171,15 +181,29 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
 
     var text: String {
         get { field.stringValue }
-        set { field.stringValue = newValue }
+        set {
+            field.stringValue = newValue
+            needsLayout = scroll != nil || needsLayout
+        }
     }
 
     override func layout() {
         super.layout()
-        field.frame = bounds.insetBy(dx: 10, dy: 8)
+        let inner = bounds.insetBy(dx: 10, dy: 8)
+        guard let scroll else { return field.frame = inner }
+        scroll.frame = inner
+        let height = ceil(field.sizeThatFits(NSSize(width: inner.width, height: .greatestFiniteMagnitude)).height)
+        field.frame = NSRect(x: 0, y: 0, width: inner.width, height: max(inner.height, height))
     }
 
-    func controlTextDidChange(_ obj: Notification) { onChange?() }
+    func controlTextDidChange(_ obj: Notification) {
+        if scroll != nil {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            if let editor = field.currentEditor() { editor.scrollRangeToVisible(editor.selectedRange) }
+        }
+        onChange?()
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {

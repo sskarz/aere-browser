@@ -20,10 +20,15 @@
 //      inline config names a variable in the provider's `env` list (OpenCode's documented way to give a provider its
 //      key) and that variable holds the key. With no key saved, the inline config is exactly what it was before.
 //
+//    • (Project skills and instructions, 2026-12-22) What a project has of its own, added to whatever that variable holds
+//      (`adding`): one more folder in the inline config's `skills`, one more file in its `instructions`, and the servers
+//      turned off for the project in its `mcp.servers`.
+//
 //  The keys are in OpenCode's environment, so the commands it runs can read them too, exactly like a key exported in
 //  the person's shell profile; Settings says so (`AgentAccountCatalog.openCodeNote`).
 //
-//  Never a flag, a prompt, a model name or a file: the owner's rule (Aere is only the UI) holds.
+//  Never a flag, a model name or a prompt of Aere's own: the owner's rule (Aere is only the UI) holds. The instructions are
+//  the person's own words for the project, unchanged (Sanskar's pick, 2026-12-22).
 //
 
 import Foundation
@@ -90,6 +95,33 @@ nonisolated public enum AgentOpenCodeEnvironment {
             if usableKey { added[localKeyVariable] = localKey }
         }
         return added
+    }
+
+    /// (Project skills and instructions, 2026-12-22) `config` (what the inline config variable holds already: the person's own,
+    /// or the local model's address) with what the chat's project has of its own: a folder of skills, a file of
+    /// instructions, and the names of servers to leave out. OpenCode adds the folders and files named here to the ones in the
+    /// person's files (checked with 2.6.1). Nil when `config` can't be read as JSON: it is the person's, so it stays as it is.
+    public static func adding(skills: URL?, instructions: URL?, hiding servers: [String], to config: String?) -> String? {
+        var object: [String: Any] = [:]
+        if let config, !isUnset(config) {
+            guard let read = (try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any] else { return nil }
+            object = read
+        }
+        for (key, place) in [("skills", skills), ("instructions", instructions)] {
+            guard let place else { continue }
+            guard let own = (object[key] ?? [Any]()) as? [Any] else { return nil }
+            object[key] = own + [place.path]
+        }
+        if !servers.isEmpty {
+            guard var mcp = (object["mcp"] ?? [String: Any]()) as? [String: Any],
+                  var listed = (mcp["servers"] ?? [String: Any]()) as? [String: Any] else { return nil }
+            // A whole entry: `disabled` alone doesn't count (checked with 2.6.1). It never runs, whatever kind the person's is.
+            for name in servers { listed[name] = ["type": "local", "command": ["true"], "disabled": true] as [String: Any] }
+            mcp["servers"] = listed
+            object["mcp"] = mcp
+        }
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+            .map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// Variables Aere needs the saved keys for (the ones `inherited` doesn't set already): reading a key from the

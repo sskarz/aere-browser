@@ -211,6 +211,54 @@ extension AgentPaneUnitTests {
         XCTAssertNil(none, "outside a project Aere leaves Codex's instructions alone")
     }
 
+    /// (Project instructions, 2026-12-22) What the person wrote for the project is sent word for word, between Aere's note and
+    /// their own from config.toml; a server that is off in the project is turned off for the thread only when their
+    /// settings name it (Codex refuses the thread otherwise).
+    func testCodexIsGivenAProjectsInstructionsAndTheServersItGoesWithout() async throws {
+        let scratch = try makeScratch()
+        let store = scratch.path("threads.json"), words = "Answer in  English.\n\nNo emoji.\n"
+        var thread = ""
+
+        func params(_ extra: [String], note: String? = nil, instructions: String? = nil, hidden: [String] = [],
+                    resume: Bool = false) async throws -> ([String: Any], [String]) {
+            let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--sessions", store] + extra, scratch: scratch))
+            let log = AgentChatLog(client)
+            let info = try await client.start()
+            XCTAssertTrue(info.acceptsInstructions)
+            var options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/x/aere", environment: [:]))
+            options.roleNote = note
+            options.projectInstructions = instructions
+            options.hiddenServers = hidden
+            if resume { _ = try await client.loadSession(thread, cwd: nil, options: options) } else { thread = try await client.newSession(options) }
+            try await ask(client, "caps")
+            let seen = await waitUntil { log.text.contains("config: ") }
+            XCTAssertTrue(seen)
+            let json = try XCTUnwrap(log.text.components(separatedBy: "config: ").last)
+            await client.close()
+            return (try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]), log.notices)
+        }
+        func servers(_ params: [String: Any]) -> [String: Any]? { (params["config"] as? [String: Any])?["mcp_servers"] as? [String: Any] }
+
+        var (sent, notices) = try await params(["--dev-instructions", "Use tabs."], note: "Note.", instructions: words)
+        XCTAssertEqual(sent["developerInstructions"] as? String, "Note.\n\n" + words + "\n\nUse tabs.")
+        XCTAssertEqual(servers(sent)?.keys.sorted(), ["aere"])
+        XCTAssertEqual(notices, [])
+        (sent, _) = try await params(["--no-turns"], instructions: words, resume: true)
+        XCTAssertEqual(sent["developerInstructions"] as? String, words, "a chat that wakes has them too, unchanged")
+
+        (sent, notices) = try await params(["--own-servers", "github,notes"], hidden: ["github", "gone"])
+        XCTAssertNil(sent["developerInstructions"])
+        XCTAssertEqual(servers(sent)?.keys.sorted(), ["aere", "github"])
+        XCTAssertEqual((servers(sent)?["github"] as? [String: Any])?["enabled"] as? Bool, false)
+        XCTAssertNotNil((servers(sent)?["aere"] as? [String: Any])?["command"])
+        XCTAssertEqual(notices, [])
+
+        (sent, notices) = try await params(["--no-config-read"], instructions: words, hidden: ["github"])
+        XCTAssertNil(sent["developerInstructions"], "never in place of the person's own")
+        XCTAssertEqual(servers(sent)?.keys.sorted(), ["aere"])
+        XCTAssertEqual(notices, Array(CodexAppServerClient.kitNotices.suffix(2)))
+    }
+
     func testCodexProcessIsGoneAfterClose() async throws {
         let scratch = try makeScratch()
         let launch = try fakeLaunch(codex: true, ["--pidfile", scratch.path("x.pid")], scratch: scratch)

@@ -24,15 +24,27 @@ extension ProjectContextView {
         var isOn = true
         var hasProblem = false
         var isWeb = false
+        /// The agents it can go back to (empty: it was made here).
+        var origin: [AgentPaneAgentKind] = []
+        var signIn = SignInLook.none
 
+        @MainActor
         init(_ tool: ProjectTool) {
             id = tool.id
             name = tool.name
             isOn = tool.isOn
             isWeb = tool.isWeb
-            hasProblem = tool.isOn && tool.problem != nil
+            origin = tool.origin?.agents ?? []
+            signIn = SignInLook([tool])
+            hasProblem = tool.isOn && tool.problem != nil && signIn != .waiting || signIn == .wanted || signIn == .wantsMore
             if !tool.isOn {
                 line = "Off · chats don’t load it"
+            } else if signIn == .waiting {
+                line = "Waiting for you to sign in…"
+            } else if signIn == .wantsMore {
+                line = tool.signIn?.wantsMore == true ? "Sign in again to allow what it needs" : "Sign in again to use it"
+            } else if signIn == .wanted {
+                line = tool.problem == nil && tool.toolCount != nil ? "Sign in to use all of it" : "Sign in to use it"
             } else if let problem = tool.problem {
                 line = "Couldn’t start: \(problem)"
             } else if let count = tool.toolCount {
@@ -47,42 +59,21 @@ extension ProjectContextView {
                 place = "Runs " + ((ProjectToolDraft.words(tool.target)?.first ?? "a program") as NSString).lastPathComponent
             }
             let keys = tool.keyNames.count
-            detail = keys == 0 ? place : "\(place) · \(keys == 1 ? "key" : "\(keys) keys") in your Keychain"
+            detail = (keys == 0 ? place : "\(place) · \(keys == 1 ? "key" : "\(keys) keys") in your Keychain") + (tool.signIn?.isDone == true ? " · signed in" : "")
         }
     }
 }
 
-final class ProjectToolRowView: KeyedItemView {
+final class ProjectToolRowView: ProjectKitItemView {
     private(set) var item: ProjectContextView.ToolItem
     var onCheck: (() -> Void)?
     var onSwitch: ((Bool) -> Void)?
-    var isReadOnly = false
-    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let lineLabel = ScribbleLabels.body("", size: 11.5)
-    private let detailLabel = ScribbleLabels.body("", size: 11)
-    let moreButton: ScribbleIconButton
-    private let baseID: String
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
-
-    static let preferredHeight: CGFloat = 58
+    var onMoveBack: (() -> Void)?
+    var onSignOut: (() -> Void)?
 
     init(item: ProjectContextView.ToolItem, identifier: String) {
         self.item = item
-        baseID = identifier
-        moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: "Tool options")
-        super.init(itemID: item.id.uuidString, kind: "tool")
-        ScribbleLabels.identify(self, identifier, label: item.name)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        for label in [nameLabel, lineLabel, detailLabel] {
-            label.lineBreakMode = .byTruncatingTail
-            label.setAccessibilityElement(false)
-        }
-        moreButton.target = self
-        moreButton.action = #selector(morePressed)
-        moreButton.lineWidth = 1.3
-        itemMenu = { [weak self] in self?.rowMenu() ?? ItemMenu() }
-        [nameLabel, lineLabel, detailLabel, moreButton].forEach(addSubview)
+        super.init(itemID: item.id.uuidString, kind: "tool", identifier: identifier, optionsLabel: "Tool options")
         apply(item)
     }
 
@@ -90,84 +81,23 @@ final class ProjectToolRowView: KeyedItemView {
 
     func apply(_ item: ProjectContextView.ToolItem) {
         self.item = item
-        nameLabel.stringValue = item.name
-        nameLabel.textColor = (item.isOn ? AereTheme.Swatch.ink : .inkSecondary).nsColor
-        lineLabel.stringValue = item.line
-        lineLabel.textColor = (item.hasProblem ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
-        detailLabel.stringValue = item.detail
-        setAccessibilityLabel(item.name)
-        setAccessibilityValue("\(item.line), \(item.detail)")
-        toolTip = item.hasProblem ? item.line : nil
-        needsLayout = true
-        needsDisplay = true
+        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle,
+                   action: item.signIn.action))
     }
 
-    private func rowMenu() -> ItemMenu {
+    override func rowMenu() -> ItemMenu {
         var menu = ItemMenu()
-        guard !isReadOnly else {
-            menu.delete = [.init("Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
-            return menu
-        }
+        menu.delete = [.init("Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
+        guard !isReadOnly else { return menu }
         menu.open = [.init("Edit…", "\(baseID).edit") { [weak self] in self?.onOpen?() }]
         let isOn = item.isOn
         menu.own = [.action(.init("Check Again", "\(baseID).check", isEnabled: isOn) { [weak self] in self?.onCheck?() }),
                     .action(.init(isOn ? "Turn Off" : "Turn On", "\(baseID).switch") { [weak self] in self?.onSwitch?(!isOn) })]
-        menu.delete = [.init("Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
-        return menu
-    }
-
-    func menu() -> NSMenu { rowMenu().build() ?? NSMenu() }
-
-    @objc private func morePressed() {
-        menu().popUp(positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.maxY + 2), in: self)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard let onOpen else { return false }
-        onOpen()
-        return true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-
-    override func mouseUp(with event: NSEvent) {
-        guard event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onOpen?()
-    }
-
-    override func layout() {
-        super.layout()
-        let x: CGFloat = 36
-        let right = bounds.width - 34
-        moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
-        nameLabel.frame = NSRect(x: x, y: 5, width: right - x - 4, height: 18)
-        lineLabel.frame = NSRect(x: x, y: 23, width: right - x - 4, height: 15)
-        detailLabel.frame = NSRect(x: x, y: 39, width: right - x - 4, height: 14)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if hovering {
-            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 8, seed: AereTheme.seed(for: item.id.uuidString),
-                                                     wobble: 0.35, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.16) ?? .clear)
-            ctx.fillPath()
+        menu.own.insert(contentsOf: signInItems(item.signIn, onSignOut: { [weak self] in self?.onSignOut?() }), at: 1)
+        if !item.origin.isEmpty {
+            menu.own.append(.action(.init("Move Back to \(ProjectSharedTools.names(item.origin))", "\(baseID).moveBack") { [weak self] in self?.onMoveBack?() }))
         }
-        ctx.addPath(ScribbleGlyph.puzzle.path(in: CGRect(x: 10, y: 9, width: 18, height: 18), seed: AereTheme.seed(for: item.name)))
-        let swatch: AereTheme.Swatch = item.hasProblem ? .warningText : item.isOn ? .ink : .inkFaint
-        ctx.setStrokeColor(swatch.cgColor(dark: dark))
-        ctx.setLineWidth(1.4)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
+        return menu
     }
 }
 
@@ -206,6 +136,8 @@ final class ProjectToolCard: OverlayCardView {
         case checking
         case works([String])
         case failed(String)
+        /// It is there, and wants the person to sign in: that comes when it is in the project.
+        case signIn(String, ProjectToolSignInChallenge)
         /// Something in the card is wrong or missing.
         case problem(String)
 
@@ -216,9 +148,12 @@ final class ProjectToolCard: OverlayCardView {
             case .checking: "checking"
             case .works: "works"
             case .failed: "failed"
+            case .signIn: "signIn"
             case .problem: "problem"
             }
         }
+
+        var wantsSignIn: Bool { if case .signIn = self { true } else { false } }
     }
 
     let nameBox = ScribbleFieldBox(identifier: "aere.toolCard.name", placeholder: "Name, like Discord")
@@ -335,6 +270,7 @@ final class ProjectToolCard: OverlayCardView {
             let count = tools.count
             statusLabel.stringValue = "It works: \(count) \(count == 1 ? "tool" : "tools") found."
         case .failed(let why): statusLabel.stringValue = why
+        case .signIn(let why, _): statusLabel.stringValue = "\(why) Its page opens in a tab."
         case .problem(let why): statusLabel.stringValue = why
         }
         if case .works(let tools) = status { statusLabel.toolTip = tools.prefix(40).joined(separator: ", ") } else { statusLabel.toolTip = nil }
@@ -344,7 +280,8 @@ final class ProjectToolCard: OverlayCardView {
         statusLabel.setAccessibilityValue(status.value)
         setBusy(status == .checking)
         let failed = if case .failed = status { true } else { false }
-        saveButton.title = failed ? (isEdit ? "Save Anyway" : "Add Anyway") : (isEdit ? "Save" : "Add to Project")
+        saveButton.title = status.wantsSignIn ? (isEdit ? "Save and Sign In" : "Add and Sign In")
+            : failed ? (isEdit ? "Save Anyway" : "Add Anyway") : (isEdit ? "Save" : "Add to Project")
         saveButton.setAccessibilityLabel(saveButton.title)
         checkButton.title = checked == nil ? "Check" : "Check Again"
         checkButton.setAccessibilityLabel(checkButton.title)
@@ -372,6 +309,7 @@ final class ProjectToolCard: OverlayCardView {
         switch status {
         case .works(let tools): finish(draft, .init(tools: tools))
         case .failed(let why): finish(draft, .init(problem: why))
+        case .signIn(let why, let challenge): finish(draft, .init(problem: why, signIn: challenge))
         case .idle, .checking, .problem: run(thenSave: true)
         }
     }
@@ -388,7 +326,11 @@ final class ProjectToolCard: OverlayCardView {
             let found = await check(draft)
             guard let self, !Task.isCancelled else { return }
             self.checked = draft
-            self.show(found.problem.map { Status.failed($0) } ?? .works(found.tools))
+            if let problem = found.problem, let signIn = found.signIn {
+                self.show(.signIn(problem, signIn))
+            } else {
+                self.show(found.problem.map { Status.failed($0) } ?? .works(found.tools))
+            }
             if thenSave, found.problem == nil { self.finish(draft, found) }
         }
     }

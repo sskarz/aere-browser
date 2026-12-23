@@ -163,6 +163,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// the reason is in its entry.
     private let nothingLost: Set<String> = [
         "Today tab", "Split View", "Paper Plane", "Fold", "Agent chat shown as a tab", "Agent at work", "Learn Aere",
+        "Sign-in to a tool of a project",
     ]
 
     func testEveryEntrySaysHowItIsManaged() {
@@ -200,7 +201,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
         // The Agents side and Settings ▸ AI Agents.
         "Project", "Thread", "Agent chat", "Artifact", "Comment on an artifact", "Folder of a project", "What a project’s agents may do without asking",
-        "Tool of a project (an MCP server only its chats use)",
+        "Instructions of a project", "Plugin of a project (tools and skills from a marketplace)", "Tool of a project (an MCP server only its chats use)", "Skill of a project (one only its chats use)",
         "Note in a project’s memory", "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
         "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's skill",
     ]
@@ -214,7 +215,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
         // The Agents side and Settings ▸ AI Agents.
         "Thread", "Agent chat", "Artifact", "Comment on an artifact", "What a project’s agents may do without asking",
-        "Tool of a project (an MCP server only its chats use)",
+        "Instructions of a project", "Plugin of a project (tools and skills from a marketplace)", "Tool of a project (an MCP server only its chats use)", "Skill of a project (one only its chats use)",
         "Note in a project’s memory", "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
         "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's skill",
     ]

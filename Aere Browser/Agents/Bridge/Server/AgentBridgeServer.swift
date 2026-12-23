@@ -404,9 +404,12 @@ final class AgentBridgeClient {
             }
             mode = .tool
             connection.send(AgentBridgeWire.line(["ready": true]))
-            let tool = hello["tool"] as? String ?? "", problem = hello["problem"] as? String
+            let tool = hello["tool"] as? String ?? "", refused = hello["refused"] as? String
+            let problem = (hello["problem"] as? String).map { why in
+                ProjectToolWebBridge.Problem(why: why, signIn: ProjectToolSignInChallenge(object: hello["signIn"]), isOpen: hello["isOpen"] as? Bool ?? false)
+            }
             cliTask = Task { @MainActor [weak self] in
-                let answer = await ProjectToolStarter.answer(tool: tool, problem: problem, session: paneSession.id)
+                let answer = await ProjectToolStarter.answer(tool: tool, problem: problem, refused: refused, session: paneSession.id)
                 guard let self, case .tool = self.mode else { return }
                 self.connection.send(AgentBridgeWire.line(answer.line))
                 self.end(forced: false)

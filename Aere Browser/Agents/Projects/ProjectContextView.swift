@@ -3,10 +3,19 @@
 //  Aere Browser
 //
 //  (Agent experience PR A, 2026-12-15) The panel's Context tab (design.md "Context tab"): what the project is made of.
-//  Nothing in it is sent to an agent as a prompt (owner's rule: Aere never injects prompts).
+//  Aere writes no prompt of its own into any of it (owner's rule). The Instructions are the person's own words, sent to the
+//  project's agents unchanged (Sanskar's pick, 2026-12-22: the one exception).
 //
+//    - Instructions (`aere.context.instructions`, project instructions, 2026-12-22): what the person wrote for every chat of
+//      the project, "Edit" at the right (`ProjectInstructionsRowView`, `ProjectInstructionsCard`).
+//    - From the marketplace (`aere.context.plugins`, project marketplace, 2026-12-22; only when there are any): a row per plugin
+//      the project has (`ProjectPluginRowView`: what it brings, `···` with Details…, Update…, Check Again, Sign In…, Sign Out, Turn Off, Remove).
+//      "+ Add" here, at Tools and at Skills opens the marketplace (`ProjectMarketCard`).
 //    - Tools (`aere.context.tools`, project tools, 2026-12-22): MCP servers of this project only, "+ Add" at the right; a row
-//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Turn Off, Remove).
+//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Sign In…, Sign Out, Turn Off, Remove). Under them "From
+//      your agents' own settings" opens a switch for each server the agents have everywhere (`ProjectSharedToolsBox`).
+//    - Skills (`aere.context.skills`, project skills, 2026-12-22): the same for the project's own skills (`ProjectSkillRowView`:
+//      Open, Show in Finder, Turn Off, Remove).
 //    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
 //      folder glyph, name, parent path, "Own copy per thread" or "Threads share this folder" (2026-12-18), `···` with Show in
 //      Finder, the own-copy choice and Remove from Project; a missing folder says "Can't find this folder" and offers
@@ -29,8 +38,17 @@ import Foundation
 
 final class ProjectContextView: FlippedDrawnView {
     struct Model: Equatable {
+        var project: UUID?
+        /// (Project instructions) "" when there are none.
+        var instructions = ""
+        /// (Project marketplace) What was added from a marketplace.
+        var plugins: [PluginItem] = []
         /// (Project tools) The project's own MCP servers.
         var tools: [ToolItem] = []
+        /// (Project tools, part 3) The agents' own servers that are off here: their names, by agent.
+        var sharedOff: [String: [String]] = [:]
+        /// (Project skills)
+        var skills: [ProjectOwnSkill] = []
         var folders: [AereProject.Folder] = []
         /// Folders that aren't there (paths).
         var missing: Set<String> = []
@@ -75,12 +93,34 @@ final class ProjectContextView: FlippedDrawnView {
         var name: String
     }
 
+    // (Project instructions)
+    var onEditInstructions: (() -> Void)?
+    var onDeleteInstructions: (() -> Void)?
+    // (Project marketplace)
+    var onAddPlugin: (() -> Void)?
+    var onOpenPlugin: ((String) -> Void)?
+    var onUpdatePlugin: ((String) -> Void)?
+    var onCheckPlugin: ((String) -> Void)?
+    var onSwitchPlugin: ((String, Bool) -> Void)?
+    var onRemovePlugin: ((String) -> Void)?
+    // (Project sign-in)
+    var onSignInTool: ((UUID) -> Void)?
+    var onSignOutTool: ((UUID) -> Void)?
+    var onSignInPlugin: ((String) -> Void)?
+    var onSignOutPlugin: ((String) -> Void)?
     // (Project tools)
+    var onMoveBackTool: ((UUID) -> Void)?
     var onAddTool: (() -> Void)?
     var onEditTool: ((UUID) -> Void)?
     var onCheckTool: ((UUID) -> Void)?
     var onSwitchTool: ((UUID, Bool) -> Void)?
     var onRemoveTool: ((UUID) -> Void)?
+    // (Project skills)
+    var onAddSkill: (() -> Void)?
+    var onOpenSkill: ((String) -> Void)?
+    var onShowSkillInFinder: ((String) -> Void)?
+    var onSwitchSkill: ((String, Bool) -> Void)?
+    var onRemoveSkill: ((String) -> Void)?
     var onAddFolder: (() -> Void)?
     var onAddFolders: (([URL]) -> Void)?
     var onRemoveFolder: ((Int) -> Void)?
@@ -109,12 +149,32 @@ final class ProjectContextView: FlippedDrawnView {
     private(set) var model = Model()
     private let scroll = NSScrollView()
     private let document = FlippedView()
+    private let instructionsSection = FlippedView()
+    private let instructionsHeading = ProjectContextView.heading("Instructions")
+    let editInstructionsButton = ProjectTextLinkButton(title: "Edit", identifier: "aere.context.instructions.edit")
+    let instructionsRow = ProjectInstructionsRowView()
+    private let noInstructions = ScribbleLabels.body("Nothing yet. Write what every chat in this project should know, and each "
+                                                     + "agent gets it word for word.", size: 12.5)
+    let writeInstructionsButton = ProjectTextLinkButton(title: "Write instructions", identifier: "aere.context.instructions.write")
+    private let pluginsSection = FlippedView()
+    private let pluginsHeading = ProjectContextView.heading("From the marketplace")
+    let addPluginButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.plugins.add")
+    private(set) var pluginRows: [ProjectPluginRowView] = []
+    private let noPlugins = ScribbleLabels.body("", size: 12.5)
     private let toolsSection = FlippedView()
     private let toolsHeading = ProjectContextView.heading("Tools")
     let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add")
     private(set) var toolRows: [ProjectToolRowView] = []
-    private let noTools = ScribbleLabels.body("Nothing yet. Add a tool (an MCP server), like Discord or a calendar, that only "
-                                              + "this project’s chats use.", size: 12.5)
+    private let noTools = ScribbleLabels.body(ProjectContextView.noToolsWords, size: 12.5)
+    private static let noToolsWords = "Nothing yet. Add a tool, like Discord or a calendar, from your agents’ marketplaces or your own. "
+        + "Only this project’s chats use it."
+    let sharedTools = ProjectSharedToolsBox()
+    private let skillsSection = FlippedView()
+    private let skillsHeading = ProjectContextView.heading("Skills")
+    let addSkillButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.skills.add")
+    private(set) var skillRows: [ProjectSkillRowView] = []
+    private let noSkills = ScribbleLabels.body("Nothing yet. A skill is a folder with a SKILL.md that teaches agents a task. "
+                                               + "Only this project’s chats use the ones here.", size: 12.5)
     private let foldersSection = FlippedView()
     private let foldersHeading = ProjectContextView.heading("Folders")
     let addFolderButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.addFolder")
@@ -151,8 +211,13 @@ final class ProjectContextView: FlippedDrawnView {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.context", label: "Context")
         setAccessibilityElement(false)
+        ScribbleLabels.identify(instructionsSection, "aere.context.instructions", label: "Instructions")
+        ScribbleLabels.identify(noInstructions, "aere.context.instructions.empty", label: noInstructions.stringValue)
+        ScribbleLabels.identify(pluginsSection, "aere.context.plugins", label: "From the marketplace")
         ScribbleLabels.identify(toolsSection, "aere.context.tools", label: "Tools")
         ScribbleLabels.identify(noTools, "aere.context.tools.empty", label: noTools.stringValue)
+        ScribbleLabels.identify(skillsSection, "aere.context.skills", label: "Skills")
+        ScribbleLabels.identify(noSkills, "aere.context.skills.empty", label: noSkills.stringValue)
         ScribbleLabels.identify(foldersSection, "aere.context.folders", label: "Folders")
         ScribbleLabels.identify(allowedSection, "aere.context.allowed", label: "Allowed without asking")
         ScribbleLabels.identify(aboutSection, "aere.context.about", label: "About")
@@ -160,7 +225,7 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noMemory, "aere.context.memory.empty", label: noMemory.stringValue)
         ScribbleLabels.identify(tidyLabel, "aere.context.memory.tidy", label: "Background tidy")
         tidyLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        for section in [toolsSection, foldersSection, allowedSection, memorySection, aboutSection] {
+        for section in [instructionsSection, pluginsSection, toolsSection, skillsSection, foldersSection, allowedSection, memorySection, aboutSection] {
             section.setAccessibilityElement(true)
             section.setAccessibilityRole(.group)
         }
@@ -168,12 +233,17 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noAllowed, "aere.context.allowed.empty", label: noAllowed.stringValue)
         ScribbleLabels.identify(aboutLabel, "aere.context.about.text", label: "About")
         ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
-        for label in [noTools, noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
+        for label in [noInstructions, noTools, noSkills, noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
         }
+        for button in [editInstructionsButton, writeInstructionsButton] { button.onPress = { [weak self] in self?.onEditInstructions?() } }
+        instructionsRow.onDelete = { [weak self] in self?.onDeleteInstructions?() }
+        sharedTools.onResize = { [weak self] in self?.needsLayout = true }
+        addPluginButton.onPress = { [weak self] in self?.onAddPlugin?() }
         addToolButton.onPress = { [weak self] in self?.onAddTool?() }
+        addSkillButton.onPress = { [weak self] in self?.onAddSkill?() }
         addFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
         addFirstFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
         newNoteButton.onPress = { [weak self] in self?.onNewNote?() }
@@ -193,13 +263,16 @@ final class ProjectContextView: FlippedDrawnView {
         scroll.scrollerStyle = .overlay
         scroll.documentView = document
         addSubview(scroll)
-        [toolsHeading, addToolButton, noTools].forEach(toolsSection.addSubview)
+        [instructionsHeading, editInstructionsButton, instructionsRow, noInstructions, writeInstructionsButton].forEach(instructionsSection.addSubview)
+        [pluginsHeading, addPluginButton].forEach(pluginsSection.addSubview)
+        [toolsHeading, addToolButton, noTools, sharedTools].forEach(toolsSection.addSubview)
+        [skillsHeading, addSkillButton, noSkills].forEach(skillsSection.addSubview)
         [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
         [allowedHeading, noAllowed].forEach(allowedSection.addSubview)
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
         [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
          tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
-        [toolsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
+        [instructionsSection, pluginsSection, toolsSection, skillsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -216,13 +289,29 @@ final class ProjectContextView: FlippedDrawnView {
         self.model = model
         keyed.update {
             showRows(model)
-            return toolRows + folderRows + allowedRows + memoryRows
+            return (model.instructions.isEmpty ? [] : [instructionsRow]) + pluginRows + toolRows + skillRows + folderRows + allowedRows + memoryRows
         }
+        let hasInstructions = !model.instructions.isEmpty
+        instructionsRow.isHidden = !hasInstructions
+        editInstructionsButton.isHidden = !hasInstructions || model.isArchived
+        noInstructions.isHidden = hasInstructions
+        writeInstructionsButton.isHidden = hasInstructions || model.isArchived
+        instructionsSection.setAccessibilityValue(model.instructions)
+        sharedTools.isHidden = model.isArchived
+        sharedTools.apply(project: model.project, off: model.sharedOff)
+        pluginsSection.isHidden = model.plugins.isEmpty
+        addPluginButton.isHidden = model.isArchived
+        pluginsSection.setAccessibilityValue("\(model.plugins.count)")
+        noTools.stringValue = model.plugins.isEmpty ? Self.noToolsWords : "None of your own."
+        noTools.setAccessibilityLabel(noTools.stringValue)
         noTools.isHidden = !model.tools.isEmpty
         addToolButton.isHidden = model.isArchived
         toolsSection.setAccessibilityValue("\(model.tools.count)")
         modelsSection.apply(model.models, isReadOnly: model.isArchived)
         modelsSection.isHidden = model.models.isEmpty
+        noSkills.isHidden = !model.skills.isEmpty
+        addSkillButton.isHidden = model.isArchived
+        skillsSection.setAccessibilityValue("\(model.skills.count)")
         noFolders.isHidden = !model.folders.isEmpty
         addFirstFolderButton.isHidden = !model.folders.isEmpty
         addFolderButton.isHidden = model.folders.isEmpty
@@ -251,6 +340,30 @@ final class ProjectContextView: FlippedDrawnView {
     }
 
     private func showRows(_ model: Model) {
+        instructionsRow.show(model.instructions)
+        instructionsRow.onOpen = model.isArchived ? nil : { [weak self] in self?.onEditInstructions?() }
+        // (Project marketplace)
+        if pluginRows.map(\.itemID) != model.plugins.map(\.id) {
+            pluginRows.forEach { $0.removeFromSuperview() }
+            pluginRows = model.plugins.enumerated().map { index, item in
+                let row = ProjectPluginRowView(item: item, identifier: "aere.context.plugins.\(index)")
+                let id = item.id
+                row.onDelete = { [weak self] in self?.onRemovePlugin?(id) }
+                row.onUpdate = { [weak self] in self?.onUpdatePlugin?(id) }
+                row.onCheck = { [weak self] in self?.onCheckPlugin?(id) }
+                row.onSwitch = { [weak self] isOn in self?.onSwitchPlugin?(id, isOn) }
+                row.onAction = { [weak self] in self?.onSignInPlugin?(id) }
+                row.onSignOut = { [weak self] in self?.onSignOutPlugin?(id) }
+                pluginsSection.addSubview(row)
+                return row
+            }
+        }
+        for (row, item) in zip(pluginRows, model.plugins) {
+            let id = item.id
+            row.isReadOnly = model.isArchived
+            row.onOpen = model.isArchived ? nil : { [weak self] in self?.onOpenPlugin?(id) }
+            row.apply(item)
+        }
         // (Project tools) Rows are kept while the same tools are shown, so a redraw doesn't lose the keyboard's place.
         if toolRows.map(\.itemID) != model.tools.map(\.id.uuidString) {
             toolRows.forEach { $0.removeFromSuperview() }
@@ -260,6 +373,9 @@ final class ProjectContextView: FlippedDrawnView {
                 row.onDelete = { [weak self] in self?.onRemoveTool?(id) }
                 row.onCheck = { [weak self] in self?.onCheckTool?(id) }
                 row.onSwitch = { [weak self] isOn in self?.onSwitchTool?(id, isOn) }
+                row.onMoveBack = { [weak self] in self?.onMoveBackTool?(id) }
+                row.onAction = { [weak self] in self?.onSignInTool?(id) }
+                row.onSignOut = { [weak self] in self?.onSignOutTool?(id) }
                 toolsSection.addSubview(row)
                 return row
             }
@@ -269,6 +385,24 @@ final class ProjectContextView: FlippedDrawnView {
             row.isReadOnly = model.isArchived
             row.onOpen = model.isArchived ? nil : { [weak self] in self?.onEditTool?(id) }
             row.apply(item)
+        }
+        // (Project skills)
+        if skillRows.map(\.itemID) != model.skills.map(\.id) {
+            skillRows.forEach { $0.removeFromSuperview() }
+            skillRows = model.skills.enumerated().map { index, skill in
+                let row = ProjectSkillRowView(skill: skill, identifier: "aere.context.skills.\(index)")
+                let id = skill.id
+                row.onOpen = { [weak self] in self?.onOpenSkill?(id) }
+                row.onShowInFinder = { [weak self] in self?.onShowSkillInFinder?(id) }
+                row.onSwitch = { [weak self] isOn in self?.onSwitchSkill?(id, isOn) }
+                row.onDelete = { [weak self] in self?.onRemoveSkill?(id) }
+                skillsSection.addSubview(row)
+                return row
+            }
+        }
+        for (row, skill) in zip(skillRows, model.skills) {
+            row.isReadOnly = model.isArchived
+            row.apply(skill)
         }
         if folderRows.map(\.itemID) != model.folders.map(\.path) {
             folderRows.forEach { $0.removeFromSuperview() }
@@ -316,7 +450,9 @@ final class ProjectContextView: FlippedDrawnView {
 
     /// The empty-folders line (tests).
     var noFoldersLine: String? { noFolders.isHidden ? nil : noFolders.stringValue }
+    var noInstructionsLine: String? { noInstructions.isHidden ? nil : noInstructions.stringValue }
     var noToolsLine: String? { noTools.isHidden ? nil : noTools.stringValue }
+    var noSkillsLine: String? { noSkills.isHidden ? nil : noSkills.stringValue }
     var noAllowedLine: String? { noAllowed.isHidden ? nil : noAllowed.stringValue }
     var noMemoryLine: String? { noMemory.isHidden ? nil : noMemory.stringValue }
     /// The background tidy's line (tests).
@@ -366,6 +502,24 @@ final class ProjectContextView: FlippedDrawnView {
 
     // MARK: Layout
 
+    /// The marketplace's, the Tools or the Skills section, inside its own view; how high it is.
+    private func layOutKit(_ heading: NSTextField, _ add: ProjectTextLinkButton, empty: NSTextField, rows: [ProjectKitItemView],
+                           width: CGFloat) -> CGFloat {
+        heading.frame = NSRect(x: 0, y: 4, width: width - 80, height: 16)
+        add.frame = NSRect(x: width - add.preferredWidth, y: 0, width: add.preferredWidth, height: 22)
+        guard !rows.isEmpty else {
+            let height = ceil(empty.sizeThatFits(NSSize(width: width, height: 60)).height)
+            empty.frame = NSRect(x: 0, y: 30, width: width, height: height)
+            return 30 + height
+        }
+        var y: CGFloat = 30
+        for row in rows {
+            row.frame = NSRect(x: -6, y: y, width: width + 12, height: ProjectKitItemView.preferredHeight)
+            y += ProjectKitItemView.preferredHeight + 2
+        }
+        return y
+    }
+
     override func layout() {
         super.layout()
         scroll.frame = bounds
@@ -374,22 +528,46 @@ final class ProjectContextView: FlippedDrawnView {
         let inner = width - 2 * pad
         var y: CGFloat = 18
 
-        // Tools.
-        var sy: CGFloat = 0
-        toolsHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 80, height: 16)
-        let addToolWidth = addToolButton.preferredWidth
-        addToolButton.frame = NSRect(x: inner - addToolWidth, y: sy, width: addToolWidth, height: 22)
-        sy += 30
-        if model.tools.isEmpty {
-            noTools.frame = NSRect(x: 0, y: sy, width: inner, height: 50)
-            sy += ceil(noTools.sizeThatFits(NSSize(width: inner, height: 60)).height)
-            noTools.frame.size.height = sy - 30
+        // Instructions.
+        var sy: CGFloat = 30
+        instructionsHeading.frame = NSRect(x: 0, y: 4, width: inner - 80, height: 16)
+        editInstructionsButton.frame = NSRect(x: inner - editInstructionsButton.preferredWidth, y: 0, width: editInstructionsButton.preferredWidth, height: 22)
+        if model.instructions.isEmpty {
+            let height = ceil(noInstructions.sizeThatFits(NSSize(width: inner, height: 60)).height)
+            noInstructions.frame = NSRect(x: 0, y: sy, width: inner, height: height)
+            sy += height
+            if !writeInstructionsButton.isHidden {
+                writeInstructionsButton.frame = NSRect(x: 0, y: sy + 4, width: writeInstructionsButton.preferredWidth, height: 22)
+                sy += 26
+            }
+        } else {
+            let height = instructionsRow.height(width: inner)
+            instructionsRow.frame = NSRect(x: 0, y: sy, width: inner, height: height)
+            sy += height
         }
-        for row in toolRows {
-            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: ProjectToolRowView.preferredHeight)
-            sy += ProjectToolRowView.preferredHeight + 2
+        instructionsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
+        // From the marketplace.
+        if !pluginsSection.isHidden {
+            sy = layOutKit(pluginsHeading, addPluginButton, empty: noPlugins, rows: pluginRows, width: inner)
+            pluginsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+            y += sy + 22
+        }
+
+        // Tools.
+        sy = layOutKit(toolsHeading, addToolButton, empty: noTools, rows: toolRows, width: inner)
+        if !sharedTools.isHidden {
+            let height = sharedTools.height(width: inner)
+            sharedTools.frame = NSRect(x: 0, y: sy + 6, width: inner, height: height)
+            sy += 6 + height
         }
         toolsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
+        // Skills.
+        sy = layOutKit(skillsHeading, addSkillButton, empty: noSkills, rows: skillRows, width: inner)
+        skillsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
         y += sy + 22
 
         // Folders.

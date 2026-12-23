@@ -107,9 +107,16 @@ final class FakePaneChatClient: AgentChatClient {
                                       acceptsEmbeddedContext: acceptsEmbeddedContext,
                                       canListSessions: history != nil, canLoadSessions: history != nil)
         info.canDeleteSessions = history != nil && deletesSessions
+        info.acceptsAdditionalDirectories = acceptsAdditionalDirectories
+        info.acceptsInstructions = acceptsInstructions
         info.steering = steering
         return info
     }
+
+    /// (Project skills) Whether it takes extra roots, as Claude Code and Antigravity do.
+    var acceptsAdditionalDirectories = true
+    /// (Project instructions) Whether it takes words to add to its own instructions, as every agent but an old one does.
+    var acceptsInstructions = true
 
     /// (2026-12-17, queueing) How it takes a message into a running turn, and the messages it was steered.
     var steering: AgentChatSteering = .none
@@ -623,6 +630,19 @@ final class FakePaneLauncher: AgentPaneLaunching {
     /// (Nightly security review) The profile each client was made for (its saved keys come only from there).
     private(set) var profiles: [UUID?] = []
 
+    /// (Project skills) Whether the agents take extra roots.
+    var takesExtraRoots = true
+    /// (Project instructions) Whether they take instructions.
+    var takesInstructions = true
+    /// (Project skills and instructions) What the project of its own each client was made with.
+    private(set) var kits: [ProjectChatKit] = []
+
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
+                    kit: ProjectChatKit) throws -> any AgentChatClient {
+        kits.append(kit)
+        return try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID)
+    }
+
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
         folders.append(projectFolder)
         profiles.append(profileID)
@@ -631,6 +651,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.holdsStart = holdsStart
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         if let error = startErrorsByKind[kind] { client.startError = error }
+        client.acceptsAdditionalDirectories = takesExtraRoots
+        client.acceptsInstructions = takesInstructions
         client.exitsAfterNewSession = exitsAfterNewSessionByKind.contains(kind)
         client.listsOptionsOnLoad = listsOptionsOnLoad
         client.silentCommands = silentCommands

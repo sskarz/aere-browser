@@ -153,8 +153,16 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 
 ### Context tab (`ProjectContextView.swift`)
 
-- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load
-  (`docs/features/project-tools.md`).
+- **Instructions** (`aere.context.instructions`, "Edit" `aere.context.instructions.edit`, 2026-12-22): what the person wrote for
+  every chat of the project, sent to its agents word for word (`docs/features/project-instructions.md`).
+- **From the marketplace** (`aere.context.plugins`, "+ Add" `aere.context.plugins.add`, 2026-12-22; only when there are any): a
+  row per plugin the project has (`aere.context.plugins.N`; `docs/features/project-marketplace.md`). "+ Add" here, at Tools and
+  at Skills opens the marketplace (`aere.market`).
+- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load, and
+  a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`). A tool or a
+  plugin that wants the person to sign in has a button on its row (`aere.context.tools.N.action`; `docs/features/project-sign-in.md`).
+- **Skills** (`aere.context.skills`, "+ Add" `aere.context.skills.add`, 2026-12-22): skills only this project's chats load, a
+  row each (`aere.context.skills.N`; `docs/features/project-skills.md`).
 - **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
   with its glyph, name, parent path and "Own copy per thread", or "Threads share this folder" when threads work right in it (2026-12-18, `docs/features/thread-safety.md`).
   - **The row's ··· menu**: Show in Finder, Own copy per thread, Work right in it, and Remove from project.
@@ -168,7 +176,7 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 - **About** (`aere.context.about`): "Made Dec 13 · N threads", and "Coordinator: X · change it from the chat's agent
   chip". Artifact counts and sizes come with PR C.
 
-There is no instructions field: Aere doesn't add prompts.
+Aere adds no prompts of its own: the instructions are the person's words, unchanged.
 
 ### Empty project, narrow window, archived project
 

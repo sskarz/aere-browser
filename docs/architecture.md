@@ -236,7 +236,7 @@ Full write-up: `docs/features/e2e-suite-and-hardening.md`.
 - **`Aere BrowserE2ETests/Suite/`** holds Tier 3 (features crossed), Tier 4 (journeys) and Tier 5 (adversarial) tests in the same TEST_HOST target as `Smoke/`: 126 tests, about 120 s.
 - **Untrusted text is cleaned at the boundary.** `PageText` (in `TabWebState.swift`) makes page titles single-line, bidi-free and ≤ 300 characters before they reach any chrome, history or FTS; dialog messages are capped at 2 000. The address pill shows `URLComponents.encodedHost` (punycode) and never `user:password@`.
 - **Untrusted input is refused early.** `AddressResolver` never resolves `javascript:`; `AereAppController` accepts only http/https with a host from Launch Services; `WebKitTab` refuses page-initiated top-level navigations to `file:`/`data:`, caps popup bursts (4 per 2 s), and offers "Block Dialogs" from a page's second dialog.
-- **Files from outside stay inside their folder.** `DownloadCenter.sanitizedFilename` + reserved destinations for downloads; `SafeZip` (strict, size-limited, CRC-checked) for extension archives.
+- **Files from outside stay inside their folder.** `DownloadCenter.sanitizedFilename` + reserved destinations for downloads; `SafeZip` (strict, size-limited, CRC-checked) for extension archives and the zips of Antigravity's plugins.
 - **The store opens no matter what.** `AereStore.openRecovering` moves a damaged file aside, leaves a newer schema untouched, and runs unsaved when it must; `StoreIssueCard` tells the user.
 
 

@@ -96,8 +96,13 @@ extension BrowserWindowController {
         panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         let context = panel.context
         wireProjectMemory(context)
+        wireProjectPlugins(context)
         wireProjectTools(context)
         wireProjectModels(context)
+        wireProjectSignIn(context)
+        wireProjectSkills(context)
+        wireProjectInstructions(context)
+        wireProjectSharedTools(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -235,7 +240,12 @@ extension BrowserWindowController {
         let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }
             ?? "Coordinator: the agent you pick in the chat's agent chip"
         let memory = ProjectMemoryTool.items(for: project.id)
-        return .init(tools: ProjectKit.tools(in: project.id).map { ProjectContextView.ToolItem($0) }, folders: project.folders,
+        return .init(project: project.id, instructions: ProjectInstructions.text(in: project.id),
+                     plugins: ProjectPlugins.plugins(in: project.id).map { ProjectContextView.PluginItem($0, in: project.id) },
+                     // (A plugin's tools are in its row.)
+                     tools: ProjectKit.tools(in: project.id).filter { $0.plugin == nil }.map { ProjectContextView.ToolItem($0) },
+                     sharedOff: ProjectSharedTools.off(in: project.id),
+                     skills: ProjectSkills.skills(in: project.id), folders: project.folders,
                      missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
                      models: projectModelRows(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },

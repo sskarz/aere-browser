@@ -94,6 +94,32 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (Project skills and instructions, 2026-12-22) An agent that can't take a project's own isn't given them: OpenCode 1
+    /// wouldn't start.
+    func testOnlyAgentsThatCanTakeAProjectsSkillsAndInstructionsAreGivenThem() {
+        func problem(_ kind: AgentPaneAgentKind, _ name: String, _ version: String?) -> String? {
+            let program = AgentDetectedProgram(name: name, path: "/x/\(name)", version: version, versionTimedOut: false)
+            return AgentPaneLauncher.projectKitProblem(kind, AgentDetection(programs: [program], loginPath: nil, shellProblem: nil))
+        }
+        for version in ["2.6.1", "2.0.0", "opencode 3.1"] { XCTAssertNil(problem(.opencode, "opencode", version), version) }
+        for version in ["1.19.4", nil, "?"] {
+            XCTAssertEqual(problem(.opencode, "opencode", version), "The project's skills and instructions need OpenCode 2 or newer.", version ?? "unknown")
+        }
+        XCTAssertNil(AgentPaneLauncher.projectKitProblem(.opencode, AgentDetection(programs: [], loginPath: nil, shellProblem: nil)), "Aere's copy")
+        XCTAssertNil(problem(.codex, "codex", "0.179.0"))
+        XCTAssertNotNil(problem(.codex, "codex-acp", nil))
+        XCTAssertNil(problem(.claude, "claude-agent-acp", nil))
+        XCTAssertNotNil(problem(.copilot, "copilot", nil))
+
+        // Beside what the variable held; the rest of the environment as it was.
+        let name = "OPENCODE_CONFIG_CONTENT", words = URL(fileURLWithPath: "/tmp/kit/instructions.md")
+        let kit = ProjectChatKit(instructions: "Be brief.", instructionsFile: words)
+        XCTAssertEqual(AgentPaneLauncher.adding(kit, to: ["PATH": "/bin", name: #"{"model":"a/b"}"#]),
+                       ["PATH": "/bin", name: #"{"instructions":["/tmp/kit/instructions.md"],"model":"a/b"}"#])
+        XCTAssertEqual(AgentPaneLauncher.adding(kit, to: [name: "{ // mine"]), [name: "{ // mine"])
+        XCTAssertEqual(AgentPaneLauncher.adding(ProjectChatKit(), to: ["PATH": "/bin"]), ["PATH": "/bin"], "nothing without a kit")
+    }
+
     func testQAClosedClientsAreNotKeptAliveByTheLauncher() async throws {
         let scratch = try makeScratch()
         let launch = try fakeLaunch(scratch: scratch)

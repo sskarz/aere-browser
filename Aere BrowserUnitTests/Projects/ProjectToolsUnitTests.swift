@@ -201,7 +201,7 @@ final class ProjectToolsUnitTests: AereUnitTestCase {
         keys.fails.withLock { $0 = true }
         XCTAssertNotNil(ProjectKit.remove(tool.id, in: project))
         let taken = await ProjectKit.takeKeys(of: tool.id, in: project)
-        XCTAssertEqual(taken, [:])
+        XCTAssertEqual(taken, .init())
         XCTAssertEqual(keys.count, 1, "a key that couldn't be read for Undo isn't thrown away")
         keys.fails.withLock { $0 = false }
 
