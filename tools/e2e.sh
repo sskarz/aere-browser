@@ -194,7 +194,7 @@ if (( premerge )); then
   if (( has_only || build_only || verify || strict || nightly )) || [[ -n "$changed" ]]; then
     echo "error: --premerge picks the tests itself; it goes only with --slot, --workers, --no-build and --timings" >&2; exit 64
   fi
-  (( workers_given )) || workers=3
+  (( workers_given )) || workers=6     # lowered below to what this Mac's memory carries
 fi
 
 if (( release_checks )); then
