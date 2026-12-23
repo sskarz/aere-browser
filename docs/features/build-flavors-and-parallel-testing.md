@@ -255,7 +255,7 @@ Use fewer workers when another slot or a release build is running at the same ti
 1. **Fixed sleeps:** `tools/check-test-sleeps.sh --against=origin/main` fails when the branch adds any while the count is over the budget. Sleeps already on `main` don't block.
 2. **The unit tier** (`tools/unit.sh`), random tab and Space actions and fake-agent tests included. A failure stops here.
 3. **The `[premerge]` list** in `tools/e2e-expectations.txt`: 16 WebKit tests and 8 critical flows, about 33 s of test time. Each names its bug class.
-4. **The E2E tests this branch changes**, then **those nearest the change** (`tools/e2e-affected.py --rank`: changed test files, then tests of the changed feature folder, then tests naming a changed type, rarer names first), while they fit 70 s on each of 6 workers by the times in `tools/e2e-times.tsv`. On 16 GB, or while another E2E run is going, it is 85 s on each of 3 workers.
+4. **The E2E tests this branch changes**, then **those nearest the change** (`tools/e2e-affected.py --rank`: changed test files, then tests of the changed feature folder, then tests naming a changed type, rarer names first), while they fit 80 s on 6 workers by the times in `tools/e2e-times.tsv`, even if the longest class starts last; one class gets at most half of that. On 16 GB, or while another E2E run is going, it is 3 workers.
 
 The unit tier gets at most 2 of the 3 minutes. Its derived data is per slot (`/tmp/aere-dd-unit-slotN`, or `AERE_UNIT_DD`), so two worktrees can run this at once; remove it with the slot's own.
 

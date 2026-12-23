@@ -581,11 +581,10 @@ def read_times():
 
 
 def longest_worker(class_seconds, workers):
-    """Seconds the busiest worker needs: XCTest hands out whole classes."""
-    loads = [0.0] * workers
-    for seconds in sorted(class_seconds.values(), reverse=True):
-        loads[loads.index(min(loads))] += seconds
-    return max(loads)
+    """The most seconds the busiest worker can need. XCTest hands out whole classes, to whichever worker is free, in an
+    order of its own: at worst the longest class starts last, after everything else was shared out evenly."""
+    longest = max(class_seconds.values(), default=0.0)
+    return (sum(class_seconds.values()) - longest) / workers + longest
 
 
 def cmd_premerge(args):
@@ -602,8 +601,6 @@ def cmd_premerge(args):
     def held(ident):
         return ident in out or ident.split("/")[0] in out
 
-    if args.seconds is None:
-        args.seconds = 85 if args.workers <= 3 else 70
     times = read_times()
     class_seconds, picked = defaultdict(float), []
 
@@ -646,13 +643,14 @@ def cmd_premerge(args):
             if ident not in times:       # skipped in the recorded run (opt-in), or newer than it
                 untimed += 1
                 continue
-            if add(ident):
+            # One class gets at most half the time: a long one that starts last would cost all the others their share.
+            if class_seconds[ident.split("/")[0]] + times[ident] <= args.seconds / 2 and add(ident):
                 near += 1
             else:
                 left_near += 1
     for ident in picked:
         print(ident)
-    print("    {} always, {} changed by this branch, {} near the change; about {:.0f} s on {} worker(s)".format(
+    print("    {} always, {} changed by this branch, {} near the change; at most about {:.0f} s on {} worker(s)".format(
         len(core), len(changed) - len(left_changed), near, longest_worker(class_seconds, args.workers), args.workers), file=sys.stderr)
     if left_changed:
         print("    NOT run, though this branch changes them (no room, or they need a run of their own): {}".format(
@@ -755,9 +753,9 @@ def main():
     t.add_argument("bundles", nargs="+")
     m = sub.add_parser("premerge")
     m.add_argument("--workers", type=int, required=True)
-    # 180 s less the unit tier (41 s), starting and collecting (about 27 s), and a margin for a busy Mac: 85 s on up
-    # to 3 workers. 70 s above that: with more workers, a long class that starts late costs more of the time.
-    m.add_argument("--seconds", type=float)
+    # 180 s less the unit tier (65-69 s on the M5 Pro Mac mini, December 2026), starting and collecting (about 14 s),
+    # and a margin of about 17 s for a busy Mac.
+    m.add_argument("--seconds", type=float, default=80)
     m.add_argument("--base", default="origin/main")
     args = p.parse_args()
 
