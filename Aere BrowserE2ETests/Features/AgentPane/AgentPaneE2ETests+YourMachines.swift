@@ -545,5 +545,11 @@ extension AgentPaneE2ETests {
         RemoteMachines.shared.remove(machine.id)
         XCTAssertEqual(page.machineRows.count, 0)
         XCTAssertNil(RemoteMachines.shared.link(machine.id))
+        // Greyed out with agents off, and it says why.
+        XCTAssertEqual(page.addRow.notes.first?.stringValue, "A guide shows what you need. No Aere account.")
+        AereSettings.shared.setAgentsEnabled(false)
+        page.refresh()
+        XCTAssertEqual(page.rowSet.buttons["aere.settings.machines.add"]?.isEnabled, false)
+        XCTAssertEqual(page.addRow.notes.first?.stringValue, "Turn on agents first, in the AI Agents section.")
     }
 }

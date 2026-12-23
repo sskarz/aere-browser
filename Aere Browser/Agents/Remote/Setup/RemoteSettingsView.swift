@@ -20,7 +20,7 @@ final class RemoteSettingsView: SettingsFormView {
     private let devicesGroup = SettingsGroupView("Allowed on this Mac", [])
     private var askingGroup: SettingsGroupView!
     private var askingRow: SettingsRowView!
-    private var addRow: SettingsRowView!
+    private(set) var addRow: SettingsRowView!
     private(set) var machineRows: [SettingsRowView] = []
     private(set) var deviceRows: [SettingsRowView] = []
     private var machines: [UUID] = []
@@ -35,7 +35,7 @@ final class RemoteSettingsView: SettingsFormView {
             control: .buttons([SettingsButtonSpec(identifier: "aere.settings.machines.add", title: "Add a Machine\u{2026}") { [weak self] in
                 RemoteJoinGuide.show(in: self?.window)
             }]),
-            notes: [SettingsNote { "A guide shows what you need. No Aere account." }],
+            notes: [SettingsNote { Self.unlessAgentsAreOff("A guide shows what you need. No Aere account.") }],
             isEnabled: { AereSettings.shared.agentsEnabled }))
         machinesGroup = SettingsGroupView("Machines you can open from here", [addRow])
 
@@ -60,7 +60,7 @@ final class RemoteSettingsView: SettingsFormView {
             rowSet.row(SettingsRowSpec(
                 label: "Let my other devices open this Mac\u{2019}s projects",
                 control: .toggle(identifier: "aere.settings.machines.shares", isOn: { RemoteHost.shared.isSharing }, set: { RemoteHost.shared.setSharing($0) }),
-                notes: [SettingsNote { "Only devices you allow, over SSH. Aere has to be open here." }],
+                notes: [SettingsNote { Self.unlessAgentsAreOff("Only devices you allow, over SSH. Aere has to be open here.") }],
                 isEnabled: { AereSettings.shared.agentsEnabled })),
             rowSet.row(SettingsRowSpec(
                 label: "Keep this Mac awake for them",
@@ -82,6 +82,11 @@ final class RemoteSettingsView: SettingsFormView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    /// What a greyed-out row says instead of its usual words.
+    private static func unlessAgentsAreOff(_ words: String) -> String {
+        AereSettings.shared.agentsEnabled ? words : "Turn on agents first, in the AI Agents section."
+    }
 
     private static var askedAt: TimeInterval = 0
     private static func answer(_ allow: Bool) {
