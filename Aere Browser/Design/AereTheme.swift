@@ -50,11 +50,11 @@ nonisolated enum AereTheme {
         }
 
         /// Warm paper (light) / ink-dark paper (dark).
-        static let paper = Swatch(light: 0xF7F5EF, dark: 0x141413)
+        static let paper = Swatch(light: ScribbleHex.paperLight, dark: ScribbleHex.paperDark)
         /// Raised paper: cards, inputs, chips.
         static let card = Swatch(light: 0xFFFDF8, dark: 0x1D1D1B)
         /// Marker ink (chalk in dark). Text, outlines, checker shadows.
-        static let ink = Swatch(light: 0x151515, dark: 0xF2F0E8)
+        static let ink = Swatch(light: ScribbleHex.inkLight, dark: ScribbleHex.inkDark)
         /// Secondary text, ≥ 6:1 on paper.
         static let inkSecondary = Swatch(light: 0x5B5953, dark: 0xA8A59C)
         /// Dividers and "still tangled" threads. Decorative only, never text.
@@ -195,32 +195,8 @@ nonisolated enum AereTheme {
 
 // MARK: - Space themes
 
-/// A Space's tactile colour theme (Arc's per-Space colour, in Aere's palette). Faces are the Space bezel /
-/// switcher chip fill; `outline` is its ink edge; `label` is text on the face.
-nonisolated enum SpaceTheme: String, CaseIterable, Codable, Sendable, Identifiable {
-    case paper, ink, red, blue, green
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .paper: "Paper"
-        case .ink: "Ink"
-        case .red: "Red"
-        case .blue: "Blue"
-        case .green: "Moss"
-        }
-    }
-
-    var face: AereTheme.Swatch {
-        switch self {
-        case .paper: .init(light: 0xFFFDF8, dark: 0x4A4843)
-        case .ink: .init(light: 0x1C1B19, dark: 0x0E0E0D)
-        case .red: .init(light: 0xC22626, dark: 0x9A2020)
-        case .blue: .init(light: 0x23439B, dark: 0x24407F)
-        case .green: .init(light: 0x2C5C3B, dark: 0x2A5038)
-        }
-    }
+nonisolated extension SpaceTheme {
+    var face: AereTheme.Swatch { .init(light: faceHex.light, dark: faceHex.dark) }
 
     var pressed: AereTheme.Swatch {
         switch self {

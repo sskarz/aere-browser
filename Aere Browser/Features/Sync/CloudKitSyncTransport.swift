@@ -25,6 +25,7 @@ final class CloudKitSyncTransport: SyncTransport {
     nonisolated private static let payloadKey = "payload"
     nonisolated private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync")
 
+    #if os(macOS)
     /// This copy of Aere was signed for iCloud.
     static let isAvailable: Bool = {
         guard let task = SecTaskCreateFromSelf(nil),
@@ -32,6 +33,7 @@ final class CloudKitSyncTransport: SyncTransport {
         else { return false }
         return containers.contains(containerID)
     }()
+    #endif
 
     weak var owner: (any SyncTransportOwner)?
     private let container: CKContainer
