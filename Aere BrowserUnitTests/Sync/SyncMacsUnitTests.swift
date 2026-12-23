@@ -313,6 +313,8 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         let (a, _) = try await pair()
         let tab = a.pin("bread")
         rounds()
+        // What the pin announced still waits its hour here; nothing after it would be looked at.
+        try await a.relaunch()
         a.center.changeDelay = .zero
         TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: tab)
         let isWaiting = await waitUntil { a.center.waitingCount > 0 }
