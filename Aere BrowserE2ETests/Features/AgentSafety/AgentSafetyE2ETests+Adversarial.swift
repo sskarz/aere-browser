@@ -93,11 +93,17 @@ extension AgentSafetyE2ETests {
 
     /// A page that navigates 50 times to an ungranted origin: one card up, at most 8 waiting, the rest denied, the app
     /// stays responsive, and closing the tab clears them all.
+    ///
+    /// The page leaves at once, so its first card can be up before the page has finished loading. `navigate` then waits for the
+    /// person's answer, by design (docs/features/m18-agent-safety.md); if the page finishes first it returns. The test doesn't
+    /// wait for it: it looks at the cards meanwhile, and checks that closing the tab ends the call either way.
     func testCardSpamIsBoundedAndClearedByClosingTheTab() async throws {
         _ = realRig()
         let session = try await openAgentSession()
         grantDirectly(originA, .read, to: session)
-        let tab = try await navigateAgent(session, "/agents/spam")
+        let opening = navigateTask(session, fixtureURL("/agents/spam").absoluteString)
+        _ = try await waitForCard()
+        let tab = try XCTUnwrap(session.liveTabs.last)
         let started = Date()
         var ticks = 0
         while Date().timeIntervalSince(started) < 1.5 {
@@ -112,6 +118,13 @@ extension AgentSafetyE2ETests {
         workspace_closeItem(tab)
         let cleared = await waitUntil(timeout: 8) { self.safety.presenter.pendingCount == 0 }
         XCTAssertTrue(cleared, "closing the tab denies every waiting card")
+        let opened = AgentBridgeE2ETests.PendingReply<Result<AgentActionReply, Error>>()
+        Task { @MainActor in opened.value = await opening.result }
+        let ended = await waitUntil(timeout: 5) { opened.value != nil }
+        XCTAssertTrue(ended, "navigate doesn't outlive its tab")
+        if case .failure(let error)? = opened.value {
+            XCTAssertEqual((error as? AgentError)?.code, .noSuchTab, "\(error)")
+        }
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0)
     }
 

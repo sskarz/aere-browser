@@ -234,6 +234,8 @@ final class AgentsConnectSection: AgentsSectionView {
         Task { [weak self] in
             defer { if self?.loadGeneration == mine { self?.isLoading = false } }
             guard let connectors = AgentServices.shared.connectors else { return }
+            // (2026-12-22) Switched off between the press that asked for this read and its start: nothing is read while off.
+            guard self?.agentsOn == true else { self?.loadedAt = nil; return }
             let list = await connectors.targets()
             guard let self, self.loadGeneration == mine else { return }  // a newer load, or a connect, has fresher answers
             guard self.agentsOn else { self.loadedAt = nil; return }  // read again when they are switched back on

@@ -107,6 +107,7 @@ final class AgentsAuditSection: AgentsSectionView {
         generation += 1
         let mine = generation
         Task { [weak self] in
+            guard self?.agentsOn == true else { return }  // switched off before this began: nothing is read while off
             let list = await source.auditEntries(profileID: nil, before: nil, limit: Self.loadLimit)
             guard let self, self.generation == mine, self.agentsOn else { return }
             self.entries = list.sorted { $0.at > $1.at }
