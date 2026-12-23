@@ -80,7 +80,44 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     // MARK: Tabs
 
+    /// Whether the session ever had a tab: only its very first read opens the address in front (`openUsersAddress`), once.
+    private(set) var hasHadTab = false
+    var triedUsersAddress = false
+    /// The tab that read opened, until the agent's next call but one (the read of it belongs to the opening).
+    private var quietTab: (id: UUID, isRead: Bool)?
+
+    /// The agent uses its tabs itself now: the tab its first read opened asks like any other.
+    private func endQuiet(readsFirst: Bool = false) {
+        guard let quiet = quietTab else { return }
+        if readsFirst, !quiet.isRead {
+            quietTab?.isRead = true
+            return
+        }
+        quietTab = nil
+        AgentSafety.shared?.quietTabs.remove(quiet.id)
+    }
+
+    /// `navigate` for `openUsersAddress`: a new tab that asks nothing (`AgentSafety.quietTabs`). When it fails the tab goes, unless
+    /// the person took it over or another call uses it by then.
+    func navigateQuietly(_ url: String) async throws -> AgentActionReply {
+        let call = AgentAttentionCall(session: self)
+        do {
+            let reply = try await navigateNow(url, tab: nil, newTab: true, call: call, quiet: true)
+            call.end(nil)
+            return reply
+        } catch {
+            call.end(error)
+            if let id = quietTab?.id, let tab = liveTabs.first(where: { $0.id == id }), tab.state.agentControl?.isPaused != true,
+               !inflight.values.contains(where: { $0.tab == id }) {
+                AereAppController.shared.openWorkspaces.first { $0.items[id] != nil }?.closeItem(id)
+            }
+            endQuiet()
+            throw error
+        }
+    }
+
     func adopt(_ tab: WebKitTab) {
+        hasHadTab = true
         if !tabIDs.contains(tab.id) {
             tabIDs.append(tab.id)
             ProjectSpaces.changed()  // (Project Spaces, step 2) the tab moves under its thread in a project's sidebar
@@ -508,6 +545,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     }
 
     func navigate(_ url: String, tab: AgentTabID?, newTab: Bool) async throws -> AgentActionReply {
+        endQuiet()
         let call = AgentAttentionCall(session: self)
         do {
             let reply = try await navigateNow(url, tab: tab, newTab: newTab, call: call)
@@ -519,7 +557,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         }
     }
 
-    private func navigateNow(_ url: String, tab: AgentTabID?, newTab: Bool, call: AgentAttentionCall) async throws -> AgentActionReply {
+    private func navigateNow(_ url: String, tab: AgentTabID?, newTab: Bool, call: AgentAttentionCall,
+                             quiet: Bool = false) async throws -> AgentActionReply {
         var step = AgentStep(tool: .navigate)
         step.url = url
         step.tab = tab
@@ -568,6 +607,10 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 existing.load(destination)
             } else {
                 loading = try await manager.openAgentTab(url: destination, for: self, driver: driver)
+                if quiet {
+                    quietTab = (loading.id, false)
+                    safety?.quietTabs.insert(loading.id)
+                }
             }
             target = loading
             call.tab(loading)
@@ -716,11 +759,13 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         case .tabs:
             return .tabs(try await tabs())
         case .batch:
+            endQuiet()
             return .reply(try await runBatch(step))
         case .browser, .page, .history:
             // (2026-12-12) The user's own context: not a tab of this session (AgentSession+UserContext.swift).
             return try await userContext(step)
         default:
+            endQuiet(readsFirst: step.tool == .read)
             return try await runSingle(step)
         }
     }

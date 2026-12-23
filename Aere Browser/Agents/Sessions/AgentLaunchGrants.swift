@@ -22,7 +22,7 @@
 //      reconnecting ends the grant). Every other client, the Agent pane and unverified programs see the normal card.
 //    - Never over a hard block: the grant enters only through `AgentGrants.coverage`, which the checks consult AFTER
 //      hard blocks (blocked pages, password / card / code fields, private windows, watch mode); downloads always ask
-//      (the gate asks before looking at grants) and uploads only use folders granted in Aere's UI.
+//      (the gate asks before looking at grants), and so does every upload from outside the folders granted in Aere's UI.
 //
 
 #if AERE_DEV

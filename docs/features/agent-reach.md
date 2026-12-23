@@ -28,8 +28,18 @@ A page that finished a while ago answers at once. The app keeps the time, becaus
 Where a ref goes, what the element is called works too: `Save`, `button "Save"`, `"Edit" in "Order 1042"`, and for a field its label. `AgentDriver+Naming.swift` matches it against the same tree a read shows (`locate` in `AgentSnapshotScript.swift`).
 
 - **One match or nothing happens.** Only the whole name counts (`Send` isn't "Don't send"), and the words after `in` must stand in the thing's own row, card or section, as whole words, never in a neighbour's. Several matches are an error that lists them with their refs; none is an error with the closest ones. Nothing is guessed.
+- **As a read writes it** (2026-12-23). A name copied from a read where it was cut (`button "Lena Vogt Nov 4 Re: …"`, at least 20 characters), one without the count behind it (`Load more` for "Load more (10 remaining)"; only a count, and only behind Load, Show, See, View or More: Delete isn't "Delete (3)"), and `text "…"` as `find` lists words that belong to no control. Each only when exactly one thing has it.
+- **Parts of the page** (2026-12-23), for `read`, `screenshot` and `inspect`: `main`, `navigation "Folders"`, `region "Results"`. `main` is the whole page (or the open dialog) where there is none. An action never takes one.
 - **Safety is unchanged.** The session turns the name into a ref *before* it checks anything (`AgentSession+Naming.swift`), so grants, frame checks, password / card / code fields and the audit log see a ref as always. The page itself is authorized first (blocked pages, watch mode, the site's card), since the answer to a wrong name quotes the page. Only frames the session may already read are looked at. The audit log never keeps a name (page text): a call refused before its name became a ref is logged as "(by name)".
 - **In a batch** every name is looked up first. One that nothing has yet (an earlier step opens the dialog) stays a name, and is looked up when its step runs, in the page's own frame only. By then the page may be another one (a click opened the checkout), so the session runs all its checks again: before the search and with the element that was found. The driver's own check still refuses a secret field.
+
+## Refs on pages that redraw
+
+(2026-12-23) Some pages build a list or a form anew on every change, and a ref from the last read is stale then, though the control seems to be still there. **It stays stale on purpose.** Carrying it over to the control drawn next was tried and taken out: in two reviews an old Delete deleted the next row, and an old Approve approved the next person's request, because what tells the two apart can stand anywhere on the page. It would have helped 1 of 16 benchmark runs. The error names the nearest match, and a name (`radio "Sam"`) works across redraws.
+
+## Suggestions
+
+(2026-12-23) After `type` into a combobox or a search field (`suggests` in `AgentActionScript.swift`) the page gets up to 350 ms to begin to change, and as long as it says it is loading, at most 1.2 s. These lists follow a pause in the typing, so the reply used to show what the list had held before.
 
 ## New actions
 
@@ -39,6 +49,7 @@ Where a ref goes, what the element is called works too: `Save`, `button "Save"`,
 ## Fewer round trips
 
 - `browser_act navigate` answers with the page, unless reading it would take a second question to the person. A call before there is a tab answers `noSuchTab` with what the person has open.
+- (2026-12-23) The first `read` of a session means the page the person has in front: all 16 benchmark runs began that way, were refused, and sent the address right back to `navigate`; two asked to read the person's own tab instead and waited two minutes for an answer. That address now opens in a tab of the session's own (`AgentSession.openUsersAddress`), only where the agent could have opened it without a question, and only once per session. Whatever its page would ask about until the agent uses the tab again (a redirect or a script that goes to a sign-in on another site, since the agent's tab isn't signed in where the person's is) is refused without a card (`AgentSafety.quietTabs`); when the address can't be opened that way, the tab closes again. Not on a checkout, a page agents don't touch, a watched site (bank, health, government), a private window, or an address with a query, which agents aren't told. The person's tab isn't touched or read; the answer says what may differ. `page` still asks for the tab itself.
 - An action that changed most of a small page (up to 8,000 characters) answers with the whole page instead of no change list.
 - `browser_act screenshot` puts the picture in the answer (`inline: false` for the link).
 - Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before, except for text files (below).
@@ -57,11 +68,11 @@ A text file is read line by line: the first 100 lines (6,000 characters), then `
 
 ## Checkouts
 
-(Sanskar's call, 2026-12-22.) A shop's checkout asks the person for every order; see `m18-agent-safety.md` "Checkouts".
+(Sanskar's call, 2026-12-22.) A shop's checkout asks the person for every order; see `m18-agent-safety.md` "Checkouts". Uploading a file asks for each file; see "Uploads" there.
 
 ## Tests
 
-`AgentDriverE2ETests+Reach` (`testReadWaitsForAPageThatFillsInAfterItLoaded`, `testLongListsShowTheirOptionsAndNameTheClosest` for the 2026-12-23 changes), `AgentDriverUnitTests.testWaitTimeReadsMillisecondsToo`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
+`AgentDriverE2ETests+Reach` (`testReadWaitsForAPageThatFillsInAfterItLoaded`, `testLongListsShowTheirOptionsAndNameTheClosest` `testARefStaysWithItsControlWhenThePageDrawsItAgain`, `testNamesAsAReadWritesThem`, `testTypingWaitsForSuggestions` for the 2026-12-23 changes), `AgentBridgeE2ETests.testTheFirstReadOpensTheUsersAddress`, `AgentDriverUnitTests.testWaitTimeReadsMillisecondsToo`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `testAnAppThatLeavesItsCheckoutEndsTheAllow`, `testCheckoutFramesAndPopups`, `testASlowOrderIsNotAskedAboutTwice`, `testAnUploadAsksForEachFileAndEachTime`, `testUploadsFromASharedFolderAndIntoAFrame`, `testAnUploadIsForTheFileAndThePageOnTheCard`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
 
 ## Limits
 

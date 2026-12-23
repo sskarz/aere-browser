@@ -341,6 +341,140 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(shot.blocks(ofType: "image").count, 1, shot.resultText)
     }
 
+    /// (2026-12-23) The first read of a session means the page the user has in front: its address opens in a tab of the session's
+    /// own, only where the agent could have opened and read it without a question. The user's tab is never touched.
+    func testTheFirstReadOpensTheUsersAddress() async throws {
+        try useRealDriver()
+        try await startAgents()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        func read(_ args: [String] = []) async throws -> [String: Any] {
+            try required(await client.call(AgentMCPTools.actTool, ["command": "read", "args": args]))
+        }
+        func expectRefused(_ why: String) async throws {
+            let reply = try await read()
+            XCTAssertTrue(reply.isToolError && reply.resultText.hasPrefix("noSuchTab:"), "\(why): \(reply.resultText)")
+            XCTAssertTrue(reply.resultText.contains("Tab in front"), "\(why): \(reply.resultText)")
+            XCTAssertNil(AgentSafety.shared?.presenter.shownCard, "\(why): nobody is asked")
+        }
+        let page = fixtureURL(BridgeRealPages.page).absoluteString
+        _ = try await openTabAndWait(URL(string: page)!)
+        try await expectRefused("a site the user hasn't allowed")
+        try await grantFixtureOrigin()
+        _ = try await openTabAndWait(URL(string: page + "?token=abc")!)
+        try await expectRefused("an address with a query, which is never told")
+        XCTAssertFalse(fixtureServer.recordedRequests.filter { $0.path == BridgeRealPages.page }.count > 2, "no tab of the agent's opened")
+
+        let opened = try await openTabAndWait(URL(string: page + "#part")!)
+        let front = try XCTUnwrap(opened as? WebKitTab)
+        let first = try await read()
+        XCTAssertFalse(first.isToolError, first.resultText)
+        XCTAssertTrue(first.resultText.hasPrefix(AgentMCPServer.openedUsersAddress), first.resultText)
+        XCTAssertTrue(first.resultText.contains("ok navigate \(page) "), first.resultText)
+        let body = try XCTUnwrap(untrustedBlocks(first.resultText).last?.body, first.resultText)
+        XCTAssertNotNil(realRef("button", "Go", in: body), "the page comes with the answer: \(first.resultText)")
+        let own = try await realAgentTab()
+        XCTAssertNotEqual(own.id, front.id)
+        XCTAssertFalse(front.isAgentControlled, "the user's own tab stays theirs")
+        let second = try await read()
+        XCTAssertFalse(second.isToolError || second.resultText.contains(AgentMCPServer.openedUsersAddress), second.resultText)
+    }
+
+    /// (Review) The person is signed in, the agent's tab isn't, and the site sends it to a sign-in elsewhere: nobody asked to go
+    /// there, so no card comes up, the tab goes, and the agent hears what the person has open. That was the only try.
+    func testTheFirstReadNeverAsksAboutARedirect() async throws {
+        let path = "/bridge/dashboard", elsewhere = fixtureServer.secondaryBaseURL.absoluteString + "/bridge/sign-in"
+        fixtureServer.registerRoute("/bridge/sign-in") { _ in .html("<!doctype html><title>Sign In</title><p>Who are you?</p>") }
+        fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>Dashboard</title><p>Hello</p>") }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try await openTabAndWait(fixtureURL(path))
+        fixtureServer.registerRoute(path) { _ in .html("", statusCode: 302, statusText: "Found", headers: ["Location": elsewhere]) }
+        let shown = AgentSafety.shared?.presenter.shownCount
+        for round in 1...2 {
+            let reply = try required(await client.call(AgentMCPTools.actTool, ["command": "read", "args": [String]()]))
+            XCTAssertTrue(reply.isToolError && reply.resultText.hasPrefix("noSuchTab:"), "\(round): \(reply.resultText)")
+            XCTAssertTrue(reply.resultText.contains("Tab in front"), "\(round): \(reply.resultText)")
+        }
+        XCTAssertEqual(AgentSafety.shared?.presenter.shownCount, shown, "nobody is asked")
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/bridge/sign-in"), 0)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: path), 2, "the person's load and one try")
+        let session = try XCTUnwrap(AgentMCPServer.liveServers.first?.session)
+        let tabs = try await session.tabs()
+        XCTAssertFalse(tabs.contains(where: \.isAgentControlled), "the tab is gone")
+    }
+
+    /// (Play-test) An agent that quits while its upload card is up: the card goes, so a late Allow can't send the file.
+    func testAnUploadCardGoesWhenItsAgentQuits() async throws {
+        let path = "/bridge/upload"
+        fixtureServer.registerRoute(path) { _ in
+            .html("<!doctype html><title>Upload</title><label>Resume <input type=\"file\" id=\"up\"></label>")
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Claude Code", always: true)
+        let file = tempHome.appendingPathComponent("resume.txt")
+        try Data("hello".utf8).write(to: file)
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = await client.call("navigate", ["url": fixtureURL(path).absoluteString])
+        let tab = try await realAgentTab()
+        client.send("tools/call", ["name": AgentMCPTools.actTool, "arguments": ["command": "select", "args": ["Resume", file.path]]], id: 41)
+        let asked = await waitUntil(timeout: 10) { AgentSafety.shared?.presenter.shownCard != nil }
+        XCTAssertTrue(asked, "the card comes up")
+        let page = try XCTUnwrap(tab.webView)
+        client.helper.closeInput()
+        let gone = await waitUntil(timeout: 10) { AgentSafety.shared?.presenter.pendingCount == 0 }
+        XCTAssertTrue(gone, "the card goes with the agent")
+        let files = try await evaluateJavaScript("document.getElementById('up').files.length", in: page) as? Int
+        XCTAssertEqual(files, 0)
+        let code = await waitForExit(client.helper, timeout: 30)
+        XCTAssertEqual(code, 0, client.helper.stderrText)
+    }
+
+    /// (Review 2) The same from a script, after the page has loaded and the read has begun. Once the agent goes on with that tab
+    /// itself, its page can ask again.
+    func testTheFirstReadNeverAsksAboutAScriptThatLeaves() async throws {
+        let path = "/bridge/app", elsewhere = fixtureServer.secondaryBaseURL.absoluteString + "/bridge/sign-in"
+        fixtureServer.registerRoute("/bridge/sign-in") { _ in .html("<!doctype html><title>Sign In</title><p>Who are you?</p>") }
+        fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>App</title><p>Hello</p>") }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try await openTabAndWait(fixtureURL(path))
+        fixtureServer.registerRoute(path) { _ in
+            .html("<!doctype html><title>App</title><p>Loading…</p><button onclick=\"location = '\(elsewhere)'\">Leave</button>"
+                + "<script>setTimeout(function () { window.left = true; location = '\(elsewhere)' }, 200)</script>")
+        }
+        let shown = AgentSafety.shared?.presenter.shownCount
+        let first = try required(await client.call(AgentMCPTools.actTool, ["command": "read", "args": [String]()]))
+        XCTAssertTrue(first.resultText.hasPrefix(AgentMCPServer.openedUsersAddress), first.resultText)
+        let tab = try await realAgentTab()
+        let left = await waitUntilAsync(timeout: 5) {
+            (try? await self.evaluateJavaScript("window.left === true", in: try XCTUnwrap(tab.webView)) as? Bool) == true
+        }
+        XCTAssertTrue(left, "the page tried to leave")
+        XCTAssertEqual(AgentSafety.shared?.presenter.shownCount, shown, "nobody is asked")
+        XCTAssertEqual(tab.state.title, "App")
+
+        let body = try XCTUnwrap(untrustedBlocks(first.resultText).last?.body, first.resultText)
+        let leave = try XCTUnwrap(realRef("button", "Leave", in: body), body)
+        let click = Task { @MainActor in await client.call(AgentMCPTools.actTool, ["command": "click", "args": [leave]]) }
+        let asked = await waitUntil(timeout: 5) { AgentSafety.shared?.presenter.shownCard != nil }
+        XCTAssertTrue(asked, "the agent's own click asks as ever")
+        AgentSafety.shared?.presenter.cancelAll()
+        _ = await click.value
+    }
+
     /// (Review) A batch step gets the checks of a call of its own when it runs: on a checkout page the click before it opened, the
     /// person is asked, and nothing is pressed without their OK.
     func testABatchCantNameItsWayIntoACheckout() async throws {

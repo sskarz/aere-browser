@@ -98,6 +98,7 @@ Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at f
 - **Never the person's own things.** The tabs are marked and have cookies of their own, in memory, which go when the chat ends
   (`TabProfile.guest`): neither the person's sign-ins nor the ones this Mac's own agents use. What the person always allows those doesn't
   count either. What the person has open or visited (`browser`, `page`, `history`) is refused, and no tab can be lent.
+  No file can be uploaded: a path the agent knows is one of its own Mac, and nothing is said about the files here.
 - **"localhost" is the mini's.** Its page comes over as above ("Pages from the other Mac"), and the agent reads the address it knows.
   No site gets a port here before the person let that Mac's agents in. A link or a redirect from there to "localhost" is moved to the
   port that site has here before the permission gate looks at it. A new window to a site that isn't allowed yet is refused, as for any agent.

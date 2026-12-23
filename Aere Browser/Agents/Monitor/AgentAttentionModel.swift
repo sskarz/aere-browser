@@ -374,6 +374,8 @@ final class AgentAttentionModel {
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an order on \(host)?"))
         case .machine(_, let name):
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: let \(AgentAttentionCaption.singleLine(name, limit: 30)) use this browser?"))
+        case .upload:
+            return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an upload to \(host)?"))
         }
     }
 

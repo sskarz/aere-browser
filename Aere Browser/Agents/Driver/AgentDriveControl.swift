@@ -41,6 +41,9 @@ enum AgentDriveGuard {
     /// (2026-12-22) Why the agent may not go on with the page the tab shows now, although the call was allowed when it began: an
     /// app turned it into a checkout (`AgentSafety.pageBlock`). Nil: it may.
     static var pageBlock: (@MainActor (WebKitTab) -> AgentError?)?
+    /// (2026-12-23) Asks the user whether `file`, which no folder they shared holds, may go to `site` (`AgentSafety.askUpload`).
+    /// Returns when they allow it, for this once; throws what to tell the agent otherwise.
+    static var askUpload: (@MainActor (_ tab: WebKitTab, _ file: URL, _ site: String) async throws -> Void)?
     /// Where the page isn't checked: before the session asks about a batch's next step, and while only waiting.
     static let waitingCheckpoints: Set<String> = ["batch.step", "card", "wait"]
 

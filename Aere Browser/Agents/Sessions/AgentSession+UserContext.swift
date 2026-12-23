@@ -96,6 +96,28 @@ extension AgentSession {
         return browser
     }
 
+    // MARK: The first read
+
+    /// (2026-12-23) A session with no tab yet that reads means the page the user has in front: every benchmark run began that
+    /// way, was refused, and sent the address right back to `navigate`. So that address opens in the session's own tab, only
+    /// where the agent could have opened and read it without a question: never the user's tab itself (`page` asks for that),
+    /// a page agents don't touch, a checkout, a watched site (bank, health, government), or an address with something in it that is
+    /// never told (`AgentUserContext.cleaned`: a query can carry a token). What follows a # is left out, as `browser` does.
+    func openUsersAddress() async throws -> AgentActionReply? {
+        guard !isClosed, AereSettings.shared.agentsEnabled, !hasHadTab, !triedUsersAddress, let checker = AgentSafetyServices.checker,
+              let front = try? userWindow().selectedTab as? WebKitTab, !front.isClosed, !front.isAgentControlled,
+              !front.profile.isIncognito, let url = front.state.currentItemURL ?? front.state.url,
+              let address = AgentUserContext.cleaned(url, dropQuery: true),
+              address == url.absoluteString.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init),
+              AgentHardBlocks.reason(for: url) == nil, !AgentHardBlocks.isCheckout(url),
+              let origin = AgentOrigin.string(of: url), let host = AgentOrigin.host(of: origin), !AgentHardBlocks.isWatchModeHost(host),
+              checker.hasReadGrant(origin, on: front, session: self) else { return nil }
+        // The person's tab may be signed in where the agent's isn't: a redirect to a sign-in on another site, or anything else that
+        // would need a question, is refused without one.
+        triedUsersAddress = true
+        return try await navigateQuietly(address)
+    }
+
     /// The live address of a sidebar item (its tab's when loaded).
     private static func address(of item: SidebarItem) -> URL? {
         if let tab = item.tab as? WebKitTab { return tab.state.currentItemURL ?? tab.state.url ?? item.url }

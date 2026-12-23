@@ -1041,6 +1041,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(guest.liveTabs.count, 2, "a tab of the chat's instead")
         XCTAssertEqual(guest.liveTabs.map { $0.webView?.configuration.websiteDataStore.isPersistent }, [false, false])
 
+        // A file is one of this Mac's: no upload, and no word on whether it is there.
+        fixtureServer.registerRoute("/their/form") { _ in .html("<html><head><title>Form</title></head><body><label>Photo <input type=file></label></body></html>") }
+        let form = await act(agent, "navigate", ["http://localhost:\(there)/their/form"])
+        XCTAssertFalse(form.isError, form.text)
+        for path in ["/etc/hosts", "/nowhere/at/all"] {
+            let upload = await act(agent, "select", ["Photo", path])
+            XCTAssertTrue(upload.isError && upload.text.contains("can't be uploaded"), upload.text)
+        }
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+
         // A new window to another server over there: only once that one is allowed.
         let window = "window.open('http://localhost:\(second)/page-b'); true"
         _ = try await tab.webView?.evaluateJavaScript(window)

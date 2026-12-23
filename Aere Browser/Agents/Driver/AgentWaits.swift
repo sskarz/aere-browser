@@ -15,6 +15,8 @@
 //      navigation the page can't see coming (`location.assign`, `form.submit()`, a jump menu) is caught natively: its
 //      allow is recorded in `WebKitTab.mainFrameNavigationAllowedAt` before the settle answer arrives. Measured before:
 //      ~87-99 ms of a ~113 ms click/type/fill/select was this wait;
+//    • (2026-12-23) after typing into a field that suggests (a combobox, a search field), up to 350 ms for the page to begin
+//      to change, then the rule above, and as long as it says it is loading, capped at 1.2 s;
 //    • a JavaScript dialog: it stops the page's script, so nothing in the page answers until it is answered.
 //  then the page has painted (`_doAfterNextPresentationUpdate:` on the web view, guarded, 120 ms at most; without it the
 //  wait ends at once).
@@ -43,6 +45,9 @@ final class AgentActionContext {
     /// (Review round, #1645) The session driving the tab when the action began (`ensureStillDriving`).
     let sessionID: AgentSessionID?
     var gateMark = 0
+    /// (2026-12-23) Text went into a field that answers with a list (`suggests` in AgentActionScript): the next settle gives
+    /// that list a moment to appear.
+    var suggests = false
     var notes: [String] = []
     /// (2026-12-18, card waits) When the navigation's own time started: the action's start, or the person's Allow on a
     /// card the action raised (the navigation was held while the card was up).
@@ -133,12 +138,17 @@ extension AgentDriver {
 
     /// The quick exit's window for single actions (ms): see the settle rule above.
     static let quickSettle: Double = 24
+    /// How long a field that suggests gets to begin to (ms), and the most until its list is there.
+    static let suggestionStart: Double = 350, suggestionCap: Double = 1200
 
     @discardableResult
     func settle(_ ctx: AgentActionContext, quiet: Double = 80, cap: Double = 800, quick: Double = 0,
                 navigationCap: TimeInterval = 3, paint: Bool = true) async -> AgentSettleOutcome {
         let tab = ctx.tab
         if blockingPrompt(tab) != nil { return .prompt }
+        let first = ctx.suggests ? Self.suggestionStart : 0
+        let cap = ctx.suggests ? max(cap, Self.suggestionCap) : cap
+        ctx.suggests = false
         // (Review round, #1647) The page's quiet answer, a navigation (commit or loading), a dialog or the hard deadline,
         // whichever comes first; woken by those events, not a 3 ms poll.
         var navigating = false
@@ -151,8 +161,8 @@ extension AgentDriver {
             return false
         }) {
             // A failed settle call (the document went away) still ends the wait, as an answer.
-            let answer = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap, args.quick);",
-                                                   in: tab, arguments: ["quiet": quiet, "cap": cap, "quick": quick])
+            let answer = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap, args.quick, args.first);",
+                                                   in: tab, arguments: ["quiet": quiet, "cap": cap, "quick": quick, "first": first])
             if quick > 0 { AgentWaitProbe.lastSettleWasQuick = (answer as? [String: Any])?["quick"] as? Bool == true }
             return true
         }

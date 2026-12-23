@@ -406,6 +406,10 @@ extension AgentSafety {
             gateNotes[key] = GateNote(decision: "denied:\(reason)", asked: "deny")
             return completion(false)
         }
+        if quietTabs.contains(tab.id), tab.state.agentControl?.isPaused != true {  // (paused: the person clicks there)
+            gateNotes[key] = GateNote(decision: "denied:\(reason)")
+            return completion(false)
+        }
         let post = isPost(request)
         let isCheckout = request.kind != .download && AgentHardBlocks.isCheckout(url)
         let question: AgentGrantQuestion
