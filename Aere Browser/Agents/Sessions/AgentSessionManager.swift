@@ -112,13 +112,13 @@ final class AgentSessionManager: AgentSessionProviding {
         try open(for: agent, homeWindow: homeWindow)
     }
 
-    /// (Your Machines, step 4b) For an agent of another Mac (`RemoteGuests`): with the Agent profile's data whatever the setting for
-    /// this Mac's own agents says.
-    func openGuestSession(for agent: AgentIdentity, homeWindow: BrowserWindowController?) throws -> AgentSession {
-        try open(for: agent, homeWindow: homeWindow, isGuest: true)
+    /// (Your Machines, step 4b) For an agent of another Mac (`RemoteGuests`): with cookies of its own, neither the person's nor
+    /// this Mac's own agents', whatever the setting for those says.
+    func openGuestSession(for agent: AgentIdentity, of machine: UUID, homeWindow: BrowserWindowController?) throws -> AgentSession {
+        try open(for: agent, homeWindow: homeWindow, guestOf: machine)
     }
 
-    private func open(for agent: AgentIdentity, homeWindow: BrowserWindowController?, isGuest: Bool = false) throws -> AgentSession {
+    private func open(for agent: AgentIdentity, homeWindow: BrowserWindowController?, guestOf: UUID? = nil) throws -> AgentSession {
         let settings = AereSettings.shared
         guard settings.agentsEnabled else {
             throw AgentError.make(.agentsOff, "Agents are switched off in Aere.",
@@ -127,7 +127,7 @@ final class AgentSessionManager: AgentSessionProviding {
         guard let workspace = AereAppController.shared.workspace, !workspace.isIncognito else {
             throw AgentError.make(.internalError, "Aere isn't ready yet.", "Try again in a moment.")
         }
-        let signedIn = settings.agentsMayUseSignedInSessions && !isGuest
+        let signedIn = settings.agentsMayUseSignedInSessions && guestOf == nil
         let profileID: UUID
         let agentProfile = try AgentProfile.ensure(in: workspace)
         let home = homeWindow.flatMap { $0.isIncognito || windows.isAgentWindow($0) ? nil : $0 }
@@ -139,7 +139,7 @@ final class AgentSessionManager: AgentSessionProviding {
         let used = Set(sessions.values.map(\.colorHex))
         let color = Self.palette.first { !used.contains($0) } ?? Self.palette[sessions.count % Self.palette.count]
         let session = AgentSession(id: .make(), agent: agent, colorHex: color, profileID: profileID,
-                                   usesSignedInSessions: signedIn, isGuest: isGuest, manager: self)
+                                   usesSignedInSessions: signedIn, guestOf: guestOf, manager: self)
         session.homeWindow = home
         sessions[session.id] = session
         openOrder.append(session.id)
@@ -153,6 +153,7 @@ final class AgentSessionManager: AgentSessionProviding {
         openOrder.removeAll { $0 == id }
         AgentAttentionModel.shared.sessionClosing(id)
         session.end()
+        if let data = session.guestData { AereAppController.shared.openWorkspaces.forEach { $0.engine.releaseProfile(data) } }
         NotificationCenter.default.post(name: AgentSessionDirectory.didChangeNotification, object: nil)
     }
 
@@ -225,10 +226,11 @@ final class AgentSessionManager: AgentSessionProviding {
             target = workspace
             let placed = try AgentProfile.ensure(in: workspace)
             space = placed.space
+            if session.isGuest { dataProfile = placed.profile }
             agentWindow = try windows.controller(for: workspace, showing: space)
         }
         guard !target.isIncognito else { throw AgentError.make(.blocked, "Private windows are off limits to agents.") }
-        let item = target.openTab(url: url, in: space, load: false, dataProfile: dataProfile)
+        let item = target.openTab(url: url, in: space, load: false, dataProfile: dataProfile, guestData: session.guestData)
         guard let tab = target.tab(for: item) as? WebKitTab else {
             throw AgentError.make(.internalError, "The tab couldn't be created.")
         }

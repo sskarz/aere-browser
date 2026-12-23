@@ -27,6 +27,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var openerID: UUID?
     /// (Your Machines) The page of another Mac that opened this tab's window, until its first address is decided.
     fileprivate var openedByPage: URL?
+    /// The address a page of another Mac leads to is being looked up: its load starts in a moment.
+    fileprivate(set) var isFollowingToOtherMac = false {
+        didSet { if oldValue, !isFollowingToOtherMac { AgentTabEvents.signal(id) } }
+    }
     /// (Your Machines) Redirects from one server of another Mac to the next.
     private var otherMacHops = RemotePages.Hops()
     /// (Your Machines) The main frame's address that was let through last: what a redirect leads away from.
@@ -1508,6 +1512,13 @@ extension WebKitTab: WKNavigationDelegate {
         // (M18) An agent-controlled tab asks Agents/Sessions' gate first (every frame, every redirect); other tabs
         // go straight on.
         if AgentNavigationHooks.applies(to: self) {
+            // (Your Machines, step 4b) On a page that comes from another Mac "localhost" is that Mac, not this one: the gate is
+            // asked about the address it has here.
+            let isJustStopped = stopRequestedAt.map { Date().timeIntervalSince($0) < 2 } ?? false
+            if !isJustStopped, !navigationAction.shouldPerformDownload, followsToOtherMac(webView, navigationAction, decisionHandler) {
+                lastGatedRedirectURL = navigationAction.request.url
+                return
+            }
             let request = agentRequest(for: navigationAction)
             if request.isMainFrame {
                 lastGatedRedirectURL = request.url
@@ -1652,8 +1663,11 @@ extension WebKitTab: WKNavigationDelegate {
             let flags = action.modifierFlags, isClick = action.navigationType == .linkActivated && opener == nil
             let isPeek = isClick && Self.isPeekClick(action), isNewTab = isClick && (flags.contains(.command) || action.buttonNumber == 4)
             if isPeek || isNewTab, !agentAllowsPopup(action) { return true }
+            isFollowingToOtherMac = true
             Task { @MainActor [weak self, weak webView] in
-                guard let url = await RemotePages.shared.moved(target, to: port, of: machine), let self, !self.isClosed else { return }
+                let url = await RemotePages.shared.moved(target, to: port, of: machine)
+                defer { self?.isFollowingToOtherMac = false }
+                guard let url, let self, !self.isClosed else { return }
                 if isPeek, self.host != nil { return self.requestPeek(url) }
                 if isNewTab, let engine = self.engine, let host = self.host {
                     return self.openInNewTab(url, isBehind: !flags.contains(.shift), engine: engine, host: host)

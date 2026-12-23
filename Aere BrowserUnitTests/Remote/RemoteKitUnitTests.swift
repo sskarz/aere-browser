@@ -34,7 +34,7 @@ final class RemoteWireUnitTests: XCTestCase {
         let sent = RemoteNumbered(n: 7, event: .chat(RemoteChat(id: chat, project: project, revision: 1, state: state,
                                                                  entries: [RemoteEntry(id: 1, kind: "user", text: "é 👩‍👩‍👧")])))
         XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
-        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat)] {
+        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat])] {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
@@ -89,6 +89,16 @@ final class RemotePortUnitTests: XCTestCase {
         }
         for text in ["http://example.com", "http://localhost.example.com", "http://192.168.1.4", "http://128.0.0.1", "http://[2001:db8::1]", "http://[::2]", "about:blank"] {
             XCTAssertFalse(RemotePort.isLoopback(try XCTUnwrap(URL(string: text))), text)
+        }
+    }
+
+    func testWhatIsInTheSameNetworkIsFound() throws {
+        for text in ["http://192.168.1.1", "http://10.0.0.7:8080", "http://172.16.4.2", "http://169.254.1.1", "http://100.101.3.4", "http://printer.local", "http://fritz.box.local.",
+                     "http://router", "http://0xC0.0xA8.1.1", "http://[fe80::1]", "http://[fd12::3]", "http://[::ffff:192.168.0.1]"] {
+            XCTAssertTrue(RemotePort.isNearby(try XCTUnwrap(URL(string: text))), text)
+        }
+        for text in ["http://example.com", "http://8.8.8.8", "http://172.32.0.1", "http://100.128.0.1", "http://local.example.com", "http://[2001:db8::1]", "about:blank"] {
+            XCTAssertFalse(RemotePort.isNearby(try XCTUnwrap(URL(string: text))), text)
         }
     }
 

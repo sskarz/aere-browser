@@ -94,9 +94,13 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         .flat(title, identifier: "aere.guide.join." + id, style: primary ? .primary : .secondary, target: self, action: action)
     }
 
+    /// The projects show on the Agents side: connecting is what the person came for, so it turns agents on, and says so on the
+    /// page the guide opens with.
+    private var agentsAreOff: [any SettingsMeasured] {
+        AereSettings.shared.agentsEnabled ? [] : [RemoteGuideText("AI agents are off in this Aere. Connecting turns them on.", identifier: "aere.guide.join.agentsOff")]
+    }
+
     private func showAsk() {
-        // The projects show on the Agents side: connecting is what the person came for, so it turns agents on.
-        let agentsAreOff = AereSettings.shared.agentsEnabled ? [] : [RemoteGuideText("AI agents are off in this Aere. Connecting turns them on.", identifier: "aere.guide.join.agentsOff")]
         view.show([RemoteGuideText("Use your other Mac\u{2019}s projects here", .title)] + agentsAreOff + [
             RemoteGuideText("Where will you use this Mac?"),
             RemoteGuideChoice("At home", "Both Macs are on the same Wi-Fi.", identifier: "aere.guide.join.home") { [weak self] in self?.pick(.home) },
@@ -143,8 +147,10 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
     // MARK: The other Mac
 
     private func showOther(problem: String?) {
-        var parts: [any SettingsMeasured] = [
-            RemoteGuideText("Now go to your other Mac", .title),
+        var parts: [any SettingsMeasured] = [RemoteGuideText("Now go to your other Mac", .title)]
+        // "Set Up Again…" starts here.
+        if way == nil { parts += agentsAreOff }
+        parts += [
             RemoteGuideStep(.number(1), "Install Aere there", "The same download as here."),
             RemoteGuideStep(.number(2), "Open Settings, Your Machines", "Then press Set Up This Mac."),
             RemoteGuideStep(.number(3), "Copy the setup link it shows", "If both Macs use the same Apple Account, you can copy there and paste here. If not, send it to yourself."),

@@ -100,7 +100,7 @@ final class RemoteHostConnection {
             ports.hear(message, on: stream)
         case .offersBrowser(let offers):
             offersBrowser = offers
-            if !offers { RemoteHostBrowsers.shared.ended(self) }
+            if offers { RemoteHostBrowsers.shared.sayOpen(to: self) } else { RemoteHostBrowsers.shared.ended(self) }
         case .browseWaits, .browsed:
             guard let device else { return }
             RemoteHostBrowsers.shared.hear(request, from: device)

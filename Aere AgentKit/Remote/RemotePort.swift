@@ -65,21 +65,42 @@ nonisolated public enum RemotePort {
 
     /// Whether `url` leads to the Mac that opens it by any spelling: "127.1", "2130706433", "app.localhost".
     public static func isLoopback(_ url: URL) -> Bool {
-        guard var host = url.host(percentEncoded: false)?.lowercased() else { return false }
+        guard let host = host(of: url) else { return false }
+        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        guard let bytes = address(host) else { return false }
+        if bytes.count == 4 { return bytes[0] == 127 || bytes[0] == 0 }
+        return bytes[..<15].allSatisfy { $0 == 0 } && bytes[15] <= 1
+    }
+
+    /// Whether `url` leads to something in the network this Mac is in (a router, a printer, a Mac of the same Tailscale), as far
+    /// as its spelling says.
+    public static func isNearby(_ url: URL) -> Bool {
+        guard let host = host(of: url) else { return false }
+        guard let bytes = address(host) else { return host.hasSuffix(".local") || !host.contains(".") }
+        if bytes.count == 4 {
+            return switch (bytes[0], bytes[1]) {
+            case (10, _), (192, 168), (169, 254), (172, 16...31), (100, 64...127): true
+            default: false
+            }
+        }
+        return bytes[0] & 0xfe == 0xfc || (bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80)
+    }
+
+    private static func host(of url: URL) -> String? {
+        guard var host = url.host(percentEncoded: false)?.lowercased() else { return nil }
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         if host.hasSuffix(".") { host.removeLast() }
-        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        return host.isEmpty ? nil : host
+    }
+
+    /// The four or sixteen bytes of an address in any spelling; an IPv4 address written as IPv6 has four. Nil: a name.
+    private static func address(_ host: String) -> [UInt8]? {
         var four = in_addr(), six = in6_addr()
-        if inet_aton(host, &four) != 0 {
-            let first = UInt32(bigEndian: four.s_addr) >> 24
-            return first == 127 || first == 0
-        }
-        guard inet_pton(AF_INET6, host, &six) == 1 else { return false }
+        if inet_aton(host, &four) != 0 { return withUnsafeBytes(of: &four) { Array($0) } }
+        // "fe80::1%en0": the part after the sign only says by which way.
+        guard inet_pton(AF_INET6, host.split(separator: "%").first.map(String.init) ?? host, &six) == 1 else { return nil }
         let bytes = withUnsafeBytes(of: &six) { Array($0) }
-        guard bytes[..<10].allSatisfy({ $0 == 0 }) else { return false }
-        // An IPv4 address written as IPv6, else "::1" and "::".
-        if bytes[10] == 0xff, bytes[11] == 0xff { return bytes[12] == 127 || bytes[12] == 0 }
-        return bytes[10..<15].allSatisfy { $0 == 0 } && bytes[15] <= 1
+        return bytes[..<10].allSatisfy { $0 == 0 } && bytes[10] == 0xff && bytes[11] == 0xff ? Array(bytes[12...]) : bytes
     }
 
     /// `url` with this Mac's `port` in the place of the other one's. The name becomes "localhost", which servers for

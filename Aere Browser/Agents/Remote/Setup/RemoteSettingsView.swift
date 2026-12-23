@@ -170,7 +170,7 @@ final class RemoteSettingsView: SettingsFormView {
             control: .menu(identifier: "aere.settings.machines.browser.\(index)", choices: RemoteGuests.Use.allCases.map { ($0.rawValue, $0.title) },
                            selected: { RemoteGuests.shared.use(of: id).rawValue },
                            set: { if let use = RemoteGuests.Use(rawValue: $0) { RemoteGuests.shared.set(use, for: id) } }),
-            notes: [SettingsNote { "To show you a page here. In tabs of their own, without your sign-ins." }],
+            notes: [SettingsNote { "To show you a page here. In tabs of their own, without any of your sign-ins." }],
             isIndented: true, isEnabled: { AereSettings.shared.agentsEnabled }))
     }
 

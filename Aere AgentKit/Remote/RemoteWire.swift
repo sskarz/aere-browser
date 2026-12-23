@@ -141,6 +141,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case stopBrowsing(id: String)
     /// `chat` ended there: what it had open in the client's browser is over.
     case browsingDone(chat: UUID)
+    /// Said when the client offers its browser again after a break: the only chats that still have something open there.
+    case browsingOpen(chats: [UUID])
     case pong
     /// The host ends the connection and says why; the client doesn't connect again by itself for these.
     case ended(RemoteEnding)

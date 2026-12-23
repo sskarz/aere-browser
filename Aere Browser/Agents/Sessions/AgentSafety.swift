@@ -289,7 +289,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext,
                 lentTab: UUID? = nil) -> AgentGrantScope? {
         guard case .allow(let answered, var scope) = answer else { return nil }
-        if lentTab != nil, scope == .folder { scope = .session }
+        if lentTab != nil || session.guestOf != nil, scope == .folder { scope = .session }
         // The history and page keys are only ever read (the card's Allow says "act" for sites).
         let level: AgentGrantLevel = AgentOrigin.isReserved(origin) ? .read : answered
         if scope != .once {
@@ -444,7 +444,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             if needed == .act { questions.append(.act(origin: origin)) }
         }
         for question in questions {
-            let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: lentTab == nil)
+            let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: lentTab == nil && session.guestOf == nil)
             if session.taskID != task {
                 writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
                            decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
@@ -699,6 +699,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func contentRuleListsDidReset(_ tab: WebKitTab, _ controller: WKUserContentController) {
         guard isEnabled, let session = session(of: tab) else { return }
         strict.reapply(tab, session: session.id, to: controller)
+        if let machine = session.guestOf { RemoteGuestShield.shared.put(on: controller, of: machine) }
     }
 
     func tabWasPaused(_ tab: UUID) {

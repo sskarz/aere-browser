@@ -28,8 +28,8 @@ final class RemotePages {
         var lastUsed: Date
     }
 
-    /// The oldest goes for a new one; one that wasn't opened for a month isn't listened for any more.
-    private static let maxSites = 40
+    /// Of one Mac. Its oldest goes for a new one; one that wasn't opened for a month isn't listened for any more.
+    private static let maxSites = 20
     private static let lifetime: TimeInterval = 30 * 24 * 3_600
     /// How long a page waits for a line that is just being made (after a relaunch, say).
     static var patience: TimeInterval = 12
@@ -75,6 +75,9 @@ final class RemotePages {
         return listeners[port] == nil ? nil : sites.first { $0.localPort == port }
     }
 
+    /// The ports the sites of `machine` have here.
+    func localPorts(of machine: UUID) -> [Int] { sites.filter { $0.machine == machine }.map(\.localPort).sorted() }
+
     /// "localhost:3000 on Mac mini", for the address field.
     func shownHost(of url: URL?) -> String? {
         guard let site = site(of: url), let machine = RemoteMachines.shared.machine(site.machine) else { return nil }
@@ -110,16 +113,22 @@ final class RemotePages {
         case problem(String)
     }
 
-    /// What to open here for `url`, written on `machine`.
-    func open(_ url: URL, from machine: UUID) async -> Answer {
+    /// Whether `url`, written on `machine`, can be opened here; `.open` says so with the address it has there. Nothing is made
+    /// ready for it yet.
+    func check(_ url: URL, from machine: UUID) -> Answer {
         guard let port = RemotePort.local(url), let there = RemoteMachines.shared.machine(machine) else { return .asItIs }
         guard isOn else { return .problem("That page is on \(there.name). To see it here, turn on \u{201C}Open their pages here\u{201D} in Settings, Your Machines.") }
         guard RemotePort.isOpenToOthers(port) else { return .problem("Aere opens pages from \(there.name) only on ports from 1024 up.") }
         guard let link = RemoteMachines.shared.link(machine), link.isOn else { return .problem("\(there.name) isn\u{2019}t connected right now.") }
         guard link.opensPorts else { return .problem("Update Aere on \(there.name) to open its pages here.") }
-        guard let localPort = await listen(machine, port), let moved = RemotePort.moved(url, to: localPort) else {
-            return .problem("Aere couldn\u{2019}t open that page here. Try again.")
-        }
+        return .open(url)
+    }
+
+    /// What to open here for `url`, written on `machine`.
+    func open(_ url: URL, from machine: UUID) async -> Answer {
+        let answer = check(url, from: machine)
+        guard case .open = answer, let port = RemotePort.local(url) else { return answer }
+        guard let moved = await moved(url, to: port, of: machine) else { return .problem("Aere couldn\u{2019}t open that page here. Try again.") }
         return .open(moved)
     }
 
@@ -155,6 +164,7 @@ final class RemotePages {
     /// `target`, a site at `port` of `machine`, at the port it has here. It gets one now if it has none.
     func moved(_ target: URL, to port: Int, of machine: UUID) async -> URL? {
         guard let localPort = await listen(machine, port) else { return nil }
+        await RemoteGuestShield.shared.sitesChanged(of: machine)
         return RemotePort.moved(target, to: localPort)
     }
 
@@ -172,6 +182,7 @@ final class RemotePages {
             // Another program has it now. The site gets a new one below.
             list.removeAll { $0.localPort == localPort }
             save(list)
+            forget(localPort)
         }
         // In turn, so a tab that was left over from another site doesn't find this one at its old address. A few taken ones are
         // normal, a hundred mean something else is wrong.
@@ -186,15 +197,22 @@ final class RemotePages {
                 stop(candidate)
                 return first.localPort
             }
-            while list.count >= Self.maxSites, let oldest = list.min(by: { $0.lastUsed < $1.lastUsed }) {
+            while case let own = list.filter({ $0.machine == machine }), own.count >= Self.maxSites, let oldest = own.min(by: { $0.lastUsed < $1.lastUsed }) {
                 stop(oldest.localPort)
                 list.removeAll { $0 == oldest }
+                forget(oldest.localPort)
             }
             list.append(Site(machine: machine, port: port, localPort: candidate, lastUsed: Date()))
             save(list)
             return candidate
         }
         return nil
+    }
+
+    /// The port will be another site's one day: what an agent was allowed at it isn't for that one.
+    private func forget(_ localPort: Int) {
+        guard let grants = AgentSafety.shared?.grants else { return }
+        Task { for scheme in ["http", "https"] { await grants.forget(origin: "\(scheme)://localhost:\(localPort)") } }
     }
 
     /// True once Aere has the port, also when it had it already.
@@ -244,7 +262,11 @@ final class RemotePages {
     func follow() {
         let machines = Set(RemoteMachines.shared.list.map(\.id))
         let kept = sites.filter { machines.contains($0.machine) && Date().timeIntervalSince($0.lastUsed) < Self.lifetime }
-        if kept != sites { save(kept) }
+        if kept != sites {
+            let gone = sites.filter { !kept.contains($0) }
+            save(kept)
+            gone.forEach { forget($0.localPort) }
+        }
         for port in Set(listeners.keys).subtracting(wanted) { stop(port) }
         for port in wanted where listeners[port] == nil {
             Task {

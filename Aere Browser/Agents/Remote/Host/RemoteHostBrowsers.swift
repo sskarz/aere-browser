@@ -164,6 +164,13 @@ final class RemoteHostBrowsers {
         }
     }
 
+    /// A chat may have ended, or this Aere started again, while `connection`'s Mac was away.
+    func sayOpen(to connection: RemoteHostConnection) {
+        guard let device = connection.device else { return }
+        sessionsChanged()
+        connection.send(.browsingOpen(chats: used.values.filter { $0.devices.contains(device) }.map(\.chat)))
+    }
+
     private func sessionsChanged() {
         let open = Set(AgentServices.shared.sessions?.openSessionIDs ?? [])
         for (session, use) in used where !open.contains(session) {

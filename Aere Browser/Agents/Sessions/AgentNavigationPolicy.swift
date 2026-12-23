@@ -15,6 +15,8 @@
 //                                       page has act); read-only destinations ask for act, others are denied
 //    subframe navigation              : allowed unless hard-blocked (actions inside frames are checked by origin later)
 //    external scheme                  : always denied
+//    another Mac's agent (`guestOf`)  : never this Mac's own localhost, by any of the above, nor a frame of the network this Mac
+//                                       is in (`guestRefusal`)
 //    download                         : always asks (download card); a text file the agent itself opened is shown instead
 //                                       (`showsAsText`)
 //
@@ -23,6 +25,7 @@
 //  browsing. Leases are per session AND lent tab, so the agent's own tab's lease never opens the person's tab.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -36,6 +39,7 @@ extension AgentSafety {
         }
         let isCheckout = AgentHardBlocks.isCheckout(url)
         if !isCheckout, let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
+        if let reason = guestRefusal(url, session: session) { throw Self.blocked(reason) }
         guard let origin = AgentOrigin.string(of: url) else { return .notNeeded }  // about:blank
         if let tab { strict.attach(tab, session: session.id) }
         return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: !isCheckout,
@@ -252,6 +256,7 @@ extension AgentSafety {
         if request.kind == .externalScheme { return deny("opening other apps is never allowed") }
         let lent = lentKey(tab)  // (Lend a tab) a tab the person lent: only its own grants count
         guard let url = request.url else { return deny("no address") }
+        if let reason = guestRefusal(url, isFrame: !request.isMainFrame && request.kind != .popup, isPopup: request.kind == .popup, session: session) { return deny(reason) }
         let isCheckout = AgentHardBlocks.isCheckout(url)
         if !isCheckout, let reason = AgentHardBlocks.reason(for: url, isSubframe: !request.isMainFrame) { return deny(reason) }
 
@@ -421,7 +426,7 @@ extension AgentSafety {
         let holdsCall = request.isMainFrame && [.navigation, .redirect, .formSubmission].contains(request.kind)
         let lent = lentKey(tab)  // (Lend a tab) answered for that lent tab only, and never "Always"
         presenter.enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
-                          holdsCall: holdsCall, offersAlways: lent == nil) { [weak self] answer in
+                          holdsCall: holdsCall, offersAlways: lent == nil && session.guestOf == nil) { [weak self] answer in
             guard let self else { return completion(false) }
             var note = GateNote(decision: "allowed", asked: answer.auditWord)
             switch answer {

@@ -21,6 +21,7 @@
 //  (tests of the gate's finer levels).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -97,7 +98,11 @@ final class AgentGrantCardView: ScribbleDrawnView {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
         // A site of another Mac is at a port of Aere's here: "localhost:3000 on Mac mini".
-        let elsewhere = RemotePages.shared.shownHost(of: URL(string: question.origin))
+        var elsewhere = RemotePages.shared.shownHost(of: URL(string: question.origin))
+        // Asked before that site has a port here.
+        if elsewhere == nil, case .machine(let origin, let name) = question, let port = URL(string: origin).flatMap(RemotePort.local) {
+            elsewhere = "localhost:\(port) on \(name)"
+        }
         var host = elsewhere ?? AgentOrigin.display(question.origin)
         if case .userPage(let origin) = question { host = AgentOrigin.display(origin) }
         let title: String
@@ -114,7 +119,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
             message = "The file is saved to your Downloads folder, like any download."
         case .machine(_, let name):
             title = "Let \(name)\u{2019}s agents use this browser?"
-            message = "\(agentName) wants to open \(host), in a marked tab of its own without your sign-ins. It can read, click and type there. "
+            message = "\(agentName) wants to open \(host), in a marked tab of its own without any of your sign-ins. It can read, click and type there. "
                 + "Always allow is for every agent on \(name); they still ask about sites you haven\u{2019}t allowed."
         case .history:
             title = "\(agentName) wants to search your history"
@@ -338,6 +343,17 @@ final class AgentGrantPresenter {
         }
     }
 
+    /// Nil: nobody answered (the time ran out, there is no window for the card or too many wait, the question was withdrawn).
+    func askPerson(_ question: AgentGrantQuestion, session: any AgentSessionContext) async -> AgentGrantAnswer? {
+        await withCheckedContinuation { continuation in
+            enqueue(question, tab: nil, session: session.id, agent: session.agent.displayName, from: .call) { [weak self] answer in
+                continuation.resume(returning: answer != .deny || self?.isPressed == true ? answer : nil)
+            }
+        }
+    }
+    /// The answer being handed over is a button the person pressed.
+    private var isPressed = false
+
     /// Callback form (the gate's `askUser`).
     /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
     /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
@@ -509,7 +525,7 @@ final class AgentGrantPresenter {
         }
         let card = AgentGrantCardView(question: next.question, agentName: next.agentName, offersAlways: next.offersAlways)
         let token = next.token
-        card.onAnswer = { [weak self] answer in self?.finish(token: token, answer) }
+        card.onAnswer = { [weak self] answer in self?.finish(token: token, answer, isPressed: true) }
         card.onShowPage = { [weak self] in
             guard let current = self?.current, current.token == token, let tab = current.tab else { return }
             AgentMonitorController.expandHandler(AgentMonitorExpandRequest(sessionID: current.session, tabID: tab.id, fromTakeOver: false))
@@ -532,10 +548,12 @@ final class AgentGrantPresenter {
         }
     }
 
-    private func finish(token: UUID, _ answer: AgentGrantAnswer) {
+    private func finish(token: UUID, _ answer: AgentGrantAnswer, isPressed: Bool = false) {
         guard let done = current, done.token == token else { return }
         takeDown()
+        self.isPressed = isPressed
         done.resume(answer)
+        self.isPressed = false
         showNextIfNeeded()
     }
 
