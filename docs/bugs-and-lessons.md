@@ -6305,7 +6305,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Own words for a used link; `.removed` offers the guide where the key came from a link; the list carries what hangs under a row at home, and only the address of a pull request is taken as one; both texts are cut with dots. Lesson: an attributed string needs its own paragraph style, `lineBreakMode` on the label does nothing for it.
 - **Verification:** `RemoteHostUnitTests.testAThreadsDotBranchAndPullRequestsTravel`, `.testAMacSetUpWithALinkIsSetUpAgainWithOne`, `AgentPaneE2ETests.testTheGuideConnectsTwoMacs`.
 
-### 2365. A redirect to the other Mac's "localhost" opened this Mac's own (2026-12-23)
+### 2366. A redirect to the other Mac's "localhost" opened this Mac's own (2026-12-23)
 - **Area:** Pages from the other Mac (Your Machines, step 4)
 - **Symptom:** A page that came from the other Mac and sent on to `http://localhost:<port>` there was loaded from this Mac instead. A server that insists on its own address went round until WebKit gave up, with an empty tab.
 - **Root Cause:** `followsToOtherMac` took `webView.url` as the page the redirect leads away from. When WebKit asks about a redirect, `url` is the redirect's own address already, so the page didn't count as one of the other Mac's.
@@ -6313,7 +6313,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The tab remembers the main frame's address it let through last (a ⌘-click during a load is asked about too, and cancelled). Lesson: during a load `webView.url` is where it is going, not where it came from.
 - **Verification:** `AgentPaneE2ETests.testAPageThatRunsOnTheOtherMacOpensHere`, `.testASiteThatInsistsOnItsAddressDoesNotGoRoundForEver`. On one Mac the wrong page looks right (the same server answers), so the first test asks which port the page came from.
 
-### 2366. Small things around a Mac that was removed or set up again (2026-12-23)
+### 2367. Small things around a Mac that was removed or set up again (2026-12-23)
 - **Area:** A project of another Mac, page notices
 - **Symptom:** After the other Mac removed this one, the chat still said "isn't reachable" and "You can send again when Mac mini is back", which it never would. Setting that Mac up again closed the project's page and left an empty new chat. "Copied …" lay on the Send button for four seconds.
 - **Root Cause:** `RemoteChatView` knew connected or not, never why. A Mac that is set up again gets a new entry, and the page took the end of the old one for a removal. The notice stands at the bottom of the page card, where a chat has its message box.

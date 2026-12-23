@@ -1637,7 +1637,7 @@ extension WebKitTab: WKNavigationDelegate {
         let isRedirect = AgentNavigationHooks.isRedirect(action)
         guard (action.request.httpMethod ?? "GET").uppercased() == "GET", action.navigationType == .linkActivated || isRedirect || opener != nil,
               let target = action.request.url else { return false }
-        // (#2365) At a redirect `webView.url` is the redirect's own address already.
+        // (#2366) At a redirect `webView.url` is the redirect's own address already.
         let current = opener ?? (isRedirect ? lastAllowedAddress : nil) ?? webView.url
         switch RemotePages.shared.follow(target, from: current, after: otherMacHops, isRedirect: isRedirect) {
         case .asItIs: return false
