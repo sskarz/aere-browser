@@ -106,7 +106,7 @@ final class SystemIntegration {
     /// The window an intent acts on: the front one, else the last persistent one. Never an incognito window.
     var targetWindow: BrowserWindowController? {
         if let current = Self.frontWindowProvider(), !current.isIncognito { return current }
-        return AereAppController.shared.browserControllers.last { !$0.isIncognito }
+        return AereAppController.shared.openBrowserControllers.last { !$0.isIncognito }
     }
 
     /// `targetWindow`, or a new window when none is open (a Shortcut run while Aere has no window).

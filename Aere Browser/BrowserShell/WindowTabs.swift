@@ -96,6 +96,9 @@ final class WindowTabs {
         selectedTab?.wake()
     }
 
+    /// The window leaves the screen for a while (`KeepWorking`): its selection stays, without its page until `wakeSelection`.
+    func letSelectionSleep() { waitsToWake = true }
+
     /// The window lets go of its tabs (they stay in the Workspace).
     func deselect() {
         selectedItemID = nil

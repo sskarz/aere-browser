@@ -19,6 +19,28 @@ long chats piece by piece, working with Aere closed, browser tools across Macs, 
 
 Sharing is off until the person turns it on or finishes Set Up This Mac.
 
+## Working with Aere closed
+
+Settings ▸ Your Machines ▸ Keep agents working when Aere is closed (`KeepWorking`, off at first; it needs no other Mac).
+
+| The person | With agents at work, or with a device allowed | With neither |
+|---|---|---|
+| closes one of several windows | The window leaves the screen; it goes for good 3 minutes after its agents are done | It closes |
+| closes the last window | It leaves the screen and comes back with the Dock icon | It closes |
+| quits (⌘Q, the menu) | Every window leaves the screen, private ones close, Aere leaves the Dock. It quits for real 3 minutes after the last agent is done, and a notification says so. With a device allowed it stays | It quits |
+
+- **Aere's mark in the menu bar** (`KeepWorkingMark`) is there only meanwhile: how many agents work, the chats that wait for an
+  answer, Open Aere, Quit and Stop Agents.
+- **Put away, not closed.** A window owns its chats, so it stays alive off the screen (`BrowserWindowController.putAway`,
+  `leaveScreen`, `returnToScreen`). It doesn't count as open: use `openBrowserControllers` for the windows the person has, and
+  `browserControllers` for all of them. Its pages are unloaded as when the last window closes (they may ask first), except a page an
+  agent works on. Whatever asks for the window (`makeKeyAndOrderFront`) brings it back as it was.
+- **Three minutes**, because a project's coordinator reads its threads' reports up to two minutes later (`ProjectInbox.maxHold`).
+- **These quit for real:** the Dock's Quit, logging out, a restart, an update (each asks with an Apple event), Quit and Stop Agents,
+  and the move to Applications.
+- **Limits.** After a restart of the Mac nothing works until Aere is opened. The Mac may sleep as always, unless "Keep this Mac
+  awake for them" is on. A device that asks to be let in for the first time waits until a window is open.
+
 ## The setup guide
 
 It asks one question and shows only the steps that answer needs (`RemoteJoinGuide`, Settings ▸ Your Machines ▸ Add a Machine…):
@@ -94,6 +116,7 @@ project can't be opened from afar; a laptop still sleeps when its lid is closed.
 | The Mac that is opened | `Aere Browser/Agents/Remote/Host/` |
 | The Mac that opens | `Aere Browser/Agents/Remote/Client/` |
 | Guide and Settings page | `Aere Browser/Agents/Remote/Setup/` |
+| Working with Aere closed | `Aere Browser/Agents/Background/` |
 
-Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`). By hand:
+Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`), `AgentPaneE2ETests+KeepWorking`. By hand:
 two Macs, or one Mac over `ssh localhost` with two Dev copies.

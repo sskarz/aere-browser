@@ -663,6 +663,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(page.machineRows.map(\.name), ["Mac mini"])
         XCTAssertEqual(page.machineRows.first?.notes.first?.stringValue, "Connected. mini")
         XCTAssertEqual(page.deviceRows.count, 1)
+        page.rowSet.toggles["aere.settings.machines.keepWorking"]?.performClick(nil)
+        XCTAssertTrue(KeepWorking.shared.isOn)
+        page.rowSet.toggles["aere.settings.machines.keepWorking"]?.performClick(nil)
+        XCTAssertFalse(KeepWorking.shared.isOn)
         page.rowSet.toggles["aere.settings.machines.shares"]?.performClick(nil)
         XCTAssertFalse(RemoteHost.shared.isSharing)
         _ = await waitUntil(timeout: 5) { link.state == .trouble(.sharingOff) }
@@ -680,5 +684,39 @@ extension AgentPaneE2ETests {
         page.refresh()
         XCTAssertEqual(page.rowSet.buttons["aere.settings.machines.add"]?.isEnabled, false)
         XCTAssertEqual(page.addRow.notes.first?.stringValue, "Turn on agents first, in the AI Agents section.")
+    }
+
+    /// (Step 3) With the last window closed and nothing at work, this Mac's projects still open from the other one.
+    func testAClosedAereStaysForTheOtherMac() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        KeepWorking.shared.set(true)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                KeepWorking.shared.resetForTests()
+                AereSettings.shared.defaults.removeObject(forKey: KeepWorking.key)
+            }
+        }
+        window.performClose(nil)
+        _ = await waitUntil(timeout: 5) { controller.putAway != nil }
+        XCTAssertEqual(controller.putAway, .withAere)
+        XCTAssertEqual(KeepWorking.shared.shown, .init(isShared: true))
+        XCTAssertTrue(link.isOn)
+
+        let key = coordinator.projectKey
+        link.watch(key)
+        var problem: String?? = nil
+        link.press({ .send(id: $0, project: space, chat: nil, text: "Add a page about moss") }) { problem = .some($0) }
+        _ = await waitUntil(timeout: 8) { self.transcript(link, key).contains("You said: Add a page about moss") }
+        XCTAssertTrue(transcript(link, key).contains("You said: Add a page about moss"))
+        XCTAssertEqual(problem, .some(nil))
+        XCTAssertFalse(window.isVisible, "no window comes up on this Mac for it")
+        XCTAssertEqual(AereAppController.shared.browserControllers.count, 1)
+
+        // Nobody may come any more: there is nothing to stay for.
+        RemoteHost.shared.setSharing(false)
+        _ = await waitUntil(timeout: 5) { KeepWorking.shared.shown == nil }
+        XCTAssertNil(KeepWorking.shared.shown)
+        _ = machine
     }
 }

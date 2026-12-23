@@ -6,7 +6,7 @@
 //    `aere.settings.machines.machine.<n>`, `.options.<n>`     a Mac whose projects open here, and its menu
 //    `aere.settings.machines.add`                             "Add a Machine…": the setup guide
 //    `aere.settings.machines.setUp`                           "Set Up This Mac…": the guide's other half
-//    `aere.settings.machines.shares`, `.awake`                the switches of this Mac
+//    `aere.settings.machines.keepWorking`, `.shares`, `.awake`  the switches of this Mac
 //    `aere.settings.machines.asking`, `.allow`, `.deny`       a Mac that is asking now
 //    `aere.settings.machines.device.<n>`, `.remove.<n>`       the Macs that were allowed
 //
@@ -52,6 +52,11 @@ final class RemoteSettingsView: SettingsFormView {
 
         let thisMac = SettingsGroupView("This Mac", [
             rowSet.row(SettingsRowSpec(
+                label: "Keep agents working when Aere is closed",
+                control: .toggle(identifier: "aere.settings.machines.keepWorking", isOn: { KeepWorking.shared.isOn }, set: { KeepWorking.shared.set($0) }),
+                notes: [SettingsNote { Self.unlessAgentsAreOff("They finish what they started. Aere\u{2019}s mark stays in the menu bar until they are done.") }],
+                isEnabled: { AereSettings.shared.agentsEnabled })),
+            rowSet.row(SettingsRowSpec(
                 label: "Open this Mac\u{2019}s projects on your other devices",
                 control: .buttons([SettingsButtonSpec(identifier: "aere.settings.machines.setUp", title: "Set Up This Mac\u{2026}") { [weak self] in
                     RemoteShareGuide.show(in: self?.window)
@@ -60,7 +65,10 @@ final class RemoteSettingsView: SettingsFormView {
             rowSet.row(SettingsRowSpec(
                 label: "Let my other devices open this Mac\u{2019}s projects",
                 control: .toggle(identifier: "aere.settings.machines.shares", isOn: { RemoteHost.shared.isSharing }, set: { RemoteHost.shared.setSharing($0) }),
-                notes: [SettingsNote { Self.unlessAgentsAreOff("Only devices you allow, over SSH. Aere has to be open here.") }],
+                notes: [SettingsNote {
+                    Self.unlessAgentsAreOff("Only devices you allow, over SSH. " + (KeepWorking.shared.isOn
+                        ? "It works with Aere closed too. After a restart, open Aere once." : "Aere has to be open here."))
+                }],
                 isEnabled: { AereSettings.shared.agentsEnabled })),
             rowSet.row(SettingsRowSpec(
                 label: "Keep this Mac awake for them",
