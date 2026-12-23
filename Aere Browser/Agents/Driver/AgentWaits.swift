@@ -219,6 +219,27 @@ extension AgentDriver {
 
     // MARK: wait
 
+    /// The longest `wait time`, seconds.
+    nonisolated static let longestWait: Double = 30
+
+    /// (2026-12-23) What `wait time <value>` waits, and a note when that isn't what was written. Seconds (`2`, `2s`), or
+    /// milliseconds (`500ms`). A bare number of 100 or more can't be seconds (30 is the most) and is what the same call
+    /// means nearly everywhere else: milliseconds. It used to be 30 s without a word.
+    nonisolated static func waitTime(_ value: String?) -> (seconds: Double, note: String?) {
+        let text = (value ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        guard !text.isEmpty else { return (1, nil) }
+        let isMilliseconds = text.hasSuffix("ms")
+        let digits = isMilliseconds ? String(text.dropLast(2)) : text.hasSuffix("s") ? String(text.dropLast()) : text
+        guard let number = Double(digits.trimmingCharacters(in: .whitespaces)), number.isFinite else {
+            return (1, "a time is seconds, like 2, or 500ms")
+        }
+        let readAsMilliseconds = !isMilliseconds && digits == text && number >= 100
+        let asked = isMilliseconds || readAsMilliseconds ? number / 1000 : number
+        let seconds = min(longestWait, max(0, asked))
+        if asked > longestWait { return (seconds, "the longest there is") }
+        return (seconds, readAsMilliseconds ? "read as milliseconds; a plain number under 100 is seconds" : nil)
+    }
+
     func doWait(_ ctx: AgentActionContext, condition: AgentWaitCondition, timeout: TimeInterval) async throws -> String {
         let tab = ctx.tab
         let limit = min(60, max(0.05, timeout))
@@ -229,10 +250,10 @@ extension AgentDriver {
         }
         switch condition.kind {
         case .time:
-            let seconds = min(30, max(0, Double(condition.value ?? "") ?? 1))
+            let (seconds, note) = Self.waitTime(condition.value)
             do { try await Task.sleep(for: .milliseconds(Int(seconds * 1000))) } catch { throw AgentDriveGuard.cancelled }
             AgentWaitProbe.wakeups += 1
-            return "wait \(seconds.formatted(.number.precision(.fractionLength(0...2)))) s"
+            return "wait \(seconds.formatted(.number.precision(.fractionLength(0...2)))) s" + (note.map { " (\($0))" } ?? "")
         case .quiet:
             let outcome = await settle(ctx, quiet: 120, cap: limit * 1000, navigationCap: limit, paint: true)
             try ctx.ensureStillDriving("wait")

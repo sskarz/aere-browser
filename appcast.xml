@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.46)</title>
+            <pubDate>Wed, 23 Dec 2026 15:17:58 +0000</pubDate>
+            <sparkle:version>1170</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.46</link>
+            <description sparkle:format="markdown"><![CDATA[Open one Mac's projects from another, give a project its own skills and instructions, and add tools from one marketplace. A calmer project page, muting that stays, and a fix for Aere quitting without a word.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.46/Aere-Browser-1.0.0-1170.dmg" length="35686201" type="application/octet-stream" sparkle:edSignature="Oz0dtlSh3pU/74zFr48hMkCsz0jWP26F/Gl8D84kLsMqQaSV/whsFqwB/urTjGDwnBaZNcMx9ID4wWIyd1rHAQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.45)</title>
             <pubDate>Wed, 23 Dec 2026 01:22:52 +0000</pubDate>
             <sparkle:version>1073</sparkle:version>
@@ -102,17 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Tighter agent security around redirects, project servers, scripts and memory; a Codex chat no longer sticks on working; faster "/" menu, long pastes and project memory.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.37/Aere-Browser-1.0.0-971.dmg" length="28535112" type="application/octet-stream" sparkle:edSignature="+oUZc27WP9wqkk8CVgqh37tDayDeZdxssKTcj31YeWMaR7I6Wgu5+PmvqJQeCWMFtI6nWMnT6swZ3fv0o04BAg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.36)</title>
-            <pubDate>Fri, 18 Dec 2026 07:04:25 +0000</pubDate>
-            <sparkle:version>969</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.36</link>
-            <description sparkle:format="markdown"><![CDATA[Agent chats queue, steer and take screenshots like each agent's own terminal, projects get a shared memory, and nothing pops in when you switch Spaces.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.36/Aere-Browser-1.0.0-969.dmg" length="28472951" type="application/octet-stream" sparkle:edSignature="e2R/ZI4O5c6FrgcmcbKS4vThFpa61JLtdMMd3rd+hLyXUvtnZr1OBrN85jT1/X/DbScce2HedHFPldcRL766Cg=="/>
         </item>
     </channel>
 </rss>

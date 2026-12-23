@@ -946,8 +946,12 @@ function renderNode(node, depth, out, ctx) {
     // Options of a closed <select>: one inline line.
     if (role === 'combobox' && node.el instanceof HTMLSelectElement) {
       const options = Array.from(node.el.options || []).map(o => normalizeWhiteSpace(o.label || o.text) + (o.selected ? '*' : ''));
-      const shown = options.slice(0, 12).join(' | ');
-      out.push({ d: depth, s: line + (options.length ? ' options: ' + shown + (options.length > 12 ? ' | +' + (options.length - 12) + ' more' : '') : ''), el: node.el, node });
+      // (2026-12-23) All of them when they are short or were asked for (this list's own ref, or full mode): an agent guessed at the
+      // name of an option that stood behind +9 more.
+      const fits = options.length <= 40 && options.join(' | ').length <= 600;
+      const most = ctx.wholeLists ? 300 : fits ? 40 : 12;
+      const shown = options.slice(0, most).join(' | ');
+      out.push({ d: depth, s: line + (options.length ? ' options: ' + shown + (options.length > most ? ' | +' + (options.length - most) + ' more' : '') : ''), el: node.el, node });
       return;
     }
     out.push({ d: depth, s: line, el: node.el, node });
@@ -1072,6 +1076,7 @@ function makeContext(options) {
     prefix: typeof options.refPrefix === 'string' && /^(f\d+)?$/.test(options.refPrefix) ? options.refPrefix : '',
     fold: options.fold !== false,
     cut: options.cut !== false,
+    wholeLists: options.wholeLists === true,  // every option of a long list (snapshot decides; find never)
     frames: [],
     path: framePath(),
     inClickable: false,
@@ -1153,7 +1158,7 @@ function fileStart(pre, ctx) {
 function snapshot(options) {
   options = options || {};
   bump(options.floor);
-  const ctx = makeContext(options);
+  const ctx = makeContext(Object.assign({}, options, { wholeLists: options.cut === false }));
   const doc = document;
   const file = filePre();
   if (file && !options.ref) {
@@ -1171,6 +1176,7 @@ function snapshot(options) {
       if (el === file) return { text: fileText(ref), counter, path: ctx.path, frames: [] };
       return { text: cleanLine(normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 20000)), counter, path: ctx.path, frames: [] };
     }
+    if (el.localName === 'select') ctx.wholeLists = true;
     lines = renderRoot(el, ctx, false);
   } else {
     const modal = openModal(doc);
@@ -1527,7 +1533,12 @@ function locateOnce(query, options) {
 //
 // Apps that fetch after they load show "Loading…" first; a read taken then is a wasted turn. Before the first read of an
 // address, a page that says it is loading gets a moment more. Once per address: a page that says so forever costs it once.
+// (2026-12-23) So does a page that is still filling in: nothing in its main part or its first heading yet, or its content
+// still changing. Apps fetch when they have loaded, so a read at that moment had only the frame around the page.
 let contentAwaited = null;
+const STILL_MS = 120;     // the page counts as filled in after this long without a change
+const FILLING_MS = 600;   // the most a page that only keeps changing gets
+const EMPTY_MS = 1000;    // the most a page with an empty main part gets
 const LOADING_WORDS = /^(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*$/i;
 function looksLoading() {
   const root = D.body(document);
@@ -1537,23 +1548,70 @@ function looksLoading() {
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && isElementVisible(el);
   };
   for (const el of D.qsa(document, '[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])')) if (shown(el)) return true;
+  // A grey stand-in for text. One with words in it is the finished content in a box that kept its name.
+  for (const el of D.qsa(document, '[class*="skeleton" i],[class*="shimmer" i]')) if (!hasText(el) && shown(el)) return true;
   const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
   let looked = 0;
   for (let n = walker.nextNode(); n && looked < 3000; n = walker.nextNode(), looked++) {
     const raw = n.nodeValue || '';
     if (raw.length > 120 || !LOADING_WORDS.test(normalizeWhiteSpace(raw))) continue;
     const el = n.parentElement;
-    if (el && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TITLE)$/.test(el.nodeName) && !el.closest('button,a,[role=button]') && shown(el)) return true;
+    if (el && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TITLE)$/.test(el.nodeName) && !el.closest('button:not([disabled]),a,[role=button]:not([aria-disabled=true])') && shown(el)) return true;
   }
   return false;
 }
-async function awaitContent(ms) {
-  const place = location.href;
-  if (contentAwaited === place) return 0;
-  contentAwaited = place;
-  const start = performance.now();
-  while (looksLoading() && performance.now() - start < ms) await new Promise(r => setTimeout(r, 40));
-  return Math.round(performance.now() - start);
+function hasText(el) {
+  const walker = D.createTreeWalker(document, el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (normalizeWhiteSpace(n.nodeValue || '') && n.parentElement && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentElement.nodeName)) return true;
+  }
+  return false;
+}
+// Nothing to see or use in el: no text, picture, frame or control, nothing in a web component.
+function isBare(el) {
+  if (el.shadowRoot || within(el, 'img,svg,canvas,video,iframe,object,embed,input,select,textarea,button').length || hasText(el)) return false;
+  return !within(el, '*').some((x) => x.shadowRoot);
+}
+function looksEmpty() {
+  const body = D.body(document);
+  if (!body) return true;
+  const standing = (el) => { const s = getComputedStyle(el); return s.display !== 'none' && s.visibility !== 'hidden'; };
+  const main = D.qsa(document, 'main,[role=main]')[0], title = D.qsa(document, 'h1')[0];
+  // A heading with a name is one drawn as a picture; a name on the main part says nothing about what is in it.
+  const named = title && (title.hasAttribute('aria-label') || title.hasAttribute('aria-labelledby'));
+  return isBare(main || body) || !!(title && !named && standing(title) && isBare(title));
+}
+// When the page last got data for itself (its own fetches; pictures and trackers don't count), performance.now() time.
+function lastFetched() {
+  let at = 0;
+  for (const e of performance.getEntriesByType('resource')) {
+    if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && e.responseEnd > at) at = e.responseEnd;
+  }
+  return at;
+}
+// Whether the page, at the address it is at now, should get a moment more before its first read. The app asks again every
+// few milliseconds (AgentDriver.awaitContent): its clock keeps time where a page's own timers don't (WebKit slows those of
+// a tab that isn't on screen to one a second).
+let filling = null;       // { place, start, changed, watch } while an address is waited for
+function stopFilling() { if (filling) { filling.watch.disconnect(); filling = null; } }
+function contentPending(ms) {
+  const place = location.href, now = performance.now();
+  if (filling && filling.place !== place) stopFilling();
+  if (!filling) {
+    if (contentAwaited === place || !armed || !/^https?:$/.test(location.protocol)) return false;
+    // A page that finished loading a while ago has had its time; an address an app has just changed to hasn't.
+    const load = contentAwaited === null ? performance.getEntriesByType('navigation')[0] : null;
+    const state = { place, start: now, changed: load && load.loadEventEnd > 0 ? load.loadEventEnd : now, watch: null };
+    state.watch = new MutationObserver(() => { state.changed = performance.now(); });
+    state.watch.observe(document, { subtree: true, childList: true, characterData: true });
+    contentAwaited = place;
+    filling = state;
+  }
+  const passed = now - filling.start;
+  const still = now - Math.max(filling.changed, lastFetched()) >= STILL_MS;
+  const more = passed < ms && ((!still && passed < FILLING_MS) || looksLoading() || (passed < EMPTY_MS && looksEmpty()));
+  if (!more) stopFilling();
+  return more;
 }
 
 function describe(ref) {
@@ -1673,6 +1731,7 @@ function frameBox(index) {
 
 function disarm() {
   armed = false;
+  stopFilling();
   for (const handler of disarmHandlers.splice(0)) { try { handler(); } catch {} }
   refOf = new WeakMap(); foldRefOf = new WeakMap(); moreRefOf = new WeakMap();
   byRef = new Map(); descOf = new Map();
@@ -1706,7 +1765,7 @@ const api = Object.freeze({
   find,
   locate,
   fileText,
-  awaitContent,
+  contentPending,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
   element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
   refFor: (el) => (el && D.nodeType(el) === 1 ? refFor(el, null) : null),

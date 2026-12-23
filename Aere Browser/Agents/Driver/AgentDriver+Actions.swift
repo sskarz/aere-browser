@@ -418,6 +418,7 @@ extension AgentDriver {
         let target = try await locate(ref, ctx: ctx)
         guard double else {
             try await clickTarget(target, ctx: ctx)
+            if target.kind == .file { ctx.notes.append("a file field opens no window here: \(Self.fileFieldStep(ref))") }
             return "click \(ref)"
         }
         guard !target.viaJS else {
@@ -483,9 +484,21 @@ extension AgentDriver {
         case .value:
             try await refuseIfSecret(target, ctx: ctx)
             _ = try await setValue(ctx, target, values: [field.value])
+        case .file:
+            throw Self.fileFieldError(field.ref)
         default:
             _ = try await typeInto(ctx, field.ref, text: field.value, submit: false)
         }
+    }
+
+    /// (2026-12-23) How a file goes into a file field, said by every action that isn't it (click, type, fill): agents tried
+    /// three of them before `select`.
+    nonisolated static func fileFieldStep(_ ref: AgentRef) -> String {
+        "use select \(ref) with the file's full path (files in folders the user shares in Settings ▸ Agents)"
+    }
+
+    nonisolated static func fileFieldError(_ ref: AgentRef) -> AgentError {
+        AgentError(code: .invalidArguments, message: "\(ref) is a file field.", nextStep: "To upload, \(fileFieldStep(ref)).")
     }
 
     // MARK: Password, card and one-time-code fields (review round, #1670–#1671)
@@ -566,8 +579,7 @@ extension AgentDriver {
             try await refuseIfSecret(target, ctx: ctx)
             return try await setValue(ctx, target, values: [text])
         case .file:
-            throw AgentError(code: .invalidArguments, message: "\(ref) is a file input.",
-                             nextStep: "Use `select` with the absolute path of a file in a shared folder.")
+            throw Self.fileFieldError(ref)
         case .text, .editable:
             return try await typeInto(ctx, ref, text: text, submit: submit, located: target, edit: edit)
         default:
@@ -703,7 +715,7 @@ extension AgentDriver {
         switch answer["reason"] as? String {
         case "no-option":
             throw AgentError(code: .invalidArguments, message: "\(target.ref) has no option \(Self.quoted((answer["wanted"] as? String) ?? "", 40)).",
-                             nextStep: "Options: \(options). Use a label or value from that list.")
+                             nextStep: "Options, closest first: \(options). Use a label or value from that list.")
         case "option-disabled":
             throw AgentError(code: .notInteractable, message: "That option of \(target.ref) is disabled.", nextStep: "Pick another option.")
         case "single":

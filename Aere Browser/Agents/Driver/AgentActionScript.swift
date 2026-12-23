@@ -240,6 +240,15 @@ function probe(ref, opts) {
 // ---- values ----
 const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 function fire(el, names) { for (const n of names) el.dispatchEvent(new Event(n, { bubbles: true })); }
+// (2026-12-23) The options for an answer to a wrong one: those that share the most words with it first. None is picked for
+// the agent: 12/11 isn't 11/12, and No insurance isn't insurance.
+function closestFirst(options, wanted) {
+  const words = (s) => norm(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const asked = new Set(words(wanted));
+  const score = (s) => new Set(words(s).filter((w) => asked.has(w))).size;
+  return options.map((x) => norm(x.label || x.text)).map((text, i) => ({ text, i, n: score(text) }))
+    .sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.text);
+}
 function setValue(ref, values) {
   arm();
   const el = A.element(ref);
@@ -253,7 +262,7 @@ function setValue(ref, values) {
     for (const v of values) {
       const o = options.find((x) => x.value === v) || options.find((x) => norm(x.label || x.text) === norm(v)) ||
         options.find((x) => norm(x.label || x.text).toLowerCase() === norm(v).toLowerCase());
-      if (!o) return { ok: false, reason: 'no-option', wanted: v, options: options.map((x) => norm(x.label || x.text)).slice(0, 30) };
+      if (!o) return { ok: false, reason: 'no-option', wanted: v, options: closestFirst(options, v).slice(0, 30) };
       if (o.disabled) return { ok: false, reason: 'option-disabled', wanted: v };
       picked.push(o);
     }

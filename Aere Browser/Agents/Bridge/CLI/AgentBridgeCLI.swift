@@ -159,8 +159,12 @@ final class AgentBridgeCLI {
             step.url = rest[0]
             step.newTab = flags.contains("--new-tab") ? true : nil
         case .read:
-            step.ref = rest.isEmpty ? nil : target(rest)
-            if let mode = values["--mode"] {
+            // (2026-12-23) `read full` means the mode: agents write it that way. An element called that is `read '"full"'`.
+            let bareMode = rest.count == 1 && values["--mode"] == nil ? AgentSnapshotMode(rawValue: rest[0]) : nil
+            step.ref = rest.isEmpty || bareMode != nil ? nil : target(rest)
+            if let bareMode {
+                step.mode = bareMode
+            } else if let mode = values["--mode"] {
                 guard let parsedMode = AgentSnapshotMode(rawValue: mode) else { throw UsageError(message: "--mode is overview, interactive, text or full.") }
                 step.mode = parsedMode
             } else if flags.contains("--full") {

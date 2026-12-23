@@ -746,6 +746,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(afterOne[1].started, "t1")
         let fromPlan = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         XCTAssertFalse(fromPlan.startedByCoordinator, "the person started it")
+        _ = await waitUntil(timeout: 8) { !fromPlan.entries.isEmpty }  // its first message goes once its agent is ready
         XCTAssertEqual(fromPlan.entries.first?.from, "the coordinator's plan", "but its words are the coordinator's")
         try pressCard(controller, window, coordinator.card(plan.id) ?? plan, "startAll")
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 3 }

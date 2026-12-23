@@ -174,7 +174,7 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(disabledOption?.code, .notInteractable)
         let missing = await agentErrorOf("missing option") { _ = try await self.agentDriver.select(self.id(tab), ref: dis, values: ["Zzz"]) }
         XCTAssertEqual(missing?.code, .invalidArguments)
-        XCTAssertTrue(missing?.nextStep?.contains("Options:") == true)
+        XCTAssertTrue(missing?.nextStep?.contains("Options, closest first: ") == true, "\(String(describing: missing))")
         let twoOnSingle = await agentErrorOf("two on single") { _ = try await self.agentDriver.select(self.id(tab), ref: dis, values: ["A", "A"]) }
         XCTAssertEqual(twoOnSingle?.code, .invalidArguments)
 
