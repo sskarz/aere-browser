@@ -189,6 +189,12 @@ nonisolated public struct RemoteThread: Codable, Equatable, Sendable, Identifiab
     public var since: Date?
     /// The question it waits on, so the list marks each one once.
     public var question: String?
+    /// It finished, and the person hasn't looked at it since on any Mac.
+    public var isUnseen: Bool?
+    /// The branch it works on, when it has its own copy of the project.
+    public var branch: String?
+    /// The addresses of its pull requests, the newest first.
+    public var pulls: [String]?
 
     public init(id: UUID, label: String? = nil, title: String, agent: String, agentName: String, group: String = "idle",
                 line: String = "", since: Date? = nil, question: String? = nil) {

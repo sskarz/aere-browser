@@ -38,6 +38,8 @@ final class RemoteProjectView: FlippedDrawnView {
     private var showsPanelInNarrow = false
     var onOpenLink: ((URL) -> Void)?
     var onNotice: ((String) -> Void)?
+    /// Something was copied: good news, unlike `onNotice`.
+    var onCopied: ((String) -> Void)?
     var onHelp: ((RemoteTroubleText.Help, UUID) -> Void)?
     /// Another thread is open, or none.
     var onThread: (() -> Void)?
@@ -64,6 +66,7 @@ final class RemoteProjectView: FlippedDrawnView {
         backButton.toolTip = "Back to the threads (Esc)"
         threadsButton = ScribbleNSButton.flat("Threads", identifier: "aere.remote.page.threads", target: self, action: #selector(threadsPressed))
         list.onOpen = { [weak self] id in self?.openThread(id) }
+        list.onChip = { [weak self] chip in self?.chipPressed(chip) }
         for chat in [coordinator, thread] {
             chat.onOpenThread = { [weak self] id in self?.openThread(id) }
             chat.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
@@ -139,6 +142,19 @@ final class RemoteProjectView: FlippedDrawnView {
         layoutSubtreeIfNeeded()
         if id != nil { thread.focus() } else if hadKeyboard { coordinator.focus() }
         onThread?()
+    }
+
+    /// What hangs under a thread's line: its pull request opens here, its branch is copied, as in the panel of a project here.
+    private func chipPressed(_ chip: ProjectThreadsRowView.Chip) {
+        switch chip {
+        case .pullRequest(let pull): if let url = pull.url { onOpenLink?(url) }
+        case .branch(let branch):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(branch, forType: .string)
+            onCopied?("Copied \(branch)")
+        // These stay on their own Mac.
+        case .artifacts, .picture: break
+        }
     }
 
     /// Esc, ⌘[: the innermost thing closes. False: nothing was open.
@@ -240,6 +256,7 @@ final class RemoteThreadList: FlippedView {
     /// The questions whose ring was drawn already.
     private var ringed: Set<String> = []
     var onOpen: ((UUID) -> Void)?
+    var onChip: ((ProjectThreadsRowView.Chip) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -284,12 +301,15 @@ final class RemoteThreadList: FlippedView {
             headings.append(heading)
             pieces.append(heading)
             guard !isFolded else { continue }
-            for row in inGroup {
+            for var row in inGroup {
+                // Each asks this Mac's `gh`, from the budget that links in answers have too, and all rows here are made at once.
+                if rows.count >= ProjectThreadsModel.maxAsked { row.pullRequests = [] }
                 let view = oldRows.popLast() ?? ProjectThreadsRowView()
                 var ring = ProjectThreadsRowView.Ring.none
                 if row.group == .needsYou { ring = ringed.insert(row.question ?? row.id.key.uuidString).inserted ? .play : .still }
                 view.configure(row, identifier: "aere.remote.page.row.\(rows.count)", query: "", ring: ring)
                 view.onOpen = { [weak self] in self?.onOpen?(row.id.key) }
+                view.onChip = { [weak self] chip in self?.onChip?(chip) }
                 rows.append(view)
                 pieces.append(view)
             }

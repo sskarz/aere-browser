@@ -88,7 +88,9 @@ struct RemoteTroubleText: Equatable {
             detail = "Wait a moment, then try again."
         case .removed:
             title = "\(name) removed this Mac"
-            detail = "Somebody took it off the list there. Ask again if that was a mistake."
+            detail = "Somebody took it off the list there. If that was a mistake, " + (usesOwnKey ? "set it up again with a new link." : "ask again.")
+            // The key it got with its link is gone there too: asking again can't work.
+            if usesOwnKey { help = .guide }
         case .otherMachine(let other):
             title = "Another Mac answers there"
             detail = "\(other) answers where \(name) did. Nothing was sent to it."

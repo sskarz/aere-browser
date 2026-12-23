@@ -6296,3 +6296,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `TranslationE2ETests.openCard`, `CaptureE2ETests.partAPartNearThePointerIsFoundAndHoldsSteady`.
 - **Fix / Mitigation:** `openCard` waits for the button. The capture check now says the outcome, the page, the pick count and the first responder when it fails.
 - **Verification:** `tools/e2e.sh --verify=20` for both. The capture one stays open.
+
+### 2360. Four leftovers around another Mac's projects (2026-12-23)
+- **Area:** Setup guide, a project of another Mac, the message box
+- **Symptom:** A setup link used a second time was refused with "It doesn't know this Mac's key any more". After a Mac was removed on the other side, Try Again failed once before the guide was offered. The other Mac's thread list had no blue dot, branch or pull request. "Write to OpenCode on Workshop Mac mini behind the big lamp shelf up" stopped without dots, and the sidebar's heading too.
+- **Root Cause:** The guide used the words for a Mac that was set up long ago for a link's own key, which works once. Removing a device takes its key out of `authorized_keys`, so asking again can't work for a Mac set up with a link. `RemoteThread` never carried the three. The box drew its hint at a point, with nothing to cut it at; the heading's text has attributes of its own, and those win over the label's `lineBreakMode`.
+- **Files / Symbols:** `RemoteJoinGuide.showTrouble`, `RemoteTroubleText`, `RemoteThread.isUnseen/branch/pulls`, `AgentPaneComposerTextView.draw`, `ProjectSectionView.smallCaps`.
+- **Fix / Mitigation:** Own words for a used link; `.removed` offers the guide where the key came from a link; the list carries what hangs under a row at home, and only the address of a pull request is taken as one; both texts are cut with dots. Lesson: an attributed string needs its own paragraph style, `lineBreakMode` on the label does nothing for it.
+- **Verification:** `RemoteHostUnitTests.testAThreadsDotBranchAndPullRequestsTravel`, `.testAMacSetUpWithALinkIsSetUpAgainWithOne`, `AgentPaneE2ETests.testTheGuideConnectsTwoMacs`.

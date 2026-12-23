@@ -276,7 +276,7 @@ extension AgentPaneE2ETests {
 
     /// Nobody has the project open at home: a pull request that merges still moves its thread on the other Mac.
     func testAPullRequestThatMergesMovesItsThreadOnTheOtherMac() async throws {
-        let (_, controller, _, space, _, _) = try await machinesRig()
+        let (_, controller, window, space, _, _) = try await machinesRig()
         var state = AerePullRequests.State.open
         // Asked long ago: old enough to be asked again whenever it is looked at.
         AerePullRequests.testAnswer = { _ in AerePullRequests.Info(state: state, title: "Docs", checkedAt: .distantPast) }
@@ -290,7 +290,7 @@ extension AgentPaneE2ETests {
         ProjectSpaces.markReportsRead(in: space, all: true)
         thread.markSeen()
 
-        let (_, link) = try await addMachine()
+        let (machine, link) = try await addMachine()
         XCTAssertNotNil(RemoteHost.shared.pullStates, "looked at again while a device is connected")
         let group = { link.projects?.first?.threads.first { $0.id == thread.projectKey }?.group }
         _ = await waitUntil(timeout: 5) { group() == "review" }
@@ -299,6 +299,12 @@ extension AgentPaneE2ETests {
         RemoteHost.shared.pullStates?.fire()
         _ = await waitUntil(timeout: 5) { group() == "idle" }
         XCTAssertEqual(group(), "idle")
+
+        // Only now: its own mark asks for the state too.
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        let row = controller.remotePage.list.rows.first { $0.row.id.key == thread.projectKey }
+        XCTAssertEqual(row?.row.pullRequests.map(\.number), [42], "it hangs under its thread, as at home")
 
         link.close()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.connections.isEmpty }
@@ -572,8 +578,26 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.rootView.sidebar.projectSection.machineViews.count, 1)
 
         // Taken off there, its key goes too, and only its own.
+        let machine = try XCTUnwrap(RemoteMachines.shared.list.first)
         RemoteHost.shared.remove(try XCTUnwrap(RemoteHost.shared.devices.first).id)
         XCTAssertEqual(authorizedKeys, "ssh-ed25519 AAAAsomebody me@elsewhere\n")
+        // Asking again can't work without a key: the guide is offered at once.
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(machine.id)?.state == .trouble(.removed) }
+        XCTAssertEqual(RemoteMachines.shared.link(machine.id)?.state, .trouble(.removed))
+        XCTAssertEqual(RemoteTroubleText(.removed, name: "Mac mini", usesOwnKey: machine.ownKey != nil).help, .guide)
+
+        // The same link once more: that Mac has thrown its key away.
+        RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "me@mini: Permission denied (publickey).") }
+        RemoteJoinGuide.show(in: window)
+        let again = try XCTUnwrap(RemoteJoinGuide.shown), againWindow = try XCTUnwrap(again.view.window)
+        again.pick(.home)
+        again.take(link.text)
+        _ = await waitUntil(timeout: 5) { again.page == .trouble(.keyRefused) }
+        XCTAssertEqual(again.page, .trouble(.keyRefused))
+        XCTAssertEqual((driver.findView(identifier: "aere.guide.join.problem", in: againWindow) as? NSTextField)?.stringValue, "This link doesn\u{2019}t work any more")
+        saveSnapshot(window: againWindow, "machines-guide-join-used")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.other", in: againWindow))
+        XCTAssertEqual(again.page, .other, "ready for the new one")
     }
 
     func testLeavingTheGuideLeavesNothingBehind() async throws {
