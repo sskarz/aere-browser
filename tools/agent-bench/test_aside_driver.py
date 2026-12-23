@@ -88,6 +88,15 @@ class Driver(unittest.TestCase):
         self.assertEqual((self.dir / "stops").read_text(), "s\n")
         self.assertIn("earlier run stopped", self.drive("pass")["error"])
 
+    def test_only_whole_words_count_as_asking(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("aside_driver_words", HERE / "aside_driver.py")
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        for text in ("needs_confirmation", "awaiting approval", "asks the user", "permission_required"):
+            self.assertTrue(mod.ASKS.search(text), text)
+        for text in ("Task timed out", "masked field", "waiting for the page", "blocked by the site"):
+            self.assertFalse(mod.ASKS.search(text), text)
+
     def test_timeout(self):
         rec = self.drive("slow", deadline=1)
         self.assertEqual((rec["status"], rec["session_stop"]), ("timeout", "stopped"))

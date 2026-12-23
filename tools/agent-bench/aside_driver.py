@@ -29,7 +29,8 @@ from pathlib import Path
 APP = Path(os.environ.get("BENCH_ASIDE_APP") or "/Applications/Aside.app")
 MEMORY = "owner's profile, not isolated between runs"
 STOP_FILE = "STOP-aside-confirmation"
-ASKS = re.compile(r"confirm|approv|permission|needs?[ _-]?(?:input|user|attention)|awaiting|waiting|blocked|ask", re.I)
+# Whole words only (underscores count as separators, so "needs_confirmation" matches but "task" and "masked" don't).
+ASKS = re.compile(r"(?<![a-z])(?:confirm[a-z]*|approv[a-z]*|permission[a-z]*|needs?[ _-]?(?:input|user|attention)|awaiting[ _-]?(?:input|user|confirmation|approval)|ask(?:s|ed|ing)?)(?![a-z])", re.I)
 QUOTA = re.compile(r"usage limit|credits? (?:will )?reset|out of credits|insufficient credits|hit your [\w ]{0,30}limit", re.I)
 SESSION = re.compile(r"\bses_[A-Za-z0-9]+")
 DEFAULTS = (None, "", "default")
