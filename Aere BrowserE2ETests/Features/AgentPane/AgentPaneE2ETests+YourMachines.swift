@@ -397,6 +397,72 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(RemoteHost.shared.devices, [])
     }
 
+    /// Refuses at once, as `ssh` or `aere attach` does.
+    final class RefusingPipe: RemotePipe {
+        var onLine: ((Data) -> Void)?
+        var onErrorText: ((String) -> Void)?
+        var onEnd: ((Int32, String) -> Void)?
+        let line: String?, code: Int32, text: String
+        init(line: String? = nil, code: Int32, text: String = "") { (self.line, self.code, self.text) = (line, code, text) }
+        func start() {
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                if let line = self.line { self.onLine?(Data(line.utf8)) }
+                self.onEnd?(self.code, self.text)
+            } }
+        }
+        func send(_ line: Data) {}
+        func close() {}
+    }
+
+    /// (Beta 46 play-test) The row cut the number off, the line said agents may still work where no Aere is open, and
+    /// VoiceOver read "Try Again" on "Open the Guide…".
+    func testARowAndItsLineSayWhatIsTrueWhileThatMacIsAway() async throws {
+        let (_, controller, window, space, coordinator, pipes) = try await machinesRig()
+        let machine = RemoteMachine(name: "Workshop Mac mini behind the big lamp shelf", isRenamed: true, address: "mini")
+        RemoteMachines.shared.add(machine, link: nil)
+        let link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        let code = try XCTUnwrap(RemoteHost.shared.asking).code
+        func status() -> NSTextField? {
+            window.layoutIfNeeded()
+            let row = driver.findView(identifier: "aere.agents.machine.0", in: window)
+            row?.layoutSubtreeIfNeeded()
+            return row?.subviews.compactMap { $0 as? NSTextField }.last
+        }
+        _ = await waitUntil(timeout: 5) { link.state == .waiting(code: code) && status()?.stringValue.contains(code) == true }
+        let label = try XCTUnwrap(status())
+        XCTAssertTrue(label.stringValue.hasPrefix(code), "the number comes first: \(label.stringValue)")
+        let needed = (code as NSString).size(withAttributes: [.font: try XCTUnwrap(label.font)]).width
+        XCTAssertGreaterThan(label.frame.width, needed + 10, "the whole number shows beside a long name")
+        await paneSnapshot(window, "machines-row-number-light")
+
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: code))
+        _ = await waitUntil(timeout: 5) { link.isOn && link.projects != nil }
+        controller.openRemoteProject(space, on: machine.id)
+        _ = await waitUntil(timeout: 5) { link.chats[coordinator.projectKey] != nil }
+        let banner = controller.remotePage.banner
+        try XCTUnwrap(pipes.all.last).end(255, "Connection closed by 10.0.0.4 port 22")
+        _ = await waitUntil(timeout: 2) { banner.text.contains("Its agents may still be working.") }
+        XCTAssertTrue(banner.text.contains("Its agents may still be working."), banner.text)
+
+        RemoteMachines.pipeOverride = { _ in RefusingPipe(line: #"{"refused":{"_0":"notOpen"}}"#, code: 3) }
+        link.connect()
+        _ = await waitUntil(timeout: 5) { link.state == .trouble(.aereNotOpen) }
+        XCTAssertEqual(link.state, .trouble(.aereNotOpen))
+        _ = await waitUntil(timeout: 2) { banner.text.contains("Its agents work inside it.") }
+        XCTAssertTrue(banner.text.contains("Its agents work inside it."), banner.text)
+        XCTAssertFalse(banner.text.contains("may still be working"), banner.text)
+
+        RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "me@mini: Permission denied (publickey).") }
+        link.connect()
+        _ = await waitUntil(timeout: 5) { link.state == .trouble(.keyRefused) }
+        XCTAssertEqual(link.state, .trouble(.keyRefused))
+        let button = try XCTUnwrap(driver.findView(identifier: "aere.remote.page.banner.help", in: window) as? NSButton)
+        _ = await waitUntil(timeout: 2) { button.title != "Try Again" }
+        XCTAssertNotEqual(button.title, "Try Again")
+        XCTAssertEqual(button.accessibilityLabel(), button.title)
+    }
+
     /// The list of devices is a setting, which any program of this user can write.
     func testADeviceWrittenIntoTheListByHandIsAskedAbout() async throws {
         _ = try await machinesRig()

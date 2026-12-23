@@ -250,7 +250,7 @@ final class ProjectAnswerCard: FlippedDrawnView {
     override func layout() {
         super.layout()
         let off = AereTheme.compactShadowOffset
-        let buttonWidth = ceil(answerButton.intrinsicContentSize.width) - 8
+        let buttonWidth = answerButton.oneLineWidth()
         let buttonHeight: CGFloat = 26 + AereTheme.shadowOffset
         answerButton.frame = NSRect(x: bounds.width - off - 8 - buttonWidth, y: (bounds.height - off - buttonHeight) / 2 + 2,
                                     width: buttonWidth, height: buttonHeight)

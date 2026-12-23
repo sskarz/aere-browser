@@ -141,7 +141,8 @@ extension BrowserWindowController {
             let status: String = switch link?.state {
             case .on: ""
             case .connecting(let isAgain): isAgain ? "connecting again\u{2026}" : "connecting\u{2026}"
-            case .waiting(let code): "press Allow there \u{00B7} \(code)"
+            // The number first: it is what the person compares, and a narrow row cuts the end off.
+            case .waiting(let code): "\(code) \u{00B7} press Allow there"
             case .trouble(let trouble) where trouble.triesAgain: "not reachable"
             case .trouble: "needs a look"
             case .off, nil: "not connected"

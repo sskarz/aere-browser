@@ -343,7 +343,9 @@ final class RemoteBannerView: FlippedDrawnView {
         case .connecting(let isAgain): text = (isAgain ? "Connecting to \(name) again\u{2026}" : "Connecting to \(name)\u{2026}") + since
         case .trouble(let trouble):
             let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesOwnKey)
-            text = words.title + "." + since + (since.isEmpty ? " " + words.detail : trouble.triesAgain ? " Its agents may still be working." : " " + words.detail)
+            // Agents work inside Aere: none of them goes on where it isn't open.
+            let mayStillWork = trouble.triesAgain && trouble != .aereNotOpen
+            text = words.title + "." + since + (since.isEmpty ? " " + words.detail : mayStillWork ? " Its agents may still be working." : " " + words.detail)
             next = words.help
         case .off, nil: text = "\(name) isn\u{2019}t connected."; next = .tryAgain
         }
@@ -351,6 +353,7 @@ final class RemoteBannerView: FlippedDrawnView {
         help = next ?? .tryAgain
         button.isHidden = next == nil
         button.title = help.title
+        button.setAccessibilityLabel(help.title)
         needsLayout = true
     }
 

@@ -6272,3 +6272,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ProjectChatRecord.isUnseen`, `ProjectCoordinator.keepUnseen`, `AgentPaneChat.stillUnseen`, `ProjectThreadsModel.build`, `RemoteHostActions.seen`.
 - **Fix / Mitigation:** The finish is kept in the thread's saved chat the moment it changes, and cleared when the thread is looked at (here or on another Mac), written to or resolved. A saved chat without the word counts as seen, so an update doesn't make every old thread new. Lesson: a group that says "you haven't seen this" is worth nothing if a restart forgets it.
 - **Verification:** `AgentPaneUnitTests.testASavedThreadStaysReadyForReviewUntilItIsSeen`, `AgentPaneE2ETests.testTheCoordinatorChatAndThreadsSurviveARelaunch`, `AgentPaneE2ETests.testAThreadThatFinishedBeforeARestartIsSeenFromTheOtherMac`.
+
+### 2357. Small things that were wrong around another Mac's projects (2026-12-22)
+- **Area:** Sidebar (Tabs side's waiting card, a machine's row), the line over another Mac's project
+- **Symptom:** "Answer" on the waiting card broke into "Answe" and "r". A machine's row said "press Allow there · 4…" with the number to compare cut off. With Aere closed on the other Mac the line said "Its agents may still be working." The line's button read "Open the Guide…" but was "Try Again" to VoiceOver.
+- **Root Cause:** The card gave the button 8 pt less than its own size. The number stood last in a text that is cut at its end. The sentence went by "Aere tries again by itself", which is also so where Aere isn't open. A button's title was changed without its accessibility label.
+- **Files / Symbols:** `ProjectAnswerCard.layout`, `BrowserWindowController.remoteMachineRows`, `RemoteProjectView`'s banner.
+- **Fix / Mitigation:** `ScribbleNSButton.oneLineWidth()` is the width; the number comes first; where Aere isn't open the line says what to do there; the label follows the title. Lesson: put what a person has to compare at the start of a text that may be cut.
+- **Verification:** `AgentPaneE2ETests.testTheTabsSideCountsWhatWaitsAndAnswersIt`, `AgentPaneE2ETests.testARowAndItsLineSayWhatIsTrueWhileThatMacIsAway` (both fail without the fix).
