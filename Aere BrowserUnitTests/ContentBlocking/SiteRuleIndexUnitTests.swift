@@ -29,7 +29,8 @@ final class SiteRuleIndexUnitTests: AereUnitTestCase {
         let head = #"^[^:]+://+([^:/]+\.)?"#
         XCTAssertEqual(SiteRules.host(inPattern: head + #"Example\.com[/:]"#), "example.com")
         XCTAssertEqual(SiteRules.host(inPattern: head + #"my-shop\.example\.com\/basket"#), "my-shop.example.com")
-        for open in [head + #"example\..*[/:&?]?"#, head + #"example\.com"#, head + #"example\.com[/:]?"#, head + #"example[/:]"#,
+        for open in [head + #"example\..*[/:&?]?"#, head + #"example\.com"#, head + #"example\.com[/:]?"#, head + #"example\.com\/?"#, head + #"example\.com[/:]{0,1}"#,
+                     head + #"example[/:]"#,
                      #"example\.com[/:]"#, head + #"example\.com[/:]|other"#, #"^https?://example\.com[/:]"#] {
             XCTAssertNil(SiteRules.host(inPattern: open), open)
         }

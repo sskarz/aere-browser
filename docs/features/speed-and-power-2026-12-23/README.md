@@ -14,16 +14,16 @@ what is still a guess. Numbers from the Mac mini are added once they exist.
   same rules on 6,869 hosts and 4 addresses each; 6.0 + 3.6 + 1.6 ms per page became 0.3 ms. With the default lists the old
   matching took about 4.5 ms on that machine.
   One intended difference: an address with a user name (`https://example.com:x@other.site/`) no longer counts as
-  example.com for an exception.
+  example.com for an exception (once the index is there).
 - **A web process starts when the Command Bar opens for a new tab** (`WebKitTabEngine.prewarmForNewTab`). Each tab has its
   own process pool (lesson #263), so every new tab started a process after Return. The bar's process waits up to 30 s for
   a page, is taken by the next web view, and isn't started while memory is short.
 - **The benchmark's keys come from one process** (`bbtool alternate`). It used to start a helper for every key press, which
   cost more CPU than the switch it asked for, and gave about 1.6 switches a second, not 2.
-- **The power suite measures the keys alone** (`switch-none`, before and after), idles before and after, and keeps every
+- **The power suite measures the keys alone** (`switch-none`: Shift at the same pace, before and after), idles before and after, and keeps every
   chip power sample. `tools/bench/chip_power.py` compares each browser with its own idle.
-- **Tab timings also have `fullMs`**, the frame with 95 % of the new page's colour. `ms` is the frame with half of it, so a
-  fade counted as finished halfway.
+- **Tab timings also have `fullMs`**, the frame where the fade is over. `ms` is the frame where the page's pixels first
+  read as its colour, partway through a fade.
 
 ## Trial switches
 
@@ -57,6 +57,6 @@ what is still a guess. Numbers from the Mac mini are added once they exist.
   1.15 W for switching, nor 0.79, 0.50 and 0.46 W for scrolling: they are above one shared idle reading, not each browser's own.
 - `ri_energy` leaves out what a browser makes WindowServer and the GPU do, so "Aere's own processes used the least" says
   little about battery.
-- The new-tab row (153 ms) is the half-colour frame. Every tab time carries about 55 ms of screen recording delay, in every
+- The new-tab row (153 ms) is the frame where the page's colour is first seen. Every tab time carries about 55 ms of screen recording delay, in every
   browser.
 - Tab switch: Aere's median 87 ms came from tries between 58 and 166; Chrome's 69 moved by 7. Quote the spread with it.

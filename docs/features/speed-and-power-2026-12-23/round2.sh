@@ -58,11 +58,13 @@ for part in ${PARTS:-newtab switch speed power}; do
     newtab) abba newtab none warm ;;
     # `dropview` off is the new behaviour: the last page stays in the window.
     switch) abba switch none dropview && switch 5 dropview && switch 6 none && switch 7 none chrome && switch 8 none safari ;;
-    speed) zsh "$H/cleanup-bench-app.sh" >> "$OUT/run.log" 2>&1
-           speed 0 none    # downloads and compiles the lists; not counted
+    speed) # Whenever the kept data was wiped (this script or another chunk did), an uncounted run gets the lists again.
+           rm -rf "$OUT/speed-r0-none.done" "$OUT/speed-r0-none"
+           zsh "$H/cleanup-bench-app.sh" >> "$OUT/run.log" 2>&1
+           speed 0 none || break
            for r in 1 2 3; do
              order=(none swipe blocking safari); (( r == 2 )) && order=(safari blocking swipe none)
-             for v in "${order[@]}"; do speed "$r" "$v" || break 3; done
+             for v in "${order[@]}"; do speed "$r" "$v" || break 2; done
            done
            zsh "$H/cleanup-bench-app.sh" >> "$OUT/run.log" 2>&1 ;;
     power) power 1 aere && power 1 chrome && power 1 safari && power 2 safari && power 2 chrome && power 2 aere ;;

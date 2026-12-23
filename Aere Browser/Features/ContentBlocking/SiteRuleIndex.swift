@@ -102,9 +102,11 @@ nonisolated struct SiteRules: Sendable {
                 break
             }
         }
-        // The name must end here: `[/:]` (a `^`) or a written `/`. Anything else may go on (`example*`, `example.`).
-        guard rest.hasPrefix("[/:]") || rest.hasPrefix(#"\/"#), host.contains("."), !host.hasPrefix("."),
-              !host.hasSuffix("."), !rest.hasPrefix("[/:]?"), !rest.hasPrefix("[/:]*"), !pattern.contains("|") else { return nil }
+        // The name must end here: `[/:]` (a `^`) or a written `/`, not made optional. Anything else may go on
+        // (`example*`, `example.`).
+        guard let end = ["[/:]", #"\/"#].first(where: { rest.hasPrefix($0) }), host.contains("."), !host.hasPrefix("."),
+              !host.hasSuffix("."), !pattern.contains("|") else { return nil }
+        if let next = rest.dropFirst(end.count).first, "?*{".contains(next) { return nil }
         return host
     }
 }
