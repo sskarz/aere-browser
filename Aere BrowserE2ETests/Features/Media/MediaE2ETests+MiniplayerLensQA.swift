@@ -125,10 +125,9 @@ extension MediaE2ETests {
             XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
             // The HUD acts through script calls on this web view (`callInAereWorld`), sent in the order of the actions
             // above and run in that order. Wait for the end state of all of them: the volume at its last step (it
-            // starts at 1) and the element unmuted again after the two mute presses (each press is a script call that
-            // sets `muted`). Unmuted is also the start state, so alone it proves nothing: what covers the presses is
-            // that this read is sent after them on the same web view, so it runs after them; the muted check only
-            // keeps a read between the two presses from passing.
+            // starts at 1) and the element unmuted (the first mute press mutes the tab without a script call, the
+            // second unmutes it and clears the element's own `muted` with one). Unmuted is also the start state, so alone
+            // it proves nothing: this read is sent after the presses on the same web view, so it runs after them.
             _ = await self.waitUntilAsync(timeout: 3) {
                 let state = (try? await self.evaluateJavaScript(
                     "(() => { const v = document.getElementById('mp-video'); return [v.volume, v.muted ? 1 : 0]; })()", in: wv)) as? [NSNumber]

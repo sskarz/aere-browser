@@ -235,13 +235,16 @@ extension MediaE2ETests {
         }
         XCTAssertTrue(skippedBack, "HUD skip back moves the real element back")
         XCTAssertTrue(driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
-        let muted = await waitUntilAsync(timeout: 5) {
-            ((try? await self.evaluateJavaScript("document.getElementById('fw-video').muted", in: wv)) as? Bool) == true
+        let hostedTab = try XCTUnwrap(video as? WebKitTab)
+        let muted = await waitUntil(timeout: 5) {
+            hostedTab.state.isAudioMuted && panel.muteButton.accessibilityValue() as? String == "muted"
         }
-        XCTAssertTrue(muted, "HUD mute mutes the page's video")
+        XCTAssertTrue(muted, "HUD mute mutes the tab")
+        let domMuted = try await evaluateJavaScript("document.getElementById('fw-video').muted", in: wv) as? Bool
+        XCTAssertEqual(domMuted, false, "The page can't see the mute (#2344)")
         XCTAssertTrue(driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
-        let unmuted = await waitUntilAsync(timeout: 5) {
-            ((try? await self.evaluateJavaScript("document.getElementById('fw-video').muted", in: wv)) as? Bool) == false
+        let unmuted = await waitUntil(timeout: 5) {
+            !hostedTab.state.isAudioMuted && panel.muteButton.accessibilityValue() as? String == "unmuted"
         }
         XCTAssertTrue(unmuted)
 

@@ -2865,7 +2865,7 @@ final class Workspace {
     }
 
     /// (Dog-ear) Nothing can be heard and nobody asked for it, with positive evidence: the page's own player plays muted
-    /// by the page (not by the person through Aere's media card or miniplayer, nor from the tab's row), and WebKit, which
+    /// by the page (not by the person: any mute of Aere's is the tab's own, `isAudioMuted`), and WebKit, which
     /// hears every frame, reports no sound. Playback only in a frame (no main-frame player playing), or without WebKit's
     /// report (an older WebKit), never counts as silent.
     static func isSilentForSure(_ state: TabWebState) -> Bool {
@@ -2877,7 +2877,7 @@ final class Workspace {
     /// reports it paused). Used for WebKit's playback answer in `WebKitTab.checkCanHibernate` (the idle rules only),
     /// which then also asks the page that every player is muted and that no frame could hold one.
     static func isMutedByThePageAndUnheard(_ state: TabWebState) -> Bool {
-        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted, !state.personMutedMedia,
+        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted,
               let media = state.media, media.isMuted, !media.isInPictureInPicture else { return false }
         return true
     }

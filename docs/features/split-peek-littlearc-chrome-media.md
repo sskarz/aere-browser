@@ -157,7 +157,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
   - The bar is hidden while you look at that tab, and when the tab closes.
 - **Controls:**
   - The title (`aere.mediaControlsTitle`) jumps to the tab, switching Space if needed.
-  - Play/pause (`aere.mediaPlayPauseButton`, value `playing` / `paused`) and mute (`aere.mediaMuteButton`, value `muted` / `unmuted`). Mute sets the DOM `muted` property; no private API is involved.
+  - Play/pause (`aere.mediaPlayPauseButton`, value `playing` / `paused`) and mute (`aere.mediaMuteButton`, value `muted` / `unmuted`). Mute is the tab's own (`setAudioMuted`, 2026-12-22, #2344; it set the DOM `muted` property before).
   - Enter PiP (`aere.mediaPiPButton`) is shown only for a video that allows PiP.
   - Exit PiP (`aere.mediaExitPiPButton`) is shown while in PiP and calls `closeAllMediaPresentations`.
 - **How PiP is entered.** `enterPictureInPicture()` runs `window.__aereMedia.enterPiP()` through `callAsyncJavaScript` in the Aere world. WebKit treats that call as a user gesture, so `requestPictureInPicture()` is allowed.
@@ -246,7 +246,7 @@ All fixtures are generated in code. No binary files are checked in.
 | | `testReaderShowsTheArticleOnlyAndIsDisabledElsewhere` | article extraction, disabled on non-article pages, snapshot `m5-reader` |
 | | `testDownloadsPopoverShowsProgressCancelsRevealsAndClears` | progress, cancel removes the partial file, reveal recorded, clear, snapshot `m5-downloads` |
 | | `testSitePermissionDecisionsAreRememberedRevocableAndInspectorIsRequested` | simulated camera/mic requests → prompt → remembered → no prompt next time; revoke; zoom reset; ⌥⌘I recorded; snapshot `m5-site-permissions` |
-| `MediaSmokeE2ETests` | `testMiniPlayerFollowsABackgroundTabControlsItJumpsAndGoesAwayWithTheTab` | background audio keeps playing, bar shows only for undisplayed tabs, play/pause, DOM mute, title jumps, closing the tab hides it, snapshot `m5-media-controls` |
+| `MediaSmokeE2ETests` | `testMiniPlayerFollowsABackgroundTabControlsItJumpsAndGoesAwayWithTheTab` | background audio keeps playing, bar shows only for undisplayed tabs, play/pause, mute (the tab's, shown on its row too), title jumps, closing the tab hides it, snapshot `m5-media-controls` |
 | | `testPictureInPictureFromTheMiniPlayer` | PiP button only for video, enter (`ok`, page sees `enterpictureinpicture`), exit button, `disablepictureinpicture` hides the button and is refused |
 
 ---

@@ -746,6 +746,8 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     nonisolated static let glyphInset: CGFloat = 2
     nonisolated static let defaultLineWidth: CGFloat = 1.6
     var lineWidth: CGFloat = ScribbleIconButton.defaultLineWidth
+    /// Draws the glyph as if the button were this much bigger on each side (a small button whose mark must be seen).
+    var glyphOutset: CGFloat = 0
     /// (M7) A picture drawn instead of the glyph (an extension's own icon).
     var iconImage: NSImage? { didSet { if iconImage !== oldValue { needsDisplay = true } } }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
@@ -840,7 +842,7 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
             return
         }
         let color = isEnabled ? glyphColor : .inkFaint
-        ctx.addPath(glyph.path(in: box, seed: seed))
+        ctx.addPath(glyph.path(in: box.insetBy(dx: -glyphOutset, dy: -glyphOutset), seed: seed))
         ctx.setStrokeColor(color.cgColor(dark: dark))
         ctx.setLineWidth(lineWidth)
         ctx.setLineCap(.round)

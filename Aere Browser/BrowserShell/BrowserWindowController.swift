@@ -285,6 +285,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         autoPictureInPicture.onRestoreTabView = { [weak self] _ in self?.refreshSelection() }
         autoPictureInPicture.miniplayer.onDidLetGo = { [weak self] in self?.updateMediaControls() }
+        autoPictureInPicture.miniplayer.onDidChangeMute = { BrowserWindowController.muteDidChange() }
         startFollowingScreenPresence()
         window.pointerEventInterceptor = { [weak self] event in
             guard let self, !self.privateLock.isLocked else { return false }
@@ -468,17 +469,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         media.onPlayPause = { [weak self] in self?.mediaTab?.callInAereWorld("return window.__aereMedia.toggle();") }
         media.onMute = { [weak self] in
             guard let self, let tab = self.mediaTab else { return }
-            let muted = tab.state.media?.isMuted ?? false
             // (M13a QA, #201) A tab muted from its row shows muted here, so this button unmutes it (both mutes).
-            if tab.state.isAudioMuted {
-                tab.setAudioMuted(false)
-                tab.state.personMutedMedia = false
-                if muted { tab.callInAereWorld("return window.__aereMedia.setMuted(false);") }
-                self.updateMediaControls()
-                return
-            }
-            tab.state.personMutedMedia = !muted  // (Dog-ear) their mute keeps the tab awake
-            tab.callInAereWorld("return window.__aereMedia.setMuted(\(!muted));")
+            // (2026-12-22) Muting is the tab's own mute too, never the player's `muted`, which the page can put back.
+            let mutedByPage = tab.state.media?.isMuted ?? false
+            let muted = !(mutedByPage || tab.state.isAudioMuted)
+            tab.setAudioMuted(muted)
+            if !muted, mutedByPage { tab.callInAereWorld("return window.__aereMedia.setMuted(false);") }
+            BrowserWindowController.muteDidChange()
         }
         // (Media controls 2026-12-13) Skips, the timeline and previous / next track act on the card's tab.
         media.onSkip = { [weak self] delta in

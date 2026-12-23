@@ -61,11 +61,8 @@ final class TabSleepSettingUnitTests: XCTestCase {
         state.isPlayingAudio = false
 
         state.isAudioMuted = true
-        XCTAssertTrue(Workspace.playsSound(state), "Muted by the person from the tab's row")
+        XCTAssertTrue(Workspace.playsSound(state), "Muted by the person (the tab's row, the media card or the miniplayer)")
         state.isAudioMuted = false
-        state.personMutedMedia = true
-        XCTAssertTrue(Workspace.playsSound(state), "Muted by the person with Aere's media card")
-        state.personMutedMedia = false
 
         state.media?.isMuted = false
         XCTAssertTrue(Workspace.playsSound(state), "The page plays it unmuted (no audio track): the media card follows it")
