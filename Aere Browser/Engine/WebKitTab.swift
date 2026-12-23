@@ -29,8 +29,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     fileprivate var openedByPage: URL?
     /// (Your Machines) Redirects from one server of another Mac to the next.
     private var otherMacHops = RemotePages.Hops()
-    /// (Your Machines) The main frame's address WebKit asked about last: what a redirect leads away from.
-    private var lastAskedAddress: URL?
+    /// (Your Machines) The main frame's address that was let through last: what a redirect leads away from.
+    private var lastAllowedAddress: URL?
     weak var host: TabHost?
     /// (2026-12-13, tests) Plain cross-site link clicks this (pinned) tab sent to Peek instead of following.
     private(set) var pinnedLinkPeeks = 0
@@ -1475,7 +1475,10 @@ extension WebKitTab: WKNavigationDelegate {
         let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
         if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
             decisionHandler = { [weak self] policy in
-                if policy == .allow { self?.mainFrameNavigationAllowedAt = Date() }
+                if policy == .allow {
+                    self?.mainFrameNavigationAllowedAt = Date()
+                    self?.lastAllowedAddress = navigationAction.request.url
+                }
                 restoreAware(policy)
             }
         } else {
@@ -1629,14 +1632,13 @@ extension WebKitTab: WKNavigationDelegate {
     private func followsToOtherMac(_ webView: WKWebView, _ action: WKNavigationAction,
                                    _ decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void) -> Bool {
         guard action.targetFrame?.isMainFrame == true else { return false }
-        let opener = openedByPage, asked = lastAskedAddress
+        let opener = openedByPage
         openedByPage = nil
-        lastAskedAddress = action.request.url
         let isRedirect = AgentNavigationHooks.isRedirect(action)
         guard (action.request.httpMethod ?? "GET").uppercased() == "GET", action.navigationType == .linkActivated || isRedirect || opener != nil,
               let target = action.request.url else { return false }
         // (#2365) At a redirect `webView.url` is the redirect's own address already.
-        let current = opener ?? (isRedirect ? asked : nil) ?? webView.url
+        let current = opener ?? (isRedirect ? lastAllowedAddress : nil) ?? webView.url
         switch RemotePages.shared.follow(target, from: current, after: otherMacHops, isRedirect: isRedirect) {
         case .asItIs: return false
         case .stuck(let page):

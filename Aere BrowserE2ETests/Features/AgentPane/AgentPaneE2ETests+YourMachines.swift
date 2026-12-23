@@ -416,20 +416,24 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(known.host)
         var again = RemoteMachine(name: known.name, address: "mini.local")
         again.host = known.host
+        again.projects = known.projects
         RemoteMachines.shared.add(again, link: nil)
         XCTAssertEqual(RemoteMachines.shared.list.map(\.id), [again.id])
         _ = await waitUntil(timeout: 5) { controller.remotePage.shown?.machine == again.id }
         XCTAssertTrue(controller.isShowingRemoteProject)
         XCTAssertEqual(controller.remotePage.shown, .init(machine: again.id, project: space))
-        XCTAssertEqual(controller.remotePage.coordinator.composerCard.textView.string, "Half a sentence")
+        // Known again once that Mac said its projects.
+        let box = controller.remotePage.coordinator.composerCard.textView
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(again.id)?.projects != nil && !box.string.isEmpty }
+        XCTAssertEqual(box.string, "Half a sentence")
         RemoteMachines.shared.remove(again.id)
         _ = await waitUntil(timeout: 5) { !controller.isShowingRemoteProject }
         XCTAssertFalse(controller.isShowingRemoteProject, "taken off the list: its page goes")
     }
 
-    /// A notice comes up at the bottom of the page card, and doesn't lie on the message box there.
+    /// A notice comes up at the bottom of the page card, and doesn't lie on the message box or a question there.
     func testANoticeLeavesTheMessageBoxFree() async throws {
-        let (_, controller, window, space, _, _) = try await machinesRig()
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
         let (machine, _) = try await addMachine()
         controller.openRemoteProject(space, on: machine.id)
         window.layoutIfNeeded()
@@ -439,8 +443,24 @@ extension AgentPaneE2ETests {
         let box = controller.remotePage.coordinator.composerCard
         XCTAssertFalse(box.isHiddenOrHasHiddenAncestor)
         XCTAssertFalse(root.pageNotice.isHidden)
-        XCTAssertFalse(root.pageNotice.frame.intersects(box.convert(box.bounds, to: root)))
+        func covers(_ view: NSView) -> Bool { root.pageNotice.frame.intersects(view.convert(view.bounds, to: root)) }
+        XCTAssertFalse(covers(box))
         await paneSnapshot(window, "machines-notice-above-the-box")
+
+        // The window grows in one step, and the box moves with it.
+        var frame = window.frame
+        frame.size.height += 60
+        window.setFrame(frame, display: true)
+        window.layoutIfNeeded()
+        XCTAssertFalse(covers(box))
+
+        XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { controller.remotePage.coordinator.card != nil }
+        let card = try XCTUnwrap(controller.remotePage.coordinator.card)
+        controller.remotePage.onCopied?("Copied aere/a-branch-with-a-name-long-enough-to-reach-the-send-button")
+        window.layoutIfNeeded()
+        XCTAssertFalse(root.pageNotice.isHidden)
+        XCTAssertFalse(covers(card), "Allow and Deny stay free")
     }
 
     /// Refuses at once, as `ssh` or `aere attach` does.

@@ -85,17 +85,16 @@ final class RemoteMachines {
     /// Adds it and keeps the connection that was made for it in the guide. One that is here already is replaced: the person
     /// set it up again.
     func add(_ machine: RemoteMachine, link: RemoteMachineLink?) {
-        var list = list
-        for old in list where old.id != machine.id && old.host != nil && old.host == machine.host {
+        let replaced = list.filter { $0.id != machine.id && $0.host != nil && $0.host == machine.host }
+        for old in replaced {
             RemotePages.shared.hand(old.id, to: machine.id)
             successors[old.id] = machine.id
-            forget(old)
-            list.removeAll { $0.id == old.id }
         }
-        list.removeAll { $0.id == machine.id }
-        list.append(machine)
+        let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }
         if let link { links[machine.id] = link }
-        save(list)
+        save(kept + [machine])
+        // Last: a page that was open is with the new one by now.
+        replaced.forEach(forget)
         follow()
     }
 

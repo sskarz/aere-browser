@@ -134,8 +134,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         // The coordinator that was just started is the chat the person is writing in: nothing they typed goes.
         let isSameChat = place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
         if changed {
-            if !isSameChat, let old = self.place {
-                drafts[old.chat ?? old.project] = composerCard.textView.string
+            if !isSameChat {
+                if let old = self.place { drafts[old.chat ?? old.project] = composerCard.textView.string }
                 composerCard.textView.string = place.flatMap { drafts[$0.chat ?? $0.project] } ?? ""
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
@@ -444,6 +444,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     // MARK: Layout
 
     static let maxColumn: CGFloat = 880
+
+    /// Everything under the transcript: the box, a card, what waits.
+    var controlsRect: NSRect { NSRect(x: 0, y: transcript.frame.maxY, width: bounds.width, height: max(0, bounds.height - transcript.frame.maxY)) }
 
     override func layout() {
         super.layout()

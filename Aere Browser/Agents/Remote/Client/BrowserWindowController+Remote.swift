@@ -30,7 +30,7 @@ extension BrowserWindowController {
     func installRemoteProjects() {
         guard !isIncognito else { return }
         RemoteHost.shared.windowsChanged()
-        rootView.messageBoxes = { [weak self] in self?.messageBoxesOnCard ?? [] }
+        rootView.chatControls = { [weak self] in self?.chatControlsOnCard ?? [] }
         let section = rootView.sidebar.projectSection
         section.onOpenRemoteProject = { [weak self] machine, project in self?.openRemoteProject(project, on: machine) }
         section.onMachine = { [weak self] machine in self?.machinePressed(machine) }
@@ -57,11 +57,19 @@ extension BrowserWindowController {
         }
     }
 
-    /// The message boxes on the page card: a notice at its bottom stands above them, so Send stays free.
-    var messageBoxesOnCard: [NSView] {
+    /// What the person presses in the chats on the page card (message box, questions), in the root view's coordinates: a notice
+    /// at the card's bottom stands above it.
+    var chatControlsOnCard: [NSRect] {
         guard isShowingAgentChat else { return [] }
-        if isShowingRemoteProject { return [remotePage.coordinator.composerCard, remotePage.thread.composerCard] }
-        return hasAgentPaneController ? [agentPaneController.view?.composerCard].compactMap { $0 } : []
+        // Where they are now, also in the pass that moves them.
+        rootView.container.layoutSubtreeIfNeeded()
+        var parts: [(view: NSView, rect: NSRect)] = []
+        if isShowingRemoteProject {
+            for chat in [remotePage.coordinator, remotePage.thread] { parts.append((chat, chat.controlsRect)) }
+        } else if hasAgentPaneController {
+            for pane in [agentPaneController.view, agentPaneController.threadPane?.view].compactMap({ $0 }) { parts.append((pane, pane.controlsRect)) }
+        }
+        return parts.filter { $0.view.window === window && !$0.view.isHiddenOrHasHiddenAncestor }.map { $0.view.convert($0.rect, to: rootView) }
     }
 
     func openRemoteProject(_ project: UUID, on machine: UUID, thread: UUID? = nil) {

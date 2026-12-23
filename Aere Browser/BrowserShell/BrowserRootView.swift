@@ -24,8 +24,9 @@ final class BrowserRootView: NSView {
     let zoomIndicator = ZoomIndicatorView()
     /// (M12b) "Saved …" / why a page couldn't be printed or saved, at the bottom of the page card.
     let pageNotice = PageNoticeView()
-    /// The message boxes of a chat on the page card (`BrowserWindowController.messageBoxesOnCard`): the notice stands above them.
-    var messageBoxes: (() -> [NSView])?
+    /// Message boxes and questions of the chats on the page card (`BrowserWindowController.chatControlsOnCard`): the notice
+    /// stands above them.
+    var chatControls: (() -> [NSRect])?
     /// (2026-12-10) "Add as Space" over a shared-Space file shown in the selected tab.
     let sharedSpaceOffer = SharedSpaceOfferView()
     /// (2026-12-11) The card that springs out of the Downloads button when downloads start and land (DownloadNotice.swift).
@@ -902,9 +903,9 @@ final class BrowserRootView: NSView {
         var notice = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
                             width: noticeWidth, height: PageNoticeView.height)
         if !pageNotice.isHidden {
-            for box in messageBoxes?() ?? [] where box.window === window && !box.isHiddenOrHasHiddenAncestor {
-                let frame = box.convert(box.bounds, to: self)
-                if frame.intersects(notice) { notice.origin.y = max(card.minY + 16, frame.minY - PageNoticeView.height - 10) }
+            // The lowest first: what the notice moves up from may put it on another one.
+            for controls in (chatControls?() ?? []).sorted(by: { $0.minY > $1.minY }) where controls.intersects(notice) {
+                notice.origin.y = max(card.minY + 16, controls.minY - PageNoticeView.height - 10)
             }
         }
         pageNotice.frame = notice
