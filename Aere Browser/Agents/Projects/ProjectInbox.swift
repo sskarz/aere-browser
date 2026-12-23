@@ -62,6 +62,8 @@ enum ProjectInbox {
     // MARK: State
 
     private static var kept: [UUID: [AgentPaneCard]] = [:]
+    /// (#2346) The last "While you were away" card kept per project since Aere started: after a relaunch it is old news.
+    private static var newestAway: [UUID: UUID] = [:]
     private static var notes: [UUID: [String]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
@@ -112,17 +114,20 @@ enum ProjectInbox {
         if list.count > maxKeptCards { list.removeFirst(list.count - maxKeptCards) }
         kept[project] = list
         saveSoon(project)
-        if let box = ProjectSpaces.coordinator(in: project) { showAwayLine(in: box) }
+        if case .away = card.kind {
+            newestAway[project] = card.id
+            if let box = ProjectSpaces.coordinator(in: project) { showAwayLine(in: box) }
+        }
         ProjectSpaces.changed()
     }
 
-    /// (After beta 45) The box of a coordinator nobody wrote to yet takes no cards, but "While you were away" is for now:
-    /// the box shows the newest one, which stayed out of sight until the first message. It stays kept like the other cards:
-    /// they all go in, in order, with that message, and until then every new box (another agent, a relaunch) shows it.
+    /// (#2346) The box of a coordinator nobody wrote to yet takes no cards, but "While you were away" is for now: the box
+    /// shows the newest one, which stayed out of sight until the first message. It stays kept like the other cards: they all
+    /// go in, in order, with that message, and until then a box that starts again (another agent) shows it too.
     static func showAwayLine(in chat: AgentPaneChat) {
         guard chat.isNewCoordinatorBox, chat.phase != .closed, let project = chat.projectSpaceID,
               ProjectChatStore.isLoaded, ProjectChatStore.coordinatorRecord(in: project) == nil,
-              let card = kept[project]?.last(where: { if case .away = $0.kind { true } else { false } }) else { return }
+              let newest = newestAway[project], let card = kept[project]?.last(where: { $0.id == newest }) else { return }
         chat.showAwayLine(card)
     }
 
@@ -570,6 +575,7 @@ enum ProjectInbox {
     static func forget(_ project: UUID) {
         forgotten.insert(project)
         kept[project] = nil
+        newestAway[project] = nil
         notes[project] = nil
         noNotesWait(project)
         deliveries.removeValue(forKey: project)?.cancel()
@@ -583,6 +589,7 @@ enum ProjectInbox {
 
     static func resetForTests() {
         kept = [:]
+        newestAway = [:]
         notes = [:]
         heldSince = [:]
         heldFrom = [:]

@@ -734,6 +734,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(box.isNewCoordinatorBox)
         let thread = try await startPersonThread(controller, space.id, task: "Tidy the README")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 && ProjectInbox.keptCards(in: space.id).count >= 2 }
+        XCTAssertEqual(ProjectInbox.keptCards(in: space.id).count, 2, "started, and ended without a report")
         XCTAssertTrue(inboxCards(box).isEmpty)
         let pane = try XCTUnwrap(controller.agentPaneController.view)
         XCTAssertTrue(pane.showsEmpty)
@@ -762,7 +763,7 @@ extension AgentPaneE2ETests {
 
         // The first message: every kept card once, in the order they came, then the message.
         let kept = ProjectInbox.keptCards(in: space.id).map(\.id)
-        XCTAssertGreaterThanOrEqual(kept.count, 4)
+        XCTAssertEqual(kept.count, 4)
         XCTAssertTrue(next.send("What happened?", context: [], contextNames: nil))
         XCTAssertEqual(inboxCards(next).map(\.id), kept)
         XCTAssertTrue(ProjectInbox.keptCards(in: space.id).isEmpty)

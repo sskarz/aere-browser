@@ -1335,7 +1335,7 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
-    /// (After beta 45) "While you were away" in a coordinator's box nobody wrote in yet: one, the newest. Not saved with the
+    /// (#2346) "While you were away" in a coordinator's box nobody wrote in yet: one, the newest. Not saved with the
     /// chat, the inbox keeps it (`ProjectInbox.showAwayLine`).
     func showAwayLine(_ card: AgentPaneCard) {
         let shown = entries.compactMap { entry -> UUID? in
