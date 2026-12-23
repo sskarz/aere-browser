@@ -124,9 +124,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// file there is shown (`showsAsText`).
     var openingAddresses: [AgentSessionID: [URL]] = [:]
     var openedLoads: Set<UUID> = []
-    /// (2026-12-23) Sessions whose first read is opening the address in front (`AgentSession.openUsersAddress`): nobody asked to
-    /// go anywhere, so whatever that load would ask about (a redirect to another site, a file) is refused without a card.
-    var quietOpenings: Set<AgentSessionID> = []
+    /// (2026-12-23) The tab a session's first read opened for the address in front (`AgentSession.openUsersAddress`), until the agent
+    /// uses it again: nobody asked to go anywhere, so whatever its page would ask about (a redirect or a script that goes to a
+    /// sign-in on another site, a file) is refused without a card.
+    var quietTabs: Set<UUID> = []
     /// Sessions the user allowed to use `run` (default none).
     private(set) var runAllowed: Set<AgentSessionID> = []
     /// Tabs adopted as a session's through `tabDidOpenChild` (tests).
@@ -199,7 +200,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         newTabCheckouts = [:]
         openingAddresses = [:]
         openedLoads = []
-        quietOpenings = []
+        quietTabs = []
         presenter.reset()
         grants.reset()
         strict.reset()
@@ -628,7 +629,6 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         grants.sessionDidEnd(session)
         dropCheckouts(of: session)
         openingAddresses[session] = nil
-        quietOpenings.remove(session)
         presenter.cancel(session: session)
         strict.sessionDidEnd(session)
         runAllowed.remove(session)
@@ -658,6 +658,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         mainFrameTargets = mainFrameTargets.filter { live.contains($0.key) }
         agentMainFrameLoads = agentMainFrameLoads.filter { live.contains($0) }
         openedLoads = openedLoads.filter { live.contains($0) }
+        quietTabs = quietTabs.filter { live.contains($0) }
         personOpenedPopups = personOpenedPopups.filter { live.contains($0) }
         checkoutPasses = checkoutPasses.filter { live.contains($0.key) }
         gateNotes = gateNotes.filter { key, _ in
@@ -741,6 +742,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         mainFrameTargets[tabID] = nil
         agentMainFrameLoads.remove(tabID)
         openedLoads.remove(tabID)
+        quietTabs.remove(tabID)
         personOpenedPopups.remove(tabID)
         checkoutPasses[tabID] = nil
         grants.keepLentGrants(only: lentTabsInUse, session: session)

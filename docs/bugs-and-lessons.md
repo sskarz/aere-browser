@@ -6345,15 +6345,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The place is chosen for the height the card gets with a page.
 - **Verification:** `testMonitorStartsBesideAnOpenAgentPaneItWouldGrowOver`.
 
-### 2371. A ref died when the page drew the same field again (2026-12-23)
-- **Area:** Agent driver, refs
-- **Symptom:** In 4 of 16 benchmark runs a script stopped halfway with `staleRef` though the radio button or suggestion it named was on the page; each cost 6 to 9 s.
-- **Root Cause:** Refs belong to an element. Many apps build a list or form anew on every change, which makes new elements for the same controls.
-- **Files / Symbols:** `follow`, `remember`, `elementFor` in `AgentSnapshotScript.swift`.
-- **Fix / Mitigation:** The ref of a field, choice or suggestion goes on to the new element when it was the only one with its role and name, exactly one has them now, and everything around it reads the same. The first version did this for buttons too and compared a row by its label: in review an old Delete deleted the next row, and one Approve clicked three times approved three requests. A display hint is not an identity, and what acts at once is never carried over.
-- **Verification:** `testARefStaysWithItsFieldWhenThePageDrawsItAgain`.
-
-### 2372. The reply to typing showed the suggestions of the word before (2026-12-23)
+### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
 - **Area:** Agent driver, settle
 - **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.
 - **Root Cause:** The quick settle ends 24 ms after an action that changed nothing. Suggestion lists wait for a pause in the typing (150 to 300 ms), then often fetch.
@@ -6361,10 +6353,10 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** After typing into a combobox or search field the page gets up to 350 ms to begin to change, and longer while it says it is loading (1.2 s at most).
 - **Verification:** `testTypingWaitsForSuggestions`.
 
-### 2373. An agent's first read of a session was always refused (2026-12-23)
+### 2372. An agent's first read of a session was always refused (2026-12-23)
 - **Area:** Agent bridge, sessions
 - **Symptom:** All 16 benchmark runs began with a `read` that answered `noSuchTab`; two then waited two minutes on a question about the person's own tab.
 - **Root Cause:** A session has no tab until `navigate`, and agents mean the page the person has in front.
-- **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietOpenings`, `AgentMCPServer.run`.
-- **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect to a sign-in elsewhere) is refused without a card and the tab closes.
-- **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`.
+- **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietTabs`, `AgentMCPServer.run`.
+- **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
+- **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.

@@ -80,7 +80,7 @@ Rules:
 
 Every ref has a letter and a number. The number comes from one counter per document (`globalThis.__aereAgentSeq` in the agent world), so a number is never reused. Each frame's document has its own counter.
 
-- **Holding refs.** An element keeps its ref through a `WeakRef` map plus an expando in the agent world, which the page can't see. So the same element keeps its ref across snapshots, and a new element never gets an old number, except a field or choice the page drew again exactly as it was (agent-reach.md, "Refs on pages that redraw").
+- **Holding refs.** An element keeps its ref through a `WeakRef` map plus an expando in the agent world, which the page can't see. So the same element keeps its ref across snapshots, and a new element never gets an old number.
 - **Floor.** The native side passes the main frame the highest number the tab has handed out, so a new document continues above it. Old refs are stale and never alias a new element.
 - **Frames.** A ref in a child frame carries `f<frame id>`, for example `f2b4`.
 - **Stale refs.** A stale ref is `staleRef`, and its `nextStep` names the nearest current match with the same role and name (`b21 button "Place order"`).

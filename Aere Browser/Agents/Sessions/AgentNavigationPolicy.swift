@@ -401,7 +401,7 @@ extension AgentSafety {
             gateNotes[key] = GateNote(decision: "denied:\(reason)", asked: "deny")
             return completion(false)
         }
-        if quietOpenings.contains(session.id) {
+        if quietTabs.contains(tab.id), tab.state.agentControl?.isPaused != true {  // (paused: the person clicks there)
             gateNotes[key] = GateNote(decision: "denied:\(reason)")
             return completion(false)
         }

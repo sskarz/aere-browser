@@ -409,6 +409,43 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(tabs.contains(where: \.isAgentControlled), "the tab is gone")
     }
 
+    /// (Review 2) The same from a script, after the page has loaded and the read has begun. Once the agent goes on with that tab
+    /// itself, its page can ask again.
+    func testTheFirstReadNeverAsksAboutAScriptThatLeaves() async throws {
+        let path = "/bridge/app", elsewhere = fixtureServer.secondaryBaseURL.absoluteString + "/bridge/sign-in"
+        fixtureServer.registerRoute("/bridge/sign-in") { _ in .html("<!doctype html><title>Sign In</title><p>Who are you?</p>") }
+        fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>App</title><p>Hello</p>") }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try await openTabAndWait(fixtureURL(path))
+        fixtureServer.registerRoute(path) { _ in
+            .html("<!doctype html><title>App</title><p>Loading…</p><button onclick=\"location = '\(elsewhere)'\">Leave</button>"
+                + "<script>setTimeout(function () { window.left = true; location = '\(elsewhere)' }, 200)</script>")
+        }
+        let shown = AgentSafety.shared?.presenter.shownCount
+        let first = try required(await client.call(AgentMCPTools.actTool, ["command": "read", "args": [String]()]))
+        XCTAssertTrue(first.resultText.hasPrefix(AgentMCPServer.openedUsersAddress), first.resultText)
+        let tab = try await realAgentTab()
+        let left = await waitUntilAsync(timeout: 5) {
+            (try? await self.evaluateJavaScript("window.left === true", in: try XCTUnwrap(tab.webView)) as? Bool) == true
+        }
+        XCTAssertTrue(left, "the page tried to leave")
+        XCTAssertEqual(AgentSafety.shared?.presenter.shownCount, shown, "nobody is asked")
+        XCTAssertEqual(tab.state.title, "App")
+
+        let body = try XCTUnwrap(untrustedBlocks(first.resultText).last?.body, first.resultText)
+        let leave = try XCTUnwrap(realRef("button", "Leave", in: body), body)
+        let click = Task { @MainActor in await client.call(AgentMCPTools.actTool, ["command": "click", "args": [leave]]) }
+        let asked = await waitUntil(timeout: 5) { AgentSafety.shared?.presenter.shownCard != nil }
+        XCTAssertTrue(asked, "the agent's own click asks as ever")
+        AgentSafety.shared?.presenter.cancelAll()
+        _ = await click.value
+    }
+
     /// (Review) A batch step gets the checks of a call of its own when it runs: on a checkout page the click before it opened, the
     /// person is asked, and nothing is pressed without their OK.
     func testABatchCantNameItsWayIntoACheckout() async throws {
