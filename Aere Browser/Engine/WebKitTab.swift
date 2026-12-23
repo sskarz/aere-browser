@@ -29,6 +29,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     fileprivate var openedByPage: URL?
     /// (Your Machines) Redirects from one server of another Mac to the next.
     private var otherMacHops = RemotePages.Hops()
+    /// (Your Machines) The main frame's address WebKit asked about last: what a redirect leads away from.
+    private var lastAskedAddress: URL?
     weak var host: TabHost?
     /// (2026-12-13, tests) Plain cross-site link clicks this (pinned) tab sent to Peek instead of following.
     private(set) var pinnedLinkPeeks = 0
@@ -1627,12 +1629,14 @@ extension WebKitTab: WKNavigationDelegate {
     private func followsToOtherMac(_ webView: WKWebView, _ action: WKNavigationAction,
                                    _ decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void) -> Bool {
         guard action.targetFrame?.isMainFrame == true else { return false }
-        let opener = openedByPage
+        let opener = openedByPage, asked = lastAskedAddress
         openedByPage = nil
+        lastAskedAddress = action.request.url
         let isRedirect = AgentNavigationHooks.isRedirect(action)
         guard (action.request.httpMethod ?? "GET").uppercased() == "GET", action.navigationType == .linkActivated || isRedirect || opener != nil,
               let target = action.request.url else { return false }
-        let current = opener ?? webView.url
+        // (#2365) At a redirect `webView.url` is the redirect's own address already.
+        let current = opener ?? (isRedirect ? asked : nil) ?? webView.url
         switch RemotePages.shared.follow(target, from: current, after: otherMacHops, isRedirect: isRedirect) {
         case .asItIs: return false
         case .stuck(let page):

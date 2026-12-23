@@ -1675,7 +1675,12 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
             // (Decisions 2026-12-13) A test pressing ⌘Q gets the answer AppKit would have; the test host never quits.
             guard let hook = Self.quitAnswersForTests else { return .terminateNow }
             // A second ⌘Q while the first is asking is refused; the first one still answers (no extra answer here).
-            if Self.askToQuit(reply: hook) == .terminateNow { hook(true) }
+            switch Self.askToQuit(reply: hook) {
+            case .terminateNow: hook(true)
+            // (Your Machines, step 3) No page had to be asked, and Aere stayed for its agents.
+            case .terminateCancel where KeepWorking.shared.isAway: hook(false)
+            default: break
+            }
             return .terminateCancel
         }
         return Self.askToQuit { allowed in sender.reply(toApplicationShouldTerminate: allowed) }

@@ -6304,3 +6304,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `RemoteJoinGuide.showTrouble`, `RemoteTroubleText`, `RemoteThread.isUnseen/branch/pulls`, `AgentPaneComposerTextView.draw`, `ProjectSectionView.smallCaps`.
 - **Fix / Mitigation:** Own words for a used link; `.removed` offers the guide where the key came from a link; the list carries what hangs under a row at home, and only the address of a pull request is taken as one; both texts are cut with dots. Lesson: an attributed string needs its own paragraph style, `lineBreakMode` on the label does nothing for it.
 - **Verification:** `RemoteHostUnitTests.testAThreadsDotBranchAndPullRequestsTravel`, `.testAMacSetUpWithALinkIsSetUpAgainWithOne`, `AgentPaneE2ETests.testTheGuideConnectsTwoMacs`.
+
+### 2365. A redirect to the other Mac's "localhost" opened this Mac's own (2026-12-23)
+- **Area:** Pages from the other Mac (Your Machines, step 4)
+- **Symptom:** A page that came from the other Mac and sent on to `http://localhost:<port>` there was loaded from this Mac instead. A server that insists on its own address went round until WebKit gave up, with an empty tab.
+- **Root Cause:** `followsToOtherMac` took `webView.url` as the page the redirect leads away from. When WebKit asks about a redirect, `url` is the redirect's own address already, so the page didn't count as one of the other Mac's.
+- **Files / Symbols:** `WebKitTab.followsToOtherMac`, `lastAskedAddress`.
+- **Fix / Mitigation:** The tab remembers the main frame's address it was asked about last. Lesson: during a load `webView.url` is where it is going, not where it came from.
+- **Verification:** `AgentPaneE2ETests.testAPageThatRunsOnTheOtherMacOpensHere`, `.testASiteThatInsistsOnItsAddressDoesNotGoRoundForEver`. On one Mac the wrong page looks right (the same server answers), so the first test asks which port the page came from.

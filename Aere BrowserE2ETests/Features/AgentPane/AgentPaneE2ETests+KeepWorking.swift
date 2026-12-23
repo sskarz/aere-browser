@@ -23,6 +23,9 @@ extension AgentPaneE2ETests {
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
         _ = await waitUntil(timeout: 5) { chat.phase == .running }
         XCTAssertEqual(chat.phase, .running)
+        // The chat counts as running a moment before the agent has the message, and an end asked for before that is lost.
+        _ = await waitUntil(timeout: 5) { !client.prompts.isEmpty }
+        XCTAssertEqual(client.prompts.count, 1)
         return (client, chat)
     }
 
@@ -132,6 +135,7 @@ extension AgentPaneE2ETests {
         KeepWorking.idleTime = 0.6
         client.endSlowTurn()
         _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        XCTAssertEqual(chat.phase, .ready)
         XCTAssertTrue(app.browserControllers.contains { $0 === controller }, "not in the same moment: more may come")
         _ = await waitUntil(timeout: 5) { self.app.browserControllers.count == 1 }
         XCTAssertTrue(app.browserControllers.first === other)
@@ -152,6 +156,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { controller.putAway != nil }
         client.endSlowTurn()
         _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        XCTAssertEqual(chat.phase, .ready)
         other.selectTab(id: page.id)
         _ = await waitUntil(timeout: 5) { page.isLoaded }
         XCTAssertTrue(page.isLoaded)
