@@ -1,0 +1,21 @@
+{
+  "name": "smoke-aside",
+  "repeats": 1,
+  "tasks": [
+    "calendar"
+  ],
+  "max_lanes": 1,
+  "normal_pressure_only": true,
+  "clean_run_scratch": true,
+  "cli": "installed",
+  "contenders": [
+    {
+      "id": "aside-default",
+      "label": "Aside's own agent (its default model)",
+      "kind": "aside",
+      "model": "default",
+      "effort": "default",
+      "visibility": "covered"
+    }
+  ]
+}
