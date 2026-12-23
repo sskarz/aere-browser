@@ -98,6 +98,16 @@ final class RemoteTranscriptUnitTests: XCTestCase {
         XCTAssertEqual(check(chat([user, b]), chat([user, done]))?.entries, [done])
     }
 
+    func testAQuestionThatLeavesItsCardShowsInTheChatAgain() {
+        var asked = RemoteEntry(id: 1, kind: "agent", text: "Which channel?")
+        asked.isOnCard = true
+        var ended = asked
+        ended.isOnCard = nil
+        XCTAssertEqual(check(chat([asked]), chat([ended]))?.entries, [ended])
+        ended.text += " It ended."
+        XCTAssertEqual(check(chat([asked]), chat([ended]))?.entries, [ended], "not only its new words")
+    }
+
     func testALetterThatJoinsTheOneBeforeItComesOutTheSame() {
         let a = RemoteEntry(id: 1, kind: "agent", text: "caf" + "e"), b = RemoteEntry(id: 1, kind: "agent", text: "cafe\u{301}!")
         check(chat([a]), chat([b]))

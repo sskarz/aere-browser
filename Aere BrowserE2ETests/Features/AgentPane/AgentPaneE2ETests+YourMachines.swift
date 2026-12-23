@@ -168,6 +168,34 @@ extension AgentPaneE2ETests {
         XCTAssertNil(chat.card)
     }
 
+    /// Codex asks and works on: the other Mac shows the questions once, on the card, and its message box stays.
+    func testQuestionsAnAgentDoesNotWaitForLeaveTheBoxHereToo() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        XCTAssertTrue(coordinator.send("[later-questions] idle", context: [], contextNames: nil))
+        let chat = controller.remotePage.coordinator
+        _ = await waitUntil(timeout: 5) { chat.card is AgentPaneQuestionCard }
+        let first = try XCTUnwrap(chat.card as? AgentPaneQuestionCard)
+        XCTAssertEqual(first.question.text, "Which channel?")
+        chat.layoutSubtreeIfNeeded()
+        XCTAssertFalse(chat.composerCard.isHidden, "nothing waits: the person can write on")
+        let asked = try XCTUnwrap(link.chats[coordinator.projectKey]?.entries.firstIndex { $0.isOnCard == true })
+        XCTAssertEqual(chat.transcript.rows[asked].height(forWidth: 400), 0, "the card says it, not the chat too")
+        await paneSnapshot(window, "machines-question-not-waited-for")
+
+        first.onAnswer?(try XCTUnwrap(first.request.options.first).id)
+        _ = await waitUntil(timeout: 5) { (chat.card as? AgentPaneQuestionCard)?.question.text == "What should it say?" }
+        let second = try XCTUnwrap(chat.card as? AgentPaneQuestionCard)
+        second.onWords?(["Beta 46 is out"])
+        _ = await waitUntil(timeout: 5) { chat.card == nil && coordinator.entries.contains { $0.from == AgentPaneChat.codexAnswerSource } }
+        XCTAssertNil(chat.card)
+        XCTAssertTrue(coordinator.entries.contains { $0.from == AgentPaneChat.codexAnswerSource }, "Codex got the answers")
+    }
+
     /// The host did it, but the line dropped before it could say so: the same press goes again and is done once.
     func testAMessageOnABrokenLineArrivesOnce() async throws {
         let (_, controller, _, space, coordinator, pipes) = try await machinesRig()

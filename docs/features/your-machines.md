@@ -68,6 +68,8 @@ made.
   carries an id: sent again after a broken line, it is done once.
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards. The
   same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
+- **Questions.** A question that holds up the agent's turn takes the message box's place, as at home. One it doesn't wait for
+  (`RemoteAsk.holdsTurn` is false: `ask_person`, Codex outside its Plan mode) leaves the box, and its text shows only on the card.
 - **Reconnecting** (`RemoteMachineLink`): by itself after a drop and after sleep, waiting 2 s, 4 s, … up to 5 minutes. Not after a
   No or a removal. A changed host key is tried again only for a Mac that was open before: on another network a stranger may have
   its address. SSH refuses it each time until the right Mac answers.
