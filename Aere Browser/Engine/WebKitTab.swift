@@ -718,7 +718,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func swapWebViewIfExtensionOriginChanged(for url: URL) -> Bool {
         let needed = Self.extensionOrigin(of: url)
         guard needed != boundExtensionOrigin, let engine else { return false }
-        let superview = webView?.superview
+        // Not into the view of a page that is leaving or only kept ready: the new one belongs in no window yet.
+        let superview = webView?.superview is PassthroughView ? nil : webView?.superview
         let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         tearDownWebView()
         boundExtensionOrigin = needed

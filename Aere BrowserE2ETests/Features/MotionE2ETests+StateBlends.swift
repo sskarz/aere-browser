@@ -540,6 +540,59 @@ extension MotionE2ETests {
         XCTAssertTrue(hidden)
     }
 
+    /// (Speed round 2) The kept page's tab closes, goes to another window or gets a new web view, and the minute passes.
+    func aKeptPageIsLetGoWhenItsTabMovesOn() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let life = WebViewHostContainerView.keptPageLife
+        defer { WebViewHostContainerView.keptPageLife = life }
+        let browser = try browser
+        let container = browser.rootView.container
+        let (a, b, c) = try await twoPages()
+        func go(to tab: BrowserTabHandle, in browser: BrowserWindowController) async {
+            browser.selectTab(id: tab.id)
+            let landed = await waitUntil(timeout: 3) { AereMotion.finishAll(); return !browser.rootView.container.hasTabBlend }
+            XCTAssertTrue(landed)
+        }
+        // The time is up.
+        await go(to: a, in: browser)
+        WebViewHostContainerView.keptPageLife = 0.2
+        await go(to: b, in: browser)
+        let webA = try webView(of: a)
+        XCTAssertTrue(container.keptPage === webA)
+        let dropped = await waitUntil(timeout: 3) { webA.window == nil }
+        XCTAssertTrue(dropped)
+        XCTAssertNil(container.keptPage)
+        WebViewHostContainerView.keptPageLife = life
+        // Two windows (#2343): one that shows the tab without its page gets it, not the one that keeps it ready.
+        await go(to: a, in: browser)
+        let second = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
+        await go(to: a, in: second)
+        XCTAssertTrue(webA.shownWindow === second.window)
+        await go(to: b, in: second)
+        let back = await waitUntil(timeout: 3) { webA.superview === container.primaryPane }
+        XCTAssertTrue(back, "the first window has its page again")
+        XCTAssertFalse(webA.isKeptReady)
+        XCTAssertNil(second.rootView.container.keptPage)
+        second.window?.close()
+        // A new web view (the tab goes to an extension's page): in no window, like any background tab's.
+        await go(to: c, in: browser)
+        XCTAssertTrue(container.keptPage === webA)
+        let tabA = try XCTUnwrap(a as? WebKitTab)
+        tabA.load(try XCTUnwrap(URL(string: "webkit-extension://aere-no-such-extension/page.html")))
+        XCTAssertFalse(tabA.webView === webA)
+        XCTAssertNil(tabA.webView?.superview)
+        XCTAssertNil(container.keptPage)
+        // Its tab closes: nothing holds the page.
+        await go(to: b, in: browser)
+        weak var weakWeb: WKWebView?
+        autoreleasepool { weakWeb = (c as? WebKitTab)?.webView }
+        XCTAssertTrue(container.keptPage === weakWeb)
+        browser.closeTab(id: c.id)
+        XCTAssertNil(container.keptPage)
+        let released = await waitUntil(timeout: 5) { weakWeb == nil }
+        XCTAssertTrue(released, "the closed tab's page is not kept alive")
+    }
+
     private func ghostCount(_ browser: BrowserWindowController) -> Int {
         browser.rootView.container.hasTabBlend ? 1 : 0
     }

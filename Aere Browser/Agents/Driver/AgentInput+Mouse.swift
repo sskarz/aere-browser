@@ -32,7 +32,7 @@ extension AgentInput {
     /// nothing on the page is hovered. A dragged event reaches the page there too; with no press before it, it is only a move.
     static func move(to point: CGPoint, in webView: WKWebView) {
         AgentInputHooks.deliveringAgentInput {
-            if webView.window?.isKeyWindow == true {
+            if webView.shownWindow?.isKeyWindow == true {
                 if let event = mouse(.mouseMoved, at: point, in: webView, number: nextMouseNumber(), clicks: 0) { webView.mouseMoved(with: event) }
             } else if let event = mouse(.leftMouseDragged, at: point, in: webView, number: nextMouseNumber(), clicks: 0) {
                 webView.mouseDragged(with: event)
@@ -57,7 +57,7 @@ extension AgentInput {
     static func beginPress(at point: CGPoint, in webView: WKWebView) -> Int {
         let number = nextMouseNumber()
         AgentInputHooks.deliveringAgentInput {
-            if let window = webView.window, window.firstResponder !== webView { window.makeFirstResponder(webView) }
+            if let window = webView.shownWindow, window.firstResponder !== webView { window.makeFirstResponder(webView) }
         }
         move(to: point, in: webView)
         drag(.press, at: point, in: webView, number: number)

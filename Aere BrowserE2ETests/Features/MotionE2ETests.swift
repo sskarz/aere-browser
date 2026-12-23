@@ -152,6 +152,7 @@ final class MotionE2ETests: AereE2ETestCase {
         try await motion("StateBlendsSmoke.testTabSwitchReduceMotionAndInstantDefault", blends: true) { try await tabSwitchReduceMotionAndInstantDefault() }
         try await motion("StateBlendsSmoke.testABrandNewTabLandsWithoutAFadeButSwitchingBackBlends", blends: true) { try await aBrandNewTabLandsWithoutAFadeButSwitchingBackBlends() }
         try await motion("the page left last stays ready", blends: true) { try await theLastPageStaysReadyUntilItIsInTheWay() }
+        try await motion("a kept page is let go when its tab moves on", blends: true) { try await aKeptPageIsLetGoWhenItsTabMovesOn() }
     }
 
     /// Merged from: AdversarialStateBlends.testAPageThatWasInTheGhostFillsEveryHostAfterwards, .testClosingTheOutgoingTabMidBlendLandsTheBlendAndReleasesItsWebView,

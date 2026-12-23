@@ -730,7 +730,8 @@ final class WebViewHostContainerView: NSView {
     /// slows it down like any background tab.
     private(set) weak var keptPage: AereWebView?
     private var keptPageDrop: DispatchWorkItem?
-    static let keptPageLife: TimeInterval = 60
+    /// (Tests shorten it.)
+    static var keptPageLife: TimeInterval = 60
     private lazy var keptHost: PassthroughView = {
         let host = PassthroughView()
         host.isHidden = true
