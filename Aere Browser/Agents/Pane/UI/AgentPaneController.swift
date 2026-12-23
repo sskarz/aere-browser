@@ -1491,6 +1491,7 @@ final class AgentPaneController {
             guard let self, let chat else { return }
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
             RemoteHost.shared.chatChanged(chat)
+            KeepWorking.shared.chatChanged()
             if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
         }
         // (PR 2) Codex `/fork`: the copy opens as a chat of its own (the earlier one goes on in the strip).

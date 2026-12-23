@@ -131,6 +131,8 @@ final class AddressPillView: ScribbleDrawnView {
 
     /// (M18) The agent marking's attachment point (only while the pill shows an agent-controlled tab).
     private(set) var agentSlot: AgentDecorationSlot?
+    /// (Your Machines) The page comes from another Mac (`RemotePages`).
+    private var isOnOtherMac = false
 
     /// (2026-12-10) Turns the developer face on or off for `url` (the page the pill shows).
     func setDeveloper(_ on: Bool, url: URL?) {
@@ -144,7 +146,9 @@ final class AddressPillView: ScribbleDrawnView {
 
     private func applyHostParts() {
         let developerURL = isDeveloper ? lastURL : nil
-        let host = developerURL.map { DevMode.hostAndPort(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? lastHost
+        let otherMac = RemotePages.shared.shownHost(of: lastURL)
+        isOnOtherMac = otherMac != nil
+        let host = otherMac ?? developerURL.map { DevMode.hostAndPort(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? lastHost
         devPath = developerURL.map { DevMode.pathAndQuery(of: $0) } ?? ""
         if fullHost != host { needsLayout = true }
         fullHost = host
@@ -157,7 +161,9 @@ final class AddressPillView: ScribbleDrawnView {
         lastHost = host
         lastURL = url
         let developerURL = isDeveloper ? url : nil
-        let shownHost = developerURL.map { DevMode.hostAndPort(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? host
+        let otherMac = RemotePages.shared.shownHost(of: url)
+        isOnOtherMac = otherMac != nil
+        let shownHost = otherMac ?? developerURL.map { DevMode.hostAndPort(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? host
         devPath = developerURL.map { DevMode.pathAndQuery(of: $0) } ?? ""
         if fullHost != shownHost { needsLayout = true }
         fullHost = shownHost
@@ -308,16 +314,25 @@ final class AddressPillView: ScribbleDrawnView {
         let font = label.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
         if isDeveloper {
             // The whole address (host:port stays in front: AppKit cuts the path's tail when it doesn't fit).
-            let text = fullHost + devPath
+            let gap = isOnOtherMac && !devPath.isEmpty ? "  " : ""
+            let text = (isOnOtherMac ? otherMacHost(in: width, font) : fullHost) + gap + devPath
             if label.stringValue != text { label.stringValue = text }
-            toolTip = text
+            toolTip = fullHost + gap + devPath
             return
         }
-        let text = width < 1 ? fullHost : URLDisplay.shortened(host: fullHost) { candidate in
+        label.lineBreakMode = isOnOtherMac ? .byTruncatingTail : .byTruncatingHead
+        let text = isOnOtherMac ? otherMacHost(in: width, font) : width < 1 ? fullHost : URLDisplay.shortened(host: fullHost) { candidate in
             (candidate as NSString).size(withAttributes: [.font: font]).width + 5 <= width
         }
         if label.stringValue != text { label.stringValue = text }
         toolTip = fullHost
+    }
+
+    /// "localhost:3000 on Mac mini", or ":3000 on Mac mini" where that is too long: which Mac it is matters most.
+    private func otherMacHost(in width: CGFloat, _ font: NSFont) -> String {
+        guard width >= 1, fullHost.hasPrefix("localhost:"),
+              (fullHost as NSString).size(withAttributes: [.font: font]).width + 5 > width else { return fullHost }
+        return String(fullHost.dropFirst("localhost".count))
     }
 
     override func draw(_ dirtyRect: NSRect) {

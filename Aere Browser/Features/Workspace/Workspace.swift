@@ -3012,9 +3012,13 @@ final class Workspace {
     }
 
     /// Hibernates every loaded tab (e.g. after the last window closed) so nothing keeps running unseen.
-    func hibernateAll() {
+    /// `exceptAgents`: not a page an agent works on (`KeepWorking`).
+    func hibernateAll(exceptAgents: Bool = false) {
         saveSession()
-        for item in items.values { if let tab = item.tab, tab.isLoaded { tab.hibernate() } }
+        for item in items.values {
+            guard let tab = item.tab, tab.isLoaded, !exceptAgents || tab.state.agentAllowsSleep() else { continue }
+            tab.hibernate()
+        }
     }
 
     /// Saves the session, stops the sweeps and closes every tab.

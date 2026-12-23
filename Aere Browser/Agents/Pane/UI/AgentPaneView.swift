@@ -464,6 +464,13 @@ final class AgentPaneView: ScribbleDrawnView {
     private(set) var externalRows: [AgentPaneExternalRow] = []
     private let externalKeys = KeyedItemList(markIdentifier: "aere.agentPane.externalFocusMark")
     let composerCard = AgentPaneComposerView(frame: .zero)
+    /// Everything under the transcript (the box, a card, the plan, what waits); in a new chat only the box.
+    var controlsRect: NSRect {
+        guard transcript.isHidden else {
+            return NSRect(x: transcript.frame.minX, y: transcript.frame.maxY, width: transcript.frame.width, height: max(0, bounds.height - transcript.frame.maxY))
+        }
+        return composerCard.isHidden ? .zero : composerCard.frame
+    }
     /// (2026-12-17) Messages written while the agent works, above the box.
     let queueView = AgentPaneQueueView(frame: .zero)
     /// The message field (`aere.agentPane.composer`).

@@ -126,6 +126,8 @@ final class AgentOffscreenHost {
         window.hasShadow = false
         window.animationBehavior = .none
         window.isRestorable = false
+        // (Your Machines, step 3) Aere hides when it is quit and stays for its agents: their pages go on.
+        window.canHide = false
         window.identifier = NSUserInterfaceItemIdentifier("aere.agentOffscreenHost")
         let content = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
         content.autoresizingMask = [.width, .height]

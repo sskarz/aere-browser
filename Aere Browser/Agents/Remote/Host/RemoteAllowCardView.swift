@@ -40,8 +40,8 @@ final class RemoteAllowCardView: ScribbleDrawnView {
         codeLabel.font = AereTheme.nsTitleFont(size: 30, weight: .bold)
         codeLabel.textColor = AereTheme.Swatch.ink.nsColor
         ScribbleLabels.identify(codeLabel, "aere.remoteAllowCard.code", label: "Number")
-        messageLabel.stringValue = "Allow it only if your other Mac shows this number. It can then read chats, send messages and answer "
-            + "questions from agents here, until you remove it in Settings."
+        messageLabel.stringValue = "Allow it only if your other Mac shows this number. It can then read chats, send messages, answer "
+            + "questions from agents and open sites and servers that run here, until you remove it in Settings."
         messageLabel.font = AereTheme.nsBodyFont(size: 12)
         messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         [titleLabel, codeLabel, messageLabel].forEach(addSubview)

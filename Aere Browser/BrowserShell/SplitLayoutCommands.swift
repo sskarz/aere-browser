@@ -215,7 +215,7 @@ extension BrowserWindowController {
 
     /// The other browser windows on this window's workspace, front to back (incognito windows never share one).
     func otherBrowserWindows() -> [BrowserWindowController] {
-        let controllers = AereAppController.shared.browserControllers.filter { $0 !== self && $0.workspace === workspace }
+        let controllers = AereAppController.shared.openBrowserControllers.filter { $0 !== self && $0.workspace === workspace }
         let order = NSApp.orderedWindows
         func rank(_ controller: BrowserWindowController) -> Int {
             order.firstIndex { $0 === controller.window } ?? .max

@@ -27,7 +27,7 @@ enum RemoteHostChats {
                                  profile: profiles.count > 1 ? profiles.first { $0.id == project.profileID }?.name : nil,
                                  needsYou: ProjectSpaces.inboxCount(in: project.id), coordinator: coordinator(of: project),
                                  threads: rows.map(RemoteOut.thread))
-        })
+        }, opensPorts: true)
     }
 
     /// The rows another Mac gets, in the order of the panel's groups.

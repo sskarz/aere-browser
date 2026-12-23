@@ -17,6 +17,8 @@ final class RemoteWireUnitTests: XCTestCase {
             .watch(chat: chat, have: nil), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .seen(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
             .stop(id: "2", chat: chat), .answer(id: "3", chat: chat, request: "r", option: nil, words: ["a", "b"]),
             .card(id: "4", chat: chat, card: UUID(), action: "start.0", words: nil), .ping,
+            .port(stream: 3, .open(port: 3_000)), .port(stream: 3, .bytes(Data([0, 10, 255]))), .port(stream: 3, .took(3)),
+            .port(stream: 3, .shut(problem: nil)), .port(stream: 3, .shut(problem: .nothingThere)),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -53,6 +55,51 @@ final class RemoteWireUnitTests: XCTestCase {
         presses.note("c", problem: nil)
         XCTAssertTrue(presses.answer(to: "a") == nil, "the oldest goes")
         XCTAssertTrue(presses.answer(to: "c") != nil)
+    }
+}
+
+final class RemotePortUnitTests: XCTestCase {
+    func testWhichAddressesMeanTheOtherMac() throws {
+        func port(_ text: String) throws -> Int? { RemotePort.local(try XCTUnwrap(URL(string: text))) }
+        XCTAssertEqual(try port("http://localhost:3000/a?b=c#d"), 3_000)
+        XCTAssertEqual(try port("HTTP://LocalHost.:3000"), 3_000)
+        XCTAssertEqual(try port("http://127.0.0.1:5173/"), 5_173)
+        XCTAssertEqual(try port("http://0.0.0.0:8000"), 8_000)
+        XCTAssertEqual(try port("http://[::1]:8080/x"), 8_080)
+        XCTAssertEqual(try port("https://localhost/"), 443)
+        XCTAssertNil(try port("http://localhost.example.com:3000"))
+        XCTAssertNil(try port("http://example.com:3000"))
+        XCTAssertNil(try port("http://192.168.1.4:3000"))
+        XCTAssertNil(try port("ftp://localhost:3000"))
+        XCTAssertFalse(RemotePort.isOpenToOthers(22))
+        XCTAssertTrue(RemotePort.isOpenToOthers(3_000))
+        XCTAssertFalse(RemotePort.isOpenToOthers(43_000), "a third Mac's site")
+    }
+
+    func testAnAddressKeepsAllButItsPort() throws {
+        let url = try XCTUnwrap(URL(string: "http://me:secret@0.0.0.0:3000/a%20b?next=http://localhost:3000/#top"))
+        XCTAssertEqual(RemotePort.moved(url, to: 43_002)?.absoluteString, "http://localhost:43002/a%20b?next=http://localhost:3000/#top")
+    }
+
+    func testAFullStreamWaitsUntilItWasTaken() {
+        var flow = RemotePortFlow()
+        flow.sent(RemotePort.window - 1)
+        XCTAssertTrue(flow.hasRoom)
+        flow.sent(RemotePort.maxPiece)
+        XCTAssertFalse(flow.hasRoom)
+        flow.took(-5)
+        XCTAssertFalse(flow.hasRoom, "a wrong count frees nothing")
+        flow.took(RemotePort.maxPiece)
+        XCTAssertTrue(flow.hasRoom)
+        flow.took(.max)
+        flow.sent(RemotePort.window)
+        XCTAssertFalse(flow.hasRoom, "nor does one that is too high give more later")
+    }
+
+    func testAnOlderAereSaysNothingAboutItsSites() {
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.opensPorts)
+        let newer = Data(#"{"n":1,"event":{"port":{"stream":2,"_1":{"shut":{"problem":"tooHot"}}}}}"#.utf8)
+        XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: newer)?.event, .port(stream: 2, .shut(problem: .lost)), "a reason it doesn't know still ends it")
     }
 }
 

@@ -114,6 +114,11 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         return current
     }
 
+    /// Every web app's window closes, as when Aere quits.
+    func closeWindows() {
+        for controller in windows.values { controller.window?.close() }
+    }
+
     private func switchSession(to workspace: Workspace?) {
         loadGeneration += 1
         loadedWorkspace = workspace

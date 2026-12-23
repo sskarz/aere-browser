@@ -208,9 +208,11 @@ On the newer Mac mini (M5 Pro, 15 cores, 24 GB, macOS 27.3, Xcode 27.3), Decembe
 |---|---|---|---|
 | `--workers 3` | about 19 min | 0 (beta 44) | not measured |
 | `--workers 6` | 12 min 17 s | 7, all real | 61% |
-| `--workers 8` | 8 min 7 s | 0 | 62% |
+| `--workers 8` | 8 min 7 s, 8 min 24 s, 9 min 40 s | 0 | 62% |
+| `--workers 10` | 8 min 20 s | 5, all real | 65% |
+| Two suites side by side, `--workers 5` each | 15 min 38 s for both | 0 (3 flaky) | 63% |
 
-Neither run of 6 or 8 added swap. Don't build during a run with many workers: a compile needs the same memory and processors.
+None of them added swap. Eight is the setting for the full suite: ten is no faster, and two suites side by side take as long as one after the other and make speed-sensitive tests flaky. Don't build during a run with many workers: a compile needs the same memory and processors.
 
 **`--build-only` / `--no-build`.** `--build-only` runs `build-for-testing`; `--no-build` runs `test-without-building` on the products already in the slot's derived data, so several runs (a re-run of the failures, a second class, a parallel run) don't compile again. Every run that compiles now does it as `build-for-testing` followed by `test-without-building` (a plain run too), so a failed compile never reaches the tests. The script removes the stamp before compiling and, only after `** TEST BUILD SUCCEEDED **`, writes `<derived data>/aere-e2e-build.stamp` with the slot's bundle suffix and a fingerprint of the sources (`HEAD`, the uncommitted diff including binaries, and the untracked files under the app, AgentKit, test, project and `aere/` folders). `--no-build` refuses (exit 66) when there is no stamp, when the build was for another slot, or when the sources changed since, so it never tests stale code. A slot is still its own build: the bundle id (`.slotN`) is compiled into the app.
 
@@ -252,8 +254,8 @@ Use fewer workers when another slot or a release build is running at the same ti
 
 1. **Fixed sleeps:** `tools/check-test-sleeps.sh --against=origin/main` fails when the branch adds any while the count is over the budget. Sleeps already on `main` don't block.
 2. **The unit tier** (`tools/unit.sh`), random tab and Space actions and fake-agent tests included. A failure stops here.
-3. **The `[premerge]` list** in `tools/e2e-expectations.txt`: 15 WebKit tests and 8 critical flows, about 33 s of test time. Each names its bug class.
-4. **The E2E tests this branch changes**, then **those nearest the change** (`tools/e2e-affected.py --rank`: changed test files, then tests of the changed feature folder, then tests naming a changed type, rarer names first), while they fit 85 s on each of 3 workers by the times in `tools/e2e-times.tsv`.
+3. **The `[premerge]` list** in `tools/e2e-expectations.txt`: 16 WebKit tests and 8 critical flows, about 33 s of test time. Each names its bug class.
+4. **The E2E tests this branch changes**, then **those nearest the change** (`tools/e2e-affected.py --rank`: changed test files, then tests of the changed feature folder, then tests naming a changed type, rarer names first), while they fit 80 s on 6 workers by the times in `tools/e2e-times.tsv`, even if the longest class starts last; one class gets at most half of that. On 16 GB, or while another E2E run is going, it is 3 workers.
 
 The unit tier gets at most 2 of the 3 minutes. Its derived data is per slot (`/tmp/aere-dd-unit-slotN`, or `AERE_UNIT_DD`), so two worktrees can run this at once; remove it with the slot's own.
 

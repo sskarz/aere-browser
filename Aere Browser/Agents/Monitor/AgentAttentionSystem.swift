@@ -28,6 +28,8 @@ protocol AgentAttentionSystem: AnyObject {
 @MainActor
 final class SystemAgentAttentionSystem: AgentAttentionSystem {
     static let userInfoKey = "aere.agentSession"
+    /// A note's identifier: a click goes to the chat it is about (`KeepWorkingActions.follow(note:)`).
+    static let noteKey = "aere.note"
     private var requestedAuthorization = false
 
     func setBadge(_ count: Int) {
@@ -65,6 +67,7 @@ final class SystemAgentAttentionSystem: AgentAttentionSystem {
         content.title = title
         content.body = body
         content.threadIdentifier = "aere.projects"
+        content.userInfo = [Self.noteKey: identifier]
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { _ in }
     }
@@ -174,7 +177,7 @@ enum AgentAttentionSignals {
             live.insert(entry.sessionID)
             if told[entry.sessionID] != need {
                 told[entry.sessionID] = need
-                if !isAppActive(), !isMuted(entry.sessionID) {
+                if !isAppActive() || KeepWorking.shared.hidesEverything, !isMuted(entry.sessionID) {
                     system.postNeedsYou(session: entry.sessionID, title: AgentAttentionCaption.singleLine("\(entry.agentName) needs you", limit: 60),
                                        body: AgentAttentionCaption.singleLine(need.note, limit: 60))
                 }
