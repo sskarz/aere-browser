@@ -257,7 +257,10 @@ extension AgentDriverE2ETests {
                 + "<main><my-app></my-app></main><script>document.querySelector('my-app').attachShadow({ mode: 'open' }).innerHTML = '<p>Inside</p>'</script></body></html>")
         }
         let oddTab = try await openAgentTab(path: odd, title: "Odd")
-        try await Task.sleep(for: .milliseconds(200))
+        let settled = await waitUntilAsync {
+            (try? await self.pageString("String(performance.now() - performance.getEntriesByType('navigation')[0].loadEventEnd > 200)", in: oddTab)) == "true"
+        }
+        XCTAssertTrue(settled, "loaded a moment ago")
         let start = Date()
         _ = try await overview(oddTab)
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.8)
