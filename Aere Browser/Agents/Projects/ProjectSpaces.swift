@@ -423,7 +423,9 @@ enum ProjectSpaces {
         // (Play-test) With Agents switched off nothing agent-related shows.
         guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
         // (2026-12-17, no pop-in) `space`'s own open project: the slide's preview of another Space lights its row too.
-        let open = browser.openProject(in: space)
+        // (Your Machines) With another Mac's project on the page, nothing of this Mac's is lit.
+        let showsRemote = space.id == browser.currentSpaceID && browser.isShowingRemoteProject
+        let open = showsRemote ? nil : browser.openProject(in: space)
         var model = ProjectSectionModel(spaceID: open?.id, name: open?.name ?? "", folderLine: open?.folderLine ?? "",
                                         folderMissing: open.map { $0.folders.contains { ProjectFolderPresence.isMissing($0.path) } } ?? false)
         model.side = ProjectSides.side(of: space.id)
@@ -432,7 +434,7 @@ enum ProjectSpaces {
         // (2026-12-17) The slide's preview of another Space that opens on its project's page: what that page shows, not
         // this Space's chat, thread or selection.
         let previewsPage = space.id != browser.currentSpaceID && browser.showsProjectPage(space)
-        let shownChat = previewsPage ? nil : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        let shownChat = previewsPage || showsRemote ? nil : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         let panelThread = previewsPage ? nil : browser.projectPageThread
         let selected = previewsPage ? nil : browser.isShowingAgentChat ? nil : browser.selectedItemID  // a page shows no tab
         var waiting = 0
@@ -449,6 +451,9 @@ enum ProjectSpaces {
                                         isOpen: project.id == open?.id))
         }
         model.archivedCount = AereProjects.list(profileID: space.profileID, archived: true).count
+        model.machines = browser.remoteMachineRows(in: space)
+        if !model.machines.isEmpty { model.thisMac = RemoteMac.name }
+        waiting += model.machines.flatMap(\.projects).reduce(0) { $0 + $1.needsYou }
         if let open {
             model.inboxCount = (inboxes[open.id] ?? ProjectSpaces.attention(in: open.id)).count
             model.isMuted = isMuted(open.id)
@@ -680,6 +685,15 @@ struct ProjectSectionModel: Equatable {
         var isOpen: Bool
     }
 
+    /// (Your Machines) Another Mac, and its projects under it. `status`: nothing while it is connected.
+    struct MachineGroup: Equatable {
+        var id: UUID
+        var name: String
+        var isOn: Bool
+        var status: String
+        var projects: [ProjectRow]
+    }
+
     /// (PR 3) A chat that belongs to no project: one open in a window, or a recent one that can be reopened.
     struct ChatRow: Equatable {
         enum ID: Equatable {
@@ -729,6 +743,10 @@ struct ProjectSectionModel: Equatable {
     /// (PR 3) The Agents side's lists.
     var projects: [ProjectRow] = []
     var archivedCount = 0
+    /// (Your Machines) The person's other Macs and their projects.
+    var machines: [MachineGroup] = []
+    /// This Mac's name, for its own projects' heading beside those.
+    var thisMac = ""
     var chats: [ChatRow] = []
     var finished: [Finished] = []
     /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side; its only number).

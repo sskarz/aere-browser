@@ -1,0 +1,463 @@
+//
+//  RemoteKitUnitTests.swift
+//  Aere BrowserUnitTests
+//
+//  (Your Machines, step 1) The parts of opening another Mac's projects that need no app: the wire's lines, keeping a chat
+//  the same on both sides, the handshake with its six digits, the ssh command, and what ssh's errors mean.
+//
+
+@testable import AereAgentKit
+import Foundation
+import XCTest
+
+final class RemoteWireUnitTests: XCTestCase {
+    func testLinesComeBackAsTheyWere() throws {
+        let chat = UUID(), project = UUID()
+        let requests: [RemoteRequest] = [
+            .watch(chat: chat, have: nil), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
+            .stop(id: "2", chat: chat), .answer(id: "3", chat: chat, request: "r", option: nil, words: ["a", "b"]),
+            .card(id: "4", chat: chat, card: UUID(), action: "start.0", words: nil), .ping,
+        ]
+        for request in requests {
+            let line = RemoteWire.line(request)
+            XCTAssertFalse(line.contains(0x0A), "one request is one line")
+            XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: line), request)
+        }
+        var state = RemoteChatState(title: "Fix export", agent: "claude", agentName: "Claude Code")
+        state.ask = RemoteAsk(id: "q", tool: RemoteTool(id: "t", title: "Run ls", kind: "execute", status: "pending"),
+                              options: [.init(id: "a", name: "Allow", kind: "allow_once")],
+                              question: AgentChatQuestion(text: "Which?", options: [.init(label: "A", detail: "first")]))
+        let sent = RemoteNumbered(n: 7, event: .chat(RemoteChat(id: chat, project: project, revision: 1, state: state,
+                                                                 entries: [RemoteEntry(id: 1, kind: "user", text: "é 👩‍👩‍👧")])))
+        XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
+    }
+
+    func testWhatANewerAereSaysIsSkippedNotAnError() {
+        XCTAssertNil(RemoteWire.read(RemoteRequest.self, from: Data(#"{"dance":{"id":"1"}}"#.utf8)))
+        let line = Data(#"{"n":4,"event":{"fireworks":{"count":3}}}"#.utf8)
+        let read = RemoteWire.read(RemoteNumbered.self, from: line)
+        XCTAssertEqual(read?.n, 4)
+        XCTAssertNil(read?.event)
+        // A known thing with a field more is still read.
+        let more = Data(#"{"n":5,"event":{"done":{"id":"x","mood":"good"}}}"#.utf8)
+        XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: more)?.event, .done(id: "x", problem: nil))
+    }
+
+    func testAPressSentTwiceIsRemembered() {
+        var presses = RemotePresses(limit: 2)
+        XCTAssertTrue(presses.answer(to: "a") == nil)
+        presses.note("a", problem: nil)
+        presses.note("b", problem: "No.")
+        XCTAssertEqual(presses.answer(to: "a"), .some(nil))
+        XCTAssertEqual(presses.answer(to: "b"), .some("No."))
+        presses.note("c", problem: nil)
+        XCTAssertTrue(presses.answer(to: "a") == nil, "the oldest goes")
+        XCTAssertTrue(presses.answer(to: "c") != nil)
+    }
+}
+
+final class RemoteTranscriptUnitTests: XCTestCase {
+    private func chat(_ entries: [RemoteEntry], revision: Int = 1, line: String = "") -> RemoteChat {
+        RemoteChat(id: id, project: id, revision: revision, state: .init(title: "T", agent: "claude", agentName: "Claude Code", line: line),
+                   entries: entries)
+    }
+    private let id = UUID()
+
+    /// Sends `next` over the wire as a change and checks the other side ends up with the same.
+    @discardableResult
+    private func check(_ old: RemoteChat, _ next: RemoteChat, _ message: String = "", line: UInt = #line) -> RemoteChatChange? {
+        guard let change = old.change(to: next) else {
+            XCTAssertEqual(old.entries, next.entries, message, line: line)
+            XCTAssertEqual(old.state, next.state, message, line: line)
+            return nil
+        }
+        var other = old
+        let read = RemoteWire.read(RemoteChatChange.self, from: RemoteWire.line(change))
+        XCTAssertEqual(read, change, message, line: line)
+        XCTAssertTrue(other.apply(read ?? change), message, line: line)
+        XCTAssertEqual(other.entries, next.entries, message, line: line)
+        XCTAssertEqual(other.entries.map { Array($0.text.utf8) }, next.entries.map { Array($0.text.utf8) }, message, line: line)
+        XCTAssertEqual(other.state, next.state, message, line: line)
+        XCTAssertEqual(other.isCut, next.isCut, message, line: line)
+        XCTAssertEqual(other.revision, old.revision + 1, message, line: line)
+        return change
+    }
+
+    func testAnAnswerComingInSendsOnlyItsNewWords() {
+        var a = RemoteEntry(id: 2, kind: "agent", text: "Hel")
+        a.isStreaming = true
+        var b = a
+        b.text = "Hello"
+        let user = RemoteEntry(id: 1, kind: "user", text: "Hi")
+        let change = check(chat([user, a]), chat([user, b]))
+        XCTAssertEqual(change?.grew, "lo")
+        XCTAssertNil(change?.entries)
+        // It ended: the entry itself changed, so it goes again.
+        var done = b
+        done.isStreaming = nil
+        XCTAssertEqual(check(chat([user, b]), chat([user, done]))?.entries, [done])
+    }
+
+    func testALetterThatJoinsTheOneBeforeItComesOutTheSame() {
+        let a = RemoteEntry(id: 1, kind: "agent", text: "caf" + "e"), b = RemoteEntry(id: 1, kind: "agent", text: "cafe\u{301}!")
+        check(chat([a]), chat([b]))
+        let flag = RemoteEntry(id: 1, kind: "agent", text: "🇫"), whole = RemoteEntry(id: 1, kind: "agent", text: "🇫🇷")
+        check(chat([flag]), chat([whole]))
+    }
+
+    func testNothingChangedSendsNothing() {
+        let one = chat([RemoteEntry(id: 1, kind: "user", text: "Hi")])
+        XCTAssertNil(one.change(to: one))
+    }
+
+    func testAChangeThatMissesOneBeforeItIsRefusedAndChangesNothing() {
+        let old = chat([RemoteEntry(id: 1, kind: "user", text: "Hi")])
+        var next = old
+        next.entries.append(RemoteEntry(id: 2, kind: "agent", text: "Yes"))
+        var change = old.change(to: next)!
+        change.revision += 1
+        var other = old
+        XCTAssertFalse(other.apply(change))
+        XCTAssertEqual(other, old)
+        // Nor one that points past the end.
+        var wild = RemoteChatChange(chat: id, revision: 2)
+        wild.from = 9
+        XCTAssertFalse(other.apply(wild))
+        wild.from = nil
+        wild.dropped = -1
+        XCTAssertFalse(other.apply(wild))
+        XCTAssertEqual(other, old)
+    }
+
+    /// 2,000 random steps of a chat's life: entries come, grow, change and leave from the front.
+    func testARandomChatIsTheSameOnBothSides() {
+        var random = SystemRandomNumberGenerator()
+        var current = chat([]), nextID = 1
+        for step in 0..<2_000 {
+            var next = current
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0...1:
+                next.entries.append(RemoteEntry(id: nextID, kind: ["user", "agent", "notice"].randomElement()!, text: "e\(nextID)"))
+                nextID += 1
+            case 2...3 where !next.entries.isEmpty: next.entries[next.entries.count - 1].text += " more\(step)"
+            case 4 where !next.entries.isEmpty: next.entries[Int.random(in: 0..<next.entries.count)].text = "changed \(step)"
+            case 5 where next.entries.count > 3: next.entries.removeFirst(Int.random(in: 1...3)); next.isCut = true
+            case 6: next.state.line = "Working · \(step)"
+            case 7 where step % 50 == 0: next.entries = [RemoteEntry(id: nextID, kind: "agent", text: "new"), RemoteEntry(id: nextID + 1, kind: "agent")]; nextID += 2
+            default: break
+            }
+            check(current, next, "step \(step)")
+            if let change = current.change(to: next) { current.apply(change) }
+        }
+    }
+
+    func testALongChatIsFittedFromItsEnd() {
+        let long = chat((0..<500).map { RemoteEntry(id: $0, kind: "agent", text: "n\($0)") })
+        let fitted = long.fitted()
+        XCTAssertEqual(fitted.entries.count, RemoteWire.maxEntries)
+        XCTAssertEqual(fitted.entries.last?.id, 499)
+        XCTAssertTrue(fitted.isCut)
+        XCTAssertFalse(chat([RemoteEntry(id: 1, kind: "user", text: "Hi")]).fitted().isCut)
+    }
+
+    func testAHugeChatStaysUnderTheLineLimit() {
+        let big = String(repeating: "\"\n👩‍👩‍👧", count: 40_000)
+        var entry = RemoteEntry(id: 0, kind: "activity")
+        var tool = RemoteTool(id: "t", title: "Run", kind: "execute", status: "completed")
+        tool.output = big
+        tool.changes = [.init(path: "/a", old: big, new: big)]
+        entry.activity = RemoteActivity(tools: Array(repeating: tool, count: 40))
+        let entries = (0..<200).map { index -> RemoteEntry in
+            var entry = entry
+            entry.id = index
+            if index % 2 == 0 { entry = RemoteEntry(id: index, kind: "agent", text: big) }
+            return entry
+        }
+        let fitted = chat(entries).fitted()
+        XCTAssertFalse(fitted.entries.isEmpty)
+        XCTAssertTrue(fitted.isCut)
+        XCTAssertLessThan(RemoteWire.line(RemoteNumbered(n: 1, event: .chat(fitted))).count, RemoteWire.maxLineBytes)
+    }
+
+    func testWhatAPermissionShowsIsNeverCut() {
+        var one = chat([])
+        var tool = RemoteTool(id: "t", title: "Run", kind: "execute", status: "pending")
+        tool.detail = String(repeating: "x", count: 50_000)
+        one.state.ask = RemoteAsk(id: "q", tool: tool, options: [])
+        XCTAssertEqual(one.fitted().state.ask?.tool.detail?.count, 50_000)
+        // So long that the other Mac couldn't take the line: nothing half shown can be allowed.
+        one.state.ask?.options = [.init(id: "allow", name: "Allow", kind: "allow_once")]
+        one.state.ask?.tool.detail = String(repeating: "x", count: RemoteWire.maxAskBytes + 1)
+        XCTAssertEqual(one.fitted().state.ask?.options, [])
+        XCTAssertLessThan(one.fitted().state.ask?.tool.detail?.count ?? .max, 100)
+    }
+}
+
+/// Bug class: a device that was away shows an old chat as if it were the present, or two devices show different ones.
+final class RemoteStreamUnitTests: XCTestCase {
+    private func chat(_ texts: [String], turn: Int? = nil, seconds: Double? = nil) -> RemoteChat {
+        var state = RemoteChatState(title: "T", agent: "claude", agentName: "Claude Code")
+        state.turn = turn
+        state.turnSeconds = seconds
+        return RemoteChat(id: Self.id, project: Self.id, revision: 1, state: state,
+                          entries: texts.enumerated().map { RemoteEntry(id: $0.offset, kind: "assistant", text: $0.element) })
+    }
+    private static let id = UUID()
+
+    func testADeviceThatWasAwayGetsOnlyWhatItMissed() throws {
+        var stream = RemoteStream(chat(["Hello"]))
+        var laptop = stream.chat, phone = stream.chat
+        for text in ["Hello there", "Hello there, how are you?"] {
+            let change = try XCTUnwrap(stream.update(to: chat([text])))
+            XCTAssertTrue(laptop.apply(change))
+        }
+        XCTAssertEqual(laptop, stream.chat)
+        // The phone lost its connection before both.
+        let missed = try XCTUnwrap(stream.missed(since: phone.mark))
+        XCTAssertEqual(missed.count, 2)
+        for change in missed { XCTAssertTrue(phone.apply(change)) }
+        XCTAssertEqual(phone, laptop, "both show the same")
+        XCTAssertEqual(stream.missed(since: phone.mark), [], "nothing missed, nothing sent")
+        XCTAssertNil(stream.update(to: chat(["Hello there, how are you?"])))
+    }
+
+    func testAnUnknownPastMeansTheWholeChat() throws {
+        var stream = RemoteStream(chat(["0"]), maxBytes: 1_000)
+        let start = stream.chat.mark
+        XCTAssertNil(RemoteStream(chat(["0"])).missed(since: start), "Aere was opened again there: other numbers")
+        for revision in [9, 0, Int.min] { XCTAssertNil(stream.missed(since: RemoteMark(stream: start.stream, revision: revision)), "never said") }
+        for n in 1...30 { XCTAssertNotNil(stream.update(to: chat([String(repeating: "\(n % 10)", count: 200)]))) }
+        XCTAssertNil(stream.missed(since: start), "too long ago to be kept")
+        XCTAssertEqual(stream.missed(since: RemoteMark(stream: start.stream, revision: stream.chat.revision - 1))?.count, 1)
+    }
+
+    func testALongAnswerIsNotPlayedBackLetterByLetter() {
+        var stream = RemoteStream(chat([""]))
+        let start = stream.chat.mark
+        for n in 1...RemoteStream.maxMissed { XCTAssertNotNil(stream.update(to: chat([String(repeating: "a", count: n)]))) }
+        XCTAssertEqual(stream.missed(since: start)?.count, RemoteStream.maxMissed)
+        XCTAssertNotNil(stream.update(to: chat(["b"])))
+        XCTAssertNil(stream.missed(since: start), "the whole chat is less")
+    }
+
+    func testARunningClockIsNoNews() {
+        var stream = RemoteStream(chat(["a"], turn: 5, seconds: 1))
+        XCTAssertNil(stream.update(to: chat(["a"], turn: 5, seconds: 9)))
+        XCTAssertEqual(stream.chat.state.turnSeconds, 9, "a device that opens it now sees how long it has run")
+        // One that was away when the next turn began sees the same.
+        let before = stream.chat.mark
+        XCTAssertNotNil(stream.update(to: chat(["a"], turn: 6, seconds: 0)))
+        XCTAssertNil(stream.update(to: chat(["a"], turn: 6, seconds: 300)))
+        XCTAssertEqual(stream.missed(since: before)?.map(\.state?.turnSeconds), [300])
+    }
+}
+
+final class RemoteHandshakeUnitTests: XCTestCase {
+    private let mac = RemoteIdentity(), mini = RemoteIdentity()
+
+    private func greet(knownHost: String? = nil, change: (RemoteGreeting) -> RemoteGreeting = { $0 })
+        -> (device: RemoteDeviceHandshake, host: RemoteHostHandshake, last: RemoteDeviceHandshake.Step, proved: RemoteHostHandshake.Step?) {
+        var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: knownHost)
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        guard case .send(let challenge) = host.receive(change(device.hello)) else { return (device, host, .refused(.wrongProof), nil) }
+        let step = device.receive(change(challenge))
+        guard case .send(let proof) = step else { return (device, host, step, nil) }
+        return (device, host, step, host.receive(change(proof)))
+    }
+
+    func testANewDeviceShowsTheSameDigitsOnBothMacs() throws {
+        var met = greet()
+        guard case .proved(let id, let name, let code)? = met.proved else { return XCTFail("not proved") }
+        XCTAssertEqual(id, mac.id)
+        XCTAssertEqual(name, "MacBook")
+        XCTAssertNotNil(code.wholeMatch(of: #/\d{3} \d{3}/#), code)
+        // Its own digits, whatever was sent.
+        XCTAssertEqual(met.device.receive(.waiting(code: "000 000")), .showCode(code))
+        XCTAssertEqual(met.device.receive(.welcome(app: "1.0")), .welcome(host: mini.id, hostName: "Mac mini", app: "1.0"))
+        guard case .proved(_, _, let other)? = greet().proved else { return XCTFail("not proved") }
+        XCTAssertNotEqual(code, other, "each time its own (one in a million aside)")
+    }
+
+    func testAnythingChangedOnTheWayIsRefused() {
+        func changed(_ edit: @escaping (RemoteGreeting) -> RemoteGreeting) -> Bool {
+            let met = greet(change: edit)
+            if case .proved? = met.proved { return false }
+            return true
+        }
+        XCTAssertTrue(changed { if case .hello(let v, let o, let d, _, let n) = $0 { .hello(version: v, oldest: o, device: d, name: "Other", sealed: n) } else { $0 } })
+        XCTAssertTrue(changed { if case .challenge(let v, let h, _, let n, let s) = $0 { .challenge(version: v, host: h, name: "Fake", nonce: n, signature: s) } else { $0 } })
+        XCTAssertTrue(changed { if case .prove(_, let n) = $0 { .prove(signature: Data(count: 64).base64EncodedString(), nonce: n) } else { $0 } })
+        // Other bytes than those promised at the start.
+        let other = Data(repeating: 9, count: 32).base64EncodedString()
+        XCTAssertTrue(changed { if case .prove(let s, _) = $0 { .prove(signature: s, nonce: other) } else { $0 } })
+        XCTAssertFalse(changed { $0 })
+    }
+
+    /// Someone in between, who talks to each Mac as the other, sees the device's bytes only after answering with their own.
+    func testTheDevicesBytesStayHiddenUntilTheHostAnswered() throws {
+        var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil)
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        guard case .hello(_, _, _, _, let sealed) = device.hello, case .send(let challenge) = host.receive(device.hello),
+              case .send(.prove(_, let nonce)) = device.receive(challenge) else { return XCTFail("no handshake") }
+        XCTAssertNotEqual(sealed, nonce)
+        XCTAssertEqual(sealed, RemoteNonce.sealed(nonce))
+    }
+
+    func testOnlyThisMacsOwnKeyVouchesForADevice() {
+        let voucher = mini.voucher(for: mac.id)
+        XCTAssertTrue(mini.vouched(for: mac.id, voucher))
+        XCTAssertFalse(mini.vouched(for: RemoteIdentity().id, voucher), "for that device alone")
+        XCTAssertFalse(mini.vouched(for: mac.id, mac.voucher(for: mac.id)), "a device can't vouch for itself")
+        XCTAssertFalse(mini.vouched(for: mac.id, nil))
+    }
+
+    func testAnotherMacUnderTheSameNameIsNoticedBeforeAnythingIsProved() {
+        XCTAssertEqual(greet(knownHost: RemoteIdentity().id).last, .otherHost(name: "Mac mini"))
+        if case .send = greet(knownHost: mini.id).last {} else { XCTFail("the same Mac is fine") }
+    }
+
+    func testMessagesOutOfOrderAreRefused() {
+        var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil)
+        XCTAssertEqual(device.receive(.welcome(app: "1")), .refused(.wrongProof))
+        XCTAssertEqual(device.receive(.waiting(code: "123 456")), .refused(.wrongProof))
+        XCTAssertEqual(device.receive(.refused(.sharingOff)), .refused(.sharingOff))
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        XCTAssertEqual(host.receive(.prove(signature: "", nonce: "")), .refuse(.wrongProof))
+        _ = host.receive(device.hello)
+        XCTAssertEqual(host.receive(device.hello), .refuse(.wrongProof), "one hello each")
+        // The proof counts once.
+        var met = greet()
+        XCTAssertEqual(met.host.receive(.prove(signature: "x", nonce: "")), .refuse(.wrongProof))
+    }
+
+    func testVersionsWithNothingInCommonSayWhichIsOlder() {
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        let nonce = Data(count: 32).base64EncodedString()
+        XCTAssertEqual(host.receive(.hello(version: 0, oldest: 0, device: mac.id, name: "M", sealed: nonce)), .refuse(.deviceIsOlder))
+        XCTAssertEqual(host.receive(.hello(version: 99, oldest: 98, device: mac.id, name: "M", sealed: nonce)), .refuse(.hostIsOlder))
+        guard case .send(.challenge(let version, _, _, _, _)) = host.receive(.hello(version: 99, oldest: 1, device: mac.id, name: "M", sealed: nonce))
+        else { return XCTFail("a newer one that still speaks this is fine") }
+        XCTAssertEqual(version, RemoteWire.version)
+    }
+
+    func testAKeyComesBackFromItsSecret() {
+        XCTAssertEqual(RemoteIdentity(secret: mac.secret)?.id, mac.id)
+        XCTAssertNil(RemoteIdentity(secret: Data("no".utf8)))
+    }
+
+    func testNamesHideNothing() {
+        XCTAssertEqual(RemoteNames.cleaned("  My\u{202E}\n Mac\u{200B}  "), "My Mac")
+        XCTAssertEqual(RemoteNames.cleaned("\u{200B}"), "Unnamed Mac")
+        XCTAssertEqual(RemoteNames.cleaned(String(repeating: "a", count: 99)).count, 60)
+        XCTAssertEqual(RemoteNames.cleaned("Sam’s MacBook Pro"), "Sam’s MacBook Pro")
+        for name in ["a  b", " \u{202E} x ", String(repeating: "a ", count: 80), "👩‍👩‍👧 Mac"] {
+            let once = RemoteNames.cleaned(name)
+            XCTAssertEqual(RemoteNames.cleaned(once), once, "cleaning twice changes nothing: the host checks it")
+        }
+    }
+}
+
+final class RemoteSSHUnitTests: XCTestCase {
+    func testAddressesPeopleType() {
+        for (typed, destination, port) in [("mini", "mini", nil), (" ssh mini ", "mini", nil), ("me@mini.local", "me@mini.local", nil),
+                                           ("me@10.0.0.4:2222", "me@10.0.0.4", 2222), ("ssh://me@mini/", "me@mini", nil),
+                                           ("[fe80::1]:22", "fe80::1", 22), ("fe80::1%en0", "fe80::1%en0", nil)] as [(String, String, Int?)] {
+            let target = RemoteTarget(typed)
+            XCTAssertEqual(target?.destination, destination, typed)
+            XCTAssertEqual(target?.port, port, typed)
+            XCTAssertEqual(target.flatMap { RemoteTarget($0.text) }, target, typed)
+        }
+        for bad in ["", " ", "-oProxyCommand=x", "me@-oProxyCommand=x", "-x@mini", "a b", "mini;ls", "mini:0", "mini:x", "a@b@c", "$(ls)", "mini:70000",
+                    "ssh -p 22 mini", "`ls`", "[mini]"] {
+            XCTAssertNil(RemoteTarget(bad), bad)
+        }
+    }
+
+    func testTheCommandAsksNothingAndEndsItsOptions() throws {
+        let arguments = try XCTUnwrap(RemoteSSH.arguments(for: XCTUnwrap(RemoteTarget("me@mini:2222"))))
+        XCTAssertTrue(arguments.contains("BatchMode=yes"))
+        XCTAssertEqual(Array(arguments.suffix(3).prefix(2)), ["--", "me@mini"])
+        XCTAssertEqual(arguments[try XCTUnwrap(arguments.firstIndex(of: "-p")) + 1], "2222")
+        XCTAssertNil(RemoteSSH.arguments(for: try XCTUnwrap(RemoteTarget("mini")), helperPath: "/tmp/a'; rm -rf ~; '"))
+        XCTAssertNil(RemoteSSH.arguments(for: try XCTUnwrap(RemoteTarget("mini")), helperPath: "aere"))
+    }
+
+    /// The command really run by sh, with a pretend helper in a folder with spaces.
+    func testTheCommandFindsTheHelper() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere remote \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let helper = folder.appendingPathComponent("aere")
+        func run(_ command: String) throws -> (Int32, String) {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", command]
+            process.standardOutput = pipe
+            try process.run()
+            let output = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+        }
+        let command = try XCTUnwrap(RemoteSSH.remoteCommand(helperPath: helper.path))
+        XCTAssertEqual(try run(command).0, RemoteSSH.missingExitCode)
+        try "#!/bin/sh\necho \"got $1\"\n".write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        let found = try run(command)
+        XCTAssertEqual(found.0, 0)
+        XCTAssertEqual(found.1, "got attach\n")
+    }
+
+    func testNamesFromTheSSHConfig() {
+        let config = """
+        # Host commented
+        Host mini mini-tail
+          HostName 100.64.0.2
+        Host *.work !bad *
+        host=build
+        Include extra.conf
+        Match host x
+        Host "quoted"  # Host hidden
+        Host mini
+        """
+        let hosts = RemoteSSH.hosts(inConfig: config) { $0 == "extra.conf" ? ["Host more\nInclude extra.conf"] : [] }
+        XCTAssertEqual(hosts, ["mini", "mini-tail", "build", "more", "quoted"])
+    }
+
+    func testMacsFromTailscale() {
+        let status = """
+        {"Self":{"HostName":"MacBook","OS":"macOS"},"Peer":{
+         "a":{"HostName":"Mac mini","DNSName":"mini.tail1.ts.net.","OS":"macOS","Online":true,"TailscaleIPs":["100.1.1.1"]},
+         "b":{"HostName":"phone","DNSName":"phone.tail1.ts.net.","OS":"iOS","Online":true},
+         "c":{"HostName":"Attic","DNSName":"","OS":"macOS","Online":false,"TailscaleIPs":["100.1.1.3"]}}}
+        """
+        let machines = RemoteSSH.tailscaleMachines(inStatus: Data(status.utf8))
+        XCTAssertEqual(machines.map(\.name), ["Mac mini", "Attic"])
+        XCTAssertEqual(machines.map(\.address), ["mini.tail1.ts.net", "100.1.1.3"])
+        XCTAssertEqual(RemoteSSH.tailscaleMachines(inStatus: Data("no".utf8)), [])
+    }
+
+    func testWhatSSHSaysInWordsAPersonCanUse() {
+        func trouble(_ text: String, _ code: Int32 = 255, connected: Bool = false) -> RemoteTrouble {
+            RemoteTrouble(exitCode: code, errorText: text, wasConnected: connected)
+        }
+        XCTAssertEqual(trouble("ssh: connect to host mini port 22: Connection refused\r\n"), .remoteLoginOff)
+        XCTAssertEqual(trouble("ssh: connect to host mini port 22: Operation timed out"), .unreachable)
+        XCTAssertEqual(trouble("ssh: connect to host mini port 22: No route to host"), .unreachable)
+        XCTAssertEqual(trouble("ssh: Could not resolve hostname mni: nodename nor servname provided, or not known"), .unknownName)
+        XCTAssertEqual(trouble("me@mini: Permission denied (publickey,password,keyboard-interactive)."), .keyRefused)
+        XCTAssertEqual(trouble("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures"), .keyRefused)
+        XCTAssertEqual(trouble("No ED25519 host key is known for mini and you have requested strict checking.\nHost key verification failed."), .firstConnection)
+        XCTAssertEqual(trouble("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed."), .hostKeyChanged)
+        XCTAssertEqual(trouble("Host key for [mini]:22 has changed and you have requested strict checking.\nHost key verification failed."), .hostKeyChanged)
+        XCTAssertEqual(trouble("# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/l1b2\n"),
+                       .tailscaleCheck(URL(string: "https://login.tailscale.com/a/l1b2")!))
+        XCTAssertEqual(trouble("", RemoteSSH.missingExitCode), .aereMissing)
+        XCTAssertEqual(trouble("Unknown command attach", 64), .hostNeedsUpdate)
+        XCTAssertEqual(trouble("", 3), .aereNotOpen)
+        XCTAssertEqual(trouble("client_loop: send disconnect: Broken pipe", connected: true), .lost)
+        XCTAssertEqual(trouble("first\nstrange \u{1B}[31mthing\n"), .other("strange [31mthing"))
+        XCTAssertEqual(trouble(""), .other(nil))
+        XCTAssertTrue(RemoteTrouble.unreachable.triesAgain)
+        XCTAssertFalse(RemoteTrouble.keyRefused.triesAgain)
+    }
+}

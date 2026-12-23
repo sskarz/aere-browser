@@ -1,0 +1,384 @@
+//
+//  RemoteWire.swift
+//  AereAgentKit
+//
+//  (Your Machines, step 1, 2026-12-22) What two Aeres say to each other when one opens the other's projects over SSH
+//  (docs/features/your-machines.md). The Mac a project lives on is the host; the Mac looking at it is the client. The
+//  host keeps everything: the client only draws what it is sent and sends back what the person wrote or pressed.
+//
+//  One JSON object per line, both ways, through `ssh … aere attach` and the host's own agent socket.
+//    - First the handshake (`RemoteGreeting`, RemoteHandshake.swift): both sides prove their keys, and a device the host
+//      doesn't know waits until the person allows it there.
+//    - Then `RemoteRequest` lines from the client and `RemoteNumbered` lines from the host. Every host line has the next
+//      number, so a later version can ask for what it missed; this one gets everything again when it reconnects.
+//    - A line either side doesn't know is skipped, never an error: a newer Aere may say more.
+//
+//  These types are the wire's own. Aere's chat types change with the app; these change only with `RemoteWire.version`.
+//
+
+import Foundation
+
+nonisolated public enum RemoteWire {
+    /// Both sides send theirs; the lower one is spoken. A side that can't go that low says so (`RemoteTrouble`).
+    public static let version = 1
+    public static let oldestVersion = 1
+
+    /// The longest line either side reads (the agent socket's own limit).
+    public static let maxLineBytes = 8 * 1024 * 1024
+    /// What one chat's lines are fitted under, so a line never comes near `maxLineBytes`.
+    public static let maxChatBytes = 3 * 1024 * 1024
+    /// The newest entries of a chat that travel.
+    public static let maxEntries = 200
+    public static let maxToolCharacters = 4_000
+    public static let maxTextCharacters = 60_000
+    /// Above this what an agent asks isn't sent whole, so it can't be answered from the other Mac.
+    public static let maxAskBytes = 1_000_000
+    /// What the person may send in one message.
+    public static let maxMessageCharacters = 100_000
+
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
+        encoder.dateEncodingStrategy = .secondsSince1970
+        return encoder
+    }()
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return decoder
+    }()
+
+    /// `value` as one line, without its newline.
+    public static func line(_ value: some Encodable) -> Data { (try? encoder.encode(value)) ?? Data("{}".utf8) }
+
+    /// Nil for a line this version doesn't know.
+    public static func read<T: Decodable>(_ type: T.Type, from line: Data) -> T? {
+        guard line.count <= maxLineBytes else { return nil }
+        return try? decoder.decode(type, from: line)
+    }
+
+    /// At most `limit` characters of `text`, saying that it was cut.
+    public static func clipped(_ text: String, to limit: Int) -> String {
+        guard text.utf8.count > limit, text.count > limit else { return text }
+        return String(text.prefix(limit)) + "\n… (cut here, the rest is on that Mac)"
+    }
+}
+
+// MARK: - What the client asks
+
+/// `id`: made by the client, one per press. The host answers it once (`RemoteEvent.done`) and acts once, also when the
+/// client sends it again because the connection dropped before the answer came.
+nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
+    /// Show this chat from now on: the host sends all of it, then its changes. `have`: how far this device is with it already;
+    /// if the host still knows what came after that, only that is sent.
+    case watch(chat: UUID, have: RemoteMark?)
+    case unwatch(chat: UUID)
+    /// `chat` nil: the project's coordinator, started if the project has none yet.
+    case send(id: String, project: UUID, chat: UUID?, text: String)
+    case stop(id: String, chat: UUID)
+    /// The person's answer to a question on screen: one of its options, or their own words / several choices.
+    case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
+    /// A button on one of Aere's cards in a chat ("allow_once", "start.0"), or words typed into it.
+    case card(id: String, chat: UUID, card: UUID, action: String?, words: [String]?)
+    /// ‹ and › on a question asked together with others: back to the one before, or on with the answer it has.
+    case move(id: String, chat: UUID, request: String, back: Bool)
+    /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
+    case register(id: String, key: String)
+    case ping
+
+    /// The press this is, for the ones that do something.
+    public var pressID: String? {
+        switch self {
+        case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+             .register(let id, _): id
+        case .watch, .unwatch, .ping: nil
+        }
+    }
+}
+
+// MARK: - What the host says
+
+nonisolated public struct RemoteNumbered: Codable, Equatable, Sendable {
+    public var n: Int
+    /// Nil: something this version doesn't know (a newer Aere said it).
+    public var event: RemoteEvent?
+    public init(n: Int, event: RemoteEvent) {
+        self.n = n
+        self.event = event
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        n = try values.decode(Int.self, forKey: .n)
+        event = try? values.decode(RemoteEvent.self, forKey: .event)
+    }
+}
+
+nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
+    /// Every project of that Mac with its threads. Sent at the start and whenever it changed.
+    case projects(RemoteProjects)
+    case chat(RemoteChat)
+    case changed(RemoteChatChange)
+    /// The chat isn't there any more (deleted, or its project was).
+    case gone(chat: UUID)
+    /// `problem`: why it wasn't done, in plain words. Nil: done.
+    case done(id: String, problem: String?)
+    case pong
+    /// The host ends the connection and says why; the client doesn't connect again by itself for these.
+    case ended(RemoteEnding)
+}
+
+nonisolated public enum RemoteEnding: String, Codable, Equatable, Sendable {
+    /// The person switched "Let my other devices open this Mac's projects" off.
+    case sharingOff
+    /// The person removed this device in the host's list.
+    case removed
+    /// Agents were switched off there.
+    case agentsOff
+    /// Aere is quitting there.
+    case quitting
+}
+
+nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
+    public var projects: [RemoteProject]
+    public init(_ projects: [RemoteProject]) { self.projects = projects }
+}
+
+nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    /// The app's `ProjectIcon`, as JSON (each app draws what it knows of it).
+    public var icon: String?
+    /// "aere-docs · own copy per thread": words, never a path.
+    public var folderLine: String
+    /// The project's profile there, when that Mac has several.
+    public var profile: String?
+    public var needsYou: Int
+    /// Nil: nobody has written to its coordinator yet.
+    public var coordinator: RemoteThread?
+    public var threads: [RemoteThread]
+
+    public init(id: UUID, name: String, icon: String? = nil, folderLine: String = "", profile: String? = nil, needsYou: Int = 0,
+                coordinator: RemoteThread? = nil, threads: [RemoteThread] = []) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.folderLine = folderLine
+        self.profile = profile
+        self.needsYou = needsYou
+        self.coordinator = coordinator
+        self.threads = threads
+    }
+}
+
+/// One line of a project's threads list.
+nonisolated public struct RemoteThread: Codable, Equatable, Sendable, Identifiable {
+    /// The chat's lasting key on its Mac.
+    public var id: UUID
+    /// "t3".
+    public var label: String?
+    public var title: String
+    /// The agent's raw kind ("claude"); one this app doesn't know is drawn by its name.
+    public var agent: String
+    public var agentName: String
+    /// "needsYou", "working", "idle", "resolved".
+    public var group: String
+    public var line: String
+    public var since: Date?
+    /// The question it waits on, so the list marks each one once.
+    public var question: String?
+
+    public init(id: UUID, label: String? = nil, title: String, agent: String, agentName: String, group: String = "idle",
+                line: String = "", since: Date? = nil, question: String? = nil) {
+        self.id = id
+        self.label = label
+        self.title = title
+        self.agent = agent
+        self.agentName = agentName
+        self.group = group
+        self.line = line
+        self.since = since
+        self.question = question
+    }
+}
+
+/// What stands around a chat's entries.
+nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
+    public var title: String
+    public var agent: String
+    public var agentName: String
+    public var isCoordinator: Bool
+    /// "ready", "working", "needsYou", "waiting", "resting", "starting", "failed".
+    public var status: String
+    /// "Working · 6 min", in the host's words.
+    public var line: String
+    /// Seconds the running turn has taken when this was sent (each Mac has its own clock). Nil: none runs.
+    public var turnSeconds: Double?
+    /// Another number for every turn, so its clock is only set again for a new one.
+    public var turn: Int?
+    /// Messages of the person's that wait for the agent, oldest first.
+    public var waiting: [String]
+    /// The question on screen; `asksMore` more come after it.
+    public var ask: RemoteAsk?
+    public var asksMore: Int
+    /// Why nothing can be sent to it now ("This project is archived."). Nil: it takes messages.
+    public var closed: String?
+
+    public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
+                line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,
+                asksMore: Int = 0, closed: String? = nil) {
+        self.title = title
+        self.agent = agent
+        self.agentName = agentName
+        self.isCoordinator = isCoordinator
+        self.status = status
+        self.line = line
+        self.turnSeconds = turnSeconds
+        self.turn = turn
+        self.waiting = waiting
+        self.ask = ask
+        self.asksMore = asksMore
+        self.closed = closed
+    }
+}
+
+/// All of a chat (its newest entries). `revision`: what the next change builds on.
+nonisolated public struct RemoteChat: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var project: UUID
+    /// Which run of revisions `revision` belongs to (`RemoteStream`).
+    public var stream = ""
+    public var revision: Int
+    public var state: RemoteChatState
+    public var entries: [RemoteEntry]
+    /// Earlier entries stayed on the host.
+    public var isCut: Bool
+
+    public init(id: UUID, project: UUID, revision: Int, state: RemoteChatState, entries: [RemoteEntry], isCut: Bool = false) {
+        self.id = id
+        self.project = project
+        self.revision = revision
+        self.state = state
+        self.entries = entries
+        self.isCut = isCut
+    }
+}
+
+/// From `revision - 1` to `revision`. See `RemoteChat.change(to:)` and `apply(_:)` (RemoteTranscript.swift).
+nonisolated public struct RemoteChatChange: Codable, Equatable, Sendable {
+    public var chat: UUID
+    public var revision: Int
+    /// Nil: unchanged.
+    public var state: RemoteChatState?
+    /// This many entries went from the front.
+    public var dropped: Int?
+    /// Then the entries from here on are `entries`.
+    public var from: Int?
+    public var entries: [RemoteEntry]?
+    /// Or only the last entry's text grew by this (an answer coming in).
+    public var grew: String?
+    public var isCut: Bool?
+
+    public init(chat: UUID, revision: Int) {
+        self.chat = chat
+        self.revision = revision
+    }
+}
+
+nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiable {
+    /// "user", "agent", "activity", "notice", "card".
+    public var kind: String
+    public var id: Int
+    public var text: String
+    /// Who sent a "user" entry that isn't the person ("the coordinator").
+    public var from: String?
+    /// The chips that went with a message ("This tab").
+    public var context: String?
+    /// Names of the files that went with it. The files stay on the host.
+    public var files: [String]?
+    public var isStreaming: Bool?
+    public var isProblem: Bool?
+    public var activity: RemoteActivity?
+    /// One of Aere's cards as JSON; `text` says the same in words for an app that can't draw it.
+    public var card: String?
+
+    public init(id: Int, kind: String, text: String = "") {
+        self.id = id
+        self.kind = kind
+        self.text = text
+    }
+}
+
+nonisolated public struct RemoteActivity: Codable, Equatable, Sendable {
+    public var tools: [RemoteTool]
+    public var dropped: Int
+    public var thought: String
+    public var thoughtSeconds: Int?
+    public var isRunning: Bool
+
+    public init(tools: [RemoteTool] = [], dropped: Int = 0, thought: String = "", thoughtSeconds: Int? = nil, isRunning: Bool = false) {
+        self.tools = tools
+        self.dropped = dropped
+        self.thought = thought
+        self.thoughtSeconds = thoughtSeconds
+        self.isRunning = isRunning
+    }
+}
+
+nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable {
+    public struct Change: Codable, Equatable, Sendable {
+        public var path: String
+        public var old: String?
+        public var new: String
+        public init(path: String, old: String?, new: String) {
+            self.path = path
+            self.old = old
+            self.new = new
+        }
+    }
+    public var id: String
+    public var title: String
+    public var kind: String
+    /// `AgentChatToolStatus`'s raw value.
+    public var status: String
+    public var detail: String?
+    public var output: String?
+    public var summary: String?
+    public var paths: [String]?
+    public var changes: [Change]?
+
+    public init(id: String, title: String, kind: String, status: String) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.status = status
+    }
+}
+
+/// A question that waits on the person: a permission, or the agent's own question.
+nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable {
+    public struct Option: Codable, Equatable, Sendable {
+        public var id: String
+        public var name: String
+        public var kind: String
+        public init(id: String, name: String, kind: String) {
+            self.id = id
+            self.name = name
+            self.kind = kind
+        }
+    }
+    public var id: String
+    public var tool: RemoteTool
+    public var options: [Option]
+    public var question: AgentChatQuestion?
+    /// Questions asked together share it.
+    public var form: String?
+
+    public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
+        self.form = form
+        self.id = id
+        self.tool = tool
+        self.options = options
+        self.question = question
+    }
+}

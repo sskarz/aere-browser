@@ -27,6 +27,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 | | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
 | Smart help | On-Device AI (`ai`) | The master switch and each feature |
 | | AI Agents (`agents`) | The master switch, your agents, keys, what agents can do, More |
+| | Your Machines (`machines`) | Other Macs whose projects open here, letting them open this one's, the setup guide ([your-machines.md](your-machines.md)) |
 
 No setting was added or removed, and no defaults key or control id changed. "Check for Updates" is the menu's command, now also here.
 

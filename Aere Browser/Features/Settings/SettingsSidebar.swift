@@ -29,7 +29,7 @@ enum SettingsSectionGroup: Int, CaseIterable {
 
 /// A section's icon, drawn in a 16-point square.
 enum SettingsIcon {
-    case gear, window, tabs, magnifier, keyboard, lock, key, film, globe, sparkle, terminal, sync
+    case gear, window, tabs, magnifier, keyboard, lock, key, film, globe, sparkle, terminal, machines, sync
 
     func path() -> CGPath {
         let path = CGMutablePath()
@@ -89,6 +89,11 @@ enum SettingsIcon {
             path.addRect(CGRect(x: 2, y: 3.5, width: 12, height: 9))
             line(4.5, 6.3, 6.5, 8, 4.5, 9.7)
             line(8.5, 10, 11.5, 10)
+        case .machines:
+            // A laptop, and a small Mac beside it.
+            path.addRect(CGRect(x: 2.5, y: 4, width: 7.5, height: 5.5))
+            line(1, 12, 10.5, 12)
+            path.addRect(CGRect(x: 12, y: 8.5, width: 3, height: 3.5))
         case .sync:
             // Two arrows round in a circle.
             path.move(to: CGPoint(x: 13, y: 6.3))

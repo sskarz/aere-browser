@@ -1,0 +1,90 @@
+# Your Machines: projects of another Mac (2026-12-22)
+
+A project lives on one Mac, its home. The person's other Macs open it from there: they see its coordinator and threads, write
+to them, and answer what agents ask. The agents, files, sign-ins and chats stay at home; nothing is copied or synced. There is
+no Aere account and no Aere server: Macs talk over the person's own SSH, and Tailscale is only a way to reach a Mac from
+elsewhere.
+
+Step 1 (this page): both Macs run Aere, and Aere has to be open on the one that has the project. Not there yet: catching up on
+long chats piece by piece, working with Aere closed, browser tools across Macs, the list of machines in iCloud, Linux and iPhone.
+
+## What the person sees
+
+| Where | What |
+|---|---|
+| Settings ▸ Your Machines | Machines you can open from here; This Mac (Set Up This Mac…, the switch, stay awake); the devices that were allowed |
+| Sidebar, Agents side | This Mac's projects under this Mac's name, then each other Mac with its own: a dot while connected, or what is wrong |
+| A project's page | "On Mac mini", its coordinator chat, its threads beside it (`RemoteProjectView`). ⌘W closes it, Esc and ⌘[ go back from a thread |
+| While that Mac can't be reached | Everything stays readable under a line that says how old it is. Nothing can be sent, and what was typed stays |
+
+Sharing is off until the person turns it on or finishes Set Up This Mac.
+
+## The setup guide
+
+It asks one question and shows only the steps that answer needs (`RemoteJoinGuide`, Settings ▸ Your Machines ▸ Add a Machine…):
+
+| Answer | Steps |
+|---|---|
+| At home | Go to the other Mac, install Aere, Set Up This Mac, copy the link, paste it here |
+| Anywhere | The same, after Tailscale is on here. A link made without Tailscale there is refused with the reason, or used at home only |
+| I already use SSH | Pick a Mac from `~/.ssh/config` or Tailscale, or type its address. No link; the person's own key and config are used |
+
+On the other Mac, **Set Up This Mac…** (`RemoteShareGuide`) looks every two seconds and ticks off by itself: Remote Login, stay
+awake, an agent that is signed in (can wait), Tailscale (only for use away from home). When Remote Login and stay awake are
+there and agents are on, the setup link appears.
+
+Then both show the same six digits, and the person presses **Allow** on the other Mac: in the guide, on the card in its window,
+in Settings, or with `aere devices allow` in Terminal over SSH when it has no screen. A device is asked about once.
+
+### The setup link
+
+`aere-setup:` and base64url JSON (`RemoteSetupLink`): the Mac's name and key, the account, its addresses, its SSH host key and
+a one-time SSH key. That key's line in `~/.ssh/authorized_keys` there is
+
+    restrict,expiry-time="…Z",command="'…/Helpers/aere' attach" ssh-ed25519 … aere-setup
+
+so it opens Aere's own question and nothing else (no Terminal, files or tunnels), for ten minutes. After Allow the MacBook sends
+its own lasting key, which gets the same kind of line (`aere-device-…`), and the link's line goes. Removing the device in
+Settings takes its line out. All other lines of the file stay byte for byte (`RemoteAuthorizedKeys`, `RemoteSetupHost`).
+
+The lasting key is in the login keychain, never synced. It is written to a private temporary file only while a connection is
+made.
+
+## How it works
+
+    MacBook: Aere ─ ssh ─▶ mini: aere attach ─ agent socket ─▶ Aere
+
+- **No open port.** `aere attach` (`HelperAttach`) passes lines between SSH and the running Aere's own socket.
+- **Two locks.** SSH lets the Mac in; then Aere there wants this Mac's own key (`RemoteIdentity`, Ed25519), allowed once by the
+  person. The handshake (`RemoteHandshake`) binds both keys and gives the six digits. Each side fixes its random part before it
+  sees the other's, so someone in between can't try until both numbers match. The list of allowed devices is signed with this
+  Mac's key: an entry written into the settings by another program is asked about like a new device.
+- **Agents can't use it.** `attach` from a program under one of Aere's chats is refused, and `aere devices allow` works only in a
+  Terminal that came in over SSH from another machine (`RemoteLoginOrigin` reads the other end from `sshd`'s own connection).
+  A login over Tailscale SSH has no `sshd`, so it can't answer there: use the card, Settings, or ordinary SSH.
+- **Messages** are JSON lines with numbers (`RemoteWire`). A chat is sent whole, then as numbered
+  changes, the same ones to every device that shows it (`RemoteTranscript`, `RemoteStream`). A device that lost its connection
+  says how far it was and gets only what it missed; after ten minutes, or many changes, it gets the whole chat. A press
+  carries an id: sent again after a broken line, it is done once.
+- **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards. The
+  same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
+- **Reconnecting** (`RemoteMachineLink`): by itself after a drop and after sleep, waiting 2 s, 4 s, … up to 5 minutes. Not after a
+  No or a removal. A changed host key is tried again only for a Mac that was open before: on another network a stranger may have
+  its address. SSH refuses it each time until the right Mac answers.
+- With an empty list and sharing off, nothing runs.
+
+Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; pictures and files can't be sent yet; a chat outside a
+project can't be opened from afar; a laptop still sleeps when its lid is closed.
+
+## Code
+
+| Part | Where |
+|---|---|
+| Protocol, handshake, SSH arguments, link and key formats (no AppKit) | `Aere AgentKit/Remote/` |
+| `aere attach`, `aere devices` | `aere/HelperAttach.swift` |
+| The Mac that is opened | `Aere Browser/Agents/Remote/Host/` |
+| The Mac that opens | `Aere Browser/Agents/Remote/Client/` |
+| Guide and Settings page | `Aere Browser/Agents/Remote/Setup/` |
+
+Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`). By hand:
+two Macs, or one Mac over `ssh localhost` with two Dev copies.

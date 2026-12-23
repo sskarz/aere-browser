@@ -14,7 +14,7 @@ import XCTest
 
 @MainActor
 extension SettingsTabsE2ETests {
-    private var tabIDs: [String] { ["about", "general", "appearance", "tabs", "search", "shortcuts", "privacy", "passwords", "media", "websites", "ai", "agents"] }
+    private var tabIDs: [String] { ["about", "general", "appearance", "tabs", "search", "shortcuts", "privacy", "passwords", "media", "websites", "ai", "agents", "machines"] }
     private var light: [String] { ["-AppleInterfaceStyle", "Light"] }
 
     private func openRealSettings() throws -> (NSWindow, AereSettingsTabsView) {

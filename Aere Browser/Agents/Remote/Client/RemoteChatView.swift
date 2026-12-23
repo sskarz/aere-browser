@@ -1,0 +1,403 @@
+//
+//  RemoteChatView.swift
+//  Aere Browser
+//
+//  (Your Machines, step 1, 2026-12-22) One chat of another Mac: the same transcript, question cards and message box as a chat
+//  here, filled with what that Mac says. The agent, its files and its permissions are there; this only shows them and sends
+//  back what the person writes and presses.
+//
+//    `aere.remote.chat` (a thread's: `aere.remote.thread`), `.composer`, `.send`, `.stop`, `.waiting` (messages that wait),
+//    `.closed` (why nothing can be written)
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+
+final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
+    /// What this shows: a project's coordinator, or a thread. `chat` nil: nobody has written to the coordinator yet.
+    struct Place: Equatable {
+        var machine: UUID
+        var project: UUID
+        var chat: UUID?
+        var isCoordinator: Bool
+    }
+
+    let transcript = AgentPaneTranscriptView(frame: .zero)
+    let composerCard = AgentPaneComposerView(frame: .zero)
+    private let waitingLabel = ScribbleLabels.body("", size: 11.5)
+    private let emptyLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 13))
+    private(set) var card: AgentPanePermissionCard?
+    /// A question takes the message box's place while the box is empty (`AgentPaneView.questionTakesBox`).
+    private var questionTakesBox = false
+
+    private(set) var place: Place?
+    private weak var link: RemoteMachineLink?
+    private var shown: RemoteChat?
+    private var isWatching = false
+    private var observer: NSObjectProtocol?
+    /// When the running turn began, on this Mac's clock.
+    private var turn: (number: Int?, began: Date)?
+    private var ticking: Timer?
+    /// Sent, and that Mac hasn't said that it has it yet.
+    private var sending: [(id: UUID, text: String)] = []
+    /// What was typed for each chat that isn't on screen.
+    private var drafts: [UUID: String] = [:]
+
+    var onOpenThread: ((UUID) -> Void)?
+    var onOpenLink: ((URL) -> Void)?
+    var onNotice: ((String) -> Void)?
+    private let prefix: String
+
+    init(isThread: Bool) {
+        prefix = isThread ? "aere.remote.thread" : "aere.remote.chat"
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, prefix, label: isThread ? "Thread" : "Chat")
+        ScribbleLabels.identify(transcript, prefix + ".transcript", label: "Conversation")
+        ScribbleLabels.identify(composerCard, prefix + ".composerCard", label: "Message composer")
+        ScribbleLabels.identify(composerCard.textView, prefix + ".composer", label: "Message")
+        ScribbleLabels.identify(composerCard.sendButton, prefix + ".send", label: "Send")
+        ScribbleLabels.identify(composerCard.stopButton, prefix + ".stop", label: "Stop")
+        ScribbleLabels.identify(waitingLabel, prefix + ".waiting", label: "Waiting messages")
+        ScribbleLabels.identify(emptyLabel, prefix + ".empty")
+        // Files stay on the Mac they are on, and the agent and model are that chat's own.
+        composerCard.addButton.isHidden = true
+        composerCard.textView.delegate = self
+        composerCard.textView.onSubmit = { [weak self] in self?.sendPressed() }
+        composerCard.sendButton.target = self
+        composerCard.sendButton.action = #selector(sendPressed)
+        composerCard.stopButton.target = self
+        composerCard.stopButton.action = #selector(stopPressed)
+        waitingLabel.lineBreakMode = .byTruncatingTail
+        emptyLabel.alignment = .center
+        transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
+        transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
+        transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
+        [transcript, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
+        observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
+            let key = note.userInfo?["chat"] as? UUID, change = note.userInfo?["change"] as? RemoteChatChange
+            let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated {
+                guard let self, let link = self.link, sender == ObjectIdentifier(link), key == self.place?.chat else { return }
+                self.follow(change)
+            }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    isolated deinit {
+        observer.map(NotificationCenter.default.removeObserver)
+        ticking?.invalidate()
+        if isWatching, let chat = place?.chat { link?.unwatch(chat) }
+    }
+
+    // MARK: What it shows
+
+    func show(_ place: Place?, link: RemoteMachineLink?) {
+        let changed = place != self.place || link !== self.link
+        // The coordinator that was just started is the chat the person is writing in: nothing they typed goes.
+        let isSameChat = place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
+        if changed {
+            if !isSameChat, let old = self.place {
+                drafts[old.chat ?? old.project] = composerCard.textView.string
+                composerCard.textView.string = place.flatMap { drafts[$0.chat ?? $0.project] } ?? ""
+                composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
+                sending = []
+            }
+            stopWatching()
+            self.place = place
+            self.link = link
+            shown = nil
+            turn = nil
+            setCard(nil)
+            startWatching()
+        }
+        if changed { follow(nil) } else { refreshState() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Off screen, that Mac needn't send it.
+        if window == nil { stopWatching() } else { startWatching(); follow(nil) }
+    }
+
+    private func startWatching() {
+        guard !isWatching, window != nil, let chat = place?.chat, let link else { return }
+        isWatching = true
+        link.watch(chat)
+    }
+
+    private func stopWatching() {
+        ticking?.invalidate()
+        ticking = nil
+        guard isWatching else { return }
+        isWatching = false
+        if let chat = place?.chat { link?.unwatch(chat) }
+    }
+
+    /// `change`: from what is shown to what the link has now; nil: all of it.
+    private func follow(_ change: RemoteChatChange?) {
+        let old = shown
+        shown = place?.chat.flatMap { link?.chats[$0] }
+        guard let shown else {
+            // Between two connections what was there stays; a chat that is gone doesn't.
+            if let old, let chat = place?.chat, link?.gone.contains(chat) != true { self.shown = old } else { transcript.reload([]) }
+            return refreshState()
+        }
+        transcript.hidesRelays = !shown.state.isCoordinator
+        var entries = shown.entries.map { RemoteIn.entry($0) }
+        if shown.isCut {
+            // Its own number: no entry has a negative one.
+            entries.insert(AgentPaneEntry(id: -1, kind: .notice(text: "Earlier messages are on \(link?.name ?? "that Mac").", isProblem: false)), at: 0)
+        }
+        let lead = shown.isCut ? 1 : 0
+        let key = ObjectIdentifier(self)
+        if let change, let old, change.dropped == nil, change.isCut == nil, old.revision == change.revision - 1 {
+            if let from = change.from, from + lead < transcript.rows.count, entries.count < transcript.rows.count {
+                reload(entries, key, staysPut: true)
+            } else if let from = change.from {
+                transcript.apply(entries, changed: IndexSet(integersIn: min(from + lead, entries.count)..<entries.count))
+            } else if change.grew != nil {
+                transcript.apply(entries, changed: IndexSet(integer: entries.count - 1))
+            }
+        } else {
+            reload(entries, key, staysPut: old?.id == shown.id)
+        }
+        refreshState()
+    }
+
+    /// `staysPut`: it is the same chat, so someone reading further up isn't taken to its end.
+    private func reload(_ entries: [AgentPaneEntry], _ key: ObjectIdentifier, staysPut: Bool) {
+        let height = transcript.documentView?.frame.height ?? 0
+        let below = height - transcript.contentView.documentVisibleRect.maxY
+        transcript.reload(entries, chat: key)
+        guard staysPut, height > 0, below > 24, let document = transcript.documentView else { return transcript.scrollToBottom() }
+        let y = max(0, document.frame.height - below - transcript.contentView.bounds.height)
+        transcript.contentView.scroll(to: NSPoint(x: 0, y: y))
+        transcript.reflectScrolledClipView(transcript.contentView)
+    }
+
+    private var isOn: Bool { link?.isOn ?? false }
+
+    /// The box, the card, the working line: what stands around the entries.
+    func refreshState() {
+        let state = shown?.state, name = link?.name ?? "that Mac"
+        let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false
+        let closed = isGone ? "This chat isn\u{2019}t on \(name) any more." : state?.closed
+        let agent = state?.agentName ?? "the project\u{2019}s coordinator"
+        composerCard.textView.placeholder = !isOn ? "You can send again when \(name) is back" : closed ?? "Write to \(agent) on \(name)"
+        composerCard.isArchivedOff = closed != nil
+        composerCard.sendButton.isEnabled = isOn && closed == nil
+        composerCard.stopButton.isEnabled = isOn
+        let isRunning = state?.turnSeconds != nil
+        composerCard.isTurnRunning = isRunning
+        composerCard.offersSendWhileRunning = isRunning && !composerCard.textView.string.isEmpty
+        emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
+        emptyLabel.stringValue = isGone ? closed ?? "" : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
+            : isOn ? "Loading\u{2026}" : "\(name) isn\u{2019}t reachable, so this chat can\u{2019}t be shown."
+        let waiting = (state?.waiting ?? []).map { "Waits: \($0)" } + sending.map { "Sending: \($0.text)" }
+        waitingLabel.stringValue = waiting.map { AgentAttentionCaption.singleLine($0, limit: 200) }.joined(separator: "\n")
+        waitingLabel.maximumNumberOfLines = max(1, waiting.count)
+        waitingLabel.isHidden = waiting.isEmpty
+        if isRunning, let state {
+            if turn == nil || turn?.number != state.turn { turn = (state.turn, Date().addingTimeInterval(-min(max(0, state.turnSeconds ?? 0), 864_000))) }
+        } else {
+            turn = nil
+        }
+        refreshWorking()
+        refreshCard()
+        needsLayout = true
+    }
+
+    private func refreshWorking() {
+        let status = shown?.state.status
+        if !isOn {
+            transcript.setWorking(phrase: nil, seconds: nil)
+        } else if shown?.state.ask != nil {
+            transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
+        } else if status == "waiting" {
+            transcript.setWorking(phrase: "waiting for a free slot", seconds: nil, waiting: true)
+        } else if let turn {
+            transcript.setWorking(phrase: "working", seconds: max(0, Int(Date().timeIntervalSince(turn.began))))
+        } else {
+            transcript.setWorking(phrase: nil, seconds: nil)
+        }
+        let ticks = isOn && turn != nil && shown?.state.ask == nil && window != nil
+        if ticks, ticking == nil {
+            ticking = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshWorking() } }
+        } else if !ticks {
+            ticking?.invalidate()
+            ticking = nil
+        }
+    }
+
+    // MARK: Questions
+
+    private func refreshCard() {
+        guard let state = shown?.state, let ask = state.ask, isOn else { return setCard(nil) }
+        // The same question keeps its card: the person may be in the middle of it.
+        guard card?.request.id != ask.id else { return }
+        let request = RemoteIn.ask(ask), id = ask.id
+        let new: AgentPanePermissionCard
+        if let question = request.question {
+            let asked = AgentPaneQuestionCard(request: request, question: question, agentName: state.agentName, logo: AgentBrandLogo.forAgent(state.agent))
+            asked.onMove = { [weak self] way, _ in self?.answer(id) { press, chat in .move(id: press, chat: chat, request: id, back: way == .back) } }
+            asked.onStop = { [weak self] in self?.stopPressed() }
+            asked.onWords = { [weak self] words in self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: nil, words: words) } }
+            new = asked
+        } else {
+            new = AgentPanePermissionCard(request: request, agentName: state.agentName)
+        }
+        new.onAnswer = { [weak self] option in self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: option, words: nil) } }
+        setCard(new)
+    }
+
+    private func setCard(_ new: AgentPanePermissionCard?) {
+        guard card != nil || new != nil else { return }
+        let responder = window?.firstResponder as? NSView
+        let hadKeyboard = responder.map { view in view.isDescendant(of: composerCard) || (card.map { view.isDescendant(of: $0) } ?? false) } ?? false
+        card?.removeFromSuperview()
+        card = new
+        questionTakesBox = new is AgentPaneQuestionCard && !composerCard.hasContent
+        if let new { addSubview(new) }
+        needsLayout = true
+        guard hadKeyboard else { return }
+        layoutSubtreeIfNeeded()
+        if let asked = new as? AgentPaneQuestionCard, questionTakesBox { window?.makeFirstResponder(asked.keyboardTarget) }
+        else if !composerCard.isHidden { window?.makeFirstResponder(composerCard.textView) }
+    }
+
+    /// One answer for each card: it stands still until that Mac says what came of it.
+    private func answer(_ request: String, _ make: @escaping (String, UUID) -> RemoteRequest) {
+        guard card?.request.id == request else { return }
+        (card as? AgentPaneQuestionCard)?.isSettled = true
+        card?.alphaValue = 0.6
+        press(make) { [weak self] problem in
+            guard let self, problem != nil, self.card?.request.id == request else { return }
+            // It still waits there: a fresh card.
+            self.setCard(nil)
+            self.refreshCard()
+        }
+    }
+
+    // MARK: What the person does
+
+    private func press(_ make: @escaping (String, UUID) -> RemoteRequest, done: ((String?) -> Void)? = nil) {
+        guard let chat = place?.chat, let link else { return }
+        link.press({ make($0, chat) }) { [weak self] problem in
+            if let problem { self?.onNotice?(problem) }
+            done?(problem)
+        }
+    }
+
+    @objc private func sendPressed() {
+        let text = composerCard.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, isOn, composerCard.sendButton.isEnabled, let place, let link else { return }
+        guard text.count <= RemoteWire.maxMessageCharacters else {
+            onNotice?("That message is too long to send to another Mac.")
+            return
+        }
+        let mine = UUID()
+        sending.append((mine, text))
+        composerCard.textView.string = ""
+        composerCard.textView.didChangeText()
+        link.press({ .send(id: $0, project: place.project, chat: place.chat, text: text) }) { [weak self] problem in
+            guard let self else { return }
+            self.sending.removeAll { $0.id == mine }
+            if let problem {
+                self.onNotice?(problem)
+                let isHere = self.place?.project == place.project && self.place?.isCoordinator == place.isCoordinator
+                    && (place.chat == nil || self.place?.chat == place.chat)
+                // Nothing typed is ever lost: back in the box it came from, before what was typed since.
+                if isHere {
+                    let now = self.composerCard.textView.string
+                    self.composerCard.textView.string = now.isEmpty ? text : text + "\n" + now
+                } else {
+                    let key = place.chat ?? place.project
+                    self.drafts[key] = [text, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                }
+            }
+            self.refreshState()
+        }
+        refreshState()
+        transcript.scrollToBottom()
+    }
+
+    @objc private func stopPressed() { press { id, chat in .stop(id: id, chat: chat) } }
+
+    private func pressed(_ card: AgentPaneCard, _ action: String) {
+        func open(_ thread: UUID?) { if let thread { onOpenThread?(thread) } }
+        func send() { press { id, chat in .card(id: id, chat: chat, card: card.id, action: action, words: nil) } }
+        switch card.kind {
+        case .permission(let thread, _, _, _, _, _, _):
+            ["allowOnce", "allowAlways", "deny"].contains(action) ? send() : open(thread)
+        case .question(let thread, _, _, _, _):
+            action.hasPrefix("choice.") || action == AgentChatQuestion.skipID ? send() : open(thread)
+        case .plan: send()
+        case .projectServers: if action == "use" || action == "decline" { send() }
+        case .away:
+            if action.hasPrefix(AwaySummaryRow.threadAction) { open(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count)))) }
+        case .artifact: onNotice?("That is on \(link?.name ?? "the other Mac"). Open it there.")
+        case .catchUp, .reportedBack, .answered: break
+        case .threadStarted, .asked, .forwarded, .report, .ended: open(card.thread)
+        }
+    }
+
+    private func openLink(_ url: URL) {
+        if let key = AgentPaneThreadRefs.key(in: url) { onOpenThread?(key) } else { onOpenLink?(url) }
+    }
+
+    func focus() {
+        if let asked = card as? AgentPaneQuestionCard, questionTakesBox { window?.makeFirstResponder(asked.keyboardTarget) }
+        else if composerCard.window != nil, !composerCard.isHidden { window?.makeFirstResponder(composerCard.textView) }
+    }
+
+    var hasKeyboard: Bool { (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false }
+
+    func textDidChange(_ notification: Notification) {
+        composerCard.offersSendWhileRunning = composerCard.isTurnRunning && !composerCard.textView.string.isEmpty
+        composerCard.needsLayout = true
+        needsLayout = true
+    }
+
+    // MARK: Layout
+
+    static let maxColumn: CGFloat = 880
+
+    override func layout() {
+        super.layout()
+        let margin: CGFloat = bounds.width > 560 ? 40 : 14
+        let width = max(60, min(bounds.width - 2 * margin, Self.maxColumn)), x = floor((bounds.width - width) / 2)
+        var bottom = bounds.height - 12
+        let question = card as? AgentPaneQuestionCard
+        let boxIsTaken = questionTakesBox && question != nil
+        composerCard.isHidden = boxIsTaken || place == nil
+        question?.standsForBox = boxIsTaken
+        if !composerCard.isHidden {
+            let height = composerCard.height(forWidth: width)
+            composerCard.frame = NSRect(x: x, y: bottom - height, width: width, height: height)
+            bottom -= height + 8
+        }
+        if !waitingLabel.isHidden {
+            let height = AgentPaneRowView.textHeight(waitingLabel, width: width - 12)
+            waitingLabel.frame = NSRect(x: x + 6, y: bottom - height, width: width - 12, height: height)
+            bottom -= height + 6
+        }
+        if let question {
+            let margins = AgentPaneQuestionCard.margins
+            let wide = width + margins.left + margins.right
+            let height = min(question.height(forWidth: wide), max(120, bottom) + margins.bottom)
+            question.frame = NSRect(x: x - margins.left, y: bottom + margins.bottom - height, width: wide, height: height)
+            bottom = question.frame.minY
+        } else if let card {
+            let height = card.height(forWidth: width)
+            card.frame = NSRect(x: x, y: bottom - height, width: width, height: height)
+            bottom -= height + 8
+        }
+        transcript.column = .init(x: x, width: width)
+        transcript.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom))
+        let lines = AgentPaneRowView.textHeight(emptyLabel, width: min(width, 380))
+        emptyLabel.frame = NSRect(x: floor((bounds.width - min(width, 380)) / 2), y: max(12, bottom * 0.4), width: min(width, 380), height: lines)
+    }
+}

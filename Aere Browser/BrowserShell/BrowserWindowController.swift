@@ -83,6 +83,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     /// (Learn Aere) The Learn Aere tab, Cue's card and the five moves (BrowserWindowController+Learn).
     let learn = LearnWindowState()
+    /// (Your Machines) The page of a project on another Mac (BrowserWindowController+Remote).
+    let remote = RemoteWindowState()
     /// (Tips from Cue) What was noticed here and the tip that waits or shows (BrowserWindowController+Tips).
     let tips = TipWindowState()
     let commandBar = CommandBarController()
@@ -424,6 +426,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
+        installRemoteProjects()  // (Your Machines) BrowserWindowController+Remote.swift
         rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
         // (Decisions 2026-12-13) The tag's Pause / Resume / Try Again.
         rootView.downloadTag.onAction = { [weak self] action, id in
@@ -1036,7 +1039,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
-        if hasAgentPaneController, agentPaneController.escapePressed() { return true }
+        // (2026-12-22) Not one that is out of sight behind another Mac's project.
+        if hasAgentPaneController, !isShowingRemoteProject, agentPaneController.escapePressed() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
         if askCopyCardTakesEscape, dismissAskCopyCard() { return true }
@@ -1061,6 +1065,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if rootView.overlay == nil {
             if closeTip() || closeShowMe() { return true }
             if isShowingLearn, learnPage.escape() { return true }
+            if isShowingRemoteProject, remotePage.back() { return true }
         }
         // (M12f) Esc in a card's form (an address, a password, a Flight Path, a profile's name) goes back to the list; a
         // second Esc closes the card.
@@ -1856,6 +1861,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.container.suppressNextTabBlend = true
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
+        } else if isShowingRemoteProject {
+            // (Your Machines) A project of another Mac, in the place of this Mac's chat.
+            rootView.container.show(easel: remotePage)
         } else if showsChat, let chat = agentPaneController.view {
             // (2026-12-12) The agent chat as a tab fills the card like an Easel (over a split too). (Flip side) On a
             // project's Agents side, with the pages its agent opened in a column beside it.
@@ -1925,7 +1933,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         } else {
             titleBinding = nil
             if !privateLock.isLocked {
-                window?.title = showsLearn ? "Learn Aere" : workspace.isPractice ? "Practice" : isIncognito ? "Aere — Private" : "Aere"
+                window?.title = isShowingRemoteProject ? remotePage.title : showsLearn ? "Learn Aere" : workspace.isPractice ? "Practice" : isIncognito ? "Aere — Private" : "Aere"
             }
         }
     }
@@ -1939,6 +1947,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     private func focusContentInFront() {
         guard let window else { return }
+        if isShowingRemoteProject { return remotePage.focus() }
         if isShowingAgentChat { return agentPaneController.focusLastComposer() }
         if isShowingLearn {
             window.makeFirstResponder(learnPage.searchField)
@@ -3369,6 +3378,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         endTidyTitles()
         endTips()
         endLearn()
+        endRemoteProjects()
         // (M15a QA, #309) A Space-look fade still running ends with the window (its timer would outlive it).
         rootView.colorTransition.finish()
         // (#470) A slide between Spaces still running ends with the window (display link, overlays, preview).
@@ -3427,6 +3437,14 @@ extension BrowserWindowController: BrowserShortcutHandling {
         // (Easel canvas round) An Easel has no page: a key about the page does nothing, quietly (no beep, no notice).
         // (2026-12-12) ⌘W over the agent chat tab closes the chat, never the page hidden under it. (2026-12-16) On the
         // Agents side a plain chat closes for real (it leaves the sidebar's Chats; nothing is deleted).
+        // (Your Machines) ⌘W, ⌘[: the thread closes, then the page.
+        if isShowingRemoteProject, rootView.overlay == nil {
+            if case .closeTab = shortcut {
+                if !remotePage.back() { leaveRemoteProject() }
+                return true
+            }
+            if case .back = shortcut { _ = remotePage.back(); return true }
+        }
         if case .closeTab = shortcut, isShowingAgentChat, rootView.overlay == nil {
             if !showsProjectPage, hasAgentPaneController, agentPaneController.closeShownChat() { return true }
             // (Managing things) The innermost thing closes first: an open artifact, then a thread (back to the project's
@@ -3613,6 +3631,8 @@ extension BrowserWindowController {
 
     /// Adds the chat's row (if needed) and shows the chat in the page card over the current selection.
     func showAgentChatTab() {
+        // (Your Machines) A chat of this Mac comes to the front.
+        leaveRemoteProject()
         agentChatTabOpen = true
         agentChatIsFront = true
         learn.isFront = false

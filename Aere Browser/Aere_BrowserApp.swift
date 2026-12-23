@@ -5,6 +5,7 @@
 //  Created by Sanskar Thapa on 12/2/26.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import Observation
@@ -643,6 +644,8 @@ final class AereAppController {
         ArtifactDeletion.finishAllForQuit()
         // (2026-12-16) Deleted chats still in their Undo time are forgotten now; their agents are asked at the next launch.
         AgentChatRemoval.finishAllForQuit()
+        RemoteHost.shared.endAll(.quitting)
+        RemoteMachines.shared.endAll()
         endAgentsForTermination()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
         // ended (nothing writes in their copies any more), and waited for (their files go on background queues).

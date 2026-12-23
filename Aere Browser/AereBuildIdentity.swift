@@ -104,6 +104,11 @@ nonisolated struct AereBuildIdentity: Sendable, Equatable {
         isDev ? "\(bundleIdentifier).project-tools." : "com.sanskarthapa.Aere-Browser.project-tools."
     }
 
+    /// (Your Machines, 2026-12-22) The same for the keys this Mac is known by on the person's other Macs (`RemoteKeyStore`).
+    var machineKeychainService: String {
+        isDev ? "\(bundleIdentifier).machines" : "com.sanskarthapa.Aere-Browser.machines"
+    }
+
     /// (M18) The agent socket for a storage root: `<storage root>/Agents/aere.sock`, or, when that is longer than a Unix
     /// socket path may be (103 bytes), `<per-user temp dir>/aere-<hash>.sock` (`AgentSocketPath`). The storage root
     /// already differs per Release / Dev / slot and per `--ui-testing` session (`/tmp/aere-uitest-<id>/`), so tests

@@ -104,6 +104,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [a project's instructions](features/project-instructions.md) ·
 [the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
+[projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

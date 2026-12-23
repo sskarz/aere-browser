@@ -54,6 +54,7 @@ usage: aere mcp                           run the MCP server on stdin/stdout (fo
   close                               help
   <ref>: one from read (b7), or a name: Save, 'button "Save"', '"Edit" in "Order 7"'
        aere script <file.js|-> | -e '<code>' [--timeout S]   several commands in one go (aere script --help)
+       aere devices allow             lets the Mac that is asking right now open this Mac's projects
        aere --version | --socket-path, and --socket <path> before anything else
 exit codes: 0 ok, 1 tool error, 2 not allowed, 3 Aere unreachable, 64 usage
 
@@ -85,5 +86,12 @@ if arguments.first == "project-tool", arguments.count == 2 {
 }
 if arguments.first == "script" {
     HelperScript.run(argv: Array(arguments.dropFirst()), socketPath: socketPath)
+}
+// (Your Machines) Only another Mac's Aere runs this one, over SSH; not in the usage.
+if arguments == ["attach"] {
+    HelperAttach.run(socketPath: socketPath)
+}
+if arguments.first == "devices" {
+    HelperDevices.run(argv: Array(arguments.dropFirst()), socketPath: socketPath)
 }
 HelperCLI.run(argv: arguments, socketPath: socketPath)
