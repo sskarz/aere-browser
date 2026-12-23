@@ -69,6 +69,25 @@ final class ProjectSharedToolsUnitTests: AereUnitTestCase {
         return try XCTUnwrap(AgentToolsServices.makeHarness(kind, program: program, runner: recorder.runner))
     }
 
+    /// (Play-test) With all four agents the line is longer than the row: it wraps, nothing is cut off.
+    @MainActor func testTheAgentsOfAMovableToolAreNeverCutOff() {
+        func row(_ kinds: [AgentPaneAgentKind]) -> ProjectMovableToolRowView {
+            let server = AgentToolsOwnServer(server: AgentToolsServer(name: "thimble", target: "", isRemote: false, scope: .everywhere))
+            let row = ProjectMovableToolRowView(ProjectSharedTool(name: "thimble", owners: kinds.map { .init(kind: $0, server: server) }),
+                                                index: 0, target: NSObject(), action: Selector(("move")))
+            row.frame = NSRect(x: 0, y: 0, width: 400, height: row.height(width: 400))
+            row.layoutSubtreeIfNeeded()
+            return row
+        }
+        let one = row([.claude]), all = row([.claude, .codex, .opencode, .antigravity])
+        XCTAssertEqual(one.lineLabel.frame.height, 15)
+        XCTAssertGreaterThan(all.frame.height, one.frame.height)
+        let needed = all.lineLabel.sizeThatFits(NSSize(width: all.lineLabel.frame.width, height: 1_000))
+        XCTAssertGreaterThanOrEqual(all.lineLabel.frame.height, needed.height)
+        XCTAssertLessThanOrEqual(all.lineLabel.frame.maxX, all.moveButton.frame.minX)
+        XCTAssertLessThanOrEqual(all.lineLabel.frame.maxY, all.bounds.maxY)
+    }
+
     func testEachAgentsOwnServersAreReadWithoutStartingThem() async throws {
         let recorder = AgentToolsUnitTests.Recorder()
         try write(#"""

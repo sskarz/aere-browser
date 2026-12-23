@@ -1005,8 +1005,9 @@ def cx_thread(entry, with_turns):
                 {"type": "localImage", "path": "/tmp/x.png"}]}]
             if t.get("tool"):
                 items.append({"type": "commandExecution", "id": "c%d" % i, "command": "ls", "cwd": "/", "status": "completed"})
-            if t.get("agent"):
-                items.append({"type": "agentMessage", "id": "a%d" % i, "text": t["agent"]})
+            said = t.get("agent") or []  # a list: several messages in one turn
+            for n, words in enumerate(said if isinstance(said, list) else [said]):
+                items.append({"type": "agentMessage", "id": "a%d-%d" % (i, n), "text": words})
             turns.append({"id": "turn-h%d" % i, "status": "completed", "items": items})
     first = (entry.get("turns") or [{}])[0].get("user", "")
     return {"id": entry["id"], "preview": entry.get("preview") or first, "name": entry.get("name"), "cwd": entry.get("cwd") or "/",

@@ -6227,7 +6227,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 
 ### 2351. A program that connected to the agent socket and hung up at once ended Aere (2026-12-22)
 - **Area:** Agent bridge, the listening socket
-- **Symptom:** Aere was gone, without a crash report or a question. launchd's log said "exited due to SIGPIPE". Every program of the same user could cause it by connecting to `aere.sock` and closing at once.
+- **Symptom:** Aere was gone, without a crash report or a question. launchd's log said "exited due to SIGPIPE". Every program of the same user could cause it by connecting to `aere.sock` and closing at once. An earlier test copy that ended with "signal pipe" fits this cause too.
 - **Root Cause:** `SO_NOSIGPIPE` was set on the accepted socket. macOS refuses that (EINVAL) once the other side has hung up, as does `F_SETNOSIGPIPE`, so the first answer raised SIGPIPE.
 - **Files / Symbols:** `AgentBridgeListener.start`.
 - **Fix / Mitigation:** The listening socket has `SO_NOSIGPIPE`, and accepted sockets inherit it. Lesson: set it on the listener, and look at launchd's log when an app is gone without a crash report.
@@ -6248,3 +6248,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `startThreadFromPanel`, `ProjectThreadsPanel.returnNewThread`, `ProjectNewThreadCard.fill`.
 - **Fix / Mitigation:** After a refusal the card is back with the words and the agent, unless something else has been typed in it since. Lesson: what a person typed outlives a refusal.
 - **Verification:** `AgentPaneE2ETests.testARefusedThreadGivesItsWordsBack`.
+
+### 2354. A reopened Codex chat ran its messages together (2026-12-22)
+- **Area:** Agent chats, Codex, reopening
+- **Symptom:** After a relaunch a chat read "I'll send both questions together.Cat or dog?" and "ColdOK".
+- **Root Cause:** The replay sent each `agentMessage` as a chunk of one answer, with nothing between two in a row. Live, a step or a card stood between them, and the replay leaves those out.
+- **Files / Symbols:** `CodexAppServerClient.replay`.
+- **Fix / Mitigation:** A message that follows another one of the agent's begins a new paragraph.
+- **Verification:** `AgentPaneUnitTests.testAReopenedCodexChatKeepsItsMessagesApart`.

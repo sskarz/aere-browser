@@ -187,7 +187,7 @@ final class ProjectMovableToolRowView: FlippedDrawnView {
     let tool: ProjectSharedTool
     let moveButton: ScribbleNSButton
     private let nameLabel: NSTextField
-    private let lineLabel: NSTextField
+    let lineLabel: NSTextField
     /// Why it can't move, or didn't.
     let problemLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
 
@@ -203,7 +203,10 @@ final class ProjectMovableToolRowView: FlippedDrawnView {
         setAccessibilityValue(lineLabel.stringValue)
         moveButton.setAccessibilityLabel("Move \(tool.name) here")
         nameLabel.lineBreakMode = .byTruncatingTail
-        lineLabel.lineBreakMode = .byTruncatingTail
+        // With all four agents the line needs a second row.
+        lineLabel.lineBreakMode = .byWordWrapping
+        lineLabel.maximumNumberOfLines = 3
+        lineLabel.cell?.wraps = true
         problemLabel.lineBreakMode = .byWordWrapping
         problemLabel.maximumNumberOfLines = 4
         problemLabel.cell?.wraps = true
@@ -225,16 +228,22 @@ final class ProjectMovableToolRowView: FlippedDrawnView {
         problemLabel.stringValue.isEmpty ? 0 : ceil(problemLabel.sizeThatFits(NSSize(width: width, height: 90)).height) + 2
     }
 
-    func height(width: CGFloat) -> CGFloat { 42 + problemHeight(width) + 6 }
+    /// The width beside the button, and how tall the line is there.
+    private func line(_ width: CGFloat) -> (width: CGFloat, height: CGFloat) {
+        let beside = max(0, width - (moveButton.isHidden ? 0 : moveButton.intrinsicContentSize.width + 10))
+        return (beside, max(15, ceil(lineLabel.sizeThatFits(NSSize(width: beside, height: 60)).height)))
+    }
+
+    func height(width: CGFloat) -> CGFloat { 27 + line(width).height + problemHeight(width) + 6 }
 
     override func layout() {
         super.layout()
         let size = moveButton.intrinsicContentSize
         moveButton.frame = NSRect(x: bounds.width - size.width, y: 3, width: size.width, height: size.height)
-        let width = bounds.width - (moveButton.isHidden ? 0 : size.width + 10)
-        nameLabel.frame = NSRect(x: 0, y: 3, width: width, height: 18)
-        lineLabel.frame = NSRect(x: 0, y: 21, width: width, height: 15)
-        problemLabel.frame = NSRect(x: 0, y: 39, width: bounds.width, height: problemHeight(bounds.width))
+        let line = line(bounds.width)
+        nameLabel.frame = NSRect(x: 0, y: 3, width: line.width, height: 18)
+        lineLabel.frame = NSRect(x: 0, y: 21, width: line.width, height: line.height)
+        problemLabel.frame = NSRect(x: 0, y: 24 + line.height, width: bounds.width, height: problemHeight(bounds.width))
     }
 }
 

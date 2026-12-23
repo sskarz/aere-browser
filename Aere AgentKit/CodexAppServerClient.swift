@@ -428,9 +428,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private func replay(_ rawTurns: Any?) {
         guard let turns = rawTurns as? [[String: Any]] else { return }
         let items = turns.flatMap { ($0["items"] as? [[String: Any]]) ?? [] }.suffix(Self.maxReplayItems)
+        // (Play-test, #2354) Two of the agent's messages in a row are two paragraphs, not one run of words.
+        var followsReply = false
         for item in items {
             switch item["type"] as? String {
             case "userMessage":
+                followsReply = false
                 let parts = ((item["content"] as? [[String: Any]]) ?? []).compactMap { part -> String? in
                     guard (part["type"] as? String) == "text", let text = part["text"] as? String, !text.isEmpty else { return nil }
                     return text
@@ -441,7 +444,10 @@ public actor CodexAppServerClient: AgentChatClient {
                     continuation.yield(.userMessageChunk(AgentChatAsked.readable(text) ?? text))
                 }
             case "agentMessage":
-                if let text = item["text"] as? String, !text.isEmpty { continuation.yield(.messageChunk(text)) }
+                if let text = item["text"] as? String, !text.isEmpty {
+                    continuation.yield(.messageChunk(followsReply ? "\n\n" + text : text))
+                    followsReply = true
+                }
             default:
                 break
             }
