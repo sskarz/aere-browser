@@ -38,8 +38,9 @@ extension AgentPaneE2ETests {
         return (controller, window, space, keys, base)
     }
 
+    /// Every version in the same place, as in a repository: a plugin from another place is not an update of this one.
     private func makePlugin(_ version: String, in base: URL) throws -> URL {
-        let folder = base.appendingPathComponent("acme-\(version)", isDirectory: true)
+        let folder = base.appendingPathComponent("acme", isDirectory: true)
         let files = [
             ".claude-plugin/plugin.json": #"{"name": "acme", "version": "\#(version)", "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo hello"}]}]}}"#,
             ".mcp.json": #"{"mcpServers": {"acme": {"type": "http", "url": "https://mcp.acme.example/mcp", "headers": {"Authorization": "Bearer ${ACME_TOKEN}"}}}}"#,
@@ -62,9 +63,9 @@ extension AgentPaneE2ETests {
         let rig = paneRig()
         rig.launcher.claudeKeepsSessions()
         let (controller, window, space, keys, base) = try marketProject("Community")
-        let first = try makePlugin("1.0", in: base), second = try makePlugin("2.0", in: base)
+        let folder = try makePlugin("1.0", in: base)
         let other = card("notes", "Notes", "Keeps notes", base.appendingPathComponent("gone", isDirectory: true), version: "1", installs: 5)
-        ProjectMarketplace.testLists = [[card("acme", "Acme", "Reads and writes tickets", first, version: "1.0"), other]]
+        ProjectMarketplace.testLists = [[card("acme", "Acme", "Reads and writes tickets", folder, version: "1.0"), other]]
         let coordinator = try await paneCoordinator(controller, space.id, message: "Hello")
         controller.showProjectContext()
         controller.refreshProjectDesk()
@@ -139,7 +140,8 @@ extension AgentPaneE2ETests {
         XCTAssertFalse("\(options)".contains("secret-token"))
 
         // A newer version: the row says so, and the key stays.
-        ProjectMarketplace.testLists = [[card("acme", "Acme", "Reads and writes tickets", second, version: "2.0"), other]]
+        _ = try makePlugin("2.0", in: base)
+        ProjectMarketplace.testLists = [[card("acme", "Acme", "Reads and writes tickets", folder, version: "2.0"), other]]
         ProjectMarketplace.shared.load()
         controller.refreshProjectDesk()
         XCTAssertTrue(context.pluginRows[0].item.hasUpdate)
