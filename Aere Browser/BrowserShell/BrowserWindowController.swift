@@ -2791,7 +2791,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return
         }
         commandBar.dismiss()
-        let card = SpaceDeleteCard(name: space.name, isEmpty: !workspace.items.values.contains { $0.spaceID == id })
+        let card = SpaceDeleteCard(name: space.name, isEmpty: !workspace.items.values.contains { $0.spaceID == id },
+                                   isSynced: SyncCenter.shared.map { $0.isOn && $0.parts.contains(.sidebar) } ?? false)
         card.onDelete = { [weak self] in
             guard let self else { return }
             try? self.workspace.deleteSpace(id)

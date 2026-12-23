@@ -1909,6 +1909,15 @@ struct BrowserCommands: Commands {
 struct Aere_BrowserApp: App {
     @NSApplicationDelegateAdaptor(AereAppDelegate.self) private var appDelegate
 
+    init() {
+        // The release script asks the finished app: macOS doesn't start one that isn't signed right. Before any data is opened.
+        guard CommandLine.arguments.dropFirst() == ["--version"] else { return }
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "?", build = info["CFBundleVersion"] as? String ?? "?"
+        print("\(version) (\(build))\(CloudKitSyncTransport.isAvailable ? ", with Sync" : "")")
+        exit(0)
+    }
+
     var body: some Scene {
         // Browser windows are AppKit (BrowserWindowController), opened by the app delegate. SwiftUI supplies
         // the standard menu bar (App/Edit/Window/Help — Edit is what makes ⌘C/⌘V work in pages and fields)

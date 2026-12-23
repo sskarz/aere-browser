@@ -795,11 +795,12 @@ final class SpaceDeleteCard: OverlayCardView {
     private(set) var cancelButton: ScribbleNSButton!
     var onDelete: (() -> Void)?
 
-    init(name: String, isEmpty: Bool) {
-        message = ScribbleLabels.body(isEmpty ? "“\(name)” is empty. It goes with its colour and settings. This can’t be undone."
-                                          : "“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and "
-                                              + "Sketchbooks) will be deleted. This can’t be undone.", size: 12.5)
-        message.maximumNumberOfLines = 4
+    /// `isSynced`: the person's other Macs lose it too.
+    init(name: String, isEmpty: Bool, isSynced: Bool) {
+        let what = isEmpty ? "“\(name)” is empty. It goes with its colour and settings"
+            : "“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and Sketchbooks) will be deleted"
+        message = ScribbleLabels.body("\(what)\(isSynced ? ", here and on your other Macs" : ""). This can’t be undone.", size: 12.5)
+        message.maximumNumberOfLines = 5
         message.lineBreakMode = .byWordWrapping
         super.init(identifier: "aere.spaceDeleteCard", title: "Delete Space?")
         deleteButton = .make("Delete", identifier: "aere.spaceDeleteConfirm", style: .primary, target: self,
