@@ -55,8 +55,13 @@ final class CloudKitSyncTransport: SyncTransport {
     private var failures = 0
     private var round: Task<Void, Never>?
     private var asksAgain = false
-    /// A round is asking the engine, and reads the zone right after.
+    /// A round is asking what is new, and sends right after.
     private var isAsking = false
+    /// A round is sending. The engine also sends by itself, at once after a launch; without having read the zone before, that
+    /// could put this Mac's things into a copy that another Mac made anew.
+    private var isSending = false
+    /// This round has read the zone, and it is the copy this Mac belongs to.
+    private var didRead = false
     /// Goes up when a round is left to end by itself, because sync stopped.
     private var roundNumber = 0
     private var later: Task<Void, Never>?
@@ -141,7 +146,7 @@ final class CloudKitSyncTransport: SyncTransport {
         // iCloud's word that another Mac changed something comes as a push, and an app has to ask macOS for those itself (Apple's
         // QA1917). They are silent, so nobody is asked for permission. The Mac that made a change doesn't get one.
         NSApp?.registerForRemoteNotifications()
-        changesAreWaiting()
+        listWaiting()
         let network = NWPathMonitor()
         network.pathUpdateHandler = { [weak self] path in
             let isOffline = path.status == .unsatisfied
@@ -174,6 +179,7 @@ final class CloudKitSyncTransport: SyncTransport {
         roundNumber += 1
         asksAgain = false
         isAsking = false
+        isSending = false
     }
 
     private func networkChanged(isOffline: Bool) {
@@ -181,6 +187,7 @@ final class CloudKitSyncTransport: SyncTransport {
         self.isOffline = isOffline
         // What was asked without a connection says nothing about iCloud.
         if case .failed = refusal { refusal = nil }
+        failures = 0
         tell()
         if !isOffline { syncSoon() }
     }
@@ -190,10 +197,17 @@ final class CloudKitSyncTransport: SyncTransport {
     private func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: Self.zoneID) }
 
     func changesAreWaiting() {
-        guard let engine, let owner else { return }
+        if listWaiting(), !isAsking { syncSoon() }
+    }
+
+    /// Tells the engine what waits. True: something new does.
+    @discardableResult
+    private func listWaiting() -> Bool {
+        guard let engine, let owner else { return false }
         let known = Set(engine.state.pendingRecordZoneChanges)
         let new = owner.recordsToSend().filter { !held.contains($0.name) }.map { CKSyncEngine.PendingRecordZoneChange.saveRecord(recordID($0.name)) }.filter { !known.contains($0) }
         if !new.isEmpty { engine.state.add(pendingRecordZoneChanges: new) }
+        return !new.isEmpty
     }
 
     /// One round at a time. Asked for again during one, another follows it, and the caller waits for that too.
@@ -222,25 +236,26 @@ final class CloudKitSyncTransport: SyncTransport {
         refusal = nil
         held = []
         var failure: (any Error)?
-        do {
-            isAsking = true
-            defer { isAsking = false }
-            try await engine.fetchChanges()
-            isAsking = false
-            guard self.engine === engine else { return }
-            try await readZone(engine)
-        } catch { failure = error }
+        isAsking = true
+        didRead = false
+        do { try await engine.fetchChanges() } catch { failure = error }
         guard self.engine === engine else { return }
-        // What this Mac has to say goes out even when something couldn't be read.
-        changesAreWaiting()
-        do {
-            try await engine.sendChanges()
+        do { try await readZone(engine) } catch { failure = failure ?? error }
+        guard self.engine === engine else { return }
+        listWaiting()
+        isAsking = false
+        if didRead {
+            isSending = true
+            do { try await engine.sendChanges() } catch let error as CKError where error.code == .partialFailure {
+                // Single records: `sentRecords` has dealt with each of them.
+            } catch { failure = failure ?? error }
             guard self.engine === engine else { return }
-            // The first round just made the zone. From here on it is known, so it can be missed when another Mac deletes it.
-            if failure == nil, kept.token == nil { try await readZone(engine) }
-        } catch let error as CKError where error.code == .partialFailure {
-            // Single records: `sentRecords` has dealt with each of them.
-        } catch { failure = failure ?? error }
+            isSending = false
+        }
+        // The first round just made the zone. From here on it is known, so it can be missed when another Mac deletes it.
+        if failure == nil, didRead, kept.token == nil {
+            do { try await readZone(engine) } catch { failure = error }
+        }
         guard self.engine === engine else { return }
         if failure == nil { failures = 0 }
         if let error = failure, !(error is CancellationError) {
@@ -254,9 +269,9 @@ final class CloudKitSyncTransport: SyncTransport {
 
     /// iCloud didn't answer although there is a connection: again in 45 seconds, then after twice as long, up to 12 minutes.
     private func tryLater(_ engine: CKSyncEngine) {
-        guard !isOffline else { return }
         let delay = min(45 << min(failures, 4), 720)
         failures += 1
+        guard !isOffline else { return }
         later?.cancel()
         later = Task.detached { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -314,6 +329,7 @@ final class CloudKitSyncTransport: SyncTransport {
         if !isMissing {
             if !records.isEmpty { owner.transportReceived(records) }
             if !gone.isEmpty { owner.transportMissing(gone) }
+            didRead = true
             if let unreadable {
                 // What could be read counts. The same part is read again next time, and the page says that something is wrong.
                 owner.transportIsUpToDate()
@@ -324,6 +340,7 @@ final class CloudKitSyncTransport: SyncTransport {
                 keep()
             }
         }
+        didRead = true
         owner.transportIsUpToDate()
     }
 
@@ -340,6 +357,7 @@ final class CloudKitSyncTransport: SyncTransport {
         kept.token = nil
         keep()
         owner.transportCloudIsGone(how)
+        if how == .reset { syncSoon() }
     }
 
     private func keep() {
@@ -379,6 +397,11 @@ final class CloudKitSyncTransport: SyncTransport {
 extension CloudKitSyncTransport: CKSyncEngineDelegate {
     func nextRecordZoneChangeBatch(_ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine) async -> CKSyncEngine.RecordZoneChangeBatch? {
         guard syncEngine === engine, let owner else { return nil }
+        guard isSending else {
+            // The engine's own idea. The round reads first. After one that failed, the next is planned already (`tryLater`).
+            if !isAsking, failures == 0 { syncSoon() }
+            return nil
+        }
         let waiting = Dictionary(owner.recordsToSend().enumerated().map { ($1.name, (place: $0, record: $1)) }, uniquingKeysWith: { a, _ in a })
         var changes: [(place: Int, change: CKSyncEngine.PendingRecordZoneChange)] = []
         var stale: [CKSyncEngine.PendingRecordZoneChange] = []
