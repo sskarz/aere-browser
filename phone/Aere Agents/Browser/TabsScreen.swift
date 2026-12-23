@@ -232,7 +232,7 @@ struct TabActions: View {
         if item.isAway { Button("Back to Its Pinned Page", systemImage: "arrow.uturn.backward") { model.goHome(item.id) } }
         if item.section != .pinned { Button("Pin", systemImage: "pin") { model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
         if item.section != .favorite { Button("Add to Favorites", systemImage: "star") { model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
-        if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { model.browser.change { $0.unpin(item.id) } } }
+        if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { model.unpin(item.id) } }
         if item.section == .pinned || item.parent != nil {
             let folders = item.space.map { space in model.sidebar.items.filter { $0.kind == .folder && $0.space == space && $0.id != item.parent } } ?? []
             Menu("Move to Folder", systemImage: "folder") {

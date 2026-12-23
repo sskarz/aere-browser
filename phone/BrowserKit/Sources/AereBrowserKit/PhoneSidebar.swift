@@ -24,7 +24,7 @@ public nonisolated struct PhoneSpace: Codable, Equatable, Identifiable, Sendable
     var color: String?
     var icon: String?
     /// What is on screen when the person is in it.
-    var selected: UUID?
+    public internal(set) var selected: UUID?
 }
 
 public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable {
@@ -39,9 +39,9 @@ public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable 
     public let kind: Kind
     public internal(set) var section: Section
     /// A Favorite's.
-    var profile: UUID?
+    public internal(set) var profile: UUID?
     /// Any other's.
-    var space: UUID?
+    public internal(set) var space: UUID?
     /// The folder it is in.
     public internal(set) var parent: UUID?
     /// Of a pinned tab or Favorite: the address it was pinned with. Of a tab in Today: where it is.
@@ -52,20 +52,39 @@ public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable 
     /// Where a pinned tab or Favorite is now, when it is open.
     var page: URL?
     var pageTitle: String?
+    /// What was asked for to get there: a pinned address that sends you on is still the pinned page.
+    var pageStart: URL?
     public internal(set) var used: Date
     /// A folder that shows what is in it, on this phone.
     public internal(set) var isExpanded = false
 
     public var shownTitle: String {
         if let name { return name }
-        if let pageTitle, !pageTitle.isEmpty { return pageTitle }
+        if let pageTitle {
+            if !pageTitle.isEmpty { return pageTitle }
+            // Never the old page's title for the new one.
+            if isAway, let page { return URLDisplay.host(of: page) }
+        }
         if !title.isEmpty { return title }
         return kind == .folder ? "Folder" : url.map { URLDisplay.host(of: $0) } ?? "New Tab"
     }
     /// What it shows, or would show when opened.
     public var address: URL? { page ?? url }
     /// It has gone somewhere else than where it was pinned.
-    public var isAway: Bool { section != .today && PinnedHome.isAway(current: page, initial: nil, home: url) }
+    public var isAway: Bool { section != .today && PinnedHome.isAway(current: page, initial: pageStart, home: url) }
+}
+
+extension PhoneItem {
+    /// An address that can't be read costs that address, not the whole sidebar.
+    public nonisolated init(from decoder: any Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        func url(_ key: CodingKeys) -> URL? { try? box.decodeIfPresent(URL.self, forKey: key) }
+        self.init(id: try box.decode(UUID.self, forKey: .id), kind: try box.decode(Kind.self, forKey: .kind), section: try box.decode(Section.self, forKey: .section),
+                  profile: try box.decodeIfPresent(UUID.self, forKey: .profile), space: try box.decodeIfPresent(UUID.self, forKey: .space),
+                  parent: try box.decodeIfPresent(UUID.self, forKey: .parent), url: url(.url), title: try box.decode(String.self, forKey: .title),
+                  name: try box.decodeIfPresent(String.self, forKey: .name), page: url(.page), pageTitle: try box.decodeIfPresent(String.self, forKey: .pageTitle),
+                  pageStart: url(.pageStart), used: try box.decode(Date.self, forKey: .used), isExpanded: try box.decode(Bool.self, forKey: .isExpanded))
+    }
 }
 
 public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
@@ -145,20 +164,25 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     public mutating func go(to space: UUID) { if self.space(space) != nil { current = space } }
 
-    /// Its page is somewhere now.
-    public mutating func moved(_ id: UUID, to url: URL?, title: String?) {
+    /// Its page is somewhere now. `title`: empty when it has none. `start`: the address that led there.
+    public mutating func moved(_ id: UUID, to url: URL, title: String, from start: URL? = nil) {
+        // WebKit takes addresses that Foundation can't read again.
+        guard Self.canBeKept(url) else { return }
         change(id) { item in
             guard item.kind == .tab else { return }
-            let title = title.map { PageText.singleLine($0) }
+            let title = PageText.singleLine(title)
             if item.section == .today {
-                if let url { item.url = url }
-                if let title { item.title = title }
+                item.url = url
+                item.title = title
             } else {
-                if let url { item.page = url }
-                if let title { item.pageTitle = title }
+                item.page = url
+                item.pageTitle = title
+                item.pageStart = start.flatMap { Self.canBeKept($0) ? $0 : nil }
             }
         }
     }
+
+    private static func canBeKept(_ url: URL) -> Bool { URL(string: url.absoluteString) != nil }
 
     /// Closes a tab: one in Today goes, a pinned one or Favorite stays and starts at its own address again next time.
     public mutating func close(_ id: UUID) {
@@ -182,6 +206,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
             guard item.section != .today else { return }
             item.page = nil
             item.pageTitle = nil
+            item.pageStart = nil
         }
     }
 
@@ -240,8 +265,22 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         item.title = wasShown.pageTitle ?? wasShown.title
         item.page = nil
         item.pageTitle = nil
+        item.pageStart = nil
         items.removeAll { $0.id == id }
         items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == space.id } ?? items.count)
+        keepShown(item)
+    }
+
+    /// Undo of `unpin`: pinned again as it was, behind what it was behind. The page it shows stays.
+    public mutating func pinAgain(_ old: PhoneItem, after neighbor: UUID?) {
+        guard let now = self[old.id], now.section == .today, old.section != .today else { return }
+        var item = old
+        if item.section == .pinned, item.space.flatMap(space(_:)) == nil { return }
+        if item.section == .favorite, item.profile.flatMap(profile(_:)) == nil { return }
+        if let parent = item.parent, let space = item.space, !isFolder(parent, in: space) { item.parent = nil }
+        (item.page, item.pageTitle, item.pageStart) = (now.url, now.title, nil)
+        items.removeAll { $0.id == old.id }
+        items.insert(item, at: items.firstIndex { $0.id == neighbor }.map { $0 + 1 } ?? 0)
         keepShown(item)
     }
 
@@ -325,6 +364,11 @@ extension PhoneSidebar {
         if let index = profiles.firstIndex(where: { $0.id == id }) { profiles[index].name = name } else { profiles.append(PhoneProfile(id: id, name: name, website: UUID())) }
     }
 
+    /// Only what nothing uses, and never the last one.
+    nonisolated mutating func removeProfiles(_ ids: Set<UUID>) {
+        for id in ids where profiles.count > 1 && !spaces.contains(where: { $0.profile == id }) && !items.contains(where: { $0.profile == id }) { profiles.removeAll { $0.id == id } }
+    }
+
     nonisolated mutating func putSpace(_ new: PhoneSpace) {
         guard profile(new.profile) != nil else { return }
         var new = new
@@ -375,7 +419,7 @@ extension PhoneSidebar {
     /// Deleted or unpinned on a Mac. What is open here goes to Today instead of closing under the person's hands.
     nonisolated mutating func removeItem(_ id: UUID) {
         guard let item = self[id], item.section != .today else { return }
-        if item.kind == .tab, item.page != nil || spaces.contains(where: { $0.selected == id }) { unpin(id) } else { delete(id) }
+        if item.kind == .tab, item.page != nil || spaces.contains(where: { $0.selected == id }), home(of: item) != nil { unpin(id) } else { delete(id) }
     }
 
     /// Deleted on a Mac. The tabs that were open in it here go on in another Space of the same profile, or the first one. The last Space stays.

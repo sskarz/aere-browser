@@ -81,9 +81,11 @@ struct HandScreen: View {
             Text("Agents work on your Mac").font(.headline2)
             Text("Connect it once, and you can hand any page to an agent there and read what it did here.").soft()
             Button("Set Up Your Mac") {
+                model.afterSheet = { [model, agents] in
+                    model.isShowingAgents = true
+                    agents.sheet = .setUp
+                }
                 dismiss()
-                model.isShowingAgents = true
-                agents.sheet = .setUp
             }
             .buttonStyle(.inkPrimary)
             Spacer()

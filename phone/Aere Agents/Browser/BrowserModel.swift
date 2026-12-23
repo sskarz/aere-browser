@@ -36,6 +36,10 @@ final class BrowserModel {
     let isDemo: Bool
     var screen: Screen
     var sheet: Sheet?
+    /// Done once the sheet is gone: two can't be there at once.
+    @ObservationIgnored var afterSheet: (() -> Void)?
+    /// A file that arrived, to be kept or sent on.
+    var file: DownloadedFile?
     /// The agents, in place of the browser.
     var isShowingAgents: Bool { didSet { if !isDemo { UserDefaults.standard.set(isShowingAgents, forKey: Self.agentsKey) } } }
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
@@ -49,6 +53,10 @@ final class BrowserModel {
     var sidebar: PhoneSidebar { browser.sidebar }
     /// The page on screen. Nil: a new tab that is nowhere yet.
     var page: TabPage? { sidebar.space.selected.flatMap { pages[$0] } }
+
+    @ObservationIgnored let downloads = PageDownloads()
+    /// A page's own box would be seen: it is on screen with nothing before it.
+    var canAsk: Bool { screen == .page && sheet == nil && file == nil && deleting == nil && !isShowingAgents }
 
     /// Where a page was that isn't kept ready any more: how far it was scrolled, and what is behind Back.
     @ObservationIgnored private var resting: [UUID: Any] = [:]
@@ -74,6 +82,7 @@ final class BrowserModel {
         isShowingAgents = !isDemo && UserDefaults.standard.bool(forKey: Self.agentsKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
+        downloads.model = self
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
         }
@@ -93,6 +102,8 @@ final class BrowserModel {
     func wake() {
         endExtraTime()
         browser.wake()
+        // iOS may have ended the page while the app was away.
+        page?.showAgain()
         asking?.cancel()
         asking = Task { [weak self] in
             // As the Mac does: a push that says "something is new" doesn't always come.
@@ -148,6 +159,14 @@ final class BrowserModel {
 
     /// In the tab the address was written for, or a new one.
     func open(_ url: URL, behind: Bool = false) {
+        switch PhonePageRules.answer(for: url, isMainFrame: true, isTouched: true) {
+        case .load: break
+        case .refuse: return say("Aere can\u{2019}t open this address")
+        case .ask:
+            // The person wrote it themselves.
+            Task { if await !UIApplication.shared.open(url) { say("No app on this iPhone opens that") } }
+            return leaveSearch()
+        }
         if screen == .search, let id = searchesIn, let page = pages[id], page === self.page {
             page.load(url)
             screen = .page
@@ -184,13 +203,13 @@ final class BrowserModel {
     /// The bar's Back: in the page, then to the page that opened this one.
     func back() {
         guard let page else { return }
-        if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
+        if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
             let id = page.id
             show(opener)
             close(id)
         }
     }
-    var canGoBack: Bool { page.map { $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
+    var canGoBack: Bool { page.map { $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
 
     func close(_ id: UUID) {
         let wasShown = sidebar.space.selected == id
@@ -222,6 +241,23 @@ final class BrowserModel {
         if let page = pages[id], let url = sidebar[id]?.url { page.load(url) }
     }
 
+    /// Back to Today, which takes it from the Macs' lists too.
+    func unpin(_ id: UUID) {
+        guard let old = sidebar[id], old.section != .today else { return }
+        let list = old.section == .favorite ? old.profile.map { sidebar.favorites(of: $0) } : old.space.map { sidebar.pinned(in: $0, folder: old.parent) }
+        let neighbor = list.flatMap { list in list.firstIndex { $0.id == id }.flatMap { $0 > 0 ? list[$0 - 1].id : nil } }
+        browser.change { $0.unpin(id) }
+        say("\(old.shownTitle) is in Today now", detail: browser.sync.isOn ? "On your Macs it isn\u{2019}t pinned any more" : nil, button: "Undo") { [weak self] in
+            self?.browser.change { $0.pinAgain(old, after: neighbor) }
+        }
+    }
+
+    func arrived(_ file: DownloadedFile) {
+        let name = PhonePageRules.title(file.url.lastPathComponent)
+        if screen == .page, sheet == nil, self.file == nil, page?.question == nil, !isShowingAgents { dismissNote(); self.file = file; return }
+        say("\(name) is here", button: "Show") { [weak self] in self?.file = file }
+    }
+
     /// Deletes for good, on the Macs too.
     func delete(_ id: UUID) {
         forget(id)
@@ -242,7 +278,7 @@ final class BrowserModel {
         forget(item.id, keepsPlace: pages[item.id] == nil)
         let page = TabPage(id: item.id, website: website, model: self)
         pages[item.id] = page
-        if let state = resting.removeValue(forKey: item.id) { page.web.interactionState = state } else if let url = item.address { page.load(url) }
+        if let state = resting.removeValue(forKey: item.id) { page.restore(state, at: item.address) } else if let url = item.address { page.load(url) }
         rest(but: Self.mostPages)
     }
 

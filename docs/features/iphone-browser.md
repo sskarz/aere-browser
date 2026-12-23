@@ -18,7 +18,7 @@ The Mac's Spaces, pinned tabs and Favorites on an iPhone, with the web pages in 
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
 
 Not there yet: the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
-private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.
+"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
 ## Rules
@@ -34,7 +34,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   the person is in.
 - **An agent gets the address and the person's words** (`PhonePageRules.handOff`), never the page's title or text: a page could write
   orders in those. A name and password in an address are taken out.
-- **Another app opens only after a press and a question** (`PhonePageRules.answer`). `file:` never opens.
+- **Another app opens only after a press and a question** (`PhonePageRules.answer`), and after one no that site doesn't ask again. A link to
+  another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
+- **The address at the bottom is the page's that is there**, never one that was only asked for (`TabPage.refresh`).
 - **Only what Apple documents.** The Mac app uses WebKit calls the App Store doesn't take; nothing here may.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 

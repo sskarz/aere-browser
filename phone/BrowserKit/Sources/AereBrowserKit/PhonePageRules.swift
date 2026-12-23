@@ -54,6 +54,22 @@ public nonisolated enum PhonePageRules {
         public let detail: String
         /// Asking again could help.
         public var canRetry = true
+
+        public static let keepsStopping = Problem(title: "This page keeps stopping", detail: "It may need more memory than this iPhone has free.")
+    }
+
+    /// What was typed named no "https://", and that way there is nobody: plain http is tried once. Not after a certificate that is wrong.
+    public static func plainAddress(for url: URL, code: Int) -> URL? {
+        let isNobody = [NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorSecureConnectionFailed, NSURLErrorNetworkConnectionLost].contains(code)
+        guard isNobody, url.scheme?.lowercased() == "https", url.port == nil, SchemelessAddresses.contains(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "http"
+        return parts.url
+    }
+
+    /// A press on a link to another site is loaded by Aere itself: left to iOS, it could open that site's app without a question.
+    public static func isLeft(to url: URL?, from page: URL?) -> Bool {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return url.host()?.lowercased() != page?.host()?.lowercased()
     }
 
     /// `code`: of `NSURLErrorDomain`. Nil: nothing to say, the person or the page went on.

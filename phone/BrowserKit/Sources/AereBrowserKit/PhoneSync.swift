@@ -13,6 +13,8 @@ import Observation
 public final class PhoneSync {
     public nonisolated enum Trouble: Equatable, Sendable {
         case offline, storageFull, signedOut, notAllowed, otherAccount
+        /// The phone's own storage.
+        case cannotKeep
         case failed(String)
 
         init(_ problem: SyncProblem) {
@@ -32,6 +34,7 @@ public final class PhoneSync {
             case .storageFull: ("Your iCloud storage is full", "Sync is paused. Your changes are safe on this iPhone.")
             case .signedOut: ("You\u{2019}re signed out of iCloud", "Sign in with the Apple Account of your Mac in the Settings app. Everything here stays.")
             case .notAllowed: ("iCloud is off for Aere", "Turn it on in the Settings app, under your name. Everything here stays.")
+            case .cannotKeep: ("Aere can\u{2019}t save on this iPhone", "It may be full. Free some space, then open Aere again.")
             case .otherAccount: ("A different Apple Account is signed in", "Turn sync off here and on again to use that one\u{2019}s Spaces.")
             case .failed(let why): (why.hasSuffix(".") ? String(why.dropLast()) : why, "Aere tries again by itself.")
             }
@@ -71,6 +74,8 @@ public final class PhoneSync {
     public private(set) var isUpToDate = false
     public private(set) var trouble: Trouble?
     public private(set) var stopped: Stopped?
+    /// Something in iCloud was made by a newer Aere than this one understands. It is left alone.
+    public var needsNewerAere: Bool { ledger.records.values.contains { $0.payload.needsNewerAere } }
     /// What still has to go out.
     public var waiting: Int { ledger.records.values.count { $0.needsUpload && $0.kind != .mac } }
 
@@ -147,6 +152,8 @@ public final class PhoneSync {
     /// Asks iCloud what is there. Changes nothing.
     public func look() async -> Look {
         found = nil
+        // What can't be kept can't be joined either: at the next start it would look new.
+        guard !store.isBroken else { return .trouble(.cannotKeep) }
         let account: String
         switch await transport.account() {
         case .failure(let error): return .trouble(Trouble(error.problem))
@@ -187,6 +194,8 @@ public final class PhoneSync {
         let wasHome = sidebar.current
         sidebar.apply(SyncPlan(removals: removals))
         if sidebar.space(wasHome) == nil { sidebar.go(to: sidebar.spaces[0].id) }
+        // A profile only this phone has, and nothing in it: not worth putting on every Mac.
+        sidebar.removeProfiles(Set(sidebar.profiles.map(\.id).filter { ledger.record(.profile, id: $0.uuidString) == nil }))
         ledger.didApply(sidebar.syncEntities(), parts: Self.parts)
         isOn = true
         isUpToDate = false

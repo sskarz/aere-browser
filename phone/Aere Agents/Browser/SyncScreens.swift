@@ -115,6 +115,7 @@ struct SyncSection: View {
                     if let detail = sync.trouble?.words.detail { Text(detail).font(.subheadline).soft() }
                 }
                 .accessibilityElement(children: .combine)
+                if sync.needsNewerAere { Text("Some things in iCloud need a newer Aere. Update this app to see them.") }
                 Button("Turn Off on This iPhone", role: .destructive) { isTurningOff = true }.disabled(isLeaving)
             } else {
                 if let stopped = sync.stopped { Text(stopped.words) }

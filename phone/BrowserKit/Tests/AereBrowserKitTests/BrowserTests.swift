@@ -103,6 +103,46 @@ struct SidebarTests {
         #expect(PhoneSidebar.order(ids, following: [ids[3], ids[1]]) == [ids[0], ids[3], ids[4], ids[1], ids[2]])
     }
 
+    @Test func aPinnedPageThatSendsYouOnIsNotAway() {
+        var sidebar = PhoneSidebar()
+        let id = sidebar.open(url("https://mail.example/"), title: "Mail")
+        sidebar.pin(id)
+        sidebar.moved(id, to: url("https://mail.example/u/0/inbox"), title: "Inbox", from: url("https://mail.example/"))
+        #expect(sidebar[id]?.isAway == false)
+        sidebar.moved(id, to: url("https://evil.example/"), title: "", from: url("https://evil.example/"))
+        #expect(sidebar[id]?.isAway == true)
+        #expect(sidebar[id]?.shownTitle == "evil.example", "never the old page's title")
+    }
+
+    @Test func anAddressThatCannotBeReadCostsOnlyItself() throws {
+        var sidebar = PhoneSidebar()
+        sidebar.open(url("https://bad.example/"), title: "Bad")
+        sidebar.open(url("https://good.example/"), title: "Good")
+        let text = String(decoding: try JSONEncoder().encode(sidebar), as: UTF8.self).replacingOccurrences(of: "bad.example", with: "a{b.example")
+        let read = try JSONDecoder().decode(PhoneSidebar.self, from: Data(text.utf8))
+        #expect(read.items.map(\.title) == ["Good", "Bad"])
+        #expect(read.items.map { $0.url?.host() } == ["good.example", nil])
+    }
+
+    @Test func unpinningCanBeUndone() {
+        var sidebar = PhoneSidebar()
+        let folder = sidebar.makeFolder("Trip", in: sidebar.current)!
+        let ids = (0..<3).map { n in
+            let id = sidebar.open(url("https://\(n).example/"))
+            sidebar.pin(id, folder: folder)
+            return id
+        }
+        sidebar.favorite(ids[0])
+        let before = sidebar
+        for (id, neighbor) in [(ids[2], ids[1]), (ids[0], nil)] as [(UUID, UUID?)] {
+            let old = sidebar[id]!
+            sidebar.unpin(id)
+            #expect(sidebar[id]?.section == .today)
+            sidebar.pinAgain(old, after: neighbor)
+        }
+        #expect(sidebar.syncEntities() == before.syncEntities())
+    }
+
     @Test func aBrokenOneIsNotUsed() throws {
         let sidebar = PhoneSidebar()
         #expect(sidebar.isSound)
@@ -216,6 +256,20 @@ struct PageRulesTests {
         let ask = PhonePageRules.question(for: url("mailto:shop%40example.com?subject=Hello"), from: url("https://www.shop.example/x"))
         #expect(ask.title == "Open Mail?")
         #expect(ask.detail.contains("shop@example.com") && !ask.detail.contains("Hello"))
+    }
+
+    @Test func plainOnlyForWhatWasTypedWithoutAScheme() {
+        let typed = AddressResolver.url(from: "plain-only.example")!
+        #expect(typed.scheme == "https")
+        #expect(PhonePageRules.plainAddress(for: typed, code: NSURLErrorCannotConnectToHost)?.absoluteString == typed.absoluteString.replacingOccurrences(of: "https", with: "http"))
+        #expect(PhonePageRules.plainAddress(for: typed, code: NSURLErrorServerCertificateUntrusted) == nil)
+        #expect(PhonePageRules.plainAddress(for: url("https://written-out.example/"), code: NSURLErrorTimedOut) == nil)
+    }
+
+    @Test func linksToOtherSitesAreLoadedByAere() {
+        #expect(PhonePageRules.isLeft(to: url("https://video.example/1"), from: url("https://news.example/")))
+        #expect(!PhonePageRules.isLeft(to: url("https://news.example/2"), from: url("https://News.example/")))
+        #expect(!PhonePageRules.isLeft(to: url("mailto:a@b.example"), from: url("https://news.example/")))
     }
 
     @Test func problemsInWords() {

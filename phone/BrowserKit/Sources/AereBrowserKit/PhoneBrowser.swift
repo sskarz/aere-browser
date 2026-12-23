@@ -39,7 +39,20 @@ public final class PhoneBrowser {
 
     // MARK: The app comes and goes
 
-    public func wake() { sync.wake() }
+    public func wake() {
+        if store.openAgain() {
+            let kept = store.kept()
+            if let kept {
+                // What was opened meanwhile comes along.
+                let meanwhile = sidebar.today(in: sidebar.current)
+                sidebar = kept.sidebar
+                sidebar.putBack(meanwhile)
+            }
+            store.keep(sidebar)
+            sync.resume(kept)
+        }
+        sync.wake()
+    }
 
     /// Before the app is stopped.
     public func sleep() async {
@@ -111,6 +124,4 @@ public final class PhoneBrowser {
 
     /// What Return does: the first row.
     public func url(for text: String) -> URL? { AddressResolver.url(from: text) ?? AddressResolver.searchURL(for: text, template: engine.template) }
-    /// It was typed without "https://", so plain http may be tried when that fails.
-    public static func mayFallBack(_ url: URL) -> Bool { SchemelessAddresses.contains(url) }
 }

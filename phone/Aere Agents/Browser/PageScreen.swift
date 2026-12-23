@@ -35,7 +35,6 @@ private struct PageCard: View {
     let page: TabPage
 
     var body: some View {
-        @Bindable var page = page
         WebHolder(web: page.web)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
@@ -45,7 +44,6 @@ private struct PageCard: View {
             .clipShape(.drawn(17))
             .overlay { UnevenRoundedRectangle.drawn(17).strokeBorder(Color.ink, lineWidth: 2).allowsHitTesting(false) }
             .modifier(Questions(page: page))
-            .sheet(item: $page.file) { FileSheet(file: $0.url) }
     }
 }
 
@@ -100,7 +98,8 @@ private struct Questions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.answer(nil) } }, presenting: page.question) { question in
+            .alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
+                if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence() } }
                 switch question.kind {
                 case .alert: Button("OK") { page.answer("") }
                 case .confirm:
@@ -119,7 +118,7 @@ private struct Questions: ViewModifier {
     }
 }
 
-private struct FileSheet: View {
+struct FileSheet: View {
     let file: URL
     @Environment(\.dismiss) private var dismiss
 
@@ -175,7 +174,7 @@ private struct PageBar: View {
                     HStack(spacing: 9) {
                         SiteMark(url: page?.url)
                         Text(host).font(.subheadline.bold()).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
-                        if PhonePageRules.isPlain(page?.url) { Text("Not private").font(.small).foregroundStyle(Color.signal).fixedSize() }
+                        if PhonePageRules.isPlain(page?.url) { Text("Not private").font(.small).foregroundStyle(Color.signal).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(-1) }
                     }
                     .padding(.leading, 9)
                     .frame(minHeight: 48)
@@ -195,6 +194,8 @@ private struct PageBar: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 8)
+        // The address has to fit beside four buttons. Its whole text is on the search page, as large as the person likes.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private var host: String {

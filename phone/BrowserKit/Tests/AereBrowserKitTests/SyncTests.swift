@@ -133,6 +133,54 @@ import Testing
         #expect(one.browser.sidebar.today(in: one.space("Work").id).count == 1)
     }
 
+    @Test func anUndoneUnpinComesBackOnTheMacToo() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud), mac = Device(cloud)
+        await phone.join()
+        await mac.join()
+        let item = phone.browser.sidebar.pinned(in: phone.space("Everyday").id)[1], first = phone.browser.sidebar.pinned(in: phone.space("Everyday").id)[0]
+        phone.browser.change { $0.unpin(item.id) }
+        await phone.sync()
+        await mac.sync()
+        #expect(mac.pinned("Everyday") == ["Mail", "Trip"])
+        phone.browser.change { $0.pinAgain(item, after: first.id) }
+        await phone.sync()
+        await mac.sync()
+        #expect(mac.pinned("Everyday") == ["Mail", "News", "Trip"])
+    }
+
+    @Test func anEmptyProfileOfThePhoneStaysAway() async {
+        let cloud = PracticeCloud(), mac = Device(cloud), phone = Device(cloud)
+        var ledger = SyncLedger(mac: "MAC")
+        let profiles = ["Office", "Family"].map { SyncEntity(kind: .profile, id: UUID().uuidString, fields: ["name": $0], list: "profile") }
+        let spaces = profiles.map { SyncEntity(kind: .space, id: UUID().uuidString, fields: ["name": "In " + $0["name"]!, "profile": $0.id, "theme": "paper", "color": nil, "icon": nil], list: "space") }
+        _ = ledger.observe(profiles + spaces, parts: [.sidebar], now: Date())
+        for name in ledger.waiting { if let record = ledger.records[name] { _ = cloud.save(SyncCloudRecord(name: name, payload: record.payload)) } }
+        await phone.join()
+        await mac.join()
+        #expect(phone.browser.sidebar.profiles.map(\.name) == ["Office", "Family"])
+        #expect(mac.browser.sidebar.profiles.map(\.name) == ["Office", "Family"])
+    }
+
+    @Test func aFileThatCannotBeReadYetIsReadLater() async throws {
+        let cloud = cloudWithAMac(), phone = Device(cloud)
+        await phone.join()
+        await phone.browser.sleep()
+        // As from a newer version: it is there, but not for this one.
+        try SQLiteConnection(url: phone.file).execute("PRAGMA user_version = 99")
+        await phone.restart(isStopped: true)
+        #expect(phone.spaces == ["Home"])
+        #expect(await phone.browser.sync.look() == .trouble(.cannotKeep))
+        phone.browser.change { $0.open(URL(string: "https://meanwhile.example.com/"), title: "Meanwhile") }
+        try SQLiteConnection(url: phone.file).execute("PRAGMA user_version = 1")
+        phone.browser.wake()
+        await phone.settle()
+        #expect(phone.spaces == ["Everyday", "Work"])
+        #expect(phone.browser.sync.isOn)
+        #expect(phone.browser.sidebar.items.contains { $0.title == "Meanwhile" })
+        await phone.sync()
+        #expect(phone.pinned("Everyday") == ["Mail", "News", "Trip"])
+    }
+
     @Test func foldersArriveWithWhatIsInThem() async {
         let cloud = cloudWithAMac(), one = Device(cloud), two = Device(cloud)
         await one.join()

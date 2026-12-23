@@ -31,8 +31,6 @@ final class TabPage: NSObject {
     private(set) var problem: PhonePageRules.Problem?
     /// What the page asks with a box of its own.
     private(set) var question: Question?
-    /// A file that arrived, to be kept or sent on.
-    var file: DownloadedFile?
 
     struct Question: Identifiable {
         enum Kind { case alert, confirm, prompt(String), leave(URL) }
@@ -40,13 +38,10 @@ final class TabPage: NSObject {
         let kind: Kind
         let title: String
         let text: String
+        /// It asked a few times already: the person can end it.
+        let canSilence: Bool
         /// Called once, whatever happens. Nil: the person said no.
         let answer: (String?) -> Void
-    }
-
-    struct DownloadedFile: Identifiable {
-        let url: URL
-        var id: URL { url }
     }
 
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
@@ -56,7 +51,14 @@ final class TabPage: NSObject {
     @ObservationIgnored private var hasCrashed = false
     @ObservationIgnored private var lastCrash = Date.distantPast
     @ObservationIgnored private var visited: URL?
-    @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
+    /// How often this page asked, since a page of another site was here.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var isSilenced = false
+    /// The person said no to another app.
+    @ObservationIgnored private var isStaying = false
+    @ObservationIgnored private var committedHost: String?
+    /// Plain http was tried for what was typed.
+    @ObservationIgnored private var didTryPlain = false
 
     init(id: UUID, website: UUID, model: BrowserModel, configuration given: WKWebViewConfiguration? = nil) {
         self.id = id
@@ -100,17 +102,18 @@ final class TabPage: NSObject {
         canGoBack = web.canGoBack
         canGoForward = web.canGoForward
         if !isLoading { web.scrollView.refreshControl?.endRefreshing() }
-        // Until the new page is there, the old one's address stays: a page could otherwise show itself under an address that never answers.
-        guard !isOnItsWay else { return }
-        url = web.url
+        // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
+        // otherwise show itself under an address that never answers.
+        guard !isOnItsWay, let item = web.backForwardList.currentItem else { return }
+        url = item.url
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
-        let title = web.title.flatMap { $0.isEmpty ? nil : $0 }
-        model.browser.change { $0.moved(id, to: url, title: title) }
+        let title = web.title ?? ""
+        model.browser.change { $0.moved(id, to: url, title: title, from: item.initialURL) }
         guard let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
         if visited != url, !isLoading {
             visited = url
-            model.browser.store.visited(url, title: title ?? "", profile: profile)
-        } else if visited == url, let title {
+            model.browser.store.visited(url, title: title, profile: profile)
+        } else if visited == url {
             model.browser.store.name(url, title, profile: profile)
         }
     }
@@ -118,8 +121,20 @@ final class TabPage: NSObject {
     // MARK: Going
 
     func load(_ url: URL) {
+        didTryPlain = false
+        go(to: url)
+    }
+
+    /// As it was left, with what is behind Back.
+    func restore(_ state: Any, at address: URL?) {
+        url = address
+        web.interactionState = state
+    }
+
+    private func go(to url: URL) {
         problem = nil
         failed = nil
+        isOnItsWay = true
         self.url = url
         web.load(URLRequest(url: url))
     }
@@ -127,6 +142,15 @@ final class TabPage: NSObject {
     func reload() {
         if let failed { load(failed) } else if web.url == nil, let url { load(url) } else { web.reload() }
         problem = nil
+    }
+
+    /// Back from "didn't open" to the page that was there before.
+    var hasPageBehindProblem: Bool { problem != nil && web.backForwardList.currentItem != nil }
+    func leaveProblem() {
+        problem = nil
+        failed = nil
+        isOnItsWay = false
+        refresh()
     }
 
     /// It is on screen again. iOS may have ended it meanwhile.
@@ -150,9 +174,10 @@ final class TabPage: NSObject {
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
         // One box at a time, and only for the page that is on screen: another one can't talk over it.
-        guard question == nil, model?.page === self else { return nil }
+        guard question == nil, !isSilenced, let model, model.page === self, model.canAsk else { return nil }
+        asked += 1
         return await withCheckedContinuation { done in
-            question = Question(kind: kind, title: title, text: text) { done.resume(returning: $0) }
+            question = Question(kind: kind, title: title, text: text, canSilence: asked > 2) { done.resume(returning: $0) }
         }
     }
 
@@ -160,6 +185,16 @@ final class TabPage: NSObject {
         let asked = question
         question = nil
         asked?.answer(text)
+    }
+
+    /// It went away without a button: after the button's own answer, if there was one.
+    func dismissed(_ gone: UUID?) {
+        Task { if question?.id == gone { answer(nil) } }
+    }
+
+    func silence() {
+        isSilenced = true
+        answer(nil)
     }
 
     private func host(of frame: WKFrameInfo) -> String {
@@ -174,6 +209,10 @@ final class TabPage: NSObject {
         let isNetwork = error.domain == NSURLErrorDomain
         let address = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? web.url ?? url
         guard isNetwork, let problem = PhonePageRules.problem(code: error.code, host: PhonePageRules.shownHost(address)) else { return refresh() }
+        if !didTryPlain, let address, let plain = PhonePageRules.plainAddress(for: address, code: error.code) {
+            didTryPlain = true
+            return go(to: plain)
+        }
         failed = address
         url = address
         self.problem = problem
@@ -195,7 +234,14 @@ extension TabPage: WKNavigationDelegate {
         if action.shouldPerformDownload { return (.download, preferences) }
         // (No target: a new window. `createWebViewWith` decides about that one.)
         switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: action.navigationType == .linkActivated) {
-        case .load: return (.allow, preferences)
+        case .load:
+            let request = action.request
+            if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame == true, request.httpMethod ?? "GET" == "GET",
+               PhonePageRules.isLeft(to: request.url, from: web.backForwardList.currentItem?.url) {
+                webView.load(request)
+                return (.cancel, preferences)
+            }
+            return (.allow, preferences)
         case .refuse: return (.cancel, preferences)
         case .ask(let url):
             // Answered at once: the page doesn't wait for the person.
@@ -206,7 +252,9 @@ extension TabPage: WKNavigationDelegate {
 
     private func leave(to url: URL) async {
         let words = PhonePageRules.question(for: url, from: web.url)
-        guard await ask(.leave(url), title: words.title, text: words.detail) != nil else { return }
+        guard !isStaying else { return }
+        // A script can press a link too: after one no, this site doesn't ask again.
+        guard await ask(.leave(url), title: words.title, text: words.detail) != nil else { isStaying = true; return }
         if await !UIApplication.shared.open(url) { model?.say("No app on this iPhone opens that") }
     }
 
@@ -226,6 +274,13 @@ extension TabPage: WKNavigationDelegate {
         problem = nil
         // A box of the page that is gone.
         answer(nil)
+        let host = web.backForwardList.currentItem?.url.host()
+        if host != committedHost {
+            committedHost = host
+            asked = 0
+            isSilenced = false
+            isStaying = false
+        }
         refresh()
     }
 
@@ -239,14 +294,23 @@ extension TabPage: WKNavigationDelegate {
         if model?.page === self, UIApplication.shared.applicationState == .active {
             if Date().timeIntervalSince(lastCrash) > 60 { reload() } else {
                 failed = web.url ?? url
-                problem = PhonePageRules.Problem(title: "This page keeps stopping", detail: "It may need more memory than this iPhone has free.")
+                problem = .keepsStopping
             }
             lastCrash = Date()
         } else { hasCrashed = true }
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { becameFile(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { becameFile(download) }
+}
+
+extension TabPage {
+    private func becameFile(_ download: WKDownload) {
+        isOnItsWay = false
+        model?.downloads.take(download)
+        // A window that was opened only for the file has nothing to show.
+        if web.backForwardList.currentItem == nil, opener != nil { webViewDidClose(web) } else { refresh() }
+    }
 }
 
 // MARK: - What it asks
@@ -289,38 +353,5 @@ extension TabPage: WKUIDelegate {
             let open = UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in self?.model?.open(url, behind: true) }
             return UIMenu(children: [open] + suggested)
         })
-    }
-}
-
-// MARK: - Files
-
-extension TabPage: WKDownloadDelegate {
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        // A folder of its own: two files may have one name, and WebKit doesn't write over one.
-        let folder = URL.temporaryDirectory.appending(path: "downloads/\(UUID().uuidString)", directoryHint: .isDirectory)
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
-        let name = (suggestedFilename as NSString).lastPathComponent
-        let file = folder.appending(path: name.isEmpty || name == ".." ? "File" : name, directoryHint: .notDirectory)
-        downloads[ObjectIdentifier(download)] = file
-        model?.say("Getting \(file.lastPathComponent)")
-        isOnItsWay = false
-        refresh()
-        return file
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let url = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        guard let model else { return }
-        if model.page === self, model.screen == .page { model.dismissNote(); file = DownloadedFile(url: url); return }
-        model.say("\(url.lastPathComponent) is here", button: "Show") { [weak self] in
-            guard let self else { return }
-            model.show(id)
-            file = DownloadedFile(url: url)
-        }
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        let name = downloads.removeValue(forKey: ObjectIdentifier(download))?.lastPathComponent
-        model?.say("\(name ?? "The file") didn\u{2019}t arrive", detail: "Try again from the page.")
     }
 }

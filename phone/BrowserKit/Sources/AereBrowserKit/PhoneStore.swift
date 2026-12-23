@@ -39,7 +39,13 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         // Readable after the first unlock: a change from a Mac may come while the phone is locked.
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: folder.path)
         #endif
-        let file = folder.appending(path: "browser.sqlite")
+        file = folder.appending(path: "browser.sqlite")
+        open()
+    }
+
+    private let file: URL
+
+    private func open() {
         do { database = try Self.open(file) } catch let error as SQLiteError where Self.isBeyondRepair(error) {
             // Put aside, not thrown away. Pinned tabs come back from iCloud.
             for end in ["", "-wal", "-shm"] {
@@ -51,8 +57,18 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         } catch {}
     }
 
-    /// Nothing can be kept: the phone is full, or the file was written by a newer version.
+    /// Nothing can be kept: the phone is full, wasn't unlocked since it started, or the file was written by a newer version.
     public var isBroken: Bool { queue.sync { database == nil } }
+
+    /// Whether it can be read now and couldn't before. What was to be written meanwhile is forgotten: it didn't know what is in the file.
+    func openAgain() -> Bool {
+        queue.sync {
+            guard database == nil else { return false }
+            open()
+            if database != nil { unwritten = Unwritten() }
+            return database != nil
+        }
+    }
 
     private static func isBeyondRepair(_ error: SQLiteError) -> Bool { [SQLITE_CORRUPT, SQLITE_NOTADB].contains(error.code & 0xFF) }
 
@@ -179,10 +195,16 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
 
     // MARK: History
 
+    /// As it reads after a round through the file, so that what is shown can be deleted.
+    private static func key(_ url: URL) -> String {
+        let text = URLDisplay.withoutCredentials(url).absoluteString
+        return URL(string: text)?.absoluteString ?? text
+    }
+
     /// A page that finished loading. `title` may come later (`name`).
     public func visited(_ url: URL, title: String, profile: UUID, at date: Date = Date()) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-        let address = SQLiteValue.text(URLDisplay.withoutCredentials(url).absoluteString), title = SQLiteValue.text(PageText.singleLine(title))
+        let address = SQLiteValue.text(Self.key(url)), title = SQLiteValue.text(PageText.singleLine(title))
         write { db in
             let previous = try db.rows("SELECT frecency FROM history WHERE profile_id = ? AND url = ?", [.uuid(profile), address]) { $0.double(0) }.first
             try db.run("""
@@ -199,7 +221,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         guard !title.isEmpty else { return }
         write { db in
             try db.run("UPDATE history SET title = ? WHERE profile_id = ? AND url = ? AND title <> ?",
-                       [.text(title), .uuid(profile), .text(URLDisplay.withoutCredentials(url).absoluteString), .text(title)])
+                       [.text(title), .uuid(profile), .text(Self.key(url)), .text(title)])
         }
     }
 
@@ -234,7 +256,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     public func forgetHistory(profile: UUID, _ urls: [URL]? = nil) {
         write { db in
             guard let urls else { return try db.run("DELETE FROM history WHERE profile_id = ?", [.uuid(profile)]) }
-            try db.transaction { for url in urls { try db.run("DELETE FROM history WHERE profile_id = ? AND url = ?", [.uuid(profile), .text(url.absoluteString)]) } }
+            try db.transaction { for url in urls { try db.run("DELETE FROM history WHERE profile_id = ? AND url = ?", [.uuid(profile), .text(Self.key(url))]) } }
         }
     }
 }

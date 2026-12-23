@@ -21,6 +21,8 @@ struct AereAgentsApp: App {
         WindowGroup {
             BrowserRoot { RootView() }
                 .environment(app)
+                // An alert goes when its question was answered, here or anywhere else.
+                .onChange(of: app.macs.links.map { $0.isFresh ? $0.needs.map(\.thread.question) : nil }) { Task { await Alerts.shared.tidy() } }
                 .fontDesign(.rounded)
                 .tint(.signal)
         }
@@ -45,8 +47,6 @@ struct RootView: View {
                     if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
                 }
         }
-        // An alert goes when its question was answered, here or anywhere else.
-        .onChange(of: app.macs.links.map { $0.isFresh ? $0.needs.map(\.thread.question) : nil }) { Task { await Alerts.shared.tidy() } }
         .sheet(item: $app.sheet) { sheet in
             Group {
                 switch sheet {

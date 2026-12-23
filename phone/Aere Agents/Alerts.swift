@@ -9,6 +9,7 @@
 
 import AereAgentKit
 import AereAlertKit
+import AereBrowserKit
 import AerePhoneKit
 import CloudKit
 import Foundation
