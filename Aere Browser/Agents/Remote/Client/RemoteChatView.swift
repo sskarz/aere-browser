@@ -223,10 +223,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     }
 
     private func refreshWorking() {
-        let status = shown?.state.status
+        let status = shown?.state.status, holds = shown?.state.ask.map { $0.holdsTurn ?? true } ?? false
         if !isOn {
             transcript.setWorking(phrase: nil, seconds: nil)
-        } else if shown?.state.ask != nil {
+        } else if holds {
             transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
         } else if status == "waiting" {
             transcript.setWorking(phrase: "waiting for a free slot", seconds: nil, waiting: true)
@@ -235,7 +235,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         } else {
             transcript.setWorking(phrase: nil, seconds: nil)
         }
-        let ticks = isOn && turn != nil && shown?.state.ask == nil && window != nil
+        let ticks = isOn && turn != nil && !holds && window != nil
         if ticks, ticking == nil {
             ticking = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshWorking() } }
         } else if !ticks {
@@ -254,6 +254,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let new: AgentPanePermissionCard
         if let question = request.question {
             let asked = AgentPaneQuestionCard(request: request, question: question, agentName: state.agentName, logo: AgentBrandLogo.forAgent(state.agent))
+            asked.holdsTurn = ask.holdsTurn ?? true
             asked.onMove = { [weak self] way, _ in self?.answer(id) { press, chat in .move(id: press, chat: chat, request: id, back: way == .back) } }
             asked.onStop = { [weak self] in self?.stopPressed() }
             asked.onWords = { [weak self] words in self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: nil, words: words) } }
@@ -271,7 +272,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let hadKeyboard = responder.map { view in view.isDescendant(of: composerCard) || (card.map { view.isDescendant(of: $0) } ?? false) } ?? false
         card?.removeFromSuperview()
         card = new
-        questionTakesBox = new is AgentPaneQuestionCard && !composerCard.hasContent
+        questionTakesBox = (new as? AgentPaneQuestionCard)?.holdsTurn == true && !composerCard.hasContent
         if let new { addSubview(new) }
         needsLayout = true
         guard hadKeyboard else { return }

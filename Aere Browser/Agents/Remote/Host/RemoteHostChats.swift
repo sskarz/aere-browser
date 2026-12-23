@@ -105,7 +105,8 @@ enum RemoteHostChats {
                                isCoordinator: chat.isCoordinator, status: RemoteOut.status(status.kind), line: status.line,
                                turnSeconds: started.map { max(0, Date().timeIntervalSince($0)) },
                                turn: started.map { Int($0.timeIntervalSinceReferenceDate * 1000) },
-                               waiting: waiting, ask: chat.pendingPermission.map(RemoteOut.ask),
+                               waiting: waiting,
+                               ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
                                asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
     }
 }

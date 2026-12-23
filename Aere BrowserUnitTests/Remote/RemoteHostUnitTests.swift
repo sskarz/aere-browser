@@ -4,6 +4,7 @@
 //
 
 @testable import Aere_Browser
+import AereAgentKit
 import Darwin
 import Foundation
 import XCTest
@@ -35,6 +36,20 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(RemoteHostChats.travelling(.init(rows: groups.map(row))).map(\.group), groups)
         XCTAssertEqual(groups.map { RemoteIn.row(RemoteOut.thread(row($0)), isSelected: false).group }, groups, "and arrives as it left")
         XCTAssertEqual(RemoteHostChats.travelling(.init(rows: (0..<60).map { _ in row(.resolved) })).count, RemoteHostChats.maxResolved)
+    }
+
+    /// (Codex's default mode, `ask_person`) Questions that hold nothing up do the same on the other Mac: the message that
+    /// repeats them stays out of the chat, and the agent isn't said to wait.
+    @MainActor
+    func testQuestionsThatHoldNothingUpTravelAsSuch() {
+        var entry = AgentPaneEntry(id: 3, kind: .agent(text: "Which one?"))
+        XCTAssertNil(RemoteOut.entry(entry).isOnCard)
+        XCTAssertFalse(RemoteIn.entry(RemoteOut.entry(entry)).isOnCard)
+        entry.isOnCard = true
+        XCTAssertTrue(RemoteIn.entry(RemoteOut.entry(entry)).isOnCard)
+        let request = AgentChatPermissionRequest(id: "q", toolCall: AgentChatToolCall(id: "q", title: "Question", kind: "other", status: .pending), options: [])
+        XCTAssertNil(RemoteOut.ask(request).holdsTurn, "as every question did before")
+        XCTAssertEqual(RemoteOut.ask(request, holdsTurn: false).holdsTurn, false)
     }
 
     /// The ends of a real connection of this process, as the check reads them from `sshd`.

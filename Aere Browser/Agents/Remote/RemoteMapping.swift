@@ -26,6 +26,7 @@ enum RemoteOut {
         case .agent(let text):
             var out = RemoteEntry(id: entry.id, kind: "agent", text: text)
             if entry.isStreaming { out.isStreaming = true }
+            if entry.isOnCard { out.isOnCard = true }
             return out
         case .activity(let activity):
             var out = RemoteEntry(id: entry.id, kind: "activity", text: activity.summary)
@@ -84,9 +85,11 @@ enum RemoteOut {
         return tool
     }
 
-    static func ask(_ request: AgentChatPermissionRequest) -> RemoteAsk {
-        RemoteAsk(id: request.id, tool: tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
-                  question: request.question, form: request.form)
+    static func ask(_ request: AgentChatPermissionRequest, holdsTurn: Bool = true) -> RemoteAsk {
+        var ask = RemoteAsk(id: request.id, tool: tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
+                            question: request.question, form: request.form)
+        if !holdsTurn { ask.holdsTurn = false }
+        return ask
     }
 
     static func status(_ kind: AgentPaneChatStatus.Kind) -> String { kind == .needsYou ? "needsYou" : kind.rawValue }
@@ -126,6 +129,7 @@ enum RemoteIn {
         var entry = AgentPaneEntry(id: remote.id, kind: kind)
         entry.from = remote.from
         entry.isStreaming = remote.isStreaming ?? false
+        entry.isOnCard = remote.isOnCard ?? false
         return entry
     }
 

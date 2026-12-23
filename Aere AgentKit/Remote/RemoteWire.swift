@@ -298,6 +298,8 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     public var files: [String]?
     public var isStreaming: Bool?
     public var isProblem: Bool?
+    /// Its questions are on the card: the transcript leaves it out.
+    public var isOnCard: Bool?
     public var activity: RemoteActivity?
     /// One of Aere's cards as JSON; `text` says the same in words for an app that can't draw it.
     public var card: String?
@@ -373,6 +375,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var question: AgentChatQuestion?
     /// Questions asked together share it.
     public var form: String?
+    /// False: the agent works on while it waits, so the message box stays and nothing says "waiting for you".
+    public var holdsTurn: Bool?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form
