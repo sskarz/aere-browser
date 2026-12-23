@@ -188,6 +188,8 @@ final class CloudKitSyncTransport: SyncTransport {
         // What was asked without a connection says nothing about iCloud.
         if case .failed = refusal { refusal = nil }
         failures = 0
+        later?.cancel()
+        later = nil
         tell()
         if !isOffline { syncSoon() }
     }
@@ -232,7 +234,6 @@ final class CloudKitSyncTransport: SyncTransport {
 
     private func goRound() async {
         guard let engine else { return }
-        later?.cancel()
         refusal = nil
         held = []
         var failure: (any Error)?
@@ -257,25 +258,28 @@ final class CloudKitSyncTransport: SyncTransport {
             do { try await readZone(engine) } catch { failure = error }
         }
         guard self.engine === engine else { return }
-        if failure == nil { failures = 0 }
-        if let error = failure, !(error is CancellationError) {
-            Self.log.error("sync now failed: \(String(describing: (error as? CKError)?.code.rawValue), privacy: .public)")
-            refuse(Self.problem(error))
-            tryLater(engine)
-        } else {
-            tell()
+        guard let error = failure else {
+            failures = 0
+            later?.cancel()
+            later = nil
+            return tell()
         }
+        Self.log.error("sync now failed: \(String(describing: (error as? CKError)?.code.rawValue), privacy: .public)")
+        if error is CancellationError { tell() } else { refuse(Self.problem(error)) }
+        tryLater(engine)
     }
 
     /// iCloud didn't answer although there is a connection: again in 45 seconds, then after twice as long, up to 12 minutes.
+    /// A round in between, for something that was changed, doesn't put off the one that is planned.
     private func tryLater(_ engine: CKSyncEngine) {
+        guard later == nil else { return }
         let delay = min(45 << min(failures, 4), 720)
         failures += 1
         guard !isOffline else { return }
-        later?.cancel()
         later = Task.detached { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, self.engine === engine else { return }
+            self.later = nil
             await self.syncNow()
         }
     }
@@ -353,11 +357,17 @@ final class CloudKitSyncTransport: SyncTransport {
 
     private func zoneIsGone(_ how: SyncCloudGone, _ owner: any SyncTransportOwner) {
         // The next zone is another one, read from its start.
-        zonesGone += 1
-        kept.token = nil
-        keep()
+        lookAtZoneAnew()
         owner.transportCloudIsGone(how)
         if how == .reset { syncSoon() }
+    }
+
+    /// Nothing more goes out before the zone was read from its start.
+    private func lookAtZoneAnew() {
+        zonesGone += 1
+        isSending = false
+        kept.token = nil
+        keep()
     }
 
     private func keep() {
@@ -399,7 +409,12 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
         guard syncEngine === engine, let owner else { return nil }
         guard isSending else {
             // The engine's own idea. The round reads first. After one that failed, the next is planned already (`tryLater`).
-            if !isAsking, failures == 0 { syncSoon() }
+            // What iCloud wouldn't take isn't a reason for one: the engine would ask for it again and again.
+            let names = Set(owner.recordsToSend().map(\.name)).subtracting(held)
+            let pending = syncEngine.state.pendingRecordZoneChanges
+            let stale = pending.filter { if case .saveRecord(let id) = $0 { !names.contains(id.recordName) } else { true } }
+            if !stale.isEmpty { syncEngine.state.remove(pendingRecordZoneChanges: stale) }
+            if stale.count < pending.count, !isAsking, failures == 0 { syncSoon() }
             return nil
         }
         let waiting = Dictionary(owner.recordsToSend().enumerated().map { ($1.name, (place: $0, record: $1)) }, uniquingKeysWith: { a, _ in a })
@@ -440,9 +455,7 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
                 } else {
                     // It may be the deletion before this Mac turned sync on again, which a new engine is told about first. So the
                     // zone is looked at, from its start, and that says what is there.
-                    zonesGone += 1
-                    kept.token = nil
-                    keep()
+                    lookAtZoneAnew()
                     syncSoon()
                 }
             }
@@ -483,6 +496,11 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
                 }
                 engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
                 missing.append(failure.record.recordID.recordName)
+            case .unknownItem where failure.record.recordChangeTag != nil:
+                // It was there. Nothing deletes a record, so this may be a copy made anew since the zone was read: that is for
+                // `readZone` to say, which also finds out what is really missing.
+                lookAtZoneAnew()
+                syncSoon()
             case .unknownItem: missing.append(failure.record.recordID.recordName)
             case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited, .notAuthenticated, .operationCancelled,
                  .batchRequestFailed:
