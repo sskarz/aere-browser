@@ -225,13 +225,17 @@ final class AgentPaneComposerTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
+        // One line, cut with dots: a Mac's name in it can be long.
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let font = self.font ?? AereTheme.nsBodyFont(size: 13)
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font ?? AereTheme.nsBodyFont(size: 13),
-            .foregroundColor: AereTheme.Swatch.inkFaint.nsColor,
+            .font: font, .foregroundColor: AereTheme.Swatch.inkFaint.nsColor, .paragraphStyle: style,
         ]
         let inset = textContainerInset
-        let pad = textContainer?.lineFragmentPadding ?? 0
-        (placeholder as NSString).draw(at: NSPoint(x: inset.width + pad, y: inset.height), withAttributes: attributes)
+        let x = inset.width + (textContainer?.lineFragmentPadding ?? 0)
+        let height = ceil(font.ascender - font.descender + font.leading) + 2
+        (placeholder as NSString).draw(in: NSRect(x: x, y: inset.height, width: max(0, bounds.width - 2 * x), height: height), withAttributes: attributes)
     }
 
     override func didChangeText() {

@@ -345,6 +345,12 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
                               RemoteGuideText("Nothing was shared. You can ask again when you\u{2019}re ready.")],
                              buttons: [button("Ask Again", "again", #selector(againPressed))])
         }
+        // The link's own key, not the lasting one: that Mac has thrown it away.
+        if trouble == .keyRefused, link?.setupKey != nil, sentKey == nil {
+            return view.show([RemoteGuideText("This link doesn\u{2019}t work any more", .title, identifier: "aere.guide.join.problem"),
+                              RemoteGuideText("A link works once, for ten minutes. Press Make a New Link on \(name), then paste that one here.")],
+                             buttons: [button("Paste a New Link", "other", #selector(otherPressed))])
+        }
         let usesLink = link?.machine.ownKey != nil || way != .ssh
         let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesLink, isInGuide: true)
         var buttons = [button("Start Over", "other", #selector(startOverPressed), primary: false)]

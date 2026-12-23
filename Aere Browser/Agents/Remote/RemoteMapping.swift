@@ -102,9 +102,17 @@ enum RemoteOut {
         return stored.icon + (stored.picture.map { "\n" + $0.base64EncodedString() } ?? "")
     }
 
+    /// How many of a thread's pull requests its line shows on another Mac.
+    static let maxPulls = 5
+
     static func thread(_ row: ProjectThreadsModel.Row) -> RemoteThread {
-        RemoteThread(id: row.id.key, label: row.threadID, title: row.name, agent: row.kind.rawValue, agentName: row.agentName,
-                     group: row.group.key, line: row.line, since: row.since, question: row.question)
+        var thread = RemoteThread(id: row.id.key, label: row.threadID, title: row.name, agent: row.kind.rawValue, agentName: row.agentName,
+                                  group: row.group.key, line: row.line, since: row.since, question: row.question)
+        if row.isUnread { thread.isUnseen = true }
+        thread.branch = row.branch
+        let pulls = row.pullRequests.compactMap { $0.url?.absoluteString }.prefix(maxPulls)
+        if !pulls.isEmpty { thread.pulls = Array(pulls) }
+        return thread
     }
 }
 
@@ -177,8 +185,16 @@ enum RemoteIn {
     static func row(_ thread: RemoteThread, isSelected: Bool) -> ProjectThreadsModel.Row {
         let group = ProjectThreadsModel.Group.allCases.first { $0.key == thread.group } ?? .idle
         // One it doesn't know is drawn as Claude's row would be, by its own name.
-        return ProjectThreadsModel.Row(id: .live(thread.id), kind: agent(thread.agent) ?? .claude, threadID: thread.label, name: thread.title,
-                                       agentName: thread.agentName, line: thread.line, since: thread.since, group: group,
-                                       question: thread.question, isSelected: isSelected)
+        var row = ProjectThreadsModel.Row(id: .live(thread.id), kind: agent(thread.agent) ?? .claude, threadID: thread.label, name: thread.title,
+                                          agentName: thread.agentName, line: thread.line, since: thread.since, group: group,
+                                          question: thread.question, isSelected: isSelected)
+        row.isUnread = thread.isUnseen ?? false
+        row.branch = thread.branch.map { AgentAttentionCaption.singleLine($0, limit: 200) }.flatMap { $0.isEmpty ? nil : $0 }
+        // Only what is a pull request's address: a press opens it here.
+        row.pullRequests = (thread.pulls ?? []).prefix(RemoteOut.maxPulls).compactMap { text in
+            guard let url = URL(string: text), let pull = AereInlineRefs.pull(in: url) else { return nil }
+            return .init(number: pull.number, url: url)
+        }
+        return row
     }
 }
