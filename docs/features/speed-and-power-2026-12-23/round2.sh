@@ -3,6 +3,7 @@
 #
 #   round2.sh <harness dir> <probe app>        PARTS="newtab switch" for some of it; STOP_AT=HHMM (today) to end early
 #
+# DIALOG_OK=1 with PARTS=speed runs beside an unanswered system question (Speedometer needs no keys).
 # Safe to start again: finished chunks are skipped. <harness dir> is tools/bench of this commit with
 # ../speed-and-power-2026-12-22/realworld-system-cpu.patch applied. The app has probe-switches.patch (this folder).
 set -u
@@ -13,7 +14,7 @@ say() { echo "$(date '+%F %H:%M:%S') $*" | tee -a "$OUT/run.log"; }
 late() { local now; now=$((10#$(date +%H%M))); (( now >= 10#$STOP_AT )); }
 busy() {
   [[ -e /tmp/bench-night/PAUSE ]] && { echo "paused by another thread"; return; }
-  /tmp/aere-bench/dialogs-onscreen >/dev/null 2>&1 && { echo "a system question is on screen"; return; }
+  [[ -z "${DIALOG_OK:-}" ]] && /tmp/aere-bench/dialogs-onscreen >/dev/null 2>&1 && { echo "a system question is on screen"; return; }
   { netstat -an | grep '[.]5900 ' | grep -q ESTAB || pmset -g assertions | grep -q "Remote user is connected"; } && { echo "Screen Sharing is on"; return; }
   ps -axo command= | grep -Eq "^[^ ]*/(xcodebuild|xctest|swift-frontend) " && { echo "a build or test is running"; return; }
   (( $(sysctl -n vm.loadavg | awk '{print int($2)}') >= 4 )) && echo "the Mac is busy"
