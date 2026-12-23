@@ -105,8 +105,8 @@ final class AgentDriver: AgentDriving {
     /// The console switch as last seen (see `consoleSettingMayHaveChanged`).
     var consoleCaptureWasOn = true
 
-    /// (Actions stream) Folders the user shared for uploads, per agent tab (Agents/Sessions sets it; nil or empty = no
-    /// upload is allowed and `select` on a file input says so).
+    /// (Actions stream) Folders the user shared for uploads, per agent tab (Agents/Sessions sets it). Files in them go in
+    /// without a question; the user is asked about any other (`AgentDriveGuard.askUpload`).
     var uploadFolders: (@MainActor (AgentTabID) -> [URL])?
 
     /// Forgets a closed tab's state (called by the actions before each action).

@@ -22,8 +22,9 @@ enum AgentDriverFeature {
         // (Review round 2026-12-11, #1697) Only the developer data runs in child frames from document start.
         AgentPageFeature.allFramesAgentWorldSources = [AgentDevDataScript.agentSource]
         AgentPageFeature.pageWorldScripts = [AgentPageWorldScript(source: AgentDevDataScript.pageSource, forMainFrameOnly: false)]
-        AgentDriverHooks.openPanel = { tab, parameters, _, completion in
-            AgentDriver.shared.answerOpenPanel(tab, parameters: parameters, completion: completion)
+        AgentDriverHooks.openPanel = { tab, parameters, frame, completion in
+            AgentDriver.shared.answerOpenPanel(tab, parameters: parameters, site: AgentDriver.normalizedOrigin(frame.securityOrigin),
+                                               completion: completion)
             return true
         }
         AgentServices.shared.driver = AgentDriver.shared

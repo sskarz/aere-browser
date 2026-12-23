@@ -47,8 +47,8 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.sessionFocusMark")
     let emptyLabel = ScribbleLabels.body("No agent is connected right now.", size: 12, swatch: .settingsInkSecondary)
     let noteLabel = ScribbleLabels.body("Run lets an agent execute its own JavaScript in its tabs (it can then press or fill "
-                                        + "anything on a site it may act on). Upload folders are the only places it may "
-                                        + "attach files from. Both end with the session.",
+                                        + "anything on a site it may act on). It can attach files from its upload "
+                                        + "folders without asking; for any other file you are asked. Both end with the session.",
                                         size: 12, swatch: .settingsInkSecondary)
     let problem = ScribbleBanner(identifier: "aere.settings.agents.sessionProblem")
     let runCard: AgentsInlineCardView

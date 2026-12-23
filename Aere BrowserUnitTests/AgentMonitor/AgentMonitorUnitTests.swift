@@ -15,7 +15,8 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
                      "https://[::1]:8080"]
         let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}\u{200B}\u{200E}\u{200F}\u{2028}\u{2029}"))
         for host in hosts {
-            for question in [AgentGrantQuestion.open(origin: host), .act(origin: host), .download(origin: host, fileName: "x\u{202E}.exe")] {
+            for question in [AgentGrantQuestion.open(origin: host), .act(origin: host), .download(origin: host, fileName: "x\u{202E}.exe"),
+                             .upload(origin: host, file: "/tmp/x\u{202E}.exe")] {
                 let note = AgentAttentionModel.note(for: question).note
                 XCTAssertLessThanOrEqual(note.count, 60, note)
                 XCTAssertNil(note.rangeOfCharacter(from: forbidden), "\(host) → \(note.debugDescription)")

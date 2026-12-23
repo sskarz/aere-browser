@@ -375,7 +375,7 @@ enum AgentInputHooks {
 @MainActor
 enum AgentDriverHooks {
     /// A file input in an agent-controlled tab asked for files. Return true and call the completion (with files from a
-    /// folder the user granted, or nil) to answer it; false shows the normal open panel.
+    /// folder the user granted or that they allowed, or nil) to answer it; false shows the normal open panel.
     static var openPanel: (@MainActor (WebKitTab, WKOpenPanelParameters, WKFrameInfo,
                                        @escaping @MainActor ([URL]?) -> Void) -> Bool)?
     /// (Review round 2026-12-11, #1650) Before real input to an agent tab whose web view no window shows: put it in a

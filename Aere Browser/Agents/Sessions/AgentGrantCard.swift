@@ -16,7 +16,7 @@
 //
 //  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
 //  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this order); Always allow keeps
-//  that for the site. The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
+//  that for the site (an upload has neither: this file, this once). The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
 //  hard blocks (password, card and code fields) still apply whatever the answer. `answer(_:)` gives any answer directly
 //  (tests of the gate's finer levels).
 //
@@ -40,9 +40,12 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     /// (2026-12-22) Open a shop's checkout, for this order only (`AgentSafety+Checkout.swift`). Never "Always allow".
     case checkout(origin: String)
 
+    /// (2026-12-23) Put a file (its full path) into a page, this once. Never "Always allow".
+    case upload(origin: String, file: String)
+
     var origin: String {
         switch self {
-        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin): origin
+        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin), .upload(let origin, _): origin
         case .history: AgentOrigin.history
         case .userPage(let origin): AgentOrigin.pagePrefix + origin  // display form; the stored key adds the profile
         }
@@ -114,6 +117,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .userPage:
             title = "\(agentName) wants to read your page on \(host)"
             message = "It can read the text of the page you have open there. It can't click or type on it."
+        case .upload(_, let file):
+            title = "\(agentName) wants to upload \(Self.fileName(file)) to \(host)"
+            message = "\(host) gets a copy of this file from \(Self.folderName(file)). Allow covers this file, this once."
         case .checkout:
             title = "\(agentName) wants to check out on \(host)"
             message = "Allow covers this one order: it can fill in the checkout and place the order. It never types into password, card or code fields."
@@ -140,6 +146,8 @@ final class AgentGrantCardView: ScribbleDrawnView {
         configure(denyButton, "Deny", "aere.agentGrant.deny", .secondary, #selector(denyPressed))
         if case .download = question {
             configure(allowButton, "Download", "aere.agentGrant.allow", .primary, #selector(downloadPressed))
+        } else if case .upload = question {
+            configure(allowButton, "Allow", "aere.agentGrant.allow", .primary, #selector(uploadPressed))
         } else {
             if case .checkout = question {
                 configure(showButton, "Show page", "aere.agentGrant.showPage", .secondary, #selector(showPagePressed))
@@ -190,6 +198,22 @@ final class AgentGrantCardView: ScribbleDrawnView {
     @objc private func alwaysPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .folder)) } }
     @objc private func showPagePressed() { if acceptsAnswer { onShowPage?() } }
     @objc private func downloadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .read, scope: .once)) } }
+
+    @objc private func uploadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .once)) } }
+
+    /// The name of the file at `path` for a card: one line with no bidi or control characters, and its ending always shown.
+    nonisolated static func fileName(_ path: String) -> String {
+        let name = AgentUntrustedText.line((path as NSString).lastPathComponent, limit: 1000)
+        guard name.count > 80 else { return name.isEmpty ? "a file" : name }
+        return "\(name.prefix(48))…\(name.suffix(31))"
+    }
+
+    /// The folder of the file at `path`, as the person knows it ("~/Documents/Taxes").
+    nonisolated static func folderName(_ path: String) -> String {
+        let folder = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+        let line = AgentUntrustedText.line(folder, limit: 2000)
+        return line.count > 240 ? "\(line.prefix(120))…\(line.suffix(119))" : line
+    }
 
     /// Gives `answer` as if a button said it (past the guard). Tests use it for the gate's finer levels (read only,
     /// once, this task) that the card no longer offers.

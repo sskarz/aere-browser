@@ -84,10 +84,10 @@ protocol AgentDriving: AnyObject {
     func named(_ name: String, field: Bool, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef
     /// Runs `js` in the `aere-agent` world (never the page world); the result as JSON text.
     func run(_ tab: AgentTabID, js: String) async throws -> String
-    /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] = every
-    /// upload is refused. Uploads: `select(tab, ref: <file input ref>, values: [absolute file paths])`; the driver
+    /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] =
+    /// the user is asked about every file. Uploads: `select(tab, ref: <file input ref>, values: [absolute file paths])`; the driver
     /// answers WebKit's open panel (`AgentDriverHooks.openPanel`) only with files that resolve (symlinks resolved,
-    /// standardized) inside one of these folders.
+    /// standardized) inside one of these folders, or that the user allowed for this upload.
     var uploadFolders: (@MainActor (AgentTabID) -> [URL])? { get set }
 }
 

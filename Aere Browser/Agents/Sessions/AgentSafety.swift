@@ -160,6 +160,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         AgentNavigationHooks.openAsText = { tab, download, response in AgentTextFile.open(download, response: response, in: tab) }
         AgentNavigationHooks.addressDidChange = { tab in AgentSafety.shared?.addressDidChange(tab) }
         AgentDriveGuard.pageBlock = { tab in AgentSafety.shared?.pageBlock(tab) }
+        AgentDriveGuard.askUpload = { tab, file, site in
+            guard let safety = AgentSafety.shared else { throw AgentUploadPolicy.notShared(file) }
+            try await safety.askUpload(file, to: site, from: tab)
+        }
         AgentNavigationHooks.tabDidOpenChild = { parent, child in AgentSafety.shared?.tabDidOpenChild(parent: parent, child: child) }
         if observer == nil {
             observer = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,
@@ -499,6 +503,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         case .history: "card history"
         case .userPage(let origin): "card page \(origin)"
         case .checkout(let origin): "card checkout \(origin)"
+        case .upload(let origin, let file): "card upload \(AgentGrantCardView.fileName(file)) \(origin)"
         }
     }
 
@@ -688,7 +693,24 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         return uploadFolderGrants[control.sessionID] ?? []
     }
 
-    /// Gives the driver the folders the user granted for uploads (default none: every upload refused). Set before any
+    /// (Sanskar, 2026-12-23: "Ask me for each file") `file` is in no folder the user shared: a card shows it with the site it
+    /// would go to. Allow is for this one upload and is kept nowhere; a no, or no answer, throws. The driver asks once it knows
+    /// that the element is a file field, and checks the file and the site again before the page gets it.
+    func askUpload(_ file: URL, to site: String, from tab: WebKitTab) async throws {
+        guard isEnabled, let session = session(of: tab) else { throw AgentUploadPolicy.notShared(file) }
+        let task = session.taskID
+        let question = AgentGrantQuestion.upload(origin: site, file: file.path)
+        let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: false)
+        writeAudit(session: session, tool: .select, origin: site, action: Self.cardText(question),
+                   decision: "asked:\(answer.auditWord)", scope: answer == .deny ? nil : .once, profileID: session.profileID)
+        guard session.taskID == task else { throw AgentError.stoppedByUser }
+        guard answer != .deny else {
+            throw AgentError(code: .notGranted, message: "The user didn't allow uploading \(AgentGrantCardView.fileName(file.path)).",
+                             nextStep: "Don't try again: tell the user which file the page needs and let them decide.")
+        }
+    }
+
+    /// Gives the driver the folders the user granted for uploads (default none: every file is asked about). Set before any
     /// attach.
     static func wireDriver(_ driver: any AgentDriving) {
         driver.uploadFolders = { tab in AgentSafety.shared?.uploadFolders(for: tab) ?? [] }
