@@ -607,13 +607,43 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(times, [["Time": "9:00", "Ship to": "", "Seats": ""], ["Time": "10:00", "Ship to": "1 Main St Oslo", "Seats": "3"]])
         fixtureServer.registerRoute("/agent/rows-sticky") { _ in
             .html("""
-            <!doctype html><html><head><title>Sticky</title></head><body><table><thead><tr><th>Name</th><th>Amount</th></tr></thead></table>
-            <table><tbody><tr><td>Ann</td><td>5</td></tr><tr><td>Bo</td><td>6</td></tr></tbody></table></body></html>
+            <!doctype html><html><head><title>Sticky</title></head><body><table style="width:300px"><thead><tr><th>Name</th><th>Amount</th></tr></thead></table>
+            <table style="width:300px"><tbody><tr><td>Ann</td><td>5</td></tr><tr><td>Bo</td><td>6</td></tr></tbody></table></body></html>
             """)
         }
         let sticky = try await openAgentTab(path: "/agent/rows-sticky", title: "Sticky")
         let people = try await rows(sticky).rows
         XCTAssertEqual(people, [["Name": "Ann", "Amount": "5"], ["Name": "Bo", "Amount": "6"]])
+    }
+
+    /// Titles over a table, a column without a name, trailing commas in a file; and a table that is empty now is never answered
+    /// with something else on the page.
+    func testRowsKeepTheirNames() async throws {
+        fixtureServer.registerRoute("/agent/rows-names") { _ in
+            .html("""
+            <!doctype html><html><head><title>Names</title></head><body><table>
+            <tr><td colspan="2">Files</td></tr><tr><td colspan="2">As of May</td></tr><tr><th>File</th><th></th></tr>
+            <tr><td>a.txt</td><td>Delete</td></tr></table></body></html>
+            """)
+        }
+        let files = try await rows(try await openAgentTab(path: "/agent/rows-names", title: "Names"))
+        XCTAssertEqual(files.rows, [["File": "a.txt", "col2": "Delete"]])
+        XCTAssertTrue(files.note?.contains("Files") == true && files.note?.contains("As of May") == true, files.note ?? "no note")
+        fixtureServer.registerRoute("/agent/rows-empty") { _ in
+            .html("""
+            <!doctype html><html><head><title>Empty</title></head><body>
+            <table style="width:300px"><thead><tr><th>Order</th><th>Total</th></tr></thead><tbody></tbody></table>
+            <table style="width:300px"><tr><td>Need help?</td><td>Call 555 0100</td></tr></table><ul><li>Archive</li><li>Help</li></ul></body></html>
+            """)
+        }
+        let orders = try await rows(try await openAgentTab(path: "/agent/rows-empty", title: "Empty")).rows
+        XCTAssertEqual(orders, [])
+        fixtureServer.registerRoute("/agent/rows-commas.csv") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "text/plain", body: Data("Name,Amount\nAnn,5,\nBo,6,\nCy,7,\n".utf8))
+        }
+        let commas = try await rows(try await openAgentTab(path: "/agent/rows-commas.csv", title: nil)).rows
+        XCTAssertEqual(commas.map { $0["Name"] }, ["Ann", "Bo", "Cy"])
+        XCTAssertEqual(commas.first?["Amount"], "5")
     }
 
     /// A grid that reuses its rows has them in any order in the page; a second part that counts from 1 again has rows of its own.

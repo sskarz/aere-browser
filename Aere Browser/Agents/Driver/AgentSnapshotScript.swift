@@ -90,6 +90,12 @@ function hasPointerCursor(node) {
 // would overflow the JavaScript stack on a 10,000-deep page. Real pages stay far below it.
 const MAX_DOM_DEPTH = 1200;
 
+// Whether `innerText` is all a <pre> shows: no field, picture or slot in it, nor something that draws itself.
+function isPlainPre(pre) {
+  return !pre.isContentEditable && !pre.querySelector('input,textarea,select,button,iframe,[contenteditable],img,svg,canvas,video,slot') &&
+    !pre.shadowRoot && !Array.from(pre.querySelectorAll('*')).some(e => e.shadowRoot) && !!(pre.innerText || '').trim();
+}
+
 function generateAriaTree(rootElement, keepLines) {
   let nextKey = 0;
   const visited = new Set();
@@ -117,7 +123,7 @@ function generateAriaTree(rootElement, keepLines) {
     // (2026-12-23) A line break is a space in the words around it, not a thing of its own ("Main St<br>Oslo" read "Main StOslo").
     if (element.nodeName === 'BR') return null;
     // Text mode: code keeps its lines (`keepLines`), unless there are fields in it.
-    if (keepLines && element.nodeName === 'PRE' && !element.isContentEditable && !element.querySelector('input,textarea,select,button,iframe,[contenteditable]'))
+    if (keepLines && element.nodeName === 'PRE' && isPlainPre(element))
       return { role: 'preformatted', name: '', children: [], props: {}, box: computeBox(element), receivesPointerEvents: true, active, el: element };
     let role = getAriaRole(element) || 'generic';
     // (M18 finish) A <details>'s own <summary> is its disclosure button (what WebKit and the other engines expose to
@@ -1122,8 +1128,11 @@ function renderNode(node, depth, out, ctx) {
     // A node whose only text became its name (the distiller drops a single child equal to the name) still says it,
     // generic included (#1551: every closed <details>' summary text vanished from overview reads).
     if (!node.children.length && node.name) {
-      // Text mode: the tip of something that shows nothing isn't on the page.
-      if (ctx.plain && !node.el.shadowRoot && !normalizeWhiteSpace(node.el.textContent || '')) return;
+      // Text mode: the tip of something without a size isn't on the page. (A bar or dot drawn with CSS is: "4.5 of 5 stars".)
+      if (ctx.plain && !node.el.shadowRoot && !normalizeWhiteSpace(node.el.textContent || '')) {
+        const box = node.el.getBoundingClientRect();
+        if (!box.width || !box.height) return;
+      }
       pushText(node.name, node.el, depth, out, ctx); return;
     }
     renderChildren(node, depth, out, ctx);
@@ -1292,11 +1301,14 @@ function fileStart(pre, ctx) {
 // An element's own words, without what a password, card or code editor in it holds.
 function shownText(el) {
   let text = normalizeWhiteSpace(el.innerText || el.textContent || '');
+  const secrets = new Set();
   for (const editor of [el, ...el.querySelectorAll('[contenteditable],[role="textbox"]')]) {
     if (editor.nodeName === 'INPUT' || editor.nodeName === 'TEXTAREA' || !editor.isContentEditable || !isSecretField(editor)) continue;
     const secret = normalizeWhiteSpace(editor.innerText || editor.textContent || '');
-    if (secret) text = text.split(secret).join('(hidden)');
+    if (secret) secrets.add(secret);
   }
+  // The longest first: a short code can be a part of a card number.
+  for (const secret of Array.from(secrets).sort((a, b) => b.length - a.length)) text = text.split(secret).join('(hidden)');
   return text;
 }
 
@@ -1444,7 +1456,9 @@ function tableGrid(node) {
     rows.push(made);
   }
   // A grid that reuses its rows as it scrolls has them in any order; their numbers have the right one.
-  if (rows.every(r => r.at)) rows.sort((a, b) => (a.top ? 0 : 1) - (b.top ? 0 : 1) || a.at - b.at);
+  // Not when parts of it each count from 1.
+  const numbers = rows.filter(r => !r.top).map(r => r.at);
+  if (rows.every(r => r.at) && new Set(numbers).size === numbers.length) rows.sort((a, b) => (a.top ? 0 : 1) - (b.top ? 0 : 1) || a.at - b.at);
   // Column numbers count only when every cell has one; those the grid leaves out leave no gap.
   if (rows.every(r => r.cells.every(c => c.column))) {
     const columns = Array.from(new Set(rows.flatMap(r => r.cells.flatMap(c => Array.from({ length: c.wide }, (_, i) => c.column + i))))).sort((a, b) => a - b);
@@ -1465,7 +1479,11 @@ function cellWords(node, ctx) {
   const field = onlyField(node);
   if (!field || /^(?:checkbox|radio|switch)$/.test(field.role)) return plainWords(node, ctx, ' ');
   ctx.valueOnly = true;
-  try { return plainWords(field, ctx, ' ') === field.name && !field.value ? '' : plainWords(field, ctx, ' '); } finally { ctx.valueOnly = false; }
+  try {
+    const words = plainWords(field, ctx, ' ');
+    // Its name alone is what an empty field says, unless it holds the same word.
+    return words !== field.name || normalizeWhiteSpace(field.el.value || field.el.innerText || '') ? words : '';
+  } finally { ctx.valueOnly = false; }
 }
 
 // `above`: column names from a header that is a table of its own (it stays in sight while the rows scroll).
@@ -1501,17 +1519,22 @@ function tableRows(node, ctx, above) {
   // Column names: the rows on top that hold only headers (empty corners aside), joined where there are several ("2024 Q1").
   // One header across the whole table is a title over a group of rows, not a name.
   // A row's own header stands at its side ("9:00", "Refunds") and names no column.
-  const named = shown.some(r => r.named);
-  const isHead = (row) => named ? !!row.named : row.cells.every(c => c.head) ? !(wide > 1 && row.values.filter(Boolean).length === 1)
-    : row.values.every((v, i) => row.heads[i] || !v) && row.values.some((v, i) => i > 0 && v);
-  const isTitle = (row, next) => wide > 1 && row.cells.length === 1 && row.cells[0].wide >= wide && (row.cells[0].head || row.named || (!!next && isHead(next)));
-  const isFilter = (row) => row.cells.every(c => !c.node || onlyField(c.node) || !cellWords(c.node, ctx));  // a search field under each name
+  const isFull = (row) => wide > 1 && row.cells.length === 1 && row.cells[0].wide >= wide;
+  const named = shown.some(r => r.named && !isFull(r));
   const heads = [];
+  // (One header alone in a row under the names is the title of a group: "Fruit".)
+  const areHeads = (row) => row.cells.every(c => c.head && !c.side) && !(heads.length && wide > 1 && row.cells.length === 1);
+  const isHead = (row) => named ? !!row.named
+    : areHeads(row) || (row.values.every((v, i) => row.heads[i] || !v) && row.values.some((v, i) => i > 0 && v));
+  // A line across the table is a title when it is a header, or stands (with others) over one.
+  const under = (i) => { while (i < shown.length && isFull(shown[i])) i++; return shown[i]; };
+  const isTitle = (row, i) => isFull(row) && (row.cells[0].head || row.named || (!!under(i + 1) && isHead(under(i + 1))));
+  const isFilter = (row) => row.cells.every(c => !c.node || onlyField(c.node) || !cellWords(c.node, ctx));  // a search field under each name
   let at = 0;
   for (; at < shown.length; at++) {
     const row = shown[at];
-    if (!heads.length && isTitle(row, shown[at + 1])) notes.push('Over the table: ' + quote(row.values[0], 120) + '.');
-    else if (isHead(row) && !isTitle(row)) { if (!isFilter(row)) heads.push(values(row, true)); }
+    if (!heads.length && isTitle(row, at)) notes.push('Over the table: ' + quote(row.values[0], 120) + '.');
+    else if (isHead(row) && !isFull(row)) { if (!isFilter(row)) heads.push(values(row, true)); }
     else break;
   }
   const names = Array.from({ length: wide }, (_, i) => Array.from(new Set(heads.map(h => h[i]).filter(Boolean))).join(' '));
@@ -1519,7 +1542,7 @@ function tableRows(node, ctx, above) {
   const again = new Set(heads.map(h => h.join('\n')));
   const cells = [], links = [], foot = [];
   for (const row of shown.slice(at)) {
-    if (isHead(row) && again.has(values(row, true).join('\n'))) continue;  // the header, said again further down
+    if ((isHead(row) || areHeads(row)) && again.has(values(row, true).join('\n'))) continue;  // the header, said again further down
     const line = values(row);
     if (!line.some(Boolean)) continue;
     if (row.foot) { foot.push(line.filter(Boolean).join(' | ')); continue; }
@@ -1531,7 +1554,7 @@ function tableRows(node, ctx, above) {
   const said = Number(node.el.getAttribute('aria-rowcount'));
   if (said > grid.length) notes.push('The table says it has ' + said + ' rows; the page holds ' + grid.length + ' of them now.');
   if (foot.length) notes.push('Its last line, left out of the rows: ' + foot.join('; ').slice(0, 300) + '.');
-  return { rows, note: notes.join(' '), names: heads.length ? names : null };
+  return { rows, note: notes.join(' '), names: heads.length ? names : null, wide };
 }
 
 // Comma, semicolon or tab separated text with "quoted, fields", up to `most` records.
@@ -1560,7 +1583,7 @@ function records(text, mark, most) {
 function separated(text) {
   const said = /^\s*sep=(.)\r?\n/.exec(text);  // Excel's own first line
   if (said) return records(text.slice(said[0].length), said[1], MAX_ROWS + 2);
-  // The mark that splits most of the first records into the same number of fields. What stands above the first of those is a title.
+  // The mark that splits most of the first records into the same number of fields. Lines above them with one thing in them are a title.
   let best = null;
   for (const mark of ['\t', ';', ',', '|']) {
     const sample = records(text, mark, 20), count = new Map();
@@ -1569,7 +1592,7 @@ function separated(text) {
     for (const [w, n] of count) if (!width || n > count.get(width) || (n === count.get(width) && w > width)) width = w;
     const fit = (count.get(width) || 0) / (sample.length || 1);
     if (width > 1 && (fit > 0.5 || width > 2 && fit === 0.5) && sample.length > 1 && (!best || fit > best.fit || (fit === best.fit && width > best.width)))
-      best = { mark, fit, width, from: sample.findIndex(r => r.length === width) };
+      best = { mark, fit, width, from: Math.max(0, sample.findIndex(r => r.filter(f => f.trim()).length > 1)) };
   }
   if (best) return records(text, best.mark, MAX_ROWS + 2 + best.from).slice(best.from);
   const isTable = /csv|tab-separated/i.test(document.contentType || '') || /\.(?:csv|tsv)$/i.test(location.pathname);
@@ -1650,23 +1673,30 @@ function rows(options) {
     }
   };
   visit(treeFor(root, ctx).root, false);
+  // A header that is a table of its own, right over the one it names (it stays in sight while the rows scroll): nothing but a
+  // <thead>, as many columns, the same place and width.
+  const isOver = (head, body, read) => {
+    const names = read.get(head).names, own = read.get(body).names, a = head.el.getBoundingClientRect(), b = body.el.getBoundingClientRect();
+    return !!names && head.el.nodeName === 'TABLE' && !head.el.tBodies.length && !read.get(head).rows.length && read.get(body).rows.length > 0 &&
+      read.get(body).wide === names.length && (!own || own.join('\n') === names.join('\n')) &&
+      Math.abs(a.left - b.left) < 3 && Math.abs(a.width - b.width) < 24 && !holds(body, c => TABLE_ROLES.has(c.role));
+  };
   let above = null, found = tables.concat(lists).filter(n => n.el === target);
   if (!found.length) {
     // A table that only lays the page out (no headers, and one row or another table in it) counts when there is nothing else.
     const hasHead = (n) => rowNodes(n, []).some(r => r.children.some(c => c.role === 'columnheader'));
     const data = tables.filter(n => hasHead(n) || (rowNodes(n, []).length > 1 && !holds(n, c => TABLE_ROLES.has(c.role))));
     found = data.length ? data : lists.length ? lists : tables;
-    // One without any row (a box around a title) isn't the one that was meant either, while there is another. One that has only
-    // headers names the columns of the rows beside it.
+    // One without any row or header (a box around a title) isn't the one that was meant either, while there is another. A header
+    // without rows is a table that is empty now: it's never answered with something else on the page.
     if (found === data && data.length <= 8 && tables.length <= 20) {
       const read = new Map(tables.map(n => [n, tableRows(n, ctx)]));
-      let filled = data.filter(n => read.get(n).rows.length);
-      if (!filled.length) filled = tables.filter(n => read.get(n).rows.length && !holds(n, c => TABLE_ROLES.has(c.role)));
-      if (filled.length === 1 && !read.get(filled[0]).names) {
-        const head = data.map(n => read.get(n)).find(r => !r.rows.length && r.names);
-        if (head) above = head.names;
-      }
-      if (filled.length || lists.length) found = filled.length ? filled : lists;
+      const heads = new Map();  // the table under each such header
+      tables.forEach((n, i) => { if (tables[i + 1] && isOver(n, tables[i + 1], read)) heads.set(tables[i + 1], n); });
+      const over = new Set(heads.values());
+      const meant = tables.filter(n => !over.has(n) && (heads.has(n) || (data.includes(n) && (read.get(n).rows.length || read.get(n).names))));
+      if (meant.length || lists.length) found = meant.length ? meant : lists;
+      if (heads.has(found[0])) above = read.get(heads.get(found[0])).names;
     }
   }
   if (!found.length) return answer({ error: 'There is no table or list ' + (target ? 'in it.' : modal ? 'there.' : 'on this page.') });

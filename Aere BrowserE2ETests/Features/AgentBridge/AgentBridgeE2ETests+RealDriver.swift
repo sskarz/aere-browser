@@ -412,6 +412,31 @@ extension AgentBridgeE2ETests {
         }
     }
 
+    /// (Review) Stop while that address still opens ends the call; it doesn't bring up the question about the person's tab.
+    func testStoppingTheFirstPageAsksNothing() async throws {
+        let path = "/bridge/slow"
+        fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>Slow</title><p>Hello</p>") }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Claude Code", always: true)
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try await openTabAndWait(fixtureURL(path))
+        fixtureServer.registerRoute(path) { _ in
+            LocalHTTPFixtureServer.HTTPResponse(body: Data("<!doctype html><title>Slow</title><p>Hello</p>".utf8), delay: 20)
+        }
+        let shown = AgentSafety.shared?.presenter.shownCount
+        let id = client.send("tools/call", ["name": AgentMCPTools.actTool, "arguments": ["command": "page", "args": [String]()]])
+        let asked = await waitUntil(timeout: 10) { self.fixtureServer.requestCount(matchingPath: path) == 2 }
+        XCTAssertTrue(asked, "the agent's tab is loading")
+        let sessionID = try XCTUnwrap(AgentMCPServer.liveServers.first?.session?.id)
+        try XCTUnwrap(AgentSessionManager.shared.sessions[sessionID]).stop()
+        let reply = try required(await client.response(id, timeout: 15)?["result"] as? [String: Any])
+        XCTAssertTrue(reply.isToolError && reply.resultText.hasPrefix("paused:"), reply.resultText)
+        XCTAssertEqual(AgentSafety.shared?.presenter.shownCount, shown, "nobody is asked")
+    }
+
     /// (Review) The person is signed in, the agent's tab isn't, and the site sends it to a sign-in elsewhere: nobody asked to go
     /// there, so no card comes up, the tab goes, and the agent hears what the person has open. That was the only try.
     func testTheFirstReadNeverAsksAboutARedirect() async throws {

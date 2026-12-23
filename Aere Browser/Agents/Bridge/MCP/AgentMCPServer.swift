@@ -402,7 +402,7 @@ final class AgentMCPServer {
             let handle = try await sessionHandle()
             opened = handle
             try Task.checkCancellation()
-            if showsPage, step.tool == .page, let answer = await openedAddress(for: step, handle) { return ["content": answer] }
+            if showsPage, step.tool == .page, let answer = try await openedAddress(for: step, handle) { return ["content": answer] }
             let result: AgentToolResult
             switch step.tool {
             case .navigate: result = .reply(try await handle.navigate(step.url ?? "", tab: step.tab, newTab: step.newTab ?? false))
@@ -426,7 +426,7 @@ final class AgentMCPServer {
             let agentError = AgentBridgeFormat.agentError(error)
             // (2026-12-23) The first read of a session, before it has a tab: the page the user has in front, in a tab of its own.
             if showsPage, agentError.code == .noSuchTab, step.tool == .read, step.tab == nil, step.ref == nil, let opened, !Task.isCancelled,
-               let answer = await openedAddress(for: step, opened) {
+               let answer = try? await openedAddress(for: step, opened) {
                 return ["content": answer]
             }
             var text = AgentBridgeFormat.errorText(agentError)
@@ -439,8 +439,18 @@ final class AgentMCPServer {
     }
 
     /// The address in front, opened for a first `read` or `page` without a question (`AgentSession.openUsersAddress`), and its page.
-    private func openedAddress(for step: AgentStep, _ handle: any AgentSessionHandle) async -> [[String: Any]]? {
-        guard let reply = try? await handle.openUsersAddress(for: step.tool) else { return nil }
+    /// Nil when it couldn't be opened that way; a person who pressed Stop or took the tab meanwhile ends the call.
+    private func openedAddress(for step: AgentStep, _ handle: any AgentSessionHandle) async throws -> [[String: Any]]? {
+        let opened: AgentActionReply?
+        do {
+            opened = try await handle.openUsersAddress(for: step.tool)
+        } catch let error as AgentError where [.paused, .cancelled, .noSession].contains(error.code) {
+            throw error
+        } catch {
+            opened = nil
+        }
+        try Task.checkCancellation()
+        guard let reply = opened else { return nil }
         let opening = AgentBridgeFormat.blocks(for: .reply(reply), tool: .navigate, inline: false, allowsResources: false) { $0 }
         let read = step.tool == .read ? step : AgentStep(tool: .read)
         return [["type": "text", "text": step.tool == .page ? Self.openedInsteadOfPage : Self.openedUsersAddress]]
@@ -448,7 +458,7 @@ final class AgentMCPServer {
     }
 
     static let openedInsteadOfPage = "The address the user has in front is open in a tab of your own now, so nobody had to be asked. "
-        + "What they typed or did in their tab isn't in it. For their tab as they see it, call page again: Aere asks them then."
+        + "What they typed or did in their tab isn't in it, and you may not be signed in there as they are. For their tab as they see it, call page again: Aere asks them then."
     static let openedUsersAddress = "You had no tab, so the address the user has in front is open in a tab of your own now "
         + "(without what they typed or did in theirs, or anything after a # in the address)."
 

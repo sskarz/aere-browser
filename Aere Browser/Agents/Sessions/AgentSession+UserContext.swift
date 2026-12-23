@@ -150,7 +150,7 @@ extension AgentSession {
                 if let url, AgentHardBlocks.reason(for: url) != nil {
                     lines.append("It's a page agents never read (payment, sign-in or account security).")
                 } else if let origin = frontOrigin, !checker.maySeeUserSelection(origin: origin, profileID: front.profile.id, session: self) {
-                    lines.append("Call page to ask the user to let you read this page (and see what they selected on it).")
+                    lines.append("Call page to read it; Aere asks the user when it is their own tab (their OK also shows you what they selected on it).")
                 } else if let selected = await AgentUserContext.selection(in: front) {
                     selectionBytes = selected.utf8.count
                     lines.append("Text the user selected on it (\(selected.count) characters):")
