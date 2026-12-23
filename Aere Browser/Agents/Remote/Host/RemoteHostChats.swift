@@ -18,15 +18,21 @@ enum RemoteHostChats {
         let open = AereProjects.allOpen()
         let profiles = AereAppController.shared.workspace?.profiles ?? []
         return RemoteProjects(open.map { project in
-            let model = ProjectThreadsModel.build(for: project.id, shown: nil)
-            let resolved = model.rows(in: .resolved).prefix(maxResolved)
-            let rows = [ProjectThreadsModel.Group.needsYou, .working, .idle].flatMap { model.rows(in: $0) } + resolved
+            let rows = travelling(ProjectThreadsModel.build(for: project.id, shown: nil))
             return RemoteProject(id: project.id, name: project.name, icon: RemoteOut.icon(project.icon),
                                  folderLine: AgentPaneController.folderLine(of: project),
                                  profile: profiles.count > 1 ? profiles.first { $0.id == project.profileID }?.name : nil,
                                  needsYou: ProjectSpaces.inboxCount(in: project.id), coordinator: coordinator(of: project),
                                  threads: rows.map(RemoteOut.thread))
         })
+    }
+
+    /// The rows another Mac gets, in the order of the panel's groups.
+    static func travelling(_ model: ProjectThreadsModel) -> [ProjectThreadsModel.Row] {
+        ProjectThreadsModel.Group.allCases.flatMap { group in
+            let rows = model.rows(in: group)
+            return group == .resolved ? Array(rows.prefix(maxResolved)) : rows
+        }
     }
 
     private static func coordinator(of project: AereProject) -> RemoteThread? {

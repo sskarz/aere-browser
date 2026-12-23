@@ -240,7 +240,7 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
         for label in [noInstructions, noTools, noSkills, noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
             label.lineBreakMode = .byWordWrapping
-            label.maximumNumberOfLines = 3
+            label.maximumNumberOfLines = 5  // (in the narrowest panel)
             label.cell?.wraps = true
         }
         for button in [editInstructionsButton, writeInstructionsButton] { button.onPress = { [weak self] in self?.onEditInstructions?() } }
@@ -512,7 +512,7 @@ final class ProjectContextView: FlippedDrawnView {
         heading.frame = NSRect(x: 0, y: 0, width: width - 80, height: 22)
         add.frame = NSRect(x: width - add.preferredWidth, y: 0, width: add.preferredWidth, height: 22)
         guard !rows.isEmpty else {
-            let height = ceil(empty.sizeThatFits(NSSize(width: width, height: 60)).height)
+            let height = ceil(empty.sizeThatFits(NSSize(width: width, height: 120)).height)
             empty.frame = NSRect(x: 0, y: Self.headingHeight, width: width, height: height)
             return Self.headingHeight + height
         }
@@ -543,7 +543,7 @@ final class ProjectContextView: FlippedDrawnView {
         instructionsHeading.frame = NSRect(x: 0, y: 0, width: inner - 80, height: 22)
         editInstructionsButton.frame = NSRect(x: inner - editInstructionsButton.preferredWidth, y: 0, width: editInstructionsButton.preferredWidth, height: 22)
         if model.instructions.isEmpty {
-            let height = ceil(noInstructions.sizeThatFits(NSSize(width: inner, height: 60)).height)
+            let height = ceil(noInstructions.sizeThatFits(NSSize(width: inner, height: 120)).height)
             noInstructions.frame = NSRect(x: 0, y: sy, width: inner, height: height)
             sy += height
             if !writeInstructionsButton.isHidden {
@@ -628,8 +628,9 @@ final class ProjectContextView: FlippedDrawnView {
         newNoteButton.frame = NSRect(x: inner - newWidth, y: sy, width: newWidth, height: 22)
         sy += Self.headingHeight
         if model.memory.isEmpty {
-            noMemory.frame = NSRect(x: 0, y: sy, width: inner, height: 38)
-            sy += 40
+            let height = ceil(noMemory.sizeThatFits(NSSize(width: inner, height: 120)).height)
+            noMemory.frame = NSRect(x: 0, y: sy, width: inner, height: height)
+            sy += height + 6
         }
         for row in memoryRows {
             row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: ProjectMemoryRowView.preferredHeight)

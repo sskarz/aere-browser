@@ -48,10 +48,15 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     var onOpenLink: ((URL) -> Void)?
     var onNotice: ((String) -> Void)?
     private let prefix: String
+    private let isThread: Bool
+    /// The project's stamp colour, behind the person's own messages.
+    var tint: ProjectStampColor? { didSet { if tint != oldValue { refreshStyle() } } }
 
     init(isThread: Bool) {
         prefix = isThread ? "aere.remote.thread" : "aere.remote.chat"
+        self.isThread = isThread
         super.init(frame: .zero)
+        refreshStyle()
         ScribbleLabels.identify(self, prefix, label: isThread ? "Thread" : "Chat")
         ScribbleLabels.identify(transcript, prefix + ".transcript", label: "Conversation")
         ScribbleLabels.identify(composerCard, prefix + ".composerCard", label: "Message composer")
@@ -90,6 +95,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         observer.map(NotificationCenter.default.removeObserver)
         ticking?.invalidate()
         if isWatching, let chat = place?.chat { link?.unwatch(chat) }
+    }
+
+    /// Drawn as a chat on a project's page here.
+    private func refreshStyle() {
+        let style = AgentPaneStyle(kind: isThread ? .panel : .page, tint: tint)
+        transcript.style = style
+        composerCard.style = style
     }
 
     // MARK: What it shows
@@ -367,9 +379,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     override func layout() {
         super.layout()
-        let margin: CGFloat = bounds.width > 560 ? 40 : 14
+        let margin: CGFloat = !isThread && bounds.width > 560 ? 48 : 20
         let width = max(60, min(bounds.width - 2 * margin, Self.maxColumn)), x = floor((bounds.width - width) / 2)
-        var bottom = bounds.height - 12
+        var bottom = bounds.height - (isThread ? 20 : 22)
         let question = card as? AgentPaneQuestionCard
         let boxIsTaken = questionTakesBox && question != nil
         composerCard.isHidden = boxIsTaken || place == nil

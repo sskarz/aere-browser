@@ -42,8 +42,8 @@ final class RemoteProjectView: FlippedDrawnView {
     /// Another thread is open, or none.
     var onThread: (() -> Void)?
 
-    static let headerHeight: CGFloat = 52
-    static let panelWidth: CGFloat = 400
+    static let headerHeight: CGFloat = ProjectPageHeaderView.height
+    static let panelWidth: CGFloat = ProjectThreadsPanel.snugWidth
     static let narrow: CGFloat = 760
 
     override init(frame frameRect: NSRect) {
@@ -96,7 +96,11 @@ final class RemoteProjectView: FlippedDrawnView {
         }
         let link = link, machine = RemoteMachines.shared.machine(shown.machine), project = link?.project(shown.project)
         let name = machine?.name ?? "that Mac"
-        stamp.icon = RemoteIn.icon(project?.icon)
+        let icon = RemoteIn.icon(project?.icon)
+        stamp.icon = icon
+        let tint: ProjectStampColor? = if case .stamp(_, let color) = icon { color } else { nil }
+        coordinator.tint = tint
+        thread.tint = tint
         nameLabel.stringValue = project?.name ?? "This project isn\u{2019}t there any more"
         machineLabel.stringValue = "On \(name)"
         machineLabel.toolTip = "This project\u{2019}s agents and files are on \(name)."
@@ -168,14 +172,14 @@ final class RemoteProjectView: FlippedDrawnView {
         let header = Self.headerHeight
         let showsPanel = !isNarrow || showsPanelInNarrow, showsChat = !isNarrow || !showsPanelInNarrow
         let chatRight = isNarrow ? bounds.width : panelX
-        stamp.frame = NSRect(x: 20, y: 15, width: 22, height: 22)
+        stamp.frame = NSRect(x: 20, y: 17, width: 22, height: 22)
         threadsButton.isHidden = !isNarrow || showsPanelInNarrow
         let buttonWidth = threadsButton.isHidden ? 0 : ceil(threadsButton.intrinsicContentSize.width)
-        if !threadsButton.isHidden { threadsButton.frame = NSRect(x: chatRight - 16 - buttonWidth, y: 13, width: buttonWidth, height: 26) }
+        if !threadsButton.isHidden { threadsButton.frame = NSRect(x: chatRight - 16 - buttonWidth, y: 15, width: buttonWidth, height: 26) }
         let room = max(40, chatRight - 52 - 20 - buttonWidth)
         let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
-        nameLabel.frame = NSRect(x: 52, y: 14, width: nameWidth, height: 24)
-        machineLabel.frame = NSRect(x: 52 + nameWidth + 10, y: 19, width: max(0, room - nameWidth - 10), height: 16)
+        nameLabel.frame = NSRect(x: 52, y: 16, width: nameWidth, height: 24)
+        machineLabel.frame = NSRect(x: 52 + nameWidth + 10, y: 21, width: max(0, room - nameWidth - 10), height: 16)
         for view in [stamp, nameLabel, machineLabel] as [NSView] { view.isHidden = !showsChat }
         var top = header
         banner.isHidden = !banner.hasText
@@ -194,9 +198,9 @@ final class RemoteProjectView: FlippedDrawnView {
         thread.isHidden = !showsPanel || !isThreadOpen
         guard showsPanel else { return }
         var x = panelX + 12
-        if !backButton.isHidden { backButton.frame = NSRect(x: x, y: 12, width: 28, height: 28); x += 34 }
-        if !threadLogo.isHidden { threadLogo.frame = NSRect(x: x, y: 17, width: 18, height: 18); x += 26 }
-        threadLabel.frame = NSRect(x: x, y: 17, width: max(0, bounds.width - x - 16), height: 18)
+        if !backButton.isHidden { backButton.frame = NSRect(x: x, y: 14, width: 28, height: 28); x += 34 }
+        if !threadLogo.isHidden { threadLogo.frame = NSRect(x: x, y: 19, width: 18, height: 18); x += 26 }
+        threadLabel.frame = NSRect(x: x, y: 19, width: max(0, bounds.width - x - 16), height: 18)
         let panel = NSRect(x: panelX, y: top, width: bounds.width - panelX, height: max(0, bounds.height - top))
         list.frame = panel
         thread.frame = panel
@@ -230,6 +234,8 @@ final class RemoteThreadList: FlippedView {
     private var headings: [ProjectThreadsHeadingView] = []
     private var threads: [RemoteThread] = []
     private var folded: Set<ProjectThreadsModel.Group> = [.resolved]
+    /// The person folded or unfolded Resolved.
+    private var choseResolved = false
     /// Headings and rows from top to bottom.
     private var pieces: [NSView] = []
     /// The questions whose ring was drawn already.
@@ -266,11 +272,14 @@ final class RemoteThreadList: FlippedView {
         for group in ProjectThreadsModel.Group.allCases {
             let inGroup = model.rows(in: group)
             guard !inGroup.isEmpty else { continue }
-            let heading = ProjectThreadsHeadingView(), isFolded = folded.contains(group)
+            // Resolved opens by itself when it is all there is, as in the panel here.
+            let isFolded = folded.contains(group) && (group != .resolved || choseResolved || model.rows.contains { $0.group != .resolved })
+            let heading = ProjectThreadsHeadingView()
             heading.configure(group: group, count: inGroup.count, folded: isFolded)
             heading.onPress = { [weak self] in
                 guard let self else { return }
-                self.folded.formSymmetricDifference([group])
+                if isFolded { self.folded.remove(group) } else { self.folded.insert(group) }
+                if group == .resolved { self.choseResolved = true }
                 self.rebuild()
             }
             headings.append(heading)
@@ -297,7 +306,7 @@ final class RemoteThreadList: FlippedView {
         let width = scroll.contentSize.width
         var y: CGFloat = 6
         for piece in pieces {
-            let height = (piece as? ProjectThreadsRowView).map { ProjectThreadsRowView.height(for: $0.row, width: width) } ?? 32
+            let height = (piece as? ProjectThreadsRowView).map { ProjectThreadsRowView.height(for: $0.row, width: width) } ?? ProjectThreadsHeadingView.height
             piece.frame = NSRect(x: 0, y: y, width: width, height: height)
             y += height
         }

@@ -24,6 +24,19 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertFalse(RemoteLoginOrigin.isElsewhere([login("192.168.1.4", "192.168.1.7"), login("127.0.0.1", "127.0.0.1")], own: own), "one login inside another")
     }
 
+    /// Every group of the threads panel travels, Ready for review too; only finished threads are cut.
+    @MainActor
+    func testEveryGroupOfThreadsTravels() {
+        func row(_ group: ProjectThreadsModel.Group) -> ProjectThreadsModel.Row {
+            ProjectThreadsModel.Row(id: .live(UUID()), kind: .codex, threadID: nil, name: group.name, agentName: "Codex", line: "", since: nil,
+                                    group: group, question: nil, isSelected: false)
+        }
+        let groups = ProjectThreadsModel.Group.allCases
+        XCTAssertEqual(RemoteHostChats.travelling(.init(rows: groups.map(row))).map(\.group), groups)
+        XCTAssertEqual(groups.map { RemoteIn.row(RemoteOut.thread(row($0)), isSelected: false).group }, groups, "and arrives as it left")
+        XCTAssertEqual(RemoteHostChats.travelling(.init(rows: (0..<60).map { _ in row(.resolved) })).count, RemoteHostChats.maxResolved)
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)
