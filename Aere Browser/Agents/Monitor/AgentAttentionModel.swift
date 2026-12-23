@@ -385,10 +385,35 @@ final class AgentAttentionModel {
 final class AgentAttentionCall {
     private let session: AgentSession
     private var began = false
+    private var isCounted = false
+    private static var running: [AgentSessionID: Int] = [:]
+    private static var endedAt: [AgentSessionID: TimeInterval] = [:]
+    /// How long after a call its page may still act on it (a button that asks the server, then opens the checkout). Tests.
+    nonisolated(unsafe) static var afterCall: TimeInterval = 3
 
     init(session: AgentSession) { self.session = session }
 
+    /// (2026-12-23) A call of `session` is being carried out, or just was: what its tabs ask the person now is the agent's
+    /// doing, and what they ask at any other time is the page's.
+    static func isBehindWhatHappens(_ session: AgentSessionID) -> Bool {
+        if running[session] != nil { return true }
+        return endedAt[session].map { ProcessInfo.processInfo.systemUptime - $0 < afterCall } ?? false
+    }
+
+    private func count(_ on: Bool) {
+        guard on != isCounted else { return }
+        isCounted = on
+        let left = (Self.running[session.id] ?? 0) + (on ? 1 : -1)
+        Self.running[session.id] = left > 0 ? left : nil
+        if !on {
+            let now = ProcessInfo.processInfo.systemUptime
+            Self.endedAt = Self.endedAt.filter { now - $0.value < Self.afterCall }
+            Self.endedAt[session.id] = now
+        }
+    }
+
     func begin(_ step: AgentStep, tab: WebKitTab?) {
+        count(true)
         guard !began else { return }
         began = AgentAttentionModel.shared.begin(session: session, step: step, tab: tab)
     }
@@ -399,6 +424,7 @@ final class AgentAttentionCall {
     }
 
     func end(_ error: Error?) {
+        count(false)
         guard began else { return }
         began = false
         AgentAttentionModel.shared.end(session: session.id, error: error.map { $0 as? AgentError ?? AgentError.make(.internalError, $0.localizedDescription) })

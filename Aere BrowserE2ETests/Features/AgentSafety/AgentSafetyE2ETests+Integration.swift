@@ -176,6 +176,34 @@ extension AgentSafetyE2ETests {
         XCTAssertFalse(raw.contains("Hunter2"))
     }
 
+    /// (2026-12-23) A page that asks while its agent does nothing asks in its own window, not over the person's; the agent's
+    /// question goes before it, and the page's comes back after.
+    func testAPagesOwnQuestionStaysWithItsTabAndWaitsForTheAgents() async throws {
+        _ = realRig()
+        let grace = AgentAttentionCall.afterCall
+        AgentAttentionCall.afterCall = 0
+        defer { AgentAttentionCall.afterCall = grace }
+        let session = try await openAgentSession()
+        let tab = try await formTab(session, level: .read)
+        let webView = try XCTUnwrap(tab.webView)
+        _ = try await webView.evaluateJavaScript("setTimeout(function () { location.href = '\(urlB("/safety/other").absoluteString)' }, 0); 0")
+        let pages = try await waitForCard()
+        XCTAssertEqual(pages.question, .open(origin: originB))
+        XCTAssertTrue(pages.window === (try agentWindow()), "a page's own question stays with its tab")
+
+        let click = performTask(session, agentStep(.click, ref: "b1"))
+        let agents = try await waitForCardChange(from: pages)
+        XCTAssertEqual(agents.question, .act(origin: originA))
+        XCTAssertTrue(agents.window === (try browser.window), "the agent's is where the person looks, and first")
+        try await answerCard("aere.agentGrant.deny")
+        await expectFailure(click, .notGranted)
+        let back = try await waitForCardChange(from: agents)
+        XCTAssertEqual(back.question, .open(origin: originB), "the page's question comes back")
+        XCTAssertFalse(back.window === (try browser.window))
+        safety.presenter.cancelAll()
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0)
+    }
+
     /// A pop-up from the session's page (a granted destination) joins `tabs()`; an ungranted one doesn't open.
     func testPopupJoinsTheSessionsTabs() async throws {
         _ = realRig()

@@ -1567,10 +1567,9 @@ function hasText(el) {
   }
   return false;
 }
-// Nothing to see or use in el: no text, picture, frame or control, nothing in a web component, no name of its own.
+// Nothing to see or use in el: no text, picture, frame or control, nothing in a web component.
 function isBare(el) {
-  if (el.shadowRoot || el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby')) return false;
-  if (within(el, 'img,svg,canvas,video,iframe,object,embed,input,select,textarea,button').length || hasText(el)) return false;
+  if (el.shadowRoot || within(el, 'img,svg,canvas,video,iframe,object,embed,input,select,textarea,button').length || hasText(el)) return false;
   return !within(el, '*').some((x) => x.shadowRoot);
 }
 function looksEmpty() {
@@ -1578,7 +1577,9 @@ function looksEmpty() {
   if (!body) return true;
   const standing = (el) => { const s = getComputedStyle(el); return s.display !== 'none' && s.visibility !== 'hidden'; };
   const main = D.qsa(document, 'main,[role=main]')[0], title = D.qsa(document, 'h1')[0];
-  return isBare(main || body) || !!(title && standing(title) && isBare(title));
+  // A heading with a name is one drawn as a picture; a name on the main part says nothing about what is in it.
+  const named = title && (title.hasAttribute('aria-label') || title.hasAttribute('aria-labelledby'));
+  return isBare(main || body) || !!(title && !named && standing(title) && isBare(title));
 }
 // When the page last got data for itself (its own fetches; pictures and trackers don't count), performance.now() time.
 function lastFetched() {

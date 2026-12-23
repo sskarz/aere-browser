@@ -231,7 +231,7 @@ extension AgentDriverE2ETests {
     /// fills in costs a second, once.
     func testReadWaitsForAPageThatFillsInAfterItLoaded() async throws {
         let pages: [(path: String, body: String, needle: String)] = [
-            ("empty-main", "<nav>Shop</nav><main id='app'></main><script>setTimeout(function () { app.textContent = 'Three orders' }, 400)</script>",
+            ("empty-main", "<nav>Shop</nav><main id='app' aria-label='Orders'></main><script>setTimeout(function () { app.textContent = 'Three orders' }, 400)</script>",
              "Three orders"),
             ("empty-title", "<main><h1 id='app'></h1><p>Calendar</p></main><script>setTimeout(function () { app.textContent = 'June' }, 400)</script>",
              "June"),
