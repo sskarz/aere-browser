@@ -9,6 +9,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 class ProjectKitItemView: KeyedItemView {
     struct Look: Equatable {

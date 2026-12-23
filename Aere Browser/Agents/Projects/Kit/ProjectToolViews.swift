@@ -8,6 +8,7 @@
 //  again: changing a tool offers to replace it, not to read it.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI

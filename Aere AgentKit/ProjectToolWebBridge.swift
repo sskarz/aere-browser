@@ -84,6 +84,12 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         public var signIn: ProjectToolSignInChallenge?
         /// It was open: this is about one of its calls.
         public var isOpen = false
+
+        public init(why: String, signIn: ProjectToolSignInChallenge? = nil, isOpen: Bool = false) {
+            self.why = why
+            self.signIn = signIn
+            self.isOpen = isOpen
+        }
     }
 
     /// What came of asking for the next sign-in.
@@ -453,8 +459,14 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     /// `text` of the server's, for the person: some repeat the key they were sent.
     private func withoutKeys(_ text: String) -> String {
         let values = lock.withLock { Array(headers.values) }
-        return values.flatMap { [$0] + $0.split(separator: " ").map(String.init) }.filter { $0.count >= 6 }
-            .reduce(text) { $0.replacingOccurrences(of: $1, with: "•••") }
+        var text = text
+        for value in values {
+            // The header whole, then its parts ("Bearer …").
+            for part in [value] + value.split(separator: " ").map(String.init) where part.count >= 6 {
+                text = text.replacingOccurrences(of: part, with: "•••")
+            }
+        }
+        return text
     }
 
     private static func isAnswer(_ message: [String: Any], to asked: Any?) -> Bool {
