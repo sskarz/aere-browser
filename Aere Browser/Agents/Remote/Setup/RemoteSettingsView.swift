@@ -4,6 +4,7 @@
 //
 //  (Your Machines, step 1, 2026-12-22) Settings ▸ Your Machines (`aere.settings.page.machines`).
 //    `aere.settings.machines.machine.<n>`, `.options.<n>`     a Mac whose projects open here, and its menu
+//    `aere.settings.machines.browser.<n>`                     whether its agents may use this Mac's browser
 //    `aere.settings.machines.add`                             "Add a Machine…": the setup guide
 //    `aere.settings.machines.pages`                           "Open their pages here", once there is a machine
 //    `aere.settings.machines.setUp`                           "Set Up This Mac…": the guide's other half
@@ -24,6 +25,8 @@ final class RemoteSettingsView: SettingsFormView {
     private(set) var addRow: SettingsRowView!
     private var pagesRow: SettingsRowView!
     private(set) var machineRows: [SettingsRowView] = []
+    /// The rows that come and go with the machines.
+    private(set) var machineSet = SettingsRowSet()
     private(set) var deviceRows: [SettingsRowView] = []
     private var machines: [UUID] = []
     private var devices: [String] = []
@@ -37,8 +40,7 @@ final class RemoteSettingsView: SettingsFormView {
             control: .buttons([SettingsButtonSpec(identifier: "aere.settings.machines.add", title: "Add a Machine\u{2026}") { [weak self] in
                 RemoteJoinGuide.show(in: self?.window)
             }]),
-            notes: [SettingsNote { Self.unlessAgentsAreOff("A guide shows what you need. No Aere account.") }],
-            isEnabled: { AereSettings.shared.agentsEnabled }))
+            notes: [SettingsNote { "A guide shows what you need. No Aere account." }]))
         pagesRow = rowSet.row(SettingsRowSpec(
             label: "Open their pages here",
             control: .toggle(identifier: "aere.settings.machines.pages", isOn: { RemotePages.shared.isOn }, set: { RemotePages.shared.set($0) }),
@@ -148,13 +150,28 @@ final class RemoteSettingsView: SettingsFormView {
                 options.menuProvider = { [weak self, weak options] in self?.menu(id, at: options) ?? NSMenu() }
                 return SettingsRowView(rowID: "aere.settings.machines.machine.\(index)", label: machine.name, notes: [SettingsText.note("")], controls: [options])
             }
-            machinesGroup.setBlocks(machineRows + [addRow] + (list.isEmpty ? [] : [pagesRow]))
+            machineSet = SettingsRowSet()
+            machineSet.onChange = { [weak self] in self?.refresh() }
+            let blocks = zip(machineRows, list.enumerated()).flatMap { row, machine in [row, browserRow(machine.element, machine.offset)] }
+            machinesGroup.setBlocks(blocks + [addRow] + (list.isEmpty ? [] : [pagesRow]))
         }
+        machineSet.refresh()
         for (row, machine) in zip(machineRows, list) {
             row.label.stringValue = machine.name
             row.notes.first?.stringValue = Self.status(machine)
             row.needsLayout = true
         }
+    }
+
+    private func browserRow(_ machine: RemoteMachine, _ index: Int) -> SettingsRowView {
+        let id = machine.id
+        return machineSet.row(SettingsRowSpec(
+            label: "Let its agents use this browser",
+            control: .menu(identifier: "aere.settings.machines.browser.\(index)", choices: RemoteGuests.Use.allCases.map { ($0.rawValue, $0.title) },
+                           selected: { RemoteGuests.shared.use(of: id).rawValue },
+                           set: { if let use = RemoteGuests.Use(rawValue: $0) { RemoteGuests.shared.set(use, for: id) } }),
+            notes: [SettingsNote { "To show you a page here. In tabs of their own, without your sign-ins." }],
+            isIndented: true, isEnabled: { AereSettings.shared.agentsEnabled }))
     }
 
     private func menu(_ id: UUID, at anchor: NSView?) -> NSMenu? {

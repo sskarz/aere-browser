@@ -499,6 +499,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         case .history: "card history"
         case .userPage(let origin): "card page \(origin)"
         case .checkout(let origin): "card checkout \(origin)"
+        case .machine(let origin, let name): "card browser for \(AgentUntrustedText.line(name, limit: 60)) \(origin)"
         }
     }
 

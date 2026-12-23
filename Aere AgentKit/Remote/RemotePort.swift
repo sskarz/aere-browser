@@ -7,6 +7,7 @@
 //  device that was allowed gets any. One `stream` is one connection of the page's.
 //
 
+import Darwin
 import Foundation
 
 /// What either side says about one stream.
@@ -60,6 +61,25 @@ nonisolated public enum RemotePort {
         if host.hasSuffix(".") { host.removeLast() }
         guard ["localhost", "127.0.0.1", "::1", "0.0.0.0", "::"].contains(host) else { return nil }
         return url.port ?? (scheme == "https" ? 443 : 80)
+    }
+
+    /// Whether `url` leads to the Mac that opens it by any spelling: "127.1", "2130706433", "app.localhost".
+    public static func isLoopback(_ url: URL) -> Bool {
+        guard var host = url.host(percentEncoded: false)?.lowercased() else { return false }
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        if host.hasSuffix(".") { host.removeLast() }
+        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        var four = in_addr(), six = in6_addr()
+        if inet_aton(host, &four) != 0 {
+            let first = UInt32(bigEndian: four.s_addr) >> 24
+            return first == 127 || first == 0
+        }
+        guard inet_pton(AF_INET6, host, &six) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: &six) { Array($0) }
+        guard bytes[..<10].allSatisfy({ $0 == 0 }) else { return false }
+        // An IPv4 address written as IPv6, else "::1" and "::".
+        if bytes[10] == 0xff, bytes[11] == 0xff { return bytes[12] == 127 || bytes[12] == 0 }
+        return bytes[10..<15].allSatisfy { $0 == 0 } && bytes[15] <= 1
     }
 
     /// `url` with this Mac's `port` in the place of the other one's. The name becomes "localhost", which servers for

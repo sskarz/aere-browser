@@ -19,6 +19,8 @@ final class RemoteWireUnitTests: XCTestCase {
             .card(id: "4", chat: chat, card: UUID(), action: "start.0", words: nil), .ping,
             .port(stream: 3, .open(port: 3_000)), .port(stream: 3, .bytes(Data([0, 10, 255]))), .port(stream: 3, .took(3)),
             .port(stream: 3, .shut(problem: nil)), .port(stream: 3, .shut(problem: .nothingThere)),
+            .offersBrowser(true), .browseWaits(id: "s", true), .browsed(id: "s", result: "{\"tabs\":[]}", error: nil, mayRead: true),
+            .browsed(id: "s", result: nil, error: "{}", mayRead: false),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -32,6 +34,10 @@ final class RemoteWireUnitTests: XCTestCase {
         let sent = RemoteNumbered(n: 7, event: .chat(RemoteChat(id: chat, project: project, revision: 1, state: state,
                                                                  entries: [RemoteEntry(id: 1, kind: "user", text: "é 👩‍👩‍👧")])))
         XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
+        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat)] {
+            let sent = RemoteNumbered(n: 8, event: event)
+            XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
+        }
     }
 
     func testWhatANewerAereSaysIsSkippedNotAnError() {
@@ -74,6 +80,16 @@ final class RemotePortUnitTests: XCTestCase {
         XCTAssertFalse(RemotePort.isOpenToOthers(22))
         XCTAssertTrue(RemotePort.isOpenToOthers(3_000))
         XCTAssertFalse(RemotePort.isOpenToOthers(43_000), "a third Mac's site")
+    }
+
+    func testEverySpellingOfThisMacIsFound() throws {
+        for text in ["http://localhost", "https://LOCALHOST.:3000", "http://app.localhost:3000", "http://127.0.0.1", "http://127.1:8080", "http://2130706433",
+                     "http://0x7f.1", "http://0177.0.0.1", "http://0.0.0.0", "http://0", "http://[::1]:80", "http://[::]", "http://[::ffff:127.0.0.1]"] {
+            XCTAssertTrue(RemotePort.isLoopback(try XCTUnwrap(URL(string: text))), text)
+        }
+        for text in ["http://example.com", "http://localhost.example.com", "http://192.168.1.4", "http://128.0.0.1", "http://[2001:db8::1]", "http://[::2]", "about:blank"] {
+            XCTAssertFalse(RemotePort.isLoopback(try XCTUnwrap(URL(string: text))), text)
+        }
     }
 
     func testAnAddressKeepsAllButItsPort() throws {

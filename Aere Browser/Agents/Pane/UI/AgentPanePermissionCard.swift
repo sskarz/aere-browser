@@ -210,7 +210,7 @@ enum AgentPanePermissionText {
         }
         // (2026-12-17) The two listed browser tools.
         for definition in AgentMCPTools.definitions() {
-            if let name = definition["name"] as? String { all[name] = keys(definition) }
+            if let name = definition["name"] as? String { all[name] = keys(definition).union([AgentMCPTools.onKey]) }
         }
         return all
     }()
@@ -407,6 +407,12 @@ enum AgentPanePermissionText {
     }
 
     private static func phrase(_ tool: String, _ arguments: [String: Any]) -> String {
+        // (Your Machines) In the browser of another Mac of the person's.
+        if [AgentMCPTools.actTool, AgentMCPTools.scriptTool].contains(tool), let on = arguments[AgentMCPTools.onKey] as? String, !on.isEmpty {
+            var rest = arguments
+            rest[AgentMCPTools.onKey] = nil
+            return phrase(tool, rest) + " on \(AgentAttentionCaption.singleLine(on, limit: 40))"
+        }
         // (2026-12-17) The listed browser tools in the words of what they do.
         if tool == AgentMCPTools.actTool {
             guard let parts = actParts(arguments), AgentTool(rawValue: parts.word) != nil || parts.word == "help" else {

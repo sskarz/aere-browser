@@ -38,6 +38,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     let colorHex: String
     let profileID: UUID
     let usesSignedInSessions: Bool
+    /// (Your Machines, step 4b) Its agent runs on another Mac of the person's (`RemoteGuests`).
+    let isGuest: Bool
     /// (2026-12-12) The browser window whose Agent pane chat owns this session: its pages open as tabs in that
     /// window's sidebar (in its current Space), marked as the agent's. Nil for agents connected from outside (MCP /
     /// command line), whose tabs stay in the Agents Space.
@@ -57,12 +59,13 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     private unowned let manager: AgentSessionManager
 
     init(id: AgentSessionID, agent: AgentIdentity, colorHex: String, profileID: UUID, usesSignedInSessions: Bool,
-         manager: AgentSessionManager) {
+         isGuest: Bool = false, manager: AgentSessionManager) {
         self.id = id
         self.agent = agent
         self.colorHex = colorHex
         self.profileID = profileID
         self.usesSignedInSessions = usesSignedInSessions
+        self.isGuest = isGuest
         self.manager = manager
         lastCallAt = manager.clock()
     }

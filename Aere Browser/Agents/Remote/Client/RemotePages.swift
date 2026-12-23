@@ -81,6 +81,12 @@ final class RemotePages {
         return "localhost:\(site.port) on \(machine.name)"
     }
 
+    /// `text` with the sites of `machine` by the addresses they have there, for an agent of that Mac.
+    func asThere(_ text: String, _ machine: UUID) -> String {
+        guard text.contains("localhost:43") else { return text }
+        return sites.filter { $0.machine == machine }.reduce(text) { $0.replacingOccurrences(of: "localhost:\($1.localPort)", with: "localhost:\($1.port)") }
+    }
+
     /// A tab goes to `url` (reload, Back, a link): a Mac that wasn't there a while ago is asked again now. What the page itself
     /// asks for doesn't, or one that looks for its server every second would keep `ssh` busy.
     func visits(_ url: URL?) {

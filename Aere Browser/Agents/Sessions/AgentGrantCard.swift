@@ -39,10 +39,12 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     case userPage(origin: String)
     /// (2026-12-22) Open a shop's checkout, for this order only (`AgentSafety+Checkout.swift`). Never "Always allow".
     case checkout(origin: String)
+    /// (2026-12-23) Let agents of another Mac of the person's (`name`) use this browser, first for this page (`RemoteGuests`).
+    case machine(origin: String, name: String)
 
     var origin: String {
         switch self {
-        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin): origin
+        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin), .machine(let origin, _): origin
         case .history: AgentOrigin.history
         case .userPage(let origin): AgentOrigin.pagePrefix + origin  // display form; the stored key adds the profile
         }
@@ -94,7 +96,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         self.agentName = agentName
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        var host = AgentOrigin.display(question.origin)
+        // A site of another Mac is at a port of Aere's here: "localhost:3000 on Mac mini".
+        let elsewhere = RemotePages.shared.shownHost(of: URL(string: question.origin))
+        var host = elsewhere ?? AgentOrigin.display(question.origin)
         if case .userPage(let origin) = question { host = AgentOrigin.display(origin) }
         let title: String
         let message: String
@@ -108,6 +112,10 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .download(_, let file):
             title = "\(agentName) wants to download \(file)"
             message = "The file is saved to your Downloads folder, like any download."
+        case .machine(_, let name):
+            title = "Let \(name)\u{2019}s agents use this browser?"
+            message = "\(agentName) wants to open \(host), in a marked tab of its own without your sign-ins. It can read, click and type there. "
+                + "Always allow is for every agent on \(name); they still ask about sites you haven\u{2019}t allowed."
         case .history:
             title = "\(agentName) wants to search your history"
             message = "It can see the titles and addresses of pages you visited and when you visited them."
@@ -130,7 +138,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         switch question {
         case .history: detailLabel.stringValue = "Your browsing history"
         case .userPage(let origin): detailLabel.stringValue = origin
-        default: detailLabel.stringValue = question.origin
+        default: detailLabel.stringValue = elsewhere ?? question.origin
         }
         detailLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor

@@ -110,6 +110,8 @@ final class RemoteGuideSheet {
         panel.titlebarAppearsTransparent = true
         panel.contentView = view
         panel.isReleasedWhenClosed = false
+        // Nothing is lost when Aere quits with the guide open.
+        panel.preventsApplicationTerminationWhenModal = false
         self.panel = panel
         view.onHeight = { [weak panel] height in
             guard let panel, abs(panel.contentRect(forFrameRect: panel.frame).height - height) > 0.5 else { return }

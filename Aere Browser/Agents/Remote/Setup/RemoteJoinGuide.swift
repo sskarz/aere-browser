@@ -95,8 +95,9 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
     }
 
     private func showAsk() {
-        view.show([
-            RemoteGuideText("Use your other Mac\u{2019}s projects here", .title),
+        // The projects show on the Agents side: connecting is what the person came for, so it turns agents on.
+        let agentsAreOff = AereSettings.shared.agentsEnabled ? [] : [RemoteGuideText("AI agents are off in this Aere. Connecting turns them on.", identifier: "aere.guide.join.agentsOff")]
+        view.show([RemoteGuideText("Use your other Mac\u{2019}s projects here", .title)] + agentsAreOff + [
             RemoteGuideText("Where will you use this Mac?"),
             RemoteGuideChoice("At home", "Both Macs are on the same Wi-Fi.", identifier: "aere.guide.join.home") { [weak self] in self?.pick(.home) },
             RemoteGuideChoice("Anywhere", "Also when you\u{2019}re out. Needs Tailscale, a free app.", identifier: "aere.guide.join.away") { [weak self] in self?.pick(.away) },
@@ -237,6 +238,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
 
     private func connect(_ machine: RemoteMachine, setupKey: RemoteSSHKey?) {
         letLinkGo()
+        AereSettings.shared.setAgentsEnabled(true)
         homeOnly = nil
         isAdded = false
         sentKey = nil

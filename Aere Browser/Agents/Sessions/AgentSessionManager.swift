@@ -109,6 +109,16 @@ final class AgentSessionManager: AgentSessionProviding {
 
     /// (2026-12-12) `homeWindow`: the Agent pane's window; the session's pages open as tabs there.
     func openSession(for agent: AgentIdentity, homeWindow: BrowserWindowController?) async throws -> any AgentSessionHandle {
+        try open(for: agent, homeWindow: homeWindow)
+    }
+
+    /// (Your Machines, step 4b) For an agent of another Mac (`RemoteGuests`): with the Agent profile's data whatever the setting for
+    /// this Mac's own agents says.
+    func openGuestSession(for agent: AgentIdentity, homeWindow: BrowserWindowController?) throws -> AgentSession {
+        try open(for: agent, homeWindow: homeWindow, isGuest: true)
+    }
+
+    private func open(for agent: AgentIdentity, homeWindow: BrowserWindowController?, isGuest: Bool = false) throws -> AgentSession {
         let settings = AereSettings.shared
         guard settings.agentsEnabled else {
             throw AgentError.make(.agentsOff, "Agents are switched off in Aere.",
@@ -117,7 +127,7 @@ final class AgentSessionManager: AgentSessionProviding {
         guard let workspace = AereAppController.shared.workspace, !workspace.isIncognito else {
             throw AgentError.make(.internalError, "Aere isn't ready yet.", "Try again in a moment.")
         }
-        let signedIn = settings.agentsMayUseSignedInSessions
+        let signedIn = settings.agentsMayUseSignedInSessions && !isGuest
         let profileID: UUID
         let agentProfile = try AgentProfile.ensure(in: workspace)
         let home = homeWindow.flatMap { $0.isIncognito || windows.isAgentWindow($0) ? nil : $0 }
@@ -129,7 +139,7 @@ final class AgentSessionManager: AgentSessionProviding {
         let used = Set(sessions.values.map(\.colorHex))
         let color = Self.palette.first { !used.contains($0) } ?? Self.palette[sessions.count % Self.palette.count]
         let session = AgentSession(id: .make(), agent: agent, colorHex: color, profileID: profileID,
-                                   usesSignedInSessions: signedIn, manager: self)
+                                   usesSignedInSessions: signedIn, isGuest: isGuest, manager: self)
         session.homeWindow = home
         sessions[session.id] = session
         openOrder.append(session.id)

@@ -381,6 +381,7 @@ final class RemoteHost {
         settle()
         for connection in connections { connection.end(.quitting) }
         connections = []
+        RemoteHostBrowsers.shared.resetForTests()
         followPullStates()
         presses = [:]
         work = [:]

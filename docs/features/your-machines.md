@@ -5,8 +5,8 @@ to them, and answer what agents ask. The agents, files, sign-ins and chats stay 
 no Aere account and no Aere server: Macs talk over the person's own SSH, and Tailscale is only a way to reach a Mac from
 elsewhere.
 
-Step 1 (this page): both Macs run Aere, and Aere has to be open on the one that has the project. Not there yet: agents
-that use the other Mac's browser, the list of machines in iCloud, Linux and iPhone.
+Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). Not
+there yet: the list of machines in iCloud, Linux and iPhone.
 
 ## What the person sees
 
@@ -72,9 +72,40 @@ MacBook's own. Pressed in a chat of the mini, the link opens the mini's site her
 - **Cookies.** The page is in the person's ordinary profile, and browsers share the cookies of "localhost" among all its ports: such
   a site and one that runs on this Mac see each other's.
 
+## The other Mac's agents in this browser
+
+An agent on the mini wants to show the person a page, and the person sits at the MacBook. In a project's chat its browser tools have
+one more argument, `on: "MacBook Pro"`: that step is done in the MacBook's Aere. The first time, a card there asks **Let Mac mini's
+agents use this browser?** with the agent and the page it wants to open.
+
+| Answer | What it means |
+|---|---|
+| Allow | This chat, until it ends, and this site. Another site gets the usual question |
+| Always allow | Every agent of that Mac. They still ask about each site that isn't allowed yet |
+| Deny | No, and for a minute the same chat isn't asked about again. The agent goes on in its own browser |
+
+Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at first), Always, Never (`RemoteGuests.Use`,
+`RemoteMachine.browserUse`). Never ends at once what is open.
+
+    mini: agent ─ `browser_act … on` ─▶ `RemoteHostBrowsers` ─ `RemoteEvent.browse` ─▶ MacBook: `RemoteGuests` ─▶ an `AgentSession`
+                                                              ◀─ `RemoteRequest.browsed` ─
+
+- **Everything is decided here.** The other Mac only asks. Each of its chats gets an ordinary agent session on this Mac
+  (`AgentSession.isGuest`): the site questions, the hard blocks, the checkout question, the activity log ("Claude Code on Mac mini") are this Mac's own.
+- **Never the person's own things.** The tabs are marked and use the Agent profile, also when this Mac's own agents may use the
+  person's sign-ins. What the person has open or visited (`browser`, `page`, `history`) is refused, and no tab can be lent.
+- **"localhost" is the mini's.** Its page comes over as above ("Pages from the other Mac"), and the agent reads the address it knows.
+  Every spelling of this Mac's own loopback address is refused (`RemotePort.isLoopback`).
+- **Waiting.** While the person reads a card, the agent's time limit stands still (`browseWaits`).
+- **The end.** The tabs close with the chat there. When the connection drops, what was under way fails with words that say so, the card
+  goes, and the tabs wait ten minutes. The mini notices a MacBook that went silent after 75 seconds.
+- **Who gets it.** Chats of a project, on a Mac that let a device in; all others don't see the argument. A chat keeps the tools it
+  got first, so a device that was added later shows up in new chats.
+- **Limits.** An answer over 8 MB is refused; 16 steps at once, 8 chats of a Mac. `browser_script` takes `on` for the whole script.
+
 ## The setup guide
 
-It asks one question and shows only the steps that answer needs (`RemoteJoinGuide`, Settings ▸ Your Machines ▸ Add a Machine…):
+The guide opens with agents off too; it says that connecting turns them on. It asks one question and shows only the steps that answer needs (`RemoteJoinGuide`, Settings ▸ Your Machines ▸ Add a Machine…):
 
 | Answer | Steps |
 |---|---|

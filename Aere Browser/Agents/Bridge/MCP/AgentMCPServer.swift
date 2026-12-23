@@ -37,7 +37,7 @@ final class AgentMCPServer {
     static func toolDefinitions(for paneSession: AgentSessionID?) -> [[String: Any]] {
         // (Project memory, part 3) The background tidy gets only its own three tools: no browser, no artifacts.
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMCPTools.definitions(for: paneSession) }
-        return AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
+        return AgentMCPTools.definitions(otherMacs: RemoteHostBrowsers.shared.names(for: paneSession)) + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
     }
 
     /// `instructions`, with a project chat's role BEFORE it (`ProjectMCPTools.roleInstructions`). (2026-12-17, role
@@ -314,7 +314,7 @@ final class AgentMCPServer {
         // (2026-12-22) A picture is asked for to be looked at: it comes in the answer. (It came as a link first, and agents
         // asked again with `inline`.)
         let inline = arguments["inline"] as? Bool ?? (step.tool == .screenshot)
-        startCall(id) { await $0.run(step, inline: inline, showsPage: true) }
+        startCall(id) { [on = arguments[AgentMCPTools.onKey] as? String] in await $0.run(step, inline: inline, showsPage: true, on: on) }
     }
 
     /// `browser_act`'s help: the command line's commands, as browser_act arguments.
@@ -342,11 +342,12 @@ final class AgentMCPServer {
         guard slots.acquire() else {
             return reply(id: id, result: ["content": [["type": "text", "text": Self.scriptBusyMessage]], "isError": true])
         }
+        let on = arguments[AgentMCPTools.onKey] as? String
         startCall(id) { server in
             // Given back however the call ends: answered, failed, cancelled or timed out (the child is gone by then).
             defer { slots.release() }
             do {
-                let handle = try await server.sessionHandle()
+                let handle = try await server.sessionHandle(on: on)
                 try Task.checkCancellation()
                 let outcome = await AgentScriptRunner.run(code: code, timeout: timeout, session: handle)
                 var text = outcome.output.trimmingCharacters(in: .newlines)
@@ -392,11 +393,11 @@ final class AgentMCPServer {
     }
 
     /// `showsPage` (`browser_act`): `navigate` answers with the page too, and a call before there is a tab with what the
-    /// user has open: what agents asked for next every time.
-    private func run(_ step: AgentStep, inline: Bool, showsPage: Bool = false) async -> [String: Any] {
+    /// user has open: what agents asked for next every time. `machine`: another Mac of the user's whose browser is meant.
+    private func run(_ step: AgentStep, inline: Bool, showsPage: Bool = false, on machine: String? = nil) async -> [String: Any] {
         var opened: (any AgentSessionHandle)?
         do {
-            let handle = try await sessionHandle()
+            let handle = try await sessionHandle(on: machine)
             opened = handle
             try Task.checkCancellation()
             let result: AgentToolResult
@@ -463,6 +464,16 @@ final class AgentMCPServer {
                 || (resources.count > 1 && resources.reduce(0, { $0 + $1.data.count }) > Self.maxResourceBytes) {
             resources.removeFirst()
         }
+    }
+
+    /// The session, or the browser of the user's Mac called `machine` in its place.
+    private func sessionHandle(on machine: String?) async throws -> any AgentSessionHandle {
+        let own = try await sessionHandle()
+        guard let machine, !machine.isEmpty else { return own }
+        guard toolSession != nil else {
+            throw AgentError(code: .unsupported, message: "This connection can't use another Mac's browser.", nextStep: "Leave out \"on\".")
+        }
+        return try RemoteHostBrowsers.shared.handle(on: machine, for: own)
     }
 
     /// The session, opened once the user allowed this agent.
