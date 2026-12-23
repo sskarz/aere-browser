@@ -6400,3 +6400,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CloudKitSyncTransport.sentRecords`, `syncNow`.
 - **Fix / Mitigation:** A conflict starts a round at once, at most five in a row. It runs outside the engine's own task: asking the engine for anything from inside one of its events isn't allowed.
 - **Verification:** By hand against real iCloud.
+
+### 2375. Sync turned itself off a second after it was turned on again (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After "Delete Copy", turning sync on again on the same Mac ended with "The copy in iCloud was deleted".
+- **Root Cause:** A `CKSyncEngine` without saved state is first told what happened before, the old zone's deletion included. Aere took that for a new one.
+- **Files / Symbols:** `CloudKitSyncTransport.handleEvent`, `.fetchedDatabaseChanges`.
+- **Fix / Mitigation:** The event only makes Aere read the zone from its start. That read says whether it is gone.
+- **Verification:** By hand against real iCloud.

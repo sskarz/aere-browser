@@ -388,7 +388,16 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             }
         case .fetchedDatabaseChanges(let changes):
             for deletion in changes.deletions where deletion.zoneID.zoneName == Self.zoneID.zoneName {
-                zoneIsGone(deletion.reason == .encryptedDataReset ? .reset : .deleted, owner)
+                if deletion.reason == .encryptedDataReset, isKnown {
+                    zoneIsGone(.reset, owner)
+                } else {
+                    // It may be the deletion before this Mac turned sync on again, which a new engine is told about first. So the
+                    // zone is looked at, from its start: gone is gone, and one that was made again gets what it lacks.
+                    zonesGone += 1
+                    kept.token = nil
+                    keep()
+                    syncSoon()
+                }
             }
         case .fetchedRecordZoneChanges(let changes):
             owner.transportReceived(changes.modifications.map { Self.read($0.record) })
