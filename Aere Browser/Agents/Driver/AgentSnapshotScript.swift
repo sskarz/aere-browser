@@ -474,7 +474,8 @@ let refOf = new WeakMap();        // element -> ref (b7, a9, …)
 let foldRefOf = new WeakMap();    // element -> L ref
 let moreRefOf = new WeakMap();    // element -> x ref
 let byRef = new Map();            // ref -> WeakRef(element)
-let descOf = new Map();           // ref -> { role, name } as last rendered (for stale-ref answers)
+let descOf = new Map();           // ref -> { role, name } as last rendered (for stale-ref answers), { only } (see follow)
+let movedTo = new Map();          // ref -> the ref its element has since the page drew it again (see follow)
 let armed = true;
 let frameId = 0;
 let frameRevision = 0;
@@ -506,9 +507,11 @@ function pruneRefs() {
   }
   // Descriptions of refs that are gone go too, except the newest 5,000 (a stale-ref answer still names those).
   const keepFrom = counter - 5000;
-  for (const ref of descOf.keys()) {
-    if (!byRef.has(ref) && parseInt(ref.slice(1), 10) < keepFrom)
-      descOf.delete(ref);
+  for (const map of [descOf, movedTo]) {
+    for (const ref of map.keys()) {
+      if (!byRef.has(ref) && parseInt(ref.slice(1), 10) < keepFrom)
+        map.delete(ref);
+    }
   }
 }
 
@@ -542,9 +545,62 @@ function moreRef(element) {
 }
 
 function elementFor(ref) {
-  const el = byRef.get(String(ref))?.deref();
-  if (!el || !el.isConnected)
-    return null;
+  ref = String(ref);
+  const el = byRef.get(ref)?.deref();
+  if (el && el.isConnected) return el;
+  const moved = movedTo.get(ref);
+  return moved ? elementFor(moved) : follow(ref);
+}
+
+// --- a ref whose element the page drew again (2026-12-23) ---
+//
+// Many apps build a list or a form anew on every change, so a ref from the last read was gone in the middle of a script
+// though the very same button was still there. Such a ref goes on to the new element when there is no doubt which one it
+// is: the control was the only one on the page with its role and name, exactly one has them now, and it stands in the
+// same place (page address, dialog, row, card or section). A Delete whose row is gone never becomes the next row's.
+const REMEMBER_MOST = 1500;   // a page with more controls than this isn't remembered
+let lost = null;              // the last ref nothing was found for, not looked for again at once (a wait asks every 25 ms)
+
+function canFollow(node) {
+  return !!node.name && (CONTROL_ROLES.has(node.role) || !!node.editable || isHandle(node));
+}
+function placeOf(node, modal) {
+  let dialog = '';
+  if (modal) {
+    const heading = headingIn(modal);
+    dialog = 'dialog ' + normalizeWhiteSpace(modal.getAttribute('aria-label') || (heading && heading.textContent) || '');
+  }
+  return location.href + '\n' + dialog + '\n' + contextHint(node.el);
+}
+function followables(tree) {
+  const ctx = makeContext({});
+  const all = [];
+  eachNode(tree.root, (node) => { foldHandle(node, ctx); if (canFollow(node)) all.push(node); });
+  return all;
+}
+// After a render of the whole page (or its open dialog): which controls can be told apart later.
+function remember(tree, modal) {
+  const all = followables(tree);
+  const count = new Map();
+  const keyOf = (node) => roleOf(node) + '\n' + node.name;
+  for (const node of all) count.set(keyOf(node), (count.get(keyOf(node)) || 0) + 1);
+  for (const node of all) {
+    const d = descOf.get(refOf.get(node.el));
+    if (d) d.only = all.length <= REMEMBER_MOST && count.get(keyOf(node)) === 1 ? { key: keyOf(node), place: placeOf(node, modal) } : null;
+  }
+}
+function follow(ref) {
+  const only = descOf.get(ref)?.only;
+  if (!only || !armed || (lost && lost.ref === ref && performance.now() - lost.at < 200)) return null;
+  lost = { ref, at: performance.now() };
+  const modal = openModal(document), root = modal || D.body(document);
+  if (!root) return null;
+  const same = followables(treeFor(root)).filter((node) => roleOf(node) + '\n' + node.name === only.key);
+  if (same.length !== 1 || placeOf(same[0], modal) !== only.place) return null;
+  lost = null;
+  const el = same[0].el, own = refOf.get(el);
+  if (own && own !== ref) { movedTo.delete(own); movedTo.set(ref, own); }
+  else { refOf.set(el, ref); byRef.set(ref, new WeakRef(el)); }
   return el;
 }
 
@@ -1037,7 +1093,8 @@ function eachNode(node, visit) {
 }
 
 function describeRef(ref, node) {
-  descOf.set(ref, { role: node.editable ? 'editable' : node.role, name: node.name || '' });
+  const role = roleOf(node), name = node.name || '', was = descOf.get(ref);
+  if (!was || was.role !== role || was.name !== name) descOf.set(ref, { role, name });
 }
 
 function openModal(doc) {
@@ -1115,6 +1172,7 @@ function renderRoot(root, ctx, topFold) {
   } else {
     renderChildren(top, 0, lines, ctx, !topFold);
   }
+  if (topFold) remember(tree, null);
   return lines;
 }
 
@@ -1183,7 +1241,7 @@ function snapshot(options) {
     const root = modal || D.body(doc) || D.documentElement(doc);
     if (!root) return { text: '', counter, path: ctx.path, frames: [], revision: frameRevision };
     if (modal) header = 'modal open, the rest of the page is hidden until it closes:';
-    lines = modal ? (() => { const out = []; const tree = treeFor(modal); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; })()
+    lines = modal ? (() => { const out = []; const tree = treeFor(modal); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); remember(tree, modal); return out; })()
                   : renderRoot(root, ctx, true);
   }
   let text = linesToText(lines, 0);
@@ -1306,6 +1364,8 @@ const ROLE_WORDS = {
   clickable: ['generic'], icon: ['button', 'link', 'img', 'generic'], image: ['img', 'image'],
   menuitem: ['menuitem', 'menuitemcheckbox', 'menuitemradio'],
 };
+const PART_ROLES = new Set(['main', 'navigation', 'banner', 'contentinfo', 'complementary', 'search', 'form', 'region', 'article',
+  'group', 'table', 'grid', 'list', 'tabpanel', 'dialog', 'alertdialog']);
 const NAMED_FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'switch', 'radio',
   'spinbutton', 'slider', 'editable']);
 
@@ -1460,7 +1520,8 @@ function locateOnce(query, options) {
       ctx.inClickable = was;
     }
   };
-  collect(treeFor(root).root);
+  const tree = treeFor(root);
+  collect(tree.root);
 
   const roleFits = (c, role) => {
     if (!role) return true;
@@ -1508,16 +1569,49 @@ function locateOnce(query, options) {
     if (found.length) return answer(found);
     if (!elsewhere.length) elsewhere = named;
   }
+  // (2026-12-23) Two ways a name copied or remembered from a read differs from the whole one: cut where the read cut it
+  // ("Lena Vogt Nov 4 Re: Kontor …"), or without the count behind it (Load more (10 remaining)). Only when one has it.
+  const isCut = (name) => /…$/.test(name) && fold(name).length >= 20;
+  const uncounted = (name) => name.replace(/\s*\((?:\d[^()]*)\)$/, '');
+  for (const option of wanted.options) {
+    const name = fold(option.name);
+    if (!name) continue;
+    const found = narrow(all.filter(c => roleFits(c, option.role) &&
+      c.names.some(n => isCut(option.name) ? n.startsWith(name) : n !== name && uncounted(n) === name)));
+    if (found.length === 1) return answer(found);
+  }
+  // (2026-12-23) A part of the page, for a read of only that: main, region "Results". main is the whole page where it has none.
+  if (options.area) {
+    const part = /^([a-z]+)(?:\s+["“](.+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
+    const role = part && PART_ROLES.has(part[1].toLowerCase()) ? part[1].toLowerCase() : null;
+    if (role) {
+      const parts = [];
+      eachNode(tree.root, (node) => {
+        if (node.role === role && (!part[2] || fold(node.name || '') === fold(part[2]))) parts.push({ node, el: node.el, role, names: [] });
+      });
+      if (parts.length) return answer(parts);
+      if (role === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
+    }
+  }
   // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
   if (!options.field) {
     const name = fold(wanted.options[0].name);
     const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
     const texts = [];
-    for (let n = walker.nextNode(); n && texts.length < 40; n = walker.nextNode()) {
-      const el = n.parentElement;
-      if (el && fold(n.nodeValue || '') === name && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
+    // text "…" is how find writes them. Its words may stand in several parts of one line (Pipeline review, then 10:00).
+    const isText = !wanted.options[0].role || wanted.options[0].role === 'text';
+    const cut = isCut(wanted.options[0].name);
+    const says = (el) => textOf(el).some(t => cut ? t.startsWith(name) : fold(t) === name);
+    for (let n = walker.nextNode(); isText && n && texts.length < 40; n = walker.nextNode()) {
+      const own = fold(n.nodeValue || '');
+      if (!own || !(cut ? own.startsWith(name) || name.startsWith(own) : name.startsWith(own))) continue;
+      let el = n.parentElement;
+      for (let up = 0; el && own !== name && !says(el); up++, el = el.parentElement) {
+        if (el === root || up === 4 || textOf(el)[0].length > name.length + 40) { el = null; break; }
+      }
+      if (el && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
     }
-    const found = wanted.options[0].role ? [] : narrow(texts);
+    const found = isText ? narrow(texts) : [];
     if (found.length) return answer(found);
   }
   // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
@@ -1539,7 +1633,7 @@ let contentAwaited = null;
 const STILL_MS = 120;     // the page counts as filled in after this long without a change
 const FILLING_MS = 600;   // the most a page that only keeps changing gets
 const EMPTY_MS = 1000;    // the most a page with an empty main part gets
-const LOADING_WORDS = /^(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*$/i;
+const LOADING_WORDS = /^(?:(?:loading|please wait|one moment|fetching)\b[^.!?…]{0,40}[.…]*|searching\b[^.!?…]{0,40}(?:\.{3}|…))$/i;
 function looksLoading() {
   const root = D.body(document);
   if (!root) return false;
@@ -1616,7 +1710,7 @@ function contentPending(ms) {
 
 function describe(ref) {
   ref = String(ref);
-  const d = descOf.get(ref);
+  const d = descOf.get(movedTo.get(ref) || ref);
   if (!d) return ref;
   return ref + ' ' + d.role + (d.name ? ' ' + quote(d.name, 80) : '');
 }
@@ -1734,7 +1828,7 @@ function disarm() {
   stopFilling();
   for (const handler of disarmHandlers.splice(0)) { try { handler(); } catch {} }
   refOf = new WeakMap(); foldRefOf = new WeakMap(); moreRefOf = new WeakMap();
-  byRef = new Map(); descOf = new Map();
+  byRef = new Map(); descOf = new Map(); movedTo = new Map();
   lastFrameText = null;
   lastTouched = null;
   try { delete globalThis.__aereAgent; } catch {}
@@ -1766,6 +1860,7 @@ const api = Object.freeze({
   locate,
   fileText,
   contentPending,
+  looksLoading,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
   element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
   refFor: (el) => (el && D.nodeType(el) === 1 ? refFor(el, null) : null),

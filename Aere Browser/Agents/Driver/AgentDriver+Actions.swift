@@ -651,6 +651,7 @@ extension AgentDriver {
                                           arguments: ["ref": target.localRef, "tail": tail ?? "", "before": before,
                                                       "base": ["mouseup": baseline.0, "keyup": baseline.1]])
         if after["reason"] as? String == "sensitive" { throw AgentError.sensitiveField }
+        if !submit, target.frame.id == 0, after["suggests"] as? Bool == true { ctx.suggests = true }
         // The nib rests where the typed text ends.
         if !target.viaJS, let caret = after["caret"] as? [String: Any], let x = caret["x"] as? Double, let y = caret["y"] as? Double,
            let webView = try? webViewForInput(tab), let offset = try? await frameOffset(target.frame, in: tab) {

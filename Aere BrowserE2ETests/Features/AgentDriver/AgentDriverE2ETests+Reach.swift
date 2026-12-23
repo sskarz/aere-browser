@@ -96,7 +96,7 @@ extension AgentDriverE2ETests {
     func testElementsCanBeCalledByName() async throws {
         let tab = try await openReachPage()
         func named(_ name: String, field: Bool = false) async throws -> AgentRef {
-            try await agentDriver.named(name, field: field, in: id(tab), allowedFrameOrigins: nil)
+            try await agentDriver.named(name, as: field ? .field : .element, in: id(tab), allowedFrameOrigins: nil)
         }
         let edit = try await named("button \"Edit\" in \"Order 2\"")
         _ = try await agentDriver.click(id(tab), ref: edit)
@@ -116,7 +116,7 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(missing.code, .staleRef)
         // Only frames that may be read are looked at.
         let hidden = try await failure {
-            try await agentDriver.named("Street", field: true, in: id(tab), allowedFrameOrigins: ["https://elsewhere.example"])
+            try await agentDriver.named("Street", as: .field, in: id(tab), allowedFrameOrigins: ["https://elsewhere.example"])
         }
         XCTAssertFalse((hidden.message + (hidden.nextStep ?? "")).contains("Street"), "\(hidden)")
     }
@@ -334,10 +334,10 @@ extension AgentDriverE2ETests {
         }
         let tab = try await openAgentTab(path: path, title: "Names")
         for name in ["Send", "Delete account", "Pay", "\"Cancel\" in \"Order 2\"", "button \"Delete\" in \"Invoice 1\""] {
-            let error = try await failure { try await agentDriver.named(name, field: false, in: id(tab), allowedFrameOrigins: nil) }
+            let error = try await failure { try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil) }
             XCTAssertEqual(error.code, .staleRef, "\(name): \(error.message)")
         }
-        let billing = try await agentDriver.named("City in Billing", field: true, in: id(tab), allowedFrameOrigins: nil)
+        let billing = try await agentDriver.named("City in Billing", as: .field, in: id(tab), allowedFrameOrigins: nil)
         _ = try await agentDriver.type(id(tab), ref: billing, text: "Paris", submit: false)
         let city = try await pageString("document.getElementById('billing').value", in: tab)
         XCTAssertEqual(city, "Paris")
@@ -366,5 +366,114 @@ extension AgentDriverE2ETests {
         _ = try await agentDriver.drag(id(tab), ref: apples, to: cheese, place: .after)
         let order = try await pageString("Array.from(document.querySelectorAll('li')).map(function (li) { return li.id }).join('')", in: tab)
         XCTAssertEqual(order, "bca")
+    }
+
+    /// (2026-12-23) A page that builds its controls anew on every change: a ref goes on to the same control drawn again, and
+    /// never to one that only looks like it.
+    func testARefStaysWithItsControlWhenThePageDrawsItAgain() async throws {
+        let path = "/agent/reach-redraw"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Redraw</title></head><body><main><h1>Seats</h1>
+            <fieldset><legend>Choose a seat for</legend><div id="who"></div></fieldset>
+            <button id="seat" onclick="taken++; drawWho()">24F</button>
+            <ul id="orders"></ul><p id="out"></p></main><script>
+            var taken = 0, orders = ['Order 1'];
+            function say(what) { document.getElementById('out').textContent = what }
+            function drawWho() {
+              document.getElementById('who').innerHTML = ['Jordan', 'Sam'].map(function (n) {
+                return '<label><input type="radio" name="who" onclick="say(\\'' + n + ' \\' + taken)">' + n + '</label>' }).join('');
+            }
+            function drawOrders() {
+              document.getElementById('orders').innerHTML = orders.map(function (o) {
+                return '<li><h2>' + o + '</h2><button onclick="say(\\'deleted ' + o + '\\')">Delete</button></li>' }).join('');
+            }
+            drawWho(); drawOrders();
+            </script></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Redraw")
+        let text = try await overview(tab)
+        let sam = try actRef("radio \"Sam\"", in: text), seat = try actRef("button \"24F\"", in: text), delete = try actRef("button \"Delete\"", in: text)
+        for round in 1...2 {
+            _ = try await agentDriver.click(id(tab), ref: seat)
+            _ = try await agentDriver.click(id(tab), ref: sam)
+            let said = try await pageString("document.getElementById('out').textContent", in: tab)
+            XCTAssertEqual(said, "Sam \(round)", "the ref from the first read still means Sam")
+        }
+        // The one Delete there is now is another order's.
+        _ = try await pageString("orders = ['Order 2']; drawOrders(); ''", in: tab)
+        let gone = try await failure { try await agentDriver.click(id(tab), ref: delete) }
+        XCTAssertEqual(gone.code, .staleRef)
+        // Two that can't be told apart.
+        _ = try await pageString("orders = ['Order 1', 'Order 1']; drawOrders(); ''", in: tab)
+        let several = try await failure { try await agentDriver.click(id(tab), ref: delete) }
+        XCTAssertEqual(several.code, .staleRef)
+        let said = try await pageString("document.getElementById('out').textContent", in: tab)
+        XCTAssertEqual(said, "Sam 2", "nothing was deleted")
+    }
+
+    /// (2026-12-23) Names as agents copy them out of a read or a find, and parts of the page for a read of only that.
+    func testNamesAsAReadWritesThem() async throws {
+        let path = "/agent/reach-copied"
+        let long = "Lena Vogt Nov 4 Re: We're signed! " + String(repeating: "Wonderful news and thank you for pushing this over the line. ", count: 4)
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Copied</title></head><body><nav aria-label="Folders"><a href="/x">Inbox</a></nav>
+            <main><h1>Week</h1><div id="event"><span>Pipeline review</span> - <span>10:00</span></div>
+            <button id="more">Load more (10 remaining)</button><button id="mail">\(long)</button>
+            <section aria-label="Results"><p>Three found</p></section></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Copied")
+        let text = try await overview(tab)
+        func named(_ name: String, _ use: AgentNameUse = .element) async throws -> AgentRef {
+            try await agentDriver.named(name, as: use, in: id(tab), allowedFrameOrigins: nil)
+        }
+        let more = try await named("button \"Load more\"")
+        XCTAssertEqual(more, try actRef("Load more (10", in: text))
+        let mail = try actRef("button \"Lena Vogt", in: text)
+        let line = try XCTUnwrap(text.split(separator: "\n").first { $0.contains("button \"Lena Vogt") }.map(String.init), text)
+        let written = String(line[try XCTUnwrap(line.range(of: "button")).lowerBound...])
+        XCTAssertTrue(written.hasSuffix("…\""), written)
+        let copied = try await named(written)
+        XCTAssertEqual(copied, mail, "a name the read cut")
+        let event = try await named("text \"Pipeline review - 10:00\"")
+        let whole = try await agentDriver.read(id(tab), mode: .overview, ref: event)
+        XCTAssertTrue(whole.text.contains("10:00") && !whole.text.contains("Week"), whole.text)
+
+        let main = try await agentDriver.read(id(tab), mode: .overview, ref: try await named("main", .area))
+        XCTAssertTrue(main.text.contains("Load more") && !main.text.contains("Inbox"), main.text)
+        let results = try await agentDriver.read(id(tab), mode: .overview, ref: try await named("region \"Results\"", .area))
+        XCTAssertTrue(results.text.contains("Three found") && !results.text.contains("Load more"), results.text)
+        let clicked = try await failure { try await named("main") }
+        XCTAssertEqual(clicked.code, .staleRef, "a part of the page is only for reading")
+    }
+
+    /// (2026-12-23) Suggestions follow a pause in the typing: the reply to `type` has them, not what the list held before.
+    func testTypingWaitsForSuggestions() async throws {
+        let path = "/agent/reach-suggest"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Suggest</title></head><body><main><h1>Invite</h1>
+            <input id="guests" role="combobox" aria-label="Guests"><div role="listbox" id="list"></div></main><script>
+            var timer, guests = document.getElementById('guests'), list = document.getElementById('list');
+            guests.addEventListener('input', function () {
+              clearTimeout(timer);
+              timer = setTimeout(function () {
+                list.innerHTML = '<div>Searching…</div>';
+                setTimeout(function () { list.innerHTML = '<div role="option">' + guests.value + ' found</div>' }, 200);
+              }, 200);
+            });
+            </script></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Suggest")
+        _ = try await overview(tab)
+        let field = try await agentDriver.named("Guests", as: .field, in: id(tab), allowedFrameOrigins: nil)
+        for name in ["Priya", "Alex"] {
+            let reply = try await agentDriver.type(id(tab), ref: field, text: name, submit: false)
+            XCTAssertTrue(reply.diff?.contains("\(name) found") == true, "\(reply)")
+        }
     }
 }

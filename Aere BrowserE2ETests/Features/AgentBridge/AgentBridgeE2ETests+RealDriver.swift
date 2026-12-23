@@ -341,6 +341,46 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(shot.blocks(ofType: "image").count, 1, shot.resultText)
     }
 
+    /// (2026-12-23) The first read of a session means the page the user has in front: its address opens in a tab of the session's
+    /// own, only where the agent could have opened and read it without a question. The user's tab is never touched.
+    func testTheFirstReadOpensTheUsersAddress() async throws {
+        try useRealDriver()
+        try await startAgents()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        func read(_ args: [String] = []) async throws -> [String: Any] {
+            try required(await client.call(AgentMCPTools.actTool, ["command": "read", "args": args]))
+        }
+        func expectRefused(_ why: String) async throws {
+            let reply = try await read()
+            XCTAssertTrue(reply.isToolError && reply.resultText.hasPrefix("noSuchTab:"), "\(why): \(reply.resultText)")
+            XCTAssertTrue(reply.resultText.contains("Tab in front"), "\(why): \(reply.resultText)")
+            XCTAssertNil(AgentSafety.shared?.presenter.shownCard, "\(why): nobody is asked")
+        }
+        let page = fixtureURL(BridgeRealPages.page).absoluteString
+        _ = try await openTabAndWait(URL(string: page)!)
+        try await expectRefused("a site the user hasn't allowed")
+        try await grantFixtureOrigin()
+        _ = try await openTabAndWait(URL(string: page + "?token=abc")!)
+        try await expectRefused("an address with a query, which is never told")
+        XCTAssertFalse(fixtureServer.recordedRequests.filter { $0.path == BridgeRealPages.page }.count > 2, "no tab of the agent's opened")
+
+        let opened = try await openTabAndWait(URL(string: page + "#part")!)
+        let front = try XCTUnwrap(opened as? WebKitTab)
+        let first = try await read()
+        XCTAssertFalse(first.isToolError, first.resultText)
+        XCTAssertTrue(first.resultText.hasPrefix(AgentMCPServer.openedUsersAddress), first.resultText)
+        XCTAssertTrue(first.resultText.contains("ok navigate \(page) "), first.resultText)
+        let body = try XCTUnwrap(untrustedBlocks(first.resultText).last?.body, first.resultText)
+        XCTAssertNotNil(realRef("button", "Go", in: body), "the page comes with the answer: \(first.resultText)")
+        let own = try await realAgentTab()
+        XCTAssertNotEqual(own.id, front.id)
+        XCTAssertFalse(front.isAgentControlled, "the user's own tab stays theirs")
+        let second = try await read()
+        XCTAssertFalse(second.isToolError || second.resultText.contains(AgentMCPServer.openedUsersAddress), second.resultText)
+    }
+
     /// (Review) A batch step gets the checks of a call of its own when it runs: on a checkout page the click before it opened, the
     /// person is asked, and nothing is pressed without their OK.
     func testABatchCantNameItsWayIntoACheckout() async throws {
