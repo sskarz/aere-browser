@@ -203,11 +203,14 @@ final class AgentLaunchGrantsUnitTests: AereUnitTestCase {
         let bench = client(), other = client("Codex")
         AgentLaunchGrants.isStillApproved = { $0 == bench.clientID }
         AgentLaunchGrants.apply(.active(plan(for: bench)))
-        let key = AgentOrigin.pageKey(origin, profileID: UUID()), session = Session(agent(bench))
+        let session = Session(agent(bench)), key = AgentOrigin.pageKey(origin, profileID: session.profileID)
         XCTAssertEqual(grants.coverage(origin: key, needed: .read, session: session), AgentCoverage(level: .read, scope: .session))
         XCTAssertNil(grants.coverage(origin: key, needed: .act, session: session), "reading never becomes acting")
         XCTAssertEqual(grants.heldLevel(origin: key, session: session), .read)
         XCTAssertNil(grants.coverage(origin: key, needed: .read, session: session, lentTab: UUID()))
+        XCTAssertNil(grants.coverage(origin: origin, needed: .read, session: session, lentTab: UUID()), "never on a lent tab")
+        XCTAssertNil(grants.coverage(origin: AgentOrigin.pageKey(origin, profileID: UUID()), needed: .read, session: session),
+                     "only the session's own profile")
         XCTAssertNil(grants.coverage(origin: AgentOrigin.pageKey("http://127.0.0.1:8792", profileID: UUID()), needed: .read, session: session))
         XCTAssertNil(grants.coverage(origin: AgentOrigin.historyKey(profileID: UUID()), needed: .read, session: session))
         XCTAssertNil(grants.coverage(origin: key, needed: .read, session: Session(agent(other))))

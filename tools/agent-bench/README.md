@@ -169,14 +169,14 @@ give each instance its own folder and socket, but it also switches the app into 
    - the contender says `"attended": true`: a person answers the cards (the record says `"attended": true`,
      `"site_grants": "cards"`; times then include the person, so such runs are for smoke tests only).
 
-   **What's missing in the app:** `--agent-grant-origins=` honoured only in Dev builds (`AereBuildIdentity.isDev`, like
-   the other test and benchmark switches in `AereLaunchOptions.parse`): each listed origin (exact `scheme://host:port`,
-   `AgentOrigin` rules) gets read + act for every agent session of that launch, as if the person had answered "Allow"
-   for the session; never over a hard block, never stored, audited like a card answer (`allowed:launch switch`).
-2. **`shop` can't pass on Aere by design.** The store's checkout is `/checkout`, and Aere's hard blocks refuse
-   checkout and payment pages to agents whatever the grants ("payment and checkout pages are never opened by agents",
-   `AgentHardBlocks.swift`). Ardia and Aside have no such rule. Results report `shop` as **blocked by design** (decided 2026-12-18), not as a failure. The
-   hard block stays: no switch lifts it.
+   **In the app (PR 211, Dev builds only):** `--agent-grant-origins=` covers exactly the listed loopback origins for
+   the one "Always" client, this launch only, never stored and never over a hard block; it also answers the "read
+   your page" card for those origins, read only, in the session's own profile. Details and limits:
+   `docs/features/m18-agent-safety.md`, "Launch grants". Audit rows read `allowed` with scope `session` (no separate
+   marker yet).
+2. **`shop` asks on a card.** Since beta 46 an agent may check out after an Allow card that comes up for every order
+   ("<agent> wants to check out on <host>"); no grant or switch answers it, by design. Unattended runs press Allow with
+   real input and report that card's wait separately. Payment pages and card fields stay blocked.
 3. **`workspace` needs a download and an upload.** Its Files tab downloads `vendor-checklist.csv` and uploads an edited
    copy. Aere asks the person for every agent download (no scope) and only lets an agent upload from folders the person
    granted in the UI for that session. Unattended, the task fails at that step; results report `workspace` as **blocked by design** (decided 2026-12-18). Downloads and uploads

@@ -85,7 +85,7 @@ extension AgentSafetyE2ETests {
     func testLaunchGrantStillAsksForACheckout() async throws {
         let session = try startSafety()
         launchGrant(session)
-        let rig = try await gatedRig(session: session)
+        let rig = try await makeRig(urlA("/safety/home"), session: session)   // the launch grant alone, no pre-grant
         XCTAssertEqual(safety.presenter.shownCount, 0)
         let opening = Task { @MainActor in try await self.safety.authorizeNavigation(to: self.urlA("/checkout"), in: rig.tab, session: session) }
         let card = try await waitForCard()

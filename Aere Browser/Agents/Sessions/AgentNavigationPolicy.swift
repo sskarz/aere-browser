@@ -363,6 +363,11 @@ extension AgentSafety {
     /// (Lend a tab) `lentTab`: the redirect is in a tab the person lent: that tab's grants are carried, and kept for it.
     func carryGrant(from source: String, to target: String, session: any AgentSessionContext, lentTab: UUID? = nil)
         -> (level: AgentGrantLevel, scope: AgentGrantScope?)? {
+        #if AERE_DEV
+        // (Dev only) A launch grant (`--agent-grant-origins=`) covers only the origins it names: a redirect never spreads it
+        // to another origin as a session grant that would outlive the switch. The target asks on its own card.
+        if lentTab == nil, AgentLaunchGrants.covers(origin: source, agent: session.agent) { return nil }
+        #endif
         if let held = grants.heldLevel(origin: source, session: session, lentTab: lentTab),
            let cover = grants.coverage(origin: source, needed: held, session: session, lentTab: lentTab), cover.scope != .once {
             let scope: AgentGrantScope = cover.scope == .folder ? .session : cover.scope

@@ -120,8 +120,9 @@ final class AgentGrants {
         // (Dev only) `--agent-grant-origins=`: read + act for the one pre-approved client, this launch only, in memory.
         // Callers check hard blocks before asking here (AgentLaunchGrants.swift). Never for a lent tab (handled above).
         if AgentLaunchGrants.covers(origin: origin, agent: session.agent) { return AgentCoverage(level: .act, scope: .session) }
-        // (Dev only, same switch) The "read your page" card's own key on the same origins: read only, as its "Always allow" gives.
-        if needed == .read, origin.hasPrefix(AgentOrigin.pagePrefix),
+        // (Dev only, same switch) The "read your page" card's own key on the same origins, in the session's own profile:
+        // read only, as that card's "Always allow" gives.
+        if needed == .read, origin.hasPrefix(AgentOrigin.pagePrefix), AgentOrigin.profileID(ofKey: origin) == session.profileID,
            AgentLaunchGrants.covers(origin: AgentOrigin.pageOrigin(ofKey: origin), agent: session.agent) {
             return AgentCoverage(level: .read, scope: .session)
         }
