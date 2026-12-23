@@ -221,7 +221,7 @@ enum ProjectInbox {
     static func lastWords(of chat: AgentPaneChat) -> String? {
         for entry in chat.entries.reversed() {
             if case .agent(let text) = entry.kind, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
-            if case .user = entry.kind { return nil }
+            if AgentPaneChat.startsTurn(entry) { return nil }
         }
         return nil
     }

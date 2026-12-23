@@ -435,7 +435,11 @@ public actor CodexAppServerClient: AgentChatClient {
                     guard (part["type"] as? String) == "text", let text = part["text"] as? String, !text.isEmpty else { return nil }
                     return text
                 }
-                if !parts.isEmpty { continuation.yield(.userMessageChunk(parts.joined(separator: "\n\n"))) }
+                // (Codex's questions) An answer to them is a message in Codex's own form: shown as people read it.
+                if !parts.isEmpty {
+                    let text = parts.joined(separator: "\n\n")
+                    continuation.yield(.userMessageChunk(AgentChatAsked.readable(text) ?? text))
+                }
             case "agentMessage":
                 if let text = item["text"] as? String, !text.isEmpty { continuation.yield(.messageChunk(text)) }
             default:
@@ -923,7 +927,8 @@ public actor CodexAppServerClient: AgentChatClient {
         // own input is a `userMessage` too.
         let input = Self.input(content)
         let words = input.first?["text"] as? String ?? ""
-        steersWaiting.append(words)
+        // (Codex's questions) An answer to them isn't one of the person's queued messages: nobody waits to hear it was read.
+        if AgentChatAsked.readable(words) == nil { steersWaiting.append(words) }
         do {
             _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": input],
                                timeout: Self.requestTimeout)
@@ -1116,11 +1121,18 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let item = params["item"] as? [String: Any] else { return }
             if let call = tool(from: item, finished: true) {
                 continuation.yield(.toolCallUpdate(call))
-            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String,
-                      streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
-                // (PR 2) A message that came whole (a review's answer): no deltas went before it.
+            } else if let asked = AgentChatAsked(codexItem: item) {
+                // Questions for the person that this turn doesn't wait for.
+                streamedMessages.remove(asked.id)
                 reviewSaid = true
-                continuation.yield(.messageChunk(text))
+                continuation.yield(.asked(asked))
+            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String {
+                // (PR 2) A message that came whole (a review's answer): no deltas went before it.
+                if streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
+                    reviewSaid = true
+                    continuation.yield(.messageChunk(text))
+                }
+                continuation.yield(.messageEnded)
             }
         case "thread/tokenUsage/updated":
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }

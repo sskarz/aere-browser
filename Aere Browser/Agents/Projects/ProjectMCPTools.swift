@@ -67,7 +67,8 @@ enum ProjectMCPTools {
     static let maxAskChoices = 6
 
     /// Whether `kind`'s own question tool reaches Aere as a card (checked 2026-12-14): Claude Code's AskUserQuestion
-    /// comes as an ACP form once Aere offers forms. Codex's request_user_input does too, but only in its Plan mode;
+    /// comes as an ACP form once Aere offers forms. Codex's request_user_input does too, but only in its Plan mode, and
+    /// its request_user_input_async (cards too, 2026-12-22) only with models Codex's own list marks for it;
     /// OpenCode turns its question tool off over ACP; Antigravity and Copilot send none: those get `ask_person`.
     static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool { kind == .claude }
 

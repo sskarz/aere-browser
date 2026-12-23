@@ -66,6 +66,11 @@ struct AgentPaneEntry: Equatable {
     /// "Pasted text" chips join the message's text): only these count as their own words for a memory rule. nil: nothing
     /// was pasted (the whole text is theirs).
     var typed: String? = nil
+    /// (Codex's questions) An `.agent` message whose questions are on a card, or were answered on one: the transcript leaves
+    /// it out (the card, then "You answered", says it). Only while Aere runs.
+    var isOnCard = false
+    /// (Codex's questions) A `.user` message that went into a running turn from a card: no turn began with it.
+    var joinedTurn = false
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -605,12 +610,15 @@ final class AgentPaneChat {
     /// (Project Spaces, step 2) Says whether the person is looking at this chat now (set by the pane).
     var isOnScreen: () -> Bool = { false }
     /// (Project Spaces, step 3) Messages from the coordinator (or a hand-off) waiting until the chat can take them, oldest first.
-    private(set) var queuedMessages: [(text: String, from: String?, forward: AgentPaneForward?)] = []
+    /// `raw`: what the agent gets, where that isn't what the chat shows (`codexAnswerSource`).
+    private(set) var queuedMessages: [(text: String, from: String?, forward: AgentPaneForward?, raw: String?)] = []
     /// (PR agent commands) The person's own words that never reached the agent because it couldn't start (or wake): the
     /// pane puts them back in the box (`takeUnsentText`), so a failed start never loses what they wrote.
     private(set) var unsentText: String?
     /// The person's words in `contentAfterWake` (nil when that message is someone else's).
     private var textAfterWake: String?
+    /// `contentAfterWake` is an answer to Codex's questions (`codexAnswerSource`).
+    private var answerAfterWake = false
     /// (Review) The person's files that went with `contentAfterWake`: back in the box if it can't wake.
     private var filesAfterWake: [AgentPaneAttachment] = []
     /// (Review) The unsent notice that still has a Try again: the one this chat added last, while it has failed (never a
@@ -667,9 +675,9 @@ final class AgentPaneChat {
     /// `maxQueuedMessages`) until the chat is ready. `from` labels the message in the transcript ("From the coordinator").
     /// Returns false when the chat can't take it at all (ended, failed, or too many waiting).
     /// (2026-12-17) A message of the person's that the coordinator forwards comes with `forward` (`from` is then
-    /// `forwardedSource`).
+    /// `forwardedSource`). `raw`: what the agent gets instead of `text` (`codexAnswerSource`).
     @discardableResult
-    func deliver(_ text: String, from: String?, forward: AgentPaneForward? = nil) -> Bool {
+    func deliver(_ text: String, from: String?, forward: AgentPaneForward? = nil, raw: String? = nil) -> Bool {
         guard !holdsMessages else { return false }
         switch phase {
         case .failed, .closed: break
@@ -688,12 +696,13 @@ final class AgentPaneChat {
         case .ready, .resting:
             // (Review) The message that woke the chat goes first: anything else waits behind it.
             if queuedMessages.isEmpty, contentAfterWake == nil {
-                return send(text, context: [], contextNames: nil, from: from, forward: copied(forward))
+                return send(text, context: [], contextNames: nil, from: from, forward: copied(forward), raw: raw)
             }
         case .idle, .starting, .waiting, .running: break
         }
-        guard queuedMessages.count < Self.maxQueuedMessages else { return false }
-        queuedMessages.append((text, from, copied(forward)))
+        // (Codex's questions) The person's answer isn't turned away for others' messages (few can be open at once).
+        guard queuedMessages.count < Self.maxQueuedMessages || from == Self.codexAnswerSource else { return false }
+        queuedMessages.append((text, from, copied(forward), raw))
         return true
     }
 
@@ -702,6 +711,7 @@ final class AgentPaneChat {
         guard phase == .ready, client != nil, let content = contentAfterWake else { return }
         contentAfterWake = nil
         textAfterWake = nil
+        answerAfterWake = false
         filesAfterWake = []
         takeSlot(for: content)
     }
@@ -711,7 +721,7 @@ final class AgentPaneChat {
         guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, !queuedMessages.isEmpty else { return }
         let next = queuedMessages.removeFirst()
-        send(next.text, context: [], contextNames: nil, from: next.from, forward: next.forward)
+        send(next.text, context: [], contextNames: nil, from: next.from, forward: next.forward, raw: next.raw)
     }
 
     // MARK: The person's queue (2026-12-17, "Add message queueing and interrupt to agent chats")
@@ -1110,11 +1120,18 @@ final class AgentPaneChat {
                                 isProblem: false))
             onChange?(.queue)
         }
-        let queued = queuedMessages
-        let count = queued.count + (contentAfterWake == nil ? 0 : 1)
-        guard count > 0 else { return settleMessage(arrived: false) }
+        // (Codex's questions) An answer has no row to point at ("You answered" says it): it is named.
+        let queued = queuedMessages.filter { $0.from != Self.codexAnswerSource }
+        let wokeWithAnswer = contentAfterWake != nil && answerAfterWake
+        let losesAnswer = wokeWithAnswer || queued.count < queuedMessages.count
+        let count = queued.count + (contentAfterWake == nil || wokeWithAnswer ? 0 : 1)
         queuedMessages = []
         contentAfterWake = nil
+        answerAfterWake = false
+        if losesAnswer {
+            appendEntry(.notice(text: "Your answer wasn't sent: the chat was deleted and brought back.", isProblem: false))
+        }
+        guard count > 0 else { return settleMessage(arrived: false) }
         // The one that woke the chat is in the transcript already.
         for message in queued {
             appendEntry(.user(text: message.text, context: nil))
@@ -1279,9 +1296,21 @@ final class AgentPaneChat {
     /// (`ProjectMCPTools.forwardable`).
     /// (Review) Only a forward with no note from the coordinator: a note is the agent's words in the same prompt, which
     /// the person doesn't see, so it never runs under their trust (saved "allowed without asking" rules, Always allow).
+    /// (Codex's questions) An answer the person gave on a card changes nothing about whose work the agent does.
     var latestMessageIsThePersons: Bool {
-        guard let last = entries.last(where: { if case .user = $0.kind { true } else { false } }) else { return false }
+        guard let last = newestMessage else { return false }
         return last.from == nil || last.from == Self.forwardedSource && last.note == nil
+    }
+
+    /// The newest message to the agent that isn't an answer to its own questions.
+    var newestMessage: AgentPaneEntry? {
+        entries.last { if case .user = $0.kind { $0.from != Self.codexAnswerSource } else { false } }
+    }
+
+    /// A message a turn began with. (Codex's questions) Not an answer that went into the middle of one: the steps before it
+    /// go on.
+    static func startsTurn(_ entry: AgentPaneEntry) -> Bool {
+        if case .user = entry.kind { !entry.joinedTurn } else { false }
     }
 
     /// (2026-12-17, forwarded messages) When the person last wrote in this chat themselves (not forwarded), while Aere
@@ -1540,7 +1569,7 @@ final class AgentPaneChat {
         var best: (entry: Int, tool: Int)?
         var bestFit = 0
         for index in entries.indices.reversed().prefix(Self.earlierToolSearch) {
-            if case .user = entries[index].kind { break }
+            if Self.startsTurn(entries[index]) { break }
             guard case .activity(let activity) = entries[index].kind else { continue }
             for tool in activity.tools.indices.reversed() {
                 let step = activity.tools[tool]
@@ -2139,6 +2168,13 @@ final class AgentPaneChat {
     /// person's bubble with "Forwarded by the coordinator" under it; it counts as the person writing. The coordinator's
     /// note goes to the agent with it and isn't shown.
     static let forwardedSource = "the coordinator, forwarding your message"
+    /// Who the person's answers to Codex's own questions come from (`AgentChatEvent.asked`). Codex gets them in the form its
+    /// own app writes; the chat keeps them as people read them, for the coordinator's tools. The transcript leaves the
+    /// message out: "You answered Codex" says it.
+    static let codexAnswerSource = "Aere · answers on the question card"
+
+    /// (Codex's questions) What a question card says already: the agent's own questions, and the answers sent to it.
+    static func isShownByCard(_ entry: AgentPaneEntry) -> Bool { entry.isOnCard || entry.from == codexAnswerSource }
 
     /// (2026-12-17) A message from another agent that a project chat doesn't show (the coordinator's brief or note, a
     /// thread's question): the agent gets it, the person sees the agent's answer. A thread the coordinator started
@@ -2175,12 +2211,13 @@ final class AgentPaneChat {
     /// (Agent experience PR D) `takesFiles` false: files waiting in the composer stay there. `onSettled` hears once whether
     /// the agent got the message: true at its first answer (or the turn's end), false when the turn never started or
     /// failed before any answer.
+    /// `raw`: what the agent gets instead of `text` (`codexAnswerSource`).
     /// `setsTitle` false: a command Aere sends for the person (Inkwell's `/context`) never names the chat.
     /// (2026-12-17) `forward`: a message of the person's that the coordinator forwarded (`from` `forwardedSource`): the
     /// coordinator's note and the person's files go with it (nothing is taken from this chat's composer then).
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
               setsTitle: Bool = true, forward: AgentPaneForward? = nil, queuedFiles: [AgentPaneAttachment] = [],
-              typed: String? = nil, onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              typed: String? = nil, raw: String? = nil, onSettled: ((Bool) -> Void)? = nil) -> Bool {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
@@ -2204,7 +2241,9 @@ final class AgentPaneChat {
         // any message. (A command Aere sends for them, Inkwell's `/context`, is `setsTitle` false.)
         let command = from == nil && forward == nil && setsTitle ? Self.commandName(text, among: commands) : nil
         let housekeeping = command.map(Self.isHousekeepingCommand) ?? false
-        let namesChat = setsTitle && !housekeeping
+        // (Codex's questions) Nor does an answer on a card name the chat, but it is work: it opens a resolved thread again.
+        let isWork = setsTitle && !housekeeping
+        let namesChat = isWork && from != Self.codexAnswerSource
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
@@ -2233,7 +2272,7 @@ final class AgentPaneChat {
         // (PR 97 review) What the agent gets starts with exactly what the bubble shows (`sentText`). (2026-12-17) A
         // forwarded message then has Aere's line and the coordinator's note, which the person's chat doesn't show
         // (Sanskar: like Claude Projects, only the person's own words in the thread).
-        var content: [AgentChatContent] = [.text(Self.sentText(text, from: from))] + files.map { $0.content() } + context
+        var content: [AgentChatContent] = [.text(raw ?? Self.sentText(text, from: from))] + files.map { $0.content() } + context
         if isForwarded {
             // (Second review) The person's own Codex command forwarded word for word ("/review the login code"): it goes
             // as the command alone. Codex's own commands take nothing else, and Aere's line about the forward would make
@@ -2251,13 +2290,14 @@ final class AgentPaneChat {
         if let key = forward?.key { ProjectForwards.refresh(key) }
         // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
         // sends for the person, Inkwell's `/context`, doesn't.)
-        if namesChat, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
+        if isWork, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content
             let persons = Self.isThePersons(from) && setsTitle
             let wrote = !(files.count > 0 && text == Self.filesOnlyText(files.count))
             textAfterWake = persons && wrote ? text : nil
+            answerAfterWake = from == Self.codexAnswerSource
             // (Review) Their files come back too if it can't wake (they stay on disk until the chat closes).
             filesAfterWake = persons ? files : []
             wake()
@@ -2330,6 +2370,7 @@ final class AgentPaneChat {
         holdBeforeMessage = .none
         setPhase(.running)
         turnEndedEarly = false
+        answeredWhileWriting = false
         turnStartedAt = Date()
         ProjectInbox.turnStarted(self)
         lastChunkAt = nil
@@ -2485,9 +2526,10 @@ final class AgentPaneChat {
     /// Not sent and not saved: by form, then by the question's place.
     private var formDrafts: [String: [Int: AgentPaneQuestionDraft]] = [:]
 
+    /// A turn's end takes its questions with it, not those that hold no turn (`openForms`).
     private func forgetForms() {
-        formAnswers = [:]
-        formDrafts = [:]
+        formAnswers = formAnswers.filter { openForms[$0.key] != nil }
+        formDrafts = formDrafts.filter { openForms[$0.key] != nil }
         nextQuestionForm = nil
     }
 
@@ -2512,8 +2554,9 @@ final class AgentPaneChat {
         }
         guard question.isLast, let answers = formAnswers.removeValue(forKey: form) else { return }
         formDrafts[form] = nil
-        appendCard(AgentPaneCard(kind: .answered(agent: question.source ?? choice.displayName,
-                                                 answers: answers.keys.sorted().compactMap { answers[$0] })))
+        let card = AgentPaneCard(kind: .answered(agent: question.source ?? choice.displayName,
+                                                 answers: answers.keys.sorted().compactMap { answers[$0] }))
+        if openForms[form] == nil { appendCard(card) } else { placeAnswer(.card(card)) }
     }
 
     private func answer(requestID: String?, with answer: AgentChatPermissionAnswer) {
@@ -2521,13 +2564,16 @@ final class AgentPaneChat {
         let local = localQuestions.contains(request.id)
         guard local || client != nil else { return }
         permissionQueue.removeFirst()
+        let open = local ? request.form.flatMap { openForms[$0] } : nil
+        let isOver = open.map { takeOpenAnswer(answer, in: $0) }
         if permissionQueue.allSatisfy({ localQuestions.contains($0.id) }), let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         var kind: String? = nil
         var said: String? = nil
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
         if let question = request.question {
             let labels = question.labels(for: answer)
-            nextQuestionForm = answer == .back || !question.isLast ? request.form : nil
+            // (Questions that hold no turn: the next one is in the queue already.)
+            nextQuestionForm = !local && (answer == .back || !question.isLast) ? request.form : nil
             kind = switch answer {
             case .back: "back"
             case .keep: request.form.flatMap { formAnswers[$0]?[question.position?.index ?? 0]?.isSkipped } == true ? "skipped" : "answer"
@@ -2541,7 +2587,10 @@ final class AgentPaneChat {
         ProjectCoordinator.permissionsChanged(self)
         if local {
             localQuestions.remove(request.id)
-            if let question = request.question { deliverLocalAnswer(question, answer) }
+            guard let question = request.question else { return }
+            guard let form = request.form, let isOver else { return deliverLocalAnswer(question, answer) }
+            noteFormAnswer(answer, to: question, of: request)
+            if isOver, let done = openForms.removeValue(forKey: form), answer != .cancelled { sendOpenAnswers(done) }
             return
         }
         if let question = request.question { noteFormAnswer(answer, to: question, of: request) }
@@ -2585,6 +2634,138 @@ final class AgentPaneChat {
             text = "They skipped the question without answering."
         }
         if !deliver(text, from: Self.aereAnswerSource) { appendEntry(.notice(text: "Your answer couldn't be sent: this chat stopped.", isProblem: true)) }
+    }
+
+    // MARK: Questions the agent doesn't wait for (Codex outside its Plan mode, 2026-12-22)
+
+    /// Questions of one `AgentChatEvent.asked` still in front of the person. Like `ask_person`'s they hold no turn: the
+    /// message box stays, a turn's end leaves them, and the chat may rest.
+    private struct OpenForm {
+        var form: String
+        var asked: AgentChatAsked
+        var run: AgentChatQuestionRun
+        /// The message they came in (`AgentPaneEntry.isOnCard`).
+        var entry: Int
+    }
+    private var openForms: [String: OpenForm] = [:]
+    /// The agent finished the message it was writing (`AgentChatEvent.messageEnded`): what comes next is another one.
+    private var replyIsWhole = false
+    /// An answer was put above a message still being written: the one after it gets a row of its own.
+    private var answeredWhileWriting = false
+
+    /// Puts the agent's questions on a card. False: they can't wait now (their message is shown as any other).
+    private func ask(_ asked: AgentChatAsked) -> Bool {
+        let form = "asked-\(asked.id)"
+        guard openForms[form] == nil else { return true }
+        guard localQuestions.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions else { return false }
+        // The message is kept in its own row: the chat's words after a relaunch, and what the coordinator's tools read.
+        revealAll()
+        endStreamingReply()
+        startsNewReply = true
+        appendReply(Self.displayText(asked.text))
+        endStreamingReply()
+        startsNewReply = true
+        guard let entry = entries.last, case .agent = entry.kind else { return false }
+        entries[entries.count - 1].isOnCard = true
+        let open = OpenForm(form: form, asked: asked, run: AgentChatQuestionRun(asked.questions), entry: entry.id)
+        openForms[form] = open
+        permissionQueue.append(openRequest(open))
+        if permissionQueue.count == 1 { onChange?(.permission) }
+        ProjectCoordinator.permissionsChanged(self)
+        ProjectSpaces.changed()
+        return true
+    }
+
+    private func openRequest(_ open: OpenForm) -> AgentChatPermissionRequest {
+        let id = "ask-\(UUID().uuidString.prefix(8).lowercased())"
+        localQuestions.insert(id)
+        return .asking(open.run.current, id: id, form: open.form)
+    }
+
+    /// Takes the answer to the form's question; the next one goes right to the front. True: that was the last.
+    private func takeOpenAnswer(_ answer: AgentChatPermissionAnswer, in open: OpenForm) -> Bool {
+        var open = open
+        let step = open.run.take(answer)
+        openForms[open.form] = open
+        guard step == .ask else { return true }
+        permissionQueue.insert(openRequest(open), at: 0)
+        return false
+    }
+
+    /// The answers as one message, in Codex's own form: into the running turn (it may be waiting a little for them), else
+    /// as the next one. Every question skipped: nothing to say.
+    private func sendOpenAnswers(_ open: OpenForm) {
+        guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else { return }
+        guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: raw) }
+        // Here, where the person gave them: the agent may write on before it says it took them.
+        let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource, joinsTurn: true)
+        Task { [weak self] in
+            let outcome = await client.steer([.text(raw)])
+            guard let self, outcome != .joinedTurn else { return }
+            // That turn is over, or takes nothing: the next message, which has its own row.
+            if let index = self.entries.firstIndex(where: { $0.id == entry }) {
+                self.entries.remove(at: index)
+                self.dirty = []
+                self.needsReload = true
+                self.scheduleFlush()
+            }
+            guard self.phase != .closed else { return }
+            self.deliverOpenAnswers(text, raw: raw)
+        }
+    }
+
+    /// A row about the person's answer. The agent may be in the middle of a sentence (it waited for nobody): the row then
+    /// goes above the text being written, not through it. Returns its id.
+    @discardableResult
+    private func placeAnswer(_ kind: AgentPaneEntry.Kind, from: String? = nil, joinsTurn: Bool = false) -> Int {
+        revealAll()
+        finishActivity()
+        let isWriting = entries.last?.isStreaming == true && !replyIsWhole
+        appendEntry(kind)
+        let end = entries.count - 1
+        entries[end].from = from
+        entries[end].joinedTurn = joinsTurn
+        let id = entries[end].id
+        if isWriting {
+            entries.swapAt(end - 1, end)
+            entries[end].isStreaming = true
+            hasStreamingReply = true
+            answeredWhileWriting = true
+            markDirty(end - 1)
+            markDirty(end)
+        }
+        ProjectCoordinator.persist(self)
+        return id
+    }
+
+    private func deliverOpenAnswers(_ text: String, raw: String) {
+        if !deliver(text, from: Self.codexAnswerSource, raw: raw) {
+            appendEntry(.notice(text: hasFailed ? "Your answer couldn't be sent: this chat stopped." : "Your answer couldn't be sent.",
+                                isProblem: true))
+        }
+    }
+
+    /// The chat can't go on: its open questions leave the card.
+    private func endOpenForms() {
+        guard !openForms.isEmpty else { return }
+        let ended = permissionQueue.filter { $0.form.map { openForms[$0] != nil } ?? false }
+        permissionQueue.removeAll { request in ended.contains { $0.id == request.id } }
+        localQuestions.subtract(ended.map(\.id))
+        dropOpenForms()
+        forgetForms()
+        onChange?(.permission)
+        for request in ended { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
+        ProjectCoordinator.permissionsChanged(self)
+    }
+
+    /// What was asked and not answered is an ordinary message again.
+    private func dropOpenForms() {
+        for open in openForms.values {
+            guard let index = entries.firstIndex(where: { $0.id == open.entry }) else { continue }
+            entries[index].isOnCard = false
+            markDirty(index)
+        }
+        openForms = [:]
     }
 
     private func turnEnded(_ reason: AgentChatStopReason) {
@@ -2830,7 +3011,7 @@ final class AgentPaneChat {
     /// A step since the last message still runs (a long command the agent waits for sends nothing meanwhile).
     private var hasOpenStep: Bool {
         for entry in entries.reversed() {
-            if case .user = entry.kind { return false }
+            if Self.startsTurn(entry) { return false }
             if case .activity(let activity) = entry.kind,
                activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) { return true }
         }
@@ -3037,7 +3218,8 @@ final class AgentPaneChat {
     /// One phrase for the working animation: "thinking", "reading the page", "running a command", "waiting for you".
     var workingLabel: String {
         guard phase == .running else { return "" }
-        if pendingPermission != nil { return "waiting for you" }
+        // (Questions that hold no turn: it works on.)
+        if !onlyLocalQuestionsWait { return "waiting for you" }
         guard let last = entries.last else { return "thinking" }
         switch last.kind {
         case .agent: return "writing"
@@ -3136,7 +3318,7 @@ final class AgentPaneChat {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.
             switch event {
-            case .messageChunk, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .turnEnded: return
+            case .messageChunk, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .turnEnded: return
             case .permissionRequest(let request):
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
@@ -3145,7 +3327,7 @@ final class AgentPaneChat {
         }
         if onSettled != nil, phase == .running {
             switch event {
-            case .messageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest: settleMessage(arrived: true)
+            case .messageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest, .asked: settleMessage(arrived: true)
             default: break
             }
         }
@@ -3154,7 +3336,19 @@ final class AgentPaneChat {
             chunkCount += 1
             queueSawAnswer()
             finishActivity()
+            replyIsWhole = false
             receiveReply(Self.displayText(raw))
+        case .messageEnded:
+            replyIsWhole = true
+            guard answeredWhileWriting else { break }
+            answeredWhileWriting = false
+            revealAll()
+            startsNewReply = true
+        case .asked(let asked):
+            chunkCount += 1
+            queueSawAnswer()
+            finishActivity()
+            if !ask(asked) { receiveReply(Self.displayText(asked.text)) }
         case .userMessageChunk(let raw):
             // (Session history) The person's own earlier message, replayed: chunks in a row make one row. Only while
             // a reopened session replays (a live echo of what was just sent would show it twice).
@@ -3297,6 +3491,7 @@ final class AgentPaneChat {
             // prompt's own failure path returns early and never reaches `endTurn`.
             let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none || holdBeforeMessage != .none
             turnStartedAt = nil
+            dropOpenForms()
             forgetForms()
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
@@ -3365,7 +3560,7 @@ final class AgentPaneChat {
         while index >= 0, looked < Self.earlierToolSearch {
             defer { index -= 1; looked += 1 }
             switch entries[index].kind {
-            case .user: return false
+            case .user where Self.startsTurn(entries[index]): return false
             case .activity(var activity):
                 guard let at = activity.tools.lastIndex(where: { $0.id == call.id }) else { continue }
                 // The open row (the last, still running) is `updateActivity`'s.
@@ -3388,7 +3583,7 @@ final class AgentPaneChat {
         while index >= 0 {
             defer { index -= 1 }
             switch entries[index].kind {
-            case .user: return
+            case .user where Self.startsTurn(entries[index]): return
             case .activity(var activity):
                 // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
                 // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
@@ -4064,6 +4259,11 @@ final class AgentPaneChat {
         textAfterWake = nil
         filesAfterWake = []
         contentAfterWake = nil
+        if answerAfterWake {
+            answerAfterWake = false
+            appendEntry(.notice(text: "Your answer wasn't sent: this chat stopped.", isProblem: true))
+        }
+        endOpenForms()
         startsWhenWoken = false
         dropQueuedMessages()
         returnQueueToBox(saying: "this chat stopped")
@@ -4089,6 +4289,12 @@ final class AgentPaneChat {
         if !persons.isEmpty {
             keepUnsent(persons.map(\.text))
             queuedMessages.removeAll { Self.isThePersons($0.from) && $0.forward == nil }
+        }
+        // (Codex's questions) The person's answers have no row to point at: they are named.
+        let waiting = queuedMessages.count
+        queuedMessages.removeAll { $0.from == Self.codexAnswerSource }
+        if queuedMessages.count < waiting {
+            appendEntry(.notice(text: "Your answer wasn't sent: this chat stopped.", isProblem: true))
         }
         guard !queuedMessages.isEmpty else { return }
         let count = queuedMessages.count
@@ -4126,6 +4332,7 @@ final class AgentPaneChat {
         let waiting = permissionQueue
         permissionQueue = []
         localQuestions = []
+        dropOpenForms()
         forgetForms()
         if !waiting.isEmpty {
             for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }

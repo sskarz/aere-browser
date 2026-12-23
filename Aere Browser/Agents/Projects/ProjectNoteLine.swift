@@ -221,6 +221,7 @@ struct ProjectNoteLine: Equatable {
             switch entry.kind {
             case .agent(let text) where !text.isEmpty: return nil
             case .user:
+                if entry.joinedTurn { continue }  // (Codex's questions) an answer given meanwhile
                 guard entry.from == AgentPaneChat.aereNoteSource, let threads = note(of: entry)?.threads, !threads.isEmpty else { return nil }
                 switch threads.count {
                 case 1: return "Reading what \(threads[0].name) found"

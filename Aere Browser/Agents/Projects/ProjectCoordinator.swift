@@ -531,7 +531,7 @@ enum ProjectCoordinator {
               !chat.latestMessageIsThePersons,
               let request = chat.permissionQueue.first(where: { $0.id == requestID }), request.question == nil,
               wouldHold(request, in: chat, whoeverWroteLast: true) else { return nil }
-        let last = chat.entries.last { if case .user = $0.kind { true } else { false } }
+        let last = chat.newestMessage
         if last?.from == AgentPaneChat.forwardedSource {
             return "Your message came with a note from the coordinator, so there's no Always allow."
         }
@@ -882,6 +882,8 @@ enum ProjectCoordinator {
                 line = "(Aere told you about some thread updates here; read_thread has them.)"
             case "user" where entry.from == AgentPaneChat.aereAnswerSource:
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
+            case "user" where entry.from == AgentPaneChat.codexAnswerSource:
+                line = AgentAttentionCaption.singleLine("(The person answered your questions: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
                 if let note = entry.note {

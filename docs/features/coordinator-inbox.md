@@ -53,13 +53,22 @@ Most harnesses have a question tool. Aere now renders the harness's own question
 | Harness | Its question tool | Over Aere's protocol | What Aere does |
 |---|---|---|---|
 | Claude Code (`claude-agent-acp` 0.117) | AskUserQuestion | The adapter **turns AskUserQuestion off unless the client advertises `elicitation.form`**. With it, each call comes as `elicitation/create` (fields `question_<n>`, `oneOf` or an array of `anyOf`, plus `question_<n>_custom` "Other"). | Aere now advertises `clientCapabilities.elicitation.form` and shows the form. No `ask_person`. |
-| Codex (app-server 0.177) | request_user_input (Plan mode only) | `item/tool/requestUserInput` `{questions[{id, header, question, isOther, isSecret, options}]}` | Shown as cards. It used to be answered empty without asking. Also `mcpServer/elicitation/request` forms with fields (they were declined before). `ask_person` is offered because Default mode has no question tool. |
+| Codex (app-server 0.177), Plan mode | request_user_input | `item/tool/requestUserInput` `{questions[{id, header, question, isOther, isSecret, options}]}` | Shown as cards. It used to be answered empty without asking. Also `mcpServer/elicitation/request` forms with fields (they were declined before). |
+| Codex (0.177.4, 0.179.0 checked 2026-12-22), other modes | request_user_input_async, only with models Codex's own list marks for it | No request: an ordinary `agentMessage` item with `questions: [{title, options}]` beside its text. Codex doesn't wait; the answers come back as a message in its own form (`<send_user_message_question_reply>`). | Shown as cards (`AgentChatAsked`). `ask_person` stays offered, since not every model has the tool. |
 | OpenCode (1.19) | `question` | Off when the client is ACP (only on for its own app, CLI or desktop, or with `OPENCODE_ENABLE_QUESTION_TOOL`, which Aere doesn't set) | `ask_person` |
 | Antigravity, Copilot | none found over ACP | none | `ask_person` |
 
 `ProjectMCPTools.hasOwnQuestionTool` holds this table.
 
 **How a question flows.** `AgentChatQuestionForms` turns a form or request into `AgentChatQuestion`s, which are asked **one card at a time** (`ACPClient` and `CodexAppServerClient` keep `questionRuns`, each with an `AgentChatQuestionRun`). Each card is an `AgentChatPermissionRequest` with `question` set: choices `choice.<n>` (kind `answer`) plus Skip (`skip`). So the existing pipeline carries it: the chat's queue, the pane's card, Needs you, the threads panel's ink ring and the coordinator chat. The answer is `.selected` (one choice or Skip) or the new `.answered([String])` (several choices, or the person's own words). Answers go back as the harness expects: an ACP form result `accept` with content, using each choice's `const` and putting the person's own words in `_custom`; `decline` when every question was skipped; `cancel` when stopped. Codex gets `{answers: {id: {answers}}}`.
+
+**Questions Codex doesn't wait for** (`AgentChatEvent.asked`, 2026-12-22). They use the same card and the same form (‹ ›, one summary at the end) but hold no turn, like `ask_person`: the message box stays, Stop and a turn's end leave them, at most 3 wait, and the chat may rest. `AgentPaneChat.openForms` keeps the form's `AgentChatQuestionRun`, since the client has nothing to answer.
+- The answers go together, in the exact form Codex's own app writes: into the running turn (`turn/steer`; Codex may be waiting a little for them), else as the next message. Every question skipped sends nothing.
+- The agent's message with the questions keeps its row in the chat's data (a relaunch and `read_thread` have it), but the transcript leaves it out while the card is up and after it was answered (`AgentPaneEntry.isOnCard`). So does the message with the answers (`codexAnswerSource`): "You answered Codex" says it. If the agent ends first, the questions show as text.
+- An answer given while Codex works doesn't begin a turn (`AgentPaneChat.startsTurn`): the steps before it go on in their row, and it stands above a message still being written, below a finished one (`AgentChatEvent.messageEnded`).
+- An answer changes nothing about whose work the agent does (`latestMessageIsThePersons`), and doesn't name the chat.
+- Questions with hidden characters, or more than may wait, stay ordinary text.
+- Known limit: Stop right after an answer went into the turn can lose it, as in Codex itself.
 
 **Cards.**
 - In the pane, `AgentPaneQuestionCard` (2026-12-22, "Stacked sheets"; the mockup is in the project's files) stands in the message box's place. Who asks is on top, then the question, a full-width row per choice (its number, label, a "Recommended" tag, and what the agent said about it), a row for the person's own words when the question takes them (hidden for secrets), and Skip. One press answers; with several allowed the rows are ticked and Next sends them. Questions of the same form still to come show as sheets behind it. Ids are `aere.agentPane.question.choice.<n>`, `.skip`, `.send`, `.other`, `.back` and `.forward`.
@@ -96,7 +105,8 @@ While Aere isn't the active app (`NSApplication.didResignActive`), routine event
   - question cards in the pane and the coordinator chat (choice, own words);
   - `ask_person` only for agents without their own question tool, kept across turns, the answer as the person's message.
 - Unit `AwaySummaryUnitTests.swift`: the line's words, what the model reads (fixed size) and may answer, how many threads fit.
-- Unit `AgentPaneUnitTests+Questions.swift`, against the fake agent's real process: Claude Code-style form elicitation (capability offered, one card at a time, consts, Other, cancel, decline), Codex request_user_input, and form parsing of every field kind.
+- Unit `AgentPaneUnitTests+Questions.swift`, against the fake agent's real process: Claude Code-style form elicitation (capability offered, one card at a time, consts, Other, cancel, decline), Codex request_user_input, Codex's questions it doesn't wait for (read, answered in its exact form, into the turn, replayed), and form parsing of every field kind.
+- Unit `AgentPaneQueueUnitTests.swift`: those questions in a chat (answers into the turn, after it, just missed it, all skipped, too many, the agent ended). E2E `testQuestionsCodexDoesNotWaitForAreOnTheCardToo`: the card with the message box under it.
 - `paneUseProjectChatFolder` gives tests their own inbox folder, and sets `batchDelay` to an hour so notes don't add turns to other tests.
 
 ## Open

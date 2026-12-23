@@ -1363,7 +1363,10 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (2026-12-17, review) Whether messages between agents are left out: in threads and plain chats, not in the
     /// coordinator's chat (a thread's question there stays a labelled bubble). Set before `reload` / `apply`.
     var hidesRelays = true
-    private func hides(_ entry: AgentPaneEntry) -> Bool { hidesRelays && AgentPaneChat.isHiddenRelay(entry) }
+    /// (Codex's questions) What a question card says already is left out everywhere.
+    private func hides(_ entry: AgentPaneEntry) -> Bool {
+        AgentPaneChat.isShownByCard(entry) || hidesRelays && AgentPaneChat.isHiddenRelay(entry)
+    }
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
