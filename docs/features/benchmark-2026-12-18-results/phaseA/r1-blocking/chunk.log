@@ -1,0 +1,83 @@
+10:32:24 took /tmp/aere-bench/QUIET
+10:32:24 idle baseline: 30 s with no browser open
+10:32:57    idle power 1.377 W
+10:32:57 == loads round 1: aere
+10:32:57 -> loads r1 aere
+10:33:53       wikipedia first: {"SpeedIndex": 1044, "FirstVisualChange": 300, "VisualComplete95": 8333, "syncLagMs": 69}
+10:34:28       wikipedia repeat: {"SpeedIndex": 955, "FirstVisualChange": 166, "VisualComplete95": 8333, "syncLagMs": 63}
+10:35:03       cnn first: {"SpeedIndex": 1694, "FirstVisualChange": 233, "VisualComplete95": 1701, "syncLagMs": 84}
+10:35:39       cnn repeat: {"SpeedIndex": 1346, "FirstVisualChange": 233, "VisualComplete95": 1300, "syncLagMs": 71}
+10:36:07       theverge first: {"SpeedIndex": 466, "FirstVisualChange": 366, "VisualComplete95": 466, "syncLagMs": 79}
+10:36:35       theverge repeat: {"SpeedIndex": 1285, "FirstVisualChange": 1233, "VisualComplete95": 1300, "syncLagMs": 69}
+10:37:03       google first: {"SpeedIndex": 559, "FirstVisualChange": 400, "VisualComplete95": 933, "syncLagMs": 83}
+10:37:31       google repeat: {"SpeedIndex": 779, "FirstVisualChange": 666, "VisualComplete95": 900, "syncLagMs": 91}
+10:38:06       amazon first: {"SpeedIndex": 2872, "FirstVisualChange": 1433, "VisualComplete95": 14033, "syncLagMs": 79}
+10:38:38       amazon repeat: {"SpeedIndex": 1416, "FirstVisualChange": 800, "VisualComplete95": 8366, "syncLagMs": 76}
+10:39:12       reddit first: {"SpeedIndex": 1924, "FirstVisualChange": 533, "VisualComplete95": 14533, "syncLagMs": 81}
+10:39:46       reddit repeat: {"SpeedIndex": 1345, "FirstVisualChange": 366, "VisualComplete95": 4600, "syncLagMs": 97}
+10:40:13       youtube first: {"SpeedIndex": 1106, "FirstVisualChange": 400, "VisualComplete95": 1133, "syncLagMs": 67}
+10:40:41       youtube repeat: {"SpeedIndex": 541, "FirstVisualChange": 400, "VisualComplete95": 700, "syncLagMs": 63}
+10:41:14       maps first: {"SpeedIndex": 1265, "FirstVisualChange": 466, "VisualComplete95": 8366, "syncLagMs": 77}
+10:41:47       maps repeat: {"SpeedIndex": 1047, "FirstVisualChange": 333, "VisualComplete95": 8366, "syncLagMs": 77}
+10:42:15       github first: {"SpeedIndex": 765, "FirstVisualChange": 733, "VisualComplete95": 1033, "syncLagMs": 80}
+10:42:43       github repeat: {"SpeedIndex": 202, "FirstVisualChange": 166, "VisualComplete95": 300, "syncLagMs": 92}
+10:43:13       airbnb first: {"SpeedIndex": 1476, "FirstVisualChange": 700, "VisualComplete95": 2166, "syncLagMs": 84}
+10:43:42       airbnb repeat: {"SpeedIndex": 969, "FirstVisualChange": 566, "VisualComplete95": 1533, "syncLagMs": 69}
+10:43:50    VALID
+10:44:00 == tabops round 1: aere
+10:44:00 -> tabops r1 aere
+10:46:35       timings (median ms): newtab 152 (n=5), newtab-fcp 95 (n=5), switch-page 2921 (n=10)
+10:46:37    PARTIAL: switch #0: orange never seen; switch #1: green already on screen before the action; switch #2: orange already on screen before the action; switch #3: green already on screen before the action; switch #4: orange already on screen before the action; switch #5: green already on screen before the action; switch #6: orange already on screen before the action; switch #7: green already on screen before the action; switch #8: orange already on screen before the action; switch #9: green already on screen before the action; newwindow #0: recording clock unchecked (no flash seen); newwindow-ui #0: recording clock unchecked (no flash seen); newwindow #1: violet already on screen before the action; newwindow-ui #1: recording clock unchecked (no flash seen); newwindow #2: violet already on screen before the action; newwindow-ui #2: recording clock unchecked (no flash seen); newwindow #3: violet already on screen before the action; newwindow-ui #3: recording clock unchecked (no flash seen); newwindow #4: violet already on screen before the action; newwindow-ui #4: recording clock unchecked (no flash seen)
+10:46:48 released /tmp/aere-bench/QUIET
+# Real-world benchmark summary
+
+Every browser as shipped (its own blocking on). Safari runs in a private window (no extensions; memory-only caches and Advanced Fingerprinting Protection apply there). Loads count only with the recording clock checked (|syncLagMs| <= 100).
+
+Idle Mac power: 1.377 W
+
+## Page loads, first visit: Speed Index (ms, median over sites and rounds; lower is better)
+
+| Site | Aere |
+| --- | --- |
+| wikipedia | 1044 |
+| cnn | 1694 |
+| theverge | 466 |
+| google | 559 |
+| amazon | 2872 |
+| reddit | 1924 |
+| youtube | 1106 |
+| maps | 1265 |
+| github | 765 |
+| airbnb | 1476 |
+| all sites | 1185.5 (466–2872) |
+
+## Page loads, repeat visit: Speed Index (ms, median over sites and rounds; lower is better)
+
+| Site | Aere |
+| --- | --- |
+| wikipedia | 955 |
+| cnn | 1346 |
+| theverge | 1285 |
+| google | 779 |
+| amazon | 1416 |
+| reddit | 1345 |
+| youtube | 541 |
+| maps | 1047 |
+| github | 202 |
+| airbnb | 969 |
+| all sites | 1008 (202–1416) |
+
+## Ardia-comparable rows (median (min–max, n); lower is better)
+
+Launch rows count every launch; new tab, switch and new window count each run's median; memory, idle and power one value per run. Power is the whole Mac above the session's idle baseline (macmon); energy is the browser's own processes (ri_energy). Rows marked x: are cross-checks. – is no measurement (the note says why).
+
+| Row | Aere |
+| --- | --- |
+| New tab → first paint (ms) | 152 (152–152, n=1) |
+| x: new tab, Return → page's own FCP (ms) | 95 (95–95, n=1) |
+| x: ⌘T → new tab shown (ms) | – (never left the screen) |
+| x: tab switch → visibilitychange + 2 rAF (page clock) (ms) | 2921 (2921–2921, n=1) |
+
+## Runs not fully valid
+
+- tabops r1 aere : PARTIAL: switch #0: orange never seen; switch #1: green already on screen before the action; switch #2: orange already on screen before the action; switch #3: green already on screen before the action; switch #4: orange already on screen before the action; switch #5: green already on screen before the action

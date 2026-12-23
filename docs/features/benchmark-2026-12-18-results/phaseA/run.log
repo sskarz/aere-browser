@@ -1,0 +1,18 @@
+09:19:55 start r1 main
+09:34:39 end r1 main exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+09:36:40 start r1 extcss
+09:51:00 end r1 extcss exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+09:53:00 start r1 cookies
+10:07:04 end r1 cookies exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+10:09:05 start r1 clip
+10:14:15 end r1 clip exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+10:16:15 start r1 rebuild
+10:30:21 end r1 rebuild exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+10:32:22 start r1 blocking
+10:46:48 end r1 blocking exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench

@@ -1,0 +1,66 @@
+2026-12-22 04:25:35 aere 1.0.0 running: no
+2026-12-22 04:25:35 safari 27.3 running: no
+2026-12-22 04:25:36 chrome 159.0.8154.113 running: no
+2026-12-22 04:25:36 firefox 162.0.1 running: no
+2026-12-22 04:25:36 zen 1.27.1b running: no
+2026-12-22 04:25:36 helium 0.23.4.1 running: no
+2026-12-22 04:25:36 ardia 0.2.52 running: no
+2026-12-22 04:25:36 dia 1.62.2 running: no
+2026-12-22 04:25:36 aside 2.0.2651.161 running: no
+2026-12-22 04:25:36 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-22 04:25:36 load { 1.79 2.45 2.49 } free memory 81 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-22 04:25:36 quiet: yes
+2026-12-22 04:25:37 all browsers are closed
+2026-12-22 04:26:38 start launch-r1: free memory 81 %, swap 0.25M
+2026-12-22 04:36:21 end launch-r1 exit 0
+2026-12-22 04:37:22 start speedometer-r1: free memory 82 %, swap 0.25M
+2026-12-22 04:46:30 end speedometer-r1 exit 0
+2026-12-22 04:46:40 waiting: Spotlight or another indexer is busy
+2026-12-22 04:48:02 start launch-r2: free memory 82 %, swap 0.25M
+2026-12-22 04:57:43 end launch-r2 exit 0
+2026-12-22 04:58:45 start speedometer-r2: free memory 82 %, swap 0.25M
+2026-12-22 05:07:42 end speedometer-r2 exit 0
+2026-12-22 05:08:43 start launch-r3: free memory 82 %, swap 0.25M
+2026-12-22 05:18:28 end launch-r3 exit 0
+2026-12-22 05:19:29 start speedometer-r3: free memory 82 %, swap 0.25M
+2026-12-22 05:33:59 end speedometer-r3 exit 0
+2026-12-22 05:33:59 steps done: launch-r1 speedometer-r1 launch-r2 speedometer-r2 launch-r3 speedometer-r3
+2026-12-22 06:19:20 aere 1.0.0 running: no
+2026-12-22 06:19:20 safari 27.3 running: no
+2026-12-22 06:19:21 chrome 159.0.8154.113 running: no
+2026-12-22 06:19:21 firefox 162.0.1 running: no
+2026-12-22 06:19:21 zen 1.27.1b running: no
+2026-12-22 06:19:21 helium 0.23.4.1 running: no
+2026-12-22 06:19:21 ardia 0.2.52 running: no
+2026-12-22 06:19:21 dia 1.62.2 running: no
+2026-12-22 06:19:21 aside 2.0.2651.161 running: no
+2026-12-22 06:19:21 note: visualmetrics is not set up (only the page-load rows use it, not these)
+2026-12-22 06:19:21 load { 1.10 1.45 1.60 } free memory 82 % swap total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+2026-12-22 06:19:21 quiet: yes
+2026-12-22 06:19:22 all browsers are closed
+2026-12-22 06:20:23 start tabops-r1: free memory 81 %, swap 0.25M
+2026-12-22 06:43:31 end tabops-r1 exit 0
+2026-12-22 06:44:32 start memory-r1: free memory 81 %, swap 0.25M
+2026-12-22 07:16:14 end memory-r1 exit 0
+2026-12-22 07:16:34 waiting: paused by /tmp/bench-night/PAUSE
+2026-12-22 07:30:05 waiting: Spotlight or another indexer is busy
+2026-12-22 07:31:17 start idle-r1: free memory 83 %, swap 0.25M
+2026-12-22 08:45:17 end idle-r1 exit 0
+2026-12-22 08:45:27 waiting: paused by /tmp/bench-night/PAUSE
+2026-12-22 08:47:29 start power-r1: free memory 82 %, swap 0.25M
+2026-12-22 09:42:24 end power-r1 exit 0
+2026-12-22 09:42:34 waiting: paused by /tmp/bench-night/PAUSE
+2026-12-22 09:58:56 start tabops-r2: free memory 78 %, swap 0.25M
+2026-12-22 10:26:36 end tabops-r2 exit 0
+2026-12-22 10:27:37 start memory-r2: free memory 82 %, swap 0.25M
+2026-12-22 10:59:15 end memory-r2 exit 0
+2026-12-22 11:00:17 start tabops-r3: free memory 82 %, swap 0.25M
+2026-12-22 11:27:53 end tabops-r3 exit 0
+2026-12-22 11:28:55 start memory-r3: free memory 82 %, swap 0.25M
+2026-12-22 12:00:35 end memory-r3 exit 0
+2026-12-22 12:01:36 start idle-r2: free memory 82 %, swap 0.25M
+2026-12-22 12:23:40 end idle-r2 exit 143
+2026-12-22 12:23:40 skip power-r2 (done)
+2026-12-22 12:24:42 start memory-as-shipped-r1: free memory 83 %, swap 0.25M
+2026-12-22 12:59:33 end memory-as-shipped-r1 exit 0
+2026-12-22 12:59:33 steps done: tabops-r1 memory-r1 idle-r1 power-r1 tabops-r2 memory-r2 tabops-r3 memory-r3 idle-r2 power-r2 memory-as-shipped-r1

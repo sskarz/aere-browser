@@ -1,6 +1,6 @@
 #!/usr/bin/env python3 -I
 """Standard benchmarks from browserbench.org (Speedometer 3.1, MotionMark 1.3.2, JetStream 3.0): Aere vs Safari vs
-Chrome vs Zen, each run in a fresh launch of each browser, frontmost, with the same page size.
+Chrome vs Zen vs Firefox, each run in a fresh launch of each browser, frontmost, with the same page size.
 
   tools/bench/browserbench.py --check [--aere-app <.app>]          # preflight only: launches no browser
   tools/bench/browserbench.py --aere-app <.app> --expect-fps 60 [--plan speedometer:5,motionmark:3] [--out DIR]
@@ -22,7 +22,7 @@ a screenshot every 60 s).
 
 Per run:
   1. Fresh state: Aere is the isolated `.bench` build (tools/bench/build-bench-app.sh), wiped before each launch by
-     cleanup-bench-app.sh; Chrome and Zen get a new throwaway profile per launch; Safari is the owner's own Safari,
+     cleanup-bench-app.sh; Chrome, Zen and Firefox get a new throwaway profile per launch; Safari is the owner's own Safari,
      but the benchmark runs in a PRIVATE window (owner's decision: extensions such as Bitwarden are off there, and
      pinned tabs don't show). `--safari-normal` falls back to a normal window.
        Safari: launched with no URL (`open -a Safari`), 60 s settle (`--safari-settle`) so its pinned tabs finish
@@ -37,6 +37,9 @@ Per run:
        Space instead of a "Little Zen" window (the route Zen keeps in that file, `defaultRouteExternal`; there is no
        pref for it), so MotionMark's further tabs (`-new-tab`) open there too. A page whose window title says
        "Little Zen" makes the run INVALID (zenMainWindow=false).
+       Firefox: like Zen (the same Gecko launch, `-profile <throwaway> -new-instance`, no URL, the bb-go page as the
+       profile's startup home page), with a user.js that also turns off Firefox's first-run, welcome, default-browser,
+       import, privacy-notice and update prompts (FIREFOX_PREFS); Firefox has no Little Zen window or routing file.
   2. The bb-go page (local 127.0.0.1 server) reports its viewport; the window is resized until the PAGE is
      `--viewport 1160,850`; the window must be the front window; then the page measures its requestAnimationFrame
      rate for 1 s, reports it and replaces itself with the benchmark:
@@ -68,8 +71,8 @@ geometric mean over only the tests that are valid in EVERY browser of that pass 
 A MotionMark Multiply test is also FAILED at the tile ceiling (score >= 8000, or raw complexity more than 50 % from
 the score); Suits may take 180 s, the other tests 120 s. Tests that finished before a timeout stay in the record (the run
 is PARTIAL). Every record carries `system` (idle % and `pmset -g therm` before / after each run and between MotionMark tests, never while a test measures) and,
-for Zen, `zenGfx` (its gfx prefs read from the quit profile before it is deleted; the active compositor is only on
-about:support, which is never written to disk).
+for Zen and Firefox, `zenGfx` / `firefoxGfx` (its gfx prefs read from the quit profile before it is deleted; the active
+compositor is only on about:support, which is never written to disk).
 
 Session rules: on mains power; /tmp/aere-bench/QUIET exists for the whole session (other agents wait while it does) and
 is removed at the end, also on error; the session starts only when no E2E run holds a /tmp/aere-e2e-slot-*.lock with a
@@ -79,6 +82,7 @@ Results: <out>/runs.jsonl (one line per run), <out>/summary.md, screenshots in <
 """
 import argparse
 import json
+import tempfile
 import os
 import plistlib
 import shutil
@@ -94,11 +98,26 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Chrome.app", "zen": "/Applications/Zen.app"}
+APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Chrome.app", "zen": "/Applications/Zen.app",
+        "firefox": "/Applications/Firefox.app", "ardia": "/Applications/Ardia.app", "dia": "/Applications/Dia.app",
+        "helium": "/Applications/Helium.app", "aside": "/Applications/Aside.app"}
+# Chromium-based browsers: launched the same way, with a throwaway --user-data-dir per launch. With --profile
+# NAME=TEMPLATE the throwaway folder starts as a copy of TEMPLATE (a profile signed in once: Dia needs its owner's
+# sign-in), minus its caches and its saved sessions, so every launch still starts alike and nothing carries over.
+# Helium (imputnet/helium-macos) and Aside (aside.com) are Chromium browsers too (added 2026-12-18 for the catch-up
+# round). Aside's built-in agent needs its owner's sign-in; plain page benchmarks need none, so Aside starts from an
+# empty --user-data-dir unless --profile aside=TEMPLATE is given (as for Dia).
+CHROMIUM = ("chrome", "ardia", "dia", "helium", "aside")
+# Gecko (Firefox-based) browsers: a throwaway -profile per launch whose user.js sets the start page (GECKO_PREFS);
+# the executable is Contents/MacOS/<name> (gecko_exe). Zen-only parts (zen.* prefs, zen-space-routing.jsonlz4, the
+# Little Zen check, zenHomepageFallback) stay keyed on "zen". Firefox added 2026-12-19.
+GECKO = ("zen", "firefox")
+TITLE_NOT_PAGE = ("ardia", "dia")   # window titles are not the page title (host / app name): found by pid + frame
 QUIET = "/tmp/aere-bench/QUIET"
-ORDER = ["aere", "safari", "chrome", "zen"]
+ORDER = ["aere", "safari", "chrome", "zen", "firefox", "ardia", "dia", "helium", "aside"]
 AERE_NEEDLE = "--skip-onboarding"    # the bench app is always started with it; an owner's own launch never is
-NAMES = {"aere": "Aere", "safari": "Safari", "chrome": "Chrome", "zen": "Zen"}
+NAMES = {"aere": "Aere", "safari": "Safari", "chrome": "Chrome", "zen": "Zen", "firefox": "Firefox", "ardia": "Ardia",
+         "dia": "Dia", "helium": "Helium", "aside": "Aside"}
 
 BENCHMARKS = {
     # minBusy: seconds of busy CPU before an idle spell counts as "done"; timeout: the longest one run may wait
@@ -133,12 +152,34 @@ MM_OPTIONS = [("test-interval", "30"), ("display", "minimal"), ("tiles", "big"),
               ("kalman-process-error", "1"), ("kalman-measurement-error", "4"), ("time-measurement", "performance"),
               ("warmup-length", "2000"), ("warmup-frame-count", "30"), ("first-frame-minimum-length", "0")]
 FPS_PLACEHOLDER = "__FPS__"     # the bb-go page replaces it with its measured rAF rate rounded to 60 or 120
-ZEN_PREFS = [("browser.shell.checkDefaultBrowser", "false"), ("browser.startup.page", "1"),
-             ("browser.aboutwelcome.enabled", "false"),
-             ("zen.welcome-screen.seen", "true"), ("browser.startup.homepage_override.mstone", '"ignore"'),
-             ("datareporting.policy.dataSubmissionEnabled", "false"),
-             ("toolkit.telemetry.reportingpolicy.firstRun", "false"), ("app.update.auto", "false"),
-             ("browser.sessionstore.resume_from_crash", "false")]
+# user.js prefs of every throwaway Gecko profile (browser.startup.homepage is added per launch: the start page)
+# Tab sleeping is switched off in the throwaway profiles wherever a browser has a setting for it, so that every browser
+# holds the same pages. BENCH_TAB_SLEEP=shipped leaves each browser's own default (the separate "as shipped" memory row).
+TAB_SLEEP = "shipped" if os.environ.get("BENCH_TAB_SLEEP") == "shipped" else "off"
+GECKO_PREFS = [("browser.shell.checkDefaultBrowser", "false"), ("browser.startup.page", "1"),
+               ("browser.aboutwelcome.enabled", "false"), ("browser.startup.homepage_override.mstone", '"ignore"'),
+               ("datareporting.policy.dataSubmissionEnabled", "false"),
+               ("toolkit.telemetry.reportingpolicy.firstRun", "false"), ("app.update.auto", "false"),
+               ("browser.sessionstore.resume_from_crash", "false"),
+               *([("browser.tabs.unloadOnLowMemory", "false")] if TAB_SLEEP == "off" else [])]
+ZEN_PREFS = GECKO_PREFS + [("zen.welcome-screen.seen", "true")]
+# Firefox's own first-run pieces: welcome / onboarding (about:welcome, the "import from another browser" step is part
+# of it), the Terms of Use / pre-onboarding modal (TelemetryReportingPolicy: termsofuse.bypassNotification,
+# browser.preonboarding.enabled), the welcome / what's-new / privacy-notice tabs, the data-reporting notice, the
+# default-browser check, the upgrade dialog, update download + install, quit / close-tab warnings, crash-session
+# restore and the password-save prompt. browser.startup.firstrunSkipsHomepage is FALSE on purpose: true (Firefox's
+# default) lets a new profile's first run skip the start page, and the start page IS the bb-go page; with
+# homepage_override.mstone "ignore" Firefox should never see a first run anyway, so this is only a guard.
+FIREFOX_PREFS = GECKO_PREFS + [
+    ("startup.homepage_welcome_url", '""'), ("startup.homepage_welcome_url.additional", '""'),
+    ("browser.startup.firstrunSkipsHomepage", "false"), ("trailhead.firstrun.didSeeAboutWelcome", "true"),
+    ("browser.preonboarding.enabled", "false"), ("termsofuse.bypassNotification", "true"),
+    ("browser.startup.upgradeDialog.enabled", "false"),
+    ("datareporting.policy.firstRunURL", '""'), ("datareporting.policy.dataSubmissionPolicyBypassNotification", "true"),
+    ("browser.newtabpage.activity-stream.feeds.section.topstories", "false"),
+    ("app.update.disabledForTesting", "true"), ("browser.tabs.warnOnClose", "false"), ("browser.warnOnQuit", "false"),
+    ("browser.privacySegmentation.preferences.show", "false"), ("signon.rememberSignons", "false")]
+GECKO_PROFILE_PREFS = {"zen": ZEN_PREFS, "firefox": FIREFOX_PREFS}
 # Zen's route for links from other apps lives in <profile>/zen-space-routing.jsonlz4 ({"routes": [],
 # "defaultRouteExternal": ...}, ZenSpaceRoutingManager.sys.mjs; default "little-window"); "most-recent-space" opens
 # them as tabs of the main window.
@@ -244,6 +285,7 @@ class LocalServer:
         self.state = {}
         self.beacons = {}
         self.viewports = {}      # page id -> (innerWidth, innerHeight, time of the report)
+        self.polled = {}         # page id -> time of its last /state poll (pages whose window title is not theirs)
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -271,6 +313,7 @@ class LocalServer:
                     self.reply(200, '<!doctype html><title>bb-probe {}</title><p>Aere browserbench: Safari private '
                                'window probe.</p>'.format(urllib.parse.quote(q.get("id", ""))), "text/html")
                 elif u.path == "/state":
+                    outer.polled[q.get("id")] = time.time()
                     if "w" in q and "h" in q:       # the waiting page reports its viewport every 0.5 s
                         try:
                             outer.viewports[q.get("id")] = (int(q["w"]), int(q["h"]), time.time())
@@ -303,6 +346,11 @@ class LocalServer:
 
 # ---- processes ------------------------------------------------------------------------------------------------
 
+def urls(url):
+    """One URL, or a list of them for `open` (realworld.py's linktabs row)."""
+    return [url] if isinstance(url, str) else list(url)
+
+
 def ps():
     """[(pid, comm)] — comm is the executable path; never matched with a pattern over whole command lines."""
     out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
@@ -334,6 +382,126 @@ def plist_version(app):
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
         p = plistlib.load(f)
     return p.get("CFBundleShortVersionString"), p.get("CFBundleVersion"), p.get("CFBundleIdentifier")
+
+
+def app_exe(app):
+    """The app's main executable (CFBundleExecutable), as `ps` prints it."""
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            name = plistlib.load(f).get("CFBundleExecutable")
+    except (OSError, ValueError):
+        name = None
+    return os.path.join(app, "Contents", "MacOS", name or os.path.basename(app)[:-4])
+
+
+# Left out of the copy of a --profile template (cookies and the sign-in stay): caches and saved sessions.
+CHROMIUM_CACHES = ["Sessions", "Current Session", "Current Tabs", "Last Session", "Last Tabs", "History",
+                   "History-journal", "Visited Links", "Top Sites", "Shortcuts", "Network Action Predictor",
+                   "Network Persistent State", "TransportSecurity", "Reporting and NEL", "Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache",
+                   "GraphiteDawnCache", "ShaderCache", os.path.join("Service Worker", "CacheStorage"),
+                   os.path.join("Service Worker", "ScriptCache")]
+
+
+def chromium_roots(folder):
+    """The Chromium user-data roots inside a --user-data-dir folder: the folder itself and, for Dia (which given
+    --user-data-dir=X keeps everything in X/User Data), its "User Data" subfolder."""
+    inner = os.path.join(folder, "User Data")
+    return [folder] + ([inner] if os.path.isdir(inner) and not os.path.islink(inner) else [])
+
+
+def kept_profiles(spec, check=False):
+    """--profile NAME=TEMPLATE (repeatable) -> {name: absolute template dir}. TEMPLATE is the folder that was passed
+    as --user-data-dir when the owner signed in. With check, it must hold a Chromium "Local State" (at its top, or in
+    "User Data" for Dia), so a typo such as dia=~ can never be copied or touched."""
+    out = {}
+    for item in spec or []:
+        name, _, path = item.partition("=")
+        if name not in CHROMIUM or not path:
+            raise ValueError(f"--profile wants <{'|'.join(CHROMIUM)}>=<folder>, got {item!r}")
+        out[name] = os.path.abspath(os.path.expanduser(path))
+        if check and not any(os.path.isfile(os.path.join(r, "Local State")) for r in chromium_roots(out[name])):
+            raise ValueError(f"--profile {name}: {out[name]} is not a Chromium profile folder (no 'Local State')")
+    return out
+
+
+def copy_profile_template(template, dest):
+    """A fresh throwaway profile from a signed-in template: copied whole, then its caches and sessions removed."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(template, dest, symlinks=True,
+                    ignore=shutil.ignore_patterns("Singleton*", "*.lock", "lockfile", "RunningChromeVersion"))
+    empty_chromium_caches(dest)
+
+
+# Ardia (0.2.51) ignores --user-data-dir: it keeps everything in ~/Library/Application Support/com.ardia.browser
+# unless started with `--data-dir <path>` (its own switch; unknown --switches still go to Chromium). Its first launch
+# shows onboarding (skipped with --no-onboarding) and opens a URL handed in from outside in a small "Little Ardia"
+# window whose title is not the page's; this seed (its session.json settings) opens it as a tab of the main window.
+ARDIA_SEED = {"settings": {"openLinksInLittleArdia": False, "littleArdiaOpensNewTabLinks": False,
+                           **({"memorySaver": False} if TAB_SLEEP == "off" else {})}, "version": 11}
+
+
+def seed_ardia(data_dir):
+    os.makedirs(data_dir, exist_ok=True)
+    with open(os.path.join(data_dir, "session.json"), "w") as f:
+        json.dump(ARDIA_SEED, f)
+
+
+def dia_instance_domain(user_data_dir):
+    """Dia keeps per-profile app state (onboarding done, what's-new seen) in the defaults domain
+    com.dia.instance.<djb2 of the --user-data-dir path as given>. A copied template under another path starts with an
+    empty one, so Dia shows its onboarding / "Meet the new Splits!" tab in front of the page under test."""
+    h = 5381
+    for c in user_data_dir.encode():
+        h = (h * 33 + c) & 0xFFFFFFFFFFFFFFFF
+    return f"com.dia.instance.{h}"
+
+
+def seed_dia_instance(template, profile):
+    """Copies the template's Dia instance defaults (minus its saved windows and machine id) to the copy's domain."""
+    src, dst = dia_instance_domain(template), dia_instance_domain(profile)
+    if src == dst:
+        raise RuntimeError("a Dia copy must not share the template's path")
+    with tempfile.TemporaryDirectory() as tmp:
+        plist = os.path.join(tmp, "dia.plist")
+        def exported(domain):       # `defaults export` of a domain that does not exist writes an empty dictionary
+            if subprocess.run(["defaults", "export", domain, plist], capture_output=True).returncode != 0:
+                return {}
+            with open(plist, "rb") as f:
+                return plistlib.load(f)
+        d = exported(src)
+        if not d and os.path.abspath(template) == os.path.expanduser("~/Library/Application Support/Dia"):
+            d = exported("company.thebrowser.dia")      # Dia's own default profile keeps this state in its main domain
+        if not d:
+            return False
+        for k in ("persistedWindowData", "machineID"):
+            d.pop(k, None)
+        with open(plist, "wb") as f:
+            plistlib.dump(d, f)
+        subprocess.run(["defaults", "delete", dst], capture_output=True)
+        return subprocess.run(["defaults", "import", dst, plist], capture_output=True).returncode == 0
+
+
+def drop_dia_instance(profile, template=None):
+    """Deletes a throwaway copy's Dia instance domain (never the template's)."""
+    dst = dia_instance_domain(profile)
+    if template and dst == dia_instance_domain(template):
+        return
+    subprocess.run(["defaults", "delete", dst], capture_output=True)
+
+
+def empty_chromium_caches(profile):
+    """Removes the CHROMIUM_CACHES entries of a COPIED profile (each root's top level, Default and Profile * folders;
+    Dia's roots are the folder and its "User Data")."""
+    subs = []
+    for root in (chromium_roots(profile) if os.path.isdir(profile) else []):
+        subs += [root] + [os.path.join(root, d) for d in os.listdir(root) if d == "Default" or d.startswith("Profile ")]
+    for sub in subs:
+        for c in CHROMIUM_CACHES:
+            path = os.path.join(sub, c)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            elif os.path.lexists(path):
+                os.remove(path)
 
 
 def ini_value(path, key):
@@ -397,12 +565,13 @@ def system_sample():
     return {"idlePct": idle, "therm": therm}
 
 
-def zen_gfx_info(profile):
-    """What a quit Zen left on disk about graphics, read before its throwaway profile is deleted: the gfx / layers /
-    webrender / canvas / accelerat prefs in prefs.js (user-set and app-written), the gfx lines of compatibility.ini,
-    and which gfx files exist. The ACTIVE compositor (WebRender vs software) and `gfx.canvas.accelerated`'s effective
-    value are only on about:support, which Zen computes at run time and never writes to disk; reading it needs a
-    page load (about:support) in a Zen run plus a screenshot OCR or an accessibility read."""
+def gecko_gfx_info(profile):
+    """What a quit Gecko browser (Zen, Firefox) left on disk about graphics, read before its throwaway profile is
+    deleted: the gfx / layers / webrender / canvas / accelerat prefs in prefs.js (user-set and app-written), the gfx
+    lines of compatibility.ini, and which gfx files exist. The ACTIVE compositor (WebRender vs software) and
+    `gfx.canvas.accelerated`'s effective value are only on about:support, which the browser computes at run time and
+    never writes to disk; reading it needs a page load (about:support) in a run plus a screenshot OCR or an
+    accessibility read."""
     import re
     info = {"prefs": {}, "files": []}
     try:
@@ -422,6 +591,9 @@ def zen_gfx_info(profile):
     except (OSError, TypeError):
         pass
     return info
+
+
+zen_gfx_info = gecko_gfx_info     # the name the Zen-only harness used
 
 
 def busy_reasons():
@@ -444,25 +616,47 @@ def busy_reasons():
     return reasons
 
 
-def write_zen_profile(profile, home_url, f):
-    """user.js (prefs + the bb-go page as the startup home page), xulstore.json (main window frame) and
-    zen-space-routing.jsonlz4 (external links -> most recent Space, not Little Zen) for a throwaway Zen profile."""
+def gecko_exe(name):
+    """The executable of a Gecko browser as `ps` prints it: /Applications/Zen.app/Contents/MacOS/zen,
+    /Applications/Firefox.app/Contents/MacOS/firefox."""
+    return os.path.join(APPS[name], "Contents", "MacOS", name)
+
+
+def gecko_version(name):
+    """Zen: "<Zen version> (Firefox <platform milestone>)"; Firefox: application.ini's Version, e.g. "147.0"."""
+    res = os.path.join(APPS[name], "Contents", "Resources")
+    version = ini_value(os.path.join(res, "application.ini"), "Version")
+    if name == "zen":
+        return "{} (Firefox {})".format(version, ini_value(os.path.join(res, "platform.ini"), "Milestone"))
+    return version
+
+
+def write_gecko_profile(name, profile, home_url, f):
+    """user.js (GECKO_PROFILE_PREFS[name] + `home_url` as the startup home page) and xulstore.json (main window frame)
+    for a throwaway Zen / Firefox profile; for Zen also zen-space-routing.jsonlz4 (external links -> most recent
+    Space, not Little Zen)."""
     with open(os.path.join(profile, "user.js"), "w") as fh:
-        for k, v in ZEN_PREFS + [("browser.startup.homepage", json.dumps(home_url))]:
+        for k, v in GECKO_PROFILE_PREFS[name] + [("browser.startup.homepage", json.dumps(home_url))]:
             fh.write(f'user_pref("{k}", {v});\n')
     with open(os.path.join(profile, "xulstore.json"), "w") as fh:
         json.dump({"chrome://browser/content/browser.xhtml": {
             "main-window": {"screenX": str(f["x"]), "screenY": str(f["y"]), "width": str(f["w"]),
                             "height": str(f["h"]), "sizemode": "normal"}}}, fh)
-    with open(os.path.join(profile, "zen-space-routing.jsonlz4"), "wb") as fh:
-        fh.write(mozlz4(json.dumps(ZEN_ROUTING).encode()))
+    if name == "zen":
+        with open(os.path.join(profile, "zen-space-routing.jsonlz4"), "wb") as fh:
+            fh.write(mozlz4(json.dumps(ZEN_ROUTING).encode()))
+
+
+def write_zen_profile(profile, home_url, f):
+    """write_gecko_profile for Zen (the name the Zen-only harness used)."""
+    write_gecko_profile("zen", profile, home_url, f)
 
 
 # ---- the session ----------------------------------------------------------------------------------------------
 
 class Session:
     last_sys = 0.0       # time of the last system_sample during a run
-    zen_gfx = None       # zen_gfx_info of the last Zen quit
+    gecko_gfx = None     # gecko_gfx_info of the last Zen / Firefox quit
 
     def __init__(self, args):
         self.args = args
@@ -473,6 +667,7 @@ class Session:
         x, y, w, h = (int(v) for v in args.frame.split(","))
         self.frame = {"x": x, "y": y, "w": w, "h": h}
         self.started = []        # pids we launched (only these are ever signalled)
+        self.aside_daemons_before = {p for p, c in ps() if os.path.basename(c) == "Aside Daemon"}
         self.server = None
         self.caffeinate = None
         self.quiet_owned = False
@@ -523,6 +718,22 @@ class Session:
             for w in self.windows():
                 if w["pid"] in pids and w["layer"] == 0 and title_part in w["title"]:
                     return w
+            time.sleep(0.25)
+        return None
+
+    def find_window_of_page(self, pids, gid, our_windows, timeout=45):
+        """Dia and Ardia title their windows with the site's host, not the page title: wait until the bb-go page
+        reports its viewport (so it is loaded and showing), then take that process's window: a new one if there is
+        one, else the largest (a fresh process with a throwaway profile has only ours)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            if gid in self.server.viewports:
+                ws = [w for w in self.windows() if w["pid"] in pids and w["layer"] == 0 and w.get("alpha", 1) > 0
+                      and w["w"] >= 300 and w["h"] >= 300]
+                fresh = [w for w in ws if w["id"] not in our_windows]
+                pick = fresh or ws
+                if pick:
+                    return max(pick, key=lambda w: w["w"] * w["h"])
             time.sleep(0.25)
         return None
 
@@ -616,6 +827,9 @@ class Session:
     def profile_dir(self, name):
         return os.path.join(self.out, "profiles", f"{name}-{self.seq}")
 
+    def profile_template(self, name):
+        return kept_profiles(getattr(self.args, "profile", None)).get(name)
+
     def launch_safari_private(self, url, rec):
         """Safari in a private window, through accessibility only (no Apple Events, so no Automation prompt):
         `open -a Safari` (no URL), a settle while the owner's pinned tabs load (only when WE started Safari), File >
@@ -682,6 +896,7 @@ class Session:
             # Decided at THIS launch, not at session start: a Safari that is running now is the owner's (they may have
             # opened it since the session began) and is never quit or signalled; only one we start is ours.
             self.safari_is_ours = not before
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
             subprocess.run(["open", "-a", APPS["safari"], url], check=True)
             if before:
                 return sorted(before)[0]
@@ -690,34 +905,50 @@ class Session:
             return pid
         if name == "aere":
             if not self.args.aere_keep_storage:
-                subprocess.run([os.path.join(HERE, "cleanup-bench-app.sh")], stdout=subprocess.DEVNULL)
+                self.aere_cleanup()
             match = self.aere_match()
             before = {p for p, c in ps() if match(c)}
-            subprocess.run(["open", "-n", "-a", self.args.aere_app, url, "--args", "--skip-onboarding",
-                            "--external-links-as-tabs", *self.args.aere_arg], check=True)
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
+            # (beta 37) a first launch from /Applications with no data shows the "Aere is installed" card before the
+            # browser starts; the wiped published app is a first launch every time, so it is marked as already seen
+            # (argument domain only: nothing is written)
+            seen = ["-aere.install.celebrated", "YES"] if getattr(self.args, "aere_release", False) else []
+            subprocess.run(["open", "-n", "-a", self.args.aere_app, *urls(url), "--args", "--skip-onboarding",
+                            "--external-links-as-tabs", *seen, *self.args.aere_arg], check=True)
             pid = self.wait_new_pid(match, before, AERE_NEEDLE)
             self.started.append(pid)
             return pid
         profile = self.profile_dir(name)
-        shutil.rmtree(profile, ignore_errors=True)
-        os.makedirs(profile)
-        if name == "chrome":
-            exe = os.path.join(APPS["chrome"], "Contents", "MacOS", "Google Chrome")
+        if self.profile_template(name):
+            copy_profile_template(self.profile_template(name), profile)
+        else:
+            shutil.rmtree(profile, ignore_errors=True)
+            os.makedirs(profile)
+        if name == "dia" and self.profile_template(name):
+            seed_dia_instance(self.profile_template(name), profile)
+        if name == "ardia":
+            seed_ardia(profile)
+        if name in CHROMIUM:
+            exe = app_exe(APPS[name])
             before = {p for p, c in ps() if c == exe}
-            subprocess.run(["open", "-n", "-a", APPS["chrome"], "--args", f"--user-data-dir={profile}",
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
+            data = ["--data-dir", profile, "--no-onboarding"] if name == "ardia" else [f"--user-data-dir={profile}"]
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args", *data,
                             "--no-first-run", "--no-default-browser-check", "--disable-sync",
                             f"--window-position={f['x']},{f['y']}", f"--window-size={f['w']},{f['h']}", url],
                            check=True)
             pid = self.wait_new_pid(lambda c: c == exe, before, profile)
             self.started.append(pid)
             return pid
-        if name == "zen":
-            write_zen_profile(profile, url, f)
-            exe = os.path.join(APPS["zen"], "Contents", "MacOS", "zen")
+        if name in GECKO:
+            write_gecko_profile(name, profile, url, f)
+            exe = gecko_exe(name)
             before = {p for p, c in ps() if c == exe}
             # No URL argument: a page handed in from outside opens in a "Little Zen" window (round 1: MotionMark
             # 2-20x lower there). The bb-go page is the profile's startup home page, so it loads in the MAIN window.
-            subprocess.run(["open", "-n", "-a", APPS["zen"], "--args", "-profile", profile, "-new-instance"],
+            # Firefox is launched the same way (its first window then shows the start page, as Zen's does).
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args", "-profile", profile, "-new-instance"],
                            check=True)
             pid = self.wait_new_pid(lambda c: c == exe, before, profile)
             self.started.append(pid)
@@ -743,12 +974,36 @@ class Session:
             subprocess.run(["open", "-a", APPS["safari"], url], check=True)
         elif name == "aere":
             subprocess.run(["open", "-a", self.args.aere_app, url], check=True)
-        elif name == "chrome":
-            subprocess.run(["open", "-n", "-a", APPS["chrome"], "--args",
+        elif name in TITLE_NOT_PAGE:
+            # Ardia: a second launch on the same --data-dir does not hand its URL over; Dia: a handed-over URL opens
+            # behind (the page never reports in). A new tab, like a person (⌘T, the URL, Return)
+            w = self.window_by_id(wid) if wid else None
+            if not w:
+                raise RuntimeError(f"{name}'s window is gone")
+            self.bb("raise", root, f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}')
+            time.sleep(0.8)
+            env = dict(os.environ, BB_FRONT_PID=str(root))
+            for a, pause in ((("key", "cmd+t"), 0.8), (("type", url), 0.4), (("key", "return"), 0)):
+                r = subprocess.run([self.bbtool, *a], capture_output=True, text=True, timeout=120, env=env)
+                if '"error"' in r.stdout or r.returncode != 0:
+                    raise RuntimeError(f"{name} new tab ({a[0]}): {(r.stdout + r.stderr).strip()[:200]}")
+                time.sleep(pause)
+        elif name in CHROMIUM:
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args",
                             f"--user-data-dir={self.profile_dir(name)}", url], check=True)
-        elif name == "zen":
-            subprocess.run(["open", "-n", "-a", APPS["zen"], "--args", "-profile", self.profile_dir(name),
+        elif name in GECKO:
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args", "-profile", self.profile_dir(name),
                             "-new-tab", url], check=True)
+
+    def aere_cleanup(self):
+        """Wipes the Aere under test's storage: the .bench build's (cleanup-bench-app.sh), or with --aere-release the
+        published app's, whose owner data aere-release-storage.sh moved aside first (it refuses otherwise)."""
+        if getattr(self.args, "aere_release", False):
+            r = subprocess.run([os.path.join(HERE, "aere-release-storage.sh"), "wipe"], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError("aere-release-storage.sh wipe: " + (r.stderr or r.stdout).strip()[:300])
+        else:
+            subprocess.run([os.path.join(HERE, "cleanup-bench-app.sh")], stdout=subprocess.DEVNULL)
 
     def aere_match(self):
         """Matcher for the bench app's executable path as `ps` prints it. LaunchServices reports the REAL path
@@ -772,7 +1027,7 @@ class Session:
             time.sleep(0.2)
         # Whatever `open` started must not outlive a failed start: stop the new processes that are OURS. Same filter
         # as the search above (executable AND the needle: our profile path / our --skip-onboarding), so an owner's own
-        # Chrome / Zen / bench-less Aere started meanwhile is never touched.
+        # Chrome / Zen / Firefox / bench-less Aere started meanwhile is never touched.
         stray = self.new_matching(match, before, needle)
         self.terminate(stray)
         raise RuntimeError("browser did not start" + (f" (stopped stray pids {stray})" if stray else ""))
@@ -791,6 +1046,17 @@ class Session:
             if alive(p):
                 try:
                     os.kill(p, signal.SIGKILL)
+                except OSError:
+                    pass
+
+    def end_aside_daemon(self, root):
+        """Aside leaves its "Aside Daemon" running after it quits. Left over from a throwaway profile that is deleted
+        next, it held up the following cold launch (10.7 s instead of 2.2 s, 22 Dec 2026). Only a daemon of this
+        session's launches is ended: one that was running before the session is the owner's."""
+        for p, c in ps():
+            if os.path.basename(c) == "Aside Daemon" and p not in self.aside_daemons_before:
+                try:
+                    os.kill(p, signal.SIGTERM)
                 except OSError:
                     pass
 
@@ -825,15 +1091,19 @@ class Session:
                     pass
         if root in self.started:
             self.started.remove(root)
-        if name in ("chrome", "zen"):
+            if name == "aside":
+                self.end_aside_daemon(root)
+        if name in CHROMIUM or name in GECKO:
             time.sleep(2)
-            if name == "zen":       # prefs.js is written at quit; read it before the throwaway profile goes
-                self.zen_gfx = zen_gfx_info(self.profile_dir(name))
+            if name in GECKO:       # prefs.js is written at quit; read it before the throwaway profile goes
+                self.gecko_gfx = gecko_gfx_info(self.profile_dir(name))
+            if name == "dia":
+                drop_dia_instance(self.profile_dir(name), self.profile_template(name))
             shutil.rmtree(self.profile_dir(name), ignore_errors=True)
         if name == "aere":
             time.sleep(2)
             if not self.args.aere_keep_storage:
-                subprocess.run([os.path.join(HERE, "cleanup-bench-app.sh")], stdout=subprocess.DEVNULL)
+                self.aere_cleanup()
 
     def page_viewport(self, gid, after, timeout=6):
         """The (innerWidth, innerHeight) the waiting bb-go page reported after time `after`, or None."""
@@ -845,6 +1115,13 @@ class Session:
             time.sleep(0.2)
         return None
 
+    def ax_match(self, w, gid):
+        """How bbtool finds our window through accessibility: by the page title, or for Ardia (its AX window title is
+        always "Ardia"; Dia's is the site's host) by the window's current frame."""
+        if getattr(self, "cur_name", None) in TITLE_NOT_PAGE and w.get("w"):
+            return f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}'
+        return f"title:bb-go {gid}"
+
     def fit_viewport(self, root, w, gid):
         """Brings the window to the common PAGE size (args.viewport), not a common window size: Safari's sidebar and
         toolbars, Chrome's tab strip and Zen's popup windows all take different amounts of the window, so a common
@@ -852,7 +1129,7 @@ class Session:
         window is resized by the difference (accessibility, window only) until it matches within 1 px.
         Returns (window, how); raises with the numbers when a browser refuses (e.g. a minimum size)."""
         if self.no_ax:
-            # (--no-ax) No window can be resized: the window keeps its launch size (Chrome / Zen: --frame; Aere: its
+            # (--no-ax) No window can be resized: the window keeps its launch size (Chrome / Zen / Firefox: --frame; Aere: its
             # own default), and the run records the page size it got (`viewport`) instead of matching --viewport.
             return w, "launch (no accessibility)"
         tw, th = self.viewport["w"], self.viewport["h"]
@@ -870,7 +1147,7 @@ class Session:
             if not (300 <= f["w"] <= 3200 and 300 <= f["h"] <= 2400):
                 raise RuntimeError(f"cannot reach a {tw}x{th} page: window would be {f['w']}x{f['h']}")
             t_set = time.time()
-            self.bb("setframe", root, f"title:bb-go {gid}", f["x"], f["y"], f["w"], f["h"])
+            self.bb("setframe", root, self.ax_match(w, gid), f["x"], f["y"], f["w"], f["h"])
             via = "accessibility"
             time.sleep(0.7)
             nw = self.window_by_id(w["id"])
@@ -884,6 +1161,7 @@ class Session:
         """Opens a bb-go page for `to`, sets the window frame, brings it to front and releases the page.
         Returns the window id (the same window keeps its id through the navigation)."""
         self.seq += 1 if first else 0
+        self.cur_name = name
         gid = f"{name}-{os.getpid()}-{time.time_ns() % 10**9}"
         url = self.server.go_url(gid, to, settle, label)
         if first:
@@ -891,12 +1169,16 @@ class Session:
         else:
             self.open_more(name, url, root, self.cur_wid)
         pids = {root}
-        w = self.find_window(pids, f"bb-go {gid}", timeout=25 if (first and name == "zen") else 45)
-        if not w and first and name == "zen":
-            # the start page did not show the home page (Zen's own startup won): hand the URL in; the routing
-            # file sends it to the main window, and the Little Zen check below still applies
+        if name in TITLE_NOT_PAGE:
+            w = self.find_window_of_page(pids, gid, our_windows, timeout=45)
+        else:
+            w = self.find_window(pids, f"bb-go {gid}", timeout=25 if (first and name in GECKO) else 45)
+        if not w and first and name in GECKO:
+            # the start page did not show the home page (the browser's own startup won): hand the URL in; Zen's
+            # routing file sends it to the main window, and the Little Zen check below still applies.
+            # Recorded as zenHomepageFallback / firefoxHomepageFallback.
             self.open_more(name, url)
-            rec["zenHomepageFallback"] = True
+            rec[f"{name}HomepageFallback"] = True
             w = self.find_window(pids, f"bb-go {gid}", timeout=25)
         if not w:
             raise RuntimeError(f"no window titled bb-go {gid}")
@@ -916,7 +1198,7 @@ class Session:
         rec.setdefault("windowFrames", []).append({k: w[k] for k in "xywh"})
         front, over = self.front_state(w["id"])
         if not front and not self.no_ax:
-            self.bb("raise", root, f"title:bb-go {gid}")   # window raise + app frontmost (window level only)
+            self.bb("raise", root, self.ax_match(self.window_by_id(self.cur_wid) or {}, gid))   # window raise + app frontmost (window level only)
             time.sleep(1)
             front, over = self.front_state(w["id"])
             rec["raisedVia"] = "accessibility"
@@ -1048,7 +1330,8 @@ class Session:
         unconfirmed = []     # scores read once from the full window while the enlarged read returned nothing
 
         def check(elapsed, settled, title):
-            if "Results Summary" not in title and not settled:
+            # Dia cuts long window titles ("Speedometer 3.1 Results…"): "Results" is enough, the OCR read decides
+            if "Results" not in title and not settled:
                 return None
             path, lines = self.capture(wid, tag)
             if any("Error" == l["text"].strip() for l in lines):
@@ -1216,7 +1499,7 @@ class Session:
         tag = f"r{rnd}-{name}-{kind}"
         self.note_system(rec, "before")
         self.last_sys = time.time()
-        self.zen_gfx = None
+        self.gecko_gfx = None
         our_windows = set()
         root = None
         wid = None
@@ -1268,8 +1551,8 @@ class Session:
                     self.quit(name, r, our_windows)
                 except Exception as e:
                     rec["quitError"] = repr(e)
-            if name == "zen" and self.zen_gfx is not None:
-                rec["zenGfx"] = self.zen_gfx
+            if name in GECKO and self.gecko_gfx is not None:
+                rec[f"{name}Gfx"] = self.gecko_gfx      # zenGfx / firefoxGfx
         verdict, reasons = assess(rec)
         rec["validity"] = {"verdict": verdict, "reasons": reasons}
         return rec
@@ -1290,16 +1573,16 @@ class Session:
     def versions(self):
         v = {"macOS": subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip(),
              "macOSBuild": subprocess.run(["sw_vers", "-buildVersion"], capture_output=True, text=True).stdout.strip()}
-        for name in ("safari", "chrome"):
+        for name in ("safari",) + CHROMIUM:
             if os.path.exists(APPS[name]):
                 v[name] = "{} ({})".format(*plist_version(APPS[name])[:2])
-        if os.path.exists(APPS["zen"]):
-            res = os.path.join(APPS["zen"], "Contents", "Resources")
-            v["zen"] = "{} (Firefox {})".format(ini_value(os.path.join(res, "application.ini"), "Version"),
-                                                ini_value(os.path.join(res, "platform.ini"), "Milestone"))
+        for name in GECKO:
+            if os.path.exists(APPS[name]):
+                v[name] = gecko_version(name)
         if self.args.aere_app and os.path.exists(self.args.aere_app):
             short, build, bid = plist_version(self.args.aere_app)
             v["aere"] = f"{short} ({build}) {bid}"
+        v["tabSleep"] = TAB_SLEEP
         v["benchmarks"] = {k: b["name"] for k, b in BENCHMARKS.items()}
         return v
 
@@ -1307,6 +1590,9 @@ class Session:
         ok = True
         if not os.path.exists(os.path.join(self.tools, "bbtool")):
             self.compile_tools()
+        else:   # built by an earlier --check: the paths must still be set (a second --check failed with no .bbtool)
+            self.bbtool = os.path.join(self.tools, "bbtool")
+            self.procstat = os.path.join(self.tools, "procstat")
         perm = self.bb("perm")
         print("permissions of this terminal:", perm)
         if not (perm.get("accessibility") and perm.get("screenCapture")):
@@ -1394,8 +1680,8 @@ class Session:
             if not perm.get("screenCapture"):
                 sys.exit("this terminal lacks Screen Recording; see --check")
         elif not (perm.get("accessibility") and perm.get("screenCapture")):
-            sys.exit("this terminal lacks Screen Recording or Accessibility; see --check (--no-ax runs Aere, Chrome "
-                     "and Zen with Screen Recording alone)")
+            sys.exit("this terminal lacks Screen Recording or Accessibility; see --check (--no-ax runs Aere, Chrome, "
+                     "Zen and Firefox with Screen Recording alone)")
         browsers = self.args.browsers.split(",")
         kinds = self.args.benchmarks.split(",")
         runs_path = os.path.join(self.out, "runs.jsonl")
@@ -1523,6 +1809,9 @@ def validate_args(a):
         raise ValueError(f"--expect-fps {a.expect_fps}: expected a refresh rate in Hz (e.g. 60)")
     if getattr(a, "no_ax", False) and "safari" in a.browsers.split(","):
         raise ValueError("--no-ax: Safari needs accessibility for its private window; leave it out of --browsers")
+    kept_profiles(getattr(a, "profile", None), check=not getattr(a, "self_test", False))   # raises on a bad --profile
+    if getattr(a, "aere_release", False) and not getattr(a, "aere_app", ""):
+        raise ValueError("--aere-release needs --aere-app (the published app)")
     if a.jetstream_diagnostic and len(a.browsers.split(",")) != 1:
         raise ValueError("--jetstream-diagnostic runs ONE browser: pass --browsers <name>")
     return plan_rounds(a)
@@ -2486,6 +2775,41 @@ def self_test():
              "sub": dict(zip(MM_TESTS, [1.0, 45000, 6000, 60000, 90000, 900, 700, 5000]))}
     expect("mm legacy score gate", assess(mmrec)[0], "partial")
     expect("mm target changed", assess(dict(mmrec, fpsTargets=[60, 120]))[0], "invalid")
+    # signed-in profile templates: Chrome-style (Local State at the top) and Dia-style (everything in "User Data")
+    with tempfile.TemporaryDirectory() as d6:
+        def touch(*parts):
+            os.makedirs(os.path.join(d6, *parts[:-1]), exist_ok=True)
+            open(os.path.join(d6, *parts), "w").close()
+        touch("dia", "User Data", "Local State")
+        touch("dia", "User Data", "Default", "Cookies")
+        touch("dia", "User Data", "Default", "Cache", "data_0")
+        touch("dia", "User Data", "Default", "Current Session")
+        touch("dia", "User Data", "SingletonLock")
+        touch("dia", "User Data", "GrShaderCache", "x")
+        touch("chrome", "Local State")
+        touch("chrome", "Profile 1", "History")
+        touch("chrome", "Profile 1", "Login Data")
+        touch("empty", "Default", "Cookies")
+        spec = [f"dia={d6}/dia", f"chrome={d6}/chrome"]
+        expect("templates: Dia's User Data counts", sorted(kept_profiles(spec, check=True)), ["chrome", "dia"])
+        try:
+            kept_profiles([f"dia={d6}/empty"], check=True)
+            expect("template without Local State refused", "accepted", "refused")
+        except ValueError:
+            expect("template without Local State refused", "refused", "refused")
+        copy_profile_template(f"{d6}/dia", f"{d6}/out-dia")
+        ud = os.path.join(d6, "out-dia", "User Data")
+        expect("dia copy keeps sign-in", [os.path.exists(os.path.join(ud, *x)) for x in
+                                          (("Local State",), ("Default", "Cookies"))], [True, True])
+        expect("dia copy drops caches, sessions, locks", [os.path.lexists(os.path.join(ud, *x)) for x in
+               (("Default", "Cache"), ("Default", "Current Session"), ("SingletonLock",), ("GrShaderCache",))],
+               [False, False, False, False])
+        copy_profile_template(f"{d6}/chrome", f"{d6}/out-chrome")
+        expect("chrome copy: history gone, logins kept",
+               [os.path.exists(os.path.join(d6, "out-chrome", "Profile 1", x)) for x in ("History", "Login Data")],
+               [False, True])
+        expect("template itself untouched", os.path.exists(os.path.join(d6, "dia", "User Data", "Default", "Cache")), True)
+
     # Zen profile: home page, main-window frame, routing file away from Little Zen
     with tempfile.TemporaryDirectory() as d4:
         write_zen_profile(d4, "http://127.0.0.1:1/go?id=z", {"x": 1, "y": 2, "w": 1400, "h": 1000})
@@ -2496,6 +2820,31 @@ def self_test():
         expect("zen routing decodes", json.loads(unmozlz4(blob)), ZEN_ROUTING)
         expect("xulstore main window only", list(json.load(open(os.path.join(d4, "xulstore.json")))
                                                   ["chrome://browser/content/browser.xhtml"]), ["main-window"])
+    # Firefox profile: the same home page and frame as Zen, its first-run prefs, no Zen-only pieces
+    with tempfile.TemporaryDirectory() as d5:
+        write_gecko_profile("firefox", d5, "http://127.0.0.1:1/go?id=f", {"x": 1, "y": 2, "w": 1400, "h": 1000})
+        js = open(os.path.join(d5, "user.js")).read()
+        expect("firefox homepage", 'user_pref("browser.startup.homepage", "http://127.0.0.1:1/go?id=f");' in js, True)
+        expect("firefox startup page", 'user_pref("browser.startup.page", 1);' in js, True)
+        for line in ('user_pref("browser.shell.checkDefaultBrowser", false);',
+                     'user_pref("browser.aboutwelcome.enabled", false);',
+                     'user_pref("startup.homepage_welcome_url", "");',
+                     'user_pref("datareporting.policy.firstRunURL", "");',
+                     'user_pref("app.update.disabledForTesting", true);',
+                     'user_pref("browser.sessionstore.resume_from_crash", false);'):
+            expect(f"firefox user.js {line[11:50]}", line in js, True)
+        expect("firefox no zen prefs", "zen." in js, False)
+        expect("firefox no routing file", os.path.exists(os.path.join(d5, "zen-space-routing.jsonlz4")), False)
+        expect("firefox xulstore frame", json.load(open(os.path.join(d5, "xulstore.json")))
+               ["chrome://browser/content/browser.xhtml"]["main-window"]["width"], "1400")
+        keys = [k for k, _ in FIREFOX_PREFS]
+        expect("firefox prefs not repeated", len(keys), len(set(keys)))
+        expect("zen prefs keep zen.*", ("zen.welcome-screen.seen", "true") in ZEN_PREFS, True)
+    expect("gecko exe firefox", gecko_exe("firefox"), "/Applications/Firefox.app/Contents/MacOS/firefox")
+    expect("gecko exe zen", gecko_exe("zen"), "/Applications/Zen.app/Contents/MacOS/zen")
+    expect("firefox known", ("firefox" in ORDER, NAMES.get("firefox"), ORDER.index("firefox") == ORDER.index("zen") + 1),
+           (True, "Firefox", True))
+    expect("firefox has no Little Zen gate", assess(dict(base, browser="firefox"))[0], "valid")
     for n in (0, 14, 15, 270, 300):     # literal-length encodings around 15 and 255
         expect(f"mozlz4 round trip {n}", unmozlz4(mozlz4(b"x" * n)), b"x" * n)
     # rows grouping
@@ -2630,7 +2979,7 @@ def self_test():
             setattr(b, k, v)
         return b
     validate_args(args_for())
-    for label, kw in (("browser typo", {"browsers": "aere,firefox"}), ("repeated browser", {"browsers": "aere,aere"}),
+    for label, kw in (("browser typo", {"browsers": "aere,firefx"}), ("repeated browser", {"browsers": "aere,aere"}),
                       ("benchmark typo", {"benchmarks": "speedometer,jet"}),
                       ("budget negative", {"budget_min": -5}), ("frame short", {"frame": "100,50,1400"}),
                       ("frame text", {"frame": "a,b,c,d"}), ("frame tiny", {"frame": "0,0,100,100"}),
@@ -2811,7 +3160,15 @@ if __name__ == "__main__":
                          "stay, as in daily use); the first launch still starts from whatever is there")
     ap.add_argument("--aere-arg", action="append", default=[],
                     help="extra launch argument for Aere (repeatable), e.g. --aere-arg=--blocklist-urls= for no filter lists")
-    ap.add_argument("--browsers", default="aere,safari,chrome,zen")
+    ap.add_argument("--aere-release", action="store_true",
+                    help="--aere-app is the PUBLISHED app (e.g. /Applications/Aere Browser.app): its storage is wiped "
+                         "around each launch by aere-release-storage.sh, which refuses unless `stash` moved the "
+                         "owner's data aside first (`restore` puts it back after the session)")
+    ap.add_argument("--profile", action="append", default=[], metavar="NAME=DIR",
+                    help="start this Chromium browser from a copy of a signed-in profile folder (caches, history and "
+                         "sessions left out) instead of an empty one, e.g. --profile dia=~/aere-bench-profiles/dia")
+    ap.add_argument("--browsers", default="aere,safari,chrome,zen",
+                    help="comma list of " + ",".join(ORDER) + " (default aere,safari,chrome,zen)")
     ap.add_argument("--benchmarks", default=DEFAULT_BENCHMARKS,
                     help="default speedometer,motionmark (JetStream gets its own session)")
     ap.add_argument("--plan", default=DEFAULT_PLAN,
@@ -2857,7 +3214,7 @@ if __name__ == "__main__":
     ap.add_argument("--motionmark-mode", choices=["tests", "official"], default="tests")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--no-ax", action="store_true",
-                    help="run without Accessibility (Screen Recording alone): Aere, Chrome and Zen only; windows keep "
+                    help="run without Accessibility (Screen Recording alone): Aere, Chrome, Zen and Firefox only; windows keep "
                          "their launch size (no fit to --viewport, the page size is recorded), no raise, OCR only")
     ap.add_argument("--max-quiet-wait", type=int, default=0,
                     help="minutes to wait for other builds / E2E runs to end before starting anyway (0: wait for good); "
