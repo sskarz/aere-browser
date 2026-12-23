@@ -1,0 +1,48 @@
+22:25:11 chain: waiting for a quiet Mac with no system dialog on screen
+22:25:24 chain: waiting for a quiet Mac with no system dialog on screen
+23:43:46 chain: waiting for PAUSE to go and a quiet Mac with no system dialog
+00:08:41 chain: waiting for PAUSE to go and a quiet Mac with no system dialog
+01:59:30 NOTE: 'Allow claude to find devices on local networks' dialog (UserNotificationCenter 410x416 at 659,145) on screen and ignored for every browser; Chrome check at 01:55 valid (launch-link 4257 ms vs page FCP 4241 ms)
+02:02:38 preflight zen
+02:07:28 preflight zen: ok
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+02:07:28 preflight helium
+02:11:57 preflight helium: ok
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+02:11:57 preflight aside
+02:16:31 preflight aside: ok
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+02:16:31 speed rows with: aere ardia chrome zen helium aside
+02:16:31 waiting out the nightly test run
+02:19:32 start launch-r1 (~11 min) load { 1.76 2.36 2.36 } screensharing 0
+02:28:32 end launch-r1 exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+02:29:33 start tabops-r1 (~21 min) load { 1.73 1.86 2.05 } screensharing 0
+02:49:31 end tabops-r1 exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+02:50:31 start memory-r1 (~21 min) load { 1.55 2.04 2.20 } screensharing 0
+03:14:07 end memory-r1 exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+03:15:07 start launch-r2 (~11 min) load { 1.13 1.53 1.68 } screensharing 0
+03:24:47 end launch-r2 exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+03:25:47 stop: tabops-r2 (~21 min) would end after STOP_AT 2026-12-19T03:40
+03:26:48 stop: memory-r2 (~21 min) would end after STOP_AT 2026-12-19T03:40
+03:27:48 start launch-r3 (~11 min) load { 1.39 1.52 1.63 } screensharing 0
+03:37:27 end launch-r3 exit 0
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+03:38:27 stop: tabops-r3 (~21 min) would end after STOP_AT 2026-12-19T03:40
+03:39:28 stop: memory-r3 (~21 min) would end after STOP_AT 2026-12-19T03:40
+03:40:28 stop: idle-r1 (~50 min) would end after STOP_AT 2026-12-19T03:40
+03:41:28 stop: power-r1 (~41 min) would end after STOP_AT 2026-12-19T03:40
+03:41:28 done: /tmp/aere-bench/night-2026-12-18/summary.md, /tmp/aere-bench/night-2026-12-18/rows.json
+03:41:28 Dog-ear skipped (no time left before 03:40)
+03:41:28 restoring the owner's Aere data
+restored Application Support/Aere Browser
+restored WebKit/com.sanskarthapa.Aere-Browser
+restored Caches/com.sanskarthapa.Aere-Browser
+restored HTTPStorages/com.sanskarthapa.Aere-Browser
+owner data restored. The benchmark's own leftovers (if any) are in ~/aere-bench-stash/20261218-174052/leftovers; delete ~/aere-bench-stash/20261218-174052 when done.
+03:41:29 restore ok
+removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
+03:41:29 chain done

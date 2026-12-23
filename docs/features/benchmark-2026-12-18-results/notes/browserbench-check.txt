@@ -1,0 +1,25 @@
+permissions of this terminal: {'accessibility': True, 'screenCapture': True}
+on mains power: True
+Safari running now: False
+busy: nothing
+QUIET exists: False
+versions: {
+ "macOS": "27.2.1",
+ "macOSBuild": "26B131",
+ "safari": "27.2 (22625.2.8.11.9)",
+ "chrome": "159.0.8154.113 (8154.113)",
+ "ardia": "0.2.51 (155)",
+ "dia": "1.62.2 (93918)",
+ "zen": "1.26b (Firefox 162.0)",
+ "aere": "1.0.0 (971) com.sanskarthapa.Aere-Browser",
+ "benchmarks": {
+  "speedometer": "Speedometer 3.1",
+  "motionmark": "MotionMark 1.3.2",
+  "jetstream": "JetStream 3.0"
+ }
+}
+browserbench.org lists Speedometer3.1: True
+browserbench.org lists JetStream3.0: True
+browserbench.org lists MotionMark1.3.2: True
+displays: Resolution: 3456 x 2234 / Main Display: Yes
+frame: {'x': 100, 'y': 50, 'w': 1400, 'h': 1000}
