@@ -306,6 +306,8 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertTrue(a.center.isOn)
         XCTAssertEqual(a.center.waitingCount, 0)
         XCTAssertNotNil(b.item("news"))
+        for mac in [a, b] { XCTAssertEqual(Set(mac.center.macs.map(\.name)), ["MacBook Pro", "Mac mini"]) }
+        for mac in [a, b] { XCTAssertEqual(mac.center.macs.count, 2, "a Mac that joined anew is there once") }
     }
 
     /// Bug class: a tab's new name waited until the person left Aere.

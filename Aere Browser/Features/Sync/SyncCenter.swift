@@ -606,7 +606,10 @@ extension SyncCenter: SyncTransportOwner {
 
     func transportHasOnly(_ names: Set<String>) {
         let lost = ledger.records.values.filter { $0.server != nil && !names.contains($0.name) }.map(\.name)
-        if !lost.isEmpty { transportMissing(lost) }
+        guard !lost.isEmpty else { return }
+        // A Mac that turned sync on for the new copy did so under a new id. One that is still here under the old says so itself.
+        for name in lost where ledger.records[name]?.kind == .mac && name != macRecord { ledger.delete(name, now: now()) }
+        transportMissing(lost)
     }
 
     var isInCloud: Bool { ledger.records.values.contains { $0.server != nil } }
