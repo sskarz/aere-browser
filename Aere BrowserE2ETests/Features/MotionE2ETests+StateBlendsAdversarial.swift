@@ -25,6 +25,10 @@ extension MotionE2ETests {
         _ = try await js("document.documentElement.style.background='#2a9d3f'; document.body.style.background='#2a9d3f'; 0", in: a)
         let b = try await openTabAndWait(fixtureURL("/page-b"))
         _ = try await js("document.documentElement.style.background='#2a5fd0'; document.body.style.background='#2a5fd0'; 0", in: b)
+        // Seen, like the pages a person switches between: a tab left while the old page still covers it never painted.
+        let container = try browser.rootView.container
+        let uncovered = await waitUntil(timeout: 3) { !container.hasTabBlend }
+        XCTAssertTrue(uncovered)
         let c = try await openTabAndWait(fixtureURL("/page-a?title=C"))
         try await Task.sleep(for: .milliseconds(300))
         AereMotion.finishAll()

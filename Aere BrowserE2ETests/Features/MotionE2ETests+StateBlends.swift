@@ -351,29 +351,35 @@ extension MotionE2ETests {
         return total == 0 ? 1 : Double(white) / Double(total)
     }
 
-    /// (Perf 2026-12) A tab opened just now shows at once (no paint grace, no fade over the old page); going back to a
-    /// tab already seen still crossfades, and so does a tab that was put to sleep or loaded in the background, once it
-    /// has painted.
-    func aBrandNewTabLandsAtOnceButSwitchingBackBlends() async throws {
+    /// (Perf 2026-12) A tab opened just now takes the card without a fade, once its page has painted or after the short
+    /// grace, so no empty card flashes between the two pages; going back to a tab already seen still crossfades, and so
+    /// does a tab that was put to sleep or loaded in the background, once it has painted.
+    func aBrandNewTabLandsWithoutAFadeButSwitchingBackBlends() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
         let a = try await openTabAndWait(fixtureURL("/page-a"))
         AereMotion.finishAll()
-        let started = container.tabBlendsStarted, fresh = container.freshTabsShownWithoutBlend
+        let started = container.tabBlendsStarted, fresh = container.freshTabsShownWithoutFade
+        let before = try webView(of: a)
         let b = browser.openTab(url: fixtureURL("/page-b"))
         XCTAssertEqual(browser.selectedTab?.id, b.id)
-        XCTAssertFalse(container.hasTabBlend, "a brand-new tab is not held under the old page")
+        XCTAssertTrue(container.blendGhostWebView === before, "the old page covers the empty card")
+        XCTAssertTrue(container.primaryPaneIsPassive, "a click on the old page must not reach the one under it")
+        // The clock is held: a fade would stay up, so only a landing without one gets here.
+        let landed = await waitUntil(timeout: 3) { !container.hasTabBlend }
+        XCTAssertTrue(landed, "a brand-new tab doesn't fade in")
         XCTAssertNil(container.blendGhostWebView)
-        XCTAssertEqual(opacity(container.incomingPageLayer), 1, accuracy: 0.01, "the new tab is fully shown at once")
-        XCTAssertEqual(container.tabBlendsStarted, started)
-        XCTAssertEqual(container.freshTabsShownWithoutBlend, fresh + 1)
+        XCTAssertFalse(container.primaryPaneIsPassive)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1, accuracy: 0.01, "the new tab is fully shown")
+        XCTAssertEqual(container.tabBlendsStarted, started + 1)
+        XCTAssertEqual(container.freshTabsShownWithoutFade, fresh + 1)
         let loaded = await waitForLoad(of: b)
         XCTAssertTrue(loaded)
         AereMotion.finishAll()
         browser.selectTab(id: a.id)
-        XCTAssertTrue(container.hasTabBlend, "going back to a tab already seen still crossfades")
-        XCTAssertEqual(container.tabBlendsStarted, started + 1)
+        XCTAssertTrue(container.tabBlendIsFading, "going back to a tab already seen still crossfades")
+        XCTAssertEqual(container.tabBlendsStarted, started + 2)
         AereMotion.finishAll()
         browser.selectTab(id: b.id)
         XCTAssertTrue(container.hasTabBlend, "the new tab, once seen, crossfades like any other")
@@ -423,14 +429,15 @@ extension MotionE2ETests {
         XCTAssertTrue(again)
         AereMotion.finishAll()
         // The paint starts the fade, not only the time limit (a busy machine may miss it once).
-        for _ in 0..<5 where container.firstViewsPaintedInTime == 0 {
+        let inTime = container.firstViewsPaintedInTime
+        for _ in 0..<5 where container.firstViewsPaintedInTime == inTime {
             let next = browser.openTab(url: fixtureURL("/page-b"), inBackground: true)
             _ = await waitForLoad(of: next)
             browser.selectTab(id: next.id)
             _ = await waitUntil(timeout: 3) { container.tabBlendIsFading }
             AereMotion.finishAll()
         }
-        XCTAssertGreaterThan(container.firstViewsPaintedInTime, 0, "WebKit says when a page is on screen")
+        XCTAssertGreaterThan(container.firstViewsPaintedInTime, inTime, "WebKit says when a page is on screen")
         XCTAssertFalse(container.hasTabBlend)
         XCTAssertEqual(opacity(container.incomingPageLayer), 1)
         XCTAssertEqual(container.tabBlendsStarted, container.tabBlendsFinished)
