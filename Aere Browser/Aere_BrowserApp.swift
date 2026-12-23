@@ -1670,6 +1670,15 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         controller.enforceNonIntrusiveWindowState()
     }
 
+    /// (Sync) Without pushes Sync still works, a few minutes later. The log says why other Macs' changes come late.
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync").error("no pushes: \(error.localizedDescription, privacy: .public)")
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync").info("pushes are on")
+    }
+
     /// (Pages 2026-12-13) Pages with a `beforeunload` handler may ask before Aere quits ("Leave this page?").
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let controller = AereAppController.shared

@@ -6384,3 +6384,27 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietTabs`, `AgentMCPServer.run`.
 - **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
 - **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.
+
+### 2373. Sync said "Up to date" without having asked iCloud (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After a relaunch, or while Aere stayed in front, another Mac's changes didn't come, and the page said "Up to date". Leaving Aere and coming back brought them within a second.
+- **Root Cause:** `CKSyncEngine.fetchChanges()` asks iCloud only when a push or the engine's own coming-to-the-front event told it that there is something. Otherwise it returns at once, without an error. Aere also never registered for pushes, which CloudKit doesn't do for an app.
+- **Files / Symbols:** `CloudKitSyncTransport.readZone`, `SyncCenter.someTimePassed`.
+- **Fix / Mitigation:** Aere reads its zone itself, with its own change token, and says "Up to date" only after a real read. It registers for pushes and asks every five minutes in front. Reading past the engine also means doing what the engine does: checking whose iCloud it is before and after, and noticing that a copy was deleted and made anew when only the token is refused (`isAnotherCopy`). The engine sends by itself right after a launch, before anything was read, so it only gets something to send inside a round that has read the zone (`isSending`). Such a copy may have the same things under other ids, so sync turns off as after any deletion, and turning it on again joins it.
+- **Verification:** `testACopyMadeAnewUnnoticedTurnsSyncOffAndCanBeJoined`, and by hand against real iCloud; the pretend iCloud always answers and can't show this. CloudKit sends no push to the Mac that made the change, so two copies on one Mac can't show pushes.
+
+### 2374. After a conflict the agreed record waited for the next look (2026-12-23)
+- **Area:** Sync
+- **Symptom:** Two copies renamed the same Space; the merged record went out 80 seconds later.
+- **Root Cause:** The engine keeps a refused record on its list and sends it when macOS finds it convenient.
+- **Files / Symbols:** `CloudKitSyncTransport.sentRecords`, `syncNow`.
+- **Fix / Mitigation:** A conflict starts a round at once, at most five in a row. It runs outside the engine's own task: asking the engine for anything from inside one of its events isn't allowed.
+- **Verification:** By hand against real iCloud.
+
+### 2375. Sync turned itself off a second after it was turned on again (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After "Delete Copy", turning sync on again on the same Mac ended with "The copy in iCloud was deleted".
+- **Root Cause:** A `CKSyncEngine` without saved state is first told what happened before, the old zone's deletion included. Aere took that for a new one.
+- **Files / Symbols:** `CloudKitSyncTransport.handleEvent`, `.fetchedDatabaseChanges`.
+- **Fix / Mitigation:** The event only makes Aere read the zone from its start. That read says whether it is gone.
+- **Verification:** By hand against real iCloud.
