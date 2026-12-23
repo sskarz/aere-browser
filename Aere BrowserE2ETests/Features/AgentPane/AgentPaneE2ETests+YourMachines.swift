@@ -295,14 +295,16 @@ extension AgentPaneE2ETests {
         let group = { link.projects?.first?.threads.first { $0.id == thread.projectKey }?.group }
         _ = await waitUntil(timeout: 5) { group() == "review" }
         XCTAssertEqual(group(), "review", "its pull request is open")
-        controller.openRemoteProject(space, on: machine.id)
-        window.layoutIfNeeded()
-        let row = controller.remotePage.list.rows.first { $0.row.id.key == thread.projectKey }
-        XCTAssertEqual(row?.row.pullRequests.map(\.number), [42], "it hangs under its thread, as at home")
         state = .merged
         RemoteHost.shared.pullStates?.fire()
         _ = await waitUntil(timeout: 5) { group() == "idle" }
         XCTAssertEqual(group(), "idle")
+
+        // Only now: its own mark asks for the state too.
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        let row = controller.remotePage.list.rows.first { $0.row.id.key == thread.projectKey }
+        XCTAssertEqual(row?.row.pullRequests.map(\.number), [42], "it hangs under its thread, as at home")
 
         link.close()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.connections.isEmpty }

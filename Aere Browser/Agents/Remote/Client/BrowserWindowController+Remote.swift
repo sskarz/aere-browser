@@ -84,6 +84,7 @@ extension BrowserWindowController {
             if scheme == "mailto" { NSWorkspace.shared.open(url) } else { self?.openTab(url: url, inBackground: false) }
         }
         view.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .problem) }
+        view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
         view.onHelp = { [weak self] help, machine in self?.helpMachine(machine, help) }
         view.onThread = { [weak self] in
             guard let self, let shown = self.remote.view?.shown else { return }

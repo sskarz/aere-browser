@@ -348,7 +348,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         // The link's own key, not the lasting one: that Mac has thrown it away.
         if trouble == .keyRefused, link?.setupKey != nil, sentKey == nil {
             return view.show([RemoteGuideText("This link doesn\u{2019}t work any more", .title, identifier: "aere.guide.join.problem"),
-                              RemoteGuideText("A link works once, for ten minutes. Press Make a New Link on \(name), then paste that one here.")],
+                              RemoteGuideText("A link works once, for ten minutes. On \(name), open Settings, Your Machines, press Set Up This Mac and copy the new link.")],
                              buttons: [button("Paste a New Link", "other", #selector(otherPressed))])
         }
         let usesLink = link?.machine.ownKey != nil || way != .ssh

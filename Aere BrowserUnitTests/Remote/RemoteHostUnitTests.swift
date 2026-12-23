@@ -52,6 +52,8 @@ final class RemoteHostUnitTests: XCTestCase {
         odd.pulls = ["file:///etc/hosts", "https://example.com/pull/42"]
         odd.branch = "  "
         XCTAssertEqual(RemoteIn.row(odd, isSelected: false).pullRequests, [])
+        odd.pulls = ["https://github.com/acme/app/pull/42/../../../../evil/repo"]
+        XCTAssertEqual(RemoteIn.row(odd, isSelected: false).pullRequests, row.pullRequests, "only the pull request itself opens")
         XCTAssertNil(RemoteIn.row(odd, isSelected: false).branch)
     }
 

@@ -190,10 +190,10 @@ enum RemoteIn {
                                           question: thread.question, isSelected: isSelected)
         row.isUnread = thread.isUnseen ?? false
         row.branch = thread.branch.map { AgentAttentionCaption.singleLine($0, limit: 200) }.flatMap { $0.isEmpty ? nil : $0 }
-        // Only what is a pull request's address: a press opens it here.
+        // Only what is a pull request's address, written anew from its parts: a press opens it here.
         row.pullRequests = (thread.pulls ?? []).prefix(RemoteOut.maxPulls).compactMap { text in
             guard let url = URL(string: text), let pull = AereInlineRefs.pull(in: url) else { return nil }
-            return .init(number: pull.number, url: url)
+            return .init(number: pull.number, url: pull.url)
         }
         return row
     }

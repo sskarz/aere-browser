@@ -38,6 +38,8 @@ final class RemoteProjectView: FlippedDrawnView {
     private var showsPanelInNarrow = false
     var onOpenLink: ((URL) -> Void)?
     var onNotice: ((String) -> Void)?
+    /// Something was copied: good news, unlike `onNotice`.
+    var onCopied: ((String) -> Void)?
     var onHelp: ((RemoteTroubleText.Help, UUID) -> Void)?
     /// Another thread is open, or none.
     var onThread: (() -> Void)?
@@ -149,7 +151,7 @@ final class RemoteProjectView: FlippedDrawnView {
         case .branch(let branch):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(branch, forType: .string)
-            onNotice?("Copied \(branch)")
+            onCopied?("Copied \(branch)")
         // These stay on their own Mac.
         case .artifacts, .picture: break
         }
@@ -299,7 +301,9 @@ final class RemoteThreadList: FlippedView {
             headings.append(heading)
             pieces.append(heading)
             guard !isFolded else { continue }
-            for row in inGroup {
+            for var row in inGroup {
+                // Each asks this Mac's `gh`, from the budget that links in answers have too, and all rows here are made at once.
+                if rows.count >= ProjectThreadsModel.maxAsked { row.pullRequests = [] }
                 let view = oldRows.popLast() ?? ProjectThreadsRowView()
                 var ring = ProjectThreadsRowView.Ring.none
                 if row.group == .needsYou { ring = ringed.insert(row.question ?? row.id.key.uuidString).inserted ? .play : .still }
