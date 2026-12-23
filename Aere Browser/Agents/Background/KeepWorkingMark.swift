@@ -134,14 +134,28 @@ final class KeepWorkingActions: NSObject {
     @objc func quit() { KeepWorking.shared.quitForReal() }
 
     @objc func answer(_ sender: NSMenuItem) {
-        guard let key = sender.representedObject as? ObjectIdentifier, let chat = ProjectSpaces.chat(key),
-              let window = ProjectSpaces.controller(of: chat)?.browser else { return open() }
+        guard let key = sender.representedObject as? ObjectIdentifier, let chat = ProjectSpaces.chat(key), show(chat) else { return open() }
+    }
+
+    /// A click on the notification of a chat's question ("aere.keepWorking.question.<chat>|<question>", and a project's own). False:
+    /// it isn't one, or the chat is gone.
+    func follow(note: String?) -> Bool {
+        let prefixes = ["aere.keepWorking.question.", "aere.project.question."]
+        guard let note, let prefix = prefixes.first(where: note.hasPrefix),
+              let key = UUID(uuidString: String(note.dropFirst(prefix.count).prefix { $0 != "|" })),
+              let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key }) else { return false }
+        return show(chat)
+    }
+
+    private func show(_ chat: AgentPaneChat) -> Bool {
+        guard let window = ProjectSpaces.controller(of: chat)?.browser else { return false }
         KeepWorking.shared.comeBack()
         KeepWorking.shared.returned(window)
         if !AereLaunchOptions.current.isNonIntrusiveTesting {
             NSApp.activate()
             window.window?.makeKeyAndOrderFront(nil)
         }
-        window.openProjectThread(key)
+        window.openProjectThread(ObjectIdentifier(chat))
+        return true
     }
 }

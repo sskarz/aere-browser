@@ -328,7 +328,7 @@ final class KeepWorking {
     private func waitingQuestions() -> [(note: String, chat: AgentPaneChat, request: AgentChatPermissionRequest)] {
         ProjectSpaces.allChats.flatMap { chat -> [(note: String, chat: AgentPaneChat, request: AgentChatPermissionRequest)] in
             guard !chat.permissionQueue.isEmpty, chat.projectSpaceID == nil || chat.isCoordinator,
-                  ProjectSpaces.controller(of: chat)?.browser?.putAway != nil else { return [] }
+                  hides(chat) else { return [] }
             return chat.permissionQueue.map { ("aere.keepWorking.question.\(chat.projectKey.uuidString)|\($0.id)", chat, $0) }
         }
     }
@@ -348,6 +348,20 @@ final class KeepWorking {
             questions[note] = nil
             if isTold { AgentAttentionSignals.system.removeNote(identifier: note) }
         }
+    }
+
+    /// Aere quits: nobody can answer these any more.
+    func takeQuestionsBack() {
+        for (note, isTold) in questions where isTold { AgentAttentionSignals.system.removeNote(identifier: note) }
+        questions = [:]
+    }
+
+    /// The person doesn't see what `chat` asks, even with Aere in front: its window is put away.
+    func hides(_ chat: AgentPaneChat) -> Bool { ProjectSpaces.controller(of: chat)?.browser?.putAway != nil }
+
+    /// Every window that could show a question is put away.
+    var hidesEverything: Bool {
+        !putAwayWindows.isEmpty && !app.openBrowserControllers.contains { !$0.isIncognito && !isAgentWindow($0) }
     }
 
     /// The agents are done and the person quit long ago.

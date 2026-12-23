@@ -431,6 +431,29 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(controller.isShowingRemoteProject, "taken off the list: its page goes")
     }
 
+    /// After a relaunch a coordinator goes by its project until that Mac answers: what was typed then is there afterwards, and once.
+    func testWhatWasTypedBeforeThatMacAnsweredIsKept() async throws {
+        let view = RemoteChatView(isThread: false)
+        let box = view.composerCard.textView
+        let early = RemoteChatView.Place(machine: UUID(), project: UUID(), chat: nil, isCoordinator: true)
+        var known = early
+        known.chat = UUID()
+        view.show(early, link: nil)
+        box.string = "abc"
+        view.show(nil, link: nil)
+        XCTAssertEqual(box.string, "")
+        view.show(known, link: nil)
+        XCTAssertEqual(box.string, "abc")
+        // Sent since: it doesn't come back.
+        box.string = ""
+        view.show(nil, link: nil)
+        view.show(early, link: nil)
+        XCTAssertEqual(box.string, "")
+        box.string = "more"
+        view.show(known, link: nil)
+        XCTAssertEqual(box.string, "more")
+    }
+
     /// A notice comes up at the bottom of the page card, and doesn't lie on the message box or a question there.
     func testANoticeLeavesTheMessageBoxFree() async throws {
         let (_, controller, window, space, coordinator, _) = try await machinesRig()

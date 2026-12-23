@@ -269,6 +269,26 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(system.notes.contains { $0.identifier.hasPrefix("aere.keepWorking.question") }, "the person had seen it")
     }
 
+    /// A page's own question stays with its tab, but not in a window that is put away: the open one shows it.
+    func testAPagesQuestionLeavesAWindowThatIsPutAway() async throws {
+        let rig = paneRig()
+        turnOnKeepWorking()
+        let (controller, window) = try paneWindow()
+        let page = try await openTabAndWait(fixtureURL("/pane/page"))
+        _ = try await startWork(rig, controller, window)
+        let other = try XCTUnwrap(app.openBrowserWindow())
+        controller.selectTab(id: page.id)
+        let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        addTeardownBlock { @MainActor in presenter.cancelAll() }
+        presenter.enqueue(.open(origin: "http://page.example"), tab: page as? WebKitTab, session: AgentSessionID(rawValue: "page-asks"), agent: "Claude Code",
+                          holdsCall: false, from: .page) { _ in }
+        XCTAssertTrue(presenter.shownCard?.window === window)
+        window.performClose(nil)
+        _ = await waitUntil(timeout: 5) { controller.putAway != nil }
+        XCTAssertEqual(controller.putAway, .closed)
+        XCTAssertTrue(presenter.shownCard?.window === other.window, "the person sees it")
+    }
+
     /// The mark's dot alone is easy to miss.
     func testAQuestionAskedWhileClosedNotifiesOnce() async throws {
         let rig = paneRig()
@@ -289,7 +309,11 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(notes().count, 1, "\(notes())")
         XCTAssertTrue(notes().first?.title.hasSuffix("needs you") ?? false)
 
-        try press("aere.menuBar.needsYou")
+        // A click on it goes to the chat that asks.
+        XCTAssertFalse(KeepWorkingActions.shared.follow(note: "aere.keepWorking.done"))
+        XCTAssertTrue(KeepWorkingActions.shared.follow(note: notes().first?.identifier))
+        XCTAssertNil(controller.putAway)
+        XCTAssertTrue(controller.agentPaneController.chat === chat)
         XCTAssertFalse(system.currentNotes.contains { $0.hasPrefix("aere.keepWorking.question") }, "the person is there now")
         XCTAssertNotNil(chat.pendingPermission)
     }

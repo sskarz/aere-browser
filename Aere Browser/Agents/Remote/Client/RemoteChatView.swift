@@ -136,13 +136,16 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         if changed {
             if !isSameChat {
                 if let old = self.place { drafts[old.chat ?? old.project] = composerCard.textView.string }
-                composerCard.textView.string = place.flatMap { drafts[$0.chat ?? $0.project] } ?? ""
+                composerCard.textView.string = place.map(takeDraft) ?? ""
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
-            } else if let chat = place?.chat, let kept = drafts.removeValue(forKey: chat), !kept.isEmpty {
+            } else if let place {
                 // Not new, only unknown until that Mac listed its projects again: what was typed in it before comes first.
-                let typed = composerCard.textView.string
-                composerCard.textView.string = typed.isEmpty ? kept : kept + "\n" + typed
+                let kept = takeDraft(for: place), typed = composerCard.textView.string
+                if !kept.isEmpty {
+                    composerCard.textView.string = typed.isEmpty ? kept : kept + "\n" + typed
+                    composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
+                }
             }
             // It was in front until now.
             lookedAt()
@@ -158,6 +161,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             lookedAt()
         }
         if changed { follow(nil) } else { refreshState() }
+    }
+
+    /// What was typed for `place` before; it is in the box from now on. A coordinator goes by its project until that Mac has said
+    /// which chat it is.
+    private func takeDraft(for place: Place) -> String {
+        var keys = [place.chat ?? place.project]
+        if place.isCoordinator, place.chat != nil { keys.append(place.project) }
+        return keys.compactMap { drafts.removeValue(forKey: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     override func viewDidMoveToWindow() {
