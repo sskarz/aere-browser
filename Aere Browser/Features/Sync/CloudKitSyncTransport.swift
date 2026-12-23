@@ -90,7 +90,8 @@ final class CloudKitSyncTransport: SyncTransport {
 
     static func problem(_ error: any Error) -> SyncProblem {
         switch (error as? CKError)?.code {
-        case .networkFailure, .networkUnavailable: .offline
+        // `networkFailure` is a connection on which iCloud doesn't answer (a time-out).
+        case .networkUnavailable: .offline
         case .quotaExceeded: .storageFull
         case .notAuthenticated: .signedOut
         case .permissionFailure, .managedAccountRestricted: .notAllowed

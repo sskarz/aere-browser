@@ -46,7 +46,12 @@ final class SyncSetup {
             switch await center.look() {
             case .problem(let problem):
                 let (title, detail) = SyncText.lines(problem)
-                message = "\(title). \(problem == .offline ? "Try again when you’re back online." : detail)"
+                // Nothing is on yet that would try again by itself.
+                message = switch problem {
+                case .offline: "\(title). Try again when you’re back online."
+                case .failed: "\(title). Try again in a moment."
+                default: "\(title). \(detail)"
+                }
             case .first, .resume: try await center.turnOn()
             case .join(let preview, _, _) where preview.hasNothingOfItsOwn: try await center.turnOn()
             case let .join(preview, mac, _): ask(center, preview, mac)
