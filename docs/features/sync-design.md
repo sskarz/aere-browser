@@ -2,7 +2,7 @@
 
 Spaces, pinned tabs, folders, Favorites and the choices made in Settings, the same on all of a person's Macs, through their own iCloud. Off until they turn it on. Built 2026-12-22 as the first step of the plan the owner approved; the earlier design of 2026-12-10 is replaced by this page.
 
-**State:** the rules, the database, the Sync page, joining and the pretend iCloud are built and tested. The CloudKit part is written against Apple's documentation and has **not run against real iCloud yet**: that needs iCloud turned on for Aere's App IDs (see [development](../development.md), "Sync"). Until a build carries that entitlement, sync isn't in Settings and nothing mentions it.
+**State:** built, and tried against real iCloud on 2026-12-23 with two copies of Aere on one Mac (CloudKit's Development database). Not tried: two real Macs, so also not pushes, the Production database a release uses, and an iCloud whose encrypted data was reset. Until a build is signed for iCloud (see [development](../development.md), "Sync"), sync isn't in Settings and nothing mentions it.
 
 ## What syncs
 
@@ -42,6 +42,8 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 The agreed state is in the tables `sync_records` and `sync_state` (schema 33), written together with the place in iCloud it belongs to.
 
 **In iCloud** there is one zone, one kind of record and one encrypted field that holds the whole record. New kinds and fields need no change in the CloudKit console, which could never be taken back. A field or kind this Aere doesn't know is kept as it is. `SyncPayload.version` goes up only for a change an older Aere would get wrong; it then leaves such a record alone and the page says a newer Aere is needed.
+
+**When another Mac's change arrives:** iCloud tells the Mac with a silent push (`registerForRemoteNotifications`, no permission needed). Pushes to a Mac can be late or missing, so Aere also asks when it comes to the front, every five minutes while it is in front, and every hour otherwise. Asking reads the zone directly, with a change token of its own (`readZone`): `CKSyncEngine.fetchChanges` returns at once without asking unless a push or its own coming-to-the-front told it to, so after a launch it brought nothing and the page still said "Up to date". iCloud never pushes to the Mac that made the change, so **two copies of Aere on one Mac can't show that pushes work**; that needs two Macs.
 
 **What comes from iCloud is checked like a shared Space from a stranger:** addresses, names, colours, icons, shortcuts and search templates go through the checks their own import has, and sizes are limited.
 
