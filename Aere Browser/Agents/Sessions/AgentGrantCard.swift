@@ -273,6 +273,8 @@ final class AgentGrantPresenter {
     /// Unanswered after this long = deny.
     nonisolated(unsafe) static var answerTimeout: TimeInterval = 120
     static let maxQueued = 8
+    /// Questions one tab's page may have waiting that no agent is behind.
+    static let maxPerPage = 2
 
     private struct Pending {
         var question: AgentGrantQuestion
@@ -283,6 +285,8 @@ final class AgentGrantPresenter {
         var offersAlways = true
         /// An agent's call is behind the question (it isn't a page's own doing): it comes up where the person is.
         var followsPerson = true
+        /// A call that works on the tab waits for the answer (`enqueue`).
+        var holdsCall = true
         /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
         /// `page` question isn't): if it no longer is when its turn comes (taken back, the session let it go), the
         /// question is refused instead of shown.
@@ -320,16 +324,27 @@ final class AgentGrantPresenter {
     /// Callback form (the gate's `askUser`).
     /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
     /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
-    /// `followsPerson`: an agent asks, so the card is in the window the person looks at. Left out: when a call of the session
+    /// `followsPerson`: an agent asks, so the card is in the window the person looks at. Left out: when a call on the tab
     /// is running or just ended. A page that asks on its own does so in its tab's window.
     /// `offersAlways` false: the card has no "Always allow" (a tab the person lent).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
                  holdsCall: Bool = true, followsPerson: Bool? = nil, offersAlways: Bool = true,
                  resume: @escaping (AgentGrantAnswer) -> Void) {
-        guard queue.count < Self.maxQueued else {
+        let follows = followsPerson ?? AgentAttentionCall.isBehindWhatHappens(in: tab)
+        // A page's own questions never take the agent's place: a full queue drops one of them for it, and a tab has two at most.
+        let pageAsked = { (asked: Pending) in !asked.followsPerson && asked.tab != nil && asked.tab?.id == tab?.id }
+        let isFull = follows ? queue.count >= Self.maxQueued && !queue.contains { !$0.followsPerson }
+            : queue.count >= Self.maxQueued || queue.filter(pageAsked).count + (current.map(pageAsked) == true ? 1 : 0) >= Self.maxPerPage
+        guard !isFull else {
             overflowDenials += 1
             return resume(.deny)
         }
+        var dropped: Pending?
+        if queue.count >= Self.maxQueued, let last = queue.lastIndex(where: { !$0.followsPerson }) {
+            dropped = queue.remove(at: last)
+            overflowDenials += 1
+        }
+        defer { dropped?.resume(.deny) }
         // (2026-12-18, card waits) The session waits on the person from now until the answer (any way it comes): a
         // script's time limit leaves this out (`AgentUserWait`).
         let waitToken = holdsCall ? AgentUserWait.shared.begin(AgentUserWait.key(session: session)) : nil
@@ -340,18 +355,30 @@ final class AgentGrantPresenter {
             resume(answer)
         }
         let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
-                              offersAlways: offersAlways, followsPerson: followsPerson ?? AgentAttentionCall.isBehindWhatHappens(session),
+                              offersAlways: offersAlways, followsPerson: follows, holdsCall: holdsCall,
                               tabWasSessions: tab?.state.agentControl?.sessionID == session)
-        // An agent's question goes before a page's own, also before one that is up: that one may be in a window nobody looks at.
-        guard pending.followsPerson else {
-            queue.append(pending)
-            return showNextIfNeeded()
-        }
-        queue.insert(pending, at: queue.firstIndex { !$0.followsPerson } ?? queue.count)
-        if let shown = current, !shown.followsPerson {
-            takeDown()
-            queue.insert(shown, at: queue.firstIndex { !$0.followsPerson } ?? queue.count)
-        }
+        queue.append(pending)
+        putAgentsFirst()
+        showNextIfNeeded()
+    }
+
+    /// An agent's question goes before a page's own, also before one that is up: that one may be in a window nobody looks at.
+    private func putAgentsFirst() {
+        queue = queue.filter(\.followsPerson) + queue.filter { !$0.followsPerson }
+        guard let shown = current, !shown.followsPerson, queue.first?.followsPerson == true else { return }
+        takeDown()
+        queue.insert(shown, at: queue.firstIndex { !$0.followsPerson } ?? queue.count)
+    }
+
+    /// (2026-12-23) An agent's call works on `tab` now. A question its page asked before then holds that call up too, so it is
+    /// the agent's from here on: it would wait unseen in the agent window, and the call with it.
+    func agentCalls(on tab: UUID) {
+        let isHolding = { (asked: Pending) in asked.holdsCall && !asked.followsPerson && asked.tab?.id == tab }
+        guard current.map(isHolding) == true || queue.contains(where: isHolding) else { return }
+        for index in queue.indices where isHolding(queue[index]) { queue[index].followsPerson = true }
+        if current.map(isHolding) == true { current?.followsPerson = true }
+        putAgentsFirst()
+        placeAgain()
         showNextIfNeeded()
     }
 
@@ -389,6 +416,7 @@ final class AgentGrantPresenter {
             return
         }
         card.removeFromSuperview()
+        AgentBridgeConsent.shared.restartCardGuard()
         place(card, in: host)
         card.restartGuard()
     }
@@ -471,8 +499,6 @@ final class AgentGrantPresenter {
     private func finish(token: UUID, _ answer: AgentGrantAnswer) {
         guard let done = current, done.token == token else { return }
         takeDown()
-        // A question of the other kind (an agent that wants to use Aere) may have been under this card.
-        AgentBridgeConsent.shared.restartCardGuard()
         done.resume(answer)
         showNextIfNeeded()
     }
@@ -491,6 +517,7 @@ final class AgentGrantPresenter {
         shownCard = nil
         if let attentionToken { AgentAttentionModel.shared.clear(attentionToken, session: done.session) }
         attentionToken = nil
+        AgentBridgeConsent.shared.restartCardGuard()  // that kind of card may have been under this one
     }
 
     /// The session ended or its task ended: its cards and queued questions are denied.

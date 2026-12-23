@@ -205,6 +205,39 @@ extension AgentSafetyE2ETests {
         await expectAgentError(.notGranted) { _ = try await third.value }
     }
 
+    /// (2026-12-23) A page that asks and asks can't keep the agent's question from the person: a full queue drops one of the
+    /// page's for it, it goes first, and one tab's page has two waiting at most.
+    func testAPagesQuestionsNeverTakeTheAgentsPlace() async throws {
+        let session = try startSafety()
+        var refused = 0
+        func pageAsks(_ number: Int, in tab: WebKitTab?) {
+            safety.presenter.enqueue(.open(origin: "http://page\(number).example"), tab: tab, session: session.id, agent: "Claude Code",
+                                     holdsCall: false, followsPerson: false) { if $0 == .deny { refused += 1 } }
+        }
+        for number in 0..<9 { pageAsks(number, in: nil) }
+        XCTAssertEqual(safety.presenter.pendingCount, 9)
+        XCTAssertEqual(refused, 0)
+        let agents = Task { @MainActor in await self.safety.presenter.ask(.open(origin: self.originB), tab: nil, session: session) }
+        let isFirst = await waitUntil { self.safety.presenter.shownCard?.question == .open(origin: self.originB) }
+        XCTAssertTrue(isFirst, "the agent's question is up at once")
+        XCTAssertEqual(refused, 1, "one of the page's made room")
+        XCTAssertEqual(safety.presenter.pendingCount, 9)
+        try await answerCard("aere.agentGrant.deny")
+        let answer = await agents.value
+        XCTAssertEqual(answer, .deny)
+        XCTAssertEqual(safety.presenter.shownCard?.question, .open(origin: "http://page0.example"), "the page's first comes back")
+        safety.presenter.cancelAll()
+        XCTAssertEqual(refused, 9, "every question is answered once")
+
+        let rig = try await gatedRig(session: session)
+        refused = 0
+        for number in 0..<3 { pageAsks(number, in: rig.tab) }
+        XCTAssertEqual(refused, 1)
+        XCTAssertEqual(safety.presenter.pendingCount, AgentGrantPresenter.maxPerPage)
+        safety.presenter.cancelAll()
+        XCTAssertEqual(refused, 3)
+    }
+
     /// An unanswered card is a deny after the timeout; a full queue refuses; closing the session denies.
     func testCardTimeoutQueueLimitAndSessionEnd() async throws {
         let session = try startSafety()

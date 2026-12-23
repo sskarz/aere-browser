@@ -165,9 +165,10 @@ together in the QA stream. What changed because of it, and what is now decided:
   the tab's own; the agent window never comes forward by itself, and a card in it ran out its 120 s unseen). When they go to
   another window, or close the one the card is in, the card goes along and its buttons wait their 0.5 s again
   (`AgentGrantPresenter.placeAgain`). A checkout asked about away from its page has "Show page", so the order can be
-  looked at first. A question that comes up while no call of the agent is running or has ended in the last 3 s is the page's own doing: it stays in its
+  looked at first. A question of a tab that no call of the agent works on, or did in the last 3 s, is the page's own doing: it stays in its
   tab's window, so a page can't put questions over the person's own, and an agent's question goes before it (one that is up
-  goes back in the queue).
+  goes back in the queue). A page has two such questions waiting at most. When a call starts on the tab, a question about the
+  tab's own page becomes the agent's, since the call waits for it.
 - **Check, then use (TOCTOU).** `authorize` describes every ref (and every step of a batch, every field of a fill) right before
   the driver call, each time; nothing is cached between calls. Between the describe and the driver's own action only one
   main-actor hop remains, and the driver's own re-check of the element it types into is the driver area's to keep. A

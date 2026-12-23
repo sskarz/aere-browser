@@ -191,6 +191,9 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(pages.question, .open(origin: originB))
         XCTAssertTrue(pages.window === (try agentWindow()), "a page's own question stays with its tab")
 
+        // The agent works in another tab: this page still doesn't ask in its name.
+        _ = try await formTab(session, level: .read)
+        XCTAssertTrue(pages.window === (try agentWindow()))
         let click = performTask(session, agentStep(.click, ref: "b1"))
         let agents = try await waitForCardChange(from: pages)
         XCTAssertEqual(agents.question, .act(origin: originA))
@@ -199,7 +202,15 @@ extension AgentSafetyE2ETests {
         await expectFailure(click, .notGranted)
         let back = try await waitForCardChange(from: agents)
         XCTAssertEqual(back.question, .open(origin: originB), "the page's question comes back")
-        XCTAssertFalse(back.window === (try browser.window))
+        XCTAssertTrue(back.window === (try agentWindow()))
+
+        // A call on that tab waits for the question too: it is the agent's now, and comes to the person.
+        var read = agentStep(.read)
+        read.tab = AgentTabID(tab.id)
+        let reading = performTask(session, read)
+        let moved = await waitUntil(timeout: 5) { back.window === (try? self.browser.window) }
+        XCTAssertTrue(moved && safety.presenter.shownCard === back)
+        _ = await reading.result
         safety.presenter.cancelAll()
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0)
     }
