@@ -375,6 +375,10 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var summary: String?
     public var paths: [String]?
     public var changes: [Change]?
+    /// Only on what is asked: the input as JSON where `detail` hasn't all of it.
+    public var input: String?
+    /// Only on what is asked: part of what it would do is not in here.
+    public var isCut: Bool?
 
     public init(id: String, title: String, kind: String, status: String) {
         self.id = id

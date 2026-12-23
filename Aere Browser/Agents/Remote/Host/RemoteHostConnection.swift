@@ -101,8 +101,14 @@ final class RemoteHostConnection {
             ports.hear(message, on: stream)
         case .stop:
             // Not behind a message that is still waking an agent.
-            guard let id = request.pressID, let device else { return }
-            Task { @MainActor [weak self] in self?.send(.done(id: id, problem: await RemoteHostActions.perform(request, device: device))) }
+            guard let id = request.pressID, id.count <= 100, let device, let host else { return }
+            Task { @MainActor [weak self] in
+                // Sent again after a broken line: by now it could stop the next turn.
+                if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
+                let problem = await RemoteHostActions.perform(request, device: device)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
         case .send, .answer, .card, .move, .register:
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.

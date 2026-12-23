@@ -30,8 +30,9 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 
 And in the app:
 
-- **Nothing cut is allowed.** The Mac's chat shortens long titles and inputs. When the whole command isn't there, the page says
-  so and has no Allow (`PhoneAsk.isCut`).
+- **Nothing cut is allowed.** The Mac shortens long inputs and changes, and says so where it does (`RemoteTool.isCut`; `input` has
+  what `detail` left out). When something isn't there, or a command is only in the title, which has no line breaks, the page
+  says so and has no Allow (`PhoneAsk.isCut`).
 - **What is on screen is what is answered.** When the agent asks something else meanwhile, the page says so and doesn't change under
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
 - **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
@@ -72,3 +73,6 @@ CryptoKit (`Crypto` on Linux).
 `SSHTest` sets a phone up against real `sshd` with Aere's own kinds of key lines and a stand-in for `aere attach`: setup and
 digits, a wrong machine at the Mac's address, large chats, new session keys in the middle, broken and silent lines, used and expired
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
+
+Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
+ask`; also `project`, `chat`, `question`, `write`, `setUp`, `macs`.

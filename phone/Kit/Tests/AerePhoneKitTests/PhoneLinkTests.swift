@@ -78,6 +78,35 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(keys.secret(second.mac.keyName), .success(nil))
     }
 
+    /// The app leaves and comes back while the person is at the Mac.
+    @MainActor func testSettingUpGoesOnWhenTheAppComesBack() async throws {
+        let mac = FakeMac()
+        mac[\.keys] = [mac.setupKey.publicLine]
+        mac[\.answer] = nil
+        let macs = PhoneMacs(file: nil, world: mac.world())
+        macs.wake()
+        let link = try macs.setUp(mac.link.text).get()
+        await wait("digits") { if case .waiting = link.state { true } else { false } }
+        macs.sleep()
+        XCTAssertEqual(link.state, .off)
+        macs.wake()
+        await wait("digits again") { if case .waiting = link.state { true } else { false } }
+        XCTAssertEqual(mac.connections, 2)
+    }
+
+    @MainActor func testOneMacThatCantBeReadLeavesTheOthers() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let good = PhoneMac(name: "Mac mini", host: "h", route: RemoteOwnKeyRoute(user: "me", addresses: ["10.0.0.1"], hostKey: "k"))
+        let kept = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode([good])) as? [Any])
+        let written = try JSONSerialization.data(withJSONObject: kept + [["name": "From a later version"]])
+        try written.write(to: file)
+        let macs = PhoneMacs(file: file, world: FakeMac().world())
+        XCTAssertEqual(macs.links.map(\.name), ["Mac mini"])
+        macs.sleep()
+        XCTAssertEqual(try Data(contentsOf: file), written, "what it can't read isn't written over")
+    }
+
     @MainActor func testTheMacTookTheKeyButItsAnswerGotLost() async throws {
         let mac = FakeMac()
         mac[\.keys] = [mac.setupKey.publicLine]

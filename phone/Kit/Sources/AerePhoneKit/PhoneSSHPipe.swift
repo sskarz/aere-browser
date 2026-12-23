@@ -20,6 +20,7 @@ import NIOCore
 import NIOFoundationCompat
 import NIOSSH
 #if canImport(Network)
+import Network
 import NIOTransportServices
 #else
 import NIOPosix
@@ -130,6 +131,9 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
                                                         serverAuthDelegate: OneHost(key: hostKey, number: number, pipe: self))
                     let ssh = NIOSSHHandler(role: .client(client), allocator: channel.allocator, inboundChildChannelInitializer: nil)
                     try channel.pipeline.syncOperations.addHandlers([ssh, Failures()])
+                    #if canImport(Network)
+                    try channel.pipeline.syncOperations.addHandler(Refusals(number: number, pipe: self))
+                    #endif
                 }
             }
             .connect(host: address, port: port)
@@ -155,7 +159,7 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
     }
 
     /// One address is out.
-    private func failed(_ number: Int, _ why: PhoneSSHEnd) {
+    fileprivate func failed(_ number: Int, _ why: PhoneSSHEnd) {
         guard !isOver, chosen == nil, trying.removeValue(forKey: number) != nil else { return }
         failures.append(why)
         guard trying.isEmpty else { return }
@@ -339,3 +343,25 @@ private final class Failures: ChannelInboundHandler {
     typealias InboundIn = Any
     func errorCaught(context: ChannelHandlerContext, error: any Error) { context.close(promise: nil) }
 }
+
+#if canImport(Network)
+/// iOS doesn't end a connection that was refused: it waits for the network to change. Here that is an answer (Remote Login is
+/// off). Any other wait goes on, also the one for the person's yes to the local network.
+private final class Refusals: ChannelInboundHandler {
+    typealias InboundIn = Any
+    private let number: Int, pipe: PhoneSSHPipe
+
+    init(number: Int, pipe: PhoneSSHPipe) {
+        self.number = number
+        self.pipe = pipe
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let wait = event as? NIOTSNetworkEvents.WaitingForConnectivity, case .posix(.ECONNREFUSED) = wait.transientError {
+            pipe.failed(number, .refused)
+            context.close(promise: nil)
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+}
+#endif

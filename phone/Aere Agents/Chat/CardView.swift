@@ -71,7 +71,7 @@ struct CardView: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(step.title).bold()
-                        Text(step.task).font(.subheadline).soft().lineLimit(6)
+                        Text(step.task).font(.subheadline).soft()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if let started = step.started { Text(started).font(.small).soft() } else { Button("Start") { press(RemoteCard.start(index)) }.buttonStyle(.inkSmall) }

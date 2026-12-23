@@ -48,13 +48,20 @@ public enum PhoneText {
     /// `text` with every character that wouldn't show, or that turns the text around, written out: "⟨U+202E⟩". For what the
     /// person is asked to allow.
     public static func visible(_ text: String) -> String {
-        guard AgentChatQuestion.hidesText(text) || text.unicodeScalars.contains(where: marks.contains) else { return text }
-        return text.unicodeScalars.reduce(into: "") { out, scalar in
-            let hides = marks.contains(scalar) || AgentChatQuestion.hidesText(String(scalar))
-            if hides { out += "\u{27E8}U+" + String(format: "%04X", scalar.value) + "\u{27E9}" } else { out.unicodeScalars.append(scalar) }
+        guard !text.utf8.allSatisfy({ $0 >= 0x20 && $0 < 0x7F || $0 == 0x0A || $0 == 0x09 }) else { return text }
+        return text.reduce(into: "") { out, character in
+            // The joiners inside an emoji belong to it.
+            let isEmoji = character.unicodeScalars.count > 1 && character.unicodeScalars.first?.properties.isEmoji == true && character.unicodeScalars.first?.isASCII == false
+            for scalar in character.unicodeScalars { add(scalar, to: &out, inEmoji: isEmoji) }
         }
     }
-    private static let marks: Set<Unicode.Scalar> = ["\u{200E}", "\u{200F}", "\u{00AD}"]
+
+    private static func add(_ scalar: Unicode.Scalar, to out: inout String, inEmoji: Bool) {
+        let isJoiner = inEmoji && [0x200D, 0xFE0F].contains(scalar.value)
+        let isOddSpace = scalar.properties.generalCategory == .spaceSeparator && scalar != " "
+        let hides = !isJoiner && (isOddSpace || scalar.properties.isDefaultIgnorableCodePoint || scalar.value == 0x2800 || AgentChatQuestion.hidesText(String(scalar)))
+        if hides { out += "\u{27E8}U+" + String(format: "%04X", scalar.value) + "\u{27E9}" } else { out.unicodeScalars.append(scalar) }
+    }
 
     /// One step of an agent's work, in the words that say most.
     public static func step(_ tool: RemoteTool) -> String {

@@ -817,7 +817,8 @@ public actor ACPClient: AgentChatClient {
         let options: [AgentChatPermissionRequest.Option] = (params["options"] as? [[String: Any]] ?? []).compactMap {
             guard let optionID = $0["optionId"] as? String else { return nil }
             return .init(id: optionID, name: AgentChatText.line(($0["name"] as? String) ?? optionID),
-                         kind: ($0["kind"] as? String) ?? "allow_once")
+                         // One that doesn't say may be one that lasts.
+                         kind: ($0["kind"] as? String) ?? "allow_always")
         }
         guard !options.isEmpty, permissions.count < Self.maxPendingPermissions else {
             channel.reply(to: id, result: ["outcome": ["outcome": "cancelled"]])
@@ -1018,7 +1019,7 @@ public actor ACPClient: AgentChatClient {
         case "failed": call.status = .failed
         default: break
         }
-        if let input = update["rawInput"], let text = AgentChatText.compactJSON(input, limit: 4096) { call.detail = text }
+        call.take(input: update["rawInput"])
         // (Friendly steps) The agent's own words for the step, when its input has them (Claude Code, OpenCode and Copilot
         // shell calls carry a `description`, Antigravity's a `toolSummary`); nothing is asked of the agent for it.
         if let input = update["rawInput"] as? [String: Any],
@@ -1028,7 +1029,10 @@ public actor ACPClient: AgentChatClient {
         }
         if let output = Self.outputText(update) { call.output = String(output.prefix(16 * 1024)) }
         let diffs = Self.diffs(update)
-        if !diffs.isEmpty { call.diffs = diffs }
+        if !diffs.isEmpty {
+            call.diffs = diffs
+            call.areChangesCut = Self.cutsDiffs(update)
+        }
         if let locations = update["locations"] as? [[String: Any]] {
             call.paths = locations.prefix(20).compactMap { $0["path"] as? String }.map { String($0.prefix(1024)) }
         }
@@ -1038,6 +1042,13 @@ public actor ACPClient: AgentChatClient {
         }
         toolCalls[id] = call
         return call
+    }
+
+    private nonisolated static func cutsDiffs(_ update: [String: Any]) -> Bool {
+        let all = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
+        return all.count > AgentChatToolCall.maxDiffs || all.contains { diff in
+            ["oldText", "newText"].contains { ((diff[$0] as? String)?.count ?? 0) > AgentChatToolCall.maxDiffCharacters }
+        }
     }
 
     private nonisolated static func diffs(_ update: [String: Any]) -> [AgentChatDiff] {

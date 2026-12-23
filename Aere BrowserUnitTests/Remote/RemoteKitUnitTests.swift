@@ -335,6 +335,8 @@ final class RemoteStreamUnitTests: XCTestCase {
         for index in long.entries.indices { long.entries[index].text = String(repeating: "a", count: 300 * 1024) }
         XCTAssertEqual(long.ending(5).entries.count, 1, "long ones: fewer, the newest always")
         XCTAssertEqual(long.ending(120).entries.count, 3, "more on request")
+        XCTAssertEqual(long.ending(.max).entries.count, 10, "a number from outside ends nothing")
+        XCTAssertEqual(long.ending(.min).entries.count, 1)
     }
 
     func testARunningClockIsNoNews() {

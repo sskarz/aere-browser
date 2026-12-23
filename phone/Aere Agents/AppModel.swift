@@ -54,6 +54,9 @@ final class AppModel {
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
         macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, name: UIDevice.current.name))
         if UserDefaults.standard.bool(forKey: "demo") { demo = PhoneDemo.macs() }
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "page") { Task { await show(name) } }
+        #endif
         Task { [weak self] in
             var isFirst = true
             for await _ in NWPathMonitor() {
@@ -108,6 +111,26 @@ final class AppModel {
         demo = nil
         macs.wake()
     }
+
+    #if DEBUG
+    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen.
+    private func show(_ name: String) async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let link = shown.links.first, let project = link.projects.first else {
+            if name == "setUp" { sheet = .setUp }
+            return
+        }
+        switch name {
+        case "project": path = [.project(mac: link.id, project.id)]
+        case "chat": if let thread = project.threads.first { path = [.chat(mac: link.id, project: project.id, thread.id)] }
+        case "ask", "question": if let need = shown.needs.first(where: { ($0.project.id == project.id) == (name == "ask") }) { open(need) }
+        case "write": sheet = .write(to: nil)
+        case "setUp": sheet = .setUp
+        case "macs": sheet = .macs
+        default: break
+        }
+    }
+    #endif
 
     func open(_ need: PhoneNeed) { path.append(.ask(mac: need.mac, project: need.project.id, need.thread.id)) }
 }

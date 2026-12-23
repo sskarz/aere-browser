@@ -377,7 +377,27 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var summary: String?
     /// (Your Machines) What the Mac this call runs on says it is ("Discord: send message"): only that Mac knows its projects' tools.
     public var words: String?
-    public static let maxSummaryCharacters = 200
+    /// (iPhone) The input as JSON where `detail` hasn't all of it: Codex gives its reason there, and a long one is cut.
+    public var input: String?
+    /// (iPhone) Part of what it would do is in none of these: a longer input, more files, a longer change.
+    public var isInputCut = false, areChangesCut = false
+    public static let maxSummaryCharacters = 200, maxDetailCharacters = 4096, maxInputCharacters = 64 * 1024
+    public static let maxDiffs = 8, maxDiffCharacters = 16 * 1024
+
+    /// Takes the call's input: short in `detail`, and whole in `input` where that isn't all of it.
+    mutating func take(input value: Any?) {
+        guard let whole = AgentChatText.compactJSON(value, limit: Self.maxInputCharacters + 1) else { return }
+        detail = String(whole.prefix(Self.maxDetailCharacters))
+        isInputCut = whole.count > Self.maxInputCharacters
+        input = isInputCut || whole.count <= Self.maxDetailCharacters ? nil : whole
+    }
+
+    /// Codex says why it asks: that stands in `detail`, and the input moves to `input`.
+    mutating func giveReason(_ reason: String?) {
+        guard let reason else { return }
+        if input == nil, !isInputCut { input = detail }
+        detail = String(reason.prefix(Self.maxDetailCharacters))
+    }
 
     public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,
                 diffs: [AgentChatDiff] = [], paths: [String] = [], summary: String? = nil) {
@@ -440,11 +460,11 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
         self.form = form
     }
 
-    /// A question as a request: a choice per option, then Skip.
     /// (iPhone, 2026-12-23) What each agent client puts in the ids of its questions. A count alone starts again with every
     /// agent, and an answer that comes late from another device would then land on another question.
     static func newRun() -> String { String(UUID().uuidString.prefix(8)).lowercased() }
 
+    /// A question as a request: a choice per option, then Skip.
     public static func asking(_ question: AgentChatQuestion, id: String, form: String? = nil) -> AgentChatPermissionRequest {
         var options = question.options.enumerated().map { index, option in
             Option(id: "choice.\(index)", name: option.label, kind: "answer")

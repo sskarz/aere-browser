@@ -30,9 +30,11 @@ extension RemoteChat {
     /// Only the newest `most` entries, for a phone. The host's changes still fit it: `apply` knows how many are missing.
     /// Fewer where they are long; the more is asked for, the longer it may be, so that asking for more always gives more.
     nonisolated public func ending(_ most: Int) -> RemoteChat {
+        // The number comes from the other device.
+        let most = min(max(1, most), 10_000)
         let maxBytes = min(RemoteWire.maxChatBytes, RemoteWire.maxEndingBytes * max(1, most / RemoteWire.endingEntries))
         var count = 0, bytes = 0
-        for entry in entries.suffix(max(1, most)).reversed() {
+        for entry in entries.suffix(most).reversed() {
             bytes += entry.roughBytes
             if bytes > maxBytes, count > 0 { break }
             count += 1
@@ -156,7 +158,7 @@ extension RemoteTool {
 
     nonisolated var roughBytes: Int {
         var bytes = 120
-        for part in [title, words, detail, output, summary] { bytes += part?.utf8.count ?? 0 }
+        for part in [title, words, detail, output, summary, input] { bytes += part?.utf8.count ?? 0 }
         for path in paths ?? [] { bytes += path.utf8.count + 4 }
         for change in changes ?? [] {
             for part in [change.path, change.old, change.new] { bytes += 20 + (part?.utf8.count ?? 0) }
@@ -175,6 +177,8 @@ extension RemoteChatState {
         if let ask = state.ask, ask.tool.roughBytes > RemoteWire.maxAskBytes {
             state.ask?.tool.title = RemoteWire.clipped(ask.tool.title, to: 1_000)
             state.ask?.tool.changes = nil
+            state.ask?.tool.input = nil
+            state.ask?.tool.isCut = true
             state.ask?.tool.detail = "This is too long to show here. Read and answer it on that Mac."
             state.ask?.options = []
         }

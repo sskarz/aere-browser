@@ -134,6 +134,9 @@ private struct ConnectView: View {
             }
         }
         .sensoryFeedback(.success, trigger: link.isAdded)
+        // The person walks over to the Mac meanwhile.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: code) { if let code { AccessibilityNotification.Announcement("The number is \(code)").post() } }
     }
 }

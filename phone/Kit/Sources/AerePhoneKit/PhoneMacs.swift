@@ -17,12 +17,21 @@ public final class PhoneMacs {
     /// Nil: nothing is kept.
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private var isAwake = false
+    /// The one being set up, not in `links` yet: it comes and goes with the app too.
+    @ObservationIgnored private weak var newcomer: PhoneLink?
+    /// What was kept couldn't be read (a newer version wrote it?): it isn't written over until a Mac is added.
+    @ObservationIgnored private var isUnread = false
+    private var all: [PhoneLink] { links + [newcomer].compactMap { link in link.flatMap { new in links.contains { $0 === new } ? nil : new } } }
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     public init(file: URL?, world: PhoneWorld) {
         self.file = file
         self.world = world
-        let macs = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? Self.decoder.decode([PhoneMac].self, from: $0) } ?? []
+        let data = file.flatMap { try? Data(contentsOf: $0) }
+        // Each by itself: one that can't be read doesn't take the others with it.
+        let read = data.flatMap { try? Self.decoder.decode([Kept].self, from: $0) }
+        let macs = read?.compactMap(\.mac) ?? []
+        isUnread = data == nil ? file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false : macs.count != read?.count
         links = macs.map { PhoneLink($0, world: world) }
         links.forEach(follow)
     }
@@ -32,6 +41,11 @@ public final class PhoneMacs {
         file = nil
         self.world = world
         links = macs.map { PhoneLink($0, world: world) }
+    }
+
+    private struct Kept: Decodable {
+        var mac: PhoneMac?
+        init(from decoder: any Decoder) throws { mac = try? PhoneMac(from: decoder) }
     }
 
     private static let encoder: JSONEncoder = {
@@ -52,23 +66,23 @@ public final class PhoneMacs {
 
     public func wake() {
         isAwake = true
-        links.forEach { $0.wake() }
+        all.forEach { $0.wake() }
     }
 
     public func sleep() {
         isAwake = false
-        links.forEach { $0.sleep() }
+        all.forEach { $0.sleep() }
         saveNow()
     }
 
     /// Before the app leaves: up to `seconds` for what the person just pressed to arrive.
     public func finishPresses(within seconds: Double) async {
         let end = Date().addingTimeInterval(seconds)
-        while links.contains(where: \.hasPresses), Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
+        while !Task.isCancelled, links.contains(where: \.hasPresses), Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     /// The phone is on another network.
-    public func check() { if isAwake { links.forEach { $0.check() } } }
+    public func check() { if isAwake { all.forEach { $0.check() } } }
 
     // MARK: Adding and removing
 
@@ -77,6 +91,7 @@ public final class PhoneMacs {
         RemoteSetupLink.read(text).map { setup in
             let link = PhoneLink(setUp: setup, world: world)
             link.onAdded = { [weak self, weak link] in if let link { self?.add(link) } }
+            newcomer = link
             link.wake()
             return link
         }
@@ -87,6 +102,8 @@ public final class PhoneMacs {
         let place = links.firstIndex { $0.mac.host == link.mac.host } ?? links.count
         if place < links.count { forget(links.remove(at: place)) }
         links.insert(link, at: place)
+        newcomer = nil
+        isUnread = false
         follow(link)
         saveNow()
     }
@@ -94,6 +111,7 @@ public final class PhoneMacs {
     /// Takes it off this phone. That Mac still lists the phone until it is removed there.
     public func remove(_ link: PhoneLink) {
         links.removeAll { $0 === link }
+        isUnread = false
         forget(link)
         saveNow()
     }
@@ -122,7 +140,7 @@ public final class PhoneMacs {
     private func saveNow() {
         saving?.cancel()
         saving = nil
-        guard let file, let data = try? Self.encoder.encode(links.map(\.mac)) else { return }
+        guard !isUnread, let file, let data = try? Self.encoder.encode(links.map(\.mac)) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(iOS)
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

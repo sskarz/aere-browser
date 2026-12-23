@@ -34,15 +34,18 @@ public struct PhoneAsk: Equatable, Sendable {
     /// Something was left out of `allow`.
     public var hasMoreOnTheMac = false
 
-    /// Where AereAgentKit cuts what an agent sends (`AgentChatText.line`, and a call's input). A cut just after a word loses
-    /// the space too.
-    static let titleLimit = 299, inputLimit = 4_096
+    /// Where the Mac cuts a title (`AgentChatText.line`); a cut just after a word loses the space too. What else it cuts it says
+    /// itself (`RemoteTool.isCut`).
+    static let titleLimit = 299
 
     public init(_ ask: RemoteAsk, mac: String) {
         let tool = ask.tool
         let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        var input = Self.object(detail)
+        // With a reason in `detail` (Codex), the input stands apart.
+        let whole = (tool.input ?? tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var input = Self.object(whole)
+        let reason = tool.input != nil && Self.object(detail) == nil && !Self.looksLikeJSON(detail) ? detail : ""
         let kind = tool.kind.lowercased()
         (verb, lead) = switch kind {
         case "execute": ("run this", "It will run exactly this on \(mac)")
@@ -54,18 +57,20 @@ public struct PhoneAsk: Equatable, Sendable {
         case "fetch": ("open this", "It will open this from \(mac)")
         default: ("do this", "It asks \(mac) for exactly this")
         }
-        why = (tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        isCut = tool.isCut == true
+        why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
 
         // The input has the command as it is; the title may be a shortened one.
         let command = kind == "execute" ? Self.command(in: input) : nil
         if let command {
             parts.append(.code(PhoneText.visible(command)))
-            input?["command"] = nil
+            for name in Self.commandNames { input?[name] = nil }
             input?["description"] = nil
             if !Self.folded(command).hasPrefix(Self.folded(title)), !title.isEmpty { parts.append(.note("It calls this: " + PhoneText.visible(title))) }
         } else {
             if !title.isEmpty { parts.append(.code(PhoneText.visible(tool.words.map { $0 + "\n" + title } ?? title))) }
-            isCut = title.count >= Self.titleLimit
+            // A shell's command only in the title has lost its line breaks there: "a # b" may be two lines.
+            if title.count >= Self.titleLimit || (kind == "execute" && input == nil) { isCut = true }
         }
         for change in tool.changes ?? [] {
             let lines = PhoneDiffLine.lines(old: change.old, new: change.new).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
@@ -76,13 +81,13 @@ public struct PhoneAsk: Equatable, Sendable {
             let shown: Set<String> = tool.changes?.isEmpty == false ? ["old_string", "new_string", "content", "file_path", "edits", "patch"] : []
             let lines = input.keys.sorted().filter { !shown.contains($0) }.map { "\($0): \(Self.text(input[$0]))" }
             if !lines.isEmpty { parts.append(command == nil ? .code(PhoneText.visible(lines.joined(separator: "\n"))) : .note("Also: " + PhoneText.visible(lines.joined(separator: ", ")))) }
-        } else if !detail.isEmpty, !["{}", "[]", "null", "\"\""].contains(detail), detail != title {
-            // Codex puts its reason here.
-            parts.append(.note(PhoneText.visible(detail)))
+        } else if !whole.isEmpty, !["{}", "[]", "null", "\"\""].contains(whole), whole != title {
+            // Codex puts its reason here when it changes files.
+            parts.append(.note(PhoneText.visible(whole)))
+            // JSON that can't be read was cut in the middle.
+            if whole.hasPrefix("{"), Self.looksLikeJSON(whole) { isCut = true }
         }
-        // Cut in the middle, JSON can't be read any more, and it is as long as it may get.
-        if detail.count >= Self.inputLimit - 1 { isCut = true }
-        if parts.isEmpty { isCut = true }
+        if parts.isEmpty || (kind == "edit" && input == nil && tool.changes?.isEmpty != false) { isCut = true }
 
         let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         allow = isCut ? [] : usable.filter { $0.kind == "allow_once" }
@@ -90,15 +95,21 @@ public struct PhoneAsk: Equatable, Sendable {
         hasMoreOnTheMac = isCut || ask.options.contains { $0.kind.hasPrefix("allow") && $0.kind != "allow_once" }
     }
 
+    private static let commandNames = ["command", "cmd", "CommandLine"]
+    private static func looksLikeJSON(_ text: String) -> Bool { text.hasPrefix("{") || text.hasPrefix("[") }
+
     private static func object(_ text: String) -> [String: Any]? {
         guard text.hasPrefix("{"), text.hasSuffix("}") else { return nil }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
     }
 
     private static func command(in input: [String: Any]?) -> String? {
-        if let text = input?["command"] as? String { return text.isEmpty ? nil : text }
+        // Two of them: it isn't clear which one runs, so all of the input is shown.
+        let given = commandNames.compactMap { input?[$0] }
+        guard given.count == 1 else { return nil }
+        if let text = given[0] as? String { return text.isEmpty ? nil : text }
         // ["bash", "-lc", "…"]: each part apart, so that none hides in another.
-        return (input?["command"] as? [String]).flatMap { $0.isEmpty ? nil : $0.map { $0.contains(" ") ? "\u{201C}\($0)\u{201D}" : $0 }.joined(separator: " ") }
+        return (given[0] as? [String]).flatMap { $0.isEmpty ? nil : $0.map { $0.contains(" ") ? "\u{201C}\($0)\u{201D}" : $0 }.joined(separator: " ") }
     }
 
     private static func text(_ value: Any?) -> String {
