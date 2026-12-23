@@ -500,7 +500,7 @@ nonisolated enum FilterListConverter {
         var genericHidingOmitted = 0
         /// (Page speed) Shards (by hash) that hold only site-specific hiding rules (`siteHidingDomains(of:)`), with every
         /// domain their rules name. A page whose address can't be on any of them doesn't need the shard
-        /// (`FilterListManager.applyBlocking`). Not in the plan cache: a placeholder plan attaches every shard.
+        /// (`FilterListManager.blockingLists`). In the plan cache too, so it holds from the first page after a launch.
         var siteHidingDomains: [String: Set<String>] = [:]
         var ruleCount: Int { shards.reduce(0) { $0 + $1.count } }
     }

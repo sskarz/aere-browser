@@ -688,19 +688,48 @@ nonisolated enum ExtendedCssEngine {
           }
           const target = document.documentElement || document;
           if (target && typeof MutationObserver !== 'undefined') {
-            let scheduled = false;
-            const obsOpts = { childList: true, subtree: true, characterData: true };
-            const obs = new MutationObserver(() => {
-              if (scheduled) return;
-              scheduled = true;
-              setTimeout(() => {
-                scheduled = false;
-                obs.disconnect();
-                try { runAll(); } catch (e) {}
-                try { obs.observe(document.documentElement || document, obsOpts); } catch (e) {}
-              }, 0);
-            });
+            // (Page speed 2026-12-18) Re-running every procedural selector over the whole document after each mutation
+            // batch kept busy pages (maps, feeds) re-querying all the time. Now:
+            // • only style rules: the observer just puts the style element back if the page removed or emptied it, from
+            //   a timer (a page that removes it again from its own observer would otherwise never leave this turn);
+            // • procedural rules: at most one run per animation frame, spaced by 8x the last run's cost (a run costing
+            //   4 ms waits >= 32 ms), 1 s at most, and none in a hidden tab (no frames) until it is shown, except once
+            //   when it has loaded so that its first view is clean;
+            // • text changes are watched only when a rule looks at text (:has-text / :contains).
+            if (procRules.length === 0) {
+              if (plainCss.length === 0) return;
+              let restoring = false;
+              const keep = new MutationObserver(() => {
+                if (restoring) return;
+                restoring = true;
+                setTimeout(() => { restoring = false; try { injectPlainStyle(); } catch (e) {} }, 50);
+              });
+              keep.observe(target, { childList: true, subtree: true });
+              return;
+            }
+            const watchesText = procRules.some((r) => /:(has-text|contains|-abp-contains)\\(/i.test(r.selector));
+            const obsOpts = { childList: true, subtree: true, characterData: watchesText };
+            const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 16);
+            let pending = false, lastEnd = 0, lastCost = 0;
+            let obs = null;
+            const run = () => {
+              pending = false;
+              if (obs) { obs.disconnect(); }
+              const began = performance.now();
+              try { runAll(); } catch (e) {}
+              lastEnd = performance.now();
+              lastCost = lastEnd - began;
+              try { obs.observe(document.documentElement || document, obsOpts); } catch (e) {}
+            };
+            const schedule = () => {
+              if (pending) return;
+              pending = true;
+              const wait = lastEnd + Math.min(1000, lastCost * 8) - performance.now();
+              if (wait > 1) { setTimeout(() => raf(run), wait); } else { raf(run); }
+            };
+            obs = new MutationObserver(schedule);
             obs.observe(target, obsOpts);
+            window.addEventListener('load', () => { if (document.hidden) run(); }, { once: true });
           }
         })();
         """

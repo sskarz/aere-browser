@@ -286,6 +286,129 @@ extension ContentBlockingE2ETests {
         XCTAssertEqual(worldTitle, "ExtendedCss Page Done")
     }
 
+    /// (Page speed 2026-12-18) The procedural-selector script runs at most once per frame and backs off on busy pages
+    /// instead of re-running after every mutation batch; hiding must still keep up: a feed that keeps adding sponsored
+    /// items, an item whose text node changes into an ad's, a page that keeps mutating, and (style rules only, on the
+    /// other host) a page that removes the injected style element.
+    func testExtendedCssKeepsUpWithFeedsTextChangesAndRemovedStyles() async throws {
+        _ = launch()
+        registerLists()
+        fixtureServer.registerRoute("/engine/extcss-feed") { _ in
+            .html("""
+            <!doctype html>
+            <html><head><meta charset="utf-8"><title>Feed</title></head>
+            <body>
+              <div id="feed"><div class="item" id="flip"><span id="flip-text">Organic</span></div></div>
+              <div id="busy"></div>
+              <div id="results">PENDING</div>
+              <script>
+                const feed = document.getElementById('feed');
+                let n = 0;
+                const add = setInterval(() => {
+                  for (let k = 0; k < 3; k++) {
+                    const d = document.createElement('div');
+                    d.className = 'item';
+                    d.id = 'i' + n;
+                    d.innerHTML = '<span>' + (n % 5 === 0 ? 'Sponsored' : 'Post') + ' ' + n + '</span>';
+                    feed.appendChild(d);
+                    n += 1;
+                  }
+                  if (n >= 60) clearInterval(add);
+                }, 25);
+                // A busy page: one non-matching node replaced every 4 ms for 1.5 s.
+                const busy = document.getElementById('busy');
+                const churn = setInterval(() => { busy.textContent = String(Math.random()); }, 4);
+                setTimeout(() => clearInterval(churn), 1500);
+                // Only the text node changes (characterData), no node is added.
+                setTimeout(() => { document.getElementById('flip-text').firstChild.data = 'Sponsored now'; }, 700);
+                setTimeout(() => {
+                  const items = Array.from(document.querySelectorAll('.item'));
+                  const shown = (el) => getComputedStyle(el).display !== 'none';
+                  const res = {
+                    count: items.length,
+                    adsShown: items.filter((el) => /Sponsored/.test(el.textContent) && shown(el)).map((el) => el.id),
+                    postsHidden: items.filter((el) => !/Sponsored/.test(el.textContent) && !shown(el)).map((el) => el.id),
+                    flip: getComputedStyle(document.getElementById('flip')).display
+                  };
+                  document.getElementById('results').textContent = JSON.stringify(res);
+                  document.title = 'Feed Done';
+                }, 2200);
+              </script>
+            </body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/engine/extcss-style-only") { _ in
+            .html("""
+            <!doctype html>
+            <html><head><meta charset="utf-8"><title>Style only</title></head>
+            <body>
+              <div id="target" class="style-only-target">styled</div>
+              <div id="results">PENDING</div>
+              <script>
+                setTimeout(() => { const s = document.getElementById('aere-extcss-style'); if (s) s.remove(); }, 300);
+                setTimeout(() => {
+                  document.getElementById('results').textContent = getComputedStyle(document.getElementById('target')).color;
+                  document.title = 'Style only Done';
+                }, 900);
+              </script>
+            </body></html>
+            """)
+        }
+        // A page that polices its <style> elements from its own observer: Aere's must not fight it within one turn.
+        fixtureServer.registerRoute("/engine/extcss-style-fight") { _ in
+            .html("""
+            <!doctype html>
+            <html><head><meta charset="utf-8"><title>Style fight</title></head>
+            <body>
+              <div class="style-only-target">styled</div>
+              <script>
+                const drop = () => { const s = document.getElementById('aere-extcss-style'); if (s) s.remove(); };
+                new MutationObserver(drop).observe(document.documentElement, { childList: true, subtree: true });
+                drop();
+                setTimeout(() => { document.title = 'Style fight Done'; }, 500);
+              </script>
+            </body></html>
+            """)
+        }
+        let feedList = """
+        [Adblock Plus 2.0]
+        127.0.0.1#?#div.item:has-text(Sponsored)
+        localhost##.style-only-target:style(color: rgb(1, 2, 3) !important;)
+        """
+        serve(list1, feedList, etag: "\"feed1\"", lastModified: nil)
+        serve(list2, Self.easyPrivacy, etag: "\"p1\"", lastModified: nil)
+
+        let services = try services()
+        let browser = try browser
+        try workspace.contentBlocking.setFilterListsEnabled(true)
+        let active = await waitForActiveLists(services)
+        XCTAssertTrue(active)
+
+        try await scenario("feed, busy page and a text-only change") {
+            let tab = browser.openTab(url: fixtureURL("/engine/extcss-feed"))
+            let done = await waitUntil(timeout: 10) { tab.state.title == "Feed Done" && !tab.state.isLoading }
+            XCTAssertTrue(done)
+            let jsonText = try await text("#results", in: tab) ?? "{}"
+            let res = (try? JSONSerialization.jsonObject(with: Data(jsonText.utf8))) as? [String: Any] ?? [:]
+            XCTAssertEqual(res["count"] as? Int, 61)
+            XCTAssertEqual(res["adsShown"] as? [String], [], "every sponsored feed item is hidden")
+            XCTAssertEqual(res["postsHidden"] as? [String], [], "no ordinary post is hidden")
+            XCTAssertEqual(res["flip"] as? String, "none", "a text node that turns into an ad's is noticed")
+        }
+        try await scenario("style rules only: a removed style element comes back") {
+            let tab = browser.openTab(url: fixtureURL("/engine/extcss-style-only", secondary: true))
+            let done = await waitUntil(timeout: 10) { tab.state.title == "Style only Done" && !tab.state.isLoading }
+            XCTAssertTrue(done)
+            let color = try await text("#results", in: tab)
+            XCTAssertEqual(color, "rgb(1, 2, 3)")
+        }
+        try await scenario("style rules only: a page that keeps removing the style element doesn't freeze") {
+            let tab = browser.openTab(url: fixtureURL("/engine/extcss-style-fight", secondary: true))
+            let done = await waitUntil(timeout: 10) { tab.state.title == "Style fight Done" }
+            XCTAssertTrue(done)
+        }
+    }
+
     func testRemoveParamCleansNavigationsAndRespectsAllowlists() async throws {
         _ = launch()
         // (Privacy round 2026-12-10) This test is about the filter lists' `$removeparam` and the per-site blocking

@@ -322,6 +322,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func wake() {
         guard webView == nil, !isClosed, let engine else { return }
+        if savedInteractionState != nil || state.url != nil { state.wokeFromSleep = true }
         installWebView(configuration: engine.makeConfiguration(for: self))
         // (Learn Aere) A practice page is written by the app; WebKit would ask the network for its saved one.
         if let url = state.url, PracticePage.isPractice(url, profileID: profile.id) {

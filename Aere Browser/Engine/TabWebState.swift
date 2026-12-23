@@ -267,6 +267,8 @@ final class TabWebState {
     var usesCertificateException = false
     /// No live web content: restored at launch and not selected yet, or hibernated to save memory.
     var isHibernated = false
+    /// `wake()` gave a restored or hibernated tab its page back (selecting such a tab wakes it before it is shown).
+    var wokeFromSleep = false
     /// Media on the page (nil when it has none). Cleared when a new document commits.
     var media: MediaState?
     /// (M13a) The person muted the tab: from its row or tile, the media card or the miniplayer (WebKit page mute: every
