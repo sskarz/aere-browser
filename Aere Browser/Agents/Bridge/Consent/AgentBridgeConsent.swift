@@ -184,7 +184,7 @@ final class AgentBridgeConsent {
     private func host() -> BrowserWindowController? {
         let app = AereAppController.shared
         if let current = app.currentBrowser, !current.isIncognito, current.window != nil { return current }
-        if let other = app.browserControllers.first(where: { !$0.isIncognito && $0.window != nil }) { return other }
+        if let other = app.openBrowserControllers.first(where: { !$0.isIncognito && $0.window != nil }) { return other }
         return app.openBrowserWindow()
     }
 

@@ -415,7 +415,10 @@ final class AgentGrantPresenter {
     /// which agent and site. A question a page asks by itself, with no agent at work, stays with its tab: a page
     /// can't put questions over the person's own.
     private func controller(for next: Pending) -> BrowserWindowController? {
-        let controllers = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito && $0 !== closing }
+        // (Your Machines, step 3) A window that is put away only when no open one will do: the person wouldn't see the card.
+        let all = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito && $0 !== closing }
+        let open = all.filter { $0.putAway == nil }
+        let controllers = open.isEmpty ? all : open
         let home = homeController(for: next.tab, among: controllers)
         guard next.from != .page else { return home }
         let windows = AgentSessionManager.shared.windows

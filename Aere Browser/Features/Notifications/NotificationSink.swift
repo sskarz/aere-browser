@@ -129,7 +129,9 @@ final class SystemNotificationSink: NSObject, NotificationSink, UNUserNotificati
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 // (#936) An extension's notification goes to its extension; anything else is a website's.
-                if isDefaultAction, !ExtensionNotificationRouting.activate(userInfo: info) {
+                // An agent's question has its chat to go to.
+                if isDefaultAction, !ExtensionNotificationRouting.activate(userInfo: info),
+                   !KeepWorkingActions.shared.follow(note: info[SystemAgentAttentionSystem.noteKey]) {
                     SystemNotificationSink.shared.onActivate?(info)
                 }
                 completionHandler()

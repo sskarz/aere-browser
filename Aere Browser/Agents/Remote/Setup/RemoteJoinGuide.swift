@@ -385,7 +385,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         let projects = link?.projects != nil && count == 0 ? "It has no projects yet. Make one there and it shows up in your sidebar here."
             : "Its projects are in your sidebar now, on the Agents side."
         view.show([RemoteGuideText("\(name) is ready", .title, identifier: "aere.guide.join.done"), RemoteGuideText(projects),
-                   RemoteGuideText("Close this laptop whenever you like. \(name) keeps working while Aere is open there.")], close: "Done")
+                   RemoteGuideText("Close this laptop whenever you like. \(name) keeps working.")], close: "Done")
     }
 }
 

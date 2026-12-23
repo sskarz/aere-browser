@@ -30,6 +30,7 @@ extension BrowserWindowController {
     func installRemoteProjects() {
         guard !isIncognito else { return }
         RemoteHost.shared.windowsChanged()
+        rootView.chatControls = { [weak self] in self?.chatControlsOnCard ?? [] }
         let section = rootView.sidebar.projectSection
         section.onOpenRemoteProject = { [weak self] machine, project in self?.openRemoteProject(project, on: machine) }
         section.onMachine = { [weak self] machine in self?.machinePressed(machine) }
@@ -40,12 +41,35 @@ extension BrowserWindowController {
         remote.observer = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow else { return }
-                // Its Mac was taken off the list.
-                if let open = self.remote.open, RemoteMachines.shared.machine(open.machine) == nil { self.leaveRemoteProject() }
+                if let open = self.remote.open, RemoteMachines.shared.machine(open.machine) == nil {
+                    if let again = RemoteMachines.shared.successors[open.machine], RemoteMachines.shared.machine(again) != nil {
+                        // It was set up again: the same project, over the new connection.
+                        self.remote.open = .init(machine: again, project: open.project, thread: open.thread)
+                        self.remote.view?.show(self.remote.open)
+                    } else {
+                        // It was taken off the list.
+                        self.leaveRemoteProject()
+                    }
+                }
                 self.reloadSidebar()
                 if self.isShowingRemoteProject { self.remote.view?.refresh() }
             }
         }
+    }
+
+    /// What the person presses in the chats on the page card (message box, questions), in the root view's coordinates: a notice
+    /// at the card's bottom stands above it.
+    var chatControlsOnCard: [NSRect] {
+        guard isShowingAgentChat else { return [] }
+        // Where they are now, also in the pass that moves them.
+        rootView.container.layoutSubtreeIfNeeded()
+        var parts: [(view: NSView, rect: NSRect)] = []
+        if isShowingRemoteProject {
+            for chat in [remotePage.coordinator, remotePage.thread] { parts.append((chat, chat.controlsRect)) }
+        } else if hasAgentPaneController {
+            for pane in [agentPaneController.view, agentPaneController.threadPane?.view].compactMap({ $0 }) { parts.append((pane, pane.controlsRect)) }
+        }
+        return parts.filter { $0.view.window === window && !$0.view.isHiddenOrHasHiddenAncestor }.map { $0.view.convert($0.rect, to: rootView) }
     }
 
     func openRemoteProject(_ project: UUID, on machine: UUID, thread: UUID? = nil) {
@@ -81,7 +105,7 @@ extension BrowserWindowController {
         let view = RemoteProjectView(frame: .zero)
         view.onOpenLink = { [weak self] url in
             guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
-            if scheme == "mailto" { NSWorkspace.shared.open(url) } else { self?.openTab(url: url, inBackground: false) }
+            if scheme == "mailto" { NSWorkspace.shared.open(url) } else { self?.openRemoteLink(url) }
         }
         view.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .problem) }
         view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
@@ -92,6 +116,23 @@ extension BrowserWindowController {
         }
         remote.view = view
         return view
+    }
+
+    /// A link in a chat of another Mac. "localhost:3000" there is a site of that Mac's.
+    private func openRemoteLink(_ url: URL) {
+        guard let machine = remote.open?.machine else {
+            openTab(url: url, inBackground: false)
+            return
+        }
+        Task { @MainActor [weak self] in
+            let answer = await RemotePages.shared.open(url, from: machine)
+            guard let self, !self.isClosingWindow else { return }
+            switch answer {
+            case .asItIs: self.openTab(url: url, inBackground: false)
+            case .open(let moved): self.openTab(url: moved, inBackground: false)
+            case .problem(let words): self.rootView.pageNotice.show(words, kind: .problem)
+            }
+        }
     }
 
     /// The window is closing.

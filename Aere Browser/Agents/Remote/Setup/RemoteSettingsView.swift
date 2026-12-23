@@ -5,8 +5,9 @@
 //  (Your Machines, step 1, 2026-12-22) Settings ▸ Your Machines (`aere.settings.page.machines`).
 //    `aere.settings.machines.machine.<n>`, `.options.<n>`     a Mac whose projects open here, and its menu
 //    `aere.settings.machines.add`                             "Add a Machine…": the setup guide
+//    `aere.settings.machines.pages`                           "Open their pages here", once there is a machine
 //    `aere.settings.machines.setUp`                           "Set Up This Mac…": the guide's other half
-//    `aere.settings.machines.shares`, `.awake`                the switches of this Mac
+//    `aere.settings.machines.keepWorking`, `.shares`, `.awake`  the switches of this Mac
 //    `aere.settings.machines.asking`, `.allow`, `.deny`       a Mac that is asking now
 //    `aere.settings.machines.device.<n>`, `.remove.<n>`       the Macs that were allowed
 //
@@ -21,6 +22,7 @@ final class RemoteSettingsView: SettingsFormView {
     private var askingGroup: SettingsGroupView!
     private var askingRow: SettingsRowView!
     private(set) var addRow: SettingsRowView!
+    private var pagesRow: SettingsRowView!
     private(set) var machineRows: [SettingsRowView] = []
     private(set) var deviceRows: [SettingsRowView] = []
     private var machines: [UUID] = []
@@ -37,6 +39,11 @@ final class RemoteSettingsView: SettingsFormView {
             }]),
             notes: [SettingsNote { Self.unlessAgentsAreOff("A guide shows what you need. No Aere account.") }],
             isEnabled: { AereSettings.shared.agentsEnabled }))
+        pagesRow = rowSet.row(SettingsRowSpec(
+            label: "Open their pages here",
+            control: .toggle(identifier: "aere.settings.machines.pages", isOn: { RemotePages.shared.isOn }, set: { RemotePages.shared.set($0) }),
+            notes: [SettingsNote { "For links like localhost:3000 in their chats. The address then says which Mac it is." }],
+            isEnabled: { AereSettings.shared.agentsEnabled }))
         machinesGroup = SettingsGroupView("Machines you can open from here", [addRow])
 
         askingRow = rowSet.row(SettingsRowSpec(
@@ -46,11 +53,16 @@ final class RemoteSettingsView: SettingsFormView {
                 SettingsButtonSpec(identifier: "aere.settings.machines.allow", title: "Allow") { Self.answer(true) },
             ]),
             notes: [SettingsNote("aere.settings.machines.asking") {
-                RemoteHost.shared.asking.map { "It should show \($0.code). It can then read chats, send messages and answer questions from agents here." } ?? ""
+                RemoteHost.shared.asking.map { "It should show \($0.code). It can then read chats, send messages, answer questions from agents and open sites and servers that run here." } ?? ""
             }]))
         askingGroup = SettingsGroupView([askingRow])
 
         let thisMac = SettingsGroupView("This Mac", [
+            rowSet.row(SettingsRowSpec(
+                label: "Keep agents working when Aere is closed",
+                control: .toggle(identifier: "aere.settings.machines.keepWorking", isOn: { KeepWorking.shared.isOn }, set: { KeepWorking.shared.set($0) }),
+                notes: [SettingsNote { Self.unlessAgentsAreOff("They finish what they started. Aere\u{2019}s mark stays in the menu bar until they are done.") }],
+                isEnabled: { AereSettings.shared.agentsEnabled })),
             rowSet.row(SettingsRowSpec(
                 label: "Open this Mac\u{2019}s projects on your other devices",
                 control: .buttons([SettingsButtonSpec(identifier: "aere.settings.machines.setUp", title: "Set Up This Mac\u{2026}") { [weak self] in
@@ -60,7 +72,10 @@ final class RemoteSettingsView: SettingsFormView {
             rowSet.row(SettingsRowSpec(
                 label: "Let my other devices open this Mac\u{2019}s projects",
                 control: .toggle(identifier: "aere.settings.machines.shares", isOn: { RemoteHost.shared.isSharing }, set: { RemoteHost.shared.setSharing($0) }),
-                notes: [SettingsNote { Self.unlessAgentsAreOff("Only devices you allow, over SSH. Aere has to be open here.") }],
+                notes: [SettingsNote {
+                    Self.unlessAgentsAreOff("Only devices you allow, over SSH. " + (KeepWorking.shared.isOn
+                        ? "It works with Aere closed too. After a restart, open Aere once." : "Aere has to be open here."))
+                }],
                 isEnabled: { AereSettings.shared.agentsEnabled })),
             rowSet.row(SettingsRowSpec(
                 label: "Keep this Mac awake for them",
@@ -133,7 +148,7 @@ final class RemoteSettingsView: SettingsFormView {
                 options.menuProvider = { [weak self, weak options] in self?.menu(id, at: options) ?? NSMenu() }
                 return SettingsRowView(rowID: "aere.settings.machines.machine.\(index)", label: machine.name, notes: [SettingsText.note("")], controls: [options])
             }
-            machinesGroup.setBlocks(machineRows + [addRow])
+            machinesGroup.setBlocks(machineRows + [addRow] + (list.isEmpty ? [] : [pagesRow]))
         }
         for (row, machine) in zip(machineRows, list) {
             row.label.stringValue = machine.name

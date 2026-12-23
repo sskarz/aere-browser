@@ -110,6 +110,14 @@ final class BrowserWindow: NSWindow {
     /// made its own manager (the Edit menu asks long before any tidy exists), so the window answers itself.
     var undoManagerProvider: ((NSResponder?) -> UndoManager?)?
 
+    /// (Your Machines, step 3) The window is asked to the front, by whatever: one that was put away is told first.
+    var willComeForward: (() -> Void)?
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        willComeForward?()
+        super.makeKeyAndOrderFront(sender)
+    }
+
     override var undoManager: UndoManager? {
         undoManagerProvider?(firstResponder) ?? super.undoManager
     }

@@ -419,13 +419,17 @@ final class AereAppController {
     @ObservationIgnored weak var frontBrowserForTests: BrowserWindowController?
 
     var currentBrowser: BrowserWindowController? {
+        let open = openBrowserControllers
         if launchOptions.isXCTestHost, let front = frontBrowserForTests,
-           browserControllers.contains(where: { $0 === front }) { return front }
-        if let key = browserControllers.first(where: { $0.window?.isKeyWindow == true }) { return key }
-        if let main = browserControllers.first(where: { $0.window?.isMainWindow == true }) { return main }
-        if let last = lastActiveBrowser, browserControllers.contains(where: { $0 === last }) { return last }
-        return browserControllers.last
+           open.contains(where: { $0 === front }) { return front }
+        if let key = open.first(where: { $0.window?.isKeyWindow == true }) { return key }
+        if let main = open.first(where: { $0.window?.isMainWindow == true }) { return main }
+        if let last = lastActiveBrowser, open.contains(where: { $0 === last }) { return last }
+        return open.last
     }
+
+    /// (Your Machines, step 3) The windows the person has open: without those put away while their agents work.
+    var openBrowserControllers: [BrowserWindowController] { browserControllers.filter { $0.putAway == nil } }
 
     static func makeEngine(for options: AereLaunchOptions) -> WebKitTabEngine {
         // Each profile gets its own WKWebsiteDataStore (see WebKitTabEngine); tests use throwaway profiles
@@ -461,7 +465,7 @@ final class AereAppController {
     /// A click on a notification: the window showing tab `id` (switching it to the tab's Space) selects it and, in the
     /// app, comes forward. False when no window has that tab in its sidebar (a Peek or Little Arc page).
     func revealTab(_ id: UUID) -> Bool {
-        let candidates = browserControllers.filter { $0.workspace.items[id] != nil }
+        let candidates = (openBrowserControllers + browserControllers.filter { $0.putAway != nil }).filter { $0.workspace.items[id] != nil }
         let visible = candidates.first { controller in
             guard let item = controller.workspace.items[id] else { return false }
             return controller.workspace.isItem(item, visibleIn: controller.currentSpace)
@@ -473,8 +477,9 @@ final class AereAppController {
 
     /// Opens `url` in a new tab of a window on `profileID` (the current window when none is), brought forward.
     func openTab(_ url: URL, profileID: UUID) {
-        let controller = browserControllers.first { $0.currentSpace.profileID == profileID }
-            ?? browserControllers.first { !$0.isIncognito && $0.workspace.profile(profileID) != nil }
+        let open = openBrowserControllers.isEmpty ? browserControllers : openBrowserControllers
+        let controller = open.first { $0.currentSpace.profileID == profileID }
+            ?? open.first { !$0.isIncognito && $0.workspace.profile(profileID) != nil }
             ?? currentBrowser.flatMap { $0.isIncognito ? nil : $0 }
         guard let controller else {
             openBrowserWindow(urls: [url])
@@ -490,6 +495,7 @@ final class AereAppController {
 
     /// Under tests nothing is activated or ordered front (non-intrusive); in the app the window comes forward.
     private func bringForward(_ controller: BrowserWindowController) {
+        KeepWorking.shared.returned(controller)
         guard !launchOptions.isNonIntrusiveTesting, let window = controller.window else { return }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -646,6 +652,7 @@ final class AereAppController {
         AgentChatRemoval.finishAllForQuit()
         RemoteHost.shared.endAll(.quitting)
         RemoteMachines.shared.endAll()
+        KeepWorking.shared.takeQuestionsBack()
         endAgentsForTermination()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
         // ended (nothing writes in their copies any more), and waited for (their files go on background queues).
@@ -693,7 +700,8 @@ final class AereAppController {
     /// `closing`: that window is about to close — it is dropped if others stay open, and kept alone if it is the
     /// last one (Safari's rule). With nothing open (all closed, then quit) the saved set is left as it is.
     func saveWindowSession(closing: BrowserWindowController? = nil) {
-        guard let store, let workspace else { return }
+        // (Your Machines, step 3) A window put away earlier goes for good: it counted as closed since then.
+        guard let store, let workspace, closing?.putAway == nil else { return }
         // (M18) Windows on a hidden profile (the Agent profile) are never saved: they'd come back as normal windows.
         let open = orderedBrowserControllers.filter {
             !$0.isIncognito && $0.workspace === workspace && !workspace.isProfileHidden($0.currentSpace.profileID)
@@ -734,7 +742,7 @@ final class AereAppController {
     /// Browser windows front to back (on-screen order first, then any others).
     var orderedBrowserControllers: [BrowserWindowController] {
         let order = NSApp.orderedWindows
-        return browserControllers.enumerated().sorted { a, b in
+        return openBrowserControllers.enumerated().sorted { a, b in
             let ia = a.element.window.flatMap { order.firstIndex(of: $0) } ?? Int.max
             let ib = b.element.window.flatMap { order.firstIndex(of: $0) } ?? Int.max
             return (ia, a.offset) < (ib, b.offset)
@@ -793,6 +801,7 @@ final class AereAppController {
             }
         }
         browserControllers.append(contentsOf: restored)
+        KeepWorking.shared.windowOpened()
         if let front = restored.first, let window = front.window {
             lastActiveBrowser = front
             activeMainWindow = window
@@ -837,6 +846,11 @@ final class AereAppController {
             for url in urls { front.openTab(url: url) }
             return front
         }
+        // (Your Machines, step 3) Aere was closed and its agents worked on: the windows it had come back.
+        if let front = KeepWorking.shared.comeBack() {
+            for url in urls { front.openTab(url: url) }
+            return front
+        }
         // (M17) A window opened for links doesn't load the Space's previously selected tab: the first link replaces
         // that selection at once, and loading it too would delay the link's first paint (it stays unloaded until chosen).
         let controller = BrowserWindowController(workspace: workspace, options: launchOptions, wakesSelection: urls.isEmpty)
@@ -866,7 +880,8 @@ final class AereAppController {
             window.center()
         }
         window.isRestorable = false
-        window.orderBack(nil)
+        // (Your Machines, step 3) Aere is closed and an agent goes on: its window doesn't come up either.
+        if KeepWorking.shared.isAway { controller.putAway = .withAere } else { window.orderBack(nil) }
         return controller
     }
 
@@ -935,6 +950,7 @@ final class AereAppController {
     private func present(_ controller: BrowserWindowController, becomesMain: Bool = true,
                          beforeOrderingIn prepare: () -> Void = {}) {
         browserControllers.append(controller)
+        KeepWorking.shared.windowOpened()
         guard let window = controller.window else {
             prepare()
             return
@@ -956,7 +972,7 @@ final class AereAppController {
     /// A browser window on `workspace`, preferring the one in front.
     func browserWindow(for workspace: Workspace) -> BrowserWindowController? {
         if let current = currentBrowser, current.workspace === workspace { return current }
-        return browserControllers.last { $0.workspace === workspace }
+        return openBrowserControllers.last { $0.workspace === workspace } ?? browserControllers.last { $0.workspace === workspace }
     }
 
     // MARK: Onboarding (M8)
@@ -1125,19 +1141,7 @@ final class AereAppController {
     func browserWindowWillClose(_ controller: BrowserWindowController) {
         saveWindowSession(closing: controller)
         browserControllers.removeAll { $0 === controller }
-        // (Play-test 2026-12-13) The menu bar follows the window now in front; with none left, the page items
-        // (Reload, Print, Copy URL…) are off instead of staying on and doing nothing, and a last private window
-        // closing no longer leaves New Note switched off.
-        if let next = currentBrowser {
-            next.updatePageMenu()
-            next.updateNotesMenu()
-        } else {
-            PageMenuModel.shared.apply(pageActionsEnabled: false)
-            if NotesMenuModel.shared.isIncognito { NotesMenuModel.shared.isIncognito = false }
-        }
-        if activeMainWindow === controller.window {
-            activeMainWindow = browserControllers.last { !$0.isIncognito }?.window
-        }
+        browserWindowLeft(controller)
         PracticePage.profiles.subtract(controller.workspace.profiles.map(\.id))
         if controller.workspace.isIncognito {
             // (#361) Its private Little Arc windows go with it (they share its data store and can only open into it).
@@ -1150,10 +1154,35 @@ final class AereAppController {
             controller.workspace.shutdown()
             // (M9) The private session ends with the last incognito window: extensions' private storage goes too.
             if !browserControllers.contains(where: { $0.isIncognito && !$0.workspace.isPractice }) { contentServices?.extensions.endPrivateSession() }
-        } else if !browserControllers.contains(where: { $0.workspace === controller.workspace }) {
-            // Last window: keep the tabs (they come back next time) but free their web content.
-            controller.workspace.hibernateAll()
+        } else if !openBrowserControllers.contains(where: { $0.workspace === controller.workspace }) {
+            // Last window: keep the tabs (they come back next time) but free their web content. Not of an agent whose window is
+            // put away (Your Machines, step 3).
+            controller.workspace.hibernateAll(exceptAgents: browserControllers.contains { $0.workspace === controller.workspace })
         }
+    }
+
+    /// `controller`'s window isn't on screen any more: it closed, or it was put away (`KeepWorking`).
+    func browserWindowLeft(_ controller: BrowserWindowController) {
+        // (Play-test 2026-12-13) The menu bar follows the window now in front; with none left, the page items
+        // (Reload, Print, Copy URL…) are off instead of staying on and doing nothing, and a last private window
+        // closing no longer leaves New Note switched off.
+        if let next = currentBrowser {
+            next.updatePageMenu()
+            next.updateNotesMenu()
+        } else {
+            PageMenuModel.shared.apply(pageActionsEnabled: false)
+            if NotesMenuModel.shared.isIncognito { NotesMenuModel.shared.isIncognito = false }
+        }
+        if activeMainWindow === controller.window {
+            activeMainWindow = openBrowserControllers.last { !$0.isIncognito }?.window
+        }
+    }
+
+    /// (Your Machines, step 3) The windows beside the browser's own, when Aere is quit but stays for its agents.
+    func closeSideWindows() {
+        for littleArc in littleArcControllers { littleArc.window?.close() }
+        WebAppCenter.shared.closeWindows()
+        settingsController?.window?.close()
     }
 
     /// (Pages 2026-12-13) Quitting: every live page with a `beforeunload` handler may ask, one after the other, its tab
@@ -1313,6 +1342,7 @@ final class AereAppController {
         let wasUITesting = launchOptions.isUITesting
 
         activeMainWindow = nil
+        KeepWorking.shared.resetForTests()
         onboarding?.shutDown()
         onboarding?.window?.delegate = nil
         onboarding = nil
@@ -1516,7 +1546,7 @@ final class AereAppController {
         guard !openable.isEmpty else { return }
         // (#1401) A locked private window never takes a link (it would load, unseen, in the locked session).
         // (Learn Aere) Nor does the practice window.
-        let target = currentBrowser.map { $0.privateLock.isLocked || $0.workspace.isPractice ? browserControllers.last(where: { !$0.isIncognito }) : $0 }
+        let target = currentBrowser.map { $0.privateLock.isLocked || $0.workspace.isPractice ? openBrowserControllers.last(where: { !$0.isIncognito }) : $0 }
         if let browser = target ?? nil {
             for url in openable { browser.openTab(url: url) }
             if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
@@ -1647,10 +1677,27 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
             // (Decisions 2026-12-13) A test pressing ⌘Q gets the answer AppKit would have; the test host never quits.
             guard let hook = Self.quitAnswersForTests else { return .terminateNow }
             // A second ⌘Q while the first is asking is refused; the first one still answers (no extra answer here).
-            if controller.askPagesBeforeQuitting(reply: hook) == .terminateNow { hook(true) }
+            switch Self.askToQuit(reply: hook) {
+            case .terminateNow: hook(true)
+            // (Your Machines, step 3) No page had to be asked, and Aere stayed for its agents.
+            case .terminateCancel where KeepWorking.shared.isAway: hook(false)
+            default: break
+            }
             return .terminateCancel
         }
-        return controller.askPagesBeforeQuitting { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
+        return Self.askToQuit { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
+    }
+
+    /// (Your Machines, step 3) With agents at work and the setting on, Aere leaves the screen instead once every page agreed.
+    private static func askToQuit(reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+        let stays = KeepWorking.shared.staysWhenQuit
+        let answer = AereAppController.shared.askPagesBeforeQuitting { allowed in
+            reply(allowed && !stays)
+            if allowed, stays { KeepWorking.shared.goAway() }
+        }
+        guard answer == .terminateNow, stays else { return answer }
+        KeepWorking.shared.goAway()
+        return .terminateCancel
     }
 
     /// (Decisions 2026-12-13) Tests only: set, a real ⌘Q under the test host asks the pages as a quit does and hands the
@@ -1673,10 +1720,12 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
             controller.openBrowserWindow()
             return true
         }
+        // (Your Machines, step 3) Its windows were put away while agents worked.
+        if !controller.launchOptions.isXCTestHost, controller.onboarding == nil, KeepWorking.shared.comeBack() != nil { return true }
         if !flag && !controller.launchOptions.isXCTestHost {
             if let onboarding = controller.onboarding {
                 onboarding.window?.makeKeyAndOrderFront(nil)
-            } else if let browser = controller.browserControllers.last {
+            } else if let browser = controller.openBrowserControllers.last {
                 browser.window?.makeKeyAndOrderFront(nil)
             } else {
                 controller.openBrowserWindow()

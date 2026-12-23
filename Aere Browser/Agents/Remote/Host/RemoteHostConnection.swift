@@ -30,6 +30,8 @@ final class RemoteHostConnection {
     private var isEnded = false
     private var number = 0
     private var lastProjects: RemoteProjects?
+    /// The sites of this Mac that are open there.
+    private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
     init(host: RemoteHost, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
         self.host = host
@@ -88,6 +90,9 @@ final class RemoteHostConnection {
         case .seen(let key):
             guard watched.contains(key) else { return }
             RemoteHostActions.seen(key)
+        case .port(let stream, let message):
+            guard let device, let host, host.isStillAllowed(device) else { return }
+            ports.hear(message, on: stream)
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, let device else { return }
@@ -138,12 +143,14 @@ final class RemoteHostConnection {
         guard device != nil else { return refuse(why == .sharingOff ? .sharingOff : .notOpen) }
         send(.ended(why))
         isEnded = true
+        ports.endAll()
         close()
     }
 
     /// The socket is gone.
     func closed() {
         isEnded = true
+        ports.endAll()
         host?.closed(self)
     }
 

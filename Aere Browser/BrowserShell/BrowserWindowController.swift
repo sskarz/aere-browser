@@ -262,6 +262,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         super.init(window: window)
         window.delegate = self
         window.shortcutHandler = self
+        window.willComeForward = { [weak self] in self.map { KeepWorking.shared.returned($0) } }
         window.mouseDownObserver = { [weak self] event in self?.noteMouseDown(event) }
         window.escapeHandler = { [weak self] in
             guard let self, !self.privateLock.isLocked else { return false }
@@ -627,10 +628,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// (Pages 2026-12-13) Live tabs whose pages unload when this window closes: all of its workspace's when no other
     /// window shows that workspace (a private window's always), else none (the other window keeps them loaded).
     func tabsUnloadedByClosing() -> [WebKitTab] {
-        let others = AereAppController.shared.browserControllers.contains { $0 !== self && $0.workspace === workspace }
+        let others = AereAppController.shared.openBrowserControllers.contains { $0 !== self && $0.workspace === workspace }
         guard !others else { return [] }
         return LeavePageGate.tabsThatMayAsk(workspace.items.values.compactMap { $0.tab as? WebKitTab })
     }
+
+    /// (Your Machines, step 3) The window is off the screen though it isn't closed: its agents work on (`KeepWorking`).
+    var putAway: KeepWorking.PutAway?
 
     /// (Pages 2026-12-13) Set once every page agreed: the window closes without asking again.
     private var leavingPagesConfirmed = false
@@ -639,7 +643,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if leavingPagesConfirmed { return true }
         let tabs = tabsUnloadedByClosing()
-        guard !tabs.isEmpty else { return true }
+        guard !tabs.isEmpty else { return !KeepWorking.shared.putsAway(self) }
         guard !isAskingToLeavePages else { return false }
         isAskingToLeavePages = true
         let entries = tabs.map { tab in (tab: tab, reveal: { [weak self] in _ = self?.reveal(itemID: tab.id) }) }
@@ -647,6 +651,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return }
             self.isAskingToLeavePages = false
             guard allowed, let sender, sender.isVisible || sender.isMiniaturized else { return }
+            if KeepWorking.shared.putsAway(self) { return }
             self.leavingPagesConfirmed = true
             sender.close()
         }
@@ -1842,6 +1847,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func refreshSelection() {
+        // (Your Machines, step 3) Put away: nothing is shown or loaded until it comes back (`returnToScreen`).
+        guard putAway == nil else { return }
         defer { updatePageMenu() }
         refreshDownloadActivity()  // (2026-12-10) the listed downloads follow the profile in front
         recentTabs.noteSelected(selectedItemID)
@@ -3426,7 +3433,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowDidExitFullScreen(_ notification: Notification) {
         restoredWindowedFrame = nil
+        finishLeavingScreen()
     }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { finishLeavingScreen() }
 }
 
 // MARK: - Shortcuts
