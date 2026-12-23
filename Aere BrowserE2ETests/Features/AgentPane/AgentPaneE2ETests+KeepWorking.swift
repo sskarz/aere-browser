@@ -265,6 +265,33 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(window.isVisible)
         XCTAssertTrue(controller.agentPaneController.chat === chat)
         XCTAssertNotNil(chat.pendingPermission, "looking isn't answering")
+        let system = try XCTUnwrap(AgentAttentionSignals.system as? RecordingAgentAttentionSystem)
+        XCTAssertFalse(system.notes.contains { $0.identifier.hasPrefix("aere.keepWorking.question") }, "the person had seen it")
+    }
+
+    /// The mark's dot alone is easy to miss.
+    func testAQuestionAskedWhileClosedNotifiesOnce() async throws {
+        let rig = paneRig()
+        turnOnKeepWorking()
+        let (controller, window) = try paneWindow()
+        let (client, chat) = try await startWork(rig, controller, window)
+        window.performClose(nil)
+        _ = await waitUntil(timeout: 5) { controller.putAway != nil }
+        XCTAssertNotNil(controller.putAway)
+        client.endSlowTurn()
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        XCTAssertTrue(chat.send("[ask]", context: [], contextNames: nil))
+        let system = try XCTUnwrap(AgentAttentionSignals.system as? RecordingAgentAttentionSystem)
+        let notes = { system.notes.filter { $0.identifier.hasPrefix("aere.keepWorking.question") } }
+        _ = await waitUntil(timeout: 5) { !notes().isEmpty }
+        XCTAssertNotNil(chat.pendingPermission)
+        KeepWorking.shared.look()
+        XCTAssertEqual(notes().count, 1, "\(notes())")
+        XCTAssertTrue(notes().first?.title.hasSuffix("needs you") ?? false)
+
+        try press("aere.menuBar.needsYou")
+        XCTAssertFalse(system.currentNotes.contains { $0.hasPrefix("aere.keepWorking.question") }, "the person is there now")
+        XCTAssertNotNil(chat.pendingPermission)
     }
 
     func testTheMarkSaysWhatGoesOn() {

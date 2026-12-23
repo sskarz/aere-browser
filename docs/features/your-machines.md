@@ -30,7 +30,7 @@ Settings ▸ Your Machines ▸ Keep agents working when Aere is closed (`KeepWor
 | quits (⌘Q, the menu) | Every window leaves the screen, private ones close, Aere leaves the Dock. It quits for real 3 minutes after the last agent is done, and a notification says so. With a device allowed it stays | It quits |
 
 - **Aere's mark in the menu bar** (`KeepWorkingMark`) is there only meanwhile: how many agents work, the chats that wait for an
-  answer, Open Aere, Quit and Stop Agents.
+  answer, Open Aere, Quit and Stop Agents. A question asked meanwhile comes as a notification too.
 - **Put away, not closed.** A window owns its chats, so it stays alive off the screen (`BrowserWindowController.putAway`,
   `leaveScreen`, `returnToScreen`). It doesn't count as open: use `openBrowserControllers` for the windows the person has, and
   `browserControllers` for all of them. Its pages are unloaded as when the last window closes (they may ask first), except a page an

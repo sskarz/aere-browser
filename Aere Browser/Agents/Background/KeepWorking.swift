@@ -50,6 +50,8 @@ final class KeepWorking {
     private weak var front: BrowserWindowController?
     /// Since when a closed window, or (under `self`) Aere, has nothing to stay for.
     private var idleSince: [ObjectIdentifier: TimeInterval] = [:]
+    /// The questions asked in put-away windows, each told about once: note identifier → whether its notification went out.
+    private var questions: [String: Bool] = [:]
     private var lookPending = false
     private var idleTimer: Timer?
     private var activity: NSObjectProtocol?
@@ -161,6 +163,8 @@ final class KeepWorking {
         follow()
         window.putAway = why
         window.leaveScreen()
+        // The person saw these: only a new question is news.
+        for (note, _, _) in waitingQuestions() where questions[note] == nil { questions[note] = false }
     }
 
     /// As when the last window of a workspace closes; an agent keeps the page it works on.
@@ -299,6 +303,7 @@ final class KeepWorking {
             if !isQuiet { mark.show(next) }
         }
         holdAwake(isWanted && (now.isAny || now.isShared))
+        tellQuestions()
 
         // Closed windows whose agents are done go for good; so does Aere once the person quit and there is nothing to stay for.
         let uptime = ProcessInfo.processInfo.systemUptime
@@ -315,6 +320,33 @@ final class KeepWorking {
         guard let next = idleSince.values.map({ $0 + Self.idleTime - uptime }).filter({ $0 > 0 }).min() else { return }
         idleTimer = Timer.scheduledTimer(withTimeInterval: next + 0.05, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.look() }
+        }
+    }
+
+    /// The questions waiting in put-away windows. A project's thread says its own (`ProjectInbox.questionWaiting`), and so does a
+    /// site's card (`AgentAttentionSignals`).
+    private func waitingQuestions() -> [(note: String, chat: AgentPaneChat, request: AgentChatPermissionRequest)] {
+        ProjectSpaces.allChats.flatMap { chat -> [(note: String, chat: AgentPaneChat, request: AgentChatPermissionRequest)] in
+            guard !chat.permissionQueue.isEmpty, chat.projectSpaceID == nil || chat.isCoordinator,
+                  ProjectSpaces.controller(of: chat)?.browser?.putAway != nil else { return [] }
+            return chat.permissionQueue.map { ("aere.keepWorking.question.\(chat.projectKey.uuidString)|\($0.id)", chat, $0) }
+        }
+    }
+
+    /// The mark's dot is easy to miss: a new question comes as a notification too, which goes once it was answered or its window is back.
+    private func tellQuestions() {
+        let waiting = waitingQuestions()
+        for (note, chat, request) in waiting where questions[note] == nil {
+            let isMuted = chat.projectSpaceID.map(ProjectSpaces.isMuted) ?? false
+            questions[note] = !isMuted
+            guard !isMuted else { continue }
+            AgentAttentionSignals.system.postNote(
+                identifier: note, title: AgentAttentionCaption.singleLine("\u{201C}\(ProjectSpaces.title(of: chat))\u{201D} needs you", limit: 60),
+                body: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 100))
+        }
+        for (note, isTold) in questions where !waiting.contains(where: { $0.note == note }) {
+            questions[note] = nil
+            if isTold { AgentAttentionSignals.system.removeNote(identifier: note) }
         }
     }
 
@@ -350,6 +382,7 @@ final class KeepWorking {
         isAway = false
         hadWork = false
         idleSince = [:]
+        questions = [:]
         idleTimer?.invalidate()
         idleTimer = nil
         observers.forEach(NotificationCenter.default.removeObserver)
