@@ -17,6 +17,9 @@ Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
   premerge [--workers N] [--seconds S] [--base REF]
                                      the tests tools/e2e.sh --premerge runs: the [premerge] list, the tests this branch
                                      changes, then those nearest the change that still fit S seconds on N workers
+  shares --workers N -- <xcodebuild -only-testing / -skip-testing arguments>
+                                     divides the selected tests into N even shares by tools/e2e-times.tsv, splitting long
+                                     classes: "<share>\t<xcodebuild argument>" lines, "=<share>\t<seconds>" for each
 
 Test ids are written as <Class>/<testMethod> (no "()"), the form -only-testing takes after "Aere BrowserE2ETests/".
 """
@@ -672,6 +675,82 @@ def cmd_premerge(args):
     return 0
 
 
+# MARK: --workers
+
+TARGET = "Aere BrowserE2ETests"
+UNTIMED_SECONDS = 1.5                                 # a new test, for sharing out: about what the average test takes
+OPT_IN_CLASS_RE = re.compile(r"Real|Demo|Readme")     # skip themselves unless asked for, so they take no time
+
+
+def selectors(arguments):
+    """The -only-testing and -skip-testing values in xcodebuild arguments, in either spelling."""
+    only, skip, into = [], [], None
+    for a in arguments:
+        if into is not None:
+            into.append(a)
+            into = None
+        elif a in ("-only-testing", "-skip-testing"):
+            into = only if a == "-only-testing" else skip
+        elif a.startswith("-only-testing:"):
+            only.append(a.split(":", 1)[1])
+        elif a.startswith("-skip-testing:"):
+            skip.append(a.split(":", 1)[1])
+    return only or [TARGET], skip
+
+
+def make_shares(tests, times, only, skip, workers):
+    """[(seconds, [xcodebuild argument])], at most `workers` of them. Share 0 is "everything selected except what the
+    other shares name", so a test this file's reading of the sources missed still runs, exactly once."""
+    def within(ident, values):
+        full = "{}/{}".format(TARGET, ident)
+        return any(full == v or full.startswith(v + "/") for v in values)
+
+    by_class = defaultdict(list)
+    for ident in sorted(tests):
+        if within(ident, only) and not within(ident, skip):
+            by_class[ident.split("/")[0]].append(ident)
+    seconds = {i: times.get(i, 0.1 if OPT_IN_CLASS_RE.search(cls) else UNTIMED_SECONDS)
+               for cls, ids in by_class.items() for i in ids}
+    # Pieces of at most a third of a share: small enough to even out, few enough that classes mostly stay whole.
+    piece = max(sum(seconds.values()) / workers / 3, 20)
+    units = []       # (seconds, class, tests)
+    for cls, ids in by_class.items():
+        total = sum(seconds[i] for i in ids)
+        parts = [[0.0, []] for _ in range(min(max(int(-(-total // piece)), 1), len(ids)))]
+        for i in sorted(ids, key=lambda i: (-seconds[i], i)):
+            part = min(parts, key=lambda p: p[0])
+            part[0] += seconds[i]
+            part[1].append(i)
+        units.extend((load, cls, sorted(members)) for load, members in parts)
+    shares = [[0.0, []] for _ in range(max(min(workers, len(units)), 1))]
+    for unit in sorted(units, key=lambda u: (-u[0], u[1], u[2])):
+        share = min(shares, key=lambda s: s[0])
+        share[0] += unit[0]
+        share[1].append(unit)
+
+    def names(unit):
+        _, cls, members = unit
+        whole = len(members) == len(by_class[cls]) and any(v in (TARGET, "{}/{}".format(TARGET, cls)) for v in only)
+        return ["{}/{}".format(TARGET, i) for i in ([cls] if whole else members)]
+
+    skips = ["-skip-testing:" + v for v in skip]
+    out = [(shares[0][0], ["-only-testing:" + v for v in only] + skips
+            + ["-skip-testing:" + n for share in shares[1:] for unit in share[1] for n in names(unit)])]
+    for load, own in shares[1:]:
+        out.append((load, ["-only-testing:" + n for unit in own for n in names(unit)] + skips))
+    return out
+
+
+def cmd_shares(args):
+    only, skip = selectors(args.arguments)
+    _, tests = all_tests()
+    for n, (load, arguments) in enumerate(make_shares(tests, read_times(), only, skip, args.workers), 1):
+        print("={}\t{:.0f}".format(n, load))
+        for a in arguments:
+            print("{}\t{}".format(n, a))
+    return 0
+
+
 # MARK: Exported attachments
 
 def cmd_name_attachments(args):
@@ -756,6 +835,9 @@ def main():
     # 180 s less the unit tier (41 s), starting and collecting (about 27 s), and a margin for a busy Mac.
     m.add_argument("--seconds", type=float, default=85)
     m.add_argument("--base", default="origin/main")
+    w = sub.add_parser("shares")
+    w.add_argument("--workers", type=int, required=True)
+    w.add_argument("arguments", nargs="*")
     args = p.parse_args()
 
     if args.cmd == "expectations":
@@ -797,6 +879,8 @@ def main():
         return cmd_times(args)
     if args.cmd == "premerge":
         return cmd_premerge(args)
+    if args.cmd == "shares":
+        return cmd_shares(args)
     return 64
 
 

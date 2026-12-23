@@ -24,9 +24,10 @@
 #   tools/e2e.sh --build-only                      compile the app and tests once (build-for-testing), run nothing
 #   tools/e2e.sh --no-build ...                    run on that build (test-without-building); refuses if the sources
 #                                                  changed since, so a run never tests stale code
-#   tools/e2e.sh --workers 2 ...                   split the classes across 2 copies of the test host (XCTest parallel
-#                                                  testing, one build); default 1, at most what this Mac's memory
-#                                                  carries (3 on 16 GB, 8 on 24 GB; $AERE_E2E_MAX_WORKERS to change it)
+#   tools/e2e.sh --workers 2 ...                   run on 2 copies of the test host at once, on one build, each with
+#                                                  an even share of the tests (by the times in tools/e2e-times.tsv);
+#                                                  default 1, at most what this Mac's memory carries (3 on 16 GB, 8 on
+#                                                  24 GB; $AERE_E2E_MAX_WORKERS to change it)
 #   tools/e2e.sh --changed[=<ref>] ...             only the classes this branch touches against origin/main (or <ref>),
 #                                                  picked by tools/e2e-affected.py; for review runs, never for releases
 #   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
@@ -412,7 +413,7 @@ log="$dd/Logs/e2e/e2e-$stamp.log"
 
 echo "==> E2E slot '$name': bundle id $bundle_id, derived data $dd"
 echo "    tests: ${(j: :)${(@M)args:#-only-testing*}}"
-echo "    log: $log"
+if (( workers > 1 && ! verify )); then echo "    logs: ${log%.log}-w<worker>.log"; else echo "    log: $log"; fi
 
 # Who runs where. The caller's selection (-only-testing / -skip-testing values) decides which entries of
 # tools/e2e-expectations.txt matter for this run.
@@ -485,7 +486,7 @@ if (( workers > 1 && ! verify )); then
   for id in "${solo[@]}"; do args+=("-skip-testing:Aere BrowserE2ETests/$id"); done
 fi
 
-(( workers > 1 )) && echo "    workers: $workers copies of the test host (XCTest parallel testing)"
+(( workers > 1 )) && echo "    workers: $workers copies of the test host, each with an even share of the tests"
 
 base=(-skipPackagePluginValidation
   -project "Aere Browser.xcodeproj"
@@ -528,6 +529,66 @@ run_xcodebuild() {
     "$@" 2>&1 | tee "$out" | grep --line-buffered -E 'REAL-IMPORT |M16-METRIC |\.swift:[0-9]+(:[0-9]+)?: error: |^error: |^xcodebuild: error|Test Case .* failed|^\*\* (TEST|BUILD) |^Testing failed|^Test session results'
     rc=${pipestatus[1]}
   fi
+}
+
+# run_shares <arguments...>: --workers N. Each worker is an xcodebuild of its own on the same build, with an even share
+# of the tests by the times in tools/e2e-times.tsv (tools/e2e-support.py shares). XCTest's own parallel testing hands
+# out whole classes in its own order, so a long class that came late left the other workers idle for the last 90 s.
+# Sets rc (the first share's status that isn't 0), results and share_logs.
+share_pids=()
+share_tail=""
+stop_shares() {
+  local i
+  [[ -n "$share_tail" ]] && kill "$share_tail" 2>/dev/null
+  share_tail=""
+  (( ${#share_pids} )) || return 0
+  kill -INT "${share_pids[@]}" 2>/dev/null     # as Ctrl-C does, so each ends its test host
+  for i in {1..20}; do kill -0 "${share_pids[@]}" 2>/dev/null || break; sleep 0.5; done
+  kill -KILL "${share_pids[@]}" 2>/dev/null
+  share_pids=()
+}
+share_logs=()
+run_shares() {
+  local plan line n pid status_n
+  local xctestruns=("$dd/Build/Products/Aere Browser_"*.xctestrun(N))
+  (( ${#xctestruns} == 1 )) || { echo "error: expected one .xctestrun in $dd/Build/Products, found ${#xctestruns}; build again" >&2; rc=66; return; }
+  local -a selection others mine
+  local next=""
+  for line in "$@"; do     # the test selection goes to the planner; anything else to every xcodebuild
+    if [[ -n "$next" ]]; then selection+=("$line"); next=""; continue; fi
+    case "$line" in
+      -only-testing|-skip-testing) selection+=("$line"); next=1 ;;
+      -only-testing:*|-skip-testing:*) selection+=("$line") ;;
+      *) others+=("$line") ;;
+    esac
+  done
+  plan="$("${support[@]}" shares --workers "$workers" -- "${selection[@]}")" || { echo "error: could not share out the tests" >&2; rc=65; return; }
+  echo "    shares: $(print -r -- "$plan" | sed -n 's/^=[0-9]*\t\(.*\)/\1 s/p' | paste -sd, - | sed 's/,/, /g') expected"
+  results=(); share_logs=(); share_pids=()
+  for n in ${(f)"$(print -r -- "$plan" | sed -n 's/^=\([0-9]*\)\t.*/\1/p')"}; do
+    mine=(${(f)"$(print -r -- "$plan" | sed -n "s/^$n\t//p")"})
+    results+=("$dd/Logs/e2e/e2e-$stamp-w$n.xcresult"); share_logs+=("$dd/Logs/e2e/e2e-$stamp-w$n.log")
+    : >"${share_logs[-1]}"
+    # A shell starts background commands with Ctrl-C ignored, and stop_shares and the watchdog stop with that signal.
+    ( trap - INT
+      exec xcodebuild test-without-building -xctestrun "${xctestruns[1]}" -destination "platform=macOS" \
+        -parallel-testing-enabled NO -resultBundlePath "${results[-1]}" "${others[@]}" "${mine[@]}" \
+        >"${share_logs[-1]}" 2>&1 </dev/null ) &
+    share_pids+=($!)
+  done
+  # Failures as they happen, as in run_xcodebuild.
+  local shown='\.swift:[0-9]+(:[0-9]+)?: error: |^xcodebuild: error|Test Case .* failed'
+  (( verbose )) && shown=''
+  tail -q -n +1 -F "${share_logs[@]}" 2>/dev/null > >(grep --line-buffered -E "$shown") &
+  share_tail=$!
+  rc=0
+  for pid in "${share_pids[@]}"; do
+    wait "$pid"; status_n=$?
+    (( rc == 0 )) && rc=$status_n
+  done
+  share_pids=()
+  sleep 1                      # the last lines of the logs
+  stop_shares
 }
 
 # Build (unless --no-build), then test on that build: build-for-testing, then test-without-building. The stamp
@@ -641,7 +702,7 @@ stop_watchdog() {
 
 load_pids=()
 stop_load() { (( ${#load_pids} )) && kill "${load_pids[@]}" 2>/dev/null; load_pids=(); }
-trap 'stop_load; stop_watchdog; rm -rf "$lock"' EXIT
+trap 'stop_shares; stop_load; stop_watchdog; rm -rf "$lock"' EXIT
 
 results=()
 retry_results=()
@@ -691,15 +752,11 @@ if (( verify )); then
   fi
 else
   cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
-  # The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
-  # hands out, so a slow class still runs on one worker.
-  (( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
-                             -maximum-parallel-testing-workers "$workers")
   if (( premerge )); then
     left=$(( premerge_cap - (SECONDS - premerge_start) )); (( left < 30 )) && left=30
-    start_watchdog "$left" "$result"
+    start_watchdog "$left" "$dd/Logs/e2e/e2e-$stamp"
   fi
-  run_xcodebuild "$log" "${cmd[@]}"
+  if (( workers > 1 )); then run_shares "${args[@]}"; else run_xcodebuild "$log" "${cmd[@]}"; results=("$result"); fi
   stop_watchdog
   first_rc=$rc
   if [[ -e "$capped_flag" ]]; then
@@ -708,7 +765,6 @@ else
     exit 124
   fi
   (( premerge )) && echo "==> --premerge: $(( SECONDS - premerge_start )) s after the build"
-  results=("$result")
 
   if (( ${#solo} )); then
     solo_result="$dd/Logs/e2e/e2e-$stamp-solo.xcresult"
@@ -765,7 +821,7 @@ else
   # A pass that died outside a test (host crash, a worker that never started) can leave a readable bundle with
   # only the tests that did run; its log says so.
   broken_pass=0
-  for l in "$log" "${solo_log:-}"; do
+  for l in "$log" "${share_logs[@]}" "${solo_log:-}"; do
     [[ -n "$l" && -f "$l" ]] || continue
     grep -qE 'Early unexpected exit|never began executing tests|Test runner exited|Testing cancelled|Restarting after unexpected exit' "$l" && broken_pass=1
   done
