@@ -68,6 +68,11 @@ protocol SyncTransportOwner: AnyObject {
     func transportFoundNewer(_ records: [SyncCloudRecord])
     /// iCloud doesn't have these any more.
     func transportMissing(_ names: [String])
+    /// All of iCloud was read, and there is nothing but these: what else this Mac took for saved isn't, because the copy was
+    /// deleted and made again.
+    func transportHasOnly(_ names: Set<String>)
+    /// Something of this Mac's is in iCloud, as far as it knows.
+    var isInCloud: Bool { get }
     /// To keep with the records received so far, for the next `start`.
     func transportState(_ state: Data)
     func transportProblem(_ problem: SyncProblem?)

@@ -2,7 +2,7 @@
 
 Spaces, pinned tabs, folders, Favorites and the choices made in Settings, the same on all of a person's Macs, through their own iCloud. Off until they turn it on. Built 2026-12-22 as the first step of the plan the owner approved; the earlier design of 2026-12-10 is replaced by this page.
 
-**State:** built, and tried against real iCloud on 2026-12-23 with two copies of Aere on one Mac (CloudKit's Development database). Not tried: two real Macs, so also not pushes, and the Production database a release uses. Until a build is signed for iCloud (see [development](../development.md), "Sync"), sync isn't in Settings and nothing mentions it.
+**State:** built, and tried against real iCloud on 2026-12-23 with two copies of Aere on one Mac (CloudKit's Development database). Not tried: two real Macs, so also not pushes, the Production database a release uses, and an iCloud whose encrypted data was reset. Until a build is signed for iCloud (see [development](../development.md), "Sync"), sync isn't in Settings and nothing mentions it.
 
 ## What syncs
 

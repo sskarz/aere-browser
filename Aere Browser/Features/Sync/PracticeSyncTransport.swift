@@ -92,6 +92,9 @@ final class PracticeSyncTransport: SyncTransport {
     var batchSize = 250
     /// (Tests) Changes what arrives before it does: late, twice, in another order.
     var deliver: (([SyncCloudRecord]) -> [SyncCloudRecord])?
+    /// (Tests) A copy that was deleted and made again isn't told as deleted; everything is read again, as CloudKit does when a
+    /// change token has run out.
+    var onlyTokensRunOut = false
     /// Looks for the other copies' changes this often (nil: only when told to).
     private let interval: TimeInterval?
     private var timer: Timer?
@@ -159,11 +162,13 @@ final class PracticeSyncTransport: SyncTransport {
         let generation = cloud.generation
         if let known = place.generation, known != generation {
             place = Place(tag: 0, generation: generation)
-            return owner.transportCloudIsGone(.deleted)
+            guard onlyTokensRunOut else { return owner.transportCloudIsGone(.deleted) }
         }
+        let isWhole = place.tag == 0
         let news = cloud.changes(since: place.tag)
         let records = deliver?(news.records) ?? news.records
         for start in stride(from: 0, to: records.count, by: batchSize) { owner.transportReceived(Array(records[start..<min(start + batchSize, records.count)])) }
+        if isWhole { owner.transportHasOnly(Set(news.records.map(\.name))) }
         let new = Place(tag: news.tag, generation: generation)
         if new != place, let data = try? JSONEncoder().encode(new) {
             place = new

@@ -188,7 +188,8 @@ final class SyncCenter {
         watch(ShortcutBindings.didChangeNotification, nil) { $0.somethingChanged() }
         watch(AirTrafficControl.didChangeNotification, workspace.airTraffic) { $0.somethingChanged() }
         watch(NSApplication.didBecomeActiveNotification, nil) { $0.appBecameActive() }
-        // A tab's name isn't announced to everyone; leaving the app is a good moment to look.
+        watch(TabTitleCenter.didSetNameNotification, TabTitleCenter.center(for: workspace)) { $0.somethingChanged() }
+        // For whatever isn't announced, leaving the app is a good moment to look.
         watch(NSApplication.didResignActiveNotification, nil) { $0.somethingChanged() }
         // Pushes to a Mac can come late or not at all. So Aere also looks by itself: every five minutes in front, else every hour.
         let timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -602,6 +603,13 @@ extension SyncCenter: SyncTransportOwner {
         save()
         transport.changesAreWaiting()
     }
+
+    func transportHasOnly(_ names: Set<String>) {
+        let lost = ledger.records.values.filter { $0.server != nil && !names.contains($0.name) }.map(\.name)
+        if !lost.isEmpty { transportMissing(lost) }
+    }
+
+    var isInCloud: Bool { ledger.records.values.contains { $0.server != nil } }
 
     func transportState(_ state: Data) {
         guard isOn else { return }

@@ -290,6 +290,35 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertNotNil(b.item("news"))
     }
 
+    /// Bug class: the copy was deleted and made again while this Mac wasn't looking, and only its change token is refused. What
+    /// it took for saved isn't there any more.
+    func testACopyMadeAnewUnnoticedGetsWhatOnlyThisMacHas() async throws {
+        let (a, b) = try await pair()
+        ["bread", "news"].forEach { a.pin($0) }
+        rounds()
+        a.transport.onlyTokensRunOut = true
+        let problem = await b.center.deleteCloudCopy()
+        XCTAssertNil(problem)
+        _ = b.workspace.delete(try XCTUnwrap(b.item("news")).id)
+        try await b.turnOn()
+        rounds()
+        assertSame()
+        XCTAssertTrue(a.center.isOn)
+        XCTAssertEqual(a.center.waitingCount, 0)
+        XCTAssertNotNil(b.item("news"))
+    }
+
+    /// Bug class: a tab's new name waited until the person left Aere.
+    func testANameGivenToATabIsNotedByItself() async throws {
+        let (a, _) = try await pair()
+        let tab = a.pin("bread")
+        rounds()
+        a.center.changeDelay = .zero
+        TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: tab)
+        let isWaiting = await waitUntil { a.center.waitingCount > 0 }
+        XCTAssertTrue(isWaiting)
+    }
+
     /// Bug class: a database whose version was set back has the tables of the later steps already. Such a step has to pass over
     /// them, or Aere can't open the database at all.
     func testADatabaseWhoseVersionWasSetBackOpensAndKeepsWhatSyncKnows() async throws {

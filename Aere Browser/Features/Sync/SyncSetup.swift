@@ -62,8 +62,9 @@ final class SyncSetup {
     func deleteCloudCopy() {
         guard let center = SyncCenter.shared else { return }
         work { [self] in
-            guard let problem = await center.deleteCloudCopy() else { return }
-            let words = "The copy in iCloud is still there. \(SyncText.lines(problem).title)."
+            let problem = await center.deleteCloudCopy()
+            let words = problem.map { "The copy in iCloud is still there. \(SyncText.lines($0).title)." }
+                ?? "The copy in iCloud was deleted. Everything on this Mac stays."
             message = words
             // Then the line says again what sync is doing.
             Task {
