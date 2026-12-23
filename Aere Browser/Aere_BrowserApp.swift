@@ -465,7 +465,7 @@ final class AereAppController {
     /// A click on a notification: the window showing tab `id` (switching it to the tab's Space) selects it and, in the
     /// app, comes forward. False when no window has that tab in its sidebar (a Peek or Little Arc page).
     func revealTab(_ id: UUID) -> Bool {
-        let candidates = browserControllers.filter { $0.workspace.items[id] != nil }
+        let candidates = (openBrowserControllers + browserControllers.filter { $0.putAway != nil }).filter { $0.workspace.items[id] != nil }
         let visible = candidates.first { controller in
             guard let item = controller.workspace.items[id] else { return false }
             return controller.workspace.isItem(item, visibleIn: controller.currentSpace)
@@ -477,8 +477,9 @@ final class AereAppController {
 
     /// Opens `url` in a new tab of a window on `profileID` (the current window when none is), brought forward.
     func openTab(_ url: URL, profileID: UUID) {
-        let controller = browserControllers.first { $0.currentSpace.profileID == profileID }
-            ?? browserControllers.first { !$0.isIncognito && $0.workspace.profile(profileID) != nil }
+        let open = openBrowserControllers.isEmpty ? browserControllers : openBrowserControllers
+        let controller = open.first { $0.currentSpace.profileID == profileID }
+            ?? open.first { !$0.isIncognito && $0.workspace.profile(profileID) != nil }
             ?? currentBrowser.flatMap { $0.isIncognito ? nil : $0 }
         guard let controller else {
             openBrowserWindow(urls: [url])
@@ -494,6 +495,7 @@ final class AereAppController {
 
     /// Under tests nothing is activated or ordered front (non-intrusive); in the app the window comes forward.
     private func bringForward(_ controller: BrowserWindowController) {
+        KeepWorking.shared.returned(controller)
         guard !launchOptions.isNonIntrusiveTesting, let window = controller.window else { return }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -798,6 +800,7 @@ final class AereAppController {
             }
         }
         browserControllers.append(contentsOf: restored)
+        KeepWorking.shared.windowOpened()
         if let front = restored.first, let window = front.window {
             lastActiveBrowser = front
             activeMainWindow = window
@@ -946,6 +949,7 @@ final class AereAppController {
     private func present(_ controller: BrowserWindowController, becomesMain: Bool = true,
                          beforeOrderingIn prepare: () -> Void = {}) {
         browserControllers.append(controller)
+        KeepWorking.shared.windowOpened()
         guard let window = controller.window else {
             prepare()
             return
@@ -1149,9 +1153,10 @@ final class AereAppController {
             controller.workspace.shutdown()
             // (M9) The private session ends with the last incognito window: extensions' private storage goes too.
             if !browserControllers.contains(where: { $0.isIncognito && !$0.workspace.isPractice }) { contentServices?.extensions.endPrivateSession() }
-        } else if !browserControllers.contains(where: { $0.workspace === controller.workspace }) {
-            // Last window: keep the tabs (they come back next time) but free their web content.
-            controller.workspace.hibernateAll()
+        } else if !openBrowserControllers.contains(where: { $0.workspace === controller.workspace }) {
+            // Last window: keep the tabs (they come back next time) but free their web content. Not of an agent whose window is
+            // put away (Your Machines, step 3).
+            controller.workspace.hibernateAll(exceptAgents: browserControllers.contains { $0.workspace === controller.workspace })
         }
     }
 
@@ -1539,7 +1544,7 @@ final class AereAppController {
         guard !openable.isEmpty else { return }
         // (#1401) A locked private window never takes a link (it would load, unseen, in the locked session).
         // (Learn Aere) Nor does the practice window.
-        let target = currentBrowser.map { $0.privateLock.isLocked || $0.workspace.isPractice ? browserControllers.last(where: { !$0.isIncognito }) : $0 }
+        let target = currentBrowser.map { $0.privateLock.isLocked || $0.workspace.isPractice ? openBrowserControllers.last(where: { !$0.isIncognito }) : $0 }
         if let browser = target ?? nil {
             for url in openable { browser.openTab(url: url) }
             if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
@@ -1713,7 +1718,7 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         if !flag && !controller.launchOptions.isXCTestHost {
             if let onboarding = controller.onboarding {
                 onboarding.window?.makeKeyAndOrderFront(nil)
-            } else if let browser = controller.browserControllers.last {
+            } else if let browser = controller.openBrowserControllers.last {
                 browser.window?.makeKeyAndOrderFront(nil)
             } else {
                 controller.openBrowserWindow()

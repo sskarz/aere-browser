@@ -3432,8 +3432,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowDidExitFullScreen(_ notification: Notification) {
         restoredWindowedFrame = nil
-        if putAway != nil { window?.orderOut(nil) }
+        finishLeavingScreen()
     }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { finishLeavingScreen() }
 }
 
 // MARK: - Shortcuts

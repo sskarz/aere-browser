@@ -37,8 +37,15 @@ extension BrowserWindowController {
         HandoffController.shared.windowResignedKey(self)
         ListenToPage.shared.checkStillThere()
         guard let window else { return }
-        // Ordered out in full screen, a window leaves its empty Space behind (`windowDidExitFullScreen` goes on).
-        if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } else { window.orderOut(nil) }
+        // Ordered out in full screen, a window leaves its empty Space behind (`KeepWorking.leaveNextFullScreen`).
+        if !window.styleMask.contains(.fullScreen) { window.orderOut(nil) }
+    }
+
+    /// The window left full screen, or couldn't: put away, it leaves the screen now.
+    func finishLeavingScreen() {
+        guard putAway != nil else { return }
+        window?.orderOut(nil)
+        KeepWorking.shared.leaveNextFullScreen()
     }
 
     /// Its pages load again and the card shows what is selected now.

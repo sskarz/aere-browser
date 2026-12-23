@@ -46,6 +46,8 @@ final class KeepWorking {
     /// Quit means quit: "Quit and Stop Agents", the move to Applications.
     private var quitsForReal = false
     private var wentAwayAt: TimeInterval = 0
+    /// The window that was in front when the person quit.
+    private weak var front: BrowserWindowController?
     /// Since when a closed window, or (under `self`) Aere, has nothing to stay for.
     private var idleSince: [ObjectIdentifier: TimeInterval] = [:]
     private var lookPending = false
@@ -70,6 +72,8 @@ final class KeepWorking {
 
     func set(_ on: Bool) {
         AereSettings.shared.defaults.set(on, forKey: Self.key)
+        // Asked for while the person is here: "Your agents are done" comes when they aren't.
+        if on, !isQuiet { SystemNotificationSink.shared.requestAuthorizationIfNeeded() }
         RemoteHost.shared.changed()
         look()
     }
@@ -78,15 +82,15 @@ final class KeepWorking {
 
     /// The person closes `window` (its pages agreed already). True: it was put away instead.
     func putsAway(_ window: BrowserWindowController) -> Bool {
-        guard isOn, AereSettings.shared.agentsEnabled, !window.isIncognito, window.putAway == nil,
-              !AgentSessionManager.shared.windows.isAgentWindow(window) else { return false }
-        let isLast = !app.openBrowserControllers.contains { $0 !== window && !$0.isIncognito && !AgentSessionManager.shared.windows.isAgentWindow($0) }
+        guard isOn, AereSettings.shared.agentsEnabled, !window.isIncognito, window.putAway == nil, !isAgentWindow(window) else { return false }
+        let isLast = !app.openBrowserControllers.contains { $0 !== window && !$0.isIncognito && !isAgentWindow($0) }
         let now = work()
         guard hasWork(window) || isLast && (now.isAny || now.isShared) else { return false }
         app.saveWindowSession(closing: window)
         leaveScreen(window, isLast ? .withAere : .closed)
         app.browserWindowLeft(window)
         unloadPages(of: window.workspace)
+        leaveNextFullScreen()
         look()
         return true
     }
@@ -102,7 +106,11 @@ final class KeepWorking {
 
     /// Every page agreed to go: the windows leave the screen and Aere the Dock.
     func goAway() {
+        follow()
+        // An app that waits for a sign-in here hears that it was cancelled (`prepareForTermination`).
+        AppSignInCenter.shared.cancelAll()
         app.saveWindowSession()
+        front = app.orderedBrowserControllers.first { !$0.isIncognito && !isAgentWindow($0) }
         for window in app.browserControllers where window.isIncognito { window.window?.close() }
         app.closeSideWindows()
         let windows = app.openBrowserControllers
@@ -116,12 +124,21 @@ final class KeepWorking {
         isAway = true
         hadWork = false
         wentAwayAt = ProcessInfo.processInfo.systemUptime
-        if !isQuiet {
+        AgentMonitorController.shared.refresh()
+        leaveNextFullScreen()
+        look()
+    }
+
+    /// Windows in full screen leave it one after the other (macOS refuses two at once) before they leave the screen; then Aere
+    /// leaves the Dock. Told by each window that is done (`windowDidExitFullScreen`).
+    func leaveNextFullScreen() {
+        if let next = putAwayWindows.compactMap(\.window).first(where: { $0.isVisible && $0.styleMask.contains(.fullScreen) }) {
+            next.toggleFullScreen(nil)
+        } else if isAway, !isQuiet, NSApp.activationPolicy() != .accessory {
+            wentAwayAt = ProcessInfo.processInfo.systemUptime
             NSApp.hide(nil)
             NSApp.setActivationPolicy(.accessory)
         }
-        AgentMonitorController.shared.refresh()
-        look()
     }
 
     /// Quits, whatever is at work.
@@ -153,38 +170,49 @@ final class KeepWorking {
 
     // MARK: Coming back
 
-    /// Shows the windows that come back with Aere, if no window is open. The front one, or nil when there was nothing to show.
+    /// Shows the windows that left with Aere, unless the person has a window open. The front one, or nil when there was nothing
+    /// to show. A window that was closed while others stayed open doesn't come back by itself.
     @discardableResult
     func comeBack() -> BrowserWindowController? {
-        guard !app.openBrowserControllers.contains(where: { !AgentSessionManager.shared.windows.isAgentWindow($0) }) else { return nil }
-        let all = app.browserControllers.filter { $0.putAway != nil }
-        let withAere = all.filter { $0.putAway == .withAere }
-        let windows = withAere.isEmpty ? all : withAere
-        guard let front = windows.last(where: { !AgentSessionManager.shared.windows.isAgentWindow($0) }) else { return nil }
-        for window in windows where window !== front {
-            returned(window)
-            // An agent's own window stays behind the person's, as when it was opened.
-            if isQuiet || AgentSessionManager.shared.windows.isAgentWindow(window) { window.window?.orderBack(nil) } else { window.window?.orderFront(nil) }
-        }
-        returned(front)
+        guard !app.openBrowserControllers.contains(where: { !$0.isIncognito && !isAgentWindow($0) }) else { return nil }
+        let windows = app.browserControllers.filter { $0.putAway == .withAere && !isAgentWindow($0) }
+        guard let window = windows.first(where: { $0 === front }) ?? windows.last else { return nil }
+        returned(window)
         if isQuiet {
-            front.window?.orderBack(nil)
+            window.window?.orderBack(nil)
         } else {
             NSApp.activate()
-            front.window?.makeKeyAndOrderFront(nil)
+            window.window?.makeKeyAndOrderFront(nil)
         }
-        return front
+        return window
     }
 
-    /// `window` is on its way to the screen again, whoever asked for it (`BrowserWindow.makeKeyAndOrderFront`).
+    /// `window` is on its way to the screen again, whoever asked for it (`BrowserWindow.makeKeyAndOrderFront`). The windows that
+    /// left with Aere come back together, behind it.
     func returned(_ window: BrowserWindowController) {
         guard window.putAway != nil else { return }
+        let others = isAway || window.putAway == .withAere ? app.browserControllers.filter { $0.putAway == .withAere && $0 !== window } : []
         window.putAway = nil
+        others.forEach { $0.putAway = nil }
         endAway()
+        for other in others {
+            other.returnToScreen()
+            // An agent's own window stays behind the person's, as when it was opened.
+            if isQuiet || isAgentWindow(other) { other.window?.orderBack(nil) } else { other.window?.orderFront(nil) }
+        }
         window.returnToScreen()
         look()
         RemoteHost.shared.changed()  // a device that asks meanwhile shows its card now
     }
+
+    /// A window that wasn't put away comes up: the person is back, or never had one.
+    func windowOpened() {
+        guard isAway else { return }
+        endAway()
+        look()
+    }
+
+    private func isAgentWindow(_ window: BrowserWindowController) -> Bool { AgentSessionManager.shared.windows.isAgentWindow(window) }
 
     private func endAway() {
         guard isAway else { return }
@@ -295,7 +323,13 @@ final class KeepWorking {
             AgentAttentionSignals.system.postNote(identifier: "aere.keepWorking.done", title: "Your agents are done",
                                                   body: "Aere has quit now too. Open it to read what they did.")
         }
-        quitForReal()
+        // The notification is on its way for a moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated {
+                let now = self.work()
+                if self.isAway, !now.isAny, !now.isShared { self.quitForReal() }
+            }
+        }
     }
 
     /// macOS slows down an app without windows (App Nap). The Mac itself may still sleep.

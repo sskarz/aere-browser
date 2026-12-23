@@ -321,7 +321,9 @@ final class AgentGrantPresenter {
     }
 
     private func controller(for tab: WebKitTab?) -> BrowserWindowController? {
-        let controllers = AereAppController.shared.browserControllers.filter { !$0.workspace.isIncognito }
+        // (Your Machines, step 3) A window that is put away only when no open one will do: the person wouldn't see the card.
+        let app = AereAppController.shared
+        let controllers = (app.openBrowserControllers + app.browserControllers.filter { $0.putAway != nil }).filter { !$0.workspace.isIncognito }
         if let tab {
             if let shown = controllers.first(where: { $0.selectedTabID == tab.id }) { return shown }
             if let owner = controllers.first(where: { $0.workspace.items[tab.id] != nil }) { return owner }

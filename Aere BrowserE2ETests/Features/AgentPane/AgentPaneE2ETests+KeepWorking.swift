@@ -6,8 +6,6 @@ import XCTest
 /// person asked for it to go on, pages or sound left running unseen, windows that don't come back or come back twice, an Aere
 /// that can't be quit any more, and one that stays though nobody asked.
 extension AgentPaneE2ETests {
-    private var app: AereAppController { .shared }
-
     private func turnOnKeepWorking() {
         KeepWorking.shared.set(true)
         addTeardownBlock {
@@ -141,6 +139,44 @@ extension AgentPaneE2ETests {
         XCTAssertNil(KeepWorking.shared.shown)
     }
 
+    /// Its agent is done and it hasn't gone yet: the last open window closes as ever, with its pages, and the closed one doesn't
+    /// come back in its place.
+    func testTheLastWindowClosesBesideOneThatIsAboutToGo() async throws {
+        let rig = paneRig()
+        turnOnKeepWorking()
+        let (controller, window) = try paneWindow()
+        let page = try await openTabAndWait(fixtureURL("/pane/page"))
+        let (client, chat) = try await startWork(rig, controller, window)
+        let other = try XCTUnwrap(app.openBrowserWindow())
+        window.performClose(nil)
+        _ = await waitUntil(timeout: 5) { controller.putAway != nil }
+        client.endSlowTurn()
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        other.selectTab(id: page.id)
+        _ = await waitUntil(timeout: 5) { page.isLoaded }
+        XCTAssertTrue(page.isLoaded)
+        other.window?.performClose(nil)
+        _ = await waitUntil(timeout: 5) { self.app.openBrowserControllers.isEmpty }
+        XCTAssertNil(other.putAway)
+        XCTAssertFalse(page.isLoaded, "nothing plays on without a window")
+        XCTAssertNil(KeepWorking.shared.comeBack(), "the person closed it")
+        XCTAssertEqual(controller.putAway, .closed)
+    }
+
+    /// A private window is open: a new window is asked for, and the one that was put away comes instead of a second one.
+    func testAPrivateWindowDoesNotStandInForTheOneThatWasPutAway() async throws {
+        let rig = paneRig()
+        turnOnKeepWorking()
+        let (controller, window) = try paneWindow()
+        _ = app.openIncognitoWindow()
+        _ = try await startWork(rig, controller, window)
+        window.performClose(nil)
+        _ = await waitUntil(timeout: 5) { controller.putAway != nil }
+        XCTAssertEqual(controller.putAway, .withAere)
+        XCTAssertTrue(app.openBrowserWindow() === controller)
+        XCTAssertEqual(app.browserControllers.count, 2)
+    }
+
     // MARK: Quitting
 
     func testQuittingStaysForTheAgentsAndThenQuits() async throws {
@@ -176,6 +212,7 @@ extension AgentPaneE2ETests {
         turnOnKeepWorking()
         let answers = hearQuits()
         let (controller, window) = try paneWindow()
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
         let other = try XCTUnwrap(app.openBrowserWindow())
         _ = try await startWork(rig, controller, window)
         try pressQuitKey(in: window)
@@ -187,12 +224,20 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(window.isVisible)
         XCTAssertTrue(other.window?.isVisible ?? false)
 
+        // One window is asked for (a website's notification): the other comes with it, and is in the saved session.
+        try pressQuitKey(in: window)
+        _ = await waitUntil(timeout: 5) { KeepWorking.shared.isAway }
+        let tab = try XCTUnwrap(other.workspace.items.values.first { $0.kind == .tab }, "a tab to show")
+        XCTAssertTrue(app.revealTab(tab.id))
+        XCTAssertFalse(KeepWorking.shared.isAway)
+        XCTAssertEqual([controller, other].map(\.putAway), [nil, nil])
+
         // Its own way out, whatever is at work.
         try pressQuitKey(in: window)
         _ = await waitUntil(timeout: 5) { KeepWorking.shared.isAway }
         try press("aere.menuBar.quit")
-        _ = await waitUntil(timeout: 5) { answers.all.count == 3 }
-        XCTAssertEqual(answers.all, [false, false, true])
+        _ = await waitUntil(timeout: 5) { answers.all.count == 4 }
+        XCTAssertEqual(answers.all, [false, false, false, true])
     }
 
     // MARK: Questions
