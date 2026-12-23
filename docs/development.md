@@ -138,7 +138,7 @@ browser/
 ├── brand/                           # GENERATED logo masters (logo.svg/-1024.png, logo-dev-1024.png, logo-mark*.svg/png)
 ├── tools/
 │   ├── ai-guard.sh                  # (M16) Fails if the server model, `/usr/bin/fm`, `model-provider` or a `LanguageModel` conformance is named under "Aere Browser/" (first app build phase; also e2e.sh, dmg script)
-│   ├── e2e.sh                       # THE way to run E2E tests: `[--slot N]` (own bundle id / derived data / snapshots), always -only-testing:"Aere BrowserE2ETests…", prints xcresult summary + data stores left; --build-only / --no-build, --workers 1–3, --changed, --timings
+│   ├── e2e.sh                       # THE way to run E2E tests: `[--slot N]` (own bundle id / derived data / snapshots), always -only-testing:"Aere BrowserE2ETests…", prints xcresult summary + data stores left; --build-only / --no-build, --workers N, --changed, --timings
 │   ├── e2e-affected.py              # Picks the E2E classes a branch touches (tools/e2e.sh --changed); prints class names, ALL or nothing
 │   ├── e2e-expectations.txt         # The special tests, each with a date and reason: [solo] (alone after a --workers pass), [flaky], [slow], [quarantined] (must expire), [nightly], [ultrawide]; checked against the real tests before every run
 │   ├── e2e-times.tsv                # Seconds per E2E test in the last recorded full run; --premerge fills its 3 minutes by them (refresh: e2e-support.py times <xcresult>...)
@@ -383,10 +383,10 @@ tools/e2e.sh -only-testing:"Aere BrowserE2ETests/PasswordsE2ETests"
 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/AddressAutofillE2ETests"
 tools/e2e.sh --slot 3 --wait -only-testing:"Aere BrowserE2ETests/SpaceSwipeE2ETests"   # --wait[=MIN] queues for a busy slot
 
-# Faster: build once, then reuse it; the whole suite on 3 workers (~17 min instead of ~45 on the 16 GB Mac mini);
+# Faster: build once, then reuse it; the whole suite on 8 workers (~8 min on the 24 GB Mac mini; 3 on 16 GB, ~17 min);
 # only the classes this branch touches (review runs; releases run everything). docs/features/build-flavors-and-parallel-testing.md
 tools/e2e.sh --slot 7 --build-only
-tools/e2e.sh --slot 7 --no-build --workers 3 --timings
+tools/e2e.sh --slot 7 --no-build --workers 8 --timings
 tools/e2e.sh --slot 7 --no-build --changed      # E2E classes only: --changed never covers unit tests; run tools/unit.sh too
 tools/e2e.sh --slot 7 --no-build --verify          # gate: this branch's new / changed test methods, 10 + 3 runs
 tools/nightly.sh --status                          # what last night's run found (it runs at 1 AM; tools/nightly.sh runs it now)

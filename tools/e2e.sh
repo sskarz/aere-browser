@@ -566,6 +566,7 @@ run_shares() {
   echo "    shares: $(print -r -- "$plan" | sed -n 's/^=[0-9]*\t\(.*\)/\1 s/p' | paste -sd, - | sed 's/,/, /g') expected"
   results=(); share_logs=(); share_pids=()
   for n in ${(f)"$(print -r -- "$plan" | sed -n 's/^=\([0-9]*\)\t.*/\1/p')"}; do
+    (( n > 1 )) && sleep 1       # a browser needs the most memory while it starts: not all of them at once
     mine=(${(f)"$(print -r -- "$plan" | sed -n "s/^$n\t//p")"})
     results+=("$dd/Logs/e2e/e2e-$stamp-w$n.xcresult"); share_logs+=("$dd/Logs/e2e/e2e-$stamp-w$n.log")
     : >"${share_logs[-1]}"
@@ -702,7 +703,26 @@ stop_watchdog() {
 
 load_pids=()
 stop_load() { (( ${#load_pids} )) && kill "${load_pids[@]}" 2>/dev/null; load_pids=(); }
-trap 'stop_shares; stop_load; stop_watchdog; rm -rf "$lock"' EXIT
+# One run's [solo] tests at a time: two suites side by side share the pointer, the key window and the screen.
+solo_lock="/tmp/aere-e2e-solo.lock"
+solo_held=0
+take_solo() {
+  local owner waited=0
+  while ! mkdir "$solo_lock" 2>/dev/null; do
+    owner="$(cat "$solo_lock/pid" 2>/dev/null)"
+    if [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then     # its run is gone
+      rm -f "$solo_lock/pid"; rmdir "$solo_lock" 2>/dev/null; continue
+    fi
+    (( waited < 600 )) || { echo "warning: another run's [solo] tests are still going (pid ${owner:-?}); pointer and focus tests may flake" >&2; return 0; }
+    (( waited )) || echo "    waiting for another run's [solo] tests (pid ${owner:-?})"
+    sleep 2; (( waited += 2 ))
+  done
+  solo_held=1
+  echo $$ > "$solo_lock/pid"
+}
+free_solo() { (( solo_held )) && { rm -f "$solo_lock/pid"; rmdir "$solo_lock" 2>/dev/null; }; solo_held=0; }
+
+trap 'stop_shares; stop_load; stop_watchdog; free_solo; rm -rf "$lock"' EXIT
 
 results=()
 retry_results=()
@@ -772,7 +792,9 @@ else
     echo "==> ${#solo} tests that need the pointer or the screen to themselves, on one worker ([solo] in tools/e2e-expectations.txt)"
     solo_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$solo_result" "${passthrough[@]}")
     for id in "${solo[@]}"; do solo_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+    take_solo
     run_xcodebuild "$solo_log" "${solo_cmd[@]}"
+    free_solo
     (( first_rc == 0 )) && first_rc=$rc
     results+=("$solo_result")
   fi

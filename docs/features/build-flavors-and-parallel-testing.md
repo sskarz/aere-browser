@@ -202,9 +202,19 @@ Three ways to spend less time waiting, measured on the Mac mini (M-series, 16 GB
 | `--build-only`, clean (warm package cache) | 54 s | | |
 | `--build-only`, nothing changed | 6 s | | |
 
+On the newer Mac mini (M5 Pro, 15 cores, 24 GB, macOS 27.3, Xcode 27.3), December 2026, whole suite and solo pass, with XCTest still handing out the classes:
+
+| Run | Wall time | Failures | Lowest free memory |
+|---|---|---|---|
+| `--workers 3` | about 19 min | 0 (beta 44) | not measured |
+| `--workers 6` | 12 min 17 s | 7, all real | 61% |
+| `--workers 8` | 8 min 7 s | 0 | 62% |
+
+Neither run of 6 or 8 added swap. A first try with 12 while an app build was going swapped 7 GB as the copies started and was stopped, so don't build during a run with many workers.
+
 **`--build-only` / `--no-build`.** `--build-only` runs `build-for-testing`; `--no-build` runs `test-without-building` on the products already in the slot's derived data, so several runs (a re-run of the failures, a second class, a parallel run) don't compile again. Every run that compiles now does it as `build-for-testing` followed by `test-without-building` (a plain run too), so a failed compile never reaches the tests. The script removes the stamp before compiling and, only after `** TEST BUILD SUCCEEDED **`, writes `<derived data>/aere-e2e-build.stamp` with the slot's bundle suffix and a fingerprint of the sources (`HEAD`, the uncommitted diff including binaries, and the untracked files under the app, AgentKit, test, project and `aere/` folders). `--no-build` refuses (exit 66) when there is no stamp, when the build was for another slot, or when the sources changed since, so it never tests stale code. A slot is still its own build: the bundle id (`.slotN`) is compiled into the app.
 
-**`--workers 2|3`.** XCTest parallel testing on one build: `-parallel-testing-enabled YES -parallel-testing-worker-count N`. Each worker is another copy of the test host with the same bundle id; the per-session folders and the `<UUID> <pid>` ledger already keep them apart (see "The ledger is also safe within one bundle id"). Classes are the unit XCTest hands out, so the longest class (MediaE2ETests, about 4 min) sets a floor; 3 workers is close to the most this suite gains. More than 3 is refused. If more than 6 GB of swap is already in use, the run falls back to 1 worker. The workers share one pointer, one key window and one screen, so the `[solo]` tests in `tools/e2e-expectations.txt` (Miniplayer gestures and hover, video full screen, a reader-card click) failed with 2–3 workers every time and pass alone. With `--workers`, those tests are skipped in the parallel pass and run afterwards on one worker on the same build with the caller's other arguments (their `-skip-testing` included) (a second result bundle, `e2e-<time>-solo.xcresult`; both are summarised and the exit status is non-zero if either failed). Add a test there (with the date and the reason) when it fails only with workers because another host moved the pointer or took the screen.
+**`--workers N`.** N copies of the test host on one build, each with an xcodebuild of its own (`test-without-building -xctestrun`), its own list of tests, log and result bundle (`e2e-<time>-w<n>`). `tools/e2e-support.py shares` divides the tests evenly by the times in `tools/e2e-times.tsv`, splitting a long class over several workers; a test missing from the sources' list runs with the first share, so every test runs exactly once. XCTest's own parallel testing, used before, hands out whole classes: it put a long class last on the first run in a new build folder, which left the other workers idle for 90 s. Refresh the times after a full run (`tools/e2e-support.py times <result bundles>`). Each worker is another copy of the test host with the same bundle id; the per-session folders and the `<UUID> <pid>` ledger already keep them apart (see "The ledger is also safe within one bundle id"). The limit comes from the Mac's memory: 3 workers on 16 GB, 8 from 24 GB (`AERE_E2E_MAX_WORKERS` changes it). If more than 6 GB of swap is already in use, the run falls back to 1 worker. The workers share one pointer, one key window and one screen, so the `[solo]` tests in `tools/e2e-expectations.txt` (Miniplayer gestures and hover, video full screen, a reader-card click) failed with 2–3 workers every time and pass alone. With `--workers`, those tests are skipped in the parallel pass and run afterwards on one worker (one run at a time, when two suites go side by side) on the same build with the caller's other arguments (their `-skip-testing` included) (a second result bundle, `e2e-<time>-solo.xcresult`; both are summarised and the exit status is non-zero if either failed). Add a test there (with the date and the reason) when it fails only with workers because another host moved the pointer or took the screen.
 
 **`--changed[=<ref>]`.** Runs only the classes `tools/e2e-affected.py` picks for the branch's changes against `origin/main` (committed, staged, unstaged and untracked). A changed test file picks its class (`Foo+Bar.swift` → `Foo`; a fixture → the classes in its folder); an app file picks the classes whose tests name a type it declares or extends, plus the class named after its feature folder; agent plumbing picks the `Agent*` classes. Shared plumbing (project, Info.plist, entitlements, build identity, app delegate, test harness, `tools/e2e.sh`), an app file that maps to no class, and a selection over 60 % of the classes print `ALL`, which runs the whole suite. Types more than a quarter of the classes use (the window controller, the store) don't select on their own. `tools/e2e-affected.py --explain` says why. On the last 8 merged PRs it picked 1 class, 0 (docs only) and `ALL` six times: it helps small fixes, not big feature PRs. It is for review runs; releases always run the whole suite.
 
@@ -229,12 +239,12 @@ Every Aere flake on record passed alone and failed in a long or parallel run. Fo
 Recommended:
 ```bash
 tools/e2e.sh --slot 7 --build-only                       # once per change
-tools/e2e.sh --slot 7 --no-build --workers 3             # whole suite in ~17 min when nothing else heavy runs
+tools/e2e.sh --slot 7 --no-build --workers 8             # whole suite in ~8 min on the 24 GB Mac mini (3 on 16 GB: ~17 min)
 tools/e2e.sh --slot 7 --no-build --changed               # quick review run
 tools/e2e.sh --slot 7 --no-build --verify                # before merging new or changed tests
 tools/e2e.sh --slot 7 --no-build -only-testing:"Aere BrowserE2ETests/MediaE2ETests"   # re-run one class
 ```
-Use `--workers 2` (or 1) when another slot or a release build is running at the same time; three slots of three workers each would be nine browsers.
+Use fewer workers when another slot or a release build is running at the same time: every worker is a whole browser, whichever slot it belongs to.
 
 ### Before a merge: `--premerge` (2026-12-15)
 
