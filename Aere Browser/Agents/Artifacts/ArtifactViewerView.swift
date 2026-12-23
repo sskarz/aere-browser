@@ -140,6 +140,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
     /// The toolbar's empty parts don't reach what is under the viewer.
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     var browser: BrowserWindowController? { window?.windowController as? BrowserWindowController }
 

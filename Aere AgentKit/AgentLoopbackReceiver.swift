@@ -25,6 +25,7 @@ nonisolated public enum AgentSignInError: Error, Equatable, Sendable {
 nonisolated public final class AgentLoopbackReceiver: @unchecked Sendable {
     public let path: String
     private let expectedState: String?
+    private let issuer: Issuer?
     private let requestedPort: UInt16
     private let timeout: TimeInterval
     private let queue = DispatchQueue(label: "com.sanskarthapa.AereBrowser.agent-loopback")
@@ -40,10 +41,24 @@ nonisolated public final class AgentLoopbackReceiver: @unchecked Sendable {
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
+    /// (Project sign-in, 2026-12-22) Who the answer has to be from (`iss`, RFC 9207), for a sign-in at a service a tool named: an
+    /// answer of another one isn't taken for it. `isAlwaysSaid`: the service says it always sends `iss`.
+    public struct Issuer: Sendable {
+        var name: String
+        var isAlwaysSaid: Bool
+
+        public init(name: String, isAlwaysSaid: Bool) {
+            self.name = name
+            self.isAlwaysSaid = isAlwaysSaid
+        }
+    }
+
     /// `port` 0 = any free port. `expectedState`: nil when the provider returns none (the path is then the secret).
-    public init(path: String, expectedState: String?, port: UInt16 = 0, timeout: TimeInterval = 300) {
+    public init(path: String, expectedState: String?, port: UInt16 = 0, timeout: TimeInterval = 300,
+                issuer: Issuer? = nil) {
         self.path = path.hasPrefix("/") ? path : "/" + path
         self.expectedState = expectedState
+        self.issuer = issuer
         requestedPort = port
         self.timeout = timeout
     }
@@ -199,6 +214,11 @@ nonisolated public final class AgentLoopbackReceiver: @unchecked Sendable {
             return true
         }
         guard first else { return reply(connection, status: "410 Gone", message: "This sign-in already finished.") }
+        // (Also before an error is believed. The state was right, so this is the sign-in's one answer.)
+        if let issuer, items["iss"].map({ $0 != issuer.name }) ?? issuer.isAlwaysSaid {
+            reply(connection, status: "400 Bad Request", message: "This answer is from another sign-in service. Go back to Aere and start again.")
+            return finish(.failure(AgentSignInError.badResponse("The answer came from another sign-in service, so Aere didn’t take it. Try again.")))
+        }
         if let error = items["error"], !error.isEmpty {
             reply(connection, status: "200 OK", message: "Sign-in was cancelled. You can close this tab.")
             return finish(.failure(AgentSignInError.denied(String(error.prefix(80)))))

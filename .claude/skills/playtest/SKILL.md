@@ -9,6 +9,8 @@ Full guide: `docs/playtest/real-input.md`. Mac mini only (it moves the real poin
 
 1. Work in your own /tmp worktree. `tools/playtest/pt perm` must show accessibility, postEvents and screenCapture true.
 2. `tools/playtest/pt build`, then `tools/playtest/pt start` (add `--wait` if another thread is play-testing).
+   To leave the real screen free, use a virtual Mac instead: `tools/playtest/space start --wait`, then `space` in place of
+   `pt` below, and `space stop` at the end (what it can't do: `docs/playtest/real-input.md`).
 3. Drive the feature end to end the way a person would: `pt click "<name>"`, `pt key cmd+t`, `pt type "…"`,
    `pt drag x1 y1 x2 y2`, `pt scroll 0 -600 --at x y`, `pt wait "<name>"`. Use `pt tree --depth 8` and
    `pt find <query>` to see what is on screen and where.

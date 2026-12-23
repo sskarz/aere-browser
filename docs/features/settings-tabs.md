@@ -4,7 +4,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 
 ## The window
 
-- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 540 at least, smaller if the screen is. The person may make it larger, by hand or with the green button; the last size is kept (`aere.settings.windowSize`). Tab goes from the search field through the sections and on to the page.
+- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 608 at least (every section shows in the sidebar), smaller if the screen is. The person may make it larger, by hand or with the green button; the last size is kept (`aere.settings.windowSize`). Tab goes from the search field through the sections and on to the page.
 - `AereSettingsTabsView` (`AereSettingsTabs.swift`): the sidebar (`SettingsSidebar.swift`, 228 pt), the back button and the page's name, the picture panel, and under it the page in its own scroll view (`aere.settings.pageScroll.<id>`). A switch crossfades, at once under Reduce Motion; the window never moves.
 - **Search** (`aere.settings.search`, ⌘F): lists every single setting that has all the words, in any order, in its label, note, group, section or picture; those with them in their label come first. It also finds search keywords, shortcuts, and the agents and services on the agents page by name. Choosing one opens its page, scrolls to the row and lights it up. Esc or × clears it, and so does opening Settings again.
 - **Back** (`aere.settings.back`, ⌘[): the page before.
@@ -27,6 +27,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 | | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
 | Smart help | On-Device AI (`ai`) | The master switch and each feature |
 | | AI Agents (`agents`) | The master switch, your agents, keys, what agents can do, More |
+| | Your Machines (`machines`) | Other Macs whose projects open here, letting them open this one's, the setup guide ([your-machines.md](your-machines.md)) |
 
 No setting was added or removed, and no defaults key or control id changed. "Check for Updates" is the menu's command, now also here.
 

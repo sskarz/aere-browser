@@ -322,6 +322,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func wake() {
         guard webView == nil, !isClosed, let engine else { return }
+        if savedInteractionState != nil || state.url != nil { state.wokeFromSleep = true }
         installWebView(configuration: engine.makeConfiguration(for: self))
         // (Learn Aere) A practice page is written by the app; WebKit would ask the network for its saved one.
         if let url = state.url, PracticePage.isPractice(url, profileID: profile.id) {
@@ -2009,6 +2010,7 @@ extension WebKitTab: WKNavigationDelegate {
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
+        (webView as? AereWebView)?.pageDidCommit()  // before the commit's waiters run
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.
         abandonHTTPAuth()
@@ -2029,8 +2031,6 @@ extension WebKitTab: WKNavigationDelegate {
         dialogsShownOnPage = 0
         dialogsBlocked = false
         setMedia(nil)
-        // (Dog-ear) The person's mute from Aere's media card / miniplayer was of the old page's player.
-        state.personMutedMedia = false
         if state.isReaderAvailable { state.isReaderAvailable = false }
         if state.discoveredFeedURL != nil { state.discoveredFeedURL = nil }
         // (M12c) Login-field suggestions belong to the page; a save offer belongs to the tab and stays.

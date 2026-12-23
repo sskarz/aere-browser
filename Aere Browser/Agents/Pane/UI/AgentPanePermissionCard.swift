@@ -92,6 +92,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     /// Starts the guard again (the card appeared or moved under the pointer).
     func rearmGuard() { shownAt = ProcessInfo.processInfo.systemUptime }

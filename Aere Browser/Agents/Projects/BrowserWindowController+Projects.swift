@@ -48,6 +48,14 @@ extension BrowserWindowController {
             self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
         }
         commandBar.agentThreadsInProjectProvider = { [weak self] in self?.projectInFront != nil }
+        // (Roomier project page) A pull request that opened or merged moves its thread between Ready for review and Idle.
+        pullStateObserver = NotificationCenter.default.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil,
+                                                                   queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isClosingWindow, self.showsProjectPage else { return }
+                self.refreshProjectDesk()
+            }
+        }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -278,6 +286,7 @@ extension BrowserWindowController {
         if let other = owner.browser, other !== self, !isTesting {
             other.window?.makeKeyAndOrderFront(nil)
         }
+        owner.browser?.leaveRemoteProject()
         // (PR 3) The Agents side of the window that holds it opens the thread's project (or no project) under it.
         if let browser = owner.browser, browser.projectSide == .agents {
             AereProjects.setOpenProject(chat.projectSpaceID, in: browser.currentSpace.id)
@@ -323,6 +332,8 @@ extension BrowserWindowController {
             rootView.pageNotice.show("Agents are switched off. Turn them on in Settings ▸ AI Agents.", kind: .problem)
             return
         }
+        // (2026-12-22) It starts on this Mac, so this Mac's page is what is seen.
+        leaveRemoteProject()
         let pane = agentPaneController
         let project = projectInFront
         if let project, project.isArchived {

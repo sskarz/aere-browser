@@ -68,6 +68,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>$(AERE_APP_NAME) allows websites you grant permission to access your camera.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>$(AERE_APP_NAME) opens the projects of your other Macs, and lets websites you visit reach devices on your network.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>$(AERE_APP_NAME) allows websites you grant permission to access your location.</string>
 	<key>NSMicrophoneUsageDescription</key>

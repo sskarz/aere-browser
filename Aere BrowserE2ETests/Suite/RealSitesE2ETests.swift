@@ -266,6 +266,14 @@ final class RealSitesE2ETests: AereE2ETestCase {
                      return null; })()
             """, in: tab) as? String
         XCTAssertNotNil(target, "An article link")
+        // Wikipedia's donation banner comes in late and pushes the article down by 600 pt: click once the link stays put.
+        var place = "", since = Date()
+        let settled = await waitUntilAsync(timeout: 15) {
+            let now = ((try? await self.js("String(document.querySelector('\(link)').getBoundingClientRect().top + scrollY)", in: tab)) as? String) ?? ""
+            if now != place || now.isEmpty { (place, since) = (now, Date()) }
+            return Date().timeIntervalSince(since) > 1.5
+        }
+        XCTAssertTrue(settled, "The article stops moving")
         let clickedLink = try await clickElement(link, in: web)
         XCTAssertTrue(clickedLink, "Clicked an article link")
         let followed = await waitUntil(timeout: 30) { tab.state.url?.path() != "/wiki/WebKit" && !tab.state.isLoading &&

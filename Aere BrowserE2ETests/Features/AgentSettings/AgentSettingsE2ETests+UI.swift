@@ -127,7 +127,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey), "The choice is remembered")
         tabs.layoutSubtreeIfNeeded()
         // The Agents tab is the last of the sidebar and pressing it shows the page.
-        XCTAssertEqual(AereSettingsTabsView.pages.last?.id, "agents")
+        XCTAssertEqual(AereSettingsTabsView.pages.map(\.id).suffix(2), ["agents", "machines"])
         AereSettings.shared.setSelectedSettingsTab("general")
         press("aere.settings.tab.agents", in: window)
         tabs.finishTransition()

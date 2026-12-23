@@ -356,7 +356,11 @@ extension BrowserWindowController {
             return
         }
         tab.setAudioMuted(!tab.state.isAudioMuted)
-        // (M13a QA, #201) Every window's mini-player shows the row's mute.
+        Self.muteDidChange()
+    }
+
+    /// (M13a QA, #201) A tab was muted or unmuted: every window's mini-player shows it.
+    static func muteDidChange() {
         AereAppController.shared.browserControllers.forEach { $0.updateMediaControls() }
     }
 

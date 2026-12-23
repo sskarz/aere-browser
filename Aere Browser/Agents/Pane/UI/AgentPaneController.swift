@@ -372,7 +372,7 @@ final class AgentPaneController {
 
     /// The pane's chat is in view (its window's chat side, or the panel, shows it).
     var isChatInView: Bool {
-        guard let browser, isOpen, browser.window?.isVisible ?? false else { return false }
+        guard let browser, isOpen, browser.window?.isVisible ?? false, !browser.isShowingRemoteProject else { return false }
         if isThreadPane { return browser.isShowingAgentChat && view.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false }
         if isDesk, browser.projectDeskStorage?.showsOnlyPanel == true { return false }
         return !isInTab || browser.isShowingAgentChat
@@ -461,7 +461,7 @@ final class AgentPaneController {
     func toggle() {
         if isInTab, let browser {
             // (2026-12-16) A project's page is put away with its side: its lit row never stays over a web page.
-            if browser.isShowingAgentChat, browser.showsProjectPage { return browser.setProjectSide(.tabs) }
+            if browser.isShowingAgentChat, browser.showsProjectPage || browser.isShowingRemoteProject { return browser.setProjectSide(.tabs) }
             if browser.isShowingAgentChat { browser.leaveAgentChatTab() } else { browser.showAgentChatTab() }
             return
         }
@@ -1339,6 +1339,7 @@ final class AgentPaneController {
             chat.threadOrigin = project.origin ?? (project.startedByCoordinator ? .coordinator : .person)
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
             if let first = project.firstMessage { chat.deliver(first.text, from: first.from, forward: project.firstForward) }
+            if resume == nil { ProjectInbox.showAwayLine(in: chat) }
         } else if let firstMessage {
             chat.deliver(firstMessage.text, from: firstMessage.from)
         }
@@ -1349,6 +1350,9 @@ final class AgentPaneController {
         }
         chats.append(chat)
         follow(chat)
+        // (2026-12-22) A chat the person asked for never opens behind another Mac's project (a new box and the coordinator
+        // come up by themselves, and stay behind it).
+        if shows, !isNewChatBox, !chat.isCoordinator { browser?.leaveRemoteProject() }
         if shows, !isNewChatBox, belongsInPanel(chat) {
             // A project's thread opens in its panel; the coordinator stays where it is.
             isOpeningSavedChat = startsWhenWritten
@@ -1380,6 +1384,7 @@ final class AgentPaneController {
     /// stays resting: looking at it starts no agent (it said "working" for a moment, then idle); a message wakes it.
     func show(_ chat: AgentPaneChat) {
         guard chats.contains(where: { $0 === chat }) else { return }
+        browser?.leaveRemoteProject()
         // (2026-12-16) On a project's page its threads open in the panel: the chat side is strictly the coordinator's.
         if belongsInPanel(chat) {
             if let browser, !browser.isShowingAgentChat { browser.showAgentChatTab() }
@@ -1485,6 +1490,7 @@ final class AgentPaneController {
         chat.onChange = { [weak self, weak chat] change in
             guard let self, let chat else { return }
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
+            RemoteHost.shared.chatChanged(chat)
             if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
         }
         // (PR 2) Codex `/fork`: the copy opens as a chat of its own (the earlier one goes on in the strip).
@@ -3960,6 +3966,8 @@ enum AgentPaneFeature {
                 _ = await ProjectThreadMerge.tidyMergedBranches()
                 // (Project tools) The keys of projects deleted just before Aere quit.
                 await ProjectKit.finishForgetting()
+                await ProjectSkills.tidyCopies()
+                ProjectPlugins.tidy()
             }
         }
         ProjectSpaces.install()

@@ -38,6 +38,8 @@ nonisolated public enum AgentRPCMessage: Sendable {
 nonisolated public struct AgentRPCError: Error, Sendable, Equatable {
     public var code: Int
     public var message: String
+    /// (Project sign-in, 2026-12-22) What a tool's helper added for Aere: the sign-in it wants.
+    public var signIn: ProjectToolSignInChallenge?
 
     /// What the chat shows for this error answer: the agent's own words (`.agentError`) when it said something, or
     /// `.protocolError` for a bare JSON-RPC text ("Internal error", "Method not found"…) that tells the person nothing.
@@ -109,7 +111,9 @@ nonisolated public final class AgentRPCChannel: @unchecked Sendable {
             if let error = object["error"] as? [String: Any] {
                 let code = (error["code"] as? Int) ?? -32603
                 let message = (error["message"] as? String) ?? "The agent answered with an error."
-                return .response(id: id, result: nil, error: AgentRPCError(code: code, message: message))
+                return .response(id: id, result: nil, error: AgentRPCError(
+                    code: code, message: message,
+                    signIn: ProjectToolSignInChallenge(object: (error["data"] as? [String: Any])?[ProjectToolLaunch.signInKey])))
             }
             return .response(id: id, result: object["result"].map { AgentJSON($0) }, error: nil)
         }

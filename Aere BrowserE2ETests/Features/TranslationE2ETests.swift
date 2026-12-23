@@ -181,6 +181,8 @@ final class TranslationE2ETests: AereE2ETestCase {
     }
 
     func openCard(in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws -> TranslateCard {
+        // The button comes in one turn after the page's language is known.
+        _ = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.translateButton", in: window)?.isHiddenOrHasHiddenAncestor == false }
         try pressChecked("aere.translateButton", in: window, file: file, line: line)
         let shown = await waitUntil { self.card(in: window)?.model.availability != nil }
         XCTAssertTrue(shown, "The translate card shows with the pair's status", file: file, line: line)

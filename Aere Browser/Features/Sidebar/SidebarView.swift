@@ -320,6 +320,7 @@ final class SidebarView: FlippedDrawnView {
         ScribbleLabels.identify(incognitoTag, "aere.incognitoTag", label: "Private window")
         incognitoTag.isHidden = true
         favoritesGrid.onSelect = { [weak self] id in self?.onSelectTab?(id) }
+        favoritesGrid.onToggleMute = { [weak self] id in self?.onToggleMute?(id) }
         favoritesGrid.onHover = { [weak self] tile in self?.onFavoriteHover?(tile) }
         favoritesGrid.menuProvider = { [weak self] id in self?.menuProvider?(.item(id)) }
         extensionsToolbar.menuProvider = { [weak self] id in self?.menuProvider?(.extensionAction(id)) }

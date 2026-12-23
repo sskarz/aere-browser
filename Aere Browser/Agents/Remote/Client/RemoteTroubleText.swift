@@ -1,0 +1,100 @@
+//
+//  RemoteTroubleText.swift
+//  Aere Browser
+//
+//  (Your Machines, step 1, 2026-12-22) Why another Mac can't be opened, in words that say what to do. The same words in the
+//  guide, in Settings ▸ Your Machines and on a project's page.
+//
+
+import AereAgentKit
+import Foundation
+
+struct RemoteTroubleText: Equatable {
+    enum Help: Equatable {
+        case tryAgain
+        /// The setup guide: it makes a new link, or shows what is missing.
+        case guide
+        case open(URL)
+
+        var title: String {
+            switch self {
+            case .tryAgain: "Try Again"
+            case .guide: "Open the Guide…"
+            case .open: "Open Page"
+            }
+        }
+    }
+
+    var title: String
+    var detail: String
+    var help: Help
+
+    /// `usesOwnKey`: that Mac was set up with a link, so the person has no SSH of their own to look at. `isInGuide`: a first
+    /// connection isn't tried again by itself.
+    init(_ trouble: RemoteTrouble, name: String, usesOwnKey: Bool, isInGuide: Bool = false) {
+        help = .tryAgain
+        let goesOn = isInGuide ? "" : " Aere keeps trying."
+        switch trouble {
+        case .unreachable, .lost:
+            title = "\(name) isn\u{2019}t reachable"
+            detail = "It may be asleep, off, or on another network." + goesOn
+        case .unknownName:
+            title = "No Mac answers to that name"
+            detail = usesOwnKey ? "It may be asleep, or on another network." + goesOn : "Check how it is written. It is what you would type after \u{201C}ssh\u{201D} in Terminal."
+        case .remoteLoginOff:
+            title = "Remote Login is off on \(name)"
+            detail = "Turn it on there: System Settings, General, Sharing, Remote Login."
+        case .keyRefused:
+            title = "\(name) doesn\u{2019}t let this Mac in"
+            detail = usesOwnKey ? "It doesn\u{2019}t know this Mac\u{2019}s key any more. The guide sets it up again with a new link."
+                : "It doesn\u{2019}t accept this Mac\u{2019}s SSH key. The guide can make a key only for Aere, with a setup link."
+            help = .guide
+        case .firstConnection:
+            title = "Connect once in Terminal first"
+            detail = "This Mac never connected to \(name) before. Run ssh once in Terminal and check its fingerprint, or use a setup link."
+            help = .guide
+        case .hostKeyChanged:
+            title = "\(name) isn\u{2019}t the Mac it was"
+            detail = usesOwnKey ? "It shows another SSH key: it was set up again, or another Mac answers in its place. If you know why, set it up again with a new link."
+                : "It shows another SSH key: it was set up again, or another Mac answers in its place. If you know why, remove its old line from ~/.ssh/known_hosts."
+            if usesOwnKey { help = .guide }
+        case .tailscaleCheck(let url):
+            title = "Tailscale wants to check that it\u{2019}s you"
+            detail = "Sign in on its page. Aere goes on by itself after that."
+            help = .open(url)
+        case .aereMissing:
+            title = "Aere isn\u{2019}t on \(name)"
+            detail = "Install Aere there, in the Applications folder, and open it."
+        case .aereNotOpen:
+            title = "Aere isn\u{2019}t open on \(name)"
+            detail = "Open it there and leave it open. Its agents work inside it."
+        case .hostNeedsUpdate:
+            title = "\(name) needs a newer Aere"
+            detail = "Update Aere there: Aere, Check for Updates."
+        case .thisMacNeedsUpdate:
+            title = "This Mac needs a newer Aere"
+            detail = "Update Aere here: Aere, Check for Updates."
+        case .sharingOff:
+            title = "\(name) doesn\u{2019}t open its projects to other devices"
+            detail = "Turn it on there: Settings, Your Machines, Let my other devices open this Mac\u{2019}s projects."
+        case .agentsOff:
+            title = "Agents are off on \(name)"
+            detail = "Turn them on there: Settings, AI Agents."
+        case .denied:
+            title = "\(name) said no"
+            detail = "Nobody pressed Allow there."
+        case .tryLater:
+            title = "\(name) is busy with another request"
+            detail = "Wait a moment, then try again."
+        case .removed:
+            title = "\(name) removed this Mac"
+            detail = "Somebody took it off the list there. Ask again if that was a mistake."
+        case .otherMachine(let other):
+            title = "Another Mac answers there"
+            detail = "\(other) answers where \(name) did. Nothing was sent to it."
+        case .other(let line):
+            title = "\(name) couldn\u{2019}t be opened"
+            detail = line ?? "Aere there said no and didn\u{2019}t say why."
+        }
+    }
+}

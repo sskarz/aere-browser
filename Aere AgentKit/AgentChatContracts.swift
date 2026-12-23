@@ -98,6 +98,24 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// every other agent and outside a project. Never anything the person or a page wrote.
     public var roleNote: String?
 
+    /// (Project skills, 2026-12-22) The folder that holds the project's own skills (a folder with a SKILL.md each), for an
+    /// agent told of it in words of its own: Codex (`skills/extraRoots/set`). Agents that read skills in their extra roots
+    /// have it in `additionalDirectories`, OpenCode in its environment.
+    public var skillsFolder: URL?
+
+    /// (Project marketplace, 2026-12-22) The project's plugins, a folder each, for an agent that loads a plugin from a folder for
+    /// one session (Claude Code). Their MCP servers are in `projectServers`: the agent is told to leave the ones in them alone.
+    public var pluginFolders: [URL] = []
+
+    /// (Project instructions, 2026-12-22, Sanskar's pick "Build all three") What the person wrote for every chat of this
+    /// project, sent word for word through the agent's own way of adding to its instructions; Aere adds nothing to it. The
+    /// person's exception to "no injected prompts": only words they typed in the project's Context tab. Nil outside a project.
+    /// (OpenCode reads them from a file named in its environment.)
+    public var projectInstructions: String?
+    /// (Project tools) MCP servers from the agent's own settings, by name, that the person turned off in this project. Only
+    /// this session is told; the agent's settings stay as they are.
+    public var hiddenServers: [String] = []
+
     /// Aere's own server first, then the project's.
     public var allServers: [AgentChatMCPServer] { [mcpServer] + projectServers }
 
@@ -128,6 +146,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
     /// object when supported, stable since June 2026; codex `thread/delete`).
     public var canDeleteSessions = false
+    /// (Project instructions, 2026-12-22) The agent takes words to add to its own instructions when a session starts (ACP
+    /// `sessionCapabilities.systemPrompt`, Antigravity's `_meta.antigravity.systemPrompt`, codex `developerInstructions`).
+    public var acceptsInstructions = false
     /// (2026-12-17, queueing) How the agent takes a message into a turn that runs (steering), if it can.
     public var steering: AgentChatSteering = .none
 
@@ -354,6 +375,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     /// (Friendly steps, 2026-12-16) What the step is for in the agent's own words, when its input carries one (the
     /// `description` a shell call gives: "Show working tree status"). One line, at most 200 characters.
     public var summary: String?
+    /// (Your Machines) What the Mac this call runs on says it is ("Discord: send message"): only that Mac knows its projects' tools.
+    public var words: String?
     public static let maxSummaryCharacters = 200
 
     public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,
@@ -580,11 +603,16 @@ nonisolated public enum AgentChatStopReason: String, Sendable, Equatable {
 /// Everything the pane renders. Chunks arrive in order; a tool call's later updates carry the same `id`.
 nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case messageChunk(String)
+    /// The message its chunks made is complete; later text is another one (Codex says so, other agents don't).
+    case messageEnded
     case thoughtChunk(String)
     case toolCall(AgentChatToolCall)
     case toolCallUpdate(AgentChatToolCall)
     case plan([AgentChatPlanEntry])
     case permissionRequest(AgentChatPermissionRequest)
+    /// Questions the agent asked without waiting for them (Codex outside its Plan mode): the answers go to it as a message
+    /// (`AgentChatAsked.reply`), into the turn or after it. Never in a replay (their text comes as a `messageChunk`).
+    case asked(AgentChatAsked)
     /// (Chat redesign) The session's settings (the whole list, each time it changes).
     case configOptions([AgentChatConfigOption])
     /// (Chat redesign) The agent's slash commands (the whole list).

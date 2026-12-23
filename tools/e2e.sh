@@ -25,7 +25,8 @@
 #   tools/e2e.sh --no-build ...                    run on that build (test-without-building); refuses if the sources
 #                                                  changed since, so a run never tests stale code
 #   tools/e2e.sh --workers 2 ...                   split the classes across 2 copies of the test host (XCTest parallel
-#                                                  testing, one build); 1–3, default 1; 16 GB Macs: keep to 2
+#                                                  testing, one build); default 1, at most what this Mac's memory
+#                                                  carries (3 on 16 GB, 8 on 24 GB; $AERE_E2E_MAX_WORKERS to change it)
 #   tools/e2e.sh --changed[=<ref>] ...             only the classes this branch touches against origin/main (or <ref>),
 #                                                  picked by tools/e2e-affected.py; for review runs, never for releases
 #   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
@@ -204,8 +205,17 @@ fi
 
 # The expectations file must name real tests, and no quarantine may have expired.
 "${support[@]}" expectations check || { echo "error: fix tools/e2e-expectations.txt first" >&2; exit 65; }
-if [[ ! "$workers" =~ '^[1-3]$' ]]; then
-  echo "error: --workers takes 1, 2 or 3 (got '$workers'); more copies of the host than that swap on a 16 GB Mac" >&2; exit 64
+# Each worker is a whole browser with its WebKit processes, so memory sets the limit: 3 on 16 GB, 8 from 24 GB up.
+max_workers="${AERE_E2E_MAX_WORKERS:-}"
+if [[ -z "$max_workers" ]]; then
+  mem_gb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 ))
+  max_workers=3
+  (( mem_gb >= 24 )) && max_workers=8
+fi
+[[ "$max_workers" =~ '^[1-9][0-9]?$' ]] || { echo "error: AERE_E2E_MAX_WORKERS takes a number from 1 to 99 (got '$max_workers')" >&2; exit 64; }
+(( ! workers_given && workers > max_workers )) && workers=$max_workers     # --premerge's own default
+if [[ ! "$workers" =~ '^[1-9][0-9]?$' ]] || (( workers > max_workers )); then
+  echo "error: --workers takes 1 to $max_workers on this Mac (got '$workers'); each is a whole browser (AERE_E2E_MAX_WORKERS changes the limit)" >&2; exit 64
 fi
 if (( build_only )) && { (( workers > 1 )) || [[ -n "$changed" ]] || (( timings )); }; then
   echo "error: --workers, --changed and --timings are for runs; --build-only runs nothing" >&2; exit 64
@@ -460,6 +470,7 @@ fi
 # --workers: tests that need the pointer, the key window or full screen to themselves ([solo] in
 # tools/e2e-expectations.txt) are skipped in the parallel pass and run afterwards on one worker, on the same build.
 solo=()
+only_solo=0
 if (( workers > 1 && ! verify )); then
   for id in ${(f)"$(expectation_ids solo)"}; do
     [[ -z "$id" ]] && continue
@@ -469,10 +480,10 @@ if (( workers > 1 && ! verify )); then
     (( ${held[(Ie)$id]} )) && continue
     solo+=("$id")
   done
-  # A run of nothing but solo tests just runs them, on one pass.
+  # A run of nothing but solo tests just runs them, on one worker.
   only_solo=1
   for v in "${only_values[@]}"; do (( ${solo[(Ie)${v#Aere BrowserE2ETests/}]} )) || { only_solo=0; break; }; done
-  (( only_solo )) && solo=()
+  (( only_solo )) && { solo=(); workers=1; }
   for id in "${solo[@]}"; do args+=("-skip-testing:Aere BrowserE2ETests/$id"); done
 fi
 
@@ -632,7 +643,22 @@ stop_watchdog() {
 
 load_pids=()
 stop_load() { (( ${#load_pids} )) && kill "${load_pids[@]}" 2>/dev/null; load_pids=(); }
-trap 'stop_load; stop_watchdog; rm -rf "$lock"' EXIT
+# One run's [solo] tests, or retries, at a time: suites side by side share the pointer, the key window and the screen.
+# A lock on an open file: it goes when this script does, however it ends.
+zmodload zsh/system
+solo_lock="/tmp/aere-e2e-solo-$(id -un).lock"
+solo_fd=""
+take_solo() {
+  { : >>"$solo_lock" } 2>/dev/null || { echo "warning: cannot write $solo_lock; not waiting for other runs' [solo] tests" >&2; return 0; }
+  zsystem flock -t 0 -f solo_fd "$solo_lock" && return 0
+  echo "    waiting for another run's [solo] tests or retries"
+  zsystem flock -t 600 -f solo_fd "$solo_lock" && return 0
+  solo_fd=""
+  echo "warning: another run's [solo] tests are still going after 10 min; pointer and focus tests may flake" >&2
+}
+free_solo() { [[ -z "$solo_fd" ]] || zsystem flock -u "$solo_fd"; solo_fd=""; }
+
+trap 'stop_load; stop_watchdog; free_solo; rm -rf "$lock"' EXIT
 
 results=()
 retry_results=()
@@ -690,7 +716,9 @@ else
     left=$(( premerge_cap - (SECONDS - premerge_start) )); (( left < 30 )) && left=30
     start_watchdog "$left" "$result"
   fi
+  (( only_solo )) && take_solo
   run_xcodebuild "$log" "${cmd[@]}"
+  free_solo
   stop_watchdog
   first_rc=$rc
   if [[ -e "$capped_flag" ]]; then
@@ -707,7 +735,9 @@ else
     echo "==> ${#solo} tests that need the pointer or the screen to themselves, on one worker ([solo] in tools/e2e-expectations.txt)"
     solo_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$solo_result" "${passthrough[@]}")
     for id in "${solo[@]}"; do solo_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+    take_solo
     run_xcodebuild "$solo_log" "${solo_cmd[@]}"
+    free_solo
     (( first_rc == 0 )) && first_rc=$rc
     results+=("$solo_result")
   fi
@@ -731,7 +761,9 @@ else
       echo "==> Retrying ${#failed_ids} failed test(s) once, alone"
       retry_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$retry_result" "${passthrough[@]}")
       for id in "${failed_ids[@]}"; do retry_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+      take_solo
       run_xcodebuild "$retry_log" "${retry_cmd[@]}"
+      free_solo
       # (Review C1) The retry pass's own status never replaces the main pass's: the verdict below decides from the
       # main pass's status, the verdict and whether a pass broke.
       retry_rc=$rc

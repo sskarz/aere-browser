@@ -64,19 +64,31 @@ nonisolated final class AgentNoRedirectDelegate: NSObject, URLSessionTaskDelegat
     }
 }
 
+/// (Project sign-in, 2026-12-22) Follows a redirect only to an address that is let through.
+nonisolated final class AgentCheckedRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let allows: @Sendable (URL) -> Bool
+
+    init(allows: @escaping @Sendable (URL) -> Bool) { self.allows = allows }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(request.url.map(allows) == true ? request : nil)
+    }
+}
+
 nonisolated enum AgentOAuthHTTP {
     /// The largest answer read from a token endpoint (a real one is a few kilobytes).
     static let maxBodyBytes = 1_048_576
 
     /// No cookies, no cache, no credentials, no redirects followed (a token endpoint never redirects).
-    static func makeSession() -> URLSession {
+    static func makeSession(timeout: TimeInterval = 30) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 90
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = 3 * timeout
         return URLSession(configuration: configuration)
     }
 
@@ -90,15 +102,27 @@ nonisolated enum AgentOAuthHTTP {
         return Data(text.utf8)
     }
 
-    static func post(_ url: URL, contentType: String, body: Data, session: URLSession) async throws -> (Data, Int) {
+    static func post(_ url: URL, contentType: String, body: Data, headers: [String: String] = [:],
+                     session: URLSession) async throws -> (Data, Int) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return try await send(request, session: session, delegate: AgentNoRedirectDelegate())
+    }
+
+    /// (Project sign-in, 2026-12-22) A public description. A redirect is followed to an address that `allows` lets through.
+    static func get(_ url: URL, session: URLSession, allows: @escaping @Sendable (URL) -> Bool) async throws -> (Data, Int) {
+        try await send(URLRequest(url: url), session: session, delegate: AgentCheckedRedirectDelegate(allows: allows))
+    }
+
+    private static func send(_ request: URLRequest, session: URLSession, delegate: any URLSessionTaskDelegate) async throws -> (Data, Int) {
+        var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpShouldHandleCookies = false
         do {
-            let (bytes, response) = try await session.bytes(for: request, delegate: AgentNoRedirectDelegate())
+            let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if response.expectedContentLength > Int64(maxBodyBytes) {
                 throw AgentSignInError.badResponse("The sign-in service sent too much data.")

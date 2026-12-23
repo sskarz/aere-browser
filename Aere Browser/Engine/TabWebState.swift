@@ -267,19 +267,18 @@ final class TabWebState {
     var usesCertificateException = false
     /// No live web content: restored at launch and not selected yet, or hibernated to save memory.
     var isHibernated = false
+    /// `wake()` gave a restored or hibernated tab its page back (selecting such a tab wakes it before it is shown).
+    var wokeFromSleep = false
     /// Media on the page (nil when it has none). Cleared when a new document commits.
     var media: MediaState?
-    /// (M13a) The tab's sound is muted from the sidebar (WebKit page mute: every frame, Web Audio included). It
-    /// belongs to the tab, not the page: it stays across navigations and hibernation, until unmuted or closed.
+    /// (M13a) The person muted the tab: from its row or tile, the media card or the miniplayer (WebKit page mute: every
+    /// frame, Web Audio included). It belongs to the tab, not the page: it stays across navigations and hibernation,
+    /// until unmuted or closed.
     var isAudioMuted = false
     /// (M13a) WebKit reports the page making sound (any frame), when it has the private `_isPlayingAudio`
     /// (`reportsPlayingAudio`); see `isAudible`.
     var isPlayingAudio = false
     var reportsPlayingAudio = false
-    /// (Dog-ear) The person muted the page's player with Aere's own controls (the sidebar media card, the miniplayer):
-    /// that mute is theirs, not an autoplay preview's, so the tab is kept awake like one muted from its row. Not drawn.
-    /// Cleared when a new document commits, like `media`.
-    @ObservationIgnored var personMutedMedia = false
     /// (M13a) The URL the current back/forward entry was first requested with (before server redirects), so a
     /// pinned tab that loaded its home URL and was redirected still counts as at home (`PinnedHome`).
     var currentItemInitialURL: URL?

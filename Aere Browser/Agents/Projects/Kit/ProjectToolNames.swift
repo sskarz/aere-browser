@@ -13,7 +13,8 @@ import Foundation
 @MainActor
 enum ProjectToolNames {
     /// "Discord: send message", or nil when `call` isn't a call to one of the project tools Aere knows.
-    static func words(for call: AgentChatToolCall) -> String? { words(for: call, among: ProjectKit.known) }
+    /// A call on another Mac comes with that Mac's words.
+    static func words(for call: AgentChatToolCall) -> String? { call.words ?? words(for: call, among: ProjectKit.known) }
 
     static func words(for call: AgentChatToolCall, among tools: [ProjectTool]) -> String? {
         guard !tools.isEmpty else { return nil }

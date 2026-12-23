@@ -91,6 +91,7 @@ final class AskAICopyCardView: NSView {
 
     override var isFlipped: Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     private static let pad: CGFloat = 16
     private var textWidth: CGFloat { Self.width - 2 * Self.pad - AereTheme.compactShadowOffset }

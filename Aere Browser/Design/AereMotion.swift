@@ -88,6 +88,8 @@ enum AereMotion {
         static let safetyMargin: TimeInterval = 0.1
         /// Longest the outgoing page's snapshot waits for the page a swipe went to before fading anyway.
         static let historySwipeCommitWait: TimeInterval = 0.25
+        /// Longest the old page covers a tab whose page has never painted (loaded in the background, waking from sleep).
+        static let tabFirstPaintWait: TimeInterval = 0.5
 
         /// Every visible transition length (tests: all ≤ `cap`).
         static let all: [(name: String, seconds: TimeInterval)] = [

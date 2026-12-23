@@ -16,7 +16,8 @@
 //    platform's container is hidden (inline `display: none`, never html / body / main), and an overflow lock the
 //    platform left on html / body is lifted.
 //  • Cheap: a quick scan at DOMContentLoaded, then a bounded schedule (0.5 … 10.5 s) plus a debounced
-//    MutationObserver, all stopped when a banner was handled. Sub-frames (Sourcepoint, TrustArc) stop at 6.5 s.
+//    MutationObserver, all stopped when a banner was handled. Sub-frames (Sourcepoint, TrustArc) stop at 6.5 s; any other
+//    sub-frame (ads, embeds) only looks for a frame banner's markers at 0, 1.2, 3.5 and 6.5 s (no observer).
 //    Before it acts it asks native code (`permit`), which reads the site's switch and the global switch at that moment.
 //
 //  Messages (handler "aereCookies", answered by WKScriptMessageHandlerWithReply):
@@ -339,7 +340,21 @@ nonisolated enum CookieBannerScript {
         } catch (e) {}
         run();
       };
-      if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', begin, { once: true }); } else { begin(); }
+      // (Page speed 2026-12-18) A sub-frame that isn't a consent platform's own (ads, embeds, widgets: dozens on a news
+      // page) gets no observer and no schedule: it only looks for a frame banner's markers a few times and starts the
+      // run loop if one appears (Sourcepoint on a site's own domain); otherwise it stops.
+      const host = location.hostname;
+      const cmpFrame = isTop || CMPS.some((c) => (c.frameHost && c.frameHost.test(host)) || (c.frameOnlyHost && c.frameOnlyHost.test(host)));
+      const FRAME_ANY = CMPS.filter((c) => c.frameBox && !c.frameOnlyHost).flatMap((c) => c.frameBox).join(',');
+      const FRAME_PROBES = [1200, 2300, 3000];
+      const probe = (i) => {
+        if (finished) { return; }
+        let hit = false;
+        try { hit = !!FRAME_ANY && !!document.querySelector(FRAME_ANY); } catch (e) {}
+        if (hit) { begin(); } else if (i < FRAME_PROBES.length) { slotTimer = setTimeout(() => probe(i + 1), FRAME_PROBES[i]); } else { stop(); }
+      };
+      const start = () => { if (cmpFrame) { begin(); } else { probe(0); } };
+      if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start, { once: true }); } else { start(); }
     })();
     """#)
 
@@ -352,9 +367,11 @@ nonisolated enum CookieBannerScript {
     static let frameLimit = 6500
     static let grace = 2600
     static let frameWait = 6000
+    /// The waits between an ordinary sub-frame's looks for a frame banner (0, 1.2, 3.5 and 6.5 s).
+    static let frameProbes = [1200, 2300, 3000]
 
-    /// `source` with every schedule time (slots, the top and frame limits, the hide grace and Sourcepoint's frame
-    /// wait) multiplied by `timeScale`, plus a test-only message (`{kind: "testSchedule", frame, top, ended}`) when a
+    /// `source` with every schedule time (slots, the top and frame limits, the hide grace, Sourcepoint's frame
+    /// wait and the sub-frame probes) multiplied by `timeScale`, plus a test-only message (`{kind: "testSchedule", frame, top, ended}`) when a
     /// frame's run loop starts and when it stops (handled, or the schedule ran out). Nil when a target is missing.
     /// Never used outside the XCTest host: the production script is `source`, byte for byte.
     static func testSource(timeScale: Double) -> String? {
@@ -367,6 +384,7 @@ nonisolated enum CookieBannerScript {
             ("const limit = isTop ? \(topLimit) : \(frameLimit);", "const limit = isTop ? \(ms(topLimit)) : \(ms(frameLimit));"),
             ("const GRACE = \(grace);", "const GRACE = \(ms(grace));"),
             ("(c.waitFrame ? \(frameWait) : GRACE)", "(c.waitFrame ? \(ms(frameWait)) : GRACE)"),
+            ("const FRAME_PROBES = [\(list(frameProbes))];", "const FRAME_PROBES = [\(list(frameProbes.map(ms)))];"),
             (sendLine, sendLine + " const __aereTestFrame = Math.random().toString(36).slice(2);"
                 + " send({ kind: 'testSchedule', frame: __aereTestFrame, top: isTop, ended: false });"),
             // "ended" waits for a scan still in flight, so nothing of this frame's run loop can follow it.

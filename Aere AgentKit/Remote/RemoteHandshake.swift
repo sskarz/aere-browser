@@ -1,0 +1,264 @@
+//
+//  RemoteHandshake.swift
+//  AereAgentKit
+//
+//  (Your Machines, step 1, 2026-12-22) How a device and the Mac it opens know each other. SSH already decided who may log
+//  in; this decides which devices may use Aere's agents there, one by one, so that one can be removed without touching the
+//  person's SSH keys, and so that a program on the host that connects by itself still needs the person's Allow.
+//
+//    device → host   hello       its public key, its name, a hash of its random bytes
+//    host → device   challenge   the host's public key, its name, random bytes, signed
+//    device → host   prove       the same, signed by the device, and now the random bytes themselves
+//    host → device   welcome     a device it allowed before
+//                    waiting     a new one: both Macs show the same six digits until the person answers there
+//                    refused     with the reason
+//
+//  Both signatures and the six digits are made from everything said before them (`digest`), so a message changed on the way
+//  gives other digits. Each side fixes its random bytes before it knows the other's: the device by the hash, the host by
+//  answering it. So someone in between, who meets each Mac separately, can't try bytes until both show the same digits: they
+//  have one chance in a million each time the person is asked, and the host asks about one device at a time.
+//
+
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+@preconcurrency import Crypto
+#endif
+import Foundation
+
+nonisolated public enum RemoteGreeting: Codable, Equatable, Sendable {
+    /// `sealed`: the hash of the bytes that `prove` shows.
+    case hello(version: Int, oldest: Int, device: String, name: String, sealed: String)
+    case challenge(version: Int, host: String, name: String, nonce: String, signature: String)
+    case prove(signature: String, nonce: String)
+    case waiting(code: String)
+    /// `app`: the host's Aere version, for "needs a newer Aere".
+    case welcome(app: String)
+    case refused(RemoteRefusal)
+}
+
+nonisolated public enum RemoteRefusal: String, Codable, Equatable, Sendable {
+    /// The person pressed Don't Allow there, or nobody answered.
+    case denied
+    /// It asked again too soon after a Don't Allow, or another device is being asked about.
+    case tryLater
+    /// "Let my other devices open this Mac's projects" is off there.
+    case sharingOff
+    /// The two Aeres have no version of this in common: the host's is older / the device's is older.
+    case hostIsOlder
+    case deviceIsOlder
+    /// Aere isn't open there, or its agents are switched off (said by the `aere` helper).
+    case notOpen
+    /// A chat's own agent on the host tried to connect.
+    case notForAgents
+    /// The signature or the order of messages was wrong.
+    case wrongProof
+}
+
+/// `aere devices allow`, between the helper and the Aere on the same Mac: who asks, what the person typed, what came of it.
+nonisolated public struct RemoteDeviceQuestion: Codable, Equatable, Sendable {
+    public var name: String
+    public var code: String
+    public init(name: String, code: String) { self.name = name; self.code = code }
+}
+nonisolated public struct RemoteDeviceAnswer: Codable, Equatable, Sendable {
+    /// The digits that were on screen: another device may be asking by now.
+    public var code: String
+    public var allow: Bool
+    public init(code: String, allow: Bool) { self.code = code; self.allow = allow }
+}
+nonisolated public struct RemoteDeviceResult: Codable, Equatable, Sendable {
+    public var problem: String?
+    public init(problem: String?) { self.problem = problem }
+}
+
+/// A device's or a host's lasting identity: an Ed25519 key kept in its Keychain. `id` is the public half.
+nonisolated public struct RemoteIdentity: Sendable {
+    private let key: Curve25519.Signing.PrivateKey
+    public let id: String
+
+    public init() { self.init(key: Curve25519.Signing.PrivateKey()) }
+
+    /// Nil: not a key.
+    public init?(secret: Data) {
+        guard let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: secret) else { return nil }
+        self.init(key: key)
+    }
+
+    private init(key: Curve25519.Signing.PrivateKey) {
+        self.key = key
+        id = key.publicKey.rawRepresentation.base64EncodedString()
+    }
+
+    /// This Mac's word that the person allowed `device` here. A list of devices alone is a setting any program of this user
+    /// can write; this needs the key in the Keychain.
+    public func voucher(for device: String) -> String { sign(Data("aere-allowed \(device)".utf8)) }
+    public func vouched(for device: String, _ voucher: String?) -> Bool {
+        voucher.map { Self.isSigned(Data("aere-allowed \(device)".utf8), by: id, $0) } ?? false
+    }
+
+    /// For the Keychain only.
+    public var secret: Data { key.rawRepresentation }
+
+    func sign(_ data: Data) -> String { ((try? key.signature(for: data)) ?? Data()).base64EncodedString() }
+
+    static func isSigned(_ data: Data, by id: String, _ signature: String) -> Bool {
+        guard let raw = Data(base64Encoded: id), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
+              let signature = Data(base64Encoded: signature) else { return false }
+        return key.isValidSignature(signature, for: data)
+    }
+}
+
+/// Everything both sides said, for the signatures and the six digits.
+nonisolated struct RemoteTranscriptDigest {
+    private let bytes: Data
+
+    init(version: Int, device: String, deviceName: String, deviceSealed: String, host: String, hostName: String, hostNonce: String) {
+        var hash = SHA256()
+        for part in ["aere-attach", String(version), device, deviceName, deviceSealed, host, hostName, hostNonce] {
+            // Its length first: "ab" + "c" is not "a" + "bc".
+            var length = UInt32(part.utf8.count).bigEndian
+            withUnsafeBytes(of: &length) { hash.update(bufferPointer: $0) }
+            hash.update(data: Data(part.utf8))
+        }
+        bytes = Data(hash.finalize())
+    }
+
+    func signed(by side: Side) -> Data { Data("aere-attach \(side.rawValue) ".utf8) + bytes }
+    enum Side: String { case host, device }
+
+    /// "482 913". `deviceNonce`: the bytes under `deviceSealed`.
+    func code(deviceNonce: String) -> String {
+        let hash = SHA256.hash(data: Data("aere-attach code ".utf8) + bytes + Data(deviceNonce.utf8))
+        let number = hash.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } % 1_000_000
+        let digits = String(number)
+        let six = String(repeating: "0", count: 6 - digits.count) + digits
+        return six.prefix(3) + " " + six.suffix(3)
+    }
+}
+
+nonisolated enum RemoteNonce {
+    static let bytes = 32
+    static func make() -> String { Data((0..<bytes).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString() }
+    static func sealed(_ nonce: String) -> String { Data(SHA256.hash(data: Data("aere-attach nonce ".utf8) + Data(nonce.utf8))).base64EncodedString() }
+    static func isOne(_ text: String) -> Bool { Data(base64Encoded: text)?.count == bytes }
+}
+
+/// The side that opens another Mac's projects.
+nonisolated public struct RemoteDeviceHandshake: Sendable {
+    public enum Step: Equatable, Sendable {
+        case send(RemoteGreeting)
+        /// The person has to allow this device on the host: show these digits.
+        case showCode(String)
+        case welcome(host: String, hostName: String, app: String)
+        case refused(RemoteRefusal)
+        /// The Mac answering isn't the one this machine was added as.
+        case otherHost(name: String)
+    }
+
+    private let identity: RemoteIdentity
+    private let name: String
+    private let nonce = RemoteNonce.make()
+    /// The host this machine was the last time. Nil: the first time.
+    private let knownHost: String?
+    private var host: (id: String, name: String)?
+    private var code: String?
+
+    public init(identity: RemoteIdentity, name: String, knownHost: String?) {
+        self.identity = identity
+        self.name = RemoteNames.cleaned(name)
+        self.knownHost = knownHost
+    }
+
+    public var hello: RemoteGreeting {
+        .hello(version: RemoteWire.version, oldest: RemoteWire.oldestVersion, device: identity.id, name: name, sealed: RemoteNonce.sealed(nonce))
+    }
+
+    public mutating func receive(_ greeting: RemoteGreeting) -> Step {
+        switch greeting {
+        case .refused(let why):
+            return .refused(why)
+        case .challenge(let version, let id, let hostName, let hostNonce, let signature):
+            guard host == nil, RemoteNonce.isOne(hostNonce) else { return .refused(.wrongProof) }
+            guard version >= RemoteWire.oldestVersion else { return .refused(.hostIsOlder) }
+            guard version <= RemoteWire.version else { return .refused(.deviceIsOlder) }
+            let digest = RemoteTranscriptDigest(version: version, device: identity.id, deviceName: name, deviceSealed: RemoteNonce.sealed(nonce),
+                                                host: id, hostName: hostName, hostNonce: hostNonce)
+            guard RemoteIdentity.isSigned(digest.signed(by: .host), by: id, signature) else { return .refused(.wrongProof) }
+            if let knownHost, knownHost != id { return .otherHost(name: RemoteNames.cleaned(hostName)) }
+            host = (id, RemoteNames.cleaned(hostName))
+            code = digest.code(deviceNonce: nonce)
+            return .send(.prove(signature: identity.sign(digest.signed(by: .device)), nonce: nonce))
+        case .waiting:
+            // Its own digits, never the ones sent: they only match if both sides heard the same.
+            guard let code else { return .refused(.wrongProof) }
+            return .showCode(code)
+        case .welcome(let app):
+            guard let host else { return .refused(.wrongProof) }
+            return .welcome(host: host.id, hostName: host.name, app: String(app.prefix(40)))
+        case .hello, .prove:
+            return .refused(.wrongProof)
+        }
+    }
+}
+
+/// The side whose projects are opened.
+nonisolated public struct RemoteHostHandshake: Sendable {
+    public enum Step: Equatable, Sendable {
+        case send(RemoteGreeting)
+        /// It holds the key it says it does. Whether it may come in is the caller's to say.
+        case proved(device: String, name: String, code: String)
+        case refuse(RemoteRefusal)
+    }
+
+    private let identity: RemoteIdentity
+    private let name: String
+    private let nonce = RemoteNonce.make()
+    private var device: (id: String, name: String, sealed: String, digest: RemoteTranscriptDigest)?
+    private var isDone = false
+
+    public init(identity: RemoteIdentity, name: String) {
+        self.identity = identity
+        self.name = RemoteNames.cleaned(name)
+    }
+
+    public mutating func receive(_ greeting: RemoteGreeting) -> Step {
+        switch greeting {
+        case .hello(let version, let oldest, let id, let deviceName, let sealed) where device == nil:
+            guard version >= RemoteWire.oldestVersion else { return .refuse(.deviceIsOlder) }
+            guard oldest <= RemoteWire.version else { return .refuse(.hostIsOlder) }
+            guard Data(base64Encoded: id)?.count == 32, RemoteNonce.isOne(sealed), deviceName == RemoteNames.cleaned(deviceName)
+            else { return .refuse(.wrongProof) }
+            let spoken = min(version, RemoteWire.version)
+            let digest = RemoteTranscriptDigest(version: spoken, device: id, deviceName: deviceName, deviceSealed: sealed,
+                                                host: identity.id, hostName: name, hostNonce: nonce)
+            device = (id, deviceName, sealed, digest)
+            return .send(.challenge(version: spoken, host: identity.id, name: name, nonce: nonce,
+                                    signature: identity.sign(digest.signed(by: .host))))
+        case .prove(let signature, let shown) where !isDone:
+            guard let device, RemoteNonce.isOne(shown), RemoteNonce.sealed(shown) == device.sealed,
+                  RemoteIdentity.isSigned(device.digest.signed(by: .device), by: device.id, signature) else {
+                return .refuse(.wrongProof)
+            }
+            isDone = true
+            return .proved(device: device.id, name: device.name, code: device.digest.code(deviceNonce: shown))
+        default:
+            return .refuse(.wrongProof)
+        }
+    }
+}
+
+/// A Mac's name as the other side shows it: one line, nothing that hides or turns text around, at most 60 characters.
+nonisolated public enum RemoteNames {
+    public static func cleaned(_ name: String) -> String {
+        let kept = name.unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned: false
+            default: true
+            }
+        }
+        let text = String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: " ")
+        let short = String(text.prefix(60)).trimmingCharacters(in: .whitespaces)
+        return short.isEmpty ? "Unnamed Mac" : short
+    }
+}

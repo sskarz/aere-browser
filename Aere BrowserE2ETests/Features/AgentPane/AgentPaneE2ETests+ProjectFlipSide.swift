@@ -393,6 +393,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(section.sideSwitch.attention, 1)
         XCTAssertEqual(driver.findView(identifier: "aere.project.side.agents", in: window)?.accessibilityHelp(), "1 waiting for you")
         XCTAssertFalse(section.answerCard.isHidden)
+        section.answerCard.layoutSubtreeIfNeeded()
+        let answer = section.answerCard.answerButton
+        XCTAssertGreaterThanOrEqual(answer.frame.width, answer.oneLineWidth(), "\u{201C}Answer\u{201D} stays on one line")
         await paneSnapshot(window, "project-flip-answer-card-light")
 
         paneClick(section.answerCard.answerButton, in: window)

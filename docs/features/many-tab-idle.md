@@ -120,8 +120,8 @@ own `mayUnloadUnderPressure`):
 
 - prompt / HTTP sign-in, password or address banner, an agent's hold, PiP or the miniplayer (as before);
 - **playback** (`Workspace.playsSound`): anything WebKit hears (`_isPlayingAudio`), playing media the page plays unmuted
-  (the media controls follow it), any playing media in a tab the person muted from its row, and a player the person
-  muted with Aere's media card or miniplayer (`TabWebState.personMutedMedia`). **Changed:** a main-frame player muted
+  (the media controls follow it), any playing media in a tab the person muted from its row, Aere's media card or the
+  miniplayer (all three set `TabWebState.isAudioMuted`). **Changed:** a main-frame player muted
   by the page while WebKit hears nothing (`isSilentForSure`, e.g. a muted autoplay preview) no longer keeps a hidden
   tab awake; `WebKitTab.checkCanSleep` lets WebKit's `.playing` through only in that case (playback only inside a
   frame never counts as silent). WebKit keeps answering `.playing` for a muted autoplay video it paused itself in a

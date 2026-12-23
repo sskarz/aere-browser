@@ -103,7 +103,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertNil(driver.findView(identifier: "aere.project.addLead", in: window), "no Lead, no chooser")
 
-        // (Agent experience PR A) The project's page is its coordinator chat: the 52 pt header (stamp, name ⌄), and,
+        // (Agent experience PR A) The project's page is its coordinator chat: the 56 pt header (stamp, name ⌄), and,
         // while it is empty, the centred stamp, name, "Coordinator · <agent>" and "What should we work on in <name>?".
         controller.openProjectPage(space.id)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
@@ -299,7 +299,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === coordinator, "a thread never takes the coordinator's place")
         let bar = desk.threadsPanel.threadBar
         XCTAssertTrue(desk.threadsPanel.showsThread)
-        XCTAssertTrue(bar.titleLabel.stringValue.hasPrefix("t1 · "), bar.titleLabel.stringValue)
+        XCTAssertEqual(bar.titleLabel.stringValue, ProjectSpaces.title(of: thread), "its name alone")
         XCTAssertTrue(bar.bounds.contains(bar.backButton.frame))
         XCTAssertTrue(desk.threadsPanel.searchBox.isHidden, "the thread is in the list's place")
         // (2026-12-17, forwarded messages) The coordinator's own messages aren't shown in the thread: its first one (it
@@ -346,6 +346,7 @@ extension AgentPaneE2ETests {
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         let coordinatorKey = coordinator.projectKey
         let threadKey = thread.projectKey
+        XCTAssertTrue(thread.hasUnseenFinish, "it finished while the coordinator was on screen")
         let shownBefore = coordinator.entries.map(\.kind)
 
         // Aere quits: the pane closes and its chats end (their transcripts are saved), and the next launch reads them
@@ -377,12 +378,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(Array(back.entries.map(\.kind).prefix(shownBefore.count)), shownBefore)
         XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 1, "the message went once it was back")
 
-        // The thread sleeps in the panel (Idle); its row reopens it with its number.
+        // The thread sleeps in the panel, and still waits to be looked at; its row reopens it with its number.
         controller.refreshProjectDesk()
         let panel = controller.projectDesk.threadsPanel
         let saved = try XCTUnwrap(panel.model.rows.first)
         XCTAssertEqual(saved.id, .saved(threadKey))
-        XCTAssertEqual(saved.group, .idle)
+        XCTAssertEqual(saved.group, .review, "nobody looked at it before Aere quit")
+        XCTAssertTrue(saved.isUnread)
         let list = await projectCall(try projectMCP(back), "list_threads")
         XCTAssertTrue(list.text.contains("t1 · Claude Code · Tidy the CSS · asleep"), list.text)
         // (2026-12-16) Opening it shows it, still idle: it never says "working" just to be looked at, and starts no agent.
@@ -393,6 +395,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(woken.phase, .resting)
         controller.refreshProjectDesk()
         XCTAssertEqual(panel.model.rows.first { $0.id == .live(threadKey) }?.group, .idle, "Idle, never Working")
+        XCTAssertFalse(woken.hasUnseenFinish, "opened: no longer waiting to be looked at")
+        XCTAssertNil(ProjectChatStore.record(threadKey)?.isUnseen, "nor after the next relaunch")
         let wentWorking = await waitUntil(timeout: 1) {
             controller.refreshProjectDesk()
             return panel.model.rows.contains { $0.group == .working }
@@ -469,7 +473,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         let model = panel.model
         XCTAssertEqual(model.rows(in: .needsYou, matching: "").map(\.title), ["t3 · [ask] delete old logs"])
-        XCTAssertEqual(model.rows(in: .idle, matching: "").count, 1)
+        XCTAssertEqual(model.rows(in: .review, matching: "").count, 1, "it finished while the person was elsewhere")
         XCTAssertEqual(model.rows(in: .resolved, matching: "").count, 1)
         XCTAssertEqual(panel.headings[.needsYou]?.accessibilityValue() as? String, "1")
         XCTAssertEqual(panel.headings[.resolved]?.accessibilityValue() as? String, "1")

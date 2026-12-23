@@ -78,6 +78,10 @@ final class MediaE2ETests: AereE2ETestCase {
             try self.resetScenarioState()
             try await self.mute_MiniPlayerPeekAndManyAudibleTabs()
         }
+        try await scenario("MediaE2ETests.testAFavoritesTileHasTheSpeaker") {
+            try self.resetScenarioState()
+            try await self.mute_AFavoritesTileHasTheSpeaker()
+        }
     }
 
     /// Declared icon cached and shown everywhere, hostile candidates refused with favicon.ico fallback, profile delete removes the cache.
@@ -181,12 +185,18 @@ final class MediaE2ETests: AereE2ETestCase {
         let resumed = await waitUntil { self.value("aere.mediaPlayPauseButton", in: window) == "playing" }
         XCTAssertTrue(resumed)
 
-        // Mute (DOM `muted`, no private API).
+        // (#2345) Mute: the tab's own, which the page can't undo; its row shows it too.
         XCTAssertTrue(driver.pressElement(identifier: "aere.mediaMuteButton", in: window))
         let muted = await waitUntil { self.value("aere.mediaMuteButton", in: window) == "muted" }
         XCTAssertTrue(muted)
-        let domMuted = try await evaluateJavaScript("document.querySelector('audio').muted", in: webView(of: audio)) as? Bool
-        XCTAssertEqual(domMuted, true)
+        XCTAssertTrue(audio.state.isAudioMuted)
+        assertPageMuted(audio, "Muted from the mini-player")
+        let audioRow = try row(audio.id, in: window)
+        let rowMuted = await waitUntil { audioRow.muteButton.accessibilityValue() as? String == "muted" && !audioRow.muteButton.isHidden }
+        XCTAssertTrue(rowMuted)
+        _ = try await evaluateJavaScript("(() => { const a = document.querySelector('audio'); a.volume = 0.5; a.muted = false; return 0; })()", in: webView(of: audio))
+        assertPageMuted(audio, "The page can't unmute itself")
+        XCTAssertEqual(value("aere.mediaMuteButton", in: window), "muted")
         XCTAssertTrue(driver.pressElement(identifier: "aere.mediaMuteButton", in: window))
         let unmuted = await waitUntil { self.value("aere.mediaMuteButton", in: window) == "unmuted" }
         XCTAssertTrue(unmuted)
@@ -958,6 +968,38 @@ final class MediaE2ETests: AereE2ETestCase {
         XCTAssertFalse(audio.state.isAudioMuted, "Only that tab")
         privateWindow.close()
         XCTAssertFalse(NSApp.isActive)
+    }
+
+    /// A favorite has no row, so its tile gets the speaker: there while the tab makes sound or is muted, a click on it
+    /// mutes without selecting the tab, and the rest of the tile still selects it.
+    private func mute_AFavoritesTileHasTheSpeaker() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let audio = try await openTabAndWait(fixtureURL("/media/audio"))
+        XCTAssertTrue(try workspace.drop(audio.id, on: .section(.favorite, index: nil), in: browser.currentSpace))
+        let other = try await openTabAndWait(fixtureURL("/page-a"))
+        let tile = try XCTUnwrap(driver.findView(identifier: "aere.favoriteTile.0", in: window) as? FavoriteTileView)
+        XCTAssertTrue(tile.muteButton.isHidden, "No speaker before any sound")
+        browser.selectTab(id: audio.id)
+        try await mute_startPlayback(of: audio)
+        browser.selectTab(id: other.id)
+        let shown = await waitUntil(timeout: 8) { tile.muteButton.accessibilityValue() as? String == "playing" && !tile.muteButton.isHidden }
+        XCTAssertTrue(shown)
+        saveSnapshot(of: browser.rootView.sidebar, "favorite-speaker-playing")
+
+        click(tile.muteButton)
+        let muted = await waitUntil { audio.state.isAudioMuted && tile.muteButton.accessibilityValue() as? String == "muted" }
+        XCTAssertTrue(muted)
+        assertPageMuted(audio, "Muted from the tile")
+        XCTAssertEqual(tile.accessibilityValue() as? String, "muted", "VoiceOver hears it on the tile")
+        XCTAssertEqual(browser.selectedTabID, other.id, "The speaker doesn't select the favorite")
+        saveSnapshot(of: browser.rootView.sidebar, "favorite-speaker-muted")
+
+        click(tile.muteButton)
+        let unmuted = await waitUntil { !audio.state.isAudioMuted && tile.muteButton.accessibilityValue() as? String == "playing" }
+        XCTAssertTrue(unmuted)
+        click(tile, at: NSPoint(x: tile.bounds.midX, y: tile.bounds.midY))
+        XCTAssertEqual(browser.selectedTabID, audio.id, "The rest of the tile still selects it")
     }
 
     /// The mini-player and the row's speaker agree: a tab muted from its row shows muted in the mini-player, and the

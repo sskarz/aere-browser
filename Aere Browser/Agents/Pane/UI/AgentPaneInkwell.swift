@@ -57,6 +57,18 @@ final class AgentInkwellButton: FlippedDrawnView {
     /// Just the ring, for a header with no room for the words (they stay the accessibility value).
     static let compactWidth: CGFloat = 24
     var isCompact = false { didSet { if isCompact != oldValue { needsDisplay = true } } }
+    /// (Roomier project page) No pill round it: the ring and its words sit right on the header, tinted under the pointer.
+    var isQuiet = false { didSet { if isQuiet != oldValue { needsDisplay = true } } }
+    private var hovering = false { didSet { if hovering != oldValue, isQuiet { needsDisplay = true } } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -71,13 +83,17 @@ final class AgentInkwellButton: FlippedDrawnView {
         let tone = AgentInkwell.tone(fraction ?? 0)
         let ink = tone.resolved(dark: dark)
         let face = bounds.insetBy(dx: 1, dy: 1)
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: false).cgPath)
-        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-        ctx.fillPath()
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-        ctx.setLineWidth(1.2)
-        ctx.strokePath()
+        if !isQuiet || hovering {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: false).cgPath)
+            ctx.setFillColor((isQuiet ? AereTheme.Swatch.hover : AereTheme.Swatch.card).cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        if !isQuiet {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(1.2)
+            ctx.strokePath()
+        }
         // The ring: faint all round, inked as far as the context is full (clockwise from the top).
         let ring = CGRect(x: isCompact ? bounds.midX - 7.5 : 6, y: bounds.midY - 7.5, width: 15, height: 15).insetBy(dx: 1.3, dy: 1.3)
         ctx.setLineWidth(2.4)

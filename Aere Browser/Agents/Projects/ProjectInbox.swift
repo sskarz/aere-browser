@@ -62,6 +62,8 @@ enum ProjectInbox {
     // MARK: State
 
     private static var kept: [UUID: [AgentPaneCard]] = [:]
+    /// (#2346) The last "While you were away" card kept per project since Aere started: after a relaunch it is old news.
+    private static var newestAway: [UUID: UUID] = [:]
     private static var notes: [UUID: [String]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
@@ -90,7 +92,7 @@ enum ProjectInbox {
             defer { if let thread = card.thread, ProjectDeletion.isHidden(thread: thread) { coordinator.setCardsAside(of: thread) } }
             // (Review) Live before its first message went (queued): older kept cards go in first, in order.
             if let older = kept.removeValue(forKey: project), !older.isEmpty {
-                for card in older { coordinator.appendCard(card) }
+                putIn(older, coordinator)
                 saveSoon(project)
             }
             coordinator.appendCard(card)
@@ -112,7 +114,27 @@ enum ProjectInbox {
         if list.count > maxKeptCards { list.removeFirst(list.count - maxKeptCards) }
         kept[project] = list
         saveSoon(project)
+        if case .away = card.kind {
+            newestAway[project] = card.id
+            if let box = ProjectSpaces.coordinator(in: project) { showAwayLine(in: box) }
+        }
         ProjectSpaces.changed()
+    }
+
+    /// (#2346) The box of a coordinator nobody wrote to yet takes no cards, but "While you were away" is for now: the box
+    /// shows the newest one, which stayed out of sight until the first message. It stays kept like the other cards: they all
+    /// go in, in order, with that message, and until then a box that starts again (another agent) shows it too.
+    static func showAwayLine(in chat: AgentPaneChat) {
+        guard chat.isNewCoordinatorBox, chat.phase != .closed, let project = chat.projectSpaceID,
+              ProjectChatStore.isLoaded, ProjectChatStore.coordinatorRecord(in: project) == nil,
+              let newest = newestAway[project], let card = kept[project]?.last(where: { $0.id == newest }) else { return }
+        chat.showAwayLine(card)
+    }
+
+    /// Kept cards go into the coordinator's chat, in order: a line its box showed already goes to its place among them.
+    private static func putIn(_ cards: [AgentPaneCard], _ chat: AgentPaneChat) {
+        chat.takeOut(cards: Set(cards.map(\.id)))
+        for card in cards { chat.appendCard(card) }
     }
 
     /// (Agent experience PR C) A thread's artifact: as `post`, but several changes to one artifact in a row stay one card.
@@ -141,7 +163,7 @@ enum ProjectInbox {
     static func coordinatorReady(_ chat: AgentPaneChat) {
         guard chat.isCoordinator, let project = chat.projectSpaceID else { return }
         if let cards = kept.removeValue(forKey: project), !cards.isEmpty {
-            for card in cards { chat.appendCard(card) }
+            putIn(cards, chat)
             ProjectDeletion.pendingThreads.keys.forEach(chat.setCardsAside)
             saveSoon(project)
         }
@@ -221,7 +243,7 @@ enum ProjectInbox {
     static func lastWords(of chat: AgentPaneChat) -> String? {
         for entry in chat.entries.reversed() {
             if case .agent(let text) = entry.kind, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
-            if case .user = entry.kind { return nil }
+            if AgentPaneChat.startsTurn(entry) { return nil }
         }
         return nil
     }
@@ -553,6 +575,7 @@ enum ProjectInbox {
     static func forget(_ project: UUID) {
         forgotten.insert(project)
         kept[project] = nil
+        newestAway[project] = nil
         notes[project] = nil
         noNotesWait(project)
         deliveries.removeValue(forKey: project)?.cancel()
@@ -566,6 +589,7 @@ enum ProjectInbox {
 
     static func resetForTests() {
         kept = [:]
+        newestAway = [:]
         notes = [:]
         heldSince = [:]
         heldFrom = [:]

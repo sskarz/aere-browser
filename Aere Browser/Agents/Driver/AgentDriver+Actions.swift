@@ -607,6 +607,8 @@ extension AgentDriver {
         case .append: how["mode"] = "append"
         case .replacing(let old): how["mode"] = "replace"; how["old"] = old
         }
+        // What goes in here is one step for ⌘Z, apart from what comes after.
+        defer { AgentInput.endUndoStep() }
         let prepared = try await actionsCall("prepareText(args.ref, args.head, args.willKey, args.edit)", in: tab, frame: target.frame,
                                              arguments: ["ref": target.localRef, "head": head, "willKey": tail != nil, "edit": how])
         guard prepared["ok"] as? Bool == true else {

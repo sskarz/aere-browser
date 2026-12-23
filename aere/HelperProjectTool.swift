@@ -49,16 +49,19 @@ nonisolated enum HelperProjectTool {
             HelperMCP.fallback(error?["message"] as? String ?? "Aere closed the connection before the tool could start.", tool: name)
         }
         switch launch {
-        case .program(let command, let arguments, let environment, let searchPath):
-            become(command, arguments, environment, searchPath: searchPath, name: name)
-        case .web(let url, let headers):
-            relay(to: url, headers: headers) { why in tell(why, tool: id, socketPath: socketPath) }
+        case .program(let command, let arguments, let environment, let searchPath, let folder):
+            become(command, arguments, environment, searchPath: searchPath, folder: folder, name: name)
+        case .web(let url, let headers, let signIn):
+            relay(to: url, headers: headers, renew: signIn.map { SignIn(stamp: $0, tool: id, socketPath: socketPath) }) { problem in
+                tell(problem, tool: id, socketPath: socketPath)
+            }
         }
     }
 
     // MARK: A program
 
-    private static func become(_ command: String, _ arguments: [String], _ keys: [String: String], searchPath: String?, name: String) -> Never {
+    private static func become(_ command: String, _ arguments: [String], _ keys: [String: String], searchPath: String?, folder: String?,
+                               name: String) -> Never {
         guard let program = ProjectToolLaunch.program(command, searchPath: searchPath) else {
             HelperMCP.fallback("\(name) couldn't start: there is no program called \(command) on this Mac.", tool: name)
         }
@@ -67,9 +70,10 @@ nonisolated enum HelperProjectTool {
         var environment = HelperEnvironment.values.filter { !$0.key.hasPrefix("AERE_") }
         if let searchPath { environment["PATH"] = searchPath }
         environment.merge(keys) { _, key in key }
-        // Always the home folder, as in Aere's own check: a program that looks around where it starts (`npx` reads the
-        // folder's package.json and .npmrc) must not pick up what a project's files or its agent put there.
-        _ = chdir(NSHomeDirectory())
+        // Never the agent's folder, as in Aere's own check: a program that looks around where it starts (`npx` reads the
+        // folder's package.json and .npmrc) must not pick up what a project's files or its agent put there. The home folder,
+        // or for a plugin's program the plugin's own (a read-only copy).
+        if folder.map({ chdir($0) }) != 0 { _ = chdir(NSHomeDirectory()) }
         // Everything but the three standard descriptors closes with the exec.
         for fd in 3..<Int32(getdtablesize() > 4096 ? 4096 : getdtablesize()) { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
         var argv: [UnsafeMutablePointer<CChar>?] = ([command] + arguments).map { strdup($0) } + [nil]
@@ -86,15 +90,65 @@ nonisolated enum HelperProjectTool {
 
     // MARK: A web address
 
-    /// Aere shows why on the tool's row and in the chat. (A check's one-time key is spent: Aere reads that answer itself.)
-    private static func tell(_ why: String, tool id: String, socketPath: String) {
-        guard case .success(let fd) = HelperSocket.connect(socketPath) else { return }
-        if HelperHello.send(fd, mode: "tool", extra: ["tool": id, "problem": why]) { _ = HelperHello.answer(HelperLineReader(fd: fd)) }
-        close(fd)
+    /// The person's sign-in, of which this process only ever has the token of the moment.
+    private final class SignIn: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stamp: String
+        private let tool: String
+        private let socketPath: String
+
+        init(stamp: String, tool: String, socketPath: String) {
+            self.stamp = stamp
+            self.tool = tool
+            self.socketPath = socketPath
+        }
+
+        /// This one was refused: the next. (A check's one-time key is spent, so it gets none: Aere does that check again itself.)
+        func next() -> ProjectToolWebBridge.Renewal {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let answer = ask(["tool": tool, "refused": stamp], socketPath: socketPath) else {
+                return .later("Aere isn't reachable, so your sign-in couldn't be renewed. Try again in a little while.")
+            }
+            if let object = answer["launch"] as? [String: Any], case .web(_, let headers, let fresh?)? = ProjectToolLaunch(object: object) {
+                stamp = fresh
+                return .headers(headers)
+            }
+            let error = answer["error"] as? [String: Any], code = error?["code"] as? String
+            if code == ProjectToolLaunch.signInOverCode || code == "notAllowed" { return .over }
+            return .later(error?["message"] as? String ?? "Your sign-in couldn't be renewed just now. Try again in a little while.")
+        }
     }
 
-    private static func relay(to url: URL, headers: [String: String], failed: @escaping @Sendable (String) -> Void) -> Never {
-        let bridge = ProjectToolWebBridge(url: url, headers: headers, failed: failed) { line in
+    /// Asks Aere something about a tool that runs. Nil: it isn't there, or didn't answer.
+    private static func ask(_ question: [String: Any], socketPath: String) -> [String: Any]? {
+        let deadline = Date().addingTimeInterval(5)
+        while case .success(let fd) = HelperSocket.connect(socketPath) {
+            defer { close(fd) }
+            let reader = HelperLineReader(fd: fd)
+            // (As at the start: what it says counts, also when the hello couldn't be written.)
+            _ = HelperHello.send(fd, mode: "tool", extra: question)
+            guard let refusal = HelperHello.answer(reader) else {
+                return reader.nextLine().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            }
+            guard refusal.code == "busy", Date() < deadline else {
+                return refusal.code == "unreachable" ? nil : ["error": ["code": refusal.code, "message": refusal.message]]
+            }
+            usleep(200_000)
+        }
+        return nil
+    }
+
+    /// Aere shows why on the tool's row and in the chat. (A check's one-time key is spent: Aere reads that answer itself.)
+    private static func tell(_ problem: ProjectToolWebBridge.Problem, tool id: String, socketPath: String) {
+        var extra: [String: Any] = ["tool": id, "problem": problem.why, "isOpen": problem.isOpen]
+        if let signIn = problem.signIn { extra["signIn"] = signIn.object }
+        _ = ask(extra, socketPath: socketPath)
+    }
+
+    private static func relay(to url: URL, headers: [String: String], renew signIn: SignIn?,
+                              failed: @escaping @Sendable (ProjectToolWebBridge.Problem) -> Void) -> Never {
+        let bridge = ProjectToolWebBridge(url: url, headers: headers, renew: signIn.map { signIn in { signIn.next() } }, failed: failed) { line in
             // The agent closed its end: nobody is left to answer.
             guard HelperSocket.write(STDOUT_FILENO, line + Data([0x0A])) else { exit(0) }
         }

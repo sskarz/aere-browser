@@ -124,15 +124,17 @@ extension AgentPaneUnitTests {
 
     /// Starts a client and a session on the fake agent. The MCP entry is a placeholder unless the test passes one.
     func startFake(codex: Bool = false, _ extra: [String] = [], scratch: AgentPaneScratch, folder: URL? = nil,
-                   mcp: AgentChatMCPServer? = nil) async throws -> (client: any AgentChatClient, log: AgentChatLog, info: AgentChatAgentInfo) {
+                   mcp: AgentChatMCPServer? = nil, skills: URL? = nil) async throws -> (client: any AgentChatClient, log: AgentChatLog, info: AgentChatAgentInfo) {
         let launch = try fakeLaunch(codex: codex, extra, scratch: scratch)
         let client: any AgentChatClient = codex ? CodexAppServerClient(launch: launch, projectFolder: folder)
                                                 : ACPClient(launch: launch, projectFolder: folder)
         let log = AgentChatLog(client)
         let info = try await client.start()
-        _ = try await client.newSession(AgentChatSessionOptions(
+        var options = AgentChatSessionOptions(
             mcpServer: mcp ?? AgentChatMCPServer(command: "/usr/bin/true", environment: ["AERE_CLIENT_TOKEN": "placeholder-key"]),
-            projectFolder: folder))
+            projectFolder: folder)
+        options.skillsFolder = skills
+        _ = try await client.newSession(options)
         return (client, log, info)
     }
 

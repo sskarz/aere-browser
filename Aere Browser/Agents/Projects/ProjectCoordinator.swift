@@ -156,6 +156,9 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     /// (2026-12-16, review) Pull requests (their URLs) that already resolved it once: reopened, it isn't resolved for
     /// them again.
     var settledPulls: [String]?
+    /// (2026-12-22) A thread that finished while the person looked elsewhere, and that they haven't opened since: under Ready
+    /// for review, also after a relaunch. Nil: seen (so is every thread saved before this was kept).
+    var isUnseen: Bool?
     /// Sessions this chat had before this one (its coordinator's agent was switched, or an agent couldn't reopen its own):
     /// they are deleted with it. Optional: chats saved before this was kept have none.
     var earlierSessions: [Session]?
@@ -531,7 +534,7 @@ enum ProjectCoordinator {
               !chat.latestMessageIsThePersons,
               let request = chat.permissionQueue.first(where: { $0.id == requestID }), request.question == nil,
               wouldHold(request, in: chat, whoeverWroteLast: true) else { return nil }
-        let last = chat.entries.last { if case .user = $0.kind { true } else { false } }
+        let last = chat.newestMessage
         if last?.from == AgentPaneChat.forwardedSource {
             return "Your message came with a note from the coordinator, so there's no Always allow."
         }
@@ -813,6 +816,7 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
+        record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
         record.pickedModel = chat.pickedModel
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
@@ -825,11 +829,21 @@ enum ProjectCoordinator {
         ProjectChatStore.save(record)
     }
 
+    /// (2026-12-22) Whether a thread still waits to be looked at, kept in its saved chat at once. Nothing else of it changes:
+    /// looking at a thread doesn't make it a newer one.
+    static func keepUnseen(_ isUnseen: Bool, of key: UUID) {
+        guard var record = ProjectChatStore.record(key), record.role == .thread, (record.isUnseen ?? false) != isUnseen,
+              !(isUnseen && record.resolved) else { return }
+        record.isUnseen = isUnseen ? true : nil
+        ProjectChatStore.save(record)
+    }
+
     /// A thread ended: it is listed under Resolved (its history stays). `note`: why, when it wasn't the person.
     static func resolve(_ chat: AgentPaneChat, note: String? = nil) {
         saveNow(chat)
         guard var record = ProjectChatStore.record(chat.projectKey) else { return }
         record.resolved = true
+        record.isUnseen = nil
         record.resolvedNote = note
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
@@ -854,6 +868,7 @@ enum ProjectCoordinator {
     static func resolve(record key: UUID, note: String?, pulls: [String] = []) {
         guard var record = ProjectChatStore.record(key), record.role == .thread, !record.resolved else { return }
         record.resolved = true
+        record.isUnseen = nil
         record.resolvedNote = note
         record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
         ProjectChatStore.save(record)
@@ -882,6 +897,8 @@ enum ProjectCoordinator {
                 line = "(Aere told you about some thread updates here; read_thread has them.)"
             case "user" where entry.from == AgentPaneChat.aereAnswerSource:
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
+            case "user" where entry.from == AgentPaneChat.codexAnswerSource:
+                line = AgentAttentionCaption.singleLine("(The person answered your questions: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
                 if let note = entry.note {

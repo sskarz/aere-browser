@@ -41,6 +41,8 @@
 #   bigline writes a 9 MiB line, then a message   malformed  writes a non-JSON line, then a message
 #   exit    exits with status 3 mid-turn  anything else: "ok: <text>"
 #   askuser (ACP) an AskUserQuestion-style form elicitation; userinput (codex) request_user_input; each reports the answer
+#   laterask (codex) request_user_input_async: two questions in an agentMessage item, then up to 10 s for a turn/steer,
+#           reported as "steered: <text>"; "laterask idle" ends the turn at once
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -130,6 +132,9 @@ LOAD_ERROR = arg_value("--load-error")
 STRICT_CWD = "--strict-cwd" in args
 # (Agents redesign PR 3) Advertise ACP sessionCapabilities.additionalDirectories; "roots" answers what session/new got.
 ADDITIONAL_DIRS = "--additional-dirs" in args
+# (Project instructions) --takes-instructions acp|antigravity: advertise ACP sessionCapabilities.systemPrompt, or
+# Antigravity's own `_meta.antigravity.systemPrompt.append`; "extras" answers the `_meta` and `systemPrompt` it got.
+TAKES_INSTRUCTIONS = arg_value("--takes-instructions")
 # (Playtest) --slow-exit-write NAME: like an agent finishing a tool as it closes, it ignores SIGTERM and, when its input
 # closes, waits 0.4 s, writes NAME into its session folder, then exits.
 SLOW_EXIT_WRITE = arg_value("--slow-exit-write")
@@ -143,6 +148,10 @@ USAGE = "--usage" in args
 # codex: the person's own developer_instructions that config/read returns; --no-config-read answers it as unknown.
 DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 NO_CONFIG_READ = "--no-config-read" in args
+# codex: the names of the servers in the person's own config, comma separated. A thread that names another without saying
+# how to reach it is refused, as the real one does.
+OWN_SERVERS = [n for n in (arg_value("--own-servers") or "").split(",") if n]
+NO_EXTRA_ROOTS = "--no-extra-roots" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
                    "&id_token_add_organizations=true&codex_cli_simplified_flow=true&state=fakeState-XYZ_789&originator=codex_cli_rs")
@@ -228,6 +237,9 @@ def config_options():
     ]
 
 
+steered = queue.Queue()
+
+
 def reader():
     for line in sys.stdin:
         line = line.strip()
@@ -246,6 +258,12 @@ def reader():
             cancelled.set()
             if msg.get("method") == "turn/interrupt":
                 send({"id": msg["id"], "result": {}})
+            continue
+        if msg.get("method") == "turn/steer":
+            # The main loop waits for the turn to end: taken here.
+            params = msg.get("params") or {}
+            send({"id": msg["id"], "result": {"turnId": params.get("expectedTurnId")}})
+            steered.put(params.get("input") or [])
             continue
         incoming.put(msg)
     incoming.put(None)
@@ -530,6 +548,8 @@ def acp_answer(msg, text, blocks):
             acp_message("mcp result: " + result)
     elif text.strip() == "roots":
         acp_message("roots: " + json.dumps({"cwd": state.get("cwd"), "additional": state.get("roots")}, sort_keys=True))
+    elif text.strip() == "extras":
+        acp_message("extras: " + json.dumps({"meta": state.get("meta"), "systemPrompt": state.get("system_prompt")}, sort_keys=True))
     elif "fsread:" in text:
         path = text.split("fsread:", 1)[1].strip()
         reply = ask("fs/read_text_file", {"sessionId": state["session"], "path": path})
@@ -693,6 +713,9 @@ def acp_load(msg):
     state["session"] = sid
     state["cwd"] = cwd
     state["load_cwd"] = cwd
+    state["meta"] = params.get("_meta")
+    state["roots"] = params.get("additionalDirectories")
+    state["system_prompt"] = params.get("systemPrompt")
     for i, turn in enumerate(entry.get("turns", [])):
         user = turn.get("user", "")
         half = len(user) // 2
@@ -732,6 +755,10 @@ def acp_main():
                     capabilities["sessionCapabilities"]["delete"] = {}
             if ADDITIONAL_DIRS:
                 capabilities.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
+            if TAKES_INSTRUCTIONS == "acp":
+                capabilities.setdefault("sessionCapabilities", {})["systemPrompt"] = {"mode": {"override": {}}}
+            elif TAKES_INSTRUCTIONS == "antigravity":
+                capabilities["_meta"] = {"antigravity": {"systemPrompt": {"append": True}}}
             if USAGE:
                 capabilities["quota"] = {}
                 capabilities["auth"] = {"status": {}}
@@ -752,6 +779,7 @@ def acp_main():
             state["cwd"] = msg["params"].get("cwd")
             state["meta"] = msg["params"].get("_meta")
             state["roots"] = msg["params"].get("additionalDirectories")
+            state["system_prompt"] = msg["params"].get("systemPrompt")
             if SESSIONS_FILE:
                 state["session"] = new_session_id("sess")
             result = {"sessionId": state["session"]}
@@ -840,7 +868,25 @@ def cx_prompt(msg):
         reply.append(t)
         cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "m1", "delta": t})
 
-    if "slowcompact" in text:
+    if "laterask" in text:
+        # As codex-cli 0.179 sends it: the questions beside the text that has them too, no deltas, nothing to answer.
+        said = "Which channel?\n- #releases (Recommended)\n- #general\n\nWhat should it say?"
+        item = {"type": "agentMessage", "id": "call_1", "text": said, "phase": "final_answer", "delivery": "async",
+                "questions": [{"title": "Which channel?", "options": ["#releases (Recommended)", "#general"]},
+                              {"title": "What should it say?", "options": None}]}
+        reply.append(said)
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 1})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
+        if "idle" not in text:
+            try:
+                content = steered.get(timeout=10)
+            except queue.Empty:
+                content = []
+            item = {"type": "userMessage", "id": "s1", "content": content}
+            cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 3})
+            cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 4})
+            delta("steered: " + " ".join(i.get("text", "") for i in content))
+    elif "slowcompact" in text:
         # The next /compact runs until it is interrupted (Stop before its id came).
         state["slow_compact"] = True
         delta("ok")
@@ -959,8 +1005,9 @@ def cx_thread(entry, with_turns):
                 {"type": "localImage", "path": "/tmp/x.png"}]}]
             if t.get("tool"):
                 items.append({"type": "commandExecution", "id": "c%d" % i, "command": "ls", "cwd": "/", "status": "completed"})
-            if t.get("agent"):
-                items.append({"type": "agentMessage", "id": "a%d" % i, "text": t["agent"]})
+            said = t.get("agent") or []  # a list: several messages in one turn
+            for n, words in enumerate(said if isinstance(said, list) else [said]):
+                items.append({"type": "agentMessage", "id": "a%d-%d" % (i, n), "text": words})
             turns.append({"id": "turn-h%d" % i, "status": "completed", "items": items})
     first = (entry.get("turns") or [{}])[0].get("user", "")
     return {"id": entry["id"], "preview": entry.get("preview") or first, "name": entry.get("name"), "cwd": entry.get("cwd") or "/",
@@ -1075,12 +1122,17 @@ def codex_main():
             send({"id": msg["id"], "result": {}})
         elif method == "config/read" and not NO_CONFIG_READ:
             state["config_read"] = msg.get("params") or {}
-            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "developer_instructions": DEV_INSTRUCTIONS},
+            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "developer_instructions": DEV_INSTRUCTIONS,
+                                                         "mcp_servers": {n: {"command": "true", "enabled": True} for n in OWN_SERVERS}},
                                               "origins": {}}})
         elif method == "thread/start":
             params = msg["params"]
             state["thread_params"] = params
             servers = (params.get("config") or {}).get("mcp_servers", {})
+            unknown = [n for n, s in servers.items() if n not in OWN_SERVERS and "command" not in s and "url" not in s]
+            if unknown:
+                send({"id": msg["id"], "error": {"code": -32600, "message": "failed to load configuration: invalid transport in `mcp_servers.%s`" % unknown[0]}})
+                continue
             if "aere" in servers:
                 s = servers["aere"]
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
@@ -1143,6 +1195,14 @@ def codex_main():
                 send({"id": msg["id"], "result": {"data": catalog[1:], "nextCursor": None}})
             else:
                 send({"id": msg["id"], "result": {"data": catalog[:1], "nextCursor": "page-2"}})
+        elif method == "skills/extraRoots/set" and not NO_EXTRA_ROOTS:
+            # As codex does: every folder with a SKILL.md in them is a skill from the next skills/list on.
+            for root in (msg.get("params") or {}).get("extraRoots") or []:
+                for name in sorted(os.listdir(root)):
+                    path = os.path.join(root, name, "SKILL.md")
+                    if os.path.exists(path):
+                        CX_SKILLS.append({"name": name, "description": "From an extra root", "path": path, "scope": "user", "enabled": True})
+            send({"id": msg["id"], "result": {}})
         elif method == "skills/list":
             state["skills_params"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"data": [{"cwd": state.get("cwd") or "/", "skills": CX_SKILLS, "errors": []}]}})

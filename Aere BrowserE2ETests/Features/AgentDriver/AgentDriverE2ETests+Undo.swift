@@ -112,6 +112,38 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(other, "second page", "another page's edit is left alone")
     }
 
+    /// (Lesson 2355) Two fields typed one after the other, with nothing pressed in Aere in between: ⌘Z takes back the last.
+    func testMetaZTakesBackOneTypedFieldAtATime() async throws {
+        serve("/qa/undo-fields", page("Undo Fields", """
+            <input aria-label="Name" id="n"><textarea aria-label="Notes" id="t"></textarea>
+            """))
+        let tab = try await openQA("/qa/undo-fields", "Undo Fields")
+        let lines = try await overview(tab)
+        let (name, notes) = (try actRef("\"Name\"", in: lines), try actRef("\"Notes\"", in: lines))
+        let fields = "document.getElementById('n').value + '|' + document.getElementById('t').value"
+        // `NSApplication.run` ends open undo steps after each event it hands on. A test host's loop only hands them on, so
+        // the test ends them, and only when an event came.
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
+            DispatchQueue.main.async { _ = (UndoManager.self as AnyObject).perform(NSSelectorFromString("_endTopLevelGroupings")) }
+            return event
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        _ = try await agentDriver.type(id(tab), ref: name, text: "alpha", submit: false)
+        _ = try await agentDriver.type(id(tab), ref: notes, text: "beta", submit: false)
+        let typed = try await pageString(fields, in: tab)
+        XCTAssertEqual(typed, "alpha|beta")
+
+        var seen: [String] = []
+        for _ in 0..<6 {
+            _ = try await agentDriver.key(id(tab), "Meta+Z")
+            let now = try await pageString(fields, in: tab)
+            if seen.last != now { seen.append(now) }
+            if now == "|" { break }
+        }
+        XCTAssertTrue(seen.contains("alpha|"), "Notes goes first, on its own: \(seen)")
+        XCTAssertEqual(seen.last, "|", "then Name: \(seen)")
+    }
+
     /// The user's Edit ▸ Undo with a page focused goes through the same responder chain and undoes that page.
     func testEditUndoStillUndoesAFocusedPage() async throws {
         let (tab, editor) = try await openEditor("/qa/undo-user")

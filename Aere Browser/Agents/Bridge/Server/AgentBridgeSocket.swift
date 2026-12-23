@@ -240,6 +240,10 @@ nonisolated final class AgentBridgeListener: @unchecked Sendable {
         guard socketFD >= 0 else { throw AgentBridgeSocketError(call: "socket", code: errno) }
         // (Security audit 2026-12-12, BR-1) Never inherited by a program Aere starts.
         _ = fcntl(socketFD, F_SETFD, FD_CLOEXEC)
+        // Accepted sockets inherit it. Set on them it is too late: macOS refuses it (EINVAL) once the caller has hung up,
+        // and the first answer then ended Aere with SIGPIPE (#2351).
+        var on: Int32 = 1
+        setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)

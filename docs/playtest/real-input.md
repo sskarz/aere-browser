@@ -52,6 +52,32 @@ only Dev builds can do it (`DevTools/StateDump.swift`).
 Queries match title, description, value, help, placeholder or identifier (case-insensitive substring). Narrow with
 `role:AXButton`, `title:=Exact_Name` (`_` for spaces), `id:`, `desc:`, `value:`; `--index N` picks the Nth match.
 
+## In a virtual Mac of its own (`tools/playtest/space`)
+
+`space` runs the same play-test inside a virtual Mac (macOS under [Tart](https://tart.run)) with its own screen, pointer,
+keyboard and clipboard, so it doesn't take over the Mac mini's screen or wait for `tools/e2e.sh` runs. Every `pt` command
+but `build` works with `space` in its place:
+
+```sh
+tools/playtest/space setup                # once per Mac: 33.7 GB download, about 40 GB on disk
+tools/playtest/pt build                   # on the Mac mini itself; the virtual Mac has no Xcode
+tools/playtest/space start --wait=5       # about 43 s until Aere is ready
+tools/playtest/space click "New Tab"
+tools/playtest/space shot after-click     # copied back to the Mac mini; prints the path
+tools/playtest/space appearance dark      # or light, while Aere is open
+tools/playtest/space reset                # clean Aere, about 2 s; restart keeps the data
+tools/playtest/space stop                 # throws the virtual Mac away
+```
+
+- It takes about 4.4 GB of the Mac mini's memory and 4 processors (`AERE_SPACE_MEMORY=6144` for long sessions with many
+  tabs). Two at once is Apple's limit; only one at a time has been tried.
+- There is no sound to hear, but Aere still sees which tab plays, so mute buttons can be tested. MP4, WebM and YouTube play.
+- Typing is slow (0.11 s per character): put long text on its clipboard with `space exec` and press ⌘V.
+- At the start the script answers one macOS question inside the throwaway copy: Allow, for Tart's helper to record that
+  virtual screen. The question would otherwise take every key.
+- Not for: speed and power numbers, smooth motion by eye, camera, Touch ID, iCloud, or agents (none are signed in there,
+  and no one's accounts belong in it).
+
 ## Modes
 
 - **real** (default): the app as a person gets it: its own Application Support folder ("Aere Browser Dev

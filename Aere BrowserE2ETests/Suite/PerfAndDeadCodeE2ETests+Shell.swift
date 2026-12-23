@@ -952,6 +952,14 @@ extension PerfAndDeadCodeE2ETests {
         }
         walk(try XCTUnwrap(window.contentView))
         XCTAssertGreaterThan(checked, 5)
+        // A row that moves or changes size keeps its area: a new one never hears that the pointer left the old one, so
+        // a row that moved away under a still pointer stayed lit (#2348).
+        let moved = try XCTUnwrap(browser.rootView.sidebar.rows.first { !$0.isSelected })
+        let area = try XCTUnwrap(moved.trackingAreas.first { ($0.owner as? NSView) === moved })
+        moved.setFrameOrigin(NSPoint(x: moved.frame.minX, y: moved.frame.minY + 34))
+        moved.setFrameSize(NSSize(width: moved.frame.width - 12, height: moved.frame.height))
+        moved.updateTrackingAreas()
+        XCTAssertTrue(moved.trackingAreas.contains { $0 === area }, "the same area after the row moved")
         // Entering a row shows its close button; leaving hides it again.
         let row = try XCTUnwrap(browser.rootView.sidebar.rows.first { !$0.isSelected })
         let close = try XCTUnwrap(shellQAFind("aere.tabCloseButton.\(row.tab.id.uuidString)", in: row))

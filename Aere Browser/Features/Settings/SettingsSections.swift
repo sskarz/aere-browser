@@ -31,6 +31,7 @@ extension AereSettingsTabsView {
         pane(.websites, .web, .globe),
         Page(id: "ai", title: "On-Device AI", group: .smartHelp, icon: .sparkle) { AISettingsPageView(frame: .zero) },
         Page(id: "agents", title: "AI Agents", group: .smartHelp, icon: .terminal) { AgentsSettingsPage.makeView() },
+        Page(id: "machines", title: "Your Machines", group: .smartHelp, icon: .machines) { RemoteSettingsView(frame: .zero) },
     ]
 
     /// Pages that open from a section.

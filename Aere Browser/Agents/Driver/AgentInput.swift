@@ -201,6 +201,16 @@ enum AgentInput {
         return true
     }
 
+    /// Ends the undo step that is open. `UndoManager` ends one only after an event in the app, and what an agent types isn't
+    /// one: everything up to the user's next click or key was a single step (lesson 2355). This event does nothing else.
+    /// Never `endUndoGrouping()` instead: the manager then raises on the next edit until an event has come.
+    static func endUndoStep() {
+        guard let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                                             subtype: 0, data1: 0, data2: 0) else { return }
+        NSApp.postEvent(event, atStart: false)
+    }
+
     // MARK: Mouse
 
     /// A real click (move, press, release) at `point` in the web view's own (flipped) coordinates.

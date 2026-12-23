@@ -782,7 +782,7 @@ extension AgentPaneE2ETests {
 
         // The chips take their own clicks, and the row's menu opens over the preview too.
         let row = ProjectThreadsRowView()
-        row.frame = NSRect(x: 0, y: 0, width: 320, height: 90)
+        row.frame = NSRect(x: 0, y: 0, width: 320, height: 110)
         let holder = FlippedDrawnView(frame: row.frame)
         holder.addSubview(row)
         row.configure(ProjectThreadsModel.Row(id: .live(UUID()), kind: .claude, threadID: "t1", name: "Docs", agentName: "Claude Code",

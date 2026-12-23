@@ -6,13 +6,30 @@ The first of four PRs that build `docs/design/agent-experience/design.md` (mocku
 
 ## The page
 
-On the Agents side, a project's page fills the window to the right of Aere's sidebar. It has one 52 pt header across the
+On the Agents side, a project's page fills the window to the right of Aere's sidebar. It has one 56 pt header across the
 centre, the coordinator chat (the chat region never gets narrower than 420 pt), and the right panel.
 
 (2026-12-16, `docs/design/project-page-claude/`) The chat and the panel are one connected page: the transcript's scroll
 view is the whole chat side, so the wheel works in the margins and the scroller sits at the panel's edge, while the text
 and the composer keep one centred column of at most 880 pt with 48 pt margins (`AgentPaneView.PageColumn`). The panel is
 a sheet of card paper, and one rule runs under both headers.
+
+### How the page is drawn (2026-12-22, the roomier page)
+
+The page has room, so its chat isn't drawn as the one beside a web page is. `AgentPaneStyle` holds every number:
+`compact` (beside a page, a chat in its own tab: as it always was), `page` (the coordinator's chat) and `panel` (a thread
+in the panel). `AgentPaneView.refreshStyle` picks one, and a chat that moves is drawn anew in place.
+
+- **Space says what belongs together**: 36 pt between the person's message and the next thing (30 in the panel), 8 pt
+  between an answer and its own grey line, 12 to 24 inside a long answer. There is no longer one gap for everything.
+- **Text**: 15 pt with 5 pt between lines, code 13 pt, and answers never wider than 760 pt, though the column may be 880.
+- **One grey line per answer**: the steps next to a passing note open from the note's line ("Fix the footer · 2 steps").
+  Steps without a note keep a line of their own.
+- **Outlines** are for the message box only. The person's messages are a flat tint of the project's stamp colour, and
+  the four choices in the message box, files and artifact cards have none.
+- **"Stopped."** stands right under the message it stopped, at its right edge.
+
+The why, measured against another app's project page, and the mockups are in the "roomier project page" canvas.
 
 `ProjectDeskView` (`ProjectSides.swift`) lays it out:
 
@@ -68,9 +85,10 @@ These items are gone:
 
 ### The right panel
 
-- **Width**: 440 pt by default. Drag its left edge to resize it from 320 to 600 pt. Each window keeps its own width and
+- **Width**: 488 pt by default, 420 while the page is under 1,260 pt wide (a laptop with the sidebar open) and nobody has
+  chosen a width. Drag its left edge to resize it from 320 to 600 pt. Each window keeps its own width and
   shown state. New windows start from `aere.projects.panelWidth` and `aere.projects.panelShown`.
-- **Tab row**: 52 pt, in the header band. "Threads" (`aere.threads.tab.threads`) and "Context"
+- **Tab row**: 56 pt, in the header band. "Threads" (`aere.threads.tab.threads`) and "Context"
   (`aere.threads.tab.context`), with the selected one underlined in red. Then + (`aere.threads.newThread`),
   ⤢ (`aere.threads.expand`: the panel fills the page; ⤡ puts it back beside the chat) and the panel button
   (`aere.threads.panel`, hides it).
@@ -87,17 +105,31 @@ These items are gone:
   - **Esc**: the first Esc clears the field, the next returns focus to the composer.
   - **Index**: the search index is rebuilt when the rows change. Typing is debounced 120 ms and the match runs off the
     main thread (`ProjectThreadsSearch`).
-- **Groups**: Needs you, Working, Idle and Resolved (`aere.threads.group.<key>`). Resolved is folded by default and empty
-  groups are hidden. With no threads at all, the panel shows "Threads the coordinator starts show up here." and a New
+- **Filter** (`aere.threads.filter`, beside the search, 2026-12-22): Everything, New Since You Looked, With a Pull Request,
+  With an Artifact, then each agent when there are two or more. It looks through Resolved too, and a search looks only
+  through what it keeps.
+- **Groups**: Needs you, Ready for review, Working, Idle and Resolved (`aere.threads.group.<key>`). Empty groups are hidden.
+  - **Ready for review** (2026-12-22): a thread at rest that finished since the person last looked at it, or whose pull
+    request is still open or a draft (`ProjectThreadsModel.waitsForReview`). The 20 newest resting threads' pull requests are asked about at most
+    every ten minutes (`askForPullStates`), so a row that isn't on screen moves too. A finish nobody looked at is kept with the
+    thread (`ProjectChatRecord.isUnseen`), so it still waits here after a relaunch. Threads saved before that was kept count as seen.
+  - **Resolved** starts folded, and opens by itself while it is the only group.
+  - **Show more** (`aere.threads.more.<key>`): Ready for review, Idle and Resolved list six threads, then the rest on a
+    press, or on ↓ from the last row. What needs the person or works now is always listed whole.
+  With no threads at all, the panel shows "Threads the coordinator starts show up here." and a New
   thread button (`aere.threads.empty`).
 - **Rows** (`aere.threads.row.N`): an `NSTableView` with row reuse (`ProjectThreadsRowView`).
-  - **Line 1**: the status glyph, "t3 · title", the agent's logo and the time.
+  - **Line 1**: the status glyph, the title, a blue dot while it has something the person hasn't seen, the agent's logo and
+    the time. Its id ("t3") shows only in a search for it, in the tooltip and to VoiceOver.
   - **Line 2**: the status line, up to two lines.
-  - **Line 3**: chips for PR "#110" (opens the link, or copies the number if there is none) and the branch (copies it).
+  - **Under it**, a line each on a small branch: PR "#110" (opens the link, or copies the number if there is none), the
+    git branch (copies it) and "2 artifacts" (shows them on the shelf).
+  - **Pictures** (2026-12-22): up to three of its newest artifacts that have one, side by side, as many as fit. A press opens it. When
+    they show all it made, the "2 artifacts" line is left out.
   - **Right-click**: Open, Open in a Tab, Rename…, Resolve or Reopen. Delete thread… is PR B.
   - **Drag**: dragging a row carries its "t3".
 - **Glyphs**: Working is the ink trail (still under Reduce Motion), Needs you is the red ring (played once per question),
-  Idle is a dotted circle and Resolved is a filled circle with a check.
+  Ready for review is a green ring with a check, Idle is a dotted circle and Resolved is a filled circle with a check.
 - **Status line**: the first of these that exists:
   1. The question ("Needs you · …").
   2. `update_status` text (`ProjectThreadsModel.statusText`, a slot for PR C).
@@ -111,7 +143,7 @@ These items are gone:
 The chat side is strictly the coordinator's. A thread opened from anywhere on the page (its row, its name in the
 coordinator's chat, the Command Bar, the sidebar, a notification) takes the list's place in the panel:
 
-- **Bar** (`ProjectThreadBar`, `aere.thread.header`): ‹ (`.back`), the agent's logo, "t3 · Fix export" (double-click
+- **Bar** (`ProjectThreadBar`, `aere.thread.header`): ‹ (`.back`), the agent's logo, "Fix export" (its id in the tooltip; double-click
   renames it, `.rename`), its usage meter (`.usage`) and ⋯ (`.menu`, the row's menu).
 - **Its chat**: the thread's own transcript, cards, questions and a "Reply in thread…" composer. The coordinator's chat,
   its draft and its scroll position stay as they are. Opening a thread never wakes its agent; the next message does.
@@ -137,6 +169,9 @@ In the coordinator's chat, what goes between it and its threads is one quiet lin
 | A turn that ended without one | "t2 · Title finished without a report", "t2 · Title failed: why" |
 | Aere's message with the updates | Nothing when the lines above already name its threads, else "Caught up on t2 and t3" |
 
+On the page the line is shorter (`quietPieces`, 2026-12-22): threads by their names without "t3", and only the name for a
+report, since the arrow before it says it came from there. VoiceOver reads the table's words.
+
 A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it reported.
 
 - **Only the drawing.** The chat's entries, the saved chat and everything the agent gets are as before
@@ -153,8 +188,16 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 
 ### Context tab (`ProjectContextView.swift`)
 
-- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load
-  (`docs/features/project-tools.md`).
+- **Instructions** (`aere.context.instructions`, "Edit" `aere.context.instructions.edit`, 2026-12-22): what the person wrote for
+  every chat of the project, sent to its agents word for word (`docs/features/project-instructions.md`).
+- **From the marketplace** (`aere.context.plugins`, "+ Add" `aere.context.plugins.add`, 2026-12-22; only when there are any): a
+  row per plugin the project has (`aere.context.plugins.N`; `docs/features/project-marketplace.md`). "+ Add" here, at Tools and
+  at Skills opens the marketplace (`aere.market`).
+- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load, and
+  a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`). A tool or a
+  plugin that wants the person to sign in has a button on its row (`aere.context.tools.N.action`; `docs/features/project-sign-in.md`).
+- **Skills** (`aere.context.skills`, "+ Add" `aere.context.skills.add`, 2026-12-22): skills only this project's chats load, a
+  row each (`aere.context.skills.N`; `docs/features/project-skills.md`).
 - **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
   with its glyph, name, parent path and "Own copy per thread", or "Threads share this folder" when threads work right in it (2026-12-18, `docs/features/thread-safety.md`).
   - **The row's ··· menu**: Show in Finder, Own copy per thread, Work right in it, and Remove from project.
@@ -168,7 +211,7 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 - **About** (`aere.context.about`): "Made Dec 13 · N threads", and "Coordinator: X · change it from the chat's agent
   chip". Artifact counts and sizes come with PR C.
 
-There is no instructions field: Aere doesn't add prompts.
+Aere adds no prompts of its own: the instructions are the person's words, unchanged.
 
 ### Empty project, narrow window, archived project
 
@@ -224,5 +267,7 @@ rebound in Settings ▸ Shortcuts. Both do nothing (and let the key through) whe
 - **2026-12-16**: `AgentPaneE2ETests+ThreadsInPanel.swift` (scrolling in the margins, a thread in the panel with the
   coordinator untouched, replies, ⤢, Esc, one line per report with the agent's text unchanged) and
   `ProjectNoteLineUnitTests`.
+- **2026-12-22**: the panel's groups, filter, Show more and Resolved in `AgentPaneUnitTests+ProjectPage`, the page's
+  spacing, steps in a note's line and the reading width in `ProjectNoteLineUnitTests`.
 - **Rewritten tests**: `+ProjectCoordinator` (Esc back to the list, Allowed in Context, no Plans first),
   `+Projects` (the menu) and `+CoordinatorInbox`.

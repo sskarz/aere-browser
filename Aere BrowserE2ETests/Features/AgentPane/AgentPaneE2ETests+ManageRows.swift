@@ -141,6 +141,8 @@ extension AgentPaneE2ETests {
 
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
+        // (Under the tools, skills and folders: scrolled to, as a person does.)
+        context.allowedRows[0].scrollToVisible(context.allowedRows[0].bounds)
         let menu = try rightClickMenu(on: context.allowedRows[0])
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.delete]), [])
         try press("aere.menu.allowed.revoke", in: menu)

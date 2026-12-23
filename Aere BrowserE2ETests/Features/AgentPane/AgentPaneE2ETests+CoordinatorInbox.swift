@@ -499,6 +499,9 @@ extension AgentPaneE2ETests {
     /// A saved thread from before a relaunch counts too.
     func testAThreadWhosePullRequestMergedIsResolved() async throws {
         let rig = paneRig()
+        // (The threads panel asks for the pull request's mark too: never the real `gh`.)
+        AerePullRequests.testAnswer = { _ in AerePullRequests.Info(state: .merged, title: nil, checkedAt: Date()) }
+        addTeardownBlock { MainActor.assumeIsolated { AerePullRequests.resetForTests() } }
         let (controller, _, space) = try inboxProject("merge-site")
         let thread = try await startPersonThread(controller, space.id, task: "Open the PR")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
@@ -720,6 +723,53 @@ extension AgentPaneE2ETests {
         ProjectInbox.noteAway(space.id, .reported, thread: one, words: "tiny")
         ProjectInbox.cameBack()
         XCTAssertEqual(awayLines(coordinator).count, 1)
+    }
+
+    /// (#2346) The person never wrote to the project's coordinator: its box shows the line all the same, the newest one only,
+    /// also after it starts again with another agent. With the first message it takes its place among the kept cards.
+    func testAwayLineShowsInACoordinatorsBoxNobodyWroteIn() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try inboxProject("away-box-site")
+        let box = try await paneCoordinator(controller, space.id)
+        XCTAssertTrue(box.isNewCoordinatorBox)
+        let thread = try await startPersonThread(controller, space.id, task: "Tidy the README")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 && ProjectInbox.keptCards(in: space.id).count >= 2 }
+        XCTAssertEqual(ProjectInbox.keptCards(in: space.id).count, 2, "started, and ended without a report")
+        XCTAssertTrue(inboxCards(box).isEmpty)
+        let pane = try XCTUnwrap(controller.agentPaneController.view)
+        XCTAssertTrue(pane.showsEmpty)
+
+        func comeBack(after minutes: Double) {
+            ProjectInbox.wentAway(at: Date().addingTimeInterval(-60 * minutes))
+            ProjectInbox.noteAway(space.id, .reported, thread: thread, words: "Done")
+            ProjectInbox.cameBack()
+        }
+        comeBack(after: 10)
+        comeBack(after: 20)
+        XCTAssertEqual(awayLines(box).map(\.away), ["20 min"], "the newest one only")
+        XCTAssertEqual(inboxCards(box).count, 1, "the other cards wait for the first message")
+        XCTAssertTrue(box.isNewCoordinatorBox, "nobody wrote in it")
+        _ = await waitUntil(timeout: 5) { !pane.showsEmpty && pane.transcript.awayRows.count == 1 }
+        XCTAssertFalse(pane.showsEmpty)
+        XCTAssertEqual(pane.transcript.awayRows.map(\.title), ["New · you were away 20 min"])
+        XCTAssertEqual(pane.composer.placeholder, "What should we work on in away-box-site?")
+
+        // The box starts again, as when another agent is picked: the line is there again.
+        controller.agentPaneController.restartNewChat()
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id).map { $0 !== box && $0.phase == .ready } == true }
+        let next = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        XCTAssertFalse(next === box)
+        XCTAssertEqual(awayLines(next).map(\.away), ["20 min"])
+
+        // The first message: every kept card once, in the order they came, then the message.
+        let kept = ProjectInbox.keptCards(in: space.id).map(\.id)
+        XCTAssertEqual(kept.count, 4)
+        XCTAssertTrue(next.send("What happened?", context: [], contextNames: nil))
+        XCTAssertEqual(inboxCards(next).map(\.id), kept)
+        XCTAssertTrue(ProjectInbox.keptCards(in: space.id).isEmpty)
+        let firstUser = try XCTUnwrap(next.entries.firstIndex { if case .user = $0.kind { true } else { false } })
+        XCTAssertEqual(firstUser, kept.count, "the cards come before the person's message")
+        _ = await waitUntil(timeout: 8) { next.phase == .ready && !next.isBusy }
     }
 
     private func awayLines(_ chat: AgentPaneChat) -> [AwaySummary] {

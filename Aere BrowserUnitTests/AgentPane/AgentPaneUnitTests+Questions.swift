@@ -163,6 +163,86 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    // MARK: Codex's questions outside Plan mode (request_user_input_async, 2026-12-22)
+
+    private static let codexItem: [String: Any] = [
+        "type": "agentMessage", "id": "call_1", "text": "Which channel?\n- #releases (Recommended)\n- #general\n\nWhat should it say?",
+        "phase": "final_answer", "delivery": "async",
+        "questions": [["title": "Which channel?", "options": ["#releases (Recommended)", "#general"]],
+                      ["title": "What should it say?", "options": NSNull()]],
+    ]
+
+    /// Word for word what Codex's own app sends (0.179.0) for the second question alone.
+    private static let codexReply = """
+        <send_user_message_question_reply>
+        [{"answer":"hello words","question":"What should it say?","questionItemId":"[\\"request_user_input_async\\",\\"call_1\\",1]"}]
+        </send_user_message_question_reply>
+        """
+
+    func testCodexQuestionsItDoesNotWaitForAreReadAndAnsweredInItsOwnForm() throws {
+        let asked = try XCTUnwrap(AgentChatAsked(codexItem: Self.codexItem))
+        XCTAssertEqual(asked.id, "call_1")
+        XCTAssertEqual(asked.questions.map(\.text), ["Which channel?", "What should it say?"])
+        XCTAssertEqual(asked.questions[0].options.map(\.label), ["#releases (Recommended)", "#general"])
+        XCTAssertEqual(asked.questions[1].options, [])
+        XCTAssertTrue(asked.questions.allSatisfy(\.allowsOther), "Codex always takes the person's own words")
+        XCTAssertEqual(asked.questions[1].position?.index, 1)
+
+        XCTAssertEqual(asked.reply([nil, ["hello words"]]), Self.codexReply)
+        XCTAssertNil(asked.reply([nil, nil]), "every one skipped: nothing to say")
+        let both = try XCTUnwrap(asked.reply([["#general"], ["a \"b\" c/d"]]))
+        XCTAssertEqual(AgentChatAsked.readable(both), "Re: Which channel?\n#general\n\nRe: What should it say?\na \"b\" c/d")
+        XCTAssertNil(AgentChatAsked.readable("Which channel?"))
+        XCTAssertNil(AgentChatAsked.readable("<send_user_message_question_reply>"))
+
+        // Ordinary messages, and questions that can't be asked as they are, stay messages.
+        for change: [String: Any] in [["questions": NSNull()], ["questions": [] as [Any]], ["questions": [["title": " "]]],
+                                      ["questions": [["title": "Fine?"], ["title": "Send\u{202E}it?"]]], ["type": "userMessage"]] {
+            XCTAssertNil(AgentChatAsked(codexItem: Self.codexItem.merging(change) { $1 }), "\(change)")
+        }
+    }
+
+    /// Over the real client: the questions come as an event, not as text; the answer goes into the turn and isn't taken for
+    /// one of the person's queued messages; and a reopened thread shows it as people read it.
+    func testCodexTakesAnswersToThoseQuestionsIntoTheTurn() async throws {
+        let scratch = try makeScratch()
+        let extra = ["--sessions", scratch.path("threads.json")]
+        let (client, log, _) = try await startFake(codex: true, extra, scratch: scratch)
+        func asked() -> [AgentChatAsked] { log.events.compactMap { if case .asked(let asked) = $0 { asked } else { nil } } }
+        let turn = Task { try await client.prompt([.text("laterask")]) }
+        _ = await waitUntil { asked().count == 1 }
+        let form = try XCTUnwrap(asked().first)
+        XCTAssertEqual(log.text, "", "the card says it")
+        XCTAssertTrue(log.permissions.isEmpty, "Codex waits for no answer")
+        let reply = try XCTUnwrap(form.reply([nil, ["hello words"]]))
+        let outcome = await client.steer([.text(reply)])
+        XCTAssertEqual(outcome, .joinedTurn)
+        _ = try await turn.value
+        _ = await waitUntil { log.text.contains("steered: ") }
+        XCTAssertEqual(log.text, "steered: " + Self.codexReply)
+        XCTAssertFalse(log.events.contains(.steerRead))
+
+        // The turn is over: the answer starts the next one.
+        try await ask(client, "laterask idle")
+        _ = await waitUntil { asked().count == 2 }
+        let late = await client.steer([.text(reply)])
+        XCTAssertEqual(late, .noTurnRunning)
+        try await ask(client, reply)
+        await client.close()
+
+        let again = CodexAppServerClient(launch: try fakeLaunch(codex: true, extra, scratch: scratch))
+        let replayed = AgentChatLog(again)
+        _ = try await again.start()
+        let sessions = try await again.listSessions(cursor: nil).sessions
+        _ = try await again.loadSession(try XCTUnwrap(sessions.first).id, cwd: nil, options: AgentChatSessionOptions(
+            mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:])))
+        _ = await waitUntil { replayed.events.contains(.historyLoaded) }
+        let person = replayed.events.compactMap { if case .userMessageChunk(let text) = $0 { text } else { nil } }
+        XCTAssertEqual(person, ["laterask", "laterask idle", "Re: What should it say?\nhello words"])
+        XCTAssertTrue(replayed.text.contains("Which channel?"), "in a replay the questions are text")
+        await again.close()
+    }
+
     func testQuestionFormsParseEveryFieldKind() throws {
         let params: [String: Any] = ["mode": "form", "message": "Set it up", "requestedSchema": ["type": "object", "properties": [
             "b_enum": ["type": "string", "title": "Colour", "enum": ["r", "g"], "enumNames": ["Red", "Green"]],
