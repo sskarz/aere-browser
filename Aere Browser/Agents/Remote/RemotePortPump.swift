@@ -21,6 +21,9 @@ final class RemotePortPump {
     /// It is made to a server here, which may not be there.
     private let isOutgoing: Bool
     private var flow = RemotePortFlow()
+    var underWay: Int { flow.underWay }
+    /// False while the streams of this line together have enough under way. `read()` once that is over.
+    var lineHasRoom: () -> Bool = { true }
     private var isReady = false
     private var isReading = false
     private var saidShut = false
@@ -51,8 +54,10 @@ final class RemotePortPump {
         connection.start(queue: .main)
     }
 
-    private func read() {
-        guard isReady, !isReading, !saidShut, !isOver, flow.hasRoom else { return }
+    func read() {
+        guard isReady, !isReading, !saidShut, !isOver, flow.hasRoom,
+              // Each may always have a little, or two videos nobody plays would hold up everything else.
+              flow.underWay < RemotePort.maxPiece || lineHasRoom() else { return }
         isReading = true
         connection.receive(minimumIncompleteLength: 1, maximumLength: RemotePort.maxPiece) { [weak self] data, _, isComplete, error in
             MainActor.assumeIsolated {

@@ -84,7 +84,7 @@ final class RemoteMachines {
     /// set it up again.
     func add(_ machine: RemoteMachine, link: RemoteMachineLink?) {
         var list = list
-        for old in list where old.id != machine.id && old.host != nil && old.host == machine.host { forget(old); list.removeAll { $0.id == old.id } }
+        for old in list where old.id != machine.id && old.host != nil && old.host == machine.host { RemotePages.shared.hand(old.id, to: machine.id); forget(old); list.removeAll { $0.id == old.id } }
         list.removeAll { $0.id == machine.id }
         list.append(machine)
         if let link { links[machine.id] = link }

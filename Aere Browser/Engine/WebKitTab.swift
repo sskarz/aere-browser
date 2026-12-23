@@ -25,6 +25,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// Nil while the tab is hibernated or was restored at launch and not selected yet.
     private(set) var webView: WKWebView?
     var openerID: UUID?
+    /// (Your Machines) The page of another Mac that opened this tab's window, until its first address is decided.
+    fileprivate var openedByPage: URL?
+    /// (Your Machines) Redirects from one server of another Mac to the next.
+    private var otherMacHops = RemotePages.Hops()
     weak var host: TabHost?
     /// (2026-12-13, tests) Plain cross-site link clicks this (pinned) tab sent to Peek instead of following.
     private(set) var pinnedLinkPeeks = 0
@@ -1606,6 +1610,53 @@ extension WebKitTab: WKNavigationDelegate {
         AgentNavigationHooks.tabDidOpenChild?(self, child)
     }
 
+    /// ⌘-click: a tab beside this one.
+    private func openInNewTab(_ url: URL, isBehind: Bool, engine: WebKitTabEngine, host: TabHost) {
+        // (M15b) Air Traffic Control may send a link to another site elsewhere.
+        if !isAgentControlled, host.tab(self, routesNewTabLinkTo: url) { return }
+        let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
+        if let child = newTab as? WebKitTab {
+            child.openerID = id
+            inheritAgentControl(to: child)
+        }
+        host.tab(self, didOpen: newTab, inBackground: isBehind)
+    }
+
+    /// (Your Machines, step 4) A page that comes from another Mac leads to a server there by that Mac's own "localhost": a
+    /// link, a redirect, or the first address of a window it opened. True: handled here.
+    private func followsToOtherMac(_ webView: WKWebView, _ action: WKNavigationAction,
+                                   _ decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void) -> Bool {
+        guard action.targetFrame?.isMainFrame == true else { return false }
+        let opener = openedByPage
+        openedByPage = nil
+        let isRedirect = AgentNavigationHooks.isRedirect(action)
+        guard (action.request.httpMethod ?? "GET").uppercased() == "GET", action.navigationType == .linkActivated || isRedirect || opener != nil,
+              let target = action.request.url else { return false }
+        let current = opener ?? webView.url
+        switch RemotePages.shared.follow(target, from: current, after: otherMacHops, isRedirect: isRedirect) {
+        case .asItIs: return false
+        case .stuck(let page):
+            decisionHandler(.cancel)
+            otherMacHops = .init()
+            if let current { webView.loadSimulatedRequest(URLRequest(url: current), responseHTML: page) }
+        case .move(let machine, let port, let hops):
+            decisionHandler(.cancel)
+            otherMacHops = hops
+            let flags = action.modifierFlags, isClick = action.navigationType == .linkActivated && opener == nil
+            let isPeek = isClick && Self.isPeekClick(action), isNewTab = isClick && (flags.contains(.command) || action.buttonNumber == 4)
+            if isPeek || isNewTab, !agentAllowsPopup(action) { return true }
+            Task { @MainActor [weak self, weak webView] in
+                guard let url = await RemotePages.shared.moved(target, to: port, of: machine), let self, !self.isClosed else { return }
+                if isPeek, self.host != nil { return self.requestPeek(url) }
+                if isNewTab, let engine = self.engine, let host = self.host {
+                    return self.openInNewTab(url, isBehind: !flags.contains(.shift), engine: engine, host: host)
+                }
+                webView?.load(URLRequest(url: url))
+            }
+        }
+        return true
+    }
+
     private func decideNavigationActionPolicy(_ webView: WKWebView, _ navigationAction: WKNavigationAction,
                                               _ decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         // (Agent experience PR C) A page can't open Aere's own addresses (a link, a script, a redirect, a frame), nor
@@ -1625,17 +1676,7 @@ extension WebKitTab: WKNavigationDelegate {
             }
         }
         if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
-        // (Your Machines) A site on another Mac that leads to a second server there by that Mac's own "localhost".
-        if navigationAction.targetFrame?.isMainFrame == true, (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET",
-           navigationAction.navigationType == .linkActivated || AgentNavigationHooks.isRedirect(navigationAction),
-           let target = navigationAction.request.url, let moved = RemotePages.shared.follow(target, from: webView.url) {
-            decisionHandler(.cancel)
-            Task { @MainActor [weak self, weak webView] in
-                guard let url = await moved(), let self, !self.isClosed else { return }
-                webView?.load(URLRequest(url: url))
-            }
-            return
-        }
+        if followsToOtherMac(webView, navigationAction, decisionHandler) { return }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
         if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
            !Self.isUsersOwnNavigation(navigationAction),
@@ -1713,14 +1754,7 @@ extension WebKitTab: WKNavigationDelegate {
                 decisionHandler(.cancel)
                 // (M18) An agent-controlled tab's new tabs are gated and stay in its session (no ATC routing).
                 guard agentAllowsPopup(navigationAction) else { return }
-                // (M15b) Air Traffic Control may send a link to another site elsewhere.
-                if !isAgentControlled, host.tab(self, routesNewTabLinkTo: url) { return }
-                let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
-                if let child = newTab as? WebKitTab {
-                    child.openerID = id
-                    inheritAgentControl(to: child)
-                }
-                host.tab(self, didOpen: newTab, inBackground: !flags.contains(.shift))
+                openInNewTab(url, isBehind: !flags.contains(.shift), engine: engine, host: host)
                 return
             }
             // (2026-12-13) A plain click in a pinned tab or Favorite on a link to another site opens it in Peek; the
@@ -2253,6 +2287,8 @@ extension WebKitTab: WKUIDelegate {
         }
         let child = engine.makeRelatedTab(configuration: configuration, opener: self)
         inheritAgentControl(to: child)
+        // (Your Machines) Its first address may mean the other Mac this page comes from.
+        if RemotePages.shared.site(of: webView.url) != nil { child.openedByPage = webView.url }
         host.tab(self, didOpen: child, inBackground: false)
         return child.webView
     }

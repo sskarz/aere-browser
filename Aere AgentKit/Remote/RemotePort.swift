@@ -36,12 +36,20 @@ nonisolated public enum RemotePortProblem: String, Codable, Equatable, Sendable 
 nonisolated public enum RemotePort {
     /// The ports below are the system's own (SSH, file sharing, printers).
     public static let allowed = 1_024...65_535
+    /// Where Aere puts the sites of other Macs on this one (`RemotePages`).
+    public static let pages = 43_000...43_999
+
+    /// Whether a device may be let to this port. Not to the sites of a third Mac, which said yes to this one only.
+    public static func isOpenToOthers(_ port: Int) -> Bool { allowed.contains(port) && !pages.contains(port) }
+
     /// Connections one device may have open together. A page uses six per server.
     public static let maxStreams = 96
     /// What travels in one line, and how much of a stream may be under way: a big file neither holds up the chats nor piles
     /// up where its reader is slow.
     public static let maxPiece = 64 * 1_024
     public static let window = 512 * 1_024
+    /// For all streams of a connection together, so a chat's next words don't wait behind many files.
+    public static let lineWindow = 1_024 * 1_024
 
     /// The port of an address that means "the Mac this was written on", as agents and dev servers print them. Nil: any other
     /// address.
@@ -68,7 +76,7 @@ nonisolated public enum RemotePort {
 
 /// How much of what one side sent is still under way.
 nonisolated public struct RemotePortFlow: Equatable, Sendable {
-    private var underWay = 0
+    public private(set) var underWay = 0
     public init() {}
 
     public var hasRoom: Bool { underWay < RemotePort.window }

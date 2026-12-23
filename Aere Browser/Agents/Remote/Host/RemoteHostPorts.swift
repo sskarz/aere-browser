@@ -22,10 +22,11 @@ final class RemoteHostPorts {
     func hear(_ message: RemotePortMessage, on stream: Int) {
         guard case .open(let port) = message else {
             pumps[stream]?.hear(message)
+            if case .took = message { readOn() }
             return
         }
         guard pumps[stream] == nil else { return }
-        guard pumps.count < RemotePort.maxStreams, RemotePort.allowed.contains(port), let number = NWEndpoint.Port(rawValue: UInt16(port)) else {
+        guard pumps.count < RemotePort.maxStreams, RemotePort.isOpenToOthers(port), let number = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return say(stream, .shut(problem: .refused))
         }
         let parameters = NWParameters.tcp
@@ -34,9 +35,16 @@ final class RemoteHostPorts {
         let pump = RemotePortPump(NWConnection(host: "localhost", port: number, using: parameters), isOutgoing: true)
         pumps[stream] = pump
         pump.onSay = { [weak self] message in self?.say(stream, message) }
-        pump.onEnd = { [weak self] _ in self?.pumps[stream] = nil }
+        pump.lineHasRoom = { [weak self] in self.map { $0.pumps.values.reduce(0) { $0 + $1.underWay } < RemotePort.lineWindow } ?? false }
+        pump.onEnd = { [weak self] _ in
+            self?.pumps[stream] = nil
+            self?.readOn()
+        }
         pump.start()
     }
+
+    /// The ones that waited for room on the line.
+    private func readOn() { for pump in pumps.values { pump.read() } }
 
     func endAll() {
         let all = pumps.values

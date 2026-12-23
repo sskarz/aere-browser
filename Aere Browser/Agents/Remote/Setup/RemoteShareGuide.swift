@@ -211,7 +211,7 @@ final class RemoteShareGuide: NSObject {
             allowShownAt = ProcessInfo.processInfo.systemUptime
             return view.show([
                 RemoteGuideText("Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?", .title),
-                RemoteGuideText("It can read chats, send messages, answer questions from agents and open sites that run here, until you remove it in Settings."),
+                RemoteGuideText("It can read chats, send messages, answer questions from agents and open sites and servers that run here, until you remove it in Settings."),
                 RemoteGuideCode(asking.code, identifier: "aere.guide.host.code"),
                 RemoteGuideText("Press Allow only if your other Mac shows this number too."),
             ], buttons: [button("Don\u{2019}t Allow", "deny", #selector(denyPressed), primary: false), button("Allow", "allow", #selector(allowPressed))], close: "Close")

@@ -53,7 +53,7 @@ final class RemoteSettingsView: SettingsFormView {
                 SettingsButtonSpec(identifier: "aere.settings.machines.allow", title: "Allow") { Self.answer(true) },
             ]),
             notes: [SettingsNote("aere.settings.machines.asking") {
-                RemoteHost.shared.asking.map { "It should show \($0.code). It can then read chats, send messages, answer questions from agents and open sites that run here." } ?? ""
+                RemoteHost.shared.asking.map { "It should show \($0.code). It can then read chats, send messages, answer questions from agents and open sites and servers that run here." } ?? ""
             }]))
         askingGroup = SettingsGroupView([askingRow])
 

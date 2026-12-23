@@ -52,15 +52,21 @@ MacBook's own. Pressed in a chat of the mini, the link opens the mini's site her
 - **Which links.** http and https to localhost, 127.0.0.1, 0.0.0.0 and ::1 (`RemotePort.local`). Every other link opens as before.
 - **A port of its own.** Each site of each Mac gets a port from 43000 up on this Mac's loopback address and keeps it, so its tab
   works again after a relaunch. It is never the site's own number: that one stays free for a server of the person's here. A
-  site that wasn't opened from a chat for a month, or whose Mac was removed, isn't listened for any more.
-- **On from there.** A link or a redirect in such a page to another "localhost" port means the same Mac (`RemotePages.follow`, asked by
-  `WebKitTab`). A script or a form that sends to a fixed `http://localhost:8000` still goes to this Mac.
+  site that wasn't opened from a chat for a month, or whose Mac was removed, isn't listened for any more. New sites take the
+  ports in turn, so an old tab doesn't show another site.
+- **On from there.** A link, a redirect or a new window in such a page to another "localhost" port means the same Mac
+  (`RemotePages.follow`, asked by `WebKitTab`). Still going to this Mac: a script, a frame or a form that uses a fixed
+  `http://localhost:8000`, and a sign-in at another site that comes back to "localhost".
+- **A fixed address.** The server sees "localhost:43000" as the name it was asked by. One that takes visits only at its own fixed address
+  (WordPress) sends the page back again and again: after a few times the tab says that this site doesn't open from here.
 - **Beside the chats.** The bytes travel as `RemotePortMessage` lines, 64 KB each. A stream stops at 512 KB that weren't taken yet, so
-  a big file holds up neither the chats nor the memory. 96 connections at once.
-- **When it can't.** Nothing runs there, or that Mac is away: the tab gets a short page that says so (`RemotePageAnswer`). After a relaunch
-  it waits up to 12 seconds for the connection first.
-- **Who can reach what.** Only an allowed device, only the home Mac's own loopback address, only ports from 1024 up. The Allow question
-  says it. On this Mac the port is open to every program here, like that of any server for development.
+  a big file fills no memory, and all streams of a line together at 1 MB, so at 10 Mbit/s a chat waits about a second at
+  most. 96 connections at once.
+- **When it can't.** Nothing runs there, or that Mac is away: the tab gets a short page that says so (`RemotePageAnswer`), for http; an https
+  site gives WebKit's own error. After a relaunch it waits up to 12 seconds for the connection first.
+- **Who can reach what.** Only an allowed device, only the home Mac's own loopback address, only ports from 1024 up and never 43000 to
+  43999, where a third Mac's sites would be. That is any server there, a database too. The Allow question says it. On this
+  Mac the port is open to every program here, like that of any server for development.
 - **Cookies.** The page is in the person's ordinary profile, and browsers share the cookies of "localhost" among all its ports: such
   a site and one that runs on this Mac see each other's.
 

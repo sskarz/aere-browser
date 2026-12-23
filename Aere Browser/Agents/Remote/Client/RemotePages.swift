@@ -18,6 +18,7 @@ final class RemotePages {
     static let shared = RemotePages()
     static let listKey = "aere.machines.pages"
     static let isOnKey = "aere.machines.opensPages"
+    static let nextPortKey = "aere.machines.nextPagePort"
 
     /// A site of another Mac and the port it has here.
     struct Site: Codable, Equatable {
@@ -27,7 +28,6 @@ final class RemotePages {
         var lastUsed: Date
     }
 
-    private static let firstPort = 43_000, lastPort = 43_999
     /// The oldest goes for a new one; one that wasn't opened for a month isn't listened for any more.
     private static let maxSites = 40
     private static let lifetime: TimeInterval = 30 * 24 * 3_600
@@ -51,6 +51,7 @@ final class RemotePages {
     func set(_ on: Bool) {
         defaults.set(on, forKey: Self.isOnKey)
         follow()
+        if !on { for pump in streams.values { pump.end(.lost) } }
         RemoteMachines.shared.changed()
     }
 
@@ -68,10 +69,10 @@ final class RemotePages {
         if sites.isEmpty { defaults.removeObject(forKey: Self.listKey) } else { defaults.set(try? JSONEncoder().encode(sites), forKey: Self.listKey) }
     }
 
-    /// Whose page `url` is. Nil: this Mac's own, or any other site.
+    /// Whose page `url` is. Nil: this Mac's own, or any other site. Also while Aere doesn't have the port: then another program does.
     func site(of url: URL?) -> Site? {
         guard let url, let port = RemotePort.local(url) else { return nil }
-        return sites.first { $0.localPort == port }
+        return listeners[port] == nil ? nil : sites.first { $0.localPort == port }
     }
 
     /// "localhost:3000 on Mac mini", for the address field.
@@ -92,7 +93,7 @@ final class RemotePages {
     func open(_ url: URL, from machine: UUID) async -> Answer {
         guard let port = RemotePort.local(url), let there = RemoteMachines.shared.machine(machine) else { return .asItIs }
         guard isOn else { return .problem("That page is on \(there.name). To see it here, turn on \u{201C}Open their pages here\u{201D} in Settings, Your Machines.") }
-        guard RemotePort.allowed.contains(port) else { return .problem("Aere opens pages from \(there.name) only on ports from 1024 up.") }
+        guard RemotePort.isOpenToOthers(port) else { return .problem("Aere opens pages from \(there.name) only on ports from 1024 up.") }
         guard let link = RemoteMachines.shared.link(machine), link.isOn else { return .problem("\(there.name) isn\u{2019}t connected right now.") }
         guard link.opensPorts else { return .problem("Update Aere on \(there.name) to open its pages here.") }
         guard let localPort = await listen(machine, port), let moved = RemotePort.moved(url, to: localPort) else {
@@ -101,22 +102,46 @@ final class RemotePages {
         return .open(moved)
     }
 
-    /// A page of another Mac leads to a second server there by its own address ("http://localhost:8000/login"): the same server,
-    /// from here. Nil: `target` is meant as it is.
-    func follow(_ target: URL, from current: URL?) -> (() async -> URL?)? {
-        guard isOn, let from = site(of: current), let port = RemotePort.local(target), RemotePort.allowed.contains(port), site(of: target) == nil else { return nil }
-        return { [weak self] in
-            guard let localPort = await self?.listen(from.machine, port) else { return nil }
-            return RemotePort.moved(target, to: localPort)
+    /// How often a page was sent on without anyone pressing something.
+    struct Hops: Equatable {
+        var count = 0
+        var since = Date()
+    }
+
+    enum Following: Equatable {
+        case asItIs
+        /// `port` of that Mac (`moved`).
+        case move(machine: UUID, port: Int, hops: Hops)
+        /// It would go round in a circle. The page to show instead.
+        case stuck(page: String)
+    }
+
+    /// Where a page of another Mac leads by that Mac's own address ("http://localhost:8000/login"): the same server, from here.
+    func follow(_ target: URL, from current: URL?, after hops: Hops, isRedirect: Bool) -> Following {
+        guard isOn, let from = site(of: current), let port = RemotePort.local(target), RemotePort.isOpenToOthers(port), site(of: target) == nil else { return .asItIs }
+        var hops = !isRedirect || Date().timeIntervalSince(hops.since) > 20 ? Hops() : hops
+        hops.count += 1
+        // A server that takes visits at one fixed address only sends this one away again and again: here it has another.
+        // (Once or twice to the same page is usual: it set a cookie.)
+        let isSame = port == from.port && RemotePort.moved(target, to: from.localPort) == current
+        if isRedirect, hops.count > (isSame ? 3 : 10) {
+            return .stuck(page: RemotePageAnswer.page("This site doesn\u{2019}t open from here",
+                "It takes visits only at http://localhost:\(port), its address on \(RemoteMachines.shared.machine(from.machine)?.name ?? "that Mac"). Open it there."))
         }
+        return .move(machine: from.machine, port: port, hops: hops)
+    }
+
+    /// `target`, a site at `port` of `machine`, at the port it has here. It gets one now if it has none.
+    func moved(_ target: URL, to port: Int, of machine: UUID) async -> URL? {
+        guard let localPort = await listen(machine, port) else { return nil }
+        return RemotePort.moved(target, to: localPort)
     }
 
     // MARK: Listening
 
     private func listen(_ machine: UUID, _ port: Int) async -> Int? {
         if let localPort = sites.first(where: { $0.machine == machine && $0.port == port })?.localPort {
-            var isListening = listeners[localPort] != nil
-            if !isListening { isListening = await start(localPort) }
+            let isListening = await start(localPort)
             var list = sites
             if isListening {
                 if let index = list.firstIndex(where: { $0.localPort == localPort }) { list[index].lastUsed = Date() }
@@ -127,10 +152,13 @@ final class RemotePages {
             list.removeAll { $0.localPort == localPort }
             save(list)
         }
-        for candidate in Self.firstPort...Self.lastPort where !sites.contains(where: { $0.localPort == candidate }) && listeners[candidate] == nil {
-            // A few taken ones are normal, a hundred mean something else is wrong.
-            guard candidate < Self.firstPort + 100 + Self.maxSites else { break }
-            guard await start(candidate) else { continue }
+        // In turn, so a tab that was left over from another site doesn't find this one at its old address. A few taken ones are
+        // normal, a hundred mean something else is wrong.
+        let range = RemotePort.pages
+        for _ in 0..<100 {
+            let next = defaults.integer(forKey: Self.nextPortKey), candidate = range.contains(next) ? next : range.lowerBound
+            defaults.set(candidate + 1, forKey: Self.nextPortKey)
+            guard !sites.contains(where: { $0.localPort == candidate }), listeners[candidate] == nil, await start(candidate) else { continue }
             var list = sites
             // Asked for twice at once: the first one's stays.
             if let first = list.first(where: { $0.machine == machine && $0.port == port }) {
@@ -148,8 +176,13 @@ final class RemotePages {
         return nil
     }
 
+    /// True once Aere has the port, also when it had it already.
     private func start(_ port: Int) async -> Bool {
-        guard listeners[port] == nil, let number = NWEndpoint.Port(rawValue: UInt16(port)) else { return false }
+        if listeners[port] != nil {
+            while starting.contains(port) { try? await Task.sleep(for: .milliseconds(20)) }
+            return listeners[port] != nil
+        }
+        guard let number = NWEndpoint.Port(rawValue: UInt16(port)) else { return false }
         let parameters = NWParameters.tcp
         // After a relaunch the system may still hold the port for a moment.
         parameters.allowLocalEndpointReuse = true
@@ -157,52 +190,77 @@ final class RemotePages {
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         guard let listener = try? NWListener(using: parameters, on: number) else { return false }
         listeners[port] = listener
+        starting.insert(port)
         listener.newConnectionHandler = { [weak self] connection in
             MainActor.assumeIsolated {
                 guard let self else { return connection.cancel() }
                 self.accept(connection, on: port)
             }
         }
-        let states = AsyncStream<Bool> { continuation in
-            listener.stateUpdateHandler = { state in
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            MainActor.assumeIsolated {
+                guard let self, let listener, self.listeners[port] === listener else { return }
                 switch state {
-                case .ready: continuation.yield(true); continuation.finish()
-                // Another program has the port.
-                case .waiting, .failed, .cancelled: continuation.yield(false); continuation.finish()
+                case .ready: self.starting.remove(port)
+                // Another program has the port, or the system took it back.
+                case .waiting, .failed: self.stop(port)
                 default: break
                 }
             }
         }
         listener.start(queue: .main)
-        var isListening = false
-        for await state in states { isListening = state; break }
-        if !isListening, listeners[port] === listener { stop(port) }
-        return isListening && listeners[port] === listener
+        while starting.contains(port), listeners[port] === listener { try? await Task.sleep(for: .milliseconds(20)) }
+        return listeners[port] === listener
     }
+    private var starting: Set<Int> = []
 
-    private func stop(_ port: Int) { listeners.removeValue(forKey: port)?.cancel() }
+    private func stop(_ port: Int) {
+        starting.remove(port)
+        listeners.removeValue(forKey: port)?.cancel()
+    }
 
     /// At launch, and when the list of Macs or a switch changed: listens for the tabs that may still be open.
     func follow() {
         let machines = Set(RemoteMachines.shared.list.map(\.id))
         let kept = sites.filter { machines.contains($0.machine) && Date().timeIntervalSince($0.lastUsed) < Self.lifetime }
         if kept != sites { save(kept) }
-        let wanted = isOn && AereSettings.shared.agentsEnabled ? Set(kept.map(\.localPort)) : []
         for port in Set(listeners.keys).subtracting(wanted) { stop(port) }
-        for port in wanted where listeners[port] == nil { Task { _ = await start(port) } }
+        for port in wanted where listeners[port] == nil {
+            Task {
+                // The system lets go of a port a little after the last listener on it ended.
+                for wait in [0, 0.5, 1, 2, 5, 15] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard wanted.contains(port) else { return }
+                    if await start(port) { return }
+                }
+            }
+        }
+    }
+
+    private var wanted: Set<Int> { isOn && AereSettings.shared.agentsEnabled ? Set(sites.map(\.localPort)) : [] }
+
+    /// The person set the same Mac up again: its tabs stay its own.
+    func hand(_ old: UUID, to new: UUID) {
+        guard sites.contains(where: { $0.machine == old }) else { return }
+        save(sites.map { site in
+            var site = site
+            if site.machine == old { site.machine = new }
+            return site
+        })
     }
 
     // MARK: Connections
 
     private func accept(_ connection: NWConnection, on localPort: Int) {
-        guard isOn, let site = sites.first(where: { $0.localPort == localPort }), streams.count < RemotePort.maxStreams else { return connection.cancel() }
+        guard isOn, let site = sites.first(where: { $0.localPort == localPort }) else { return connection.cancel() }
+        guard streams.count < RemotePort.maxStreams else { return RemotePageAnswer.send(.refused, site: site, on: connection, isStarted: false) }
         Task { @MainActor [weak self] in
             let end = Date().addingTimeInterval(Self.patience)
             // The line may be a moment away.
             while Date() < end, let link = RemoteMachines.shared.link(site.machine), !(link.isOn && link.projects != nil), link.mayComeBackSoon {
                 try? await Task.sleep(for: .milliseconds(200))
             }
-            guard let self else { return connection.cancel() }
+            guard let self, self.isOn else { return connection.cancel() }
             self.connect(connection, to: site)
         }
     }
@@ -240,6 +298,7 @@ final class RemotePages {
         loaded = nil
         defaults.removeObject(forKey: Self.listKey)
         defaults.removeObject(forKey: Self.isOnKey)
+        defaults.removeObject(forKey: Self.nextPortKey)
     }
 }
 
@@ -256,14 +315,17 @@ enum RemotePageAnswer {
         }
     }
 
-    static func send(_ problem: RemotePortProblem, site: RemotePages.Site, on connection: NWConnection, isStarted: Bool) {
+    static func page(_ title: String, _ detail: String) -> String {
         func escaped(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         }
-        let words = text(problem, site: site)
-        let page = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>\(escaped(words.title))</title>"
+        return "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>\(escaped(title))</title>"
             + "<body style=\"font:16px/1.5 -apple-system,sans-serif;margin:18vh auto;max-width:30em;padding:0 1.5em\">"
-            + "<h1 style=\"font-size:22px\">\(escaped(words.title))</h1><p>\(escaped(words.detail))</p></body>"
+            + "<h1 style=\"font-size:22px\">\(escaped(title))</h1><p>\(escaped(detail))</p></body>"
+    }
+
+    static func send(_ problem: RemotePortProblem, site: RemotePages.Site, on connection: NWConnection, isStarted: Bool) {
+        let words = text(problem, site: site), page = page(words.title, words.detail)
         let head = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\n"
             + "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
         if !isStarted { connection.start(queue: .main) }

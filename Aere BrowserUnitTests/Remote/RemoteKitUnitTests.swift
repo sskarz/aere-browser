@@ -71,7 +71,9 @@ final class RemotePortUnitTests: XCTestCase {
         XCTAssertNil(try port("http://example.com:3000"))
         XCTAssertNil(try port("http://192.168.1.4:3000"))
         XCTAssertNil(try port("ftp://localhost:3000"))
-        XCTAssertFalse(RemotePort.allowed.contains(22))
+        XCTAssertFalse(RemotePort.isOpenToOthers(22))
+        XCTAssertTrue(RemotePort.isOpenToOthers(3_000))
+        XCTAssertFalse(RemotePort.isOpenToOthers(43_000), "a third Mac's site")
     }
 
     func testAnAddressKeepsAllButItsPort() throws {

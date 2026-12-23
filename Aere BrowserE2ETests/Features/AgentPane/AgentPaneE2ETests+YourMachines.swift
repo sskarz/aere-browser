@@ -738,6 +738,34 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 10) { login?.state.title == "Page B" }
         XCTAssertEqual(login?.state.title, "Page B")
         XCTAssertEqual(RemotePages.shared.site(of: login?.state.url)?.port, second)
+
+        // So does a window it opens.
+        fixtureServer.registerRoute("/their/window") { _ in
+            .html("<html><head><title>Opener</title></head><body><a id=\"w\" target=\"_blank\" href=\"http://localhost:\(second)/page-c\">C</a></body></html>")
+        }
+        controller.openRemoteProject(space, on: machine.id)
+        let opener = await openTheirPage(try XCTUnwrap(URL(string: "http://localhost:\(there)/their/window")), controller)
+        _ = await waitUntil(timeout: 10) { opener?.state.title == "Opener" }
+        let web = try XCTUnwrap((opener as? WebKitTab)?.webView)
+        _ = try await evaluateJavaScript("document.getElementById('w').click()", in: web)
+        _ = await waitUntil(timeout: 10) { controller.selectedTab?.state.title == "Page C" }
+        XCTAssertEqual(controller.selectedTab?.state.title, "Page C")
+        XCTAssertEqual(RemotePages.shared.site(of: controller.selectedTab?.state.url)?.port, second)
+    }
+
+    /// A server that takes visits only at its own fixed address sends this one away for ever: the tab says so and stops asking.
+    func testASiteThatInsistsOnItsAddressDoesNotGoRoundForEver() async throws {
+        let (_, controller, _, space, _, _) = try await machinesRig()
+        let (machine, _) = try await addMachine()
+        let there = try XCTUnwrap(fixtureServer.primaryBaseURL.port)
+        fixtureServer.registerRoute("/their/fixed") { _ in
+            .init(statusCode: 302, statusText: "Found", headers: ["Location": "http://localhost:\(there)/their/fixed"], body: Data())
+        }
+        controller.openRemoteProject(space, on: machine.id)
+        let tab = await openTheirPage(try XCTUnwrap(URL(string: "http://localhost:\(there)/their/fixed")), controller)
+        _ = await waitUntil(timeout: 10) { tab?.state.title == "This site doesn\u{2019}t open from here" }
+        XCTAssertEqual(tab?.state.title, "This site doesn\u{2019}t open from here")
+        XCTAssertLessThan(fixtureServer.requestCount(matchingPath: "/their/fixed"), 10)
     }
 
     /// Nothing runs there, that Mac is away, the switch is off, a port of the system's: each says so, and nothing of this Mac's opens instead.
