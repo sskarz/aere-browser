@@ -331,7 +331,10 @@ final class RemoteStreamUnitTests: XCTestCase {
         follow(texts(5, 12), "the front was trimmed")
         XCTAssertNil(end.hidden)
         XCTAssertEqual(stream.chat.ending(99), stream.chat)
-        XCTAssertEqual(texts(0, 9).ending(5, maxBytes: 1).entries.count, 1, "the newest one always")
+        var long = texts(0, 9)
+        for index in long.entries.indices { long.entries[index].text = String(repeating: "a", count: 300 * 1024) }
+        XCTAssertEqual(long.ending(5).entries.count, 1, "long ones: fewer, the newest always")
+        XCTAssertEqual(long.ending(120).entries.count, 3, "more on request")
     }
 
     func testARunningClockIsNoNews() {

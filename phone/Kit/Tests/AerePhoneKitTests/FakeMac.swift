@@ -1,0 +1,132 @@
+//  A Mac for the tests: the app's real host side of the handshake and the real wire, without a network.
+
+import AereAgentKit
+@testable import AerePhoneKit
+import Foundation
+
+final class FakeMac: @unchecked Sendable {
+    /// What the test wants of it. Read and written under the lock.
+    struct Rules {
+        var reachable = true
+        /// Public halves of the SSH keys it takes.
+        var keys: Set<String> = []
+        /// The devices the person allowed.
+        var allowed: Set<String> = []
+        /// What the person does when asked. Nil: nothing yet.
+        var answer: Bool? = true
+        /// It does what it is asked but says nothing back.
+        var isMute = false
+        var projects: [RemoteProject] = []
+        var chats: [UUID: RemoteChat] = [:]
+    }
+
+    let identity = RemoteIdentity()
+    let hostKey = RemoteSSHKey()
+    let setupKey = RemoteSSHKey()
+    private let lock = NSRecursiveLock()
+    private var kept = Rules()
+    private var heard: [RemoteRequest] = []
+    private var done: [String: String?] = [:]
+    private var lines: [Line] = []
+    private var tries = 0
+
+    subscript<T>(_ path: WritableKeyPath<Rules, T>) -> T {
+        get { lock.withLock { kept[keyPath: path] } }
+        set { lock.withLock { kept[keyPath: path] = newValue } }
+    }
+    var requests: [RemoteRequest] { lock.withLock { heard } }
+    /// How many times each press was carried out.
+    var acted: [String] { lock.withLock { actions } }
+    private var actions: [String] = []
+    var connections: Int { lock.withLock { tries } }
+    var code: String? { lock.withLock { lines.last?.code } }
+
+    var link: RemoteSetupLink {
+        RemoteSetupLink(name: "Mac mini", host: identity.id, user: "me", addresses: ["mini.local"], hostKey: hostKey.publicLine,
+                        secret: setupKey.secret, expires: Date().addingTimeInterval(600))
+    }
+
+    func world(_ keys: any PhoneKeys = InMemoryPhoneKeys(), second: Double = 0.02) -> PhoneWorld {
+        PhoneWorld(keys: keys, name: "iPhone", second: second) { [self] _, key in open(key) }
+    }
+
+    private func open(_ key: Data) -> Line {
+        lock.withLock {
+            tries += 1
+            let line = Line(self)
+            lines.append(line)
+            if !kept.reachable { line.end(.unreachable) }
+            else if !kept.keys.contains(RemoteSSHKey(secret: key)!.publicLine) { line.end(.keyRefused) }
+            else { line.say(.opened) }
+            return line
+        }
+    }
+
+    func drop(_ why: PhoneSSHEnd = .lost) { lock.withLock { lines.last?.end(why) } }
+    func send(_ event: RemoteEvent) { lock.withLock { lines.last?.send(event) } }
+    func skipANumber() { lock.withLock { lines.last?.number += 1 } }
+
+    fileprivate func take(_ request: RemoteRequest, on line: Line) {
+        lock.withLock {
+            heard.append(request)
+            switch request {
+            case .ping: if !kept.isMute { line.send(.pong) }
+            case .watch(let id, _, let most): if let chat = kept.chats[id] { line.send(.chat(most.map { chat.ending($0) } ?? chat)) } else { line.send(.gone(chat: id)) }
+            default:
+                guard let id = request.pressID else { return }
+                if done[id] == nil {
+                    actions.append(id)
+                    if case .register(_, let key) = request { kept.keys = [key] }
+                    done[id] = .some(nil)
+                }
+                if !kept.isMute { line.send(.done(id: id, problem: done[id] ?? nil)) }
+            }
+        }
+    }
+
+    final class Line: PhonePipe, @unchecked Sendable {
+        let events: AsyncStream<PhonePipeEvent>
+        private let out: AsyncStream<PhonePipeEvent>.Continuation
+        private let mac: FakeMac
+        private var shake: RemoteHostHandshake
+        private var device: String?
+        var code: String?
+        var number = 0
+        var isOver = false
+
+        init(_ mac: FakeMac) {
+            self.mac = mac
+            (events, out) = AsyncStream.makeStream(of: PhonePipeEvent.self)
+            shake = RemoteHostHandshake(identity: mac.identity, name: "Mac mini")
+        }
+
+        func say(_ event: PhonePipeEvent) { if !isOver { out.yield(event) } }
+        func send(_ event: RemoteEvent) { number += 1; say(.line(RemoteWire.line(RemoteNumbered(n: number, event: event)))) }
+        func end(_ why: PhoneSSHEnd) { say(.ended(why)); isOver = true; out.finish() }
+        func close() { mac.lock.withLock { isOver = true; out.finish() } }
+
+        func send(_ line: Data) {
+            mac.lock.withLock {
+                guard !isOver else { return }
+                if device != nil { return RemoteWire.read(RemoteRequest.self, from: line).map { mac.take($0, on: self) } ?? () }
+                guard let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
+                switch shake.receive(greeting) {
+                case .send(let next): say(.line(Data("Last login: today".utf8))); say(.line(RemoteWire.line(next)))
+                case .refuse(let why): say(.line(RemoteWire.line(RemoteGreeting.refused(why))))
+                case .proved(let id, _, let kind, let digits):
+                    precondition(kind == .phone)
+                    if !mac.kept.allowed.contains(id) {
+                        code = digits
+                        say(.line(RemoteWire.line(RemoteGreeting.waiting(code: digits))))
+                        guard let answer = mac.kept.answer else { return }
+                        guard answer else { return say(.line(RemoteWire.line(RemoteGreeting.refused(.denied)))) }
+                        mac.kept.allowed.insert(id)
+                    }
+                    device = id
+                    say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
+                    send(.projects(RemoteProjects(mac.kept.projects)))
+                }
+            }
+        }
+    }
+}

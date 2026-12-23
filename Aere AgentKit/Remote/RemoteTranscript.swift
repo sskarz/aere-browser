@@ -28,7 +28,9 @@ extension RemoteChat {
     }
 
     /// Only the newest `most` entries, for a phone. The host's changes still fit it: `apply` knows how many are missing.
-    nonisolated public func ending(_ most: Int, maxBytes: Int = RemoteWire.maxEndingBytes) -> RemoteChat {
+    /// Fewer where they are long; the more is asked for, the longer it may be, so that asking for more always gives more.
+    nonisolated public func ending(_ most: Int) -> RemoteChat {
+        let maxBytes = min(RemoteWire.maxChatBytes, RemoteWire.maxEndingBytes * max(1, most / RemoteWire.endingEntries))
         var count = 0, bytes = 0
         for entry in entries.suffix(max(1, most)).reversed() {
             bytes += entry.roughBytes

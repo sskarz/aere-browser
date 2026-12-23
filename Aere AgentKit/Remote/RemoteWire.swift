@@ -28,8 +28,9 @@ nonisolated public enum RemoteWire {
     public static let maxLineBytes = 8 * 1024 * 1024
     /// What one chat's lines are fitted under, so a line never comes near `maxLineBytes`.
     public static let maxChatBytes = 3 * 1024 * 1024
-    /// The same for a phone, which asks for the end of a chat only.
+    /// The same for a phone, which asks for the end of a chat only: for each so many entries it asks for.
     public static let maxEndingBytes = 400 * 1024
+    public static let endingEntries = 40
     /// The newest entries of a chat that travel.
     public static let maxEntries = 200
     public static let maxToolCharacters = 4_000
