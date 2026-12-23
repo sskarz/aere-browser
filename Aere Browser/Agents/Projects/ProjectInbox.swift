@@ -460,7 +460,7 @@ enum ProjectInbox {
         let key = "\(thread.projectKey.uuidString)|\(requestID)"
         guard !notified.contains(key), let project = thread.projectSpaceID else { return }
         notified.insert(key)
-        guard !isAppActive() else { return }
+        guard !isAppActive() || KeepWorking.shared.hides(thread) else { return }
         // It may say nothing more before the person is back: its phrase is made now.
         if awaySince != nil { AwaySummaries.prepare(thread) }
         guard !ProjectSpaces.isMuted(project) else { return }

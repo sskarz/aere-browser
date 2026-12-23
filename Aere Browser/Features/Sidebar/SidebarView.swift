@@ -910,7 +910,7 @@ final class SidebarView: FlippedDrawnView {
     /// (2026-12-10) The pill's developer face and the bar under it. The bar's port badge shows the address's explicit port.
     func setDevMode(active: Bool, url: URL?) {
         addressPill.setDeveloper(active, url: url)
-        let port = active ? DevMode.port(of: url) : nil
+        let port = active ? RemotePages.shared.site(of: url)?.port ?? DevMode.port(of: url) : nil
         devModeBar.portBadge.setPort(port)
         if devModeBar.isHidden == active {
             devModeBar.isHidden = !active

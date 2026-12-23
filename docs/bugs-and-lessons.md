@@ -6344,3 +6344,43 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentMonitorLayout.startOrigin`, `tallestCardHeight`.
 - **Fix / Mitigation:** The place is chosen for the height the card gets with a page.
 - **Verification:** `testMonitorStartsBesideAnOpenAgentPaneItWouldGrowOver`.
+
+### 2366. A redirect to the other Mac's "localhost" opened this Mac's own (2026-12-23)
+- **Area:** Pages from the other Mac (Your Machines, step 4)
+- **Symptom:** A page that came from the other Mac and sent on to `http://localhost:<port>` there was loaded from this Mac instead. A server that insists on its own address went round until WebKit gave up, with an empty tab.
+- **Root Cause:** `followsToOtherMac` took `webView.url` as the page the redirect leads away from. When WebKit asks about a redirect, `url` is the redirect's own address already, so the page didn't count as one of the other Mac's.
+- **Files / Symbols:** `WebKitTab.followsToOtherMac`, `lastAllowedAddress`.
+- **Fix / Mitigation:** The tab remembers the main frame's address it let through last (a ⌘-click during a load is asked about too, and cancelled). Lesson: during a load `webView.url` is where it is going, not where it came from.
+- **Verification:** `AgentPaneE2ETests.testAPageThatRunsOnTheOtherMacOpensHere`, `.testASiteThatInsistsOnItsAddressDoesNotGoRoundForEver`. On one Mac the wrong page looks right (the same server answers), so the first test asks which port the page came from.
+
+### 2367. Small things around a Mac that was removed or set up again (2026-12-23)
+- **Area:** A project of another Mac, page notices
+- **Symptom:** After the other Mac removed this one, the chat still said "isn't reachable" and "You can send again when Mac mini is back", which it never would. Setting that Mac up again closed the project's page and left an empty new chat. "Copied …" lay on the Send button for four seconds.
+- **Root Cause:** `RemoteChatView` knew connected or not, never why. A Mac that is set up again gets a new entry, and the page took the end of the old one for a removal. The notice stands at the bottom of the page card, where a chat has its message box.
+- **Files / Symbols:** `RemoteChatView.wordsWhileAway`, `RemoteMachines.successors`, `BrowserWindowController.chatControlsOnCard`.
+- **Fix / Mitigation:** Words by the reason; the page follows the new entry; the notice stands above a chat's box and cards, in this Mac's own chats too.
+- **Verification:** `AgentPaneE2ETests.testARemovedDeviceIsOutAtOnce`, `.testAMacThatIsSetUpAgainKeepsItsProjectOpen`, `.testANoticeLeavesTheMessageBoxFree`.
+
+### 2368. A page of the other Mac stayed away long after that Mac was back (2026-12-23)
+- **Area:** Pages from the other Mac (Your Machines, step 4)
+- **Symptom:** With the other Mac open again, reloading its page went on saying "can't be reached" for half a minute, and after a long absence it would have for up to five.
+- **Root Cause:** The connection is tried again after 2, 4, 8 … 300 seconds. A reload only looked whether it was there.
+- **Files / Symbols:** `RemotePages.visits`, `RemoteMachineLink.tryNow`, `WebKitTab` (the main frame's decision).
+- **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
+- **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.
+
+### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
+- **Area:** Agent driver, settle
+- **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.
+- **Root Cause:** The quick settle ends 24 ms after an action that changed nothing. Suggestion lists wait for a pause in the typing (150 to 300 ms), then often fetch.
+- **Files / Symbols:** `settleNow`, `suggests` in `AgentActionScript.swift`, `AgentActionContext.suggests`.
+- **Fix / Mitigation:** After typing into a combobox or search field the page gets up to 350 ms to begin to change, and longer while it says it is loading (1.2 s at most).
+- **Verification:** `testTypingWaitsForSuggestions`.
+
+### 2372. An agent's first read of a session was always refused (2026-12-23)
+- **Area:** Agent bridge, sessions
+- **Symptom:** All 16 benchmark runs began with a `read` that answered `noSuchTab`; two then waited two minutes on a question about the person's own tab.
+- **Root Cause:** A session has no tab until `navigate`, and agents mean the page the person has in front.
+- **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietTabs`, `AgentMCPServer.run`.
+- **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
+- **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.

@@ -1,0 +1,86 @@
+//
+//  RemotePort.swift
+//  AereAgentKit
+//
+//  (Your Machines, step 4, 2026-12-23) A site that runs on another Mac ("localhost:3000" there), opened on this one: the bytes
+//  between the page here and the server there travel as lines beside the chats, so nothing is opened to the network and only a
+//  device that was allowed gets any. One `stream` is one connection of the page's.
+//
+
+import Foundation
+
+/// What either side says about one stream.
+nonisolated public enum RemotePortMessage: Codable, Equatable, Sendable {
+    /// Only from the client, first: connect to this port of the host's own loopback address.
+    case open(port: Int)
+    case bytes(Data)
+    /// This many of the bytes it was sent are through, so as many more may come.
+    case took(Int)
+    /// Nothing more comes from this side. `problem`: the stream broke, and nothing more is taken either.
+    case shut(problem: RemotePortProblem?)
+}
+
+nonisolated public enum RemotePortProblem: String, Codable, Equatable, Sendable {
+    /// No server answers on that port.
+    case nothingThere
+    /// Not a port that is opened for other Macs, or too many at once.
+    case refused
+    case lost
+
+    /// One a newer Aere may say.
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .lost
+    }
+}
+
+nonisolated public enum RemotePort {
+    /// The ports below are the system's own (SSH, file sharing, printers).
+    public static let allowed = 1_024...65_535
+    /// Where Aere puts the sites of other Macs on this one (`RemotePages`).
+    public static let pages = 43_000...43_999
+
+    /// Whether a device may be let to this port. Not to the sites of a third Mac, which said yes to this one only.
+    public static func isOpenToOthers(_ port: Int) -> Bool { allowed.contains(port) && !pages.contains(port) }
+
+    /// Connections one device may have open together. A page uses six per server.
+    public static let maxStreams = 96
+    /// What travels in one line, and how much of a stream may be under way: a big file neither holds up the chats nor piles
+    /// up where its reader is slow.
+    public static let maxPiece = 64 * 1_024
+    public static let window = 512 * 1_024
+    /// For all streams of a connection together, so a chat's next words don't wait behind many files.
+    public static let lineWindow = 1_024 * 1_024
+
+    /// The port of an address that means "the Mac this was written on", as agents and dev servers print them. Nil: any other
+    /// address.
+    public static func local(_ url: URL) -> Int? {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              var host = url.host(percentEncoded: false)?.lowercased() else { return nil }
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        if host.hasSuffix(".") { host.removeLast() }
+        guard ["localhost", "127.0.0.1", "::1", "0.0.0.0", "::"].contains(host) else { return nil }
+        return url.port ?? (scheme == "https" ? 443 : 80)
+    }
+
+    /// `url` with this Mac's `port` in the place of the other one's. The name becomes "localhost", which servers for
+    /// development take from any port.
+    public static func moved(_ url: URL, to port: Int) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        parts.host = "localhost"
+        parts.port = port
+        parts.user = nil
+        parts.password = nil
+        return parts.url
+    }
+}
+
+/// How much of what one side sent is still under way.
+nonisolated public struct RemotePortFlow: Equatable, Sendable {
+    public private(set) var underWay = 0
+    public init() {}
+
+    public var hasRoom: Bool { underWay < RemotePort.window }
+    public mutating func sent(_ count: Int) { underWay += count }
+    /// A count the other side can't have taken changes nothing for the worse.
+    public mutating func took(_ count: Int) { underWay = max(0, underWay - max(0, count)) }
+}

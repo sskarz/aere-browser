@@ -136,6 +136,6 @@ nonisolated enum InstallMover {
             configuration.createsNewApplicationInstance = true
             NSWorkspace.shared.openApplication(at: destination, configuration: configuration)
         }
-        NSApp.terminate(nil)
+        KeepWorking.shared.lettingQuit { NSApp.terminate(nil) }
     }
 }

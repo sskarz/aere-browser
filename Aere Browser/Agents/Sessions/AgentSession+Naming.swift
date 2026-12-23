@@ -53,11 +53,11 @@ extension AgentSession {
         let driver = try requireDriver()
         let tabID = AgentTabID(tab.id)
         let allowed = checker.readableOrigins(on: tab, session: self, including: covered)
-        func real(_ ref: AgentRef, field: Bool) async throws -> AgentRef {
+        func real(_ ref: AgentRef, as use: AgentNameUse) async throws -> AgentRef {
             guard !AgentDriver.isRef(ref) else { return ref }
             do {
                 return try await guarded(tab: tab.id) {
-                    try await driver.named(ref.rawValue, field: field, in: tabID, allowedFrameOrigins: allowed)
+                    try await driver.named(ref.rawValue, as: use, in: tabID, allowedFrameOrigins: allowed)
                 }
             } catch let error as AgentError where [.staleRef, .invalidArguments].contains(error.code) {
                 guard mayComeLater, error.code == .staleRef else { throw AgentNamingFailure(error: error) }
@@ -65,11 +65,10 @@ extension AgentSession {
                 return ref
             }
         }
-        let field = [.type, .fill, .select].contains(step.tool)
-        if let ref = step.ref { named.step.ref = try await real(ref, field: field) }
-        if let to = step.to { named.step.to = try await real(to, field: false) }
+        if let ref = step.ref { named.step.ref = try await real(ref, as: AgentNameUse(step.tool)) }
+        if let to = step.to { named.step.to = try await real(to, as: .element) }
         if var fields = step.fields {
-            for index in fields.indices { fields[index].ref = try await real(fields[index].ref, field: true) }
+            for index in fields.indices { fields[index].ref = try await real(fields[index].ref, as: .field) }
             named.step.fields = fields
         }
         return named

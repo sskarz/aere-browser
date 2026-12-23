@@ -142,7 +142,8 @@ final class AgentMonitorController {
         let entries = displayEntries()
         guard !entries.isEmpty else { return tearDown() }
         observeSettings()
-        guard isAllowed else { return closePanel() }
+        // (Your Machines, step 3) Aere was quit and stayed for its agents: nothing of it is on the screen.
+        guard isAllowed, !KeepWorking.shared.isAway else { return closePanel() }
 
         let ids = Set(entries.map(\.sessionID))
         if let chosen = chosenSessionID, !ids.contains(chosen) { chosenSessionID = nil }

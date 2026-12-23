@@ -39,6 +39,8 @@ final class RemoteMachineLink {
     private(set) var hasAnswered = false
     /// The projects as that Mac last said. Nil: not since Aere started here.
     private(set) var projects: [RemoteProject]?
+    /// Its Aere can open the sites that run there on this Mac (`RemotePages`).
+    private(set) var opensPorts = false
     /// When what is on screen was last true. Nil while it is connected.
     private(set) var staleSince: Date?
     private(set) var chats: [UUID: RemoteChat] = [:]
@@ -269,6 +271,7 @@ final class RemoteMachineLink {
         old?.close()
         RemoteOwnKeyFiles.remove(id)
         keyFiles = nil
+        RemotePages.shared.lineEnded(id)
     }
 
     private func ended(_ code: Int32, _ text: String, _ current: Int) {
@@ -337,6 +340,14 @@ final class RemoteMachineLink {
         connect()
     }
 
+    /// The person wants something from there now: the next try doesn't wait its turn. The waiting time stays as it was, for a Mac
+    /// that is really away.
+    func tryNow() {
+        guard case .trouble(let why) = state, triesAgain(why), pipe == nil else { return }
+        attempt = max(0, attempt - 1)
+        connect()
+    }
+
     func sleep() {
         guard isOn else { return }
         letGo()
@@ -365,6 +376,7 @@ final class RemoteMachineLink {
         switch event {
         case .projects(let new):
             projects = new.projects
+            opensPorts = new.opensPorts ?? false
             let known = new.projects.map { RemoteMachine.KnownProject(id: $0.id, name: $0.name, icon: $0.icon.flatMap { $0.utf8.count > 4_000 ? nil : $0 }) }
             RemoteMachines.shared.update(id) { $0.projects = known }
             onChange?()
@@ -384,6 +396,7 @@ final class RemoteMachineLink {
             gone.insert(key)
             noteChat(key, change: nil)
         case .done(let id, let problem): finish(id, problem)
+        case .port(let stream, let message): RemotePages.shared.hear(message, on: stream, of: id)
         case .pong: break
         case .ended(let why): stop(.init(why))
         }
@@ -392,6 +405,18 @@ final class RemoteMachineLink {
     private func noteChat(_ key: UUID, change: RemoteChatChange?) {
         NotificationCenter.default.post(name: Self.chatDidChange, object: self, userInfo: ["chat": key, "change": change as Any])
     }
+
+    /// Worth a few seconds' wait for whoever needs it now.
+    var mayComeBackSoon: Bool {
+        switch state {
+        case .connecting, .on: true
+        case .trouble(let why): attempt <= 2 && triesAgain(why)
+        case .off, .waiting: false
+        }
+    }
+
+    /// For what is lost with the connection (`RemotePages`).
+    func say(_ request: RemoteRequest) { ask(request) }
 
     private func ask(_ request: RemoteRequest) {
         guard isOn else { return }

@@ -84,7 +84,7 @@ final class RemoteProjectView: FlippedDrawnView {
     // MARK: What it shows
 
     func show(_ new: Shown?) {
-        if new?.project != shown?.project || new?.machine != shown?.machine { showsPanelInNarrow = false }
+        if new?.project != shown?.project { showsPanelInNarrow = false }
         shown = new
         refresh()
     }

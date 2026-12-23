@@ -5,7 +5,7 @@
 //  (2026-12-22) Naming an element instead of using its ref: `click 'button "Add to cart" in "Walnut desk"'`. The page's own
 //  text is matched in the agent world (`__aereAgent.locate`, the same tree a read shows) and the answer is one ref, so
 //  everything after it (grants, field checks, the hard blocks, the action itself) works on a ref as before. Nothing is
-//  guessed: only the whole name counts, several matches are an error that lists them, none is an error with the closest ones.
+//  guessed: only the whole name counts (also as a read cut it, or without the count behind it), several matches are an error that lists them, none is an error with the closest ones.
 //
 //  The session names things before it authorizes a call (`AgentSession+Naming.swift`), only in frames it may read. In a
 //  batch a step can name something an earlier step brings up: the driver looks for it when the step runs, in the page's
@@ -19,10 +19,10 @@ extension AgentDriver {
     /// Whether `ref` is a real ref (`b7`, `f2b4`), not what an element is called.
     nonisolated static func isRef(_ ref: AgentRef) -> Bool { parse(ref) != nil }
 
-    func named(_ name: String, field: Bool, in id: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
+    func named(_ name: String, as use: AgentNameUse, in id: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
         let (tab, state) = try await attachedTab(id)
         return try await untilTabCloses(tab) {
-            try await self.namedNow(name, field: field, tab: tab, state: state, allowed: allowedFrameOrigins, mainFrameOnly: false)
+            try await self.namedNow(name, as: use, tab: tab, state: state, allowed: allowedFrameOrigins, mainFrameOnly: false)
         }
     }
 
@@ -34,17 +34,16 @@ extension AgentDriver {
         try await check?(index, step)
         try ctx.ensureStillDriving("batch.check")  // (a card may have been up)
         guard step.withoutNames != step else { return step }
-        func real(_ ref: AgentRef, field: Bool) async throws -> AgentRef {
+        func real(_ ref: AgentRef, as use: AgentNameUse) async throws -> AgentRef {
             guard !Self.isRef(ref) else { return ref }
-            return try await namedNow(ref.rawValue, field: field, tab: ctx.tab, state: ctx.state,
+            return try await namedNow(ref.rawValue, as: use, tab: ctx.tab, state: ctx.state,
                                       allowed: ctx.state.allowedFrameOrigins, mainFrameOnly: true)
         }
         var step = step
-        let field = [.type, .fill, .select].contains(step.tool)
-        if let ref = step.ref { step.ref = try await real(ref, field: field) }
-        if let to = step.to { step.to = try await real(to, field: false) }
+        if let ref = step.ref { step.ref = try await real(ref, as: AgentNameUse(step.tool)) }
+        if let to = step.to { step.to = try await real(to, as: .element) }
         if var fields = step.fields {
-            for index in fields.indices { fields[index].ref = try await real(fields[index].ref, field: true) }
+            for index in fields.indices { fields[index].ref = try await real(fields[index].ref, as: .field) }
             step.fields = fields
         }
         try await check?(index, step)
@@ -52,7 +51,7 @@ extension AgentDriver {
         return step
     }
 
-    private func namedNow(_ name: String, field: Bool, tab: WebKitTab, state: AgentDriverTabState, allowed: Set<String>?,
+    private func namedNow(_ name: String, as use: AgentNameUse, tab: WebKitTab, state: AgentDriverTabState, allowed: Set<String>?,
                           mainFrameOnly: Bool) async throws -> AgentRef {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = AgentUntrustedText.line(trimmed, limit: 80)
@@ -71,7 +70,7 @@ extension AgentDriver {
         var count = 0
         for handle in handles {
             guard Self.isAllowed(frameOrigin(of: handle, tab: tab, state: state), by: allowed) else { continue }
-            var args: [String: Any] = ["name": trimmed, "field": field, "refPrefix": handle.refPrefix]
+            var args: [String: Any] = ["name": trimmed, "field": use == .field, "area": use == .area, "refPrefix": handle.refPrefix]
             if handle.id == 0 { args["floor"] = state.refFloor }
             let answer: [String: Any]?
             do {

@@ -131,14 +131,21 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     func show(_ place: Place?, link: RemoteMachineLink?) {
         let changed = place != self.place || link !== self.link
-        // The coordinator that was just started is the chat the person is writing in: nothing they typed goes.
+        // The coordinator that was just started, or is known now, is the chat the person is writing in: nothing they typed goes.
         let isSameChat = place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
         if changed {
-            if !isSameChat, let old = self.place {
-                drafts[old.chat ?? old.project] = composerCard.textView.string
-                composerCard.textView.string = place.flatMap { drafts[$0.chat ?? $0.project] } ?? ""
+            if !isSameChat {
+                if let old = self.place { drafts[old.chat ?? old.project] = composerCard.textView.string }
+                composerCard.textView.string = place.map(takeDraft) ?? ""
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
+            } else if let place {
+                // Not new, only unknown until that Mac listed its projects again: what was typed in it before comes first.
+                let kept = takeDraft(for: place), typed = composerCard.textView.string
+                if !kept.isEmpty {
+                    composerCard.textView.string = typed.isEmpty ? kept : kept + "\n" + typed
+                    composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
+                }
             }
             // It was in front until now.
             lookedAt()
@@ -154,6 +161,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             lookedAt()
         }
         if changed { follow(nil) } else { refreshState() }
+    }
+
+    /// What was typed for `place` before; it is in the box from now on. A coordinator goes by its project until that Mac has said
+    /// which chat it is.
+    private func takeDraft(for place: Place) -> String {
+        var keys = [place.chat ?? place.project]
+        if place.isCoordinator, place.chat != nil { keys.append(place.project) }
+        return keys.compactMap { drafts.removeValue(forKey: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     override func viewDidMoveToWindow() {
@@ -249,7 +264,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false
         let closed = isGone ? "This chat isn\u{2019}t on \(name) any more." : state?.closed
         let agent = state?.agentName ?? "the project\u{2019}s coordinator"
-        composerCard.textView.placeholder = !isOn ? "You can send again when \(name) is back" : closed ?? "Write to \(agent) on \(name)"
+        let away = wordsWhileAway(name)
+        composerCard.textView.placeholder = !isOn ? away.box : closed ?? "Write to \(agent) on \(name)"
         composerCard.isArchivedOff = closed != nil
         composerCard.sendButton.isEnabled = isOn && closed == nil
         composerCard.stopButton.isEnabled = isOn
@@ -258,7 +274,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.offersSendWhileRunning = isRunning && !composerCard.textView.string.isEmpty
         emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
         emptyLabel.stringValue = isGone ? closed ?? "" : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
-            : isOn ? "Loading\u{2026}" : "\(name) isn\u{2019}t reachable, so this chat can\u{2019}t be shown."
+            : isOn ? "Loading\u{2026}" : away.page
         let waiting = (state?.waiting ?? []).map { "Waits: \($0)" } + sending.map { "Sending: \($0.text)" }
         waitingLabel.stringValue = waiting.map { AgentAttentionCaption.singleLine($0, limit: 200) }.joined(separator: "\n")
         waitingLabel.maximumNumberOfLines = max(1, waiting.count)
@@ -272,6 +288,19 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         refreshCard()
         saySeen()
         needsLayout = true
+    }
+
+    /// While that Mac isn't connected: the words in the message box, and in the place of a chat that was never seen. The line
+    /// above them has the reason; these only don't promise that it comes back by itself when it doesn't.
+    private func wordsWhileAway(_ name: String) -> (box: String, page: String) {
+        switch link?.state {
+        case .connecting, .waiting: ("You can write once \(name) is connected", "This chat shows here once \(name) is connected.")
+        case .trouble(let trouble) where !trouble.triesAgain:
+            ("You can\u{2019}t write to \(name) right now",
+             RemoteTroubleText(trouble, name: name, usesOwnKey: false).title + ". This chat can\u{2019}t be shown.")
+        case .on, .off, .trouble, nil:
+            ("You can send again when \(name) is back", "\(name) isn\u{2019}t reachable, so this chat can\u{2019}t be shown.")
+        }
     }
 
     private func refreshWorking() {
@@ -430,6 +459,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     // MARK: Layout
 
     static let maxColumn: CGFloat = 880
+
+    /// Everything under the transcript: the box, a card, what waits.
+    var controlsRect: NSRect { NSRect(x: 0, y: transcript.frame.maxY, width: bounds.width, height: max(0, bounds.height - transcript.frame.maxY)) }
 
     override func layout() {
         super.layout()

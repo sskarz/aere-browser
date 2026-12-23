@@ -381,8 +381,11 @@ final class AgentMCPServer {
     }
 
     /// The helper's input ended (#1663): no more requests come; close once the running calls are answered.
+    /// (2026-12-23) An agent that quit or crashed looks the same, so a question about a file goes with it: an Allow would still
+    /// have sent the file, for nobody.
     func inputEnded() {
         inputHasEnded = true
+        if let session { AgentSafety.shared?.presenter.withdrawUploads(session: session.id) }
         closeIfDrained()
     }
 
@@ -415,16 +418,18 @@ final class AgentMCPServer {
                 try Task.checkCancellation()
                 var read = AgentStep(tool: .read)
                 read.tab = step.newTab == true ? nil : step.tab  // the new tab is the current one now
-                // Never a second question for one call: opened with a "once", the page is read when the agent asks for it.
-                let page = handle.mayReadWithoutAsking(read.tab) ? try? await handle.perform(read) : nil
-                content += page.map { answer in
-                    AgentBridgeFormat.blocks(for: answer, tool: .read, inline: false, allowsResources: true) { self.resourceURI($0, session: sessionID) }
-                        .map(self.content)
-                } ?? []
+                content += await pageAfterOpening(read, handle)
             }
             return ["content": content]
         } catch {
             let agentError = AgentBridgeFormat.agentError(error)
+            // (2026-12-23) The first read of a session, before it has a tab: the page the user has in front, in a tab of its own.
+            if showsPage, agentError.code == .noSuchTab, step.tool == .read, step.tab == nil, step.ref == nil, let opened, !Task.isCancelled,
+               let reply = try? await opened.openUsersAddress() {
+                let opening = AgentBridgeFormat.blocks(for: .reply(reply), tool: .navigate, inline: false, allowsResources: false) { $0 }
+                let page = await pageAfterOpening(step, opened)
+                return ["content": [["type": "text", "text": Self.openedUsersAddress]] + opening.map(content) + page]
+            }
             var text = AgentBridgeFormat.errorText(agentError)
             if showsPage, agentError.code == .noSuchTab, step.tab == nil, let opened, !Task.isCancelled,
                let open = try? await opened.perform(AgentStep(tool: .browser)) {
@@ -432,6 +437,18 @@ final class AgentMCPServer {
             }
             return ["content": [["type": "text", "text": text]], "isError": true]
         }
+    }
+
+    static let openedUsersAddress = "You had no tab, so the address the user has in front is open in a tab of your own now "
+        + "(without what they typed or did in theirs, or anything after a # in the address)."
+
+    /// What `read` says about a page that was just opened. Never a second question for one call: opened with a "once", the page
+    /// is read when the agent asks for it.
+    private func pageAfterOpening(_ read: AgentStep, _ handle: any AgentSessionHandle) async -> [[String: Any]] {
+        guard handle.mayReadWithoutAsking(read.tab), let answer = try? await handle.perform(read) else { return [] }
+        let sessionID = handle.id
+        return AgentBridgeFormat.blocks(for: answer, tool: .read, inline: false, allowsResources: true) { self.resourceURI($0, session: sessionID) }
+            .map(content)
     }
 
     private func resourceURI(_ path: String, session: AgentSessionID) -> String {

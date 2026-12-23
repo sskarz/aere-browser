@@ -24,6 +24,9 @@ final class BrowserRootView: NSView {
     let zoomIndicator = ZoomIndicatorView()
     /// (M12b) "Saved …" / why a page couldn't be printed or saved, at the bottom of the page card.
     let pageNotice = PageNoticeView()
+    /// Message boxes and questions of the chats on the page card (`BrowserWindowController.chatControlsOnCard`): the notice
+    /// stands above them.
+    var chatControls: (() -> [NSRect])?
     /// (2026-12-10) "Add as Space" over a shared-Space file shown in the selected tab.
     let sharedSpaceOffer = SharedSpaceOfferView()
     /// (2026-12-11) The card that springs out of the Downloads button when downloads start and land (DownloadNotice.swift).
@@ -897,8 +900,15 @@ final class BrowserRootView: NSView {
                                  height: CueView.height)
         }
         let noticeWidth = pageNotice.preferredWidth(maxWidth: max(120, card.width - 40))
-        pageNotice.frame = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
-                                  width: noticeWidth, height: PageNoticeView.height)
+        var notice = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
+                            width: noticeWidth, height: PageNoticeView.height)
+        if !pageNotice.isHidden {
+            // The lowest first: what the notice moves up from may put it on another one.
+            for controls in (chatControls?() ?? []).sorted(by: { $0.minY > $1.minY }) where controls.intersects(notice) {
+                notice.origin.y = max(card.minY + 16, controls.minY - PageNoticeView.height - 10)
+            }
+        }
+        pageNotice.frame = notice
         if !sharedSpaceOffer.isHidden {
             let offerWidth = sharedSpaceOffer.preferredWidth(maxWidth: max(120, card.width - 40))
             sharedSpaceOffer.frame = NSRect(x: card.midX - offerWidth / 2, y: card.minY + 14, width: offerWidth,

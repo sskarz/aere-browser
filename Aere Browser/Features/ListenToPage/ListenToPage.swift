@@ -366,7 +366,7 @@ final class ListenToPage {
         // A closed window can outlive its controller's tabs (a saved window's tabs aren't closed) and keep its
         // `NSWindow`: the app's own list of open windows is the truth.
         guard let player, player.window != nil, let browser, browser.window != nil,
-              AereAppController.shared.browserControllers.contains(where: { $0 === browser }) else { return stop(.windowClosed) }
+              AereAppController.shared.openBrowserControllers.contains(where: { $0 === browser }) else { return stop(.windowClosed) }
         // The page card moves without the window resizing (sidebar collapse / expand, sidebar width): follow it.
         player.place()
     }

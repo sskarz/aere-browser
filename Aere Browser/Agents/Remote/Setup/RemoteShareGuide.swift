@@ -211,7 +211,7 @@ final class RemoteShareGuide: NSObject {
             allowShownAt = ProcessInfo.processInfo.systemUptime
             return view.show([
                 RemoteGuideText("Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?", .title),
-                RemoteGuideText("It can read chats, send messages and answer questions from agents here, until you remove it in Settings."),
+                RemoteGuideText("It can read chats, send messages, answer questions from agents and open sites and servers that run here, until you remove it in Settings."),
                 RemoteGuideCode(asking.code, identifier: "aere.guide.host.code"),
                 RemoteGuideText("Press Allow only if your other Mac shows this number too."),
             ], buttons: [button("Don\u{2019}t Allow", "deny", #selector(denyPressed), primary: false), button("Allow", "allow", #selector(allowPressed))], close: "Close")
@@ -224,7 +224,10 @@ final class RemoteShareGuide: NSObject {
             page = .done(name: new.name)
             return view.show([RemoteGuideText("Done", .title, identifier: "aere.guide.host.done"),
                               RemoteGuideText("\u{201C}\(new.name)\u{201D} can open this Mac\u{2019}s projects. Remove it any time in Settings, Your Machines."),
-                              RemoteGuideText("Leave Aere open here: the agents work inside it.")], close: "Done")
+                              RemoteGuideText(KeepWorking.shared.isOn
+                                  ? "Its agents keep working when you close Aere here."
+                                  : "Leave Aere open here: the agents work inside it. Settings, Your Machines can keep them working when Aere is closed.")],
+                             close: "Done")
         }
         if case .allow = page {
             page = .refused

@@ -48,6 +48,8 @@ final class RemoteMachines {
     private(set) var links: [UUID: RemoteMachineLink] = [:]
     private var observers: [NSObjectProtocol] = []
     private var loaded: [RemoteMachine]?
+    /// Macs that were set up again: the entry that went, and the one in its place. What shows the old one goes on with the new.
+    private(set) var successors: [UUID: UUID] = [:]
     /// (Tests) Instead of `ssh`.
     static var pipeOverride: ((RemoteMachine) -> any RemotePipe)?
 
@@ -83,12 +85,16 @@ final class RemoteMachines {
     /// Adds it and keeps the connection that was made for it in the guide. One that is here already is replaced: the person
     /// set it up again.
     func add(_ machine: RemoteMachine, link: RemoteMachineLink?) {
-        var list = list
-        for old in list where old.id != machine.id && old.host != nil && old.host == machine.host { forget(old); list.removeAll { $0.id == old.id } }
-        list.removeAll { $0.id == machine.id }
-        list.append(machine)
+        let replaced = list.filter { $0.id != machine.id && $0.host != nil && $0.host == machine.host }
+        for old in replaced {
+            RemotePages.shared.hand(old.id, to: machine.id)
+            successors[old.id] = machine.id
+        }
+        let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }
         if let link { links[machine.id] = link }
-        save(list)
+        save(kept + [machine])
+        // Last: a page that was open is with the new one by now.
+        replaced.forEach(forget)
         follow()
     }
 
@@ -97,6 +103,7 @@ final class RemoteMachines {
         guard let machine = machine(id) else { return }
         forget(machine)
         save(list.filter { $0.id != id })
+        RemotePages.shared.follow()
     }
 
     private func forget(_ machine: RemoteMachine) {
@@ -123,6 +130,7 @@ final class RemoteMachines {
             links = [:]
             observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
             observers = []
+            RemotePages.shared.follow()
             if hadAny { changed() }
             return
         }
@@ -134,6 +142,8 @@ final class RemoteMachines {
             links[machine.id] = link
             link.connect()
         }
+        // After the connections: a page that asks at once waits for its own.
+        RemotePages.shared.follow()
     }
 
     private func observe() {
@@ -155,9 +165,11 @@ final class RemoteMachines {
     func endAll() { links.values.forEach { $0.close() } }
 
     func resetForTests() {
+        RemotePages.shared.resetForTests()
         endAll()
         links = [:]
         loaded = nil
+        successors = [:]
         Self.pipeOverride = nil
         defaults.removeObject(forKey: Self.listKey)
         follow()

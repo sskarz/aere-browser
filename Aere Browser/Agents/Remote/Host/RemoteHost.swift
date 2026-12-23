@@ -242,7 +242,7 @@ final class RemoteHost {
     }
 
     private static func canShow(_ browser: BrowserWindowController) -> Bool {
-        !browser.isIncognito && !browser.isClosingWindow && browser.window != nil
+        !browser.isIncognito && !browser.isClosingWindow && browser.putAway == nil && browser.window != nil
     }
 
     // MARK: Changes of this Mac's chats and projects
