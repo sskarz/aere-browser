@@ -112,12 +112,26 @@ final class CloudKitSyncTransport: SyncTransport {
 
     // MARK: Without the engine
 
+    /// Someone waits for this one. The first request sometimes gets no answer for a whole minute, while the next is answered at
+    /// once (seen twice on 2026-12-23), so the first is given 12 seconds without an answer and is then asked again.
     func everything() async throws -> [SyncCloudRecord] {
+        do { return try await everything(patience: 12) } catch let error as CKError where error.code == .networkFailure {
+            return try await everything(patience: 30)
+        }
+    }
+
+    private func everything(patience: TimeInterval) async throws -> [SyncCloudRecord] {
+        let configuration = CKOperation.Configuration()
+        configuration.timeoutIntervalForRequest = patience
+        configuration.qualityOfService = .userInitiated
         var result: [SyncCloudRecord] = []
         var token: CKServerChangeToken?
         do {
             while true {
-                let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token)
+                let from = token
+                let page = try await database.configuredWith(configuration: configuration) {
+                    try await $0.recordZoneChanges(inZoneWith: Self.zoneID, since: from)
+                }
                 for change in page.modificationResultsByID.values { result.append(Self.read(try change.get().record)) }
                 token = page.changeToken
                 if !page.moreComing { return result }
