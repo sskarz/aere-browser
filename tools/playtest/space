@@ -22,6 +22,7 @@
 # Two at once is Apple's limit for macOS guests on one Mac. A space nobody used for 60 minutes can be taken over.
 # Not for: speed or power numbers, smooth motion by eye, camera, Touch ID, iCloud. Those need the real Mac.
 set -uo pipefail
+zmodload zsh/system
 
 HERE="${0:A:h}"
 ROOT="${0:A:h:h:h}"
@@ -70,22 +71,25 @@ drop_vm() {   # stop and delete one space's virtual Mac (never the base)
 }
 
 take() {   # take <wait minutes>: sets n to a space that is now this checkout's
-  local until=$(( SECONDS + $1 * 60 )) told=0 old
+  local until=$(( SECONDS + $1 * 60 )) told=0 fd
+  : >> "$LOCKS/take.lock" || die "cannot write $LOCKS/take.lock"
   while true; do
+    # One checkout at a time looks and takes, so two that see the same idle space can't both clear it.
+    zsystem flock -t 60 -f fd "$LOCKS/take.lock" || die "another checkout has been taking a space for a minute; try again"
     for n in {1..$SPACES}; do
       if [[ -d "$LOCKS/$n" ]] && idle $n; then
-        # Renamed first, so of two checkouts that see the same idle space only one gets to clear it.
-        old="$LOCKS/idle-$n-$$"
-        mv "$LOCKS/$n" "$old" 2>/dev/null || continue
-        print -u2 "space: space $n was idle for over $IDLE_MINUTES minutes ($(cut -d' ' -f2- "$old/owner" 2>/dev/null)); taking it over"
-        drop_lock "$old"
+        print -u2 "space: space $n was idle for over $IDLE_MINUTES minutes ($(owner_of $n | cut -d' ' -f2-)); taking it over"
+        drop_lock "$LOCKS/$n"
       fi
       if mkdir -m 700 "$LOCKS/$n" 2>/dev/null; then
+        starting="$n"     # until the app runs in it, any way out gives the space back (the traps below)
         : > "$LOCKS/$n/used"; print -r -- "$KEY $ROOT" > "$LOCKS/$n/owner"
+        zsystem flock -u "$fd"
         drop_vm "aere-space-$n"
         return 0
       fi
     done
+    zsystem flock -u "$fd"
     (( SECONDS < until )) || { cmd_list >&2; die "both spaces are in use; use --wait"; }
     (( told )) || { print -u2 "space: both spaces are in use; waiting up to $1 min"; told=1; }
     sleep 10
@@ -194,15 +198,20 @@ settle() {
     print "    screen recording question answered: $asked, banner closed: $closed"' - "$GUEST_BASE/tool/$(tool_name)"
 }
 
+# Each virtual Mac numbers its screenshots from 001, so each gets a folder of its own next to pt's.
+host_shots() { print -r -- "$HOST_SESSION/shots-space-$(stat -f %Sm -t %m%d-%H%M%S "$LOCKS/$n/owner")"; }
+
 # Paths in the guest's answers are written as this Mac's, where the same files are after pull_shots.
 run_pt() {
-  tart exec "$VM" "$ROOT/tools/playtest/pt" "$@" 2>&1 | sed "s#$GUEST_BASE/$KEY#$HOST_SESSION#g"
+  tart exec "$VM" "$ROOT/tools/playtest/pt" "$@" 2>&1 \
+    | sed -e "s#$GUEST_BASE/$KEY/shots#$(host_shots)#g" -e "s#$GUEST_BASE/$KEY#$HOST_SESSION#g"
   return $pipestatus[1]
 }
 
 pull_shots() {
-  mkdir -p -m 700 "${HOST_SESSION:h}" "$HOST_SESSION" && mkdir -p "$HOST_SESSION/shots" || die "cannot create $HOST_SESSION/shots"
-  guest /usr/bin/tar -C "$GUEST_BASE/$KEY" -cf - shots 2>/dev/null | tar -xf - -C "$HOST_SESSION"
+  local to; to="$(host_shots)"
+  mkdir -p -m 700 "${HOST_SESSION:h}" "$HOST_SESSION" && mkdir -p "$to" || die "cannot create $to"
+  guest /usr/bin/tar -C "$GUEST_BASE/$KEY/shots" -cf - . 2>/dev/null | tar -xf - -C "$to"
 }
 
 cmd_start() {
@@ -220,7 +229,6 @@ cmd_start() {
   [[ -d "$DD" ]] || die "no play-test build in $DD; run: tools/playtest/pt build"
   take "$wait"
   VM="aere-space-$n"
-  starting="$n"     # until it runs, any way out gives the space back (the traps below)
   tart clone "$VM_BASE" "$VM" || die "could not copy the base"
   tart set "$VM" --random-mac --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" || die "tart set failed"
   boot "$VM" || die "the virtual Mac did not start"

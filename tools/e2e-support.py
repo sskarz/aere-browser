@@ -584,7 +584,7 @@ def read_times():
 
 
 def longest_worker(class_seconds, workers):
-    """Seconds the busiest worker needs: XCTest hands out whole classes."""
+    """Seconds the busiest worker needs with whole classes. The shares split long ones, so this errs on the high side."""
     loads = [0.0] * workers
     for seconds in sorted(class_seconds.values(), reverse=True):
         loads[loads.index(min(loads))] += seconds

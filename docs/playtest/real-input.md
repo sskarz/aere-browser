@@ -56,7 +56,7 @@ Queries match title, description, value, help, placeholder or identifier (case-i
 
 `space` runs the same play-test inside a virtual Mac (macOS under [Tart](https://tart.run)) with its own screen, pointer,
 keyboard and clipboard, so it doesn't take over the Mac mini's screen or wait for `tools/e2e.sh` runs. Every `pt` command
-works with `space` in its place:
+but `build` works with `space` in its place:
 
 ```sh
 tools/playtest/space setup                # once per Mac: 33.7 GB download, about 40 GB on disk

@@ -214,6 +214,7 @@ if [[ -z "$max_workers" ]]; then
   (( mem_gb >= 24 )) && max_workers=8
 fi
 [[ "$max_workers" =~ '^[1-9][0-9]?$' ]] || { echo "error: AERE_E2E_MAX_WORKERS takes a number from 1 to 99 (got '$max_workers')" >&2; exit 64; }
+(( ! workers_given && workers > max_workers )) && workers=$max_workers     # --premerge's own default
 if [[ ! "$workers" =~ '^[1-9][0-9]?$' ]] || (( workers > max_workers )); then
   echo "error: --workers takes 1 to $max_workers on this Mac (got '$workers'); each is a whole browser (AERE_E2E_MAX_WORKERS changes the limit)" >&2; exit 64
 fi
@@ -413,7 +414,6 @@ log="$dd/Logs/e2e/e2e-$stamp.log"
 
 echo "==> E2E slot '$name': bundle id $bundle_id, derived data $dd"
 echo "    tests: ${(j: :)${(@M)args:#-only-testing*}}"
-if (( workers > 1 && ! verify )); then echo "    logs: ${log%.log}-w<worker>.log"; else echo "    log: $log"; fi
 
 # Who runs where. The caller's selection (-only-testing / -skip-testing values) decides which entries of
 # tools/e2e-expectations.txt matter for this run.
@@ -470,6 +470,7 @@ fi
 # --workers: tests that need the pointer, the key window or full screen to themselves ([solo] in
 # tools/e2e-expectations.txt) are skipped in the parallel pass and run afterwards on one worker, on the same build.
 solo=()
+only_solo=0
 if (( workers > 1 && ! verify )); then
   for id in ${(f)"$(expectation_ids solo)"}; do
     [[ -z "$id" ]] && continue
@@ -479,14 +480,19 @@ if (( workers > 1 && ! verify )); then
     (( ${held[(Ie)$id]} )) && continue
     solo+=("$id")
   done
-  # A run of nothing but solo tests just runs them, on one pass.
+  # A run of nothing but solo tests just runs them, on one worker.
   only_solo=1
   for v in "${only_values[@]}"; do (( ${solo[(Ie)${v#Aere BrowserE2ETests/}]} )) || { only_solo=0; break; }; done
-  (( only_solo )) && solo=()
+  (( only_solo )) && { solo=(); workers=1; }
   for id in "${solo[@]}"; do args+=("-skip-testing:Aere BrowserE2ETests/$id"); done
 fi
 
-(( workers > 1 )) && echo "    workers: $workers copies of the test host, each with an even share of the tests"
+if (( workers > 1 )); then
+  echo "    workers: $workers copies of the test host, each with an even share of the tests"
+  echo "    logs: ${log%.log}-w<worker>.log"
+else
+  echo "    log: $log"
+fi
 
 base=(-skipPackagePluginValidation
   -project "Aere Browser.xcodeproj"
@@ -534,20 +540,32 @@ run_xcodebuild() {
 # run_shares <arguments...>: --workers N. Each worker is an xcodebuild of its own on the same build, with an even share
 # of the tests by the times in tools/e2e-times.tsv (tools/e2e-support.py shares). XCTest's own parallel testing hands
 # out whole classes in its own order, so a long class that came late left the other workers idle for the last 90 s.
-# Sets rc (the first share's status that isn't 0), results and share_logs.
+# Sets rc (the first share's status that isn't 0), results and share_logs, and broken_share when a share failed without
+# a failed test in its results: it ended early, so tests may be missing whatever the other shares say.
 share_pids=()
 share_tail=""
 stop_shares() {
-  local i
+  local i pid
+  local -a left
   [[ -n "$share_tail" ]] && kill "$share_tail" 2>/dev/null
   share_tail=""
   (( ${#share_pids} )) || return 0
   kill -INT "${share_pids[@]}" 2>/dev/null     # as Ctrl-C does, so each ends its test host
-  for i in {1..20}; do kill -0 "${share_pids[@]}" 2>/dev/null || break; sleep 0.5; done
+  for i in {1..20}; do
+    left=()
+    for pid in "${share_pids[@]}"; do kill -0 "$pid" 2>/dev/null && left+=("$pid"); done
+    share_pids=("${left[@]}")
+    (( ${#share_pids} )) || return 0
+    sleep 0.5
+  done
   kill -KILL "${share_pids[@]}" 2>/dev/null
   share_pids=()
 }
 share_logs=()
+broken_share=0
+broken_without_failure() {   # broken_without_failure <status> <result bundle>
+  (( $1 )) && [[ -z "$("${support[@]}" failures "$2" 2>/dev/null)" ]]
+}
 run_shares() {
   local plan line n pid status_n
   local xctestruns=("$dd/Build/Products/Aere Browser_"*.xctestrun(N))
@@ -583,11 +601,17 @@ run_shares() {
   tail -q -n +1 -F "${share_logs[@]}" 2>/dev/null > >(grep --line-buffered -E "$shown") &
   share_tail=$!
   rc=0
-  for pid in "${share_pids[@]}"; do
+  local -a all_pids=("${share_pids[@]}")
+  for n in {1..${#all_pids}}; do
+    pid="${all_pids[n]}"
     wait "$pid"; status_n=$?
+    share_pids=("${(@)share_pids:#$pid}")
     (( rc == 0 )) && rc=$status_n
+    if broken_without_failure "$status_n" "${results[n]}"; then
+      broken_share=1
+      echo "    worker $n stopped with status $status_n and no failed test; see ${share_logs[n]}" >&2
+    fi
   done
-  share_pids=()
   sleep 1                      # the last lines of the logs
   stop_shares
 }
@@ -601,6 +625,7 @@ if (( ! no_build )); then
   build_log="$log"
   (( build_only )) || build_log="$dd/Logs/e2e/e2e-$stamp-build.log"
   echo "    building (build-for-testing)"
+  rm -f "$dd/Build/Products/"*.xctestrun(N)     # its name has the SDK version: an Xcode update would leave the old one
   run_xcodebuild "$build_log" xcodebuild build-for-testing "${base[@]}" -resultBundlePath "$dd/Logs/e2e/e2e-$stamp-build.xcresult" "${args[@]}"
   if (( rc == 0 )) && grep -qE '^\*\* TEST BUILD SUCCEEDED \*\*' "$build_log"; then
     printf 'suffix=%s\ntree=%s\nbuilt=%s\n' "$suffix" "$tree" "$stamp" > "$build_stamp"
@@ -703,24 +728,20 @@ stop_watchdog() {
 
 load_pids=()
 stop_load() { (( ${#load_pids} )) && kill "${load_pids[@]}" 2>/dev/null; load_pids=(); }
-# One run's [solo] tests at a time: two suites side by side share the pointer, the key window and the screen.
-solo_lock="/tmp/aere-e2e-solo.lock"
-solo_held=0
+# One run's [solo] tests, or retries, at a time: suites side by side share the pointer, the key window and the screen.
+# A lock on an open file: it goes when this script does, however it ends.
+zmodload zsh/system
+solo_lock="/tmp/aere-e2e-solo-$(id -un).lock"
+solo_fd=""
 take_solo() {
-  local owner waited=0
-  while ! mkdir "$solo_lock" 2>/dev/null; do
-    owner="$(cat "$solo_lock/pid" 2>/dev/null)"
-    if [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then     # its run is gone
-      rm -f "$solo_lock/pid"; rmdir "$solo_lock" 2>/dev/null; continue
-    fi
-    (( waited < 600 )) || { echo "warning: another run's [solo] tests are still going (pid ${owner:-?}); pointer and focus tests may flake" >&2; return 0; }
-    (( waited )) || echo "    waiting for another run's [solo] tests (pid ${owner:-?})"
-    sleep 2; (( waited += 2 ))
-  done
-  solo_held=1
-  echo $$ > "$solo_lock/pid"
+  { : >>"$solo_lock" } 2>/dev/null || { echo "warning: cannot write $solo_lock; not waiting for other runs' [solo] tests" >&2; return 0; }
+  zsystem flock -t 0 -f solo_fd "$solo_lock" && return 0
+  echo "    waiting for another run's [solo] tests or retries"
+  zsystem flock -t 600 -f solo_fd "$solo_lock" && return 0
+  solo_fd=""
+  echo "warning: another run's [solo] tests are still going after 10 min; pointer and focus tests may flake" >&2
 }
-free_solo() { (( solo_held )) && { rm -f "$solo_lock/pid"; rmdir "$solo_lock" 2>/dev/null; }; solo_held=0; }
+free_solo() { [[ -z "$solo_fd" ]] || zsystem flock -u "$solo_fd"; solo_fd=""; }
 
 trap 'stop_shares; stop_load; stop_watchdog; free_solo; rm -rf "$lock"' EXIT
 
@@ -774,9 +795,17 @@ else
   cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
   if (( premerge )); then
     left=$(( premerge_cap - (SECONDS - premerge_start) )); (( left < 30 )) && left=30
-    start_watchdog "$left" "$dd/Logs/e2e/e2e-$stamp"
+    start_watchdog "$left" "-resultBundlePath $dd/Logs/e2e/e2e-$stamp"
   fi
-  if (( workers > 1 )); then run_shares "${args[@]}"; else run_xcodebuild "$log" "${cmd[@]}"; results=("$result"); fi
+  if (( workers > 1 )); then
+    run_shares "${args[@]}"
+    (( ${#results} )) || exit $rc     # nothing started: no solo pass may stand in for the suite
+  else
+    (( only_solo )) && take_solo
+    run_xcodebuild "$log" "${cmd[@]}"
+    free_solo
+    results=("$result")
+  fi
   stop_watchdog
   first_rc=$rc
   if [[ -e "$capped_flag" ]]; then
@@ -797,6 +826,7 @@ else
     free_solo
     (( first_rc == 0 )) && first_rc=$rc
     results+=("$solo_result")
+    broken_without_failure "$rc" "$solo_result" && broken_share=1
   fi
   rc=$first_rc
 
@@ -818,7 +848,9 @@ else
       echo "==> Retrying ${#failed_ids} failed test(s) once, alone"
       retry_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$retry_result" "${passthrough[@]}")
       for id in "${failed_ids[@]}"; do retry_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+      take_solo
       run_xcodebuild "$retry_log" "${retry_cmd[@]}"
+      free_solo
       # (Review C1) The retry pass's own status never replaces the main pass's: the verdict below decides from the
       # main pass's status, the verdict and whether a pass broke.
       retry_rc=$rc
@@ -842,10 +874,10 @@ else
   # (no result, a build or launch error with no failed test) keeps xcodebuild's status, and is never green.
   # A pass that died outside a test (host crash, a worker that never started) can leave a readable bundle with
   # only the tests that did run; its log says so.
-  broken_pass=0
+  broken_pass=$broken_share
   for l in "$log" "${share_logs[@]}" "${solo_log:-}"; do
     [[ -n "$l" && -f "$l" ]] || continue
-    grep -qE 'Early unexpected exit|never began executing tests|Test runner exited|Testing cancelled|Restarting after unexpected exit' "$l" && broken_pass=1
+    grep -qE 'Early unexpected exit|never began executing tests|Test runner exited|Testing cancelled|Restarting after unexpected exit|^\*\* TEST [A-Z ]*INTERRUPTED \*\*' "$l" && broken_pass=1
   done
   (( broken_pass && rc != 0 )) && echo "    note: a test host exited unexpectedly or never started; the run stays failed" >&2
   (( verdict_rc == 3 )) && new_flaky_list="$(print -r -- "$verdict_out" | grep -E '^    NEW FLAKY ' || true)"
