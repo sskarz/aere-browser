@@ -499,6 +499,9 @@ extension AgentPaneE2ETests {
     /// A saved thread from before a relaunch counts too.
     func testAThreadWhosePullRequestMergedIsResolved() async throws {
         let rig = paneRig()
+        // (The threads panel asks for the pull request's mark too: never the real `gh`.)
+        AerePullRequests.testAnswer = { _ in AerePullRequests.Info(state: .merged, title: nil, checkedAt: Date()) }
+        addTeardownBlock { MainActor.assumeIsolated { AerePullRequests.resetForTests() } }
         let (controller, _, space) = try inboxProject("merge-site")
         let thread = try await startPersonThread(controller, space.id, task: "Open the PR")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }

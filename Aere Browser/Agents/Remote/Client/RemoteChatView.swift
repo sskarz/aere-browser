@@ -48,6 +48,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     var onOpenLink: ((URL) -> Void)?
     var onNotice: ((String) -> Void)?
     private let prefix: String
+    /// The line over a chat whose first messages stayed on its own Mac.
+    static let cutNotePrefix = "Earlier messages are on "
     private let isThread: Bool
     /// The project's stamp colour, behind the person's own messages.
     var tint: ProjectStampColor? { didSet { if tint != oldValue { refreshStyle() } } }
@@ -161,7 +163,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         var entries = shown.entries.map { RemoteIn.entry($0) }
         if shown.isCut {
             // Its own number: no entry has a negative one.
-            entries.insert(AgentPaneEntry(id: -1, kind: .notice(text: "Earlier messages are on \(link?.name ?? "that Mac").", isProblem: false)), at: 0)
+            entries.insert(AgentPaneEntry(id: -1, kind: .notice(text: "\(Self.cutNotePrefix)\(link?.name ?? "that Mac").", isProblem: false)), at: 0)
         }
         let lead = shown.isCut ? 1 : 0
         let key = ObjectIdentifier(self)

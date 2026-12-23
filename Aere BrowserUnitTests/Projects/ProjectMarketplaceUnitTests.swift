@@ -23,8 +23,12 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         keys = InMemoryProjectToolKeyStore()
         ProjectKit.folderOverride = folder.appendingPathComponent("Kits", isDirectory: true)
         ProjectKit.keys = keys
+        AgentToolsServices.testHome = folder.appendingPathComponent("Home", isDirectory: true)
         addTeardownBlock {
-            MainActor.assumeIsolated { ProjectKit.resetForTests() }
+            MainActor.assumeIsolated {
+                ProjectKit.resetForTests()
+                AgentToolsServices.testHome = nil
+            }
             ProjectPluginDownload.testArchive = nil
             ProjectSkillCopies.erase(folder)
         }

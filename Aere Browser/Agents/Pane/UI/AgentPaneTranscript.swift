@@ -1433,6 +1433,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             entries[..<first].contains { entry in
                 guard case .notice(let text, _) = entry.kind else { return false }
                 return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || text == ProjectChatStore.trimmedNotice
+                    || text.hasPrefix(RemoteChatView.cutNotePrefix)
             } ? nil : first
         }
         let known = rows.count

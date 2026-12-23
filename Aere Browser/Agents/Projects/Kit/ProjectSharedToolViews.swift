@@ -332,8 +332,8 @@ final class ProjectAddToolCard: OverlayCardView {
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let width = min(480, maxWidth), inner = width - AereTheme.shadowOffset - 2 - 2 * Self.padding
-        let h = 16 + titleLabel.fittingSize.height + 14 + 24 + 22 + min(Self.mostListHeight, rowsHeight(inner)) + noteHeight(inner) + 18
-            + 22 + 40 + 24 + 40 + Self.padding + AereTheme.shadowOffset + 2
+        let h = 16 + titleLabel.fittingSize.height + 14 + 24 + 26 + min(Self.mostListHeight, rowsHeight(inner)) + noteHeight(inner) + 18
+            + 26 + 40 + 24 + 40 + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: width, height: h)
     }
 
@@ -343,8 +343,8 @@ final class ProjectAddToolCard: OverlayCardView {
         var y = r.minY - 4
         subtitle.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
         y += 28
-        haveHeading.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
-        y += 22
+        haveHeading.frame = NSRect(x: r.minX, y: y, width: r.width, height: 20)
+        y += 26
         let all = rowsHeight(r.width), shown = min(Self.mostListHeight, all)
         scroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: shown)
         list.frame = NSRect(x: 0, y: 0, width: r.width, height: all)
@@ -358,8 +358,8 @@ final class ProjectAddToolCard: OverlayCardView {
         let height = noteHeight(r.width)
         note.frame = NSRect(x: r.minX, y: y, width: r.width, height: height)
         y += height + 18
-        newHeading.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
-        y += 22
+        newHeading.frame = NSRect(x: r.minX, y: y, width: r.width, height: 20)
+        y += 26
         let new = newButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
         newButton.frame = NSRect(x: r.minX, y: y, width: new.width, height: new.height)
         newHint.frame = NSRect(x: r.minX, y: y + 40, width: r.width, height: 16)

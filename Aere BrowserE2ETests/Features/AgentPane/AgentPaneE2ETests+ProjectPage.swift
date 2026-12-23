@@ -323,7 +323,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(context.noFoldersLine, "No folders. Threads work in a scratch folder of their own.")
         XCTAssertEqual(context.noAllowedLine, "Nothing yet. Threads ask before they act.")
         XCTAssertTrue(context.aboutText.contains("0 threads"), context.aboutText)
-        XCTAssertNil(driver.findView(identifier: "aere.context.instructions", in: window), "no instructions field")
+        XCTAssertNotNil(driver.findView(identifier: "aere.context.instructions", in: window), "the person's own instructions")
 
         // + Add a folder.
         let folder = try makePlainFolder("context-docs")

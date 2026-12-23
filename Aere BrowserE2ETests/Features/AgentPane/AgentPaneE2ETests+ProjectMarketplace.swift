@@ -14,12 +14,14 @@ extension AgentPaneE2ETests {
         ProjectKit.keys = keys
         // (Never this Mac's own agents, nor the network.)
         AgentToolsServices.testHarness = { _ in nil }
+        AgentToolsServices.testHome = base.appendingPathComponent("Home", isDirectory: true)
         ProjectMarketplace.testLists = []
         addTeardownBlock {
             MainActor.assumeIsolated {
                 ProjectSpaces.resetForTests()
                 ProjectKit.resetForTests()
                 AgentToolsServices.testHarness = nil
+                AgentToolsServices.testHome = nil
                 BrowserWindowController.testPickedSkills = nil
             }
             ProjectSkillCopies.erase(base)

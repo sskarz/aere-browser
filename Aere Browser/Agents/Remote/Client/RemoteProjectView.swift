@@ -108,8 +108,7 @@ final class RemoteProjectView: FlippedDrawnView {
         coordinator.show(project == nil ? nil : .init(machine: shown.machine, project: shown.project, chat: project?.coordinator?.id, isCoordinator: true), link: link)
         let open = shown.thread.flatMap { id in project?.threads.first { $0.id == id } }
         thread.show(shown.thread.map { .init(machine: shown.machine, project: shown.project, chat: $0, isCoordinator: false) }, link: link)
-        let title = open.map { [$0.label, $0.title].compactMap { $0 }.joined(separator: " \u{00B7} ") }
-        threadLabel.stringValue = title ?? (shown.thread == nil ? "Threads" : "Thread")
+        threadLabel.stringValue = open?.title ?? (shown.thread == nil ? "Threads" : "Thread")
         threadLogo.logo = open.flatMap { AgentBrandLogo.forAgent($0.agent) }
         list.show(project?.threads ?? [])
         let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
