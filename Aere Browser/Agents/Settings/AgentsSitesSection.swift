@@ -119,6 +119,8 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
         generation += 1
         let mine = generation
         Task { [weak self] in
+            // Switched off before this began: nothing is read while off, and it is read again when they are switched back on.
+            guard self?.agentsOn == true else { self?.loadedAt = nil; return }
             let list = await source.storedGrants(profileID: nil)
             guard let self, self.generation == mine, self.agentsOn else { return }
             self.grants = list.sorted { ($0.origin, $0.createdAt) < ($1.origin, $1.createdAt) }

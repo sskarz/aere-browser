@@ -322,7 +322,17 @@ extension AgentSettingsE2ETests {
         let source = FakeGrantsSource(grants: [AgentStoredGrant(profileID: UUID(), origin: "https://a.example", level: .read,
                                                                  createdAt: Date(), expiresAt: nil)])
         source.install()
-        let launches = AgentDetector.launchCount
+        // The test before this one may have left a detection running: count from when it has been quiet for half a second.
+        var launches = AgentDetector.launchCount
+        var quietSince = Date()
+        let quiet = await waitUntil(timeout: 10) {
+            if AgentDetector.launchCount != launches {
+                launches = AgentDetector.launchCount
+                quietSince = Date()
+            }
+            return Date().timeIntervalSince(quietSince) > 0.5
+        }
+        XCTAssertTrue(quiet, "an earlier detection never ended")
 
         let (window, _) = openAgentsSettings()
         await pause(0.8)
