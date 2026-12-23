@@ -61,6 +61,10 @@ Mac mini only, quiet Mac, order A B B A, three rounds or more. The harness (`rea
 `new-mini-run.sh`) is on PR 195's branch. Build one throwaway app with `probe-switches.patch` applied; it adds
 `--perf-off=…` and is never merged.
 
+The first two questions are scripted: `ab-night.sh` runs them (about two hours, new tabs first) and `ab-table.py` prints
+the medians. They need `realworld-system-cpu.patch` on the harness, which adds the CPU time of every process on the Mac to
+each power phase. The power runs all have ad blocking off, because its lists would be compiled during the measured minutes.
+
 | Question | Compare | Read |
 |---|---|---|
 | Does the new-tab change work? | nothing off, `freshskip` | `tabops`: new tab shown |
