@@ -80,12 +80,12 @@
       ],
       "package-product-members": [
         {
-          "package": "Kit",
-          "product-name": "AerePhoneKit",
-          "build-phase": { "build-phase": "frameworks" },
-        }, {
           "package": "BrowserKit",
           "product-name": "AereBrowserKit",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "Kit",
+          "product-name": "AerePhoneKit",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],
