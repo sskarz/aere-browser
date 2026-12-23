@@ -38,6 +38,8 @@ final class BrowserModel {
     var sheet: Sheet?
     /// The agents, in place of the browser.
     var isShowingAgents: Bool { didSet { if !isDemo { UserDefaults.standard.set(isShowingAgents, forKey: Self.agentsKey) } } }
+    /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
+    var deleting: PhoneItem?
     private(set) var note: Note?
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
@@ -297,7 +299,7 @@ final class BrowserModel {
         note = Note(text: text, detail: detail, button: button, action: action)
         noteTimer?.cancel()
         noteTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled { self?.note = nil }
         }
         UIAccessibility.post(notification: .announcement, argument: [text, detail].compactMap { $0 }.joined(separator: ". "))

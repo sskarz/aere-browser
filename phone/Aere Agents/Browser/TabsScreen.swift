@@ -164,7 +164,6 @@ private struct PinnedList: View {
 private struct FolderRow: View {
     let item: PhoneItem
     @State private var isRenaming = false
-    @State private var isDeleting = false
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -181,12 +180,9 @@ private struct FolderRow: View {
         .accessibilityValue(item.isExpanded ? "Open" : "Closed")
         .contextMenu {
             Button("Rename", systemImage: "pencil") { isRenaming = true }
-            Button("Delete Folder", systemImage: "trash", role: .destructive) { isDeleting = true }
+            Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
         }
         .modifier(Renaming(item: item, isShown: $isRenaming))
-        .confirmationDialog("Delete \u{201C}\(item.shownTitle)\u{201D}?", isPresented: $isDeleting, titleVisibility: .visible) {
-            Button("Delete Folder", role: .destructive) { model.delete(item.id) }
-        } message: { Text("What is in it moves out. It is deleted on your Macs too, if they sync.") }
     }
 }
 
@@ -252,7 +248,7 @@ struct TabActions: View {
         }
         if let rename { Button("Rename", systemImage: "pencil", action: rename) }
         if item.section == .today { Button("Close Tab", systemImage: "xmark") { model.close(item.id) } } else {
-            Button("Delete", systemImage: "trash", role: .destructive) { model.delete(item.id) }
+            Button("Delete", systemImage: "trash", role: .destructive) { model.deleting = item }
         }
     }
 }

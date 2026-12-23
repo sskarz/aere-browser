@@ -49,6 +49,12 @@ private struct BrowserView: View {
         // A Mac changed something, or the person did.
         .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
         .onChange(of: model.sidebar.spaces) { model.tidyPages() }
+        .confirmationDialog("Delete \u{201C}\(model.deleting?.shownTitle ?? "")\u{201D}?", isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
+                            titleVisibility: .visible, presenting: model.deleting) { item in
+            Button(item.kind == .folder ? "Delete Folder" : "Delete", role: .destructive) { model.delete(item.id) }
+        } message: { item in
+            Text([item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " "))
+        }
         .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
