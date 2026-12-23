@@ -6249,10 +6249,10 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** After a refusal the card is back with the words and the agent, unless something else has been typed in it since. Lesson: what a person typed outlives a refusal.
 - **Verification:** `AgentPaneE2ETests.testARefusedThreadGivesItsWordsBack`.
 
-### 2354. A reopened Codex chat ran its messages together (2026-12-22)
-- **Area:** Agent chats, Codex, reopening
-- **Symptom:** After a relaunch a chat read "I'll send both questions together.Cat or dog?" and "ColdOK".
-- **Root Cause:** The replay sent each `agentMessage` as a chunk of one answer, with nothing between two in a row. Live, a step or a card stood between them, and the replay leaves those out.
-- **Files / Symbols:** `CodexAppServerClient.replay`.
+### 2354. Codex messages that followed each other ran together (2026-12-22)
+- **Area:** Agent chats, Codex, live and reopened
+- **Symptom:** After a relaunch a chat read "I'll send both questions together.Cat or dog?" and "ColdOK". Live, two messages with no step between them read "Starting now.All done."
+- **Root Cause:** Both the replay and the chat took each `agentMessage` as more of the same answer. Live, a step or a card mostly stands between them; the replay leaves those out.
+- **Files / Symbols:** `CodexAppServerClient.replay`, `AgentPaneChat.gapBeforeNextMessage`.
 - **Fix / Mitigation:** A message that follows another one of the agent's begins a new paragraph.
-- **Verification:** `AgentPaneUnitTests.testAReopenedCodexChatKeepsItsMessagesApart`.
+- **Verification:** `AgentPaneUnitTests.testAReopenedCodexChatKeepsItsMessagesApart`, `AgentPaneQueueUnitTests.testTwoMessagesInARowAreTwoParagraphs`.

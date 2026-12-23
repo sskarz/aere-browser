@@ -2672,6 +2672,14 @@ final class AgentPaneChat {
     private var openForms: [String: OpenForm] = [:]
     /// The agent finished the message it was writing (`AgentChatEvent.messageEnded`): what comes next is another one.
     private var replyIsWhole = false
+    /// (Play-test, #2354) What stands between the finished message and the next one when they share a row (no step or card
+    /// came between them): a blank line, or "Starting now.All done." reads as one.
+    private var gapBeforeNextMessage: String {
+        guard replyIsWhole, !startsNewReply else { return "" }
+        if !revealBacklog.isEmpty { return "\n\n" }
+        guard case .agent = entries.last?.kind else { return "" }
+        return "\n\n"
+    }
     /// An answer was put above a message still being written: the one after it gets a row of its own.
     private var answeredWhileWriting = false
 
@@ -3358,8 +3366,9 @@ final class AgentPaneChat {
             chunkCount += 1
             queueSawAnswer()
             finishActivity()
+            let gap = gapBeforeNextMessage
             replyIsWhole = false
-            receiveReply(Self.displayText(raw))
+            receiveReply(gap + Self.displayText(raw))
         case .messageEnded:
             replyIsWhole = true
             guard answeredWhileWriting else { break }
@@ -3370,7 +3379,10 @@ final class AgentPaneChat {
             chunkCount += 1
             queueSawAnswer()
             finishActivity()
-            if !ask(asked) { receiveReply(Self.displayText(asked.text)) }
+            if !ask(asked) {
+                receiveReply(gapBeforeNextMessage + Self.displayText(asked.text))
+                replyIsWhole = true
+            }
         case .userMessageChunk(let raw):
             // (Session history) The person's own earlier message, replayed: chunks in a row make one row. Only while
             // a reopened session replays (a live echo of what was just sent would show it twice).

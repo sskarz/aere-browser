@@ -121,6 +121,20 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(agent.prompts, ["First"], "nothing more to send")
     }
 
+    /// (Play-test, #2354) Two messages in a row, no step between them: two paragraphs. The chunks of one stay together.
+    func testTwoMessagesInARowAreTwoParagraphs() async throws {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        for event: AgentChatEvent in [.messageChunk("Starting"), .messageChunk(" now."), .messageEnded, .messageChunk("All "), .messageChunk("done."),
+                                      .messageEnded, .toolCall(tool(.completed)), .messageChunk("Bye."), .messageEnded] { agent.say(event) }
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        let said = chat.entries.compactMap { if case .agent(let text) = $0.kind { text } else { nil } }
+        XCTAssertEqual(said, ["Starting now.\n\nAll done.", "Bye."])
+    }
+
     /// Codex runs a command and writes on while the card is up: the step goes on in its own row, and what Codex says to the
     /// answer isn't joined to what it said before.
     func testAnAnswerMidTurnLeavesTheStepsAndMessagesBeforeItWhole() async throws {
