@@ -46,13 +46,13 @@ extension AgentSafetyE2ETests {
         await expectAgentError(.blocked) { _ = try await safety.authorize(fill, on: rig.tab, session: session) }
 
         // Checkout and payment addresses on the granted origin, and such a page already on screen.
-        for path in ["/checkout", "/payment", "/billing"] {
+        for path in ["/payment", "/billing"] {
             await expectAgentError(.blocked) { _ = try await safety.authorizeNavigation(to: urlA(path), in: nil, session: session) }
         }
-        let checkout = try await makeRig(urlA("/checkout"), session: session)
+        let payment = try await makeRig(urlA("/payment"), session: session)
         for tool in [AgentTool.read, .click, .type, .screenshot] {
             await expectAgentError(.blocked, containing: "pay") {
-                _ = try await safety.authorize(step(tool, ref: "b1", text: "x"), on: checkout.tab, session: session)
+                _ = try await safety.authorize(step(tool, ref: "b1", text: "x"), on: payment.tab, session: session)
             }
         }
         XCTAssertTrue(safety.uploadFolders(for: AgentTabID(rig.tab.id)).isEmpty, "uploads: no folder, every upload refused")
@@ -78,5 +78,39 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(engine.downloads.items.count, before, "denied: nothing downloaded")
         let rows = await gateRows(session, containing: "gate download")
         XCTAssertTrue(rows.contains { $0.decision == "asked:deny" }, "\(rows)")
+    }
+
+    /// The switch never answers the checkout card: opening one asks, Deny refuses, and a page already
+    /// on a checkout asks too.
+    func testLaunchGrantStillAsksForACheckout() async throws {
+        let session = try startSafety()
+        launchGrant(session)
+        let rig = try await gatedRig(session: session)
+        XCTAssertEqual(safety.presenter.shownCount, 0)
+        let opening = Task { @MainActor in try await self.safety.authorizeNavigation(to: self.urlA("/checkout"), in: rig.tab, session: session) }
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .checkout(origin: originA))
+        try await answerCard("aere.agentGrant.deny")
+        do {
+            _ = try await opening.value
+            XCTFail("a checkout opened on the launch grant alone")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .notGranted)
+        }
+        XCTAssertFalse(safety.hasCheckoutPass(rig.tab, session: session.id))
+        _ = await cardIsGone()
+        _ = try await rig.webView.evaluateJavaScript("history.pushState(null, '', '/checkout'); 1")
+        let moved = await waitUntil(timeout: 3) { rig.tab.state.currentItemURL?.path == "/checkout" }
+        XCTAssertTrue(moved)
+        let read = Task { @MainActor in try await self.safety.authorize(self.step(.read), on: rig.tab, session: session) }
+        let second = try await waitForCard()
+        XCTAssertEqual(second.question, .checkout(origin: originA))
+        try await answerCard("aere.agentGrant.deny")
+        do {
+            _ = try await read.value
+            XCTFail("a checkout page was read on the launch grant alone")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .notGranted)
+        }
     }
 }

@@ -194,6 +194,25 @@ final class AgentLaunchGrantsUnitTests: AereUnitTestCase {
         XCTAssertNil(grants.coverage(origin: origin, needed: .read, session: Session(agent(bench))))
     }
 
+    /// The switch also answers the "read your page" card on its origins: read only, same client, same origins.
+    func testPageReadIsCoveredReadOnlyOnTheSameOrigins() throws {
+        resetAfter()
+        let appSafety = AgentSafety.swapForTests()
+        defer { AgentSafety.putBackForTests(appSafety) }
+        let grants = try XCTUnwrap(AgentSafety.shared).grants
+        let bench = client(), other = client("Codex")
+        AgentLaunchGrants.isStillApproved = { $0 == bench.clientID }
+        AgentLaunchGrants.apply(.active(plan(for: bench)))
+        let key = AgentOrigin.pageKey(origin, profileID: UUID()), session = Session(agent(bench))
+        XCTAssertEqual(grants.coverage(origin: key, needed: .read, session: session), AgentCoverage(level: .read, scope: .session))
+        XCTAssertNil(grants.coverage(origin: key, needed: .act, session: session), "reading never becomes acting")
+        XCTAssertEqual(grants.heldLevel(origin: key, session: session), .read)
+        XCTAssertNil(grants.coverage(origin: key, needed: .read, session: session, lentTab: UUID()))
+        XCTAssertNil(grants.coverage(origin: AgentOrigin.pageKey("http://127.0.0.1:8792", profileID: UUID()), needed: .read, session: session))
+        XCTAssertNil(grants.coverage(origin: AgentOrigin.historyKey(profileID: UUID()), needed: .read, session: session))
+        XCTAssertNil(grants.coverage(origin: key, needed: .read, session: Session(agent(other))))
+    }
+
     // MARK: 5. Never over a hard block
 
     /// Checkout and payment pages on a pre-granted origin are refused through the real policy, without a card; uploads
@@ -215,7 +234,8 @@ final class AgentLaunchGrantsUnitTests: AereUnitTestCase {
 
         let home = try await safety.authorizeNavigation(to: URL(string: origin + "/")!, in: nil, session: session)
         XCTAssertEqual(home, AgentAuthorization(origin: origin, level: .read, scope: .session), "the grant itself works")
-        for path in ["/checkout", "/cart/checkout", "/payment", "/payments/1", "/pay/now", "/billing", "/checkout;jsessionid=1",
+        // "/checkout" and its like ask on a card of their own now: the E2E twin checks it.
+        for path in ["/payment", "/payments/1", "/pay/now", "/billing", "/billing/checkout",
                      "/oauth/authorize", "/settings/security", "/settings/password"] {
             do {
                 _ = try await safety.authorizeNavigation(to: URL(string: origin + path)!, in: nil, session: session)
