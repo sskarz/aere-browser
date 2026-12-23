@@ -23,6 +23,8 @@ for path in sorted(glob.glob(os.path.join(sys.argv[2], "*-r[0-9]-*", "runs.jsonl
         validity = run.get("validity", {})
         if validity.get("verdict") != "VALID":
             dropped.append(f"{os.path.basename(os.path.dirname(path))}: {validity.get('verdict')} {validity.get('reasons')}")
+        if validity.get("verdict") not in ("VALID", "PARTIAL"):
+            continue
         for phase, span in (run.get("phases") or {}).items():
             watts = (span.get("power") or {}).get("sys_power")
             if watts is not None and not span.get("error") and span.get("front") is not False and span.get("stillHidden") is not False:
@@ -38,4 +40,4 @@ for row, cells in rows.items():
         return f"{statistics.median(values):g} ({min(values):g} to {max(values):g}, n={len(values)})" if values else "–"
     print(f"| {row} | " + " | ".join(cell(cells.get(v)) for v in used) + " |")
 if dropped:
-    print("\nNot fully valid (their good rows are counted, as in the benchmark):\n- " + "\n- ".join(dropped))
+    print("\nNot fully valid (PARTIAL: its good rows are counted; INVALID: left out):\n- " + "\n- ".join(dropped))

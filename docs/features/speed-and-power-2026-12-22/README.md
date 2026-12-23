@@ -23,7 +23,7 @@ the Mini in `~/aere-bench-stash/speed46-20261223/`.
 | | Beta 45 | Beta 46 | Difference |
 |---|---|---|---|
 | New tab, as the harness counts it | 152 (136 to 165) | 146 (132 to 167) | not clear, rounds overlap |
-| Old page gone | 137 (118 to 158) | 121 (102 to 130) | |
+| Old page gone | 137 (118 to 158) | 121 (102 to 130) | not read by round |
 | New page fully shown, fade over | 187 (169 to 206) | 158 (146 to 174) | about 29 ms sooner, rounds don't overlap |
 | Tab switch | 110 (60 to 173) | 105 (55 to 169) | not clear |
 | New window | 156 (138 to 166) | 155 (138 to 168) | not clear |
@@ -31,7 +31,8 @@ the Mini in `~/aere-bench-stash/speed46-20261223/`.
 - The harness counts a page as shown partway through its fade, so it misses most of the gain. "Fully shown" was read from
   the 64 recordings, a measure added after they were made.
 - The price: beta 46 shows the empty card for about 31 ms (14 to 51) before the page, in all 32 new tabs, and 4 of them
-  had a nearly white frame in between. Beta 45 showed neither.
+  had a nearly white frame in between. Beta 45 showed neither. The follow-up is to keep the old page over the card until
+  the new one has painted.
 - The page reports its first paint at about 87 ms in both, and nothing in the window changes before about 120. The
   harness's clock flash, in a tab already open, also comes about 50 ms late, so much of that gap may be drawing and
   recording delay.
@@ -44,8 +45,8 @@ the Mini in `~/aere-bench-stash/speed46-20261223/`.
 | Scrolling | 1.83, 1.85 | 1.83, 1.90 | 1.75, 1.80 | 1.77, 1.78 |
 
 - Idle is about 1.35 W. Fade and corners together cost about 0.09 W of the 1.10 W that switching adds; the corners about
-  0.07 W of the 0.50 W that scrolling adds. So neither explains why Aere used more than Chrome, and there is no reason in
-  these numbers to give up the fade.
+  0.07 W of the 0.50 W that scrolling adds. So neither is likely to explain why Aere used more than Chrome (which
+  did not run this night), and there is no reason in these numbers to give up the fade.
 - One fade-off switching run (2.56) was probably disturbed. The fade does show in WindowServer: 88 ms of CPU a second, 48
   without it.
 - `tccd`, `syspolicyd`, `loginwindow`, `trustd` and `launchservicesd` use about 150 ms of CPU a second while the harness
