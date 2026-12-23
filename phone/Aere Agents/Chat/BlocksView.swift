@@ -6,6 +6,7 @@
 //
 
 import AerePhoneKit
+import Foundation
 import SwiftUI
 
 struct BlocksView: View {
