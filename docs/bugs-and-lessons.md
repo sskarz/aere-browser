@@ -6280,3 +6280,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ProjectAnswerCard.layout`, `BrowserWindowController.remoteMachineRows`, `RemoteProjectView`'s banner.
 - **Fix / Mitigation:** `ScribbleNSButton.oneLineWidth()` is the width; the number comes first; where Aere isn't open the line says what to do there; the label follows the title. Lesson: put what a person has to compare at the start of a text that may be cut.
 - **Verification:** `AgentPaneE2ETests.testTheTabsSideCountsWhatWaitsAndAnswersIt`, `AgentPaneE2ETests.testARowAndItsLineSayWhatIsTrueWhileThatMacIsAway` (both fail without the fix).
+
+### 2358. Two tests that failed once in the release run and passed alone (2026-12-22)
+- **Area:** E2E tests (miniplayer with a video in a frame; the real Wikipedia check)
+- **Symptom:** "cross-origin iframe: the page went hidden: (hidden, visible)". "A real click follows the link (now …/wiki/WebKit)".
+- **Root Cause:** The tests, not Aere. (1) The page's watcher starts two frames after it is asked to; the test left the tab right away, so the watcher mostly started after the tab was back and saw nothing. A frame from another site loads slower, and once the watcher was ready in time: it saw what every background tab without a playing video does. (2) Wikipedia puts in a donation banner late (in 2 of 4 loads), which pushes the article down by 620 pt; the click went to where the link had been. The first is proven (waiting for the watcher made it fail every time); the second fits what was measured, the failed run itself wasn't recorded.
+- **Files / Symbols:** `testMiniplayerQASilentVideoFramesIframesAndPageVisibility`, `testWikipediaLinkBackForwardAndReload`.
+- **Fix / Mitigation:** The first waits for the watcher and expects exactly one "hidden" and one "visible". The second clicks once the link has stayed put for 1.5 s. Lesson: a watcher that counts nothing also passes; wait until it runs.
+- **Verification:** `tools/e2e.sh --verify` for the first; the second six times in a row.

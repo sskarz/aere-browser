@@ -798,6 +798,10 @@ extension MediaE2ETests {
                     ((try? await self.evaluateJavaScript("window.__fx.frameReady === true", in: wv)) as? Bool) == true
                 }
                 XCTAssertTrue(started, "The frame loaded")
+                let armed = await self.waitUntilAsync(timeout: 5) {
+                    ((try? await self.evaluateJavaScript("window.__fx.armed", in: wv)) as? Bool) == true
+                }
+                XCTAssertTrue(armed, "The watcher counts from before the tab is left")
                 browser.selectTab(id: other.id)
                 // No top-level video: the shell's media state doesn't offer a pop-out, so nothing happens on its own…
                 try await Task.sleep(for: .milliseconds(500))
@@ -817,7 +821,10 @@ extension MediaE2ETests {
                 XCTAssertTrue(back)
                 XCTAssertEqual(wv.frame, wv.superview?.bounds ?? .zero)
                 try await Task.sleep(for: .milliseconds(300))
-                try await self.qaAssertUntouched(wv, name)
+                // Like any background tab it was hidden while the other one showed: once, and the request didn't wake it.
+                try await self.qaAssertUntouched(wv, name, allowHidden: true)
+                let seen = try await self.lensJSON("JSON.stringify({ v: __fx.vis })", in: wv)
+                XCTAssertEqual(seen["v"] as? [String], ["hidden", "visible"], name)
                 browser.closeTab(id: tab.id)
             }
         }
