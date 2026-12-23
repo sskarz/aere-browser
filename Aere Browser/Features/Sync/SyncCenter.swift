@@ -88,7 +88,7 @@ final class SyncCenter {
     private var noticePresenter: ((Notice) -> Void)?
     private var observers: [NSObjectProtocol] = []
     private var pending: Task<Void, Never>?
-    private var hourly: Timer?
+    private var regularly: Timer?
     private var lastAsked = Date.distantPast
     /// (Tests) Don't wait for a quiet moment.
     var changeDelay: Duration = .seconds(2)
@@ -190,9 +190,12 @@ final class SyncCenter {
         watch(NSApplication.didBecomeActiveNotification, nil) { $0.appBecameActive() }
         // A tab's name isn't announced to everyone; leaving the app is a good moment to look.
         watch(NSApplication.didResignActiveNotification, nil) { $0.somethingChanged() }
-        hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.askNow() }
+        // Pushes to a Mac can come late or not at all. So Aere also looks by itself: every five minutes in front, else every hour.
+        let timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.someTimePassed() }
         }
+        timer.tolerance = 60
+        regularly = timer
     }
 
     private func connect(_ account: String) {
@@ -216,8 +219,8 @@ final class SyncCenter {
         observers = []
         pending?.cancel()
         pending = nil
-        hourly?.invalidate()
-        hourly = nil
+        regularly?.invalidate()
+        regularly = nil
     }
 
     // MARK: What changed here
@@ -515,6 +518,11 @@ final class SyncCenter {
 
     private func appBecameActive() {
         guard !isConnected || now().timeIntervalSince(lastAsked) > 60 else { return }
+        askNow()
+    }
+
+    private func someTimePassed() {
+        guard NSApp?.isActive == true || now().timeIntervalSince(lastAsked) > 3500 else { return }
         askNow()
     }
 

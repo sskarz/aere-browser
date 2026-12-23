@@ -11,6 +11,7 @@
 //  (docs/development.md, "Sync"), so `isAvailable` is asked before anything here is touched.
 //
 
+import AppKit
 import CloudKit
 import CryptoKit
 import Foundation
@@ -44,8 +45,17 @@ final class CloudKitSyncTransport: SyncTransport {
     /// to send, so putting them back at once would never end.
     private var held: Set<String> = []
     private var account = ""
-    /// Something couldn't be fetched this time, so what came isn't everything.
-    private var isFetchIncomplete = false
+    /// The engine read the zone to its end this time. A round of it often asks iCloud nothing at all (see `readZone`).
+    private var didEngineRead = false
+    /// The engine's own state and how far `readZone` has read, kept together between launches.
+    private var kept = Kept()
+    /// Conflicts in a row that were asked about at once.
+    private var conflicts = 0
+
+    nonisolated private struct Kept: Codable {
+        var engine: CKSyncEngine.State.Serialization?
+        var token: Data?
+    }
 
     init() { container = CKContainer(identifier: Self.containerID) }
 
@@ -112,10 +122,13 @@ final class CloudKitSyncTransport: SyncTransport {
     func start(state: Data?, account: String) {
         stop()
         self.account = account
-        let saved = state.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) }
-        let engine = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: saved, delegate: self))
+        kept = state.flatMap { try? JSONDecoder().decode(Kept.self, from: $0) } ?? Kept()
+        let engine = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: kept.engine, delegate: self))
         self.engine = engine
-        if saved == nil { engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))]) }
+        if kept.engine == nil { engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))]) }
+        // iCloud's word that another Mac changed something comes as a push, and an app has to ask macOS for those itself (Apple's
+        // QA1917). They are silent, so nobody is asked for permission. The Mac that made a change doesn't get one.
+        NSApp?.registerForRemoteNotifications()
         changesAreWaiting()
         let network = NWPathMonitor()
         network.pathUpdateHandler = { [weak self] path in
@@ -125,7 +138,12 @@ final class CloudKitSyncTransport: SyncTransport {
         network.start(queue: .global(qos: .utility))
         self.network = network
         // The engine asks when macOS finds it convenient, which can be a long time.
-        Task { [weak self] in await self?.syncNow() }
+        syncSoon()
+    }
+
+    /// Never awaited, and not part of the task that asks: the engine may not be asked for anything from inside one of its events.
+    private func syncSoon() {
+        Task.detached { @MainActor [weak self] in await self?.syncNow() }
     }
 
     func stop() {
@@ -135,13 +153,16 @@ final class CloudKitSyncTransport: SyncTransport {
         isOffline = false
         refusal = nil
         held = []
-        isFetchIncomplete = false
+        didEngineRead = false
+        kept = Kept()
+        conflicts = 0
     }
 
     private func networkChanged(isOffline: Bool) {
         guard engine != nil, isOffline != self.isOffline else { return }
         self.isOffline = isOffline
         tell()
+        if !isOffline { syncSoon() }
     }
 
     private func tell() { owner?.transportProblem(isOffline ? .offline : refusal) }
@@ -161,8 +182,11 @@ final class CloudKitSyncTransport: SyncTransport {
         held = []
         do {
             try await engine.fetchChanges()
+            try await readZone(engine)
             changesAreWaiting()
             try await engine.sendChanges()
+            // The first round just made the zone. From here on it is known, so it can be missed when another Mac deletes it.
+            if kept.token == nil { try await readZone(engine) }
         } catch is CancellationError {
         } catch {
             guard self.engine === engine else { return }
@@ -170,6 +194,53 @@ final class CloudKitSyncTransport: SyncTransport {
             refuse(Self.problem(error))
         }
         if self.engine === engine { tell() }
+    }
+
+    /// What changed in iCloud since the last time, asked for directly. `CKSyncEngine.fetchChanges` only asks when a push or its own
+    /// coming-to-the-front told it that there is something: after a launch, or while Aere stays in front, it returns at once
+    /// and nothing says so. What the engine has already brought comes a second time here, which changes nothing.
+    private func readZone(_ engine: CKSyncEngine) async throws {
+        guard self.engine === engine else { return }
+        var token = kept.token.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
+        let wasKnown = token != nil
+        var records: [SyncCloudRecord] = [], gone: [String] = []
+        do {
+            while true {
+                let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token)
+                for change in page.modificationResultsByID.values { records.append(Self.read(try change.get().record)) }
+                gone += page.deletions.map(\.recordID.recordName)
+                token = page.changeToken
+                if !page.moreComing { break }
+            }
+        } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
+            guard self.engine === engine, let owner else { return }
+            // Never seen: it isn't made yet, and there is nothing to read.
+            guard wasKnown else { return owner.transportIsUpToDate() }
+            return zoneIsGone(error.userInfo[CKErrorUserDidResetEncryptedDataKey] == nil ? .deleted : .reset, owner)
+        } catch let error as CKError where error.code == .changeTokenExpired && wasKnown {
+            guard self.engine === engine else { return }
+            kept.token = nil
+            return try await readZone(engine)
+        }
+        guard self.engine === engine, let owner else { return }
+        if !records.isEmpty { owner.transportReceived(records) }
+        if !gone.isEmpty { owner.transportMissing(gone) }
+        if let token, let data = try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true), data != kept.token {
+            kept.token = data
+            keep()
+        }
+        owner.transportIsUpToDate()
+    }
+
+    private func zoneIsGone(_ how: SyncCloudGone, _ owner: any SyncTransportOwner) {
+        // The next zone is another one, read from its start.
+        kept.token = nil
+        keep()
+        owner.transportCloudIsGone(how)
+    }
+
+    private func keep() {
+        if let data = try? JSONEncoder().encode(kept) { owner?.transportState(data) }
     }
 
     private func refuse(_ problem: SyncProblem) {
@@ -226,7 +297,8 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
         guard syncEngine === engine, let owner else { return }
         switch event {
         case .stateUpdate(let update):
-            if let data = try? JSONEncoder().encode(update.stateSerialization) { owner.transportState(data) }
+            kept.engine = update.stateSerialization
+            keep()
         case .accountChange(let change):
             // The engine says who is there the first time it runs, too, and has let go of what waited.
             if case .signIn(let user) = change.changeType, Self.account(user) == account {
@@ -237,18 +309,18 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             }
         case .fetchedDatabaseChanges(let changes):
             for deletion in changes.deletions where deletion.zoneID.zoneName == Self.zoneID.zoneName {
-                owner.transportCloudIsGone(deletion.reason == .encryptedDataReset ? .reset : .deleted)
+                zoneIsGone(deletion.reason == .encryptedDataReset ? .reset : .deleted, owner)
             }
         case .fetchedRecordZoneChanges(let changes):
             owner.transportReceived(changes.modifications.map { Self.read($0.record) })
             // Aere marks a record as deleted and keeps it, so nothing deletes one. If something did, this Mac's goes back.
             let gone = changes.deletions.map(\.recordID.recordName)
             if !gone.isEmpty { owner.transportMissing(gone) }
-        case .willFetchChanges: isFetchIncomplete = false
+        case .willFetchChanges: didEngineRead = false
         case .didFetchRecordZoneChanges(let fetched):
-            if let error = fetched.error, error.code != .zoneNotFound, error.code != .userDeletedZone { isFetchIncomplete = true }
+            if fetched.zoneID.zoneName == Self.zoneID.zoneName { didEngineRead = fetched.error == nil }
         case .didFetchChanges:
-            if !isFetchIncomplete { owner.transportIsUpToDate() }
+            if didEngineRead { owner.transportIsUpToDate() }
         case .sentRecordZoneChanges(let sent):
             sentRecords(sent, owner)
         case .sentDatabaseChanges(let sent):
@@ -271,7 +343,7 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             case .zoneNotFound, .userDeletedZone:
                 // It was there before: another Mac deleted the copy, and that hasn't been fetched yet.
                 if failure.record.recordChangeTag != nil {
-                    return owner.transportCloudIsGone(failure.error.userInfo[CKErrorUserDidResetEncryptedDataKey] == nil ? .deleted : .reset)
+                    return zoneIsGone(failure.error.userInfo[CKErrorUserDidResetEncryptedDataKey] == nil ? .deleted : .reset, owner)
                 }
                 engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
                 missing.append(failure.record.recordID.recordName)
@@ -289,5 +361,12 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
         if !missing.isEmpty { owner.transportMissing(missing) }
         if refusal == nil { tell() }
         changesAreWaiting()
+        // What both sides agreed on goes out, and what else the other Mac did comes in, now and not at the next look.
+        if newer.isEmpty {
+            conflicts = 0
+        } else if conflicts < 5 {
+            conflicts += 1
+            syncSoon()
+        }
     }
 }
