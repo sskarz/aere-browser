@@ -393,6 +393,8 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertTrue(controller.isShowingRemoteProject, "the page stays to be read")
         XCTAssertTrue(controller.remotePage.banner.hasText)
+        XCTAssertEqual(controller.remotePage.coordinator.composerCard.textView.placeholder, "You can\u{2019}t write to Mac mini right now",
+                       "it doesn't come back by itself")
         // It has to ask again, and No is no.
         link.connect()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
@@ -401,6 +403,44 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { link.state == .trouble(.denied) }
         XCTAssertEqual(link.state, .trouble(.denied))
         XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    /// The same Mac once more, through the guide: the page that is open goes on with the new connection, and keeps what was typed.
+    func testAMacThatIsSetUpAgainKeepsItsProjectOpen() async throws {
+        let (_, controller, window, space, _, _) = try await machinesRig()
+        let (machine, _) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        controller.remotePage.coordinator.composerCard.textView.string = "Half a sentence"
+        let known = try XCTUnwrap(RemoteMachines.shared.machine(machine.id))
+        XCTAssertNotNil(known.host)
+        var again = RemoteMachine(name: known.name, address: "mini.local")
+        again.host = known.host
+        RemoteMachines.shared.add(again, link: nil)
+        XCTAssertEqual(RemoteMachines.shared.list.map(\.id), [again.id])
+        _ = await waitUntil(timeout: 5) { controller.remotePage.shown?.machine == again.id }
+        XCTAssertTrue(controller.isShowingRemoteProject)
+        XCTAssertEqual(controller.remotePage.shown, .init(machine: again.id, project: space))
+        XCTAssertEqual(controller.remotePage.coordinator.composerCard.textView.string, "Half a sentence")
+        RemoteMachines.shared.remove(again.id)
+        _ = await waitUntil(timeout: 5) { !controller.isShowingRemoteProject }
+        XCTAssertFalse(controller.isShowingRemoteProject, "taken off the list: its page goes")
+    }
+
+    /// A notice comes up at the bottom of the page card, and doesn't lie on the message box there.
+    func testANoticeLeavesTheMessageBoxFree() async throws {
+        let (_, controller, window, space, _, _) = try await machinesRig()
+        let (machine, _) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+        let root = controller.rootView
+        controller.remotePage.onCopied?("Copied aere/a-branch-with-a-name-long-enough-to-reach-the-send-button")
+        window.layoutIfNeeded()
+        let box = controller.remotePage.coordinator.composerCard
+        XCTAssertFalse(box.isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(root.pageNotice.isHidden)
+        XCTAssertFalse(root.pageNotice.frame.intersects(box.convert(box.bounds, to: root)))
+        await paneSnapshot(window, "machines-notice-above-the-box")
     }
 
     /// Refuses at once, as `ssh` or `aere attach` does.

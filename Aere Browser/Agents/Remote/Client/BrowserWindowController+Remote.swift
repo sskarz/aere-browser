@@ -30,6 +30,7 @@ extension BrowserWindowController {
     func installRemoteProjects() {
         guard !isIncognito else { return }
         RemoteHost.shared.windowsChanged()
+        rootView.messageBoxes = { [weak self] in self?.messageBoxesOnCard ?? [] }
         let section = rootView.sidebar.projectSection
         section.onOpenRemoteProject = { [weak self] machine, project in self?.openRemoteProject(project, on: machine) }
         section.onMachine = { [weak self] machine in self?.machinePressed(machine) }
@@ -40,12 +41,27 @@ extension BrowserWindowController {
         remote.observer = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow else { return }
-                // Its Mac was taken off the list.
-                if let open = self.remote.open, RemoteMachines.shared.machine(open.machine) == nil { self.leaveRemoteProject() }
+                if let open = self.remote.open, RemoteMachines.shared.machine(open.machine) == nil {
+                    if let again = RemoteMachines.shared.successors[open.machine], RemoteMachines.shared.machine(again) != nil {
+                        // It was set up again: the same project, over the new connection.
+                        self.remote.open = .init(machine: again, project: open.project, thread: open.thread)
+                        self.remote.view?.show(self.remote.open)
+                    } else {
+                        // It was taken off the list.
+                        self.leaveRemoteProject()
+                    }
+                }
                 self.reloadSidebar()
                 if self.isShowingRemoteProject { self.remote.view?.refresh() }
             }
         }
+    }
+
+    /// The message boxes on the page card: a notice at its bottom stands above them, so Send stays free.
+    var messageBoxesOnCard: [NSView] {
+        guard isShowingAgentChat else { return [] }
+        if isShowingRemoteProject { return [remotePage.coordinator.composerCard, remotePage.thread.composerCard] }
+        return hasAgentPaneController ? [agentPaneController.view?.composerCard].compactMap { $0 } : []
     }
 
     func openRemoteProject(_ project: UUID, on machine: UUID, thread: UUID? = nil) {

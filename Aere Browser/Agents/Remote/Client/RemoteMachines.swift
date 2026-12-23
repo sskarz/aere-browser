@@ -48,6 +48,8 @@ final class RemoteMachines {
     private(set) var links: [UUID: RemoteMachineLink] = [:]
     private var observers: [NSObjectProtocol] = []
     private var loaded: [RemoteMachine]?
+    /// Macs that were set up again: the entry that went, and the one in its place. What shows the old one goes on with the new.
+    private(set) var successors: [UUID: UUID] = [:]
     /// (Tests) Instead of `ssh`.
     static var pipeOverride: ((RemoteMachine) -> any RemotePipe)?
 
@@ -84,7 +86,12 @@ final class RemoteMachines {
     /// set it up again.
     func add(_ machine: RemoteMachine, link: RemoteMachineLink?) {
         var list = list
-        for old in list where old.id != machine.id && old.host != nil && old.host == machine.host { RemotePages.shared.hand(old.id, to: machine.id); forget(old); list.removeAll { $0.id == old.id } }
+        for old in list where old.id != machine.id && old.host != nil && old.host == machine.host {
+            RemotePages.shared.hand(old.id, to: machine.id)
+            successors[old.id] = machine.id
+            forget(old)
+            list.removeAll { $0.id == old.id }
+        }
         list.removeAll { $0.id == machine.id }
         list.append(machine)
         if let link { links[machine.id] = link }
@@ -163,6 +170,7 @@ final class RemoteMachines {
         endAll()
         links = [:]
         loaded = nil
+        successors = [:]
         Self.pipeOverride = nil
         defaults.removeObject(forKey: Self.listKey)
         follow()

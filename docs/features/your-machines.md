@@ -131,6 +131,8 @@ made.
 - **Reconnecting** (`RemoteMachineLink`): by itself after a drop and after sleep, waiting 2 s, 4 s, … up to 5 minutes. Not after a
   No or a removal. A changed host key is tried again only for a Mac that was open before: on another network a stranger may have
   its address. SSH refuses it each time until the right Mac answers.
+- **Setting a Mac up again** replaces its entry (`RemoteMachines.add`). Its open project page (`successors`) and its sites
+  (`RemotePages.hand`) go on with the new one.
 - With an empty list and sharing off, nothing runs.
 
 Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; pictures and files can't be sent yet; a chat outside a
