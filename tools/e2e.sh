@@ -25,7 +25,8 @@
 #   tools/e2e.sh --no-build ...                    run on that build (test-without-building); refuses if the sources
 #                                                  changed since, so a run never tests stale code
 #   tools/e2e.sh --workers 2 ...                   split the classes across 2 copies of the test host (XCTest parallel
-#                                                  testing, one build); 1–3, default 1; 16 GB Macs: keep to 2
+#                                                  testing, one build); default 1, at most what this Mac's memory
+#                                                  carries (3 on 16 GB, 8 on 24 GB; $AERE_E2E_MAX_WORKERS to change it)
 #   tools/e2e.sh --changed[=<ref>] ...             only the classes this branch touches against origin/main (or <ref>),
 #                                                  picked by tools/e2e-affected.py; for review runs, never for releases
 #   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
@@ -204,8 +205,16 @@ fi
 
 # The expectations file must name real tests, and no quarantine may have expired.
 "${support[@]}" expectations check || { echo "error: fix tools/e2e-expectations.txt first" >&2; exit 65; }
-if [[ ! "$workers" =~ '^[1-3]$' ]]; then
-  echo "error: --workers takes 1, 2 or 3 (got '$workers'); more copies of the host than that swap on a 16 GB Mac" >&2; exit 64
+# Each worker is a whole browser with its WebKit processes, so memory sets the limit: 3 on 16 GB, 8 from 24 GB up.
+max_workers="${AERE_E2E_MAX_WORKERS:-}"
+if [[ -z "$max_workers" ]]; then
+  mem_gb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 ))
+  max_workers=3
+  (( mem_gb >= 24 )) && max_workers=8
+fi
+[[ "$max_workers" =~ '^[1-9][0-9]?$' ]] || { echo "error: AERE_E2E_MAX_WORKERS takes a number from 1 to 99 (got '$max_workers')" >&2; exit 64; }
+if [[ ! "$workers" =~ '^[1-9][0-9]?$' ]] || (( workers > max_workers )); then
+  echo "error: --workers takes 1 to $max_workers on this Mac (got '$workers'); each is a whole browser (AERE_E2E_MAX_WORKERS changes the limit)" >&2; exit 64
 fi
 if (( build_only )) && { (( workers > 1 )) || [[ -n "$changed" ]] || (( timings )); }; then
   echo "error: --workers, --changed and --timings are for runs; --build-only runs nothing" >&2; exit 64
