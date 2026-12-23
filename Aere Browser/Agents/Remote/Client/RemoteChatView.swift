@@ -131,7 +131,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     func show(_ place: Place?, link: RemoteMachineLink?) {
         let changed = place != self.place || link !== self.link
-        // The coordinator that was just started is the chat the person is writing in: nothing they typed goes.
+        // The coordinator that was just started, or is known now, is the chat the person is writing in: nothing they typed goes.
         let isSameChat = place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
         if changed {
             if !isSameChat {
@@ -139,6 +139,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
                 composerCard.textView.string = place.flatMap { drafts[$0.chat ?? $0.project] } ?? ""
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
+            } else if let chat = place?.chat, let kept = drafts.removeValue(forKey: chat), !kept.isEmpty {
+                // Not new, only unknown until that Mac listed its projects again: what was typed in it before comes first.
+                let typed = composerCard.textView.string
+                composerCard.textView.string = typed.isEmpty ? kept : kept + "\n" + typed
             }
             // It was in front until now.
             lookedAt()
