@@ -29,17 +29,17 @@ class ProjectKitItemView: KeyedItemView {
     let actionButton: ProjectTextLinkButton
     var onAction: (() -> Void)?
     private var look: Look?
-    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let lineLabel = ScribbleLabels.body("", size: 11.5)
-    private let detailLabel = ScribbleLabels.body("", size: 11)
+    private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
+    private let lineLabel = ScribbleLabels.body("", size: 13)
+    private let detailLabel = ScribbleLabels.body("", size: 12.5)
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
-    static let preferredHeight: CGFloat = 58
+    static let preferredHeight: CGFloat = 68
 
     init(itemID: String, kind: String, identifier: String, optionsLabel: String) {
         baseID = identifier
         moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: optionsLabel)
-        actionButton = ProjectTextLinkButton(title: "", identifier: identifier + ".action", size: 12)
+        actionButton = ProjectTextLinkButton(title: "", identifier: identifier + ".action", size: 14)
         super.init(itemID: itemID, kind: kind)
         ScribbleLabels.identify(self, identifier, label: "")
         setAccessibilityElement(true)
@@ -122,10 +122,10 @@ class ProjectKitItemView: KeyedItemView {
         let right = bounds.width - 34
         moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
         let action = actionButton.isHidden ? 0 : actionButton.preferredWidth
-        actionButton.frame = NSRect(x: right - action, y: 3, width: action, height: 22)
-        nameLabel.frame = NSRect(x: x, y: 5, width: max(0, right - x - 4 - action), height: 18)
-        lineLabel.frame = NSRect(x: x, y: 23, width: right - x - 4, height: 15)
-        detailLabel.frame = NSRect(x: x, y: 39, width: right - x - 4, height: 14)
+        actionButton.frame = NSRect(x: right - action, y: 5, width: action, height: 22)
+        nameLabel.frame = NSRect(x: x, y: 6, width: max(0, right - x - 4 - action), height: 21)
+        lineLabel.frame = NSRect(x: x, y: 27, width: right - x - 4, height: 18)
+        detailLabel.frame = NSRect(x: x, y: 45, width: right - x - 4, height: 17)
     }
 
     override func draw(_ dirtyRect: NSRect) {

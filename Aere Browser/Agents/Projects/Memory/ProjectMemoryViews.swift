@@ -25,9 +25,9 @@ final class ProjectMemoryRowView: KeyedItemView {
     /// Earlier versions (newest first) and putting one back.
     var versions: (() -> [(title: String, url: URL)])?
     var onRestore: ((URL) -> Void)?
-    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let detailLabel = ScribbleLabels.body("", size: 11.5)
-    private let lineLabel = ScribbleLabels.body("", size: 11, swatch: .inkFaint)
+    private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
+    private let detailLabel = ScribbleLabels.body("", size: 13)
+    private let lineLabel = ScribbleLabels.body("", size: 12.5, swatch: .inkFaint)
     let deleteButton: ScribbleIconButton
     private let baseID: String
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
@@ -71,7 +71,7 @@ final class ProjectMemoryRowView: KeyedItemView {
         needsDisplay = true
     }
 
-    static let preferredHeight: CGFloat = 58
+    static let preferredHeight: CGFloat = 68
 
     private func rowMenu() -> ItemMenu {
         var menu = ItemMenu()
@@ -150,9 +150,9 @@ final class ProjectMemoryRowView: KeyedItemView {
         let x: CGFloat = 36
         let right = bounds.width - 34
         deleteButton.frame = NSRect(x: right + 4, y: (bounds.height - 22) / 2, width: 22, height: 22)
-        nameLabel.frame = NSRect(x: x, y: 5, width: right - x - 4, height: 18)
-        detailLabel.frame = NSRect(x: x, y: 23, width: right - x - 4, height: 15)
-        lineLabel.frame = NSRect(x: x, y: 39, width: right - x - 4, height: 14)
+        nameLabel.frame = NSRect(x: x, y: 6, width: right - x - 4, height: 21)
+        detailLabel.frame = NSRect(x: x, y: 27, width: right - x - 4, height: 18)
+        lineLabel.frame = NSRect(x: x, y: 45, width: right - x - 4, height: 17)
     }
 
     override func draw(_ dirtyRect: NSRect) {

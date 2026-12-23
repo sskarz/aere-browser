@@ -151,61 +151,66 @@ final class ProjectContextView: FlippedDrawnView {
     private let document = FlippedView()
     private let instructionsSection = FlippedView()
     private let instructionsHeading = ProjectContextView.heading("Instructions")
-    let editInstructionsButton = ProjectTextLinkButton(title: "Edit", identifier: "aere.context.instructions.edit")
+    let editInstructionsButton = ProjectTextLinkButton(title: "Edit", identifier: "aere.context.instructions.edit", size: 14, isQuiet: true)
     let instructionsRow = ProjectInstructionsRowView()
     private let noInstructions = ScribbleLabels.body("Nothing yet. Write what every chat in this project should know, and each "
-                                                     + "agent gets it word for word.", size: 12.5)
-    let writeInstructionsButton = ProjectTextLinkButton(title: "Write instructions", identifier: "aere.context.instructions.write")
+                                                     + "agent gets it word for word.", size: 14)
+    let writeInstructionsButton = ProjectTextLinkButton(title: "Write instructions", identifier: "aere.context.instructions.write", size: 14, isQuiet: true)
     private let pluginsSection = FlippedView()
     private let pluginsHeading = ProjectContextView.heading("From the marketplace")
-    let addPluginButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.plugins.add")
+    let addPluginButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.plugins.add", size: 14, isQuiet: true)
     private(set) var pluginRows: [ProjectPluginRowView] = []
-    private let noPlugins = ScribbleLabels.body("", size: 12.5)
+    private let noPlugins = ScribbleLabels.body("", size: 14)
     private let toolsSection = FlippedView()
     private let toolsHeading = ProjectContextView.heading("Tools")
-    let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add")
+    let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add", size: 14, isQuiet: true)
     private(set) var toolRows: [ProjectToolRowView] = []
-    private let noTools = ScribbleLabels.body(ProjectContextView.noToolsWords, size: 12.5)
+    private let noTools = ScribbleLabels.body(ProjectContextView.noToolsWords, size: 14)
     private static let noToolsWords = "Nothing yet. Add a tool, like Discord or a calendar, from your agents’ marketplaces or your own. "
         + "Only this project’s chats use it."
     let sharedTools = ProjectSharedToolsBox()
     private let skillsSection = FlippedView()
     private let skillsHeading = ProjectContextView.heading("Skills")
-    let addSkillButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.skills.add")
+    let addSkillButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.skills.add", size: 14, isQuiet: true)
     private(set) var skillRows: [ProjectSkillRowView] = []
     private let noSkills = ScribbleLabels.body("Nothing yet. A skill is a folder with a SKILL.md that teaches agents a task. "
-                                               + "Only this project’s chats use the ones here.", size: 12.5)
+                                               + "Only this project’s chats use the ones here.", size: 14)
     private let foldersSection = FlippedView()
     private let foldersHeading = ProjectContextView.heading("Folders")
-    let addFolderButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.addFolder")
+    let addFolderButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.addFolder", size: 14, isQuiet: true)
     private(set) var folderRows: [ProjectFolderRowView] = []
-    private let noFolders = ScribbleLabels.body("No folders. Threads work in a scratch folder of their own.", size: 12.5)
-    let addFirstFolderButton = ProjectTextLinkButton(title: "+ Add a folder", identifier: "aere.context.addFirstFolder")
+    private let noFolders = ScribbleLabels.body("No folders. Threads work in a scratch folder of their own.", size: 14)
+    let addFirstFolderButton = ProjectTextLinkButton(title: "+ Add a folder", identifier: "aere.context.addFirstFolder", size: 14, isQuiet: true)
     let modelsSection = ProjectModelsView(frame: .zero)
     private let allowedSection = FlippedView()
     private let allowedHeading = ProjectContextView.heading("Allowed without asking")
     private(set) var allowedRows: [ProjectAllowedRowView] = []
-    private let noAllowed = ScribbleLabels.body("Nothing yet. Threads ask before they act.", size: 12.5)
+    private let noAllowed = ScribbleLabels.body("Nothing yet. Threads ask before they act.", size: 14)
     private let memorySection = FlippedView()
     private let memoryHeading = ProjectContextView.heading("Memory")
-    let newNoteButton = ProjectTextLinkButton(title: "+ New note", identifier: "aere.context.memory.new")
+    let newNoteButton = ProjectTextLinkButton(title: "+ New note", identifier: "aere.context.memory.new", size: 14, isQuiet: true)
     private(set) var memoryRows: [ProjectMemoryRowView] = []
     private let noMemory = ScribbleLabels.body("Nothing yet. Agents save what later chats need here: your decisions, "
-                                               + "preferences and facts about the project.", size: 12.5)
-    let forgetMemoryButton = ProjectTextLinkButton(title: "Forget this project's memory…", identifier: "aere.context.memory.forget", size: 11.5)
-    private let tidyLabel = ScribbleLabels.body("", size: 11.5)
-    let tidyNowButton = ProjectTextLinkButton(title: "Tidy now", identifier: "aere.context.memory.tidyNow", size: 11.5)
-    let undoTidyButton = ProjectTextLinkButton(title: "Undo", identifier: "aere.context.memory.tidyUndo", size: 11.5)
-    let allowTidyButton = ProjectTextLinkButton(title: "Allow and tidy", identifier: "aere.context.memory.tidyAllow", size: 11.5)
-    let earlierSetsButton = ProjectTextLinkButton(title: "Earlier sets…", identifier: "aere.context.memory.earlierSets", size: 11.5)
-    let tidyOffButton = ProjectTextLinkButton(title: "Turn off", identifier: "aere.context.memory.tidySwitch", size: 11.5)
+                                               + "preferences and facts about the project.", size: 14)
+    let forgetMemoryButton = ProjectTextLinkButton(title: "Forget this project's memory…", identifier: "aere.context.memory.forget", size: 13)
+    private let tidyLabel = ScribbleLabels.body("", size: 13)
+    let tidyNowButton = ProjectTextLinkButton(title: "Tidy now", identifier: "aere.context.memory.tidyNow", size: 13)
+    let undoTidyButton = ProjectTextLinkButton(title: "Undo", identifier: "aere.context.memory.tidyUndo", size: 13)
+    let allowTidyButton = ProjectTextLinkButton(title: "Allow and tidy", identifier: "aere.context.memory.tidyAllow", size: 13)
+    let earlierSetsButton = ProjectTextLinkButton(title: "Earlier sets…", identifier: "aere.context.memory.earlierSets", size: 13)
+    let tidyOffButton = ProjectTextLinkButton(title: "Turn off", identifier: "aere.context.memory.tidySwitch", size: 13)
     private let aboutSection = FlippedView()
     private let aboutHeading = ProjectContextView.heading("About")
-    private let aboutLabel = ScribbleLabels.body("", size: 12)
-    private let coordinatorLabel = ScribbleLabels.body("", size: 12)
+    private let aboutLabel = ScribbleLabels.body("", size: 14)
+    private let coordinatorLabel = ScribbleLabels.body("", size: 14)
     private var dropping = false { didSet { if dropping != oldValue { needsDisplay = true } } }
 
-    static let padding: CGFloat = 16
+    static let padding: CGFloat = 20
+    /// (2026-12-22, roomier project page) From a section's heading to what is in it, and from one section to the next (a
+    /// quiet rule halfway).
+    static let headingHeight: CGFloat = 34
+    private static let sectionGap: CGFloat = 40
+    private let rules = ProjectContextRules(frame: .zero)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -272,6 +277,7 @@ final class ProjectContextView: FlippedDrawnView {
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
         [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
          tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
+        document.addSubview(rules)
         [instructionsSection, pluginsSection, toolsSection, skillsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
@@ -279,9 +285,7 @@ final class ProjectContextView: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     static func heading(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.attributedStringValue = ProjectThreadsHeadingView.styled(text, red: false)
-        return label
+        ScribbleLabels.body(text, size: 15, swatch: .ink, weight: .semibold)
     }
 
     func apply(_ model: Model) {
@@ -505,14 +509,14 @@ final class ProjectContextView: FlippedDrawnView {
     /// The marketplace's, the Tools or the Skills section, inside its own view; how high it is.
     private func layOutKit(_ heading: NSTextField, _ add: ProjectTextLinkButton, empty: NSTextField, rows: [ProjectKitItemView],
                            width: CGFloat) -> CGFloat {
-        heading.frame = NSRect(x: 0, y: 4, width: width - 80, height: 16)
+        heading.frame = NSRect(x: 0, y: 0, width: width - 80, height: 22)
         add.frame = NSRect(x: width - add.preferredWidth, y: 0, width: add.preferredWidth, height: 22)
         guard !rows.isEmpty else {
             let height = ceil(empty.sizeThatFits(NSSize(width: width, height: 60)).height)
-            empty.frame = NSRect(x: 0, y: 30, width: width, height: height)
-            return 30 + height
+            empty.frame = NSRect(x: 0, y: Self.headingHeight, width: width, height: height)
+            return Self.headingHeight + height
         }
-        var y: CGFloat = 30
+        var y = Self.headingHeight
         for row in rows {
             row.frame = NSRect(x: -6, y: y, width: width + 12, height: ProjectKitItemView.preferredHeight)
             y += ProjectKitItemView.preferredHeight + 2
@@ -526,11 +530,17 @@ final class ProjectContextView: FlippedDrawnView {
         let pad = Self.padding
         let width = max(120, scroll.contentSize.width)
         let inner = width - 2 * pad
-        var y: CGFloat = 18
+        var y: CGFloat = 22
+        var ruleYs: [CGFloat] = []
+        /// Closes a section that ends at `end`.
+        func next(_ end: CGFloat) {
+            ruleYs.append(end + Self.sectionGap / 2)
+            y = end + Self.sectionGap
+        }
 
         // Instructions.
-        var sy: CGFloat = 30
-        instructionsHeading.frame = NSRect(x: 0, y: 4, width: inner - 80, height: 16)
+        var sy = Self.headingHeight
+        instructionsHeading.frame = NSRect(x: 0, y: 0, width: inner - 80, height: 22)
         editInstructionsButton.frame = NSRect(x: inner - editInstructionsButton.preferredWidth, y: 0, width: editInstructionsButton.preferredWidth, height: 22)
         if model.instructions.isEmpty {
             let height = ceil(noInstructions.sizeThatFits(NSSize(width: inner, height: 60)).height)
@@ -546,13 +556,13 @@ final class ProjectContextView: FlippedDrawnView {
             sy += height
         }
         instructionsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-        y += sy + 22
+        next(y + sy)
 
         // From the marketplace.
         if !pluginsSection.isHidden {
             sy = layOutKit(pluginsHeading, addPluginButton, empty: noPlugins, rows: pluginRows, width: inner)
             pluginsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-            y += sy + 22
+            next(y + sy)
         }
 
         // Tools.
@@ -563,22 +573,22 @@ final class ProjectContextView: FlippedDrawnView {
             sy += 6 + height
         }
         toolsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-        y += sy + 22
+        next(y + sy)
 
         // Skills.
         sy = layOutKit(skillsHeading, addSkillButton, empty: noSkills, rows: skillRows, width: inner)
         skillsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-        y += sy + 22
+        next(y + sy)
 
         // Folders.
         sy = 0
-        foldersHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 80, height: 16)
+        foldersHeading.frame = NSRect(x: 0, y: sy, width: inner - 80, height: 22)
         let addWidth = addFolderButton.preferredWidth
         addFolderButton.frame = NSRect(x: inner - addWidth, y: sy, width: addWidth, height: 22)
-        sy += 30
+        sy += Self.headingHeight
         if model.folders.isEmpty {
-            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
-            sy += 38
+            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 38)
+            sy += 40
             addFirstFolderButton.frame = NSRect(x: 0, y: sy, width: addFirstFolderButton.preferredWidth, height: 22)
             sy += 26
         }
@@ -588,38 +598,38 @@ final class ProjectContextView: FlippedDrawnView {
             sy += h + 4
         }
         foldersSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-        y += sy + 22
+        next(y + sy)
 
         // Models.
         if !model.models.isEmpty {
             modelsSection.frame = NSRect(x: pad, y: y, width: inner, height: modelsSection.preferredHeight)
-            y += modelsSection.preferredHeight + 22
+            next(y + modelsSection.preferredHeight)
         }
 
         // Allowed without asking.
         sy = 0
-        allowedHeading.frame = NSRect(x: 0, y: sy + 4, width: inner, height: 16)
-        sy += 30
+        allowedHeading.frame = NSRect(x: 0, y: sy, width: inner, height: 22)
+        sy += Self.headingHeight
         if model.allowed.isEmpty {
             noAllowed.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
             sy += 34
         }
         for row in allowedRows {
-            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: 30)
-            sy += 32
+            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: 34)
+            sy += 36
         }
         allowedSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-        y += sy + 22
+        next(y + sy)
 
         // Memory.
         sy = 0
-        memoryHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 100, height: 16)
+        memoryHeading.frame = NSRect(x: 0, y: sy, width: inner - 100, height: 22)
         let newWidth = newNoteButton.preferredWidth
         newNoteButton.frame = NSRect(x: inner - newWidth, y: sy, width: newWidth, height: 22)
-        sy += 30
+        sy += Self.headingHeight
         if model.memory.isEmpty {
-            noMemory.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
-            sy += 38
+            noMemory.frame = NSRect(x: 0, y: sy, width: inner, height: 38)
+            sy += 40
         }
         for row in memoryRows {
             row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: ProjectMemoryRowView.preferredHeight)
@@ -644,12 +654,12 @@ final class ProjectContextView: FlippedDrawnView {
             sy += 30
         }
         memorySection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
-        y += sy + 22
+        next(y + sy)
 
         // About.
         sy = 0
-        aboutHeading.frame = NSRect(x: 0, y: sy + 4, width: inner, height: 16)
-        sy += 28
+        aboutHeading.frame = NSRect(x: 0, y: sy, width: inner, height: 22)
+        sy += Self.headingHeight
         aboutLabel.frame = NSRect(x: 0, y: sy, width: inner, height: 32)
         aboutLabel.sizeToFit()
         aboutLabel.frame.size.width = inner
@@ -662,6 +672,8 @@ final class ProjectContextView: FlippedDrawnView {
         y += sy + 24
 
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(scroll.contentSize.height, y))
+        rules.frame = NSRect(x: pad, y: 0, width: inner, height: y)
+        rules.ys = ruleYs
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -676,19 +688,33 @@ final class ProjectContextView: FlippedDrawnView {
     }
 }
 
+/// The quiet rules between the Context tab's sections.
+private final class ProjectContextRules: FlippedDrawnView {
+    var ys: [CGFloat] = [] { didSet { if ys != oldValue { needsDisplay = true } } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setFillColor(AereTheme.Swatch.rule.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        for y in ys { ctx.fill(CGRect(x: 0, y: y.rounded(), width: bounds.width, height: 1)) }
+    }
+}
+
 /// A quiet text button ("+ Add", "Locate…", "Unarchive").
 final class ProjectTextLinkButton: FlippedDrawnView {
     private let label = NSTextField(labelWithString: "")
     var onPress: (() -> Void)?
     var swatch: AereTheme.Swatch = .ink { didSet { label.textColor = swatch.nsColor } }
 
-    init(title: String, identifier: String, size: CGFloat = 12.5) {
+    init(title: String, identifier: String, size: CGFloat = 12.5, isQuiet: Bool = false) {
         super.init(frame: .zero)
         ScribbleLabels.identify(self, identifier, label: title)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         label.stringValue = title
-        label.font = AereTheme.nsBodyFont(size: size, weight: .semibold)
+        label.font = AereTheme.nsBodyFont(size: size, weight: isQuiet ? .medium : .semibold)
+        if isQuiet { swatch = .inkSecondary }
         label.textColor = swatch.nsColor
         label.setAccessibilityElement(false)
         addSubview(label)
@@ -730,14 +756,20 @@ final class ProjectFolderRowView: KeyedItemView {
     var onLocate: (() -> Void)?
     var onShowInFinder: (() -> Void)?
     /// The sheet's rows offer no Show in Finder / Locate (the folder was just picked).
-    var inSheet = false
+    var inSheet = false {
+        didSet {
+            nameLabel.font = AereTheme.nsBodyFont(size: inSheet ? 13 : 15, weight: .medium)
+            for label in [pathLabel, modeLabel] { label.font = AereTheme.nsBodyFont(size: inSheet ? 11 : 13) }
+            needsLayout = true
+        }
+    }
     private(set) var folder = AereProject.Folder(path: "/", mode: .inPlace, isGit: false)
     private(set) var isMissing = false
     /// (2026-12-18, thread safety) A folder threads work right in (a plain folder, or a git folder set to "Work right in it").
     static let sharedLabel = "Threads share this folder"
-    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let pathLabel = ScribbleLabels.body("", size: 11)
-    private let modeLabel = ScribbleLabels.body("", size: 11)
+    private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
+    private let pathLabel = ScribbleLabels.body("", size: 13)
+    private let modeLabel = ScribbleLabels.body("", size: 13)
     let moreButton: ScribbleIconButton
     let locateButton: ProjectTextLinkButton
     private let baseID: String
@@ -787,7 +819,12 @@ final class ProjectFolderRowView: KeyedItemView {
         needsDisplay = true
     }
 
-    var preferredHeight: CGFloat { modeLabel.stringValue.isEmpty ? 44 : 58 }
+    private var nameHeight: CGFloat { inSheet ? 18 : 21 }
+    private var lineHeight: CGFloat { inSheet ? 15 : 18 }
+    var preferredHeight: CGFloat {
+        let hasMode = !modeLabel.stringValue.isEmpty
+        return inSheet ? (hasMode ? 58 : 44) : (hasMode ? 69 : 51)
+    }
 
     /// The `···` menu, and the right-click.
     private func rowMenu() -> ItemMenu {
@@ -825,12 +862,13 @@ final class ProjectFolderRowView: KeyedItemView {
         let x: CGFloat = 36
         let right = bounds.width - 34
         moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
-        nameLabel.frame = NSRect(x: x, y: 6, width: right - x - 4, height: 18)
-        pathLabel.frame = NSRect(x: x, y: 24, width: right - x - 4, height: 15)
+        nameLabel.frame = NSRect(x: x, y: 6, width: right - x - 4, height: nameHeight)
+        pathLabel.frame = NSRect(x: x, y: 6 + nameHeight, width: right - x - 4, height: lineHeight)
         if !modeLabel.stringValue.isEmpty {
             let locate = locateButton.isHidden ? 0 : locateButton.preferredWidth + 6
-            modeLabel.frame = NSRect(x: x, y: 39, width: right - x - 4 - locate, height: 15)
-            locateButton.frame = NSRect(x: right - locate + 2, y: 36, width: locate - 6, height: 20)
+            let y = 6 + nameHeight + lineHeight
+            modeLabel.frame = NSRect(x: x, y: y, width: right - x - 4 - locate, height: lineHeight)
+            locateButton.frame = NSRect(x: right - locate + 2, y: y - 3, width: locate - 6, height: 20)
         }
     }
 
@@ -855,7 +893,7 @@ final class ProjectFolderRowView: KeyedItemView {
 /// One "without asking" rule and its ×.
 final class ProjectAllowedRowView: KeyedItemView {
     let rule: ProjectContextView.Allowed
-    private let label = ScribbleLabels.body("", size: 12.5, swatch: .ink)
+    private let label = ScribbleLabels.body("", size: 14, swatch: .ink)
     let revokeButton: ScribbleIconButton
 
     init(rule: ProjectContextView.Allowed) {
@@ -884,17 +922,15 @@ final class ProjectAllowedRowView: KeyedItemView {
     override func layout() {
         super.layout()
         revokeButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 22) / 2, width: 22, height: 22)
-        label.frame = NSRect(x: 10, y: (bounds.height - 17) / 2, width: bounds.width - 46, height: 17)
+        label.frame = NSRect(x: 10, y: (bounds.height - 19) / 2, width: bounds.width - 46, height: 19)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 7, seed: AereTheme.seed(for: rule.kind),
-                                                 wobble: 0.35, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1)
-        ctx.strokePath()
+        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
+        ctx.fillPath()
     }
 }
 

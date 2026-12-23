@@ -103,7 +103,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertNil(driver.findView(identifier: "aere.project.addLead", in: window), "no Lead, no chooser")
 
-        // (Agent experience PR A) The project's page is its coordinator chat: the 52 pt header (stamp, name ⌄), and,
+        // (Agent experience PR A) The project's page is its coordinator chat: the 56 pt header (stamp, name ⌄), and,
         // while it is empty, the centred stamp, name, "Coordinator · <agent>" and "What should we work on in <name>?".
         controller.openProjectPage(space.id)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
@@ -299,7 +299,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === coordinator, "a thread never takes the coordinator's place")
         let bar = desk.threadsPanel.threadBar
         XCTAssertTrue(desk.threadsPanel.showsThread)
-        XCTAssertTrue(bar.titleLabel.stringValue.hasPrefix("t1 · "), bar.titleLabel.stringValue)
+        XCTAssertEqual(bar.titleLabel.stringValue, ProjectSpaces.title(of: thread), "its name alone")
         XCTAssertTrue(bar.bounds.contains(bar.backButton.frame))
         XCTAssertTrue(desk.threadsPanel.searchBox.isHidden, "the thread is in the list's place")
         // (2026-12-17, forwarded messages) The coordinator's own messages aren't shown in the thread: its first one (it
@@ -469,7 +469,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         let model = panel.model
         XCTAssertEqual(model.rows(in: .needsYou, matching: "").map(\.title), ["t3 · [ask] delete old logs"])
-        XCTAssertEqual(model.rows(in: .idle, matching: "").count, 1)
+        XCTAssertEqual(model.rows(in: .review, matching: "").count, 1, "it finished while the person was elsewhere")
         XCTAssertEqual(model.rows(in: .resolved, matching: "").count, 1)
         XCTAssertEqual(panel.headings[.needsYou]?.accessibilityValue() as? String, "1")
         XCTAssertEqual(panel.headings[.resolved]?.accessibilityValue() as? String, "1")

@@ -124,15 +124,16 @@ extension AgentPaneUnitTests {
         for since in [Date(), Date().addingTimeInterval(-300), Date().addingTimeInterval(-40 * 86_400), nil] {
             let view = rowView(long, since: since, width: narrow)
             XCTAssertEqual(view.titleLineBreakMode, .byTruncatingTail, "cut at the end, with an ellipsis")
-            // What's between the title and the time: the agent's logo and two small gaps.
+            // What's between the title and the time: the agent's logo and three small gaps.
             let free = (since == nil ? narrow - ProjectThreadsRowView.pad : view.timeFrame.minX) - view.titleFrame.maxX
-            XCTAssertLessThanOrEqual(free, 23, "the title takes the rest of the row")
-            XCTAssertLessThanOrEqual(view.timeFrame.maxX, narrow - ProjectThreadsRowView.pad + 0.5)
+            XCTAssertLessThanOrEqual(free, 28, "the title takes the rest of the row")
+            XCTAssertLessThanOrEqual(view.timeFrame.maxX, narrow - ProjectThreadsRowView.pad + 2.5, "its words end at the row's margin")
             XCTAssertGreaterThan(view.titleFrame.width, 150)
         }
-        XCTAssertLessThan(rowView(long, since: Date(), width: narrow).timeFrame.width, 34, "\"now\" doesn't take the room of a date")
+        XCTAssertLessThan(rowView(long, since: Date(), width: narrow).timeFrame.width, 38, "\"now\" doesn't take the room of a date")
         let short = rowView("Fix it", since: Date(), width: narrow)
-        XCTAssertLessThan(short.titleFrame.width, 80, "a short title keeps its logo beside it")
+        XCTAssertLessThan(short.titleFrame.width, 80, "only as wide as its words")
+        XCTAssertEqual(short.titleText, "Fix it", "the row shows the name alone")
         XCTAssertTrue(short.toolTip?.hasPrefix("t1 · Fix it") == true, "the whole title on hover")
     }
 }

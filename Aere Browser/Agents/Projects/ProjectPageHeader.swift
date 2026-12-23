@@ -2,8 +2,8 @@
 //  ProjectPageHeader.swift
 //  Aere Browser
 //
-//  (Agent experience PR A, 2026-12-15) The project page's one 52 pt header row (design.md "Header"), left to right:
-//  the project's stamp (22 pt), its name (17 pt semibold in the notebook face, with the red hand-drawn underline) and
+//  (Agent experience PR A, 2026-12-15) The project page's one 56 pt header row (design.md "Header"), left to right:
+//  the project's stamp (26 pt), its name (17 pt semibold in the notebook face, with the red hand-drawn underline) and
 //  ▾ — name and ▾ are one button that opens the project menu (`aere.project.header.menu`; a double-click on the name
 //  renames it in place) — then flexible space, the Needs you pill while any thread waits on the person
 //  (`aere.project.header.needsYou`, "! Needs you · 2"), and, only while the threads panel is hidden, the button that
@@ -46,7 +46,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     /// What the open rename field renames (the header as it was when it opened).
     private(set) var renameTarget: Model?
 
-    static let height: CGFloat = 52
+    static let height: CGFloat = 56
     static let sidePadding: CGFloat = 20
     /// The name truncates in the middle past this.
     static let maxNameWidth: CGFloat = 320
@@ -60,6 +60,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         nameButton.onPress = { [weak self] in guard let self else { return }; self.onMenu?(self.nameButton) }
         nameButton.onDoubleClick = { [weak self] in self?.beginRename() }
         needsYouPill.onPress = { [weak self] in self?.onNeedsYou?() }
+        usageButton.isQuiet = true
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         panelButton.target = self
         panelButton.action = #selector(panelPressed)
@@ -147,7 +148,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
             needsYouPill.frame = NSRect(x: right - w, y: mid - 13, width: w, height: 26)
             right = needsYouPill.frame.minX - 12
         }
-        stamp.frame = NSRect(x: pad, y: mid - 11, width: 22, height: 22)
+        stamp.frame = NSRect(x: pad, y: mid - 13, width: 26, height: 26)
         let x = stamp.frame.maxX + 12
         nameButton.frame = NSRect(x: x, y: mid - 15, width: min(Self.maxNameWidth + 20, nameButton.preferredWidth, max(40, right - x)), height: 30)
         if isRenaming { renameField.frame = NSRect(x: x, y: mid - 11, width: min(320, max(80, right - x)), height: 22) }
@@ -314,7 +315,7 @@ final class ProjectHeaderTextButton: FlippedDrawnView {
     }
 }
 
-/// "! Needs you · 2": red ink on a pale red capsule.
+/// "! Needs you · 2": red words on a pale red capsule.
 final class ProjectNeedsYouPill: FlippedDrawnView {
     var onPress: (() -> Void)?
     var count = 0 {
@@ -353,12 +354,8 @@ final class ProjectNeedsYouPill: FlippedDrawnView {
         let face = bounds.insetBy(dx: 1, dy: 1)
         let path = ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 17, wobble: 0.4, outline: false).cgPath
         ctx.addPath(path)
-        ctx.setFillColor(red.copy(alpha: dark ? 0.16 : 0.08)!)
+        ctx.setFillColor(AereTheme.Swatch.accentTint.cgColor(dark: dark))
         ctx.fillPath()
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 17, wobble: 0.4, outline: true).cgPath)
-        ctx.setStrokeColor(red)
-        ctx.setLineWidth(1.3)
-        ctx.strokePath()
         // The "!" disc.
         let disc = CGRect(x: 12, y: bounds.midY - 8, width: 16, height: 16)
         ctx.setFillColor(red)

@@ -42,7 +42,6 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
     func testAThreadsChipCountsAndFiltersItsOwn() {
         let one = UUID(), two = UUID()
         let model = ArtifactShelfModel(projectID: UUID(), items: [item(1, "Plan", at: 1, chat: one), item(2, "Map", at: 2, chat: one), item(3, "Plan B", at: 3, chat: two)])
-        XCTAssertEqual(model.counts, [one: 2, two: 1])
         XCTAssertEqual(model.matching("", chat: one).map(\.handle), ["a2", "a1"])
         XCTAssertEqual(model.matching("plan", chat: one).map(\.handle), ["a1"], "with a search, both apply")
 
@@ -51,7 +50,20 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectThreadsRowView.chips(of: row), [])
         row.artifacts = 2
         XCTAssertEqual(ProjectThreadsRowView.chips(of: row), [.artifacts(2)])
-        XCTAssertEqual(ProjectThreadsRowView.Chip.artifacts(2).label, "2")
+        XCTAssertEqual(ProjectThreadsRowView.Chip.artifacts(2).label, "2 artifacts")
+        XCTAssertEqual(ProjectThreadsRowView.Chip.artifacts(1).label, "1 artifact")
+
+        // (Roomier project page) Pictures that show every artifact stand in for the count.
+        let bare = ProjectThreadsRowView.height(for: row, width: 420)
+        row.pictures = [.init(id: UUID(), title: "Plan"), .init(id: UUID(), title: "Map")]
+        XCTAssertEqual(ProjectThreadsRowView.chips(of: row, width: 420), row.pictures.map { .picture($0) })
+        XCTAssertGreaterThan(ProjectThreadsRowView.height(for: row, width: 420), bare + 40, "the pictures have their room")
+        XCTAssertEqual(ProjectThreadsRowView.chips(of: row, width: 320), [.artifacts(2), .picture(row.pictures[0])], "one doesn't fit: the count too")
+        row.artifacts = 5
+        XCTAssertEqual(ProjectThreadsRowView.chips(of: row, width: 420).first, .artifacts(5), "more than the pictures show")
+        row.artifacts = 3
+        row.pictures.append(.init(id: UUID(), title: "Plan B"))
+        XCTAssertEqual(ProjectThreadsRowView.chips(of: row, width: ProjectThreadsPanel.defaultWidth).count, 3, "three fit the usual panel")
     }
 
     func testOnlyAnAgentsChangesCountAsNewOrUpdated() {

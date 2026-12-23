@@ -18,11 +18,11 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
     let tool: ProjectSharedTool
     let toggle: ScribbleToggle?
     private let nameLabel: NSTextField
-    let lineLabel = ScribbleLabels.body("", size: 11.5)
+    let lineLabel = ScribbleLabels.body("", size: 13)
 
     init(_ tool: ProjectSharedTool, index: Int) {
         self.tool = tool
-        nameLabel = ScribbleLabels.body(tool.name, size: 13, swatch: .ink, weight: .medium)
+        nameLabel = ScribbleLabels.body(tool.name, size: 15, swatch: .ink, weight: .medium)
         toggle = tool.agents.contains(where: ProjectSharedTools.canTurnOff)
             ? ScribbleToggle(identifier: "aere.context.shared.\(index).switch", label: "\(tool.name) in this project") : nil
         super.init(frame: .zero)
@@ -57,8 +57,8 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
         let size = toggle?.intrinsicContentSize ?? .zero
         toggle?.frame = NSRect(x: bounds.width - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
         let width = bounds.width - (toggle == nil ? 0 : size.width + 10)
-        nameLabel.frame = NSRect(x: 0, y: 3, width: width, height: 18)
-        lineLabel.frame = NSRect(x: 0, y: 21, width: width, height: 15)
+        nameLabel.frame = NSRect(x: 0, y: 4, width: width, height: 21)
+        lineLabel.frame = NSRect(x: 0, y: 25, width: width, height: 18)
     }
 }
 
@@ -66,8 +66,8 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
 final class ProjectSharedToolsBox: FlippedDrawnView {
     private enum State: Equatable { case closed, loading, open(ProjectSharedTools.Found) }
 
-    let titleButton = ProjectTextLinkButton(title: "", identifier: "aere.context.shared.title", size: 12)
-    private let note = ScribbleLabels.body("", size: 11.5)
+    let titleButton = ProjectTextLinkButton(title: "", identifier: "aere.context.shared.title", size: 13)
+    private let note = ScribbleLabels.body("", size: 13)
     private(set) var rows: [ProjectSharedToolRowView] = []
     private var state = State.closed
     private var project: UUID?
@@ -156,7 +156,7 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
         needsLayout = true
     }
 
-    private static let rowHeight: CGFloat = 40
+    private static let rowHeight: CGFloat = 48
 
     private func noteHeight(_ width: CGFloat) -> CGFloat {
         note.stringValue.isEmpty ? 0 : ceil(note.sizeThatFits(NSSize(width: width, height: 60)).height)

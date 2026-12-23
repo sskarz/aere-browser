@@ -48,6 +48,14 @@ extension BrowserWindowController {
             self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
         }
         commandBar.agentThreadsInProjectProvider = { [weak self] in self?.projectInFront != nil }
+        // (Roomier project page) A pull request that opened or merged moves its thread between Ready for review and Idle.
+        pullStateObserver = NotificationCenter.default.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil,
+                                                                   queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isClosingWindow, self.showsProjectPage else { return }
+                self.refreshProjectDesk()
+            }
+        }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {

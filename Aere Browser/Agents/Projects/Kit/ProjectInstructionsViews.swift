@@ -12,7 +12,7 @@ import Foundation
 
 /// The first lines of the project's instructions. A click, or Edit… in its menu, opens the card.
 final class ProjectInstructionsRowView: KeyedItemView {
-    private let label = ScribbleLabels.body("", size: 12.5, swatch: .ink)
+    private let label = ScribbleLabels.body("", size: 14, swatch: .ink)
 
     init() {
         super.init(itemID: "instructions", kind: "instructions")
@@ -66,9 +66,10 @@ final class ProjectInstructionsRowView: KeyedItemView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: AereTheme.seed(for: "instructions"),
-                                     dark: AereTheme.Swatch.isDark(effectiveAppearance), radius: 8, offset: 0, face: .paper,
-                                     lineWidth: AereTheme.hairline, wobble: 0.4)
+        // (Roomier project page) A flat tint, as every box on the page but the message box.
+        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.fillPath()
     }
 }
 

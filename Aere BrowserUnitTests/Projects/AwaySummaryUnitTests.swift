@@ -123,7 +123,7 @@ final class AwaySummaryUnitTests: AereUnitTestCase {
         for (answer, why) in refused { XCTAssertNil(AwayPhrase.accept(answer, for: input), why) }
     }
 
-    // MARK: The card
+    // MARK: The "New" line
 
     func testTheLineNamesAsManyThreadsAsFit() throws {
         let parts = (1...6).map { part(.finished, "tidying up page number \($0)", label: "t\($0)") }
@@ -138,6 +138,7 @@ final class AwaySummaryUnitTests: AereUnitTestCase {
         }
 
         let oneLine = lay(620)
+        XCTAssertEqual(row.title, "New · you were away 5 min")
         XCTAssertEqual(row.accessibilityValue() as? String, "Finished tidying up page number 1, " + (2...5).map { "tidying up page number \($0)" }
             .joined(separator: ", ") + " and tidying up page number 6.")
         let named = row.line.links.count - 1

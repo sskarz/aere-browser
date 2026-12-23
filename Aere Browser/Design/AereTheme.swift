@@ -71,6 +71,13 @@ nonisolated enum AereTheme {
         static let rowLip = Swatch(light: 0xD3CEC1, dark: 0x121211)
         static let rowPicked = Swatch(light: 0xF4F1E8, dark: 0x34332F)
         static let accentTint = Swatch(light: 0xFBECE8, dark: 0x3A2422)
+        /// (Roomier project page) A soft field (search, a picked row), a row under the pointer, and the quiet line between parts.
+        static let field = Swatch(light: 0xF1EEE5, dark: 0x282825)
+        static let hover = Swatch(light: 0xF4F1E8, dark: 0x272724)
+        static let rule = Swatch(light: 0xE4E0D5, dark: 0x31302C)
+        /// A thread's work waits to be looked at (green), and hasn't been yet (blue).
+        static let review = Swatch(light: 0x2C7A45, dark: 0x6CC488)
+        static let unread = Swatch(light: 0x23439B, dark: 0x9DB5FF)
         /// Text on a solid ink face.
         static let onInk = Swatch(light: 0xF7F5EF, dark: 0x141413)
     }
