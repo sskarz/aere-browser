@@ -576,7 +576,7 @@ extension MediaE2ETests {
         }
         XCTAssertTrue(draggedTo80, "Dragging scrub bar to 80% must seek to ~24s")
 
-        // (#2344) The mute button mutes the tab, which the page can't undo. This page's player unmutes its video as soon
+        // (#2345) The mute button mutes the tab, which the page can't undo. This page's player unmutes its video as soon
         // as something else mutes it, as YouTube's does.
         _ = try await evaluateJavaScript("""
             (() => { const v = document.getElementById('long-video'); window.pageUnmutes = 0;

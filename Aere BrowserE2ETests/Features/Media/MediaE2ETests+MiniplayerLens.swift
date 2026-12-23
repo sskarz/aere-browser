@@ -241,7 +241,7 @@ extension MediaE2ETests {
         }
         XCTAssertTrue(muted, "HUD mute mutes the tab")
         let domMuted = try await evaluateJavaScript("document.getElementById('fw-video').muted", in: wv) as? Bool
-        XCTAssertEqual(domMuted, false, "The page can't see the mute (#2344)")
+        XCTAssertEqual(domMuted, false, "The page can't see the mute (#2345)")
         XCTAssertTrue(driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
         let unmuted = await waitUntil(timeout: 5) {
             !hostedTab.state.isAudioMuted && panel.muteButton.accessibilityValue() as? String == "unmuted"

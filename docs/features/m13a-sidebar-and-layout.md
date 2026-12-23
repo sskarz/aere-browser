@@ -100,7 +100,7 @@ Without the private API, `WebKitTab.applyAudioMute` falls back to the page scrip
 
 ### The mini-player and the row mute agree (M13a QA, #201)
 
-The mini-player's mute (`aere.mediaMuteButton`), the miniplayer's and the row's are one: the tab's page mute (`setAudioMuted`; since 2026-12-22, #2344. The first two set the DOM `muted` before, which players such as YouTube's undo).
+The mini-player's mute (`aere.mediaMuteButton`), the miniplayer's and the row's are one: the tab's page mute (`setAudioMuted`; since 2026-12-22, #2345. The first two set the DOM `muted` before, which players such as YouTube's undo).
 - `BrowserWindowController.updateMediaControls` shows the mini-player as muted while the tab is page-muted, and every window refreshes its mini-player after a row / menu / Command Bar mute.
 - The mini-player's button on a page-muted tab lifts the page mute (and a DOM mute, if one is also set), so one press unmutes.
 - A tab muted from the mini-player or the miniplayer shows the crossed-out speaker on its row or tile, to unmute it there.
@@ -311,7 +311,7 @@ Checked and fine: a redirect-landed home through hibernate/wake and relaunch; mu
 ## Gaps and risks
 
 - **Private WebKit API.** Page mute and `_isPlayingAudio` are private API, guarded and with a fallback. The fallback (DOM `muted`, main frame only) is not exercised by the suite, because the private API is present.
-- **One mute.** The row, the tile, the mini-player and the miniplayer all set the tab's page mute (#2344). A page that mutes its own video is separate: it shows no row speaker, and Aere's Unmute lifts it.
+- **One mute.** The row, the tile, the mini-player and the miniplayer all set the tab's page mute (#2345). A page that mutes its own video is separate: it shows no row speaker, and Aere's Unmute lifts it.
 - **QA did not test (and why):**
   - Muting a tab whose video is in Picture in Picture: a PiP window would appear on the owner's desktop.
   - Little Arc isn't a mute target (it has no row, and View ▸ Mute targets the main window's tab); not built.

@@ -185,7 +185,7 @@ final class MediaE2ETests: AereE2ETestCase {
         let resumed = await waitUntil { self.value("aere.mediaPlayPauseButton", in: window) == "playing" }
         XCTAssertTrue(resumed)
 
-        // (#2344) Mute: the tab's own, which the page can't undo; its row shows it too.
+        // (#2345) Mute: the tab's own, which the page can't undo; its row shows it too.
         XCTAssertTrue(driver.pressElement(identifier: "aere.mediaMuteButton", in: window))
         let muted = await waitUntil { self.value("aere.mediaMuteButton", in: window) == "muted" }
         XCTAssertTrue(muted)

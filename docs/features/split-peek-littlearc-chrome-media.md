@@ -157,7 +157,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
   - The bar is hidden while you look at that tab, and when the tab closes.
 - **Controls:**
   - The title (`aere.mediaControlsTitle`) jumps to the tab, switching Space if needed.
-  - Play/pause (`aere.mediaPlayPauseButton`, value `playing` / `paused`) and mute (`aere.mediaMuteButton`, value `muted` / `unmuted`). Mute is the tab's own (`setAudioMuted`, 2026-12-22, #2344; it set the DOM `muted` property before).
+  - Play/pause (`aere.mediaPlayPauseButton`, value `playing` / `paused`) and mute (`aere.mediaMuteButton`, value `muted` / `unmuted`). Mute is the tab's own (`setAudioMuted`, 2026-12-22, #2345; it set the DOM `muted` property before).
   - Enter PiP (`aere.mediaPiPButton`) is shown only for a video that allows PiP.
   - Exit PiP (`aere.mediaExitPiPButton`) is shown while in PiP and calls `closeAllMediaPresentations`.
 - **How PiP is entered.** `enterPictureInPicture()` runs `window.__aereMedia.enterPiP()` through `callAsyncJavaScript` in the Aere world. WebKit treats that call as a user gesture, so `requestPictureInPicture()` is allowed.
