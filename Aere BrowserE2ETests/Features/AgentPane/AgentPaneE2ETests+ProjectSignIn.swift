@@ -127,10 +127,10 @@ extension AgentPaneE2ETests {
         var context: ProjectContextView
     }
 
-    private func signInRig(_ scratch: AgentPaneScratch) async throws -> SignInRig {
+    /// (Agents are on first: `startAgentsForPane`, before `paneRig`, which turns them on too and then nothing starts the socket.)
+    private func signInRig() async throws -> SignInRig {
         let kits = FileManager.default.temporaryDirectory.appendingPathComponent("kits-\(UUID().uuidString)", isDirectory: true)
         let keys = InMemoryProjectToolKeyStore()
-        try await startAgentsForPane(scratch: scratch)
         ProjectKit.folderOverride = kits
         ProjectKit.keys = keys
         ProjectToolStarter.testEnvironment = ["PATH": "/usr/bin:/bin"]
@@ -164,10 +164,11 @@ extension AgentPaneE2ETests {
 
     func testAToolThatWantsASignInIsAddedSignedInToAndUsedByAChat() async throws {
         let scratch = try makeScratch()
+        try await startAgentsForPane(scratch: scratch)
         let agents = paneRig()
-        let rig = try await signInRig(scratch)
+        let rig = try await signInRig()
         let (controller, window, space, service) = (rig.controller, rig.window, rig.space, rig.service)
-        let coordinator = try await paneCoordinator(controller, space.id)
+        _ = try await paneCoordinator(controller, space.id)
         showContext(rig)
 
         // The card finds out that it wants a sign-in, and offers that.
@@ -201,8 +202,11 @@ extension AgentPaneE2ETests {
         let kept = try String(contentsOf: ProjectKit.folder(for: space.id).appendingPathComponent("tools.json"), encoding: .utf8)
         XCTAssertFalse(kept.contains("token-1"), kept)
 
-        // A chat's agent starts the helper: it gets in, and once more after the token ran out.
+        // The box nobody wrote in started again with the tool. Its agent starts the helper: it gets in, and once more after
+        // the token ran out.
+        let coordinator = try await paneCoordinator(controller, space.id)
         let client = try XCTUnwrap(agents.launcher.clients.last)
+        XCTAssertEqual(client.sessionOptions?.projectServers.map(\.name), [tool.serverName])
         client.fakeProcessIdentifier = getpid()
         let key = AgentPaneKeys.shared.issueKey(for: try XCTUnwrap(coordinator.openSessionID))
         let mcp = BridgeMCPClient(helper: try startHelper(["project-tool", tool.id.uuidString.lowercased()], scratch: scratch, key: key))
@@ -213,7 +217,7 @@ extension AgentPaneE2ETests {
             state.valid = []
             state.isDown = true
         }
-        let refused = await mcp.call("look")
+        let refused = await mcp.request("tools/call", ["name": "look"], timeout: 30)  // (`call` drops an error)
         let why = (refused?["error"] as? [String: Any])?["message"] as? String ?? ""
         XCTAssertTrue(why.contains("couldn’t be renewed just now"), "\(String(describing: refused))")
         XCTAssertFalse("\(String(describing: refused))".contains("token-1"))
@@ -238,8 +242,9 @@ extension AgentPaneE2ETests {
 
     func testAPageLeftOpenCanBeGivenUpAndAnotherProjectHasItsOwnSignIn() async throws {
         let scratch = try makeScratch()
+        try await startAgentsForPane(scratch: scratch)
         _ = paneRig()
-        let rig = try await signInRig(scratch)
+        let rig = try await signInRig()
         let (controller, window, space, service) = (rig.controller, rig.window, rig.space, rig.service)
         _ = try await paneCoordinator(controller, space.id)
         var tool = ProjectTool(name: "Tiny", target: service.base + "/si/mcp")
