@@ -464,6 +464,8 @@ extension BrowserWindowController {
                 self.rootView.pageNotice.show("Started \(started.id) with \(started.agent).", kind: .saved)
             case .failure(let refusal):
                 self.rootView.pageNotice.show(refusal.text, kind: .problem)
+                // (Play-test, #2353) The words aren't lost: they are back in the card.
+                if self.openProjectID == project.id { self.projectDeskStorage?.threadsPanel.returnNewThread(kind, task: task) }
             }
             self.refreshProjectDesk()
         }

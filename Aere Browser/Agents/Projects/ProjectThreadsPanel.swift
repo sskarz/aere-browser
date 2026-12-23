@@ -605,6 +605,16 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         window?.makeFirstResponder(newThreadCard.taskField)
     }
 
+    /// A thread that didn't start: the card is back with its words. What the person has typed there since stays, and so
+    /// does the keyboard when it is in another field by now.
+    func returnNewThread(_ kind: AgentPaneAgentKind, task: String) {
+        guard newThreadCard.isHidden || newThreadCard.task.isEmpty else { return }
+        let elsewhere = window?.firstResponder.flatMap { $0 is NSText && newThreadCard.isHidden ? $0 : nil }
+        openNewThreadCard()
+        newThreadCard.fill(kind, task: task)
+        if let elsewhere { window?.makeFirstResponder(elsewhere) }
+    }
+
     func closeNewThreadCard() {
         guard !newThreadCard.isHidden else { return }
         if let editor = newThreadCard.taskField.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }

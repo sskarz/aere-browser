@@ -6222,8 +6222,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** With threads listed, a click into "What should this thread do?" folded or unfolded "Ready for review", which lies under the card.
 - **Root Cause:** The card took the click (hit testing was right) but handled neither the press nor the release, so AppKit passed them on, and the heading in the list got the release. Only real clicks do it: AppKit doesn't pass on one that a test sends to the window or to the view.
 - **Files / Symbols:** `ProjectNewThreadCard.mouseDown` / `mouseUp`.
-- **Fix / Mitigation:** The card ends them itself, as `OverlayCardView` does. Lesson: a card that lies over a list must take both the press and the release.
-- **Verification:** `AgentPaneE2ETests.testClicksOnTheNewThreadCardStayOnTheCard`, and seven real clicks across the card in the play-test app.
+- **Fix / Mitigation:** The card ends them itself. Lesson: a card that lies over a list must take both the press and the release (all the others: #2352).
+- **Verification:** `FloatingViewClicksUnitTests`, `AgentPaneE2ETests.testClicksOnTheNewThreadCardStayOnTheCard`, and seven real clicks across the card in the play-test app.
 
 ### 2351. A program that connected to the agent socket and hung up at once ended Aere (2026-12-22)
 - **Area:** Agent bridge, the listening socket
@@ -6232,3 +6232,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentBridgeListener.start`.
 - **Fix / Mitigation:** The listening socket has `SO_NOSIGPIPE`, and accepted sockets inherit it. Lesson: set it on the listener, and look at launchd's log when an app is gone without a crash report.
 - **Verification:** `AgentBridgeUnitTests.testACallerThatHungUpGetsASocketWithoutSIGPIPE`, and 200 connections closed at once against the play-test app.
+
+### 2352. A click into a field of a card pressed what lay behind the card (2026-12-22)
+- **Area:** Every card, bar and toast that floats over the window's views
+- **Symptom:** In "Add a tool", a click into "Key name" also opened a thread: its "Started ..." line lay under the card. The thread took the keyboard, so what was typed next, a key for example, went into the thread's message box.
+- **Root Cause:** The cards took the press (`mouseDown {}`) but not the release. AppKit gives a release that nothing takes to the view beneath, as it does with right-clicks, and rows act on the release. As in #2350, only real clicks do it.
+- **Files / Symbols:** `OverlayCardView`, `OverlayView` and 17 more (the list is in the test).
+- **Fix / Mitigation:** Each has an empty `mouseUp` beside its `mouseDown`. Lesson: a new floating view needs both, and a place in the test's list.
+- **Verification:** `FloatingViewClicksUnitTests`, and real clicks on "Add a tool" over such lines in the play-test app.
+
+### 2353. A new thread that was refused took its task with it (2026-12-22)
+- **Area:** Project page, the New thread card
+- **Symptom:** With eight chats in the window, Start closed the card, a notice said Aere couldn't start another chat, and the typed task was gone.
+- **Root Cause:** The card closes at Start, before the answer, and a refusal only showed the notice.
+- **Files / Symbols:** `startThreadFromPanel`, `ProjectThreadsPanel.returnNewThread`, `ProjectNewThreadCard.fill`.
+- **Fix / Mitigation:** After a refusal the card is back with the words and the agent, unless something else has been typed in it since. Lesson: what a person typed outlives a refusal.
+- **Verification:** `AgentPaneE2ETests.testARefusedThreadGivesItsWordsBack`.

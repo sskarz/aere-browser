@@ -370,6 +370,7 @@ final class CueCardView: FlippedDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
     /// (Tips from Cue) Right-clicking Cue's card is where tips are turned off.
     override func menu(for event: NSEvent) -> NSMenu? { AereTips.menu() }
 

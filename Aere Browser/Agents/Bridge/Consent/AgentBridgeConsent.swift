@@ -342,6 +342,7 @@ final class AgentConsentCardView: ScribbleDrawnView {
     }
 
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     override func layout() {
         super.layout()

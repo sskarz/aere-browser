@@ -166,13 +166,51 @@ extension AgentPaneE2ETests {
                 XCTAssertEqual(panel.folded, folded, "(\(x), \(y)) folds nothing")
             }
         }
-        // A real click that the card lets go still reaches the heading, and AppKit does that only for real ones: here the
-        // card must have its own press and release.
-        for selector in [#selector(NSResponder.mouseDown(with:)), #selector(NSResponder.mouseUp(with:))] {
-            XCTAssertNotEqual(class_getMethodImplementation(ProjectNewThreadCard.self, selector),
-                              class_getMethodImplementation(NSView.self, selector), "\(selector) ends on the card")
-        }
         XCTAssertFalse(card.isHidden)
+    }
+
+    /// (Play-test, #2353) A window that is full refuses the thread: the card comes back with the words and the agent.
+    func testARefusedThreadGivesItsWordsBack() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Full site")
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        let panel = controller.projectDesk.threadsPanel
+        panel.reduceMotion = { true }
+        let most = AgentPaneController.maxChats
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.maxChats = most } }
+        AgentPaneController.maxChats = controller.agentPaneController.chats.count
+        let card = panel.newThreadCard
+        func start(_ task: String) {
+            panel.openNewThreadCard()
+            card.taskField.stringValue = task
+            card.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: card.taskField))
+            card.choose(.claude)
+            card.startButton.performClick(nil)
+            XCTAssertTrue(card.isHidden, "Start closes the card")
+        }
+        start("Write the FAQ")
+        _ = await waitUntil(timeout: 8) { !card.isHidden }
+        XCTAssertFalse(card.isHidden)
+        XCTAssertEqual(card.task, "Write the FAQ")
+        XCTAssertEqual(card.agent, .claude)
+        XCTAssertTrue(card.startButton.isEnabled)
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty)
+
+        // Something typed in the card meanwhile stays.
+        panel.closeNewThreadCard()
+        start("Write the FAQ")
+        panel.openNewThreadCard()
+        card.taskField.stringValue = "Something else"
+        _ = await waitUntil(timeout: 1) { card.task != "Something else" }
+        XCTAssertEqual(card.task, "Something else")
+
+        // With room again, the same card starts it.
+        AgentPaneController.maxChats = most
+        start("Write the FAQ")
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 1 }
+        XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)
+        XCTAssertTrue(card.isHidden)
     }
 
     func testANewThreadFromPlusStartsUnderWorkingAndSearchFindsIt() async throws {

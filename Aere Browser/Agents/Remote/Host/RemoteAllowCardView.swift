@@ -56,6 +56,7 @@ final class RemoteAllowCardView: ScribbleDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     private func configure(_ button: ScribbleNSButton, _ title: String, _ identifier: String, _ style: ScribbleNSButton.Style, _ action: Selector) {
         button.title = title

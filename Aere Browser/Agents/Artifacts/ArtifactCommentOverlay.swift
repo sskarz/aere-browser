@@ -306,6 +306,7 @@ final class ArtifactCommentNoteView: FlippedDrawnView, NSTextFieldDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     @objc private func savePressed() { onSave?(field.stringValue) }

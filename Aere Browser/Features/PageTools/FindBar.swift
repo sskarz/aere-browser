@@ -75,6 +75,7 @@ final class FindBarView: ScribbleDrawnView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     func setCaseSensitive(_ on: Bool) {
         caseToggle.isCircled = on

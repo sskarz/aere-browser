@@ -992,6 +992,13 @@ final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
         refresh()
     }
 
+    func fill(_ kind: AgentPaneAgentKind, task: String) {
+        if agents.contains(kind) { agent = kind }
+        taskField.stringValue = task
+        taskField.currentEditor()?.selectedRange = NSRange(location: (task as NSString).length, length: 0)
+        refresh()
+    }
+
     var task: String { taskField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func refresh() {

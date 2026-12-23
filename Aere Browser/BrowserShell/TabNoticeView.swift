@@ -319,6 +319,7 @@ final class TabNoticeView: ScribbleDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     // Swallow clicks so the page underneath can't be used while a dialog is up.
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     /// A banner only takes clicks on its card; the rest of the page works as usual.
     override func hitTest(_ point: NSPoint) -> NSView? {
