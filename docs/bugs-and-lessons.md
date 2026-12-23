@@ -6256,3 +6256,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CodexAppServerClient.replay`, `AgentPaneChat.gapBeforeNextMessage`.
 - **Fix / Mitigation:** A message that follows another one of the agent's begins a new paragraph.
 - **Verification:** `AgentPaneUnitTests.testAReopenedCodexChatKeepsItsMessagesApart`, `AgentPaneQueueUnitTests.testTwoMessagesInARowAreTwoParagraphs`.
+
+### 2355. One ⌘Z by an agent emptied two fields (2026-12-22)
+- **Area:** Agents, driver (`type`, `fill`, `key`)
+- **Symptom:** In the beta 46 play-test OpenCode typed in one field, 14 s later in another, and pressed Meta+Z once: both were empty. Antigravity did the same and only the last one was undone.
+- **Root Cause:** `UndoManager` ends the step it opened by itself only after `NSApplication` has handled an event (`_handleEvent:` ends all open steps); a turn of the run loop isn't enough. An agent's keys go straight to the web view and its text through a script, so no event comes: everything it typed until the person clicked or pressed something was one step. With Antigravity the clicks on "Allow" came in between.
+- **Files / Symbols:** `AgentInput.endUndoStep`, `AgentDriver.typeInto`.
+- **Fix / Mitigation:** After each text it enters, the driver posts an event that does nothing; handling it ends the step. Calling `endUndoGrouping()` instead is wrong: until an event has come the manager believes its step is still open and raises on the next edit, the kind of exception that crashed Aere in lesson 2333 (six driver tests caught it). Lesson: what macOS does "per event" doesn't happen for input that never was an event; and test an agent feature without touching the app, because each click of yours repairs it.
+- **Verification:** `AgentDriverE2ETests.testMetaZTakesBackOneTypedFieldAtATime` (fails without the fix).
