@@ -1,0 +1,113 @@
+//
+//  AppModel.swift
+//  Aere Agents
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import Network
+import Observation
+import UIKit
+
+enum Page: Hashable {
+    case project(mac: UUID, UUID)
+    case chat(mac: UUID, project: UUID, UUID)
+    /// What the agent in this chat asks.
+    case ask(mac: UUID, project: UUID, UUID)
+
+    var mac: UUID {
+        switch self {
+        case .project(let mac, _), .chat(let mac, _, _), .ask(let mac, _, _): mac
+        }
+    }
+}
+
+enum Sheet: Identifiable, Hashable {
+    case setUp
+    /// Nil: the person picks the project.
+    case write(to: ProjectID?)
+    case macs
+    var id: Self { self }
+}
+
+struct ProjectID: Hashable {
+    var mac: UUID
+    var project: UUID
+}
+
+@Observable
+final class AppModel {
+    let macs: PhoneMacs
+    /// The pretend Mac, while the person looks around with it.
+    private(set) var demo: PhoneMacs?
+    var path: [Page] = []
+    var sheet: Sheet?
+
+    var shown: PhoneMacs { demo ?? macs }
+
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+    @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        let folder = URL.applicationSupportDirectory.appending(path: "Aere Agents", directoryHint: .isDirectory)
+        let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
+        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, name: UIDevice.current.name))
+        if UserDefaults.standard.bool(forKey: "demo") { demo = PhoneDemo.macs() }
+        Task { [weak self] in
+            var isFirst = true
+            for await _ in NWPathMonitor() {
+                // Wi-Fi to cellular, Tailscale on or off: the old lines are most likely dead.
+                if !isFirst { self?.shown.check() }
+                isFirst = false
+            }
+        }
+    }
+
+    // MARK: The app comes and goes
+
+    func wake() {
+        leaving?.cancel()
+        leaving = nil
+        endExtraTime()
+        shown.wake()
+    }
+
+    /// iOS stops the app a moment after this. What the person just pressed gets the time to arrive.
+    func leave() {
+        extraTime = UIApplication.shared.beginBackgroundTask { [weak self] in self?.left() }
+        leaving = Task { [weak self] in
+            await self?.shown.finishPresses(within: 20)
+            if !Task.isCancelled { self?.left() }
+        }
+    }
+
+    private func left() {
+        leaving?.cancel()
+        leaving = nil
+        shown.sleep()
+        endExtraTime()
+    }
+
+    private func endExtraTime() {
+        UIApplication.shared.endBackgroundTask(extraTime)
+        extraTime = .invalid
+    }
+
+    // MARK: Looking around first
+
+    func lookAround() {
+        path = []
+        demo = PhoneDemo.macs()
+        demo?.wake()
+    }
+
+    func stopLookingAround() {
+        path = []
+        demo?.sleep()
+        demo = nil
+        macs.wake()
+    }
+
+    func open(_ need: PhoneNeed) { path.append(.ask(mac: need.mac, project: need.project.id, need.thread.id)) }
+}

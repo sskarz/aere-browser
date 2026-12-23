@@ -17,6 +17,11 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         public var task: String
         /// The thread it became ("t3"; "…" while it starts).
         public var started: String?
+        public init(title: String, task: String, started: String? = nil) {
+            self.title = title
+            self.task = task
+            self.started = started
+        }
     }
 
     public struct Answered: Decodable, Equatable, Sendable {
@@ -24,6 +29,11 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         /// Empty and not skipped: an answer that is never shown.
         public var words: [String]
         public var isSkipped: Bool
+        public init(topic: String, words: [String], isSkipped: Bool) {
+            self.topic = topic
+            self.words = words
+            self.isSkipped = isSkipped
+        }
         public var line: String { isSkipped ? "Skipped" : words.isEmpty ? "Answered (not shown)" : words.joined(separator: ", ") }
     }
 

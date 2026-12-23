@@ -14,7 +14,7 @@ import Observation
 public final class PhoneMacs {
     public private(set) var links: [PhoneLink] = []
     @ObservationIgnored private let world: PhoneWorld
-    /// Nil: nothing is kept (previews).
+    /// Nil: nothing is kept.
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private var isAwake = false
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -25,6 +25,13 @@ public final class PhoneMacs {
         let macs = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? Self.decoder.decode([PhoneMac].self, from: $0) } ?? []
         links = macs.map { PhoneLink($0, world: world) }
         links.forEach(follow)
+    }
+
+    /// Not kept anywhere (`PhoneDemo`).
+    init(_ macs: [PhoneMac], world: PhoneWorld) {
+        file = nil
+        self.world = world
+        links = macs.map { PhoneLink($0, world: world) }
     }
 
     private static let encoder: JSONEncoder = {

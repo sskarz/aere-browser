@@ -1,0 +1,70 @@
+//
+//  AereAgentsApp.swift
+//  Aere Agents
+//
+//  (iPhone, 2026-12-23) Reading, writing to and answering the agents that work in Aere on the person's Macs
+//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens.
+//
+
+import AerePhoneKit
+import SwiftUI
+
+@main
+struct AereAgentsApp: App {
+    @State private var app = AppModel()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(app)
+                .fontDesign(.rounded)
+                .tint(.signal)
+        }
+        .onChange(of: phase, initial: true) { _, phase in
+            switch phase {
+            case .active: app.wake()
+            case .background: app.leave()
+            default: break
+            }
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var app = app
+        NavigationStack(path: $app.path) {
+            HomeScreen()
+                .navigationDestination(for: Page.self) { page in
+                    if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
+                }
+        }
+        .sheet(item: $app.sheet) { sheet in
+            Group {
+                switch sheet {
+                case .setUp: SetUpScreen()
+                case .write(let to): WriteScreen(to: to)
+                case .macs: MacsScreen()
+                }
+            }
+            .fontDesign(.rounded)
+            .tint(.signal)
+        }
+    }
+}
+
+private struct PageView: View {
+    let link: PhoneLink
+    let page: Page
+
+    var body: some View {
+        switch page {
+        case .project(_, let project): ProjectScreen(link: link, project: project)
+        case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
+        case .ask(_, let project, let chat): AskScreen(link: link, project: project, chat: chat)
+        }
+    }
+}
