@@ -571,7 +571,7 @@ extension MotionE2ETests {
         await go(to: b, in: second)
         let back = await waitUntil(timeout: 3) { webA.superview === container.primaryPane }
         XCTAssertTrue(back, "the first window has its page again")
-        XCTAssertFalse(webA.isKeptReady)
+        XCTAssertTrue(webA.shownWindow === browser.window)
         XCTAssertNil(second.rootView.container.keptPage)
         second.window?.close()
         // A new web view (the tab goes to an extension's page): in no window, like any background tab's.
