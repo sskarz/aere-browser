@@ -63,6 +63,28 @@ final class AereWebView: WKWebView {
 
     private static let escapeKeyCode: UInt16 = 53
 
+    // MARK: First view
+
+    /// A document has committed in this web view (never true for the empty one it starts with).
+    private(set) var hasCommittedPage = false
+    /// That document was in a window: WebKit then waits for the page's picture whenever the view comes back to a window
+    /// (`WebPageProxy::dispatchActivityStateChange`, `m_viewWasEverInWindow`), but not the first time. A new document
+    /// starts over: one from another site gets a new process, which has no picture yet.
+    private(set) var pageWasInWindow = false
+
+    func pageDidCommit() {
+        hasCommittedPage = true
+        pageWasInWindow = window != nil
+    }
+
+    /// The page leaves the window before it ever painted there: its next view is still a first one.
+    func pageLeavesUnpainted() { pageWasInWindow = false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, hasCommittedPage { pageWasInWindow = true }
+    }
+
     // MARK: Undo
 
     /// This page's own undo stack (WebKit registers a page's edits with its view's undo manager). A window's is shared by

@@ -16,7 +16,7 @@ not been tested.
 
 Measured: the page's own first paint comes at 87 ms (Chrome 72), but it is on screen at 152. The rest is the tab-switch
 blend: up to 80 ms of paint grace, then a 100 ms fade. A brand-new tab now skips the blend (from PR 229); a tab seen
-before, a restored tab and a sleeping tab keep it. Likely result: 100 to 110 ms.
+before, one loaded in the background, a restored tab and a sleeping tab keep it. Likely result: 100 to 110 ms.
 
 Look for: a flash of the empty card before the first paint, above all a white page under dark mode and the reverse.
 

@@ -1,20 +1,17 @@
 diff --git a/Aere Browser/BrowserShell/WebViewHostContainerView.swift b/Aere Browser/BrowserShell/WebViewHostContainerView.swift
-index 6c723b3..3b71eae 100644
+index 77c3119b..89a35fff 100644
 --- a/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
 +++ b/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
-@@ -99,9 +99,9 @@ final class WebViewHostContainerView: NSView {
-         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
-         // (Perf 2026-12) A brand-new tab lands at once, as in Safari and Chrome: holding it under the old page for the
-         // paint grace and then fading it in kept a fresh tab off screen ~60-80 ms longer than the page needed.
--        let freshTab = tab.map(isBrandNewTab) ?? false
-+        let freshTab = !PerfProbe.isOff("freshskip") && (tab.map(isBrandNewTab) ?? false)
-         if let tab { noteShown(tab) }
--        let outgoing = (suppressNextTabBlend || freshTab) ? nil : outgoingPageForBlend(to: tab)
-+        let outgoing = (suppressNextTabBlend || freshTab || PerfProbe.isOff("blend")) ? nil : outgoingPageForBlend(to: tab)
-         removeEasel()
-         showPrimary(tab)
-         if isTransitioning { paintBackdrop() }
-@@ -1191,9 +1191,11 @@ private final class CardClipView: ScribbleDrawnView {
+@@ -103,7 +103,7 @@ final class WebViewHostContainerView: NSView {
+         // the paint grace and then fading it in kept a fresh tab off screen ~60-80 ms longer than the page needed.
+         let page = FirstView(of: tab)
+         if page == .empty, primaryPane.hostedTab != nil { freshTabsShownWithoutBlend += 1 }
+-        var outgoing = (suppressNextTabBlend || page == .empty) ? nil : outgoingPageForBlend(to: tab)
++        var outgoing = (suppressNextTabBlend || (page == .empty && !PerfProbe.isOff("freshskip")) || PerfProbe.isOff("blend")) ? nil : outgoingPageForBlend(to: tab)
+         if outgoing != nil, let covering, covering.superview == nil {
+             outgoing = covering === tab?.contentView ? nil : covering
+         }
+@@ -1243,9 +1243,11 @@ private final class CardClipView: ScribbleDrawnView {
      override init(frame frameRect: NSRect) {
          super.init(frame: frameRect)
          wantsLayer = true
@@ -30,7 +27,7 @@ index 6c723b3..3b71eae 100644
  
      required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 diff --git a/Aere Browser/Engine/WebKitTabEngine.swift b/Aere Browser/Engine/WebKitTabEngine.swift
-index f7c26b7..3bd030d 100644
+index f7c26b78..3bd030d7 100644
 --- a/Aere Browser/Engine/WebKitTabEngine.swift	
 +++ b/Aere Browser/Engine/WebKitTabEngine.swift	
 @@ -276,6 +276,8 @@ final class WebKitTabEngine: TabEngine {
@@ -43,7 +40,7 @@ index f7c26b7..3bd030d 100644
          // (2026-12-10 round 2) Page web views let WebKit ask for every window a script opens: `createWebViewWith` decides
          // (a gesture opens it, else the site's pop-up answer; `PopupBlocker`), so a blocked one can be shown and a
 diff --git a/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift b/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift
-index d1e1063..4bfb8a0 100644
+index a607164d..cb281873 100644
 --- a/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift	
 +++ b/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift	
 @@ -323,7 +323,7 @@ nonisolated enum ExtendedCssEngine {
@@ -56,7 +53,7 @@ index d1e1063..4bfb8a0 100644
              guard !rule.isException else { return nil }
              if let style = rule.style, !isSafeStyleContent(style) { return nil }
 diff --git a/Aere Browser/Features/WebContent/WebContentServices.swift b/Aere Browser/Features/WebContent/WebContentServices.swift
-index 67c5c95..623c595 100644
+index 67c5c953..623c595b 100644
 --- a/Aere Browser/Features/WebContent/WebContentServices.swift	
 +++ b/Aere Browser/Features/WebContent/WebContentServices.swift	
 @@ -91,7 +91,7 @@ final class WebContentServices: WebContentConfigurator {

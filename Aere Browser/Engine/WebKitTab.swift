@@ -2010,6 +2010,7 @@ extension WebKitTab: WKNavigationDelegate {
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
+        (webView as? AereWebView)?.pageDidCommit()  // before the commit's waiters run
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.
         abandonHTTPAuth()
