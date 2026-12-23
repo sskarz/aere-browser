@@ -602,6 +602,8 @@ def cmd_premerge(args):
     def held(ident):
         return ident in out or ident.split("/")[0] in out
 
+    if args.seconds is None:
+        args.seconds = 85 if args.workers <= 3 else 70
     times = read_times()
     class_seconds, picked = defaultdict(float), []
 
@@ -752,9 +754,10 @@ def main():
     t = sub.add_parser("times")
     t.add_argument("bundles", nargs="+")
     m = sub.add_parser("premerge")
-    m.add_argument("--workers", type=int, default=3)
-    # 180 s less the unit tier (41 s), starting and collecting (about 27 s), and a margin for a busy Mac.
-    m.add_argument("--seconds", type=float, default=85)
+    m.add_argument("--workers", type=int, required=True)
+    # 180 s less the unit tier (41 s), starting and collecting (about 27 s), and a margin for a busy Mac: 85 s on up
+    # to 3 workers. 70 s above that: with more workers, a long class that starts late costs more of the time.
+    m.add_argument("--seconds", type=float)
     m.add_argument("--base", default="origin/main")
     args = p.parse_args()
 
