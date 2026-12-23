@@ -4,6 +4,7 @@
 //
 
 import AereAgentKit
+import AereAlertKit
 import AerePhoneKit
 import Foundation
 import Network
@@ -38,6 +39,9 @@ struct ProjectID: Hashable {
 
 @Observable
 final class AppModel {
+    /// One for the app: iOS starts it for an alert before there is a screen.
+    static let shared = AppModel()
+
     let macs: PhoneMacs
     /// The pretend Mac, while the person looks around with it.
     private(set) var demo: PhoneMacs?
@@ -49,10 +53,10 @@ final class AppModel {
     @ObservationIgnored private var leaving: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    init() {
+    private init() {
         let folder = URL.applicationSupportDirectory.appending(path: "Aere Agents", directoryHint: .isDirectory)
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
-        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, name: UIDevice.current.name))
+        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlerts.service, group: PhoneAlerts.accessGroup), name: UIDevice.current.name))
         if UserDefaults.standard.bool(forKey: "demo") { demo = PhoneDemo.macs() }
         #if DEBUG
         if let name = UserDefaults.standard.string(forKey: "page") { Task { await show(name) } }
@@ -131,6 +135,21 @@ final class AppModel {
         }
     }
     #endif
+
+    /// A tap on an alert. The page asks the Mac itself and says so if the question is over.
+    func open(_ alert: RemoteAlert?) {
+        if demo != nil { stopLookingAround() }
+        sheet = nil
+        guard let alert, let place = macs.place(of: alert) else { path = []; return }
+        path = [.ask(mac: place.link.id, project: place.project, place.chat)]
+    }
+
+    func isShowing(_ chat: UUID?) -> Bool {
+        switch path.last {
+        case .chat(_, _, let shown), .ask(_, _, let shown): shown == chat
+        case .project, nil: false
+        }
+    }
 
     func open(_ need: PhoneNeed) { path.append(.ask(mac: need.mac, project: need.project.id, need.thread.id)) }
 }

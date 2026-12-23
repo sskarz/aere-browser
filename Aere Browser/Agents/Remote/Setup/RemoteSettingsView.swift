@@ -171,7 +171,7 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     private static func text(_ device: RemoteAllowedDevice) -> String {
-        let kind = device.isPhone ? "iPhone. " : ""
+        let kind = device.isPhone ? "iPhone. " + (device.alerts == true ? "Gets alerts. " : "") : ""
         if RemoteHost.shared.isConnected(device.id) { return kind + "Connected now." }
         let date = (device.lastSeen ?? device.allowedAt).formatted(date: .abbreviated, time: .shortened)
         return kind + "Last here \(date)."

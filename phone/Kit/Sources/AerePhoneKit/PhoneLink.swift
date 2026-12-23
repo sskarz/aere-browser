@@ -12,6 +12,7 @@
 //
 
 import AereAgentKit
+import AereAlertKit
 import Foundation
 import Observation
 
@@ -20,13 +21,16 @@ public struct PhoneWorld: Sendable {
     public var keys: any PhoneKeys
     /// How this phone is called on the Macs.
     public var name: String
+    /// What alerts open with. Apart from `keys`: the part of the app that reads alerts gets these only.
+    public var alertKeys: any PhoneKeys
     public var pipe: @Sendable (PhoneRoute, Data) -> any PhonePipe
     /// How long a second of waiting takes.
     public var second: Double
 
-    public init(keys: any PhoneKeys, name: String, second: Double = 1,
+    public init(keys: any PhoneKeys, alertKeys: any PhoneKeys = InMemoryPhoneKeys(), name: String, second: Double = 1,
                 pipe: @escaping @Sendable (PhoneRoute, Data) -> any PhonePipe = { PhoneSSHPipe($0, key: $1) }) {
         self.keys = keys
+        self.alertKeys = alertKeys
         self.name = name
         self.second = second
         self.pipe = pipe
@@ -77,6 +81,11 @@ public final class PhoneLink: Identifiable {
     public private(set) var outgoing: [Outgoing] = []
     /// That Mac took this phone's own key: from now on it is one of the person's Macs. False only while it is being set up.
     public private(set) var isAdded: Bool
+
+    /// Whether that Mac can tell this phone when an agent needs the person. Nil: it hasn't said (an Aere from before that).
+    public var canAlert: Bool? { offer?.isPossible }
+    private var offer: RemoteAlertOffer?
+    public var hasAlerts: Bool { mac.alertKey != nil }
 
     /// Something worth keeping changed (`mac`).
     @ObservationIgnored var onKeep: (() -> Void)?
@@ -362,6 +371,7 @@ public final class PhoneLink: Identifiable {
         isAdded = true
         drop { if case .register = $0 { true } else { false } }
         onAdded?()
+        if let offer { take(offer) }
     }
 
     private func stopSettingUp(_ problem: String) {
@@ -400,6 +410,7 @@ public final class PhoneLink: Identifiable {
             chats[key] = nil
             gone.insert(key)
         case .done(let id, let problem): finish(id, problem)
+        case .alerts(let offer): take(offer)
         case .port, .pong: break
         case .ended(let why): stop(.init(why))
         }
@@ -436,6 +447,30 @@ public final class PhoneLink: Identifiable {
 
     /// The person looked at what it did last.
     public func saySeen(_ chat: UUID) { if chats[chat]?.state.isUnseen == true { ask(.seen(chat: chat)) } }
+
+    // MARK: Alerts
+
+    private func take(_ offer: RemoteAlertOffer) {
+        self.offer = offer
+        // While it is being set up nothing of it is kept (`keepKey`).
+        guard isAdded else { return }
+        let key = offer.isPossible ? offer.key : nil
+        if let key, !world.alertKeys.save(key.secret, as: key.name) { return }
+        guard key?.name != mac.alertKey else { return }
+        forgetAlerts()
+        mac.alertKey = key?.name
+        onKeep?()
+    }
+
+    func forgetAlerts() {
+        if let old = mac.alertKey { world.alertKeys.remove(old) }
+        mac.alertKey = nil
+    }
+
+    /// `account`: whose iCloud this phone uses (`RemoteAlertAccount.word`). Returns why not, in words.
+    public func setAlerts(_ on: Bool, account: String?) async -> String? { await press { .alerts(id: $0, on: on, account: account) } }
+    /// One alert in a few seconds.
+    public func tryAlert() async -> String? { await press { .tryAlert(id: $0) } }
 
     // MARK: Presses
 

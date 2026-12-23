@@ -91,6 +91,11 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case move(id: String, chat: UUID, request: String, back: Bool)
     /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
     case register(id: String, key: String)
+    /// (A phone) Tell it, or not any more, when an agent needs the person while the app is closed. `account`: whose iCloud the phone
+    /// uses (`RemoteAlertAccount`), since an alert only gets to the same person's. Only after `RemoteEvent.alerts` said it is possible.
+    case alerts(id: String, on: Bool, account: String?)
+    /// (A phone) One alert in a few seconds, to see that they arrive.
+    case tryAlert(id: String)
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
     case ping
@@ -99,7 +104,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _): id
+             .register(let id, _), .alerts(let id, _, _), .tryAlert(let id): id
         case .watch, .unwatch, .seen, .port, .ping: nil
         }
     }
@@ -133,6 +138,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
     case port(stream: Int, RemotePortMessage)
+    case alerts(RemoteAlertOffer)
     case pong
     /// The host ends the connection and says why; the client doesn't connect again by itself for these.
     case ended(RemoteEnding)

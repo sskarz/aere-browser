@@ -31,6 +31,7 @@ struct HomeScreen: View {
                     }
                 }
                 if app.demo != nil { DemoNote() }
+                AlertOffer()
                 ForEach(macs.needs) { need in
                     NeedCard(caption: need.thread.question == nil ? "\(need.project.name), needs you" : "\(need.project.name), asks you",
                              title: [need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", "), line: need.thread.line) { app.open(need) }

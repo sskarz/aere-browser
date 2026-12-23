@@ -1054,6 +1054,76 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [true])
     }
 
+    /// Instead of iCloud.
+    final class AlertCarrier: RemoteAlertCarrier {
+        var sent: [String: Data] = [:]
+        var taken: [String] = []
+        var cleaned: [String] = []
+        func account() async -> Result<String, RemoteAlertProblem> { .success("me") }
+        func send(_ data: Data, id: String) async { sent[id] = data }
+        func withdraw(_ ids: [String]) async { taken += ids }
+        func withdrawAll(startingWith prefix: String) async { cleaned.append(prefix) }
+    }
+
+    /// (iPhone) An agent waits and nobody is at the Mac: the phone that asked for it is told, once, in words only it can read, and
+    /// the alert goes with the question.
+    func testAPhoneIsToldThatAnAgentWaits() async throws {
+        let (_, _, _, space, coordinator, _) = try await machinesRig()
+        let carrier = AlertCarrier(), alerts = RemoteHostAlerts.shared
+        alerts.carrier = carrier
+        var isHere = false
+        alerts.isPersonHere = { isHere }
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(RemoteHost.shared.asking).code)
+        var offers: [RemoteAlertOffer] { phone.events.compactMap { if case .alerts(let offer) = $0 { offer } else { nil } } }
+        _ = await waitUntil(timeout: 5) { !offers.isEmpty }
+        XCTAssertEqual(offers, [RemoteAlertOffer(isPossible: true)], "off until the person wants them")
+
+        phone.ask(.alerts(id: "other", on: true, account: "someone else"))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "other") != nil }
+        XCTAssertNotNil(phone.answer(to: "other") ?? nil, "they would never arrive")
+        phone.ask(.alerts(id: "on", on: true, account: "me"))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "on") != nil && carrier.cleaned.count == 1 }
+        XCTAssertEqual(phone.answer(to: "on"), .some(nil))
+        let key = try XCTUnwrap(offers.last?.key)
+
+        isHere = true
+        XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
+        let start = Date()
+        alerts.look(now: start)
+        alerts.look(now: start.addingTimeInterval(30))
+        await alerts.settled()
+        XCTAssertEqual(carrier.sent.count, 0, "the person is at this Mac and sees it")
+        isHere = false
+        alerts.look(now: start.addingTimeInterval(31))
+        alerts.look(now: start.addingTimeInterval(40))
+        await alerts.settled()
+        XCTAssertEqual(carrier.sent.count, 1)
+        let (id, data) = try XCTUnwrap(carrier.sent.first)
+        XCTAssertTrue(id.hasPrefix(try XCTUnwrap(carrier.cleaned.first)))
+        let copies = try XCTUnwrap(RemoteSealedAlert(data)).copies
+        let alert = try XCTUnwrap(copies[key.name].flatMap { key.open($0, id: id) })
+        XCTAssertEqual(alert.project, space)
+        XCTAssertEqual(alert.chat, coordinator.projectKey)
+        XCTAssertEqual(alert.ask, coordinator.pendingPermission?.id)
+        XCTAssertTrue(alert.line.hasPrefix("Wants to "), alert.line)
+
+        phone.ask(.answer(id: "no", chat: coordinator.projectKey, request: try XCTUnwrap(alert.ask), option: try XCTUnwrap(alert.deny), words: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && !carrier.taken.isEmpty }
+        XCTAssertEqual(carrier.taken, [id])
+
+        // Removed here: nothing more goes to it.
+        RemoteHost.shared.remove(try XCTUnwrap(RemoteHost.shared.devices.first).id)
+        XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
+        alerts.look(now: Date().addingTimeInterval(1000))
+        await alerts.settled()
+        XCTAssertEqual(carrier.sent.count, 1)
+    }
+
     /// (iPhone) The code for the phone's camera is the link itself.
     func testTheSetupCodeReadsAsTheLink() throws {
         let text = "aere-setup:" + String(repeating: "aB3-_", count: 130)

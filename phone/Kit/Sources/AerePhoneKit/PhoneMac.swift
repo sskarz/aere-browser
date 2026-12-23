@@ -18,6 +18,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     public var projects: [RemoteProject]
     /// When that was last true.
     public var seen: Date?
+    /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.
+    public var alertKey: String?
 
     public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute, projects: [RemoteProject] = [], seen: Date? = nil) {
         self.id = id

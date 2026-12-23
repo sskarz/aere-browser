@@ -603,4 +603,53 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertTrue(RemoteTrouble.unreachable.triesAgain)
         XCTAssertFalse(RemoteTrouble.keyRefused.triesAgain)
     }
+
+    // MARK: Alerts for a phone
+
+    func testAnAlertOpensOnlyForItsPhoneAndUnderItsName() throws {
+        let mac = RemoteIdentity(), alert = RemoteAlert(host: mac.id, title: "t3, Grid", line: "Wants to run: ls", at: Date(timeIntervalSince1970: 5))
+        let mine = mac.alertKey(for: "phone"), other = mac.alertKey(for: "other")
+        XCTAssertEqual(mine, mac.alertKey(for: "phone"), "the same every time")
+        XCTAssertNotEqual(mine.name, other.name)
+        XCTAssertNotEqual(mine, RemoteIdentity().alertKey(for: "phone"))
+        let sealed = try XCTUnwrap(mine.seal(alert, id: "a"))
+        XCTAssertEqual(mine.open(sealed, id: "a"), alert)
+        XCTAssertNil(mine.open(sealed, id: "b"))
+        XCTAssertNil(other.open(sealed, id: "a"))
+        var longer = alert
+        longer.line += " -la /tmp"
+        XCTAssertEqual(mine.seal(longer, id: "a")?.count, sealed.count, "its length doesn't say what it is")
+        let both = try XCTUnwrap(RemoteSealedAlert(RemoteSealedAlert(alert, id: "a", for: [mine, other]).data))
+        XCTAssertEqual(Set(both.copies.keys), [mine.name, other.name])
+        XCTAssertFalse(String(decoding: both.data, as: UTF8.self).contains("Grid"))
+        XCTAssertNil(RemoteSealedAlert(Data("no".utf8)))
+    }
+
+    func testAnAlertWaitsForAPersonWhoIsThereAndGoesWithItsQuestion() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+        var plan = RemoteAlertPlan(prefix: "m-")
+        XCTAssertEqual(plan.update(waiting: ["a"], seen: [], now: at(0)), .init(next: at(10)), "many are answered at once")
+        let sent = plan.update(waiting: ["a", "b"], seen: ["b"], now: at(10))
+        XCTAssertEqual(Array(sent.send.keys), ["a"])
+        XCTAssertTrue(sent.send["a"]!.hasPrefix("m-"))
+        XCTAssertEqual(sent.next, at(25), "looks whether they are still there")
+        XCTAssertEqual(plan.update(waiting: ["a", "b"], seen: ["b"], now: at(25)).send, [:], "each once")
+        XCTAssertEqual(Array(plan.update(waiting: ["a", "b"], seen: [], now: at(30)).send.keys), ["b"], "they left")
+        XCTAssertEqual(plan.update(waiting: ["b"], seen: [], now: at(31)).withdraw, [sent.send["a"]!])
+        _ = plan.update(waiting: ["b", "c"], seen: ["c"], now: at(40))
+        XCTAssertEqual(Array(plan.update(waiting: ["b", "c"], seen: ["c"], now: at(160)).send.keys), ["c"], "there, but not looking")
+        XCTAssertEqual(plan.update(waiting: [], seen: [], now: at(161)).withdraw.count, 2)
+        XCTAssertEqual(plan.update(waiting: [], seen: [], now: at(162)), .init())
+    }
+
+    func testAnAgentThatAsksAndAsksDoesntRingAllNight() {
+        let start = Date(timeIntervalSince1970: 1_000_000), many = Set((0..<100).map { "\($0)" })
+        var plan = RemoteAlertPlan(prefix: "")
+        _ = plan.update(waiting: many, seen: [], now: start)
+        let step = plan.update(waiting: many, seen: [], now: start.addingTimeInterval(10))
+        XCTAssertEqual(step.send.count, RemoteAlertPlan.mostPerHour)
+        XCTAssertEqual(step.next, start.addingTimeInterval(3610))
+        XCTAssertEqual(plan.update(waiting: many, seen: [], now: start.addingTimeInterval(3610)).send.count, RemoteAlertPlan.mostPerHour)
+    }
 }

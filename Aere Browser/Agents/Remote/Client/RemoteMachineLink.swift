@@ -397,7 +397,8 @@ final class RemoteMachineLink {
             noteChat(key, change: nil)
         case .done(let id, let problem): finish(id, problem)
         case .port(let stream, let message): RemotePages.shared.hear(message, on: stream, of: id)
-        case .pong: break
+        // For phones only.
+        case .alerts, .pong: break
         case .ended(let why): stop(.init(why))
         }
     }

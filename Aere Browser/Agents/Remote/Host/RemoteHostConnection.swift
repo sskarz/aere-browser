@@ -109,7 +109,7 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
-        case .send, .answer, .card, .move, .register:
+        case .send, .answer, .card, .move, .register, .alerts, .tryAlert:
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
@@ -141,7 +141,14 @@ final class RemoteHostConnection {
         self.isPhone = isPhone
         sendLine(RemoteWire.line(RemoteGreeting.welcome(app: RemoteMac.appVersion)))
         show(RemoteHostChats.projects())
+        if isPhone { offerAlerts() }
         host?.followPullStates()
+    }
+
+    /// Whether this phone gets alerts, and what it opens them with.
+    func offerAlerts() {
+        guard isPhone, let device else { return }
+        send(.alerts(RemoteHostAlerts.shared.offer(to: device, from: identity)))
     }
 
     func refuse(_ why: RemoteRefusal) {

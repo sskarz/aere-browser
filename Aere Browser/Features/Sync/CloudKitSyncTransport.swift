@@ -240,13 +240,15 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
                 owner.transportCloudIsGone(deletion.reason == .encryptedDataReset ? .reset : .deleted)
             }
         case .fetchedRecordZoneChanges(let changes):
-            owner.transportReceived(changes.modifications.map { Self.read($0.record) })
+            // Alerts for the person's phones lie in a zone beside it (`RemoteAlertCloud`).
+            let name = Self.zoneID.zoneName
+            owner.transportReceived(changes.modifications.map(\.record).filter { $0.recordID.zoneID.zoneName == name }.map(Self.read))
             // Aere marks a record as deleted and keeps it, so nothing deletes one. If something did, this Mac's goes back.
-            let gone = changes.deletions.map(\.recordID.recordName)
+            let gone = changes.deletions.map(\.recordID).filter { $0.zoneID.zoneName == name }.map(\.recordName)
             if !gone.isEmpty { owner.transportMissing(gone) }
         case .willFetchChanges: isFetchIncomplete = false
         case .didFetchRecordZoneChanges(let fetched):
-            if let error = fetched.error, error.code != .zoneNotFound, error.code != .userDeletedZone { isFetchIncomplete = true }
+            if let error = fetched.error, fetched.zoneID.zoneName == Self.zoneID.zoneName, error.code != .zoneNotFound, error.code != .userDeletedZone { isFetchIncomplete = true }
         case .didFetchChanges:
             if !isFetchIncomplete { owner.transportIsUpToDate() }
         case .sentRecordZoneChanges(let sent):

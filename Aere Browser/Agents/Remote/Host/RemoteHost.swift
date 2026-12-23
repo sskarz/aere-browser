@@ -24,6 +24,8 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     var voucher: String?
     /// `RemoteDeviceKind`. Nil: a Mac.
     var kind: String?
+    /// It is told when an agent needs the person (`RemoteHostAlerts`).
+    var alerts: Bool?
 
     var isPhone: Bool { kind != nil && kind != RemoteDeviceKind.mac.rawValue }
 }
@@ -88,6 +90,7 @@ final class RemoteHost {
             RemoteSetupHost.shared.withdrawLink()
         }
         RemoteAwake.shared.follow()
+        RemoteHostAlerts.shared.follow()
         changed()
     }
 
@@ -95,8 +98,9 @@ final class RemoteHost {
         defaults.data(forKey: Self.devicesKey).flatMap { try? JSONDecoder().decode([RemoteAllowedDevice].self, from: $0) } ?? []
     }
 
-    private func setDevices(_ devices: [RemoteAllowedDevice]) {
+    func setDevices(_ devices: [RemoteAllowedDevice]) {
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.devicesKey)
+        RemoteHostAlerts.shared.follow()
         changed()
     }
 
@@ -394,6 +398,7 @@ final class RemoteHost {
 
     func resetForTests() {
         settle()
+        RemoteHostAlerts.shared.resetForTests()
         for connection in connections { connection.end(.quitting) }
         connections = []
         followPullStates()

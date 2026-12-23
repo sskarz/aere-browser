@@ -1,6 +1,6 @@
 //
 //  PhoneKeys.swift
-//  AerePhoneKit
+//  AereAlertKit
 //
 //  (iPhone, 2026-12-23) The phone's secrets: who it is (`RemoteIdentity`) and one SSH key for each Mac. In the iPhone's
 //  keychain, for this phone only: not in a backup, not in iCloud. A phone restored from a backup is set up again.
@@ -49,11 +49,18 @@ public final class InMemoryPhoneKeys: PhoneKeys, @unchecked Sendable {
 #if canImport(Security)
 public final class KeychainPhoneKeys: PhoneKeys {
     private let service: String
-    public init(service: String) { self.service = service }
+    private let group: String?
+    /// `group`: shared with the app's extensions. Nil: the app's own, the first in its entitlements.
+    public init(service: String, group: String? = nil) {
+        self.service = service
+        self.group = group
+    }
 
     private func query(_ name: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name,
-         kSecAttrSynchronizable as String: false, kSecUseDataProtectionKeychain as String: true]
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name,
+                                    kSecAttrSynchronizable as String: false, kSecUseDataProtectionKeychain as String: true]
+        if let group { query[kSecAttrAccessGroup as String] = group }
+        return query
     }
 
     public func secret(_ name: String) -> Result<Data?, PhoneKeysProblem> {

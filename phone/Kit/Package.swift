@@ -18,7 +18,9 @@ let macSettings: [SwiftSetting] = [
 let package = Package(
     name: "AerePhoneKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
-    products: [.library(name: "AerePhoneKit", targets: ["AerePhoneKit", "AereAgentKit"])],
+    products: [.library(name: "AerePhoneKit", targets: ["AerePhoneKit", "AereAlertKit", "AereAgentKit"]),
+               // The notification extension: opening an alert, and nothing else.
+               .library(name: "AereAlertKit", targets: ["AereAlertKit", "AereAgentKit"])],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
         .package(url: "https://github.com/apple/swift-nio-ssh.git", .upToNextMinor(from: "0.15.5")),
@@ -29,9 +31,11 @@ let package = Package(
         .target(name: "AereAgentKit",
                 dependencies: [.product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))],
                 swiftSettings: macSettings),
+        .target(name: "AereAlertKit", dependencies: ["AereAgentKit"]),
         .target(name: "AerePhoneKit",
                 dependencies: [
                     "AereAgentKit",
+                    "AereAlertKit",
                     .product(name: "NIOSSH", package: "swift-nio-ssh"),
                     .product(name: "NIOCore", package: "swift-nio"),
                     .product(name: "NIOFoundationCompat", package: "swift-nio"),
@@ -41,6 +45,6 @@ let package = Package(
                 ]),
         // Without the main actor as the default: XCTest on Linux has none.
         .testTarget(name: "AereAgentKitTests", dependencies: ["AereAgentKit"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "AerePhoneKitTests", dependencies: ["AerePhoneKit"]),
+        .testTarget(name: "AerePhoneKitTests", dependencies: ["AerePhoneKit", "AereAlertKit"]),
     ]
 )

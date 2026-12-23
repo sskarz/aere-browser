@@ -5,7 +5,7 @@ browser, no tabs. The work stays on the Mac. There is no Aere account and no Aer
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
 
 **State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`
-until the app is on TestFlight. Not there yet: alerts, photos and files, chats outside projects, an iPad layout.
+until the app is on TestFlight. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
 
 ## What the person sees
 
@@ -15,6 +15,7 @@ until the app is on TestFlight. Not there yet: alerts, photos and files, chats o
 | A project (`ProjectScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
 | A question (`AskScreen`) | The exact command or change, who asks and why. Allow Once needs Face ID or the passcode |
+| An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | Set up (`SetUpScreen`) | Scan the code on the Mac, or paste its setup link; six digits; Allow on the Mac |
 
 "Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
@@ -54,11 +55,45 @@ And in the app:
 - **Aere's cards** come as JSON of the Mac app's own type; `RemoteCard` reads the kinds a phone draws, and the words stand in for
   any other.
 
+## Alerts
+
+    Mac: an agent waits ─▶ sealed record in the person's own iCloud ─▶ Apple's push ─▶ the phone's extension opens it
+
+- **When** (`RemoteAlertPlan`): a question in a project waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
+  another device. Once for each question, at most 40 an hour, none from a muted project.
+- **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
+  over its own line (`RemoteAlertKey`), so iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
+  extension puts the words in, and without them those stay.
+- **Over**: the Mac deletes the record when the question is answered. The phone hears that quietly, when iOS lets it, and takes the alert
+  away; opening the app does the same. At its next start Aere deletes what a quit left behind.
+- **Don't Allow** works from the lock screen: the app gets about 20 seconds in the background to reach the Mac, and says so when it
+  couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID.
+- **Both must use the same Apple Account.** They compare a word made from it before alerts are turned on, since otherwise none would
+  ever arrive.
+- **On**: per Mac in Your Macs on the phone, with "Try It". The Mac lists it under Settings, Your Machines.
+- The keys for alerts are in a keychain group of their own. The extension can read those, not the keys to the Macs.
+
+It uses Sync's iCloud container (`iCloud.com.sanskarthapa.Aere-Browser`, a zone `Alerts`), because that one is set up and its entitlement is
+in the Mac app already; Sync passes over that zone. A build without it (docs/development.md, "Sync") tells the phone that it can't send any.
+
+Before a release:
+
+1. The App IDs `com.sanskarthapa.Aere-Agents` and `com.sanskarthapa.Aere-Agents.Alert` get iCloud with that container; the first one Push Notifications too.
+2. A Dev Mac and a phone built from Xcode turn alerts on once. That makes the record type `AereAlert` and both subscriptions in Development.
+   Production refuses subscriptions that were never in Development.
+3. Deploy the schema. It can't be taken back.
+
+Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
+Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
+relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
+
 ## Code
 
 | Part | Where |
 |---|---|
 | The screens | `phone/Aere Agents/`, project `phone/Aere Agents.xcodeproj` |
+| The words of an alert | `phone/Aere Alert/` (an extension), `phone/Kit/Sources/AereAlertKit/` |
+| Sending alerts, on the Mac | `RemoteHostAlerts`, `RemoteAlertCloud` in `Aere Browser/Agents/Remote/Host/` |
 | The line, the state, the texts (no screens; builds on Linux) | `phone/Kit/Sources/AerePhoneKit/` |
 | Protocol and handshake, shared with the Mac | `Aere AgentKit/Remote/` and `AgentChatQuestion.swift`, linked into `phone/Kit/Sources/AereAgentKit/` |
 | Markdown of a chat, shared | `Aere Browser/Agents/Pane/UI/AgentPaneMarkdownParser.swift`, linked too |

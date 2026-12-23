@@ -8,6 +8,7 @@
 //
 
 import AereAgentKit
+import AereAlertKit
 import Foundation
 
 public final class PhoneDemo: @unchecked Sendable {

@@ -1,6 +1,7 @@
 //  A Mac for the tests: the app's real host side of the handshake and the real wire, without a network.
 
 import AereAgentKit
+import AereAlertKit
 @testable import AerePhoneKit
 import Foundation
 
@@ -18,11 +19,14 @@ final class FakeMac: @unchecked Sendable {
         var isMute = false
         var projects: [RemoteProject] = []
         var chats: [UUID: RemoteChat] = [:]
+        /// Nil: an Aere from before alerts.
+        var offer: RemoteAlertOffer? = nil
     }
 
     let identity = RemoteIdentity()
     let hostKey = RemoteSSHKey()
     let setupKey = RemoteSSHKey()
+    let alertKeys = InMemoryPhoneKeys()
     private let lock = NSRecursiveLock()
     private var kept = Rules()
     private var heard: [RemoteRequest] = []
@@ -47,7 +51,7 @@ final class FakeMac: @unchecked Sendable {
     }
 
     func world(_ keys: any PhoneKeys = InMemoryPhoneKeys(), second: Double = 0.02) -> PhoneWorld {
-        PhoneWorld(keys: keys, name: "iPhone", second: second) { [self] _, key in open(key) }
+        PhoneWorld(keys: keys, alertKeys: alertKeys, name: "iPhone", second: second) { [self] _, key in open(key) }
     }
 
     private func open(_ key: Data) -> Line {
@@ -77,6 +81,10 @@ final class FakeMac: @unchecked Sendable {
                 if done[id] == nil {
                     actions.append(id)
                     if case .register(_, let key) = request { kept.keys = [key] }
+                    if case .alerts(_, let on, _) = request {
+                        kept.offer?.key = on ? identity.alertKey(for: "phone") : nil
+                        kept.offer.map { line.send(.alerts($0)) }
+                    }
                     done[id] = .some(nil)
                 }
                 if !kept.isMute { line.send(.done(id: id, problem: done[id] ?? nil)) }
@@ -125,6 +133,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects)))
+                    mac.kept.offer.map { send(.alerts($0)) }
                 }
             }
         }

@@ -19,13 +19,16 @@ struct MacsScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(app.macs.links) { link in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(link.name).bold()
-                                Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(link.name).bold()
+                                    Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Button("Remove") { removing = link }.buttonStyle(.inkSmall)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Remove") { removing = link }.buttonStyle(.inkSmall)
+                            AlertSwitch(link: link)
                         }
                         .padding(14)
                         .paperCard(.line)

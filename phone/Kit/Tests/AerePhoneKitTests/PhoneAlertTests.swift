@@ -1,0 +1,129 @@
+import AereAgentKit
+import AereAlertKit
+@testable import AerePhoneKit
+import Foundation
+import XCTest
+
+final class PhoneAlertTests: XCTestCase {
+    @MainActor private func wait(_ what: String, _ isSo: () -> Bool, line: UInt = #line) async {
+        let end = Date().addingTimeInterval(5)
+        while !isSo() {
+            guard Date() < end else { return XCTFail("never: \(what)", line: line) }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private let chat = UUID(), project = UUID()
+    private func site(_ question: String?) -> RemoteProject {
+        RemoteProject(id: project, name: "Site", threads: [RemoteThread(id: chat, title: "Grid", agent: "claude", agentName: "Claude Code",
+                                                                        group: question == nil ? "working" : "needsYou", question: question.map { "\(chat.uuidString)|\($0)" })])
+    }
+
+    @MainActor private func macs(_ mac: FakeMac) throws -> PhoneMacs {
+        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: kept.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try JSONEncoder().encode([kept]).write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return PhoneMacs(file: file, world: mac.world(keys))
+    }
+
+    private func alert(_ mac: FakeMac, ask: String = "perm-1", deny: String? = "no") -> RemoteAlert {
+        RemoteAlert(host: mac.identity.id, title: "t4, Grid", line: "Wants to run: ls", project: project, chat: chat, ask: ask, deny: deny)
+    }
+
+    /// Off, on, an alert that opens, off again: then its key is gone.
+    @MainActor func testAlertsAreTurnedOnAndOff() async throws {
+        let mac = FakeMac()
+        mac[\.offer] = RemoteAlertOffer(isPossible: true)
+        let macs = try macs(mac), link = macs.links[0]
+        XCTAssertNil(link.canAlert)
+        macs.wake()
+        await wait("an offer") { link.canAlert == true }
+        XCTAssertFalse(link.hasAlerts)
+
+        let problem = await link.setAlerts(true, account: "a")
+        XCTAssertNil(problem)
+        XCTAssertTrue(link.hasAlerts)
+        let sent = alert(mac), sealed = RemoteSealedAlert(sent, id: "x-1", for: [mac.identity.alertKey(for: "other"), mac.identity.alertKey(for: "phone")]).data
+        let read = try XCTUnwrap(PhoneAlerts.open(sealed, id: "x-1", keys: mac.alertKeys))
+        XCTAssertEqual(read.line, sent.line)
+        let info = PhoneAlerts.note(read, id: "x-1", in: ["ck": 1])
+        XCTAssertEqual(PhoneAlerts.alert(in: info), read)
+        XCTAssertEqual(PhoneAlerts.id(in: info), "x-1")
+        XCTAssertEqual(info.count, 3, "what came with it stays")
+        XCTAssertNil(PhoneAlerts.open(sealed, id: "x-2", keys: mac.alertKeys))
+
+        let off = await link.setAlerts(false, account: nil)
+        XCTAssertNil(off)
+        XCTAssertFalse(link.hasAlerts)
+        XCTAssertNil(PhoneAlerts.open(sealed, id: "x-1", keys: mac.alertKeys))
+    }
+
+    @MainActor func testAnAereWithoutAlertsSaysNothing() async throws {
+        let mac = FakeMac(), macs = try macs(mac)
+        macs.wake()
+        await wait("on") { macs.links[0].isFresh }
+        XCTAssertNil(macs.links[0].canAlert)
+    }
+
+    /// Set up again while its alerts are on: the Mac says so before the new entry is in the list.
+    @MainActor func testAlertsStayOnWhenAMacIsSetUpAgain() async throws {
+        let mac = FakeMac()
+        mac[\.offer] = RemoteAlertOffer(isPossible: true, key: mac.identity.alertKey(for: "phone"))
+        let macs = try macs(mac)
+        macs.wake()
+        await wait("alerts") { macs.links[0].hasAlerts }
+        mac[\.keys].insert(mac.setupKey.publicLine)
+        let again = try macs.setUp(mac.link.text).get()
+        await wait("added") { again.isAdded }
+        XCTAssertEqual(macs.links.count, 1)
+        XCTAssertTrue(again.hasAlerts)
+        XCTAssertEqual(mac.alertKeys.secret(try XCTUnwrap(again.mac.alertKey)), .success(mac.identity.alertKey(for: "phone").secret))
+        macs.remove(again)
+        XCTAssertEqual(mac.alertKeys.secret(mac.identity.alertKey(for: "phone").name), .success(nil))
+    }
+
+    // MARK: Don't Allow on the lock screen
+
+    @MainActor func testNoIsSaidWithTheAppClosed() async throws {
+        let mac = FakeMac(), macs = try macs(mac)
+        let problem = await macs.decline(alert(mac), within: 5)
+        XCTAssertNil(problem)
+        guard case .answer(_, let to, "perm-1", "no", nil)? = mac.requests.last(where: { $0.pressID != nil }) else { return XCTFail("\(mac.requests)") }
+        XCTAssertEqual(to, chat)
+        XCTAssertEqual(macs.links[0].state, .off, "nothing stays open behind a closed app")
+    }
+
+    @MainActor func testNoThatDoesntArriveSaysSo() async throws {
+        let mac = FakeMac(), macs = try macs(mac)
+        mac[\.reachable] = false
+        let unreached = await macs.decline(alert(mac), within: 0.3)
+        XCTAssertEqual(unreached, "Mac mini couldn\u{2019}t be reached, so it still waits.")
+        mac[\.reachable] = true
+        mac[\.isMute] = true
+        let mute = await macs.decline(alert(mac), within: 0.5)
+        XCTAssertNotNil(mute)
+        XCTAssertEqual(macs.links[0].state, .off)
+        let noNo = await macs.decline(alert(mac, deny: nil), within: 0.3)
+        XCTAssertNotNil(noNo)
+        let stranger = await macs.decline(RemoteAlert(host: "x", title: "", line: "", chat: chat, ask: "a", deny: "no"), within: 0.3)
+        XCTAssertNotNil(stranger)
+    }
+
+    @MainActor func testAnAlertGoesWhenItsQuestionIsOver() async throws {
+        let mac = FakeMac(), macs = try macs(mac)
+        mac[\.projects] = [site("perm-1")]
+        XCTAssertFalse(macs.isOver(alert(mac)), "not known before that Mac was asked")
+        macs.wake()
+        await wait("on") { macs.links[0].isFresh }
+        XCTAssertFalse(macs.isOver(alert(mac)))
+        XCTAssertTrue(macs.isOver(alert(mac, ask: "perm-2")))
+        XCTAssertEqual(macs.place(of: alert(mac))?.chat, chat)
+        mac.send(.projects(RemoteProjects([site(nil)])))
+        await wait("over") { macs.isOver(alert(mac)) }
+    }
+}

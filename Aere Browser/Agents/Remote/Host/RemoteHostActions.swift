@@ -48,6 +48,8 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
+        case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
+        case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
         case .watch, .unwatch, .seen, .port, .ping: return nil
         }
     }

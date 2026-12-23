@@ -7,6 +7,7 @@
 //
 
 import AereAgentKit
+import AereAlertKit
 import Foundation
 import Observation
 
@@ -22,6 +23,8 @@ public final class PhoneMacs {
     /// What was kept couldn't be read (a newer version wrote it?): it isn't written over until a Mac is added.
     @ObservationIgnored private var isUnread = false
     private var all: [PhoneLink] { links + [newcomer].compactMap { link in link.flatMap { new in links.contains { $0 === new } ? nil : new } } }
+    /// Those a No is on its way to (`decline`): iOS starts the app for it without a screen, which looks as if it left.
+    @ObservationIgnored private var declining: [UUID: Int] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     public init(file: URL?, world: PhoneWorld) {
@@ -71,7 +74,7 @@ public final class PhoneMacs {
 
     public func sleep() {
         isAwake = false
-        all.forEach { $0.sleep() }
+        all.filter { declining[$0.id] == nil }.forEach { $0.sleep() }
         saveNow()
     }
 
@@ -119,7 +122,44 @@ public final class PhoneMacs {
     private func forget(_ link: PhoneLink) {
         link.onKeep = nil
         link.sleep()
+        link.forgetAlerts()
         world.keys.remove(link.mac.keyName)
+    }
+
+    // MARK: Alerts
+
+    /// The person's No on an alert, with the app not on screen: gets the line to that Mac, says it, and lets go again. Returns why it
+    /// isn't done, in words.
+    public func decline(_ alert: RemoteAlert, within seconds: Double) async -> String? {
+        guard let link = links.first(where: { $0.mac.host == alert.host }) else { return "That Mac isn\u{2019}t on this iPhone any more." }
+        guard let chat = alert.chat, let ask = alert.ask, let deny = alert.deny else { return "Open the app to answer this." }
+        // Two alerts of one Mac may be answered right after each other.
+        declining[link.id, default: 0] += 1
+        defer {
+            declining[link.id] = declining[link.id].flatMap { $0 > 1 ? $0 - 1 : nil }
+            if declining[link.id] == nil, !isAwake { link.sleep() }
+        }
+        link.wake()
+        let end = Date().addingTimeInterval(seconds)
+        while !link.isOn, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
+        guard link.isOn else { return "\(link.name) couldn\u{2019}t be reached, so it still waits." }
+        // The line can break before the answer comes.
+        let late = Task { try? await Task.sleep(for: .seconds(max(1, end.timeIntervalSinceNow))); if !Task.isCancelled, !isAwake { link.sleep() } }
+        defer { late.cancel() }
+        return await link.press { .answer(id: $0, chat: chat, request: ask, option: deny, words: nil) }
+    }
+
+    /// Where an alert leads, once that Mac is on this phone.
+    public func place(of alert: RemoteAlert) -> (link: PhoneLink, project: UUID, chat: UUID)? {
+        guard let link = links.first(where: { $0.mac.host == alert.host }), let project = alert.project, let chat = alert.chat else { return nil }
+        return (link, project, chat)
+    }
+
+    /// The question an alert is about is over: that Mac was asked, and says so.
+    public func isOver(_ alert: RemoteAlert) -> Bool {
+        guard let link = links.first(where: { $0.mac.host == alert.host }) else { return true }
+        guard link.isFresh, let chat = alert.chat, let ask = alert.ask else { return false }
+        return link.thread(chat)?.question != "\(chat.uuidString)|\(ask)"
     }
 
     // MARK: Keeping
