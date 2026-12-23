@@ -31,6 +31,8 @@ MediaE2ETests/testMiniplayerScribbleHoverHUDAndPlaybackControls | 2026-12-12 | -
 MediaE2ETests/testVideoFullscreenStaysInFullscreen | 2026-12-12 | - | full screen takes the whole display
 ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard | 2026-12-12 | - | real click on a reader card
 SettingsTabsE2ETests/testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion | 2026-12-12 | - | watches an on-screen crossfade
+# Mac mini 2026-12-23: a speed limit measured beside other hosts.
+SpaceSwipeE2ETests/testPreviewCostIdsAndMatchAfterLanding | 2026-12-23 | - | a 20 ms limit: 20.04 ms beside 4 other hosts and 20.6 ms beside 7, passed alone both times
 
 [flaky]
 # From the Mac mini notes (2026-12-13/14): all pass alone, fail now and then in long or parallel runs.

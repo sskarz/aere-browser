@@ -190,11 +190,26 @@ if [[ "$verify" != 0 ]]; then
   workers=1
 fi
 
+count_other_runs() {   # live E2E runs in other slots (a slot lock whose owner is still running)
+  local n=0 other p
+  for other in /tmp/aere-e2e-slot-*.lock(N); do
+    [[ "$other" == "${lock:-}" ]] && continue
+    p="$(cat "$other/pid" 2>/dev/null || true)"
+    [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( n++ ))
+  done
+  echo $n
+}
+
 if (( premerge )); then
   if (( has_only || build_only || verify || strict || nightly )) || [[ -n "$changed" ]]; then
     echo "error: --premerge picks the tests itself; it goes only with --slot, --workers, --no-build and --timings" >&2; exit 64
   fi
-  (( workers_given )) || workers=3
+  if (( ! workers_given )); then
+    workers=6     # lowered below to what this Mac's memory carries
+    if (( $(count_other_runs) > 0 )); then
+      workers=3; echo "==> --premerge: another E2E run is going, so 3 workers"
+    fi
+  fi
 fi
 
 if (( release_checks )); then
@@ -338,15 +353,6 @@ trap 'rm -rf "$lock"' EXIT     # replaced below once the run's helpers exist
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-count_other_runs() {   # live E2E runs in other slots (a slot lock whose owner is still running)
-  local n=0 other p
-  for other in /tmp/aere-e2e-slot-*.lock(N); do
-    [[ "$other" == "$lock" ]] && continue
-    p="$(cat "$other/pid" 2>/dev/null || true)"
-    [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( n++ ))
-  done
-  echo $n
-}
 # A real-input play-test (tools/playtest/pt) moves the real pointer and takes focus: pointer and focus tests would
 # flake under it. Wait for it (play-tests are short); after 20 min run anyway with a warning.
 playtest_lock="/tmp/aere-playtest-$(id -un)/input.lock"
