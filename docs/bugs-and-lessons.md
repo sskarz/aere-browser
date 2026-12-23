@@ -6288,3 +6288,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `testMiniplayerQASilentVideoFramesIframesAndPageVisibility`, `testWikipediaLinkBackForwardAndReload`.
 - **Fix / Mitigation:** The first waits for the watcher and expects exactly one "hidden" and one "visible". The second clicks once the link has stayed put for 1.5 s. Lesson: a watcher that counts nothing also passes; wait until it runs.
 - **Verification:** `tools/e2e.sh --verify` for the first; the second six times in a row.
+
+### 2359. Two more tests that failed once with 8 workers (2026-12-22)
+- **Area:** E2E tests (translation, capture)
+- **Symptom:** "aere.translateButton is showing" failed 0.3 s into `testAlwaysTranslateAndTargetPersistAcrossRelaunch`. In `testSnappingIsForgivingAndReachesTheWholeWindow` ⇧⌘2 opened no picker for 10 s, on a page that had loaded.
+- **Root Cause:** The first: the test pressed the button as soon as the page's language was known; the button comes in one turn later. The second: not found. It passed alone and in 23 repeats, three of them under load.
+- **Files / Symbols:** `TranslationE2ETests.openCard`, `CaptureE2ETests.partAPartNearThePointerIsFoundAndHoldsSteady`.
+- **Fix / Mitigation:** `openCard` waits for the button. The capture check now says the outcome, the page, the pick count and the first responder when it fails.
+- **Verification:** `tools/e2e.sh --verify=20` for both. The capture one stays open.
