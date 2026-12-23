@@ -155,19 +155,19 @@
 ----------------------------------------
 Exception occurred during processing of request from ('127.0.0.1', 65415)
 Traceback (most recent call last):
-  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 694, in process_request_thread
+  File "~/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 694, in process_request_thread
     self.finish_request(request, client_address)
     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 359, in finish_request
+  File "~/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 359, in finish_request
     self.RequestHandlerClass(request, client_address, self)
     ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 763, in __init__
+  File "~/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 763, in __init__
     self.handle()
     ~~~~~~~~~~~^^
-  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/http/server.py", line 474, in handle
+  File "~/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/http/server.py", line 474, in handle
     self.handle_one_request()
     ~~~~~~~~~~~~~~~~~~~~~~~^^
-  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/http/server.py", line 462, in handle_one_request
+  File "~/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/http/server.py", line 462, in handle_one_request
     method()
     ~~~~~~^^
   File "/private/tmp/aere-bench-src/tools/bench/realworld.py", line 366, in do_get
@@ -179,7 +179,7 @@ Traceback (most recent call last):
   File "/private/tmp/aere-bench-src/tools/bench/browserbench.py", line 268, in reply
     self.wfile.write(data)
     ~~~~~~~~~~~~~~~~^^^^^^
-  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 842, in write
+  File "~/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 842, in write
     self._sock.sendall(b)
     ~~~~~~~~~~~~~~~~~~^^^
 ConnectionResetError: [Errno 54] Connection reset by peer

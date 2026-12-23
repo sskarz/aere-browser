@@ -27,7 +27,7 @@
   "h": 850
  },
  "args": {
-  "aere_app": "/Users/sanskarthapa/aere-perf-bench/app/Aere Browser Dev.app",
+  "aere_app": "~/aere-perf-bench/app/Aere Browser Dev.app",
   "aere_release": false,
   "aere_keep_storage": false,
   "aere_arg": [

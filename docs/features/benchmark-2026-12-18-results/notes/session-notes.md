@@ -1,6 +1,6 @@
 # Benchmark night 2026-12-18: what was done on the Mac mini before and around the runs
 
-Runner: Claude on the Mac mini (Sanskar's Mac Mini, Mac18,5, macOS 27.2.1 26B131), for the coordinator thread.
+Runner: Claude on the Mac mini (macOS 27.2.1 26B131), for the coordinator thread.
 
 ## Nightly test run skipped
 - The automated 1 AM nightly (tools/nightly.sh --update, slot 90: e2e.sh --nightly --workers 3, xcodebuild
@@ -8,14 +8,9 @@ Runner: Claude on the Mac mini (Sanskar's Mac Mini, Mac18,5, macOS 27.2.1 26B131
   `tools/nightly.sh --status`: "DID NOT FINISH: it was stopped". **Nightly test run skipped 2026-12-18.**
 - `xcrun simctl shutdown all`; Xcode quit (no simulator app was open).
 
-## Apps quit (each through its own Quit menu item via accessibility, `bbtool quit`; none needed force)
-Gemini, Antigravity, Discord, TextEdit (no open windows), Sill, Safari, Aere Browser (owner's 969 copy), Bitwarden,
-Xcode. Not running: Activity Monitor, Shortcuts app (only the system ShortcutsViewService), Simulator.
-SIGTERM: `opencode serve --service` (~/.opencode/bin, running 12 h).
-Kept: Claude, Finder, Dock, Control Center, Tailscale, BetterDisplay, Rectangle, system agents.
-Apps listed by lsappinfo afterwards: loginwindow, WindowManager, Tailscale, SystemUIServer, Control Center, Finder,
-Rectangle, BetterDisplay (+ helpers), Claude (+ helpers), Dock, Notification Center, system agents (Siri, sharingd,
-UserNotificationCenter, CoreServicesUIAgent, ...).
+## Apps quit
+All non-essential apps were quit through their own Quit menu items (none needed force); background agent
+servers were stopped. Kept: Claude, Finder, Dock, Control Center, display and window helpers, system agents.
 
 ## Lockdown checks (01:22 PT)
 - Power: AC. Time Machine: no destination configured (nothing can back up overnight). Screen sharing: no session on

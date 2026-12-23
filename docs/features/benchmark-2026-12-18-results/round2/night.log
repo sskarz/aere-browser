@@ -42,7 +42,7 @@ restored Application Support/Aere Browser
 restored WebKit/com.sanskarthapa.Aere-Browser
 restored Caches/com.sanskarthapa.Aere-Browser
 restored HTTPStorages/com.sanskarthapa.Aere-Browser
-owner data restored. The benchmark's own leftovers (if any) are in /Users/sanskarthapa/aere-bench-stash/20261218-174052/leftovers; delete /Users/sanskarthapa/aere-bench-stash/20261218-174052 when done.
+owner data restored. The benchmark's own leftovers (if any) are in ~/aere-bench-stash/20261218-174052/leftovers; delete ~/aere-bench-stash/20261218-174052 when done.
 03:41:29 restore ok
 removed bench app data for com.sanskarthapa.Aere-Browser.dev.bench
 03:41:29 chain done

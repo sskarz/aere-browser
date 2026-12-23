@@ -30,7 +30,7 @@
   "aere_keep_storage": false,
   "aere_arg": [],
   "profile": [
-   "dia=/Users/sanskarthapa/aere-bench-profiles/dia"
+   "dia=~/aere-bench-profiles/dia"
   ],
   "browsers": "aere,safari,chrome,ardia,dia",
   "plan": "coldstart:2,loads:1,workflows:1,video:1,tabs:1",

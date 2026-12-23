@@ -121,7 +121,11 @@ fast() {      # $1 <suite>-r<round>
     chunk $1 python3 "$HERE/browserbench.py" $AERE_ARGS --profile "dia=$DIA" --expect-fps 60 --benchmarks speedometer --browsers "$(rotated $n)" --plan speedometer:1 --out "$OUT/$1"
   else real $1 $n $suite --baseline-seconds 0; fi   # the idle power baseline is only for the idle and power rows
 }
-stash() { zsh "$HERE/aere-release-storage.sh" status | grep -q "^stash ACTIVE" || zsh "$HERE/aere-release-storage.sh" stash; }
+stash() {     # reuse a complete stash; refuse a half-restored one, whose files are partly back in place
+  local st; st=$(zsh "$HERE/aere-release-storage.sh" status)
+  [[ $st == *INCOMPLETE* ]] && { say "a stash is half restored: run restore first ($st)"; return 1; }
+  [[ $st == "stash ACTIVE"* ]] || zsh "$HERE/aere-release-storage.sh" stash
+}
 restore() { zsh "$HERE/aere-release-storage.sh" restore; }
 
 case "${1:-check}" in
@@ -150,10 +154,10 @@ case "${1:-check}" in
     say "steps done: $*" ;;
   preflight)
     check && quit_all && stash || exit 1
+    trap restore EXIT
     real preflight-launch 0 launch
     if dialog; then say "a system prompt is on screen: the tab-key proof waits; run preflight again once it is gone"
     else real preflight-tabs 0 tabops --tabops-n 1 --switch-n 4; fi
-    restore
     say "read $OUT/preflight-*/summary.md before starting run" ;;
   run)
     check && quit_all && stash || exit 1

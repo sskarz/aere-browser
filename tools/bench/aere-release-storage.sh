@@ -64,6 +64,7 @@ case "$cmd" in
     [[ -f "$ACTIVE" ]] || die "no active stash"
     dest="$(cat "$ACTIVE")"
     [[ -d "$dest/files" ]] || die "stash folder $dest is missing"
+    rm -f "$dest/COMPLETE"     # from here on the stash is partly back: never wipe against it again
     left="$dest/leftovers/$(date +%Y%m%d-%H%M%S)"
     for p in "${PATHS[@]}"; do
       rel="${p#$L/}"
