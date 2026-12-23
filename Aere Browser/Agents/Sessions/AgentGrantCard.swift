@@ -118,7 +118,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
             title = "\(agentName) wants to read your page on \(host)"
             message = "It can read the text of the page you have open there. It can't click or type on it."
         case .upload(_, let file):
-            title = "\(agentName) wants to upload “\(Self.fileName(file))” to \(host)"
+            title = "\(agentName) wants to upload “\(Self.fileName(file, limit: 48))” to \(host)"
             message = "\(host) gets a copy of this file from \(Self.folderName(file)). Allow covers this file, this once."
         case .checkout:
             title = "\(agentName) wants to check out on \(host)"
@@ -202,10 +202,11 @@ final class AgentGrantCardView: ScribbleDrawnView {
     @objc private func uploadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .once)) } }
 
     /// The name of the file at `path` for a card: one line with no bidi or control characters, and its ending always shown.
-    nonisolated static func fileName(_ path: String) -> String {
+    nonisolated static func fileName(_ path: String, limit: Int = 80) -> String {
         let name = AgentUntrustedText.line((path as NSString).lastPathComponent, limit: 1000)
-        guard name.count > 80 else { return name.isEmpty ? "a file" : name }
-        return "\(name.prefix(48))…\(name.suffix(31))"
+        guard name.count > limit else { return name.isEmpty ? "a file" : name }
+        let end = limit * 2 / 5
+        return "\(name.prefix(limit - 1 - end))…\(name.suffix(end))"
     }
 
     /// The folder of the file at `path`, as the person knows it ("~/Documents/Taxes").
@@ -595,6 +596,13 @@ final class AgentGrantPresenter {
         queue = rest
         mine.forEach { $0.resume(.deny) }
         if let current, current.session == session { finish(token: current.token, .deny) }
+    }
+
+    /// The agent of `session` has gone (its connection takes no more calls): its questions about uploads are denied.
+    func withdrawUploads(session: AgentSessionID) {
+        for asked in queue + [current].compactMap({ $0 }) where asked.session == session {
+            if case .upload = asked.question { withdraw(asked.token) }
+        }
     }
 
     /// The user took over (or stopped) `tab`: its card and queued questions are denied at once.

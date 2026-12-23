@@ -135,6 +135,15 @@ extension AgentSafetyE2ETests {
         _ = try await again.value
     }
 
+    /// (Play-test) A very long name is cut in the middle, its ending kept, so the site still fits in the title.
+    func testALongFileNameLeavesRoomForTheSite() {
+        let name = String(repeating: "a-very-long-name-", count: 12) + "final.pdf"
+        let short = AgentGrantCardView.fileName("/tmp/" + name, limit: 48)
+        XCTAssertEqual(short.count, 48)
+        XCTAssertTrue(short.hasPrefix("a-very-long") && short.hasSuffix("final.pdf") && short.contains("…"), short)
+        XCTAssertEqual(AgentGrantCardView.fileName("/tmp/resume.txt", limit: 48), "resume.txt")
+    }
+
     /// A shared folder's files need no question; a frame of another site is named on the card.
     func testUploadsFromASharedFolderAndIntoAFrame() async throws {
         let (session, tab, folder) = try await uploadRig()

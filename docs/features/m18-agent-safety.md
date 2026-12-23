@@ -132,7 +132,7 @@ One table in `AgentHardBlocks.rules`: `file:`, `about:` (blank main frame inert,
 - **In a folder the user shared** (Settings ▸ Agents, per session): at once, as before.
 - **Any other file:** a card first, one per file: "<Agent> wants to upload “resume.txt” to example.com", with the folder it is in
   (`AgentGrantQuestion.upload`, `AgentSafety.askUpload`). Allow is for that file, that site and that one upload; it is kept
-  nowhere and there is no "Always allow". Deny, no answer for 120 s, Stop or taking the tab over: nothing goes in. The card goes when the agent's call is cancelled. On a tab the
+  nowhere and there is no "Always allow". Deny, no answer for 120 s, Stop or taking the tab over: nothing goes in. The card goes when the agent's call is cancelled or the agent quits. On a tab the
   person lent, where shared folders don't count, every file is asked about.
 - **What the card says is what happens.** A link is asked about as the file it leads to. The site is the one of the frame the
   field is in. After the answer the field is looked up again (another page or site by then: nothing is uploaded), and when the

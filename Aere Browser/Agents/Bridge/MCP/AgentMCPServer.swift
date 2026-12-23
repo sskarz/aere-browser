@@ -381,8 +381,11 @@ final class AgentMCPServer {
     }
 
     /// The helper's input ended (#1663): no more requests come; close once the running calls are answered.
+    /// (2026-12-23) An agent that quit or crashed looks the same, so a question about a file goes with it: an Allow would still
+    /// have sent the file, for nobody.
     func inputEnded() {
         inputHasEnded = true
+        if let session { AgentSafety.shared?.presenter.withdrawUploads(session: session.id) }
         closeIfDrained()
     }
 

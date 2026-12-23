@@ -409,6 +409,35 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(tabs.contains(where: \.isAgentControlled), "the tab is gone")
     }
 
+    /// (Play-test) An agent that quits while its upload card is up: the card goes, so a late Allow can't send the file.
+    func testAnUploadCardGoesWhenItsAgentQuits() async throws {
+        let path = "/bridge/upload"
+        fixtureServer.registerRoute(path) { _ in
+            .html("<!doctype html><title>Upload</title><label>Resume <input type=\"file\" id=\"up\"></label>")
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Claude Code", always: true)
+        let file = tempHome.appendingPathComponent("resume.txt")
+        try Data("hello".utf8).write(to: file)
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = await client.call("navigate", ["url": fixtureURL(path).absoluteString])
+        let tab = try await realAgentTab()
+        client.send("tools/call", ["name": AgentMCPTools.actTool, "arguments": ["command": "select", "args": ["Resume", file.path]]], id: 41)
+        let asked = await waitUntil(timeout: 10) { AgentSafety.shared?.presenter.shownCard != nil }
+        XCTAssertTrue(asked, "the card comes up")
+        let page = try XCTUnwrap(tab.webView)
+        client.helper.closeInput()
+        let gone = await waitUntil(timeout: 10) { AgentSafety.shared?.presenter.pendingCount == 0 }
+        XCTAssertTrue(gone, "the card goes with the agent")
+        let files = try await evaluateJavaScript("document.getElementById('up').files.length", in: page) as? Int
+        XCTAssertEqual(files, 0)
+        let code = await waitForExit(client.helper, timeout: 30)
+        XCTAssertEqual(code, 0, client.helper.stderrText)
+    }
+
     /// (Review 2) The same from a script, after the page has loaded and the read has begun. Once the agent goes on with that tab
     /// itself, its page can ask again.
     func testTheFirstReadNeverAsksAboutAScriptThatLeaves() async throws {
