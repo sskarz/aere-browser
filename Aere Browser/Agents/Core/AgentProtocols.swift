@@ -36,6 +36,9 @@ protocol AgentDriving: AnyObject {
     /// refs (sessions keep ungranted cross-origin frames out of snapshots). The main frame follows the same rule.
     func read(_ tab: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?, allowedFrameOrigins: Set<String>?) async throws
         -> AgentSnapshot
+    /// (2026-12-23) The same for a script: `AgentSnapshot.whole` holds everything, and `text` is never a diff.
+    func readWhole(_ tab: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?, allowedFrameOrigins: Set<String>?) async throws
+        -> AgentSnapshot
     /// `allowedFrameOrigins` as for `read`: matches inside an ungranted frame come back as that frame's placeholder line
     /// (no text, no refs). Also becomes the tab's filter for later action diffs, as a read's does.
     func find(_ tab: AgentTabID, query: String, allowedFrameOrigins: Set<String>?) async throws -> AgentSnapshot
@@ -121,6 +124,12 @@ extension AgentDriving {
     /// Every frame's text (no frame filter).
     func read(_ tab: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?) async throws -> AgentSnapshot {
         try await read(tab, mode: mode, ref: ref, allowedFrameOrigins: nil)
+    }
+
+    /// Drivers that never fold (test fakes): what a read says is everything.
+    func readWhole(_ tab: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?, allowedFrameOrigins: Set<String>?) async throws
+        -> AgentSnapshot {
+        try await read(tab, mode: mode, ref: ref, allowedFrameOrigins: allowedFrameOrigins)
     }
 
     /// Drivers without diffs have nothing to filter.

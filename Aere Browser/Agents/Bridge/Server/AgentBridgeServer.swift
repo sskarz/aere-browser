@@ -15,7 +15,8 @@
 //    3. MCP: JSON-RPC lines both ways, unchanged; the helper's `{"aere":"endOfInput"}` line (its stdin ended) is
 //       followed by a half-close, and Aere answers the calls still running before it closes (#1663). CLI: one
 //       `{"output","exitCode","png"?}` line, then close. Script (2026-12-17, `aere script`): any number of
-//       `{"argv":[…],"files":{…}}` lines, each answered by one CLI answer line, one at a time and in order; the
+//       `{"argv":[…],"files":{…}}` lines (`"quiet": true`: a read that would ask the person is answered with ""), each answered by one CLI answer line (a read's also has `"whole"`: everything, with
+//       nothing folded, for the script to work with), one at a time and in order; the
 //       connection ends when the helper's input ends and the last call was answered.
 //
 
@@ -458,10 +459,11 @@ final class AgentBridgeClient {
     /// `userWait` (script calls, 2026-12-18): seconds the call waited on one of its cards, which the helper leaves out of
     /// the script's `--timeout`.
     private func sendAnswer(_ answer: AgentBridgeCLI.Answer, userWait: TimeInterval = 0) {
-        let output = answer.output, exitCode = answer.exitCode, png = answer.png
+        let output = answer.output, exitCode = answer.exitCode, png = answer.png, whole = answer.whole
         connection.send(encoding: {
             var line: [String: Any] = ["output": output, "exitCode": exitCode]
             if let png { line["png"] = png.base64EncodedString() }
+            if let whole { line["whole"] = whole }
             if userWait > 0 { line["userWait"] = (userWait * 1000).rounded() / 1000 }
             return AgentBridgeWire.line(line)
         })
@@ -511,13 +513,14 @@ final class AgentBridgeClient {
             return runNextScriptCall()
         }
         let files = (object["files"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        let quiet = object["quiet"] as? Bool == true
         let client = scriptClient, session = scriptSession, name = scriptParent, fixed = scriptFixedSession, keyScript = scriptFromMCP
         let clientID = fixed == nil ? (client?.clientID ?? session) : nil
         let watch = watchCardWaits(clientKey: clientID.map(AgentUserWait.key(client:)), fixed: fixed, clientID: clientID)
         cliTask = Task { @MainActor [weak self] in
             let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name, client: client,
                                                          caller: self?.caller, scriptSession: session, fixedSession: fixed,
-                                                         savesPictures: !keyScript)
+                                                         savesPictures: !keyScript, forScript: true, quiet: quiet)
             let userWait = watch.seconds()
             watch.stop()
             guard let self, case .script = self.mode else {

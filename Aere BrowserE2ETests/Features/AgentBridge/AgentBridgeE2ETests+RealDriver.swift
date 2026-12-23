@@ -564,4 +564,48 @@ extension AgentBridgeE2ETests {
         let found = try await act("find", "Person 250")
         XCTAssertTrue(found.contains("250,Person 250,750"), found)
     }
+
+    /// (2026-12-23) A script works with the whole page and with rows; what it prints as it is stays short, and a script that
+    /// fails says what it had already done.
+    func testScriptsWorkWithTheWholePage() async throws {
+        fixtureServer.registerRoute("/bridge/invoices") { _ in
+            let rows = (1...40).map { "<tr><td>INV-\($0)</td><td>\($0 % 4 == 0 ? "Late" : "Paid")</td></tr>" }.joined()
+            return .html("""
+            <!doctype html><html><head><title>Invoices</title></head><body><main><h1>Invoices</h1>
+            <table><tr><th>Number</th><th>Status</th></tr>\(rows)</table><button onclick="this.textContent = 'Sent'">Remind</button></main></body></html>
+            """)
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Aere Browser Dev (aere command line)", always: true, via: "cli")
+        let open = "aere.navigate(\(String(reflecting: fixtureURL("/bridge/invoices").absoluteString)));"
+        let ran = try await runCLI(["script", "-e", """
+        \(open)
+        const page = aere.read();
+        print("late in the page", page.split("\\n").filter((l) => l.includes("Late")).length);
+        const late = aere.rows().filter((r) => r.Status === "Late");
+        print("late rows", late.length, late[9].Number);
+        print("Page: " + page);
+        """])
+        XCTAssertEqual(ran.code, 0, ran.stderr)
+        XCTAssertTrue(ran.stdout.contains("late in the page 10") && ran.stdout.contains("late rows 10 INV-40"), ran.stdout)
+        XCTAssertTrue(ran.stdout.contains("40 items, showing 8") || ran.stdout.contains("(more: L"), "printed as it is: short\n\(ran.stdout)")
+        XCTAssertFalse(ran.stdout.contains("INV-39"), ran.stdout)
+        XCTAssertEqual(ran.stdout.components(separatedBy: "<untrusted nonce=").count, 2, "one fence around all of it\n\(ran.stdout)")
+
+        // It ends on what navigate said: the page comes along.
+        let opened = try await runCLI(["script", "-e", "return " + open])
+        XCTAssertTrue(opened.stdout.contains("ok navigate") && opened.stdout.contains("button \"Remind\""), opened.stdout)
+
+        let failed = try await runCLI(["script", "-e", """
+        \(open)
+        aere.click('button "Remind"');
+        aere.read();
+        aere.click('button "Not there"');
+        """])
+        XCTAssertEqual(failed.code, 1)
+        XCTAssertTrue(failed.stderr.hasPrefix("Script failed at line 4: staleRef"), failed.stderr)
+        XCTAssertTrue(failed.stderr.contains("Already done before that: navigate, click."), failed.stderr)
+    }
 }

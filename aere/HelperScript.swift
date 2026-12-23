@@ -8,8 +8,9 @@
 //  Connect key's session is the same one `aere <command>` uses. Only what the script prints or returns comes back, so
 //  an agent can do several steps and filter what it reads in one tool call (docs/features/agent-script.md).
 //
-//  Wire (protocol 1, mode "script"): the hello carries no argv; then, per call, one line `{"argv":[…],"files":{…}}`
-//  and one answer line `{"output","exitCode","png"?,"userWait"?}` (the command line's answer), in order. The helper
+//  Wire (protocol 1, mode "script"): the hello carries no argv; then, per call, one line `{"argv":[…],"files":{…},"quiet"?}`
+//  and one answer line `{"output","exitCode","png"?,"whole"?,"userWait"?}` (the command line's answer; `whole`: a read with
+//  nothing folded or cut, which is what the script gets, while printing it as it is prints `output`), in order. The helper
 //  connects at the first call, so a script that never calls Aere needs no Aere.
 //  (2026-12-18, card waits) A helper whose hello says `"cardWaits": true` also gets, while a call waits on one of the
 //  caller's cards (a site card, the consent card), `{"waiting": true|false, "userWait": s}` lines before the answer: that time doesn't count toward `--timeout`
@@ -30,10 +31,13 @@ nonisolated enum HelperScript {
     aere.fill({ref: value}), aere.select(ref, values), aere.key(key), aere.scroll("down", {amount: 2}),
     aere.click(ref, {double: true}), aere.hover(ref), aere.drag(ref, ontoRef, {before: true}),
     aere.type(ref, text, {append: true}), aere.type(ref, text, {replace: "old words"}), aere.read({mode: "full"}),
+    aere.rows(ref) (a table as [{Column: "value"}], a list as [{text, url}], a CSV or JSON page; ref only when there are several),
     aere.wait("text", "Done", {timeout: 5}), aere.tabs(), aere.screenshot({out: "shot.png"}), aere.console(),
     aere.network(), aere.inspect(ref), aere.run(js), aere.batch(steps), aere.browser(), aere.page(),
     aere.history(words, {limit: 5}), aere.handoff(), aere.close(). Each returns its text ({json: true}: parsed
     JSON) and throws an Error (with .exitCode and .code) when it fails. Any call takes {tab: id}. await is optional.
+    A read is the whole page, nothing folded, so a script can search it; printed as it is, it comes out in its short form.
+    fill also ticks checkboxes ("on" / "off") and picks from lists. A script that ends with navigate gets the page.
     A ref is one from read (b7) or a name: aere.click('button "Edit" in "Order 7"'), aere.fill({"Email": "a@b.c"}).
     sleep(ms) waits; setTimeout works too.
     print(...) / console.log(...) and the returned value are the script's output (at most 20,000 characters).
@@ -91,15 +95,16 @@ nonisolated enum HelperScript {
         // A script that loops or waits too long (stdin that never ends included) is stopped; what it printed so far
         // still comes back. Time an Aere card waits on the person isn't counted (`ScriptDeadline`).
         let deadline = ScriptDeadline(timeout: timeout)
+        let calls = ScriptCalls()
         deadline.start { cardSeconds in
             let note = cardSeconds >= 1 ? ", not counting \(formatSeconds(cardSeconds.rounded())) s waiting on Aere's cards" : ""
-            output.finish(failure: "Script stopped after \(formatSeconds(timeout)) s (--timeout\(note)).", code: 1)
+            output.finish(failure: "Script stopped after \(formatSeconds(timeout)) s (--timeout\(note))." + calls.summary(), code: 1)
         }
         let source = code ?? HelperCLI.readInput(file ?? "-")
-        let connection = ScriptConnection(socketPath: socketPath, deadline: deadline)
+        let connection = ScriptConnection(socketPath: socketPath, deadline: deadline, calls: calls)
         let (message, exitCode) = evaluate(source, connection: connection, output: output)
         connection.close()
-        output.finish(failure: message, code: exitCode)
+        output.finish(failure: message.map { $0 + calls.summary() }, code: exitCode)
     }
 
     private static func usageFail(_ message: String) -> Never {
@@ -116,6 +121,13 @@ nonisolated enum HelperScript {
         let call: @convention(block) (String, String) -> String = { argv, files in connection.call(argvJSON: argv, filesJSON: files) }
         let emit: @convention(block) (String) -> Void = { text in output.append(text) }
         context.setObject(call, forKeyedSubscript: "__aereCall" as NSString)
+        // (2026-12-23) The page a script ended on: read only if that asks the person nothing.
+        let opened: @convention(block) (String) -> String = { tab in
+            let argv = tab.isEmpty ? ["read"] : ["read", "--tab=" + tab]
+            let json = (try? JSONSerialization.data(withJSONObject: argv)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+            return connection.call(argvJSON: json, filesJSON: "{}", quiet: true)
+        }
+        context.setObject(opened, forKeyedSubscript: "__aereOpened" as NSString)
         // (2026-12-22) Waiting, for `sleep` and `setTimeout`: a call blocks like every other one here, and the time limit still
         // applies (`ScriptDeadline` runs on a thread of its own).
         let pause: @convention(block) (Double) -> Void = { ms in
@@ -161,13 +173,32 @@ nonisolated enum HelperScript {
     static let prelude = #"""
     (function (global) {
       'use strict';
-      const call = global.__aereCall, emit = global.__aerePrint, pause = global.__aerePause;
+      const call = global.__aereCall, pageAfter = global.__aereOpened, emit = global.__aerePrint, pause = global.__aerePause;
       const isOptions = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+      // (2026-12-23) A read is the whole page to the script (`whole`), and what the agent would have been shown when it is
+      // printed as it is: whole text -> that short form.
+      const shortForm = new Map();
+      const shown = (value) => {
+        if (typeof value !== 'string') return value;
+        for (const [whole, short] of shortForm) if (value.length >= whole.length && value.includes(whole)) value = value.split(whole).join(short);
+        return value;
+      };
+      // Page text comes fenced (<untrusted nonce="…">); what a script prints is fenced as a whole, so the inner ones go.
+      const FENCE = /<untrusted nonce="([0-9a-f]{16})">\n([^]*?)\n<\/untrusted nonce="\1">/g;
+      const unfenced = (text) => String(text).replace(FENCE, '$2');
+      const unfencedDeep = (value) => {
+        if (typeof value === 'string') return unfenced(value);
+        if (Array.isArray(value)) return value.map(unfencedDeep);
+        if (value !== null && typeof value === 'object') { for (const key of Object.keys(value)) value[key] = unfencedDeep(value[key]); }
+        return value;
+      };
+      // The last navigate's answer while nothing was called after it, and the last thing printed.
+      let opened = null, lastPrinted;
       const format = (value) => {
-        if (typeof value === 'string') return value;
+        if (typeof value === 'string') return shown(value);
         if (value === undefined) return 'undefined';
         if (value instanceof Error) return String(value);
-        try { const text = JSON.stringify(value, null, 2); return text === undefined ? String(value) : text; }
+        try { const text = JSON.stringify(value, (key, item) => shown(item), 2); return text === undefined ? String(value) : text; }
         catch (e) { return String(value); }
       };
       function invoke(command, positionals, options, file) {
@@ -184,6 +215,7 @@ nonisolated enum HelperScript {
           if (value !== undefined && value !== null) argv.push(String(value));
         }
         if (file !== undefined) { files['-'] = file; argv.push('-'); }
+        opened = null;
         const answer = JSON.parse(call(JSON.stringify(argv), JSON.stringify(files)));
         if (answer.exitCode !== 0) {
           // A usage error's answer ends with the whole usage text: the first line says what was wrong.
@@ -205,11 +237,17 @@ nonisolated enum HelperScript {
         }
         let result = answer.output;
         if (options && options.json) {
-          try { result = JSON.parse(result); } catch (e) { /* not JSON: the text */ }
+          try { result = unfencedDeep(JSON.parse(result)); } catch (e) { result = unfenced(result); /* not JSON: the text */ }
           if (answer.saved && isOptions(result)) result.saved = answer.saved;
-        } else if (answer.saved) {
-          result += (result ? '\n' : '') + 'Saved the screenshot to ' + answer.saved + '.';
+          return result;
         }
+        result = unfenced(result);
+        if (typeof answer.whole === 'string') {
+          if (answer.whole !== result) shortForm.set(answer.whole, result);
+          return answer.whole;
+        }
+        if (answer.saved) result += (result ? '\n' : '') + 'Saved the screenshot to ' + answer.saved + '.';
+        if (command === 'navigate') opened = { answer: result, tab: options && !options.newTab && options.tab };
         return result;
       }
       const split = (args) => {
@@ -247,6 +285,16 @@ nonisolated enum HelperScript {
         aere[name] = command(name);
       }
       aere.goto = aere.navigate;
+      // (2026-12-23) A table, a list or a CSV page as an array of objects. What the page says about rows it left out is printed.
+      aere.rows = function () {
+        const [list, options] = split(arguments);
+        const text = invoke('rows', list, Object.assign({}, options, { json: undefined }));
+        shortForm.delete(text);
+        let answer;
+        try { answer = JSON.parse(text); } catch (e) { throw new Error(text); }
+        if (answer.note) print('(' + answer.note + ')');
+        return answer.rows;
+      };
       aere.fill = function (fields, options) {
         const pairs = isOptions(fields) ? Object.keys(fields).map((ref) => ref + '=' + fields[ref]) : [].concat(fields);
         return invoke('fill', pairs, options || {});
@@ -272,12 +320,21 @@ nonisolated enum HelperScript {
       global.setTimeout = (work, ms, ...args) => { pause(Number(ms) || 0); if (typeof work === 'function') work(...args); return 0; };
       global.clearTimeout = () => {};
       global.fetch = () => { throw new Error('fetch isn\'t available: a script reaches the web only through aere.* calls (aere.navigate, then aere.read; that works for a CSV or JSON address too).'); };
-      const print = function () { emit(Array.from(arguments).map(format).join(' ')); };
+      const print = function () {
+        lastPrinted = arguments.length === 1 ? arguments[0] : null;
+        emit(Array.from(arguments).map(format).join(' '));
+      };
       Object.defineProperty(global, 'aere', { value: aere, enumerable: true });
       global.print = print;
       global.console = { log: print, info: print, warn: print, error: print, debug: print };
       // The script's outcome as JSON text, read by the helper once the evaluation returned.
       global.__aereDone = (value) => {
+        // (2026-12-23) A script that ends with what navigate said has seen nothing of the page yet: it comes along.
+        const said = value === undefined ? lastPrinted : value;
+        if (opened && (said === undefined || said === opened.answer)) {
+          const answer = JSON.parse(pageAfter(opened.tab || ''));
+          if (answer.exitCode === 0 && answer.output) value = (value === undefined ? '' : value + '\n') + unfenced(answer.output);
+        }
         global.__aereOutcome = JSON.stringify({ ok: true, text: value === undefined ? '' : format(value) });
       };
       global.__aereFailed = (error) => {
@@ -413,19 +470,62 @@ nonisolated final class ScriptDeadline: @unchecked Sendable {
     }
 }
 
+/// (2026-12-23) What a script did before it stopped, for its failure message: an agent that doesn't know runs everything again,
+/// and a form is sent twice. Only the command and a ref: a name can be the page's words, and the message isn't fenced.
+nonisolated final class ScriptCalls: @unchecked Sendable {
+    private static let changing: Set<String> = ["navigate", "click", "type", "fill", "select", "key", "drag", "batch", "run"]
+    private static let mostShown = 12
+
+    private let lock = NSLock()
+    private var done: [String] = []
+    private var running: String?
+
+    func began(_ argv: [String]) {
+        guard let command = argv.first, Self.changing.contains(command) else { return }
+        var label = command
+        if let end = argv.firstIndex(of: "--"), end + 1 < argv.count, ["click", "type", "select", "drag"].contains(command),
+           argv[end + 1].range(of: "^(f[0-9]{1,4})?[a-zA-Z][0-9]{1,7}$", options: .regularExpression) != nil {
+            label += " " + argv[end + 1]
+        }
+        lock.withLock { running = label }
+    }
+
+    func ended(ok: Bool) {
+        lock.withLock {
+            if ok, let running { done.append(running) }
+            running = nil
+        }
+    }
+
+    /// "" when nothing on a page was changed.
+    func summary() -> String {
+        lock.withLock {
+            var text = ""
+            if !done.isEmpty {
+                let cut = done.count - Self.mostShown
+                text = "\nAlready done before that: " + (cut > 0 ? "\(cut) more, then " : "") + done.suffix(Self.mostShown).joined(separator: ", ") + "."
+            }
+            if let running { text += "\nIt stopped during \(running), which may still have happened." }
+            return text
+        }
+    }
+}
+
 /// The script's one connection to Aere, opened at its first call; once broken, every later call fails the same way.
 nonisolated final class ScriptConnection {
     private let socketPath: String
     private let deadline: ScriptDeadline?
+    private let calls: ScriptCalls?
     private var fd: Int32 = -1
     private var reader: HelperLineReader?
     private var broken: (message: String, code: Int)?
 
     static let maxLineBytes = 8 * 1024 * 1024
 
-    init(socketPath: String, deadline: ScriptDeadline? = nil) {
+    init(socketPath: String, deadline: ScriptDeadline? = nil, calls: ScriptCalls? = nil) {
         self.socketPath = socketPath
         self.deadline = deadline
+        self.calls = calls
     }
 
     /// The call's answer line, after any `waiting` lines (noted on the deadline); nil when the connection broke.
@@ -442,7 +542,8 @@ nonisolated final class ScriptConnection {
         }
     }
 
-    func call(argvJSON: String, filesJSON: String) -> String {
+    /// `quiet`: Aere answers "" rather than ask the person for it.
+    func call(argvJSON: String, filesJSON: String, quiet: Bool = false) -> String {
         guard let argv = (try? JSONSerialization.jsonObject(with: Data(argvJSON.utf8))) as? [String],
               let files = (try? JSONSerialization.jsonObject(with: Data(filesJSON.utf8))) as? [String: String] else {
             return answer("The script runner sent a malformed call.", code: 64)
@@ -452,13 +553,14 @@ nonisolated final class ScriptConnection {
         }
         if let broken { return answer(broken.message, code: broken.code) }
         guard let reader = connectIfNeeded() else { return answer(broken?.message ?? HelperText.unreachable, code: broken?.code ?? 3) }
-        guard var request = try? JSONSerialization.data(withJSONObject: ["argv": argv, "files": files],
+        guard var request = try? JSONSerialization.data(withJSONObject: ["argv": argv, "files": files].merging(quiet ? ["quiet": true] : [:]) { $1 },
                                                           options: [.withoutEscapingSlashes]) else {
             return answer("The script runner sent a malformed call.", code: 64)
         }
         // Aere ends a connection whose line passes 8 MiB (escaping can make a 4 MiB file bigger): refused here instead.
         guard request.count < Self.maxLineBytes else { return answer("This call is larger than 8 MiB once encoded.", code: 64) }
         request.append(0x0A)
+        calls?.began(argv)
         guard HelperSocket.write(fd, request),
               let object = answerLine(reader) else {
             broken = ("Aere closed the connection.", 3)
@@ -473,6 +575,7 @@ nonisolated final class ScriptConnection {
         }
         let output = object["output"] as? String ?? ""
         let code = object["exitCode"] as? Int ?? 1
+        calls?.ended(ok: code == 0)
         var saved: String?
         if let base64 = object["png"] as? String, let png = Data(base64Encoded: base64) {
             let out = Self.outPath(argv)
@@ -485,7 +588,7 @@ nonisolated final class ScriptConnection {
                 return answer("Couldn't save the screenshot to \(path): \(error.localizedDescription)", code: 1)
             }
         }
-        return answer(output, code: code, saved: saved)
+        return answer(output, code: code, saved: saved, whole: object["whole"] as? String)
     }
 
     func close() {
@@ -525,9 +628,10 @@ nonisolated final class ScriptConnection {
         return nil
     }
 
-    private func answer(_ output: String, code: Int, saved: String? = nil) -> String {
+    private func answer(_ output: String, code: Int, saved: String? = nil, whole: String? = nil) -> String {
         var object: [String: Any] = ["output": output, "exitCode": code]
         if let saved { object["saved"] = saved }
+        if let whole { object["whole"] = whole }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
     }

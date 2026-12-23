@@ -20,9 +20,9 @@ JS
 
 ## The `aere` object
 
-`navigate`/`goto`, `read`, `find`, `click`, `type`, `fill`, `select`, `key`, `scroll`, `wait`, `tabs`, `screenshot`, `console`, `network`, `inspect`, `run`, `batch`, `browser`, `page`, `history`, `handoff`, `close`. Positional arguments as on the command line; a last plain object is the options (`{tab: "t1"}`, `{submit: true}`, `{mode: "text"}`, `{amount: 2}`, `{timeout: 5}`, `{out: "shot.png"}`, `{json: true}`; camelCase becomes `--kebab-case`). `fill` takes `{ref: value}`; `run` takes the code; `batch` takes the steps array.
+`navigate`/`goto`, `read`, `rows`, `find`, `click`, `type`, `fill`, `select`, `key`, `scroll`, `wait`, `tabs`, `screenshot`, `console`, `network`, `inspect`, `run`, `batch`, `browser`, `page`, `history`, `handoff`, `close`. Positional arguments as on the command line; a last plain object is the options (`{tab: "t1"}`, `{submit: true}`, `{mode: "text"}`, `{amount: 2}`, `{timeout: 5}`, `{out: "shot.png"}`, `{json: true}`; camelCase becomes `--kebab-case`). `fill` takes `{ref: value}`; `run` takes the code; `batch` takes the steps array.
 
-Each call returns the command's text (`{json: true}`: the parsed JSON). A failed call throws an `Error` with `.exitCode` (1 tool error, 2 not allowed, 3 Aere unreachable, 64 usage) and `.code` (`staleRef`, `notAllowed`, …); a usage error's message is just its first line.
+Each call returns the command's text (`{json: true}`: the parsed JSON), without fences. (2026-12-23) `read` returns the whole page, nothing folded, cut or told as changes; printed as it is, it comes out in its short form. `rows` returns an array of objects. See "What a script reads" in [agent-reach.md](agent-reach.md). A failed call throws an `Error` with `.exitCode` (1 tool error, 2 not allowed, 3 Aere unreachable, 64 usage) and `.code` (`staleRef`, `notAllowed`, …); a usage error's message is just its first line.
 
 (2026-12-22) Also: `aere.hover`, `aere.drag(ref, ontoRef, {before: true})`, `aere.act(name, args)`, `sleep(ms)` and `setTimeout` (both wait right there: there is no event loop), command-line options as words, and an element's name where a ref goes. See [agent-reach.md](agent-reach.md).
 

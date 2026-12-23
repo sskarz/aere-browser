@@ -6384,3 +6384,20 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentSession.openUsersAddress`, `AgentSafety.quietTabs`, `AgentMCPServer.run`.
 - **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
 - **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.
+
+### 2373. Scripts added up a part of the table (2026-12-23)
+- **Area:** Agent bridge, `aere script`
+- **Symptom:** In a benchmark run a script that filtered `aere.read()` found 9 invoices of 31, and another got a list of changes in place of the page. Nothing said so.
+- **Root Cause:** The answer made for an agent to look at (folded lists, cut text, a diff when shorter) was also what a script computed with.
+- **Files / Symbols:** `AgentStep.whole`, `AgentDriver.readWhole`, `shortForm` in `HelperScript.prelude`.
+- **Fix / Mitigation:** A script's read carries everything beside the short form; the short form is only what printing it shows.
+- **Verification:** `testAReadForAScriptIsWhole`, `testScriptsWorkWithTheWholePage`.
+- **Lesson:** Text shortened for a reader must never be the input of a computation.
+
+### 2374. Text mode left the tables out (2026-12-23)
+- **Area:** Agent driver
+- **Symptom:** `read --mode text` of a pricing page had the heading "Limits by plan" and nothing under it.
+- **Root Cause:** It was the reading view's extraction, made for articles.
+- **Files / Symbols:** `plainNode` in `AgentSnapshotScript.swift`, `AgentDriver.joinedSnapshot`.
+- **Fix / Mitigation:** Text mode renders the same tree as every other read, without refs. It names what it left out around the main part.
+- **Verification:** `testTextModeKeepsTables`.

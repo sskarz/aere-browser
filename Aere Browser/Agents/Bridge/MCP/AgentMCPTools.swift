@@ -39,8 +39,9 @@ nonisolated enum AgentMCPTools {
             [
                 "name": scriptTool,
                 "description": "Run JavaScript whose aere.* calls are Aere's commands, in order, in your browser session: "
-                    + "aere.navigate(url), aere.read(), aere.read(\"main\"), aere.click(ref), aere.type(ref, text, {submit: true}), "
-                    + "aere.fill({ref: value}), aere.find(words), aere.wait(\"text\", \"Done\"), … A ref or a name: "
+                    + "aere.navigate(url), aere.read() (the whole page), aere.read(\"main\"), aere.rows() (a table or CSV as objects), "
+                    + "aere.click(ref), aere.type(ref, text, {submit: true}), aere.fill({ref: value}) (lists and checkboxes too), "
+                    + "aere.find(words), aere.wait(\"text\", \"Done\"), … A ref or a name: "
                     + "aere.click('button \"Edit\" in \"Order 7\"'). Calls return text and throw on failure. Only what you "
                     + "print() or return comes back.",
                 "inputSchema": ["type": "object",
@@ -50,7 +51,7 @@ nonisolated enum AgentMCPTools {
             ],
             [
                 "name": actTool,
-                "description": "Run one Aere command: navigate, read, find, click, type, fill, select, key, scroll, hover, "
+                "description": "Run one Aere command: navigate, read, rows, find, click, type, fill, select, key, scroll, hover, "
                     + "drag, wait, tabs, screenshot, console, network, inspect, handoff, browser, page, history; help lists their "
                     + "arguments. navigate returns the page.",
                 "inputSchema": ["type": "object",

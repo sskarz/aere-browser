@@ -851,7 +851,10 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         switch tool {
         case .read:
             return { driver, tab, allowed in
-                .snapshot(try await driver.read(tab, mode: step.mode ?? .overview, ref: step.ref, allowedFrameOrigins: allowed))
+                let mode = step.mode ?? .overview
+                return .snapshot(step.whole == true
+                    ? try await driver.readWhole(tab, mode: mode, ref: step.ref, allowedFrameOrigins: allowed)
+                    : try await driver.read(tab, mode: mode, ref: step.ref, allowedFrameOrigins: allowed))
             }
         case .find:
             let query = try need(step.query, "a query", tool)

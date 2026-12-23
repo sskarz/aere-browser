@@ -18,6 +18,18 @@ extension AgentBridgeUnitTests {
         }
     }
 
+    func testRowsIsARead() throws {
+        let all = try step("rows"), one = try step("rows", "e4"), named = try step("rows", "table \"Late\"")
+        XCTAssertEqual([all.tool, one.tool], [.read, .read])
+        XCTAssertEqual([all.mode, one.mode, named.mode], [.rows, .rows, .rows])
+        XCTAssertNil(all.ref)
+        XCTAssertEqual([one.ref, named.ref], ["e4", "table \"Late\""])
+        XCTAssertEqual(try step("rows", "full").ref, "full", "something called full, not the mode")
+        XCTAssertNil(all.whole, "only Aere asks for a read's whole text, for a script")
+        XCTAssertTrue(AgentDriver.isShortened("| a |\n41 items, showing 8 (more: L3)"))
+        XCTAssertFalse(AgentDriver.isShortened("heading \"Learn more\""))
+    }
+
     func testNewerActionsAndOptions() throws {
         XCTAssertEqual(try step("click", "e4", "--double").double, true)
         XCTAssertNil(try step("click", "e4").double)

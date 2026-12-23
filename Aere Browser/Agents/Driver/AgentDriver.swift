@@ -55,6 +55,9 @@ final class AgentDriverTabState {
     /// The last full read the agent got, per mode (body without the header), and its revision.
     var lastBody: [AgentSnapshotMode: String] = [:]
     var lastRevision: [AgentSnapshotMode: Int] = [:]
+    /// (2026-12-23) Modes whose last read a script took: the agent may never have seen it, so its own next read isn't told
+    /// as changes from it.
+    var readByScript: Set<AgentSnapshotMode> = []
     /// Bumped on every main-frame commit.
     var documentGeneration = 0
     /// Frame hellos received (tests).
@@ -249,6 +252,7 @@ final class AgentDriver: AgentDriving {
         guard let state = states[tab.id] else { return }
         state.frames.removeAll()
         state.lastBody.removeAll()
+        state.readByScript.removeAll()
         state.lastRevision.removeAll()
         state.documentGeneration += 1
     }
@@ -478,10 +482,13 @@ final class AgentDriver: AgentDriving {
         return lines.joined(separator: "\n")
     }
 
+    /// `whole`: with nothing folded or cut, taken beside the read of `mode` (it leaves the page's revision alone).
     private func joinedSnapshot(_ tab: WebKitTab, state: AgentDriverTabState, mode: AgentSnapshotMode,
-                                ref: AgentRef? = nil) async throws -> String {
+                                ref: AgentRef? = nil, whole: Bool = false) async throws -> String {
         var options: [String: Any] = ["mode": mode == .interactive ? "interactive" : "overview"]
-        if mode == .full { options["fold"] = false; options["cut"] = false }
+        if mode == .full || mode == .text || whole { options["fold"] = false; options["cut"] = false }
+        if mode == .text { options["plain"] = true }
+        if mode == .text || whole { options["aside"] = true }
         var handle = AgentFrameHandle.main
         if let ref {
             let resolved = try await resolve(ref, in: tab)
@@ -521,8 +528,9 @@ final class AgentDriver: AgentDriving {
     /// read of the same document when that is shorter, else the full snapshot.
     /// (Review round 2026-12-11, #1695) The diff runs off the main actor (`AgentSnapshotDiff` is nonisolated); the
     /// revision and the baseline are recorded before it, so the state is the same whatever the diff takes.
-    private func answer(_ body: String, tab: WebKitTab, state: AgentDriverTabState,
-                        mode: AgentSnapshotMode) async -> AgentSnapshot {
+    /// `forScript`: everything, never changes (a script would take them for the page).
+    private func answer(_ body: String, tab: WebKitTab, state: AgentDriverTabState, mode: AgentSnapshotMode,
+                        forScript: Bool = false, isRead: Bool = false) async -> AgentSnapshot {
         let previous = state.lastBody[mode]
         let previousRevision = state.lastRevision[mode]
         if previous != body { state.revision += 1 }
@@ -530,7 +538,9 @@ final class AgentDriver: AgentDriving {
         state.lastBody[mode] = body
         state.lastRevision[mode] = revision
         let full = header(for: tab, revision: revision, mode: mode) + "\n" + body
-        if let previous, let previousRevision, previous != body,
+        let unseen = isRead && state.readByScript.remove(mode) != nil
+        if forScript { state.readByScript.insert(mode) }
+        if !forScript, !unseen, let previous, let previousRevision, previous != body,
            let diff = await Task.detached(priority: .userInitiated, operation: {
                AgentSnapshotDiff.diff(old: previous, new: body, from: previousRevision, to: revision)
            }).value,
@@ -601,6 +611,7 @@ final class AgentDriver: AgentDriving {
         state.allowedFrameOrigins = filter
         state.lastBody.removeAll()
         state.lastRevision.removeAll()
+        state.readByScript.removeAll()
         state.actions.speculative = nil
     }
 
@@ -634,6 +645,17 @@ final class AgentDriver: AgentDriving {
         return try await untilTabCloses(tab) { try await self.readNow(id, mode: mode, ref: ref, filter: allowedFrameOrigins) }
     }
 
+    func readWhole(_ id: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?,
+                   allowedFrameOrigins: Set<String>?) async throws -> AgentSnapshot {
+        let tab = try webTab(id)
+        return try await untilTabCloses(tab) {
+            try await self.readNow(id, mode: mode, ref: ref, filter: allowedFrameOrigins, forScript: true)
+        }
+    }
+
+    /// Whether a read says that something was folded or cut: `(more: L3)`, or the options of a long list (`| +9 more`).
+    nonisolated static func isShortened(_ body: String) -> Bool { body.contains("(more: ") || body.contains(" | +") }
+
     /// (QA) Runs `operation`; when `tab` closes meanwhile it ends with `.noSuchTab` at once: a page call on a closed web
     /// view never answers, so without this a closed tab left every pending read, find and action hanging.
     /// (Review round, #1646) Structured: `operation` runs in the caller's task (no inner task to outlive a cancelled
@@ -650,35 +672,26 @@ final class AgentDriver: AgentDriving {
     }
 
     private func readNow(_ id: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?,
-                         filter: Set<String>?) async throws -> AgentSnapshot {
+                         filter: Set<String>?, forScript: Bool = false) async throws -> AgentSnapshot {
         let started = Date()
         let (tab, state) = try await attachedTab(id)
         defer { lastReadMilliseconds = Date().timeIntervalSince(started) * 1000 }
         setFrameFilter(filter, state: state)
+        if mode == .rows { return try await rowsNow(tab, state: state, ref: ref, forScript: forScript) }
+        /// The same read whole, when `body` is only a part of it.
+        func whole(_ body: String) async throws -> String {
+            guard forScript, Self.isShortened(body) else { return body }
+            return try await joinedSnapshot(tab, state: state, mode: mode, ref: ref, whole: true)
+        }
         if let ref {
-            let body: String
-            if mode == .text {
-                let resolved = try await resolve(ref, in: tab)
-                try ensureGranted(resolved.frame, ref: ref, tab: tab, state: state)
-                let text = try await callAgent("""
-                    const el = __aereAgent.element(args.ref);
-                    const file = __aereAgent.fileText(args.ref);
-                    if (file !== null) return file;
-                    return el ? __aereAgent.internal.normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 200000) : null;
-                    """, in: tab, frame: resolved.frame, arguments: ["ref": resolved.localRef]) as? String
-                body = text ?? ""
-            } else {
-                body = try await joinedSnapshot(tab, state: state, mode: mode, ref: ref)
-            }
-            return AgentSnapshot(text: "ref \(ref) r\(state.revision)\n" + body, revision: state.revision, mode: mode,
-                                 baseRevision: nil)
+            let body = try await joinedSnapshot(tab, state: state, mode: mode, ref: ref)
+            let head = "ref \(ref) r\(state.revision)\n"
+            return AgentSnapshot(text: head + body, revision: state.revision, mode: mode, baseRevision: nil,
+                                 whole: forScript ? head + (try await whole(body)) : nil)
         }
         let body: String
         if let line = mainPlaceholder(tab, state: state) {
             body = line  // (Integration) the page's own frame isn't granted: nothing of it is read
-        } else if mode == .text {
-            await awaitContent(tab)
-            body = try await pageText(tab)
         } else if mode == .overview, let speculative = await speculativeOverviewBody(tab, state: state) {
             body = speculative  // (Actions) the snapshot computed after the last action; the page hasn't changed since
             lastReadWasSpeculative = true
@@ -687,7 +700,54 @@ final class AgentDriver: AgentDriving {
             await awaitContent(tab)
             body = try await joinedSnapshot(tab, state: state, mode: mode)
         }
-        return await answer(body, tab: tab, state: state, mode: mode)
+        let everything = forScript ? try await whole(body) : nil
+        var reply = await answer(body, tab: tab, state: state, mode: mode, forScript: forScript, isRead: true)
+        if let everything { reply.whole = header(for: tab, revision: reply.revision, mode: mode) + "\n" + everything }
+        return reply
+    }
+
+    /// (2026-12-23) `read rows`: a table, a list or a text file as JSON, `{"rows": […], "note"?}`. Without a ref: the page's
+    /// only table, else its only list, in the first frame that has one; several are an error that says which there are.
+    private func rowsNow(_ tab: WebKitTab, state: AgentDriverTabState, ref: AgentRef?, forScript: Bool) async throws -> AgentSnapshot {
+        func snapshot(_ text: String) -> AgentSnapshot {
+            AgentSnapshot(text: text, revision: state.revision, mode: .rows, baseRevision: nil, whole: forScript ? text : nil)
+        }
+        var handles = [AgentFrameHandle.main]
+        var local: String?
+        if let ref {
+            let resolved = try await resolve(ref, in: tab)
+            try ensureGranted(resolved.frame, ref: ref, tab: tab, state: state)
+            handles = [resolved.frame]
+            local = resolved.localRef
+        } else {
+            if let line = mainPlaceholder(tab, state: state) { return snapshot(line) }
+            await awaitContent(tab)
+            handles += state.frames.values.sorted { $0.id < $1.id }.map { AgentFrameHandle(id: $0.id, info: $0.info) }
+        }
+        var problem: AgentError?
+        for handle in handles where Self.isAllowed(frameOrigin(of: handle, tab: tab, state: state), by: state.allowedFrameOrigins) {
+            var args: [String: Any] = ["refPrefix": handle.refPrefix]
+            if handle.id == 0 { args["floor"] = state.refFloor }
+            if let local { args["ref"] = local }
+            let answer: [String: Any]?
+            do {
+                answer = try await callAgent("return __aereAgent.rows(args);", in: tab, frame: handle, arguments: args) as? [String: Any]
+            } catch where handle.id != 0 && ref == nil {
+                continue
+            }
+            if handle.id == 0 { state.refFloor = max(state.refFloor, (answer?["counter"] as? Int) ?? 0) }
+            if let block = AgentDriveGuard.pageBlock?(tab) { throw block }
+            if let ref, answer?["stale"] as? Bool == true {
+                throw staleError(ref, nearest: answer?["nearest"] as? String, prefix: handle.refPrefix)
+            }
+            if let text = answer?["text"] as? String { return snapshot(text) }
+            let choices = ((answer?["choices"] as? [String]) ?? []).map { AgentUntrustedText.line($0, limit: 80) }
+            guard problem == nil || !choices.isEmpty else { continue }
+            problem = AgentError(code: .invalidArguments, message: (answer?["error"] as? String) ?? "There is no table or list to read.",
+                                 nextStep: choices.isEmpty ? "Read the page instead." : "Say which one: \(choices.joined(separator: "; ")).")
+            if !choices.isEmpty { break }
+        }
+        throw problem ?? AgentError(code: .invalidArguments, message: "There is no table or list to read.", nextStep: "Read the page instead.")
     }
 
     /// (2026-12-22) A page that says it is still loading ("Loading…", a busy region, a spinner) gets up to
@@ -711,13 +771,6 @@ final class AgentDriver: AgentDriving {
 
     /// Duration of the last `read` (tests and `AGENT-METRIC`).
     private(set) var lastReadMilliseconds: Double = 0
-
-    private func pageText(_ tab: WebKitTab) async throws -> String {
-        // (2026-12-22) A text file (a CSV export, say) line by line, not as an article.
-        if let file = try? await callAgent("return __aereAgent.fileText();", in: tab, frame: .main) as? String { return file }
-        guard let text = await tab.extractAIPageText() else { return "(no readable text)" }
-        return text.text + (text.wasCapped ? "\n(text cut at \(AIPageTextExtraction.maxCharacters) characters)" : "")
-    }
 
     /// Uses the frame filter of the tab's last read (none before the first read).
     func find(_ id: AgentTabID, query: String) async throws -> AgentSnapshot {
