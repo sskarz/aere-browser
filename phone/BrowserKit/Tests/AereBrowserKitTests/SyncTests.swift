@@ -288,3 +288,15 @@ import Testing
         #expect(phone.browser.sidebar.isSound)
     }
 }
+
+@MainActor struct DemoTests {
+    @Test func thePretendMacIsJoined() async {
+        let browser = PhoneBrowser.demo()
+        guard case .found(let spaces, 9, "Mac mini") = await browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(spaces.map(\.name) == ["Personal", "Work", "Weekend"])
+        #expect(spaces.map(\.look.icon) == [.symbol("house"), .symbol("briefcase"), .symbol("leaf")])
+        #expect(await browser.sync.turnOn())
+        #expect(browser.sidebar.spaces.map(\.name) == ["Personal", "Work", "Weekend"])
+        #expect(browser.sidebar.space.look.page(dark: false) != browser.sidebar.space.look.page(dark: true))
+    }
+}

@@ -16,6 +16,7 @@ struct HomeScreen: View {
     var body: some View {
         Group { if app.shown.links.isEmpty { WelcomeView() } else { list } }
             .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) { BackToBrowser() }
     }
 
     private var list: some View {
@@ -48,6 +49,16 @@ struct HomeScreen: View {
             }
         }
         .onPaper(.moss)
+    }
+}
+
+private struct BackToBrowser: View {
+    @Environment(BrowserModel.self) private var browser
+    var body: some View {
+        Button { browser.isShowingAgents = false } label: { Label("Browser", systemImage: "chevron.left").bold().frame(minHeight: 44).contentShape(.rect) }
+            .buttonStyle(.plain).foregroundStyle(Color.ink)
+            .padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.moss.ignoresSafeArea())
     }
 }
 

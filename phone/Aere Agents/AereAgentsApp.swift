@@ -3,7 +3,8 @@
 //  Aere Agents
 //
 //  (iPhone, 2026-12-23) Reading, writing to and answering the agents that work in Aere on the person's Macs
-//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens.
+//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens. They stand in for the
+//  browser (Browser/, docs/features/iphone-browser.md) while the person is with the agents.
 //
 
 import AereAgentKit
@@ -18,7 +19,7 @@ struct AereAgentsApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            BrowserRoot { RootView() }
                 .environment(app)
                 .fontDesign(.rounded)
                 .tint(.signal)

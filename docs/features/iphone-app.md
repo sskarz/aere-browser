@@ -1,7 +1,7 @@
 # Aere Agents: the iPhone app (2026-12-23)
 
-The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. Only the agents: no
-browser, no tabs. The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
+The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. (The app has a
+[browser](iphone-browser.md) too, which is what opens first.) The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
 
 **State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`

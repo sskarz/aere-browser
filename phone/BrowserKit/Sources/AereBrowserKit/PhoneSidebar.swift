@@ -143,9 +143,6 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         change(id) { $0.used = now }
     }
 
-    /// Nothing is on screen: the person made a new tab and hasn't said where to go.
-    public mutating func showNothing() { select(nil, in: space.id) }
-
     public mutating func go(to space: UUID) { if self.space(space) != nil { current = space } }
 
     /// Its page is somewhere now.

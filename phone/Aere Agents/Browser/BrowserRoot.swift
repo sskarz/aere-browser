@@ -1,0 +1,124 @@
+//
+//  BrowserRoot.swift
+//  Aere Agents
+//
+//  (iPhone browser) The browser, and the agents in its place when the person goes there. Both stay as they were left.
+//
+
+import AereBrowserKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct BrowserRoot<Agents: View>: View {
+    @ViewBuilder let agents: Agents
+    @State private var model = BrowserModel.shared
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        ZStack {
+            if model.isShowingAgents { agents.transition(.opacity) } else { BrowserView().transition(.opacity) }
+        }
+        .environment(model)
+        .motion(value: model.isShowingAgents)
+        .onChange(of: phase, initial: true) { _, phase in
+            switch phase {
+            case .active: model.wake()
+            case .background: model.leave()
+            default: break
+            }
+        }
+    }
+}
+
+private struct BrowserView: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        ZStack {
+            switch model.screen {
+            case .page: PageScreen().transition(.opacity)
+            case .tabs: TabsScreen().transition(.opacity)
+            case .search: SearchScreen().transition(.opacity)
+            }
+        }
+        .motion(value: model.screen)
+        .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
+        .modifier(SpaceInk(look: model.sidebar.space.look))
+        // A Mac changed something, or the person did.
+        .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
+        .onChange(of: model.sidebar.spaces) { model.tidyPages() }
+        .sheet(item: $model.sheet) { sheet in
+            Group {
+                switch sheet {
+                case .hand: HandScreen()
+                case .settings: BrowserSettings()
+                case .history: HistoryScreen()
+                case .join: JoinScreen()
+                }
+            }
+            .fontDesign(.rounded)
+            .tint(.signal)
+        }
+    }
+}
+
+// MARK: - A Space's color
+
+extension PhoneLook.Tone {
+    var color: Color { Color(.sRGB, red: red, green: green, blue: blue) }
+}
+
+/// Behind everything, in the Space's color.
+struct SpacePaper: View {
+    let look: PhoneLook
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let tones = look.page(dark: look.isDark(scheme == .dark)).map(\.color)
+        if tones.count > 1 { LinearGradient(colors: tones, startPoint: .topLeading, endPoint: .bottomTrailing) } else { tones.first ?? .paper }
+    }
+}
+
+/// A Space can be dark while the phone is light, and the other way round. What is drawn on its color follows it.
+private struct SpaceInk: ViewModifier {
+    let look: PhoneLook
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View { content.environment(\.colorScheme, look.isDark(scheme == .dark) ? .dark : .light) }
+}
+
+struct SpaceDot: View {
+    let look: PhoneLook
+    var side: CGFloat = 22
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        Circle().fill(look.dot(dark: scheme == .dark).color).strokeBorder(Color.ink, lineWidth: 2).frame(width: side, height: side).accessibilityHidden(true)
+    }
+}
+
+/// A site's first letter, drawn as a stamp.
+struct SiteMark: View {
+    let url: URL?
+    var title = ""
+    @ScaledMetric private var side = 26.0
+
+    var body: some View {
+        let host = PhonePageRules.shownHost(url)
+        let letter = (host.isEmpty ? title : host).first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "\u{2022}"
+        Text(letter).font(.system(size: side * 0.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+            .frame(width: side, height: side).background(Color.card, in: .circle).overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.7) }
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Screens fade over quickly, and not at all for people who asked for less motion.
+    func motion(value: some Equatable) -> some View { modifier(Motion(value: value)) }
+}
+
+private struct Motion<Value: Equatable>: ViewModifier {
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var isReduced
+    func body(content: Content) -> some View { content.animation(isReduced ? nil : .snappy(duration: 0.2), value: value) }
+}

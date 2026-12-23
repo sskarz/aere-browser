@@ -116,7 +116,8 @@ final class Alerts: NSObject {
     }
 
     private func restIfUnused(but link: PhoneLink) {
-        if !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }) { UIApplication.shared.unregisterForRemoteNotifications() }
+        // (The browser hears of the Macs' changes the same way.)
+        if !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }), !BrowserModel.shared.browser.sync.isOn { UIApplication.shared.unregisterForRemoteNotifications() }
     }
 
     // MARK: iCloud

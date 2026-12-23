@@ -142,6 +142,8 @@ final class AppModel {
     /// A tap on an alert. The page asks the Mac itself and says so if the question is over.
     func open(_ alert: PhoneAlert?) {
         if demo != nil { stopLookingAround() }
+        BrowserModel.shared.sheet = nil
+        BrowserModel.shared.isShowingAgents = true
         sheet = nil
         guard let alert, let place = macs.place(of: alert) else { path = []; return }
         path = [.ask(mac: place.link.id, project: place.project, place.chat)]

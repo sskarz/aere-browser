@@ -93,8 +93,6 @@ public final class PhoneSync {
     /// The browser's sidebar, and a way to change it.
     @ObservationIgnored var sidebar: () -> PhoneSidebar = { PhoneSidebar() }
     @ObservationIgnored var setSidebar: (PhoneSidebar) -> Void = { _ in }
-    /// The person drags something: rows don't move under the finger.
-    @ObservationIgnored public var isBusy: () -> Bool = { false }
     @ObservationIgnored var changeDelay: Duration = .seconds(2)
 
     private static let parts: Set<SyncPart> = [.sidebar]
@@ -326,13 +324,6 @@ public final class PhoneSync {
     /// Makes this phone how both sides agreed.
     private func carryOut() {
         guard isOn else { return }
-        if isBusy() {
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(400))
-                self?.carryOut()
-            }
-            return
-        }
         noteChanges()
         ledger.settle(now: now())
         let plan = ledger.plan(Self.parts)
