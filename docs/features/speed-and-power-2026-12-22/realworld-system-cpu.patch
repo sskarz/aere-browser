@@ -1,0 +1,13 @@
+--- a/tools/bench/realworld.py
++++ b/tools/bench/realworld.py
+@@ -1861,6 +1861,10 @@
+                 if visible:
+                     self.front(root, wid)
+                 time.sleep(S)
++                if os.environ.get("RW_SYSTEM_CPU"):     # CPU of every process on the Mac over the same span
++                    subprocess.Popen([sys.executable, os.environ["RW_SYSTEM_CPU"], "watch", "--seconds", str(max(1, P - 4)),
++                                      "--label", f"{key} {os.environ.get('RW_LABEL', '')}", "--out",
++                                      os.environ["RW_SYSTEM_CPU_OUT"]], stdout=subprocess.DEVNULL)
+                 d = self.span(root, body, sample_every=10)
+                 if visible:
+                     d["front"] = self.front_state(wid)[0]

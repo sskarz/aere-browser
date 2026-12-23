@@ -28,6 +28,10 @@ enum AgentBridgeFeature {
         AgentBridgeConsent.shared.dropLegacyAllowedClients()
         // (Agents redesign PR 1) Keys Aere once gave Cursor stop being trusted.
         AgentClientTokens.shared.revokeRetiredTargets()
+        #if AERE_DEV
+        // (Dev only) `--agent-grant-origins=` for the agent benchmark: reads the keys only when the switch was given.
+        AgentLaunchGrants.installAtLaunch()
+        #endif
         // (Phase 5) The Agent pane's launch side: closure slots only, nothing runs until a chat starts.
         AgentPaneLauncher.install()
         guard observer == nil else { return }

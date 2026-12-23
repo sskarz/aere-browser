@@ -1,17 +1,26 @@
 diff --git a/Aere Browser/BrowserShell/WebViewHostContainerView.swift b/Aere Browser/BrowserShell/WebViewHostContainerView.swift
-index 77c3119b..89a35fff 100644
+index 9b44583b..9144281b 100644
 --- a/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
 +++ b/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
-@@ -103,7 +103,7 @@ final class WebViewHostContainerView: NSView {
-         // the paint grace and then fading it in kept a fresh tab off screen ~60-80 ms longer than the page needed.
+@@ -101,7 +101,7 @@ final class WebViewHostContainerView: NSView {
+         landSplitCollapse()
+         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
          let page = FirstView(of: tab)
-         if page == .empty, primaryPane.hostedTab != nil { freshTabsShownWithoutBlend += 1 }
--        var outgoing = (suppressNextTabBlend || page == .empty) ? nil : outgoingPageForBlend(to: tab)
-+        var outgoing = (suppressNextTabBlend || (page == .empty && !PerfProbe.isOff("freshskip")) || PerfProbe.isOff("blend")) ? nil : outgoingPageForBlend(to: tab)
+-        var outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
++        var outgoing = suppressNextTabBlend || PerfProbe.isOff("blend") ? nil : outgoingPageForBlend(to: tab)
          if outgoing != nil, let covering, covering.superview == nil {
              outgoing = covering === tab?.contentView ? nil : covering
          }
-@@ -1243,9 +1243,11 @@ private final class CardClipView: ScribbleDrawnView {
+@@ -595,7 +595,7 @@ final class WebViewHostContainerView: NSView {
+             startFade(after: Self.blendPaintGrace)
+         case .empty:
+             // A fast page is there within the grace, and the empty card never shows between the two.
+-            tabBlend?.fades = false
++            tabBlend?.fades = PerfProbe.isOff("freshskip")
+             primaryPane.isPassive = true
+             startFade(after: Self.blendPaintGrace)
+             startFadeOncePainted(tab)
+@@ -1268,9 +1268,11 @@ private final class CardClipView: ScribbleDrawnView {
      override init(frame frameRect: NSRect) {
          super.init(frame: frameRect)
          wantsLayer = true
@@ -103,7 +112,7 @@ index 67c5c953..623c595b 100644
  }
 +
 +
-+/// THROWAWAY perf probe (never merged): `--perf-off=` any of `freshskip` (new tabs fade in as before), `blend` (no tab
++/// THROWAWAY perf probe (never merged): `--perf-off=` any of `freshskip` (new tabs fade in once painted), `blend` (no tab
 +/// fade), `clip` (square page corners), `extcss`, `cookies`, `blocking`, `rebuild` (page scripts kept across pages),
 +/// `hiddenrun` (hidden pages are suspended).
 +enum PerfProbe {

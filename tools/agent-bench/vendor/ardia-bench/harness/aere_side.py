@@ -49,8 +49,8 @@ MCP_TOOL_TIMEOUT_S = ardia_side.MCP_TOOL_TIMEOUT_S
 # The bench copy is always started with this switch (browserbench.py's AERE_NEEDLE); a person's own launch never is.
 NEEDLE = "--skip-onboarding"
 LAUNCH_ARGS = [NEEDLE, "--external-links-as-tabs"]
-# Proposed Dev-build switch (not in the app yet): read + act grants for these exact origins, for every agent session of
-# this launch, never over a hard block. README "Open items" has the full proposal.
+# Dev-build switch (PR 211): read + act grants for these exact origins, for the one "Always" client, this launch only,
+# never over a hard block. See docs/features/m18-agent-safety.md, "Launch grants".
 GRANT_SWITCH = "--agent-grant-origins="
 REACH_LINE = "Use the `aere` MCP server to reach this Aere instance."
 STATE = registry.STATE_DIR / "aere-instance.json"

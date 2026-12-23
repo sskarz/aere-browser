@@ -38,6 +38,30 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(RemoteHostChats.travelling(.init(rows: (0..<60).map { _ in row(.resolved) })).count, RemoteHostChats.maxResolved)
     }
 
+    /// What hangs under a thread's line at home is there on the other Mac too, but only addresses of pull requests.
+    @MainActor
+    func testAThreadsDotBranchAndPullRequestsTravel() throws {
+        var row = ProjectThreadsModel.Row(id: .live(UUID()), kind: .codex, threadID: "t3", name: "Fix export", agentName: "Codex", line: "", since: nil,
+                                          group: .review, question: nil, isSelected: false)
+        XCTAssertEqual(RemoteIn.row(RemoteOut.thread(row), isSelected: false), row)
+        row.isUnread = true
+        row.branch = "aere/codex-3f2a"
+        row.pullRequests = [.init(number: 42, url: try XCTUnwrap(URL(string: "https://github.com/acme/app/pull/42")))]
+        XCTAssertEqual(RemoteIn.row(RemoteOut.thread(row), isSelected: false), row)
+        var odd = RemoteOut.thread(row)
+        odd.pulls = ["file:///etc/hosts", "https://example.com/pull/42"]
+        odd.branch = "  "
+        XCTAssertEqual(RemoteIn.row(odd, isSelected: false).pullRequests, [])
+        odd.pulls = ["https://github.com/acme/app/pull/42/../../../../evil/repo"]
+        XCTAssertEqual(RemoteIn.row(odd, isSelected: false).pullRequests, row.pullRequests, "only the pull request itself opens")
+        XCTAssertNil(RemoteIn.row(odd, isSelected: false).branch)
+    }
+
+    func testAMacSetUpWithALinkIsSetUpAgainWithOne() {
+        XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: true).help, .guide)
+        XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: false).help, .tryAgain, "the person's own key still gets there: it asks again")
+    }
+
     /// (Codex's default mode, `ask_person`) Questions that hold nothing up do the same on the other Mac: the message that
     /// repeats them stays out of the chat, and the agent isn't said to wait.
     @MainActor

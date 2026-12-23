@@ -100,9 +100,12 @@ final class ProjectSectionView: FlippedView {
 
     static func smallCaps(_ text: String) -> NSTextField {
         let label = ScribbleLabels.body(text, size: 10.5, swatch: .inkSecondary, weight: .heavy)
+        // The text's own style wins over the label's: without one a long name wraps, and the rest of it is just gone.
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
         label.attributedStringValue = NSAttributedString(string: text, attributes: [
             .font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy), .kern: 0.8,
-            .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor, .paragraphStyle: style,
         ])
         return label
     }
