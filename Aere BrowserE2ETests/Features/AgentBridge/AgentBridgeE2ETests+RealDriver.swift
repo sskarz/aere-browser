@@ -298,4 +298,136 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(stale.code, 1, stale.stdout)
         XCTAssertTrue(stale.stderr.hasPrefix("staleRef:"), stale.stderr)
     }
+
+    /// (2026-12-22, fewer calls) `browser_act` with the real driver: a call before there is a tab says what the person has
+    /// open, `navigate` answers with the page, elements are called by name (a password field still refuses), a picture
+    /// comes in the answer.
+    func testBrowserActNeedsFewerCalls() async throws {
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        func act(_ command: String, _ args: [String] = []) async throws -> [String: Any] {
+            try required(await client.call(AgentMCPTools.actTool, ["command": command, "args": args]))
+        }
+
+        let early = try await act("read")
+        XCTAssertTrue(early.isToolError, early.resultText)
+        XCTAssertTrue(early.resultText.hasPrefix("noSuchTab:"), early.resultText)
+        XCTAssertGreaterThan(early.resultText.split(separator: "\n").count, 1, "what is open comes along: \(early.resultText)")
+
+        let navigate = try await act("navigate", [fixtureURL(BridgeRealPages.page).absoluteString])
+        XCTAssertFalse(navigate.isToolError, navigate.resultText)
+        XCTAssertTrue(navigate.resultText.hasPrefix("ok navigate"), navigate.resultText)
+        let page = try XCTUnwrap(untrustedBlocks(navigate.resultText).last?.body, navigate.resultText)
+        XCTAssertNotNil(realRef("button", "Go", in: page), "the page comes with the answer: \(navigate.resultText)")
+
+        let click = try await act("click", ["button \"Go\""])
+        XCTAssertFalse(click.isToolError, click.resultText)
+        XCTAssertTrue(click.resultText.contains("Clicked 1"), click.resultText)
+        let fill = try await act("fill", ["Name=Ada", "City=Paris"])
+        XCTAssertFalse(fill.isToolError, fill.resultText)
+        let tab = try await realAgentTab()
+        let filled = try await pageValue(tab, "[document.querySelector('[name=name]').value, document.querySelector('[name=city]').value].join('|')") as? String
+        XCTAssertEqual(filled, "Ada|Paris")
+        let password = try await act("type", ["Secret", "hunter2"])
+        XCTAssertTrue(password.isToolError && password.resultText.hasPrefix("blocked:"), password.resultText)
+        let missing = try await act("click", ["button \"Teleport\""])
+        XCTAssertTrue(missing.isToolError && missing.resultText.hasPrefix("staleRef:"), missing.resultText)
+
+        let shot = try await act("screenshot")
+        XCTAssertEqual(shot.blocks(ofType: "image").count, 1, shot.resultText)
+    }
+
+    /// (Review) A batch step gets the checks of a call of its own when it runs: on a checkout page the click before it opened, the
+    /// person is asked, and nothing is pressed without their OK.
+    func testABatchCantNameItsWayIntoACheckout() async throws {
+        fixtureServer.registerRoute("/bridge/shop") { _ in
+            .html("""
+            <!doctype html><html><head><title>Bridge Shop</title></head><body><script>
+            function add(name, work) { var b = document.createElement('button'); b.textContent = name; b.onclick = work; document.body.appendChild(b) }
+            window.ordered = 0;
+            add('Show details', function () { add('Add a note', function () { window.noted = 1 }) });
+            add('Go to checkout', function () { history.pushState(null, '', '/checkout'); add('Place order', function () { window.ordered = 1 }) });
+            </script></body></html>
+            """)
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/shop").absoluteString]))
+        let tab = try await realAgentTab()
+        func click(_ names: String...) async throws -> String {
+            let steps = names.map { ["tool": "click", "ref": "button \"\($0)\""] }
+            return try required(await client.call("batch", ["steps": steps])).resultText
+        }
+        let fine = try await click("Show details", "Add a note")
+        XCTAssertTrue(fine.hasPrefix("ok batch"), fine)
+        let noted = try await pageValue(tab, "window.noted") as? Int
+        XCTAssertEqual(noted, 1)
+        /// The same steps with the person's answer to the card the second one raises.
+        func order(_ answer: String) async throws -> String {
+            let pending = PendingReply<String>()
+            let call = Task { @MainActor in pending.value = try await click("Go to checkout", "Place order") }
+            let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+            _ = await waitUntil(timeout: 15) { presenter.shownCard != nil }
+            XCTAssertEqual(presenter.shownCard?.question, AgentOrigin.string(of: fixtureURL("/")).map { .checkout(origin: $0) })
+            try await pressGrantCard(answer)
+            try await call.value
+            return try XCTUnwrap(pending.value)
+        }
+        let refused = try await order("aere.agentGrant.deny")
+        XCTAssertTrue(refused.contains("batch step 2 of 2") && refused.contains("didn't allow this checkout"), refused)
+        // The reply names the step in the agent's own words; that is all it may say of the button.
+        let ownWords = "(click button \"Place order\")"
+        XCTAssertTrue(refused.contains(ownWords), refused)
+        XCTAssertFalse(refused.replacingOccurrences(of: ownWords, with: "").contains("Place order"),
+                       "nothing of the page they didn't allow: \(refused)")
+        let ordered = try await pageValue(tab, "window.ordered") as? Int
+        XCTAssertEqual(ordered, 0, "nothing was ordered: \(refused)")
+        // Nor does a wrong name there tell what the page has.
+        let peeking = PendingReply<[String: Any]>()
+        let call = Task { @MainActor in peeking.value = await client.call("click", ["ref": "Place an order"]) }
+        try await pressGrantCard("aere.agentGrant.deny")
+        await call.value
+        let peek = try XCTUnwrap(peeking.value)
+        XCTAssertTrue(peek.isToolError && peek.resultText.hasPrefix("notGranted:"), peek.resultText)
+        XCTAssertFalse(peek.resultText.contains("Place order"), peek.resultText)
+        // With their OK the order goes through.
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/shop").absoluteString]))
+        let done = try await order("aere.agentGrant.allow")
+        XCTAssertTrue(done.hasPrefix("ok batch"), done)
+        let placed = try await pageValue(tab, "window.ordered") as? Int
+        XCTAssertEqual(placed, 1, done)
+    }
+
+    /// (2026-12-22) A CSV export opened by the agent comes back line by line, and `find` searches its rows.
+    func testNavigateReadsACSVExport() async throws {
+        let rows = (1...300).map { "\($0),Person \($0),\($0 * 3)" }.joined(separator: "\n")
+        fixtureServer.registerRoute("/bridge/export.csv") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "text/csv", headers: ["Content-Disposition": "attachment"],
+                                                body: Data("id,name,total\n\(rows)\n".utf8))
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        func act(_ command: String, _ args: String...) async throws -> String {
+            try required(await client.call(AgentMCPTools.actTool, ["command": command, "args": args])).resultText
+        }
+        let page = try await act("navigate", fixtureURL("/bridge/export.csv").absoluteString)
+        XCTAssertTrue(page.contains("id,name,total\n1,Person 1,3\n2,Person 2,6\n"), page)
+        XCTAssertTrue(page.contains("301 lines, showing 100 (more: x"), page)
+        let whole = try await act("read", "--mode", "text")
+        XCTAssertTrue(whole.contains("\n300,Person 300,900"), String(whole.suffix(200)))
+        let found = try await act("find", "Person 250")
+        XCTAssertTrue(found.contains("250,Person 250,750"), found)
+    }
 }

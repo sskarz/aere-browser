@@ -130,6 +130,24 @@ extension AgentPaneUnitTests {
         await deleter.close()
     }
 
+    /// (Play-test, #2354) A reopened Codex chat: messages that followed each other stay apart.
+    func testAReopenedCodexChatKeepsItsMessagesApart() async throws {
+        let scratch = try makeScratch()
+        let store = scratch.folder.appendingPathComponent("sessions.json").path
+        let turns: [[String: Any]] = [["user": "Ask me", "agent": ["I'll ask.", "Sun or rain?\n\n- Sun\n- Rain", "OK"]],
+                                      ["user": "Thanks", "agent": "Bye"]]
+        try JSONSerialization.data(withJSONObject: ["sessions": [["id": "thr-1", "cwd": "/tmp", "title": "Weather", "updatedAt": 1_700_000_000,
+                                                                  "turns": turns] as [String: Any]]]).write(to: URL(fileURLWithPath: store))
+        let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--sessions", store], scratch: scratch))
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        _ = try await client.loadSession("thr-1", cwd: nil, options: AgentChatSessionOptions(
+            mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:])))
+        _ = await waitUntil { log.events.contains(.historyLoaded) }
+        XCTAssertEqual(log.text, "I'll ask.\n\nSun or rain?\n\n- Sun\n- Rain\n\nOKBye", "the person's words stand between OK and Bye")
+        await client.close()
+    }
+
     /// An agent that gives a cursor with every page: the first empty page ends the list.
     func testAnEmptyPageEndsTheList() async throws {
         let scratch = try makeScratch()

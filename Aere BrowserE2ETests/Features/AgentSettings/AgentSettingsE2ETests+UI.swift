@@ -35,7 +35,7 @@ extension AgentSettingsE2ETests {
     func openAgentsSettings(dark: Bool = false, advanced: Bool = true, sites: Bool = true) -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab("agents")
         AereSettings.shared.defaults.set(advanced, forKey: AgentsSettingsPageView.showAdvancedKey)
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "agents")))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -127,7 +127,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey), "The choice is remembered")
         tabs.layoutSubtreeIfNeeded()
         // The Agents tab is the last of the sidebar and pressing it shows the page.
-        XCTAssertEqual(AereSettingsTabsView.pages.last?.id, "agents")
+        XCTAssertEqual(AereSettingsTabsView.pages.map(\.id).suffix(2), ["agents", "machines"])
         AereSettings.shared.setSelectedSettingsTab("general")
         press("aere.settings.tab.agents", in: window)
         tabs.finishTransition()
@@ -165,8 +165,8 @@ extension AgentSettingsE2ETests {
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["connect", "keys", "permissions", "browse", "profile", "pane", "monitor", "moreToggle", "autoConnectSection",
-                     "activeSessions", "audit", "allowedClients", "runLimitSection", "copies"]
+        let order = ["connect", "keys", "permissions", "browse", "monitor", "profile", "pane", "moreToggle", "autoConnectSection",
+                     "runLimitSection", "activeSessions", "audit", "allowedClients", "copies"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
         for id in order {
@@ -322,7 +322,17 @@ extension AgentSettingsE2ETests {
         let source = FakeGrantsSource(grants: [AgentStoredGrant(profileID: UUID(), origin: "https://a.example", level: .read,
                                                                  createdAt: Date(), expiresAt: nil)])
         source.install()
-        let launches = AgentDetector.launchCount
+        // The test before this one may have left a detection running: count from when it has been quiet for half a second.
+        var launches = AgentDetector.launchCount
+        var quietSince = Date()
+        let quiet = await waitUntil(timeout: 10) {
+            if AgentDetector.launchCount != launches {
+                launches = AgentDetector.launchCount
+                quietSince = Date()
+            }
+            return Date().timeIntervalSince(quietSince) > 0.5
+        }
+        XCTAssertTrue(quiet, "an earlier detection never ended")
 
         let (window, _) = openAgentsSettings()
         await pause(0.8)

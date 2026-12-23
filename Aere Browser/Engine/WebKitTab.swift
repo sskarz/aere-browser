@@ -84,6 +84,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var restoreContinuesAfterCancel = false
     /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
     private(set) var downloadedNavigationURLs: [URL] = []
+    /// (2026-12-22) The answer just now is a text file for the agent to read (`AgentNavigationHooks.openAsText`, once its bytes come).
+    private(set) var textFileURL: URL?
     /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
     private(set) var contextMenuDownloads = 0
     /// (Idle tabs) The downloads this page started (newest last, at most 8); see `hasDownloadInProgress`.
@@ -105,6 +107,14 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M12d) Bumped on every main-frame commit: async work for one document (language detection, translation)
     /// checks it before writing anything.
     private(set) var documentSerial = 0
+    /// (2026-12-18, quick settle) When a navigation of the main frame to another document was last ALLOWED (not a
+    /// download, a refusal or a request still waiting on a card). The agent driver's settle reads it: the request and
+    /// its (synchronous) allow reach here before the page's own settle answer, so an action that started a navigation
+    /// without any sign the page can see (`location.assign`, `form.submit()`, a jump menu) isn't answered as if
+    /// nothing happened. A held request is the card waits' business (`awaitPageQuestions`), not this.
+    private(set) var mainFrameNavigationAllowedAt: Date? {
+        didSet { AgentTabEvents.signal(id) }  // wakes a settle racing this tab
+    }
     /// (M12e) The `Notification.permission` baked into this tab's page-world shim (see NotificationBake).
     var notificationBake: NotificationBake?
     /// (M7) Page-initiated top-level navigations to file: / data: that were refused.
@@ -190,7 +200,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                                           "webkit-extension"]
 
     /// True while this tab's live `WKWebView` is reparented into a floating miniplayer panel (never hibernate).
-    var isHostedInMiniplayer = false
+    var isHostedInMiniplayer = false {
+        // (#2343) Its web view may have been in no view all along (the video alone was in the panel).
+        didSet { if oldValue, !isHostedInMiniplayer { AereAppController.shared.pageMayBeFree(self) } }
+    }
     /// Extension base origin (`webkit-extension://<uuid>`) bound to the current `webView`, or nil for normal tabs.
     private var boundExtensionOrigin: String?
     /// (Privacy 2026-12-10) The one main-frame rewrite per navigation (tracking parameters, `$removeparam`, HTTPS-First).
@@ -309,8 +322,13 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func wake() {
         guard webView == nil, !isClosed, let engine else { return }
+        if savedInteractionState != nil || state.url != nil { state.wokeFromSleep = true }
         installWebView(configuration: engine.makeConfiguration(for: self))
-        if let saved = savedInteractionState {
+        // (Learn Aere) A practice page is written by the app; WebKit would ask the network for its saved one.
+        if let url = state.url, PracticePage.isPractice(url, profileID: profile.id) {
+            savedInteractionState = nil
+            load(url)
+        } else if let saved = savedInteractionState {
             savedInteractionState = nil
             isRestoringSession = true
             restoreDidCommit = false
@@ -659,6 +677,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             var request = URLRequest(url: url)
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             firstLoadHeaderNames = Set(headers.keys)
+            // (Learn Aere) The pages of the practice window are Aere's own.
+            if let html = PracticePage.html(for: url, profileID: profile.id) {
+                webView.loadSimulatedRequest(request, responseHTML: html)
+                return
+            }
             let navigation = webView.load(request)
             privacyNavigation.userDidLoad(url, navigation: navigation, tab: self)
         }
@@ -749,6 +772,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             recoverFromCrash()
         } else if let failed = state.navigationFailure?.failingURL, webView.url == nil || state.navigationFailure != nil {
             load(failed)
+        } else if let url = webView.url, PracticePage.isPractice(url, profileID: profile.id) {
+            load(url)
         } else {
             webView.reload()
         }
@@ -773,7 +798,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         state.isCrashed = false
         state.navigationFailure = nil
         guard let webView else { return wake() }
-        if webView.url != nil {
+        if let url = webView.url ?? state.url, PracticePage.isPractice(url, profileID: profile.id) {
+            load(url)
+        } else if webView.url != nil {
             webView.reload()
         } else if let url = userInitiatedURL {
             load(url)
@@ -901,6 +928,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         case "icons":
             // (M9) Untrusted page text: bounded count and lengths; FaviconStore only fetches http(s).
             guard let pageURL = webView?.url ?? state.url, let raw = body["icons"] as? [[String: Any]] else { return }
+            // (Learn Aere) A practice page asks the network for nothing, its icon included (`PracticePage.icon`).
+            guard !PracticePage.isPractice(pageURL, profileID: profile.id) else { return }
             let icons = raw.prefix(16).compactMap { entry -> DeclaredIcon? in
                 guard let href = entry["href"] as? String, !href.isEmpty, href.utf8.count <= 2048 else { return nil }
                 func text(_ key: String) -> String { String((entry[key] as? String ?? "").prefix(64)) }
@@ -1337,6 +1366,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         return webView.fullscreenState != .notInFullscreen
     }
 
+    /// The page uses the camera or the microphone.
+    var isRecording: Bool {
+        guard !isClosed, let webView else { return false }
+        return webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none
+    }
+
     /// The address changed and the host hasn't heard of it.
     private var hasUnreportedMove = false
 
@@ -1370,7 +1405,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         assign(\.canGoForward, webView.canGoForward)
         assign(\.hasOnlySecureContent, webView.hasOnlySecureContent)
         assign(\.currentItemInitialURL, webView.backForwardList.currentItem?.initialURL)
+        let shownAddress = state.currentItemURL
         assign(\.currentItemURL, webView.backForwardList.currentItem?.url)
+        if state.agentControl != nil, state.currentItemURL != shownAddress { AgentNavigationHooks.addressDidChange?(self) }
         // (EN-3) WebKit's `url` is already a pending navigation's address while the old page is still on screen. Unless
         // the user asked for that address, the chrome keeps naming the page on screen until the new one commits (only
         // when the site would change: a same-site load shows its address at once, as before).
@@ -1428,7 +1465,16 @@ extension WebKitTab: WKNavigationDelegate {
         // a stop, the agent gate, a Peek, a download…) never starts, commits, fails or finishes, so nothing else would end
         // it; and the person's own link or form is never the restore.
         restoreContinuesAfterCancel = false
-        let decisionHandler = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        let restoreAware = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
+        if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
+            decisionHandler = { [weak self] policy in
+                if policy == .allow { self?.mainFrameNavigationAllowedAt = Date() }
+                restoreAware(policy)
+            }
+        } else {
+            decisionHandler = restoreAware
+        }
         // (Sign-in Slip) An app's sign-in ends at its callback address: the slip takes it before anything else looks at
         // it (a custom scheme would otherwise be offered to another app, an https one loaded). A new window's first
         // address (no target frame yet) counts too.
@@ -1470,6 +1516,28 @@ extension WebKitTab: WKNavigationDelegate {
     /// The person's own navigation (a link they clicked, a form they sent): never the restore's.
     private static func isUsersOwnNavigation(_ action: WKNavigationAction) -> Bool {
         action.navigationType == .linkActivated || action.navigationType == .formSubmitted
+    }
+
+    /// (Quick settle) Whether a main-frame navigation action loads a new document: everything except a plain GET to the
+    /// same address with only the fragment changed (`#section` links). Reloads, resubmissions and back/forward always
+    /// count, even to the same address.
+    private static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
+        switch action.navigationType {
+        case .reload, .formResubmitted, .backForward: return true
+        default: break
+        }
+        guard (action.request.httpMethod ?? "GET").uppercased() == "GET" else { return true }
+        return !isSameDocument(action.request.url, current)
+    }
+
+    /// The same address with only the fragment changed.
+    nonisolated static func isSameDocument(_ target: URL?, _ current: URL?) -> Bool {
+        guard let target, let current, target.fragment != nil,
+              var a = URLComponents(url: target, resolvingAgainstBaseURL: false),
+              var b = URLComponents(url: current, resolvingAgainstBaseURL: false) else { return false }
+        a.fragment = nil
+        b.fragment = nil
+        return a == b
     }
 
     /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
@@ -1784,8 +1852,15 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame { textFileURL = nil }
         // (M18) In an agent-controlled tab a response that would become a download asks the gate (downloads ask).
         if AgentNavigationHooks.applies(to: self), Self.becomesDownload(navigationResponse) {
+            // (2026-12-22) A text file the agent opened on a site it may read (a CSV export) is shown, not saved.
+            if navigationResponse.isForMainFrame, AgentNavigationHooks.openAsText != nil,
+               AgentNavigationHooks.showsAsText?(self, navigationResponse.response.url, navigationResponse.response.mimeType) == true {
+                textFileURL = navigationResponse.response.url
+                return decideNavigationResponsePolicy(navigationResponse, decisionHandler)
+            }
             let request = AgentNavigationRequest(kind: .download, url: navigationResponse.response.url,
                                                  pageURL: state.currentItemURL ?? webView.url,
                                                  isMainFrame: navigationResponse.isForMainFrame, sourceFrame: nil,
@@ -1880,6 +1955,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         ForceDark.navigationEndedWithoutCommit(self)
+        // (2026-12-22) The agent's text file: never one of the person's downloads.
+        if let url = textFileURL, url == navigationResponse.response.url, let open = AgentNavigationHooks.openAsText {
+            textFileURL = nil
+            open(self, download, navigationResponse.response)
+            return
+        }
         navigationDidBecome(download, url: navigationResponse.response.url)
     }
 
@@ -1929,6 +2010,7 @@ extension WebKitTab: WKNavigationDelegate {
         grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
+        (webView as? AereWebView)?.pageDidCommit()  // before the commit's waiters run
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.
         abandonHTTPAuth()

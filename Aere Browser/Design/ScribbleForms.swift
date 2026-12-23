@@ -14,7 +14,17 @@ import SwiftUI
 
 /// A hand-drawn check box. `state` is `.on` / `.off`; a click flips it and sends the action. Its
 /// accessibility value is "on" / "off".
-final class ScribbleToggle: ScribbleDrawnButton {
+class ScribbleToggle: ScribbleDrawnButton {
+    /// A check box, or (Settings) a switch at the end of a row.
+    enum Look { case box, onOff }
+    var look: Look = .box {
+        didSet {
+            guard look != oldValue else { return }
+            setAccessibilitySubrole(look == .onOff ? .switch : nil)
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
     var seed = 1 { didSet { needsDisplay = true } }
 
     init(identifier: String, label: String, isOn: Bool = false, target: AnyObject? = nil, action: Selector? = nil) {
@@ -54,7 +64,7 @@ final class ScribbleToggle: ScribbleDrawnButton {
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override var intrinsicContentSize: NSSize { NSSize(width: 24, height: 24) }
+    override var intrinsicContentSize: NSSize { look == .box ? NSSize(width: 24, height: 24) : Self.switchSize }
     override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
     /// (M12a, #111) Read from the live state: a click flips the cell's state without going through the `state`
     /// setter above, so a value stored there went stale ("on" after a click turned it off).
@@ -63,6 +73,7 @@ final class ScribbleToggle: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        guard look == .box else { return drawSwitch(ctx, dark: dark) }
         let box = NSRect(x: 3, y: 3, width: 16, height: 16)
         ScribbleCardPainter.drawCard(ctx, rect: box, seed: seed, dark: dark, radius: 4,
                                      offset: isOn ? 2 : 0, face: isOn ? .ink : .paper, lineWidth: AereTheme.hairline,
@@ -99,11 +110,28 @@ final class ScribbleMenuButton: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// (Settings) Flat, with the two arrows of a pop-up menu.
+    func usePopUpLook() {
+        button.look = .popUp
+        sayChoice()
+        invalidateIntrinsicContentSize()
+    }
+
+    /// (VoiceOver) A pop-up menu's name says what it is for (its row's); what is chosen in it is its value.
+    private func sayChoice() {
+        button.setAccessibilityValue(title.trimmingCharacters(in: CharacterSet(charactersIn: " ▾")))
+    }
+
     var title: String {
         get { button.title }
         set {
             button.title = newValue
-            button.setAccessibilityLabel(newValue)
+            switch button.look {
+            case .card: button.setAccessibilityLabel(newValue)
+            case .popUp: sayChoice()
+            case .flat: break
+            }
+            invalidateIntrinsicContentSize()
             needsLayout = true
             superview?.needsLayout = true
         }
@@ -127,14 +155,27 @@ final class ScribbleMenuButton: NSView {
 final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
     let field = NSTextField(string: "")
     var onChange: (() -> Void)?
+    /// (Project instructions) For text longer than the box: the field is as tall as its text, in here.
+    private let scroll: NSScrollView?
 
-    init(identifier: String, placeholder: String) {
+    /// `font`: monospaced code by default; (Report Bug) a body font for prose.
+    init(identifier: String, placeholder: String, font: NSFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+         scrolls: Bool = false) {
+        scroll = scrolls ? NSScrollView() : nil
         super.init(frame: .zero)
-        ScribbleLabels.makePlain(field, font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), multiline: true,
-                                 placeholder: placeholder)
+        ScribbleLabels.makePlain(field, font: font, multiline: true, placeholder: placeholder)
         field.delegate = self
         ScribbleLabels.identify(field, identifier, label: placeholder)
-        addSubview(field)
+        guard let scroll else {
+            addSubview(field)
+            return
+        }
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = field
+        addSubview(scroll)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -143,15 +184,29 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
 
     var text: String {
         get { field.stringValue }
-        set { field.stringValue = newValue }
+        set {
+            field.stringValue = newValue
+            needsLayout = scroll != nil || needsLayout
+        }
     }
 
     override func layout() {
         super.layout()
-        field.frame = bounds.insetBy(dx: 10, dy: 8)
+        let inner = bounds.insetBy(dx: 10, dy: 8)
+        guard let scroll else { return field.frame = inner }
+        scroll.frame = inner
+        let height = ceil(field.sizeThatFits(NSSize(width: inner.width, height: .greatestFiniteMagnitude)).height)
+        field.frame = NSRect(x: 0, y: 0, width: inner.width, height: max(inner.height, height))
     }
 
-    func controlTextDidChange(_ obj: Notification) { onChange?() }
+    func controlTextDidChange(_ obj: Notification) {
+        if scroll != nil {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            if let editor = field.currentEditor() { editor.scrollRangeToVisible(editor.selectedRange) }
+        }
+        onChange?()
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {

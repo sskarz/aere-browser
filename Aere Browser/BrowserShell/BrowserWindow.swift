@@ -101,6 +101,9 @@ final class BrowserWindow: NSWindow {
     /// Returns true if Cue used the event (Esc while it is busy; Return / Esc while it asks).
     var cueEventHandler: ((NSEvent) -> Bool)?
     var tabSwitcherKeyHandler: ((NSEvent) -> Bool)?
+    /// (Tips from Cue) Sees every key-down, click and scroll first and takes none; and the shortcuts pressed as keys.
+    var inputObserver: ((NSEvent) -> Void)?
+    var keyObserver: ((BrowserShortcut) -> Void)?
 
     /// (M16b QA) The undo manager of something the window itself can undo (Tidy Tabs), for the responder chain's Edit ▸
     /// Undo / ⌘Z; asked with the current first responder. NSWindow ignores `windowWillReturnUndoManager` once it has
@@ -112,12 +115,18 @@ final class BrowserWindow: NSWindow {
     }
 
     /// Edit ▸ Undo / Redo (⌘Z, ⇧⌘Z) reaching the window itself: nothing else in the chain took them. NSWindow's own
-    /// handler uses its private manager, so the window's undo manager (above) is used explicitly.
-    @objc func undo(_ sender: Any?) { undoManager?.undo() }
-    @objc func redo(_ sender: Any?) { undoManager?.redo() }
+    /// handler uses its private manager, so the manager is picked here: the window's own (above) for a tidy, else the
+    /// first responder's. A text field's editor keeps its typing in a manager of the field's cell, never in the window's
+    /// (#2349).
+    @objc func undo(_ sender: Any?) { managerForUndo?.undo() }
+    @objc func redo(_ sender: Any?) { managerForUndo?.redo() }
+
+    private var managerForUndo: UndoManager? {
+        undoManagerProvider?(firstResponder) ?? firstResponder?.undoManager ?? undoManager
+    }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)), let manager = undoManagerProvider?(firstResponder) {
+        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)), let manager = managerForUndo {
             let isUndo = item.action == #selector(undo(_:))
             item.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
             return isUndo ? manager.canUndo : manager.canRedo
@@ -155,7 +164,9 @@ final class BrowserWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown { inputObserver?(event) }
         if let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
+            keyObserver?(shortcut)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -199,6 +210,7 @@ final class BrowserWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if !isReplayingScroll, [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel].contains(event.type) { inputObserver?(event) }
         if event.type == .flagsChanged || event.type == .keyDown || event.type == .leftMouseDown
             || event.type == .rightMouseDown, cueEventHandler?(event) == true { return }
         if event.type == .flagsChanged { tabSwitcherFlagsHandler?(event.modifierFlags) }
@@ -225,6 +237,7 @@ final class BrowserWindow: NSWindow {
         // into focus navigation or text editing.
         if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
            let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
+            keyObserver?(shortcut)
             return
         }
         super.sendEvent(event)

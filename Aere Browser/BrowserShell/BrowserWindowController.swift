@@ -40,6 +40,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var askSubmitter: AskAutoSubmitter?
     /// (Project Spaces, step 2) Watches threads and inboxes for the project section (BrowserWindowController+Projects).
     var projectObserver: NSObjectProtocol?
+    var pullStateObserver: NSObjectProtocol?
     /// (Flip side) A thread's chat with its "Pages it opened" column, filling the page card on a project's Agents side
     /// (BrowserWindowController+ProjectSides).
     var projectDeskStorage: ProjectDeskView?
@@ -76,8 +77,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         get { agentTabsFolderOpenIn.contains(currentSpaceID) }
         set { if newValue { agentTabsFolderOpenIn.insert(currentSpaceID) } else { agentTabsFolderOpenIn.remove(currentSpaceID) } }
     }
+    /// The agent's tab each Space had selected when its sidebar was last built (`openAgentTabsFolderForNewSelection`).
+    var agentTabsFolderLastSelection: [UUID: UUID] = [:]
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
+    /// (Learn Aere) The Learn Aere tab, Cue's card and the five moves (BrowserWindowController+Learn).
+    let learn = LearnWindowState()
+    /// (Your Machines) The page of a project on another Mac (BrowserWindowController+Remote).
+    let remote = RemoteWindowState()
+    /// (Tips from Cue) What was noticed here and the tip that waits or shows (BrowserWindowController+Tips).
+    let tips = TipWindowState()
     let commandBar = CommandBarController()
     /// (M16d) ⇧-hover link previews and the link menu's "Preview Link".
     private(set) lazy var linkPreviews = LinkPreviewController(browser: self)
@@ -260,6 +269,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         tabSwitcher.owner = self
         startCue()
+        startTips()
         window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
         window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }
@@ -278,6 +288,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         autoPictureInPicture.onRestoreTabView = { [weak self] _ in self?.refreshSelection() }
         autoPictureInPicture.miniplayer.onDidLetGo = { [weak self] in self?.updateMediaControls() }
+        autoPictureInPicture.miniplayer.onDidChangeMute = { BrowserWindowController.muteDidChange() }
         startFollowingScreenPresence()
         window.pointerEventInterceptor = { [weak self] event in
             guard let self, !self.privateLock.isLocked else { return false }
@@ -323,7 +334,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             commandBar.meaningProvider = { [weak self] text in
                 // (QA) With AI or History search off the index is not even built (touching `historyIndex` builds it).
                 guard let self, AereSettings.shared.aiFeatureEnabled(.historySearch) else { return [] }
-                return await self.workspace.historyIndex?.search(profileID: self.currentSpace.profileID, text: text, limit: 3) ?? []
+                return await self.workspace.historyIndex?.search(profileID: self.currentSpace.profileID, text: text,
+                                                                 limit: CommandBarSuggestion.meaningFetchLimit) ?? []
             }
             commandBar.noteProvider = { [weak self] text in await self?.searchNotes(text) ?? [] }
         }
@@ -345,6 +357,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             commandBar.answerProvider = { text in await answers.answers(for: text) }
             commandBar.answersEnabled = { AereSettings.shared.aiFeatureEnabled(.askTabsHistory) }
         }
+        commandBar.onSiteSearch = { [weak self] in self?.noteMove(.keyword) }
         commandBar.commandsProvider = { [weak self] in self?.availableCommands ?? [] }
         commandBar.agentsAvailableProvider = { [weak self] in self?.isIncognito == false && AereSettings.shared.agentsEnabled }
         // (Apps 2026-12-10) Search suggestions never leave an incognito window.
@@ -357,12 +370,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         // (Apps 2026-12-10) Private windows lock when the Mac locks or sleeps.
-        if workspace.isIncognito { PrivateLockController.shared.register(self) }
+        if workspace.isIncognito, !workspace.isPractice { PrivateLockController.shared.register(self) }
         commandBar.onCommit = { [weak self] suggestion, mode in self?.commit(suggestion, mode: mode) }
         commandBar.onDismiss = { [weak self] in self?.focusSelectedContent() }
+        if !workspace.isIncognito {
+            commandBar.movesProvider = { [weak self] text in self?.commandBar.mode == .splitPane ? [] : AereMove.answers(to: text) }
+        }
 
         // Built only when the card first shows no tab (a restored window that opens on a tab never makes it).
-        let isIncognito = workspace.isIncognito
+        let isIncognito = workspace.isIncognito && !workspace.isPractice
         let onNewTab: () -> Void = { [weak self] in self?.showCommandBar(.newTab) }
         rootView.container.setStartPage {
             let startPage = NSHostingView(rootView: AnyView(StartPageView(isIncognito: isIncognito, onNewTab: onNewTab)))
@@ -410,6 +426,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
+        installRemoteProjects()  // (Your Machines) BrowserWindowController+Remote.swift
         rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
         // (Decisions 2026-12-13) The tag's Pause / Resume / Try Again.
         rootView.downloadTag.onAction = { [weak self] action, id in
@@ -427,8 +444,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M9) Drag and drop. (M15a) Also from other windows, into the page card and out of the app.
         sidebar.canDrop = { [weak self] id, target in
             guard let self else { return false }
-            return self.workspace.canDrop(id, on: target, in: self.currentSpace,
-                                          foreign: self.rootView.sidebar.dragState?.isForeign == true)
+            let foreign = self.rootView.sidebar.dragState?.isForeign == true
+            return !self.staysInAgentTabs(id, droppedOn: target, foreign: foreign)
+                && self.workspace.canDrop(id, on: target, in: self.currentSpace, foreign: foreign)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
         sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }
@@ -455,17 +473,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         media.onPlayPause = { [weak self] in self?.mediaTab?.callInAereWorld("return window.__aereMedia.toggle();") }
         media.onMute = { [weak self] in
             guard let self, let tab = self.mediaTab else { return }
-            let muted = tab.state.media?.isMuted ?? false
             // (M13a QA, #201) A tab muted from its row shows muted here, so this button unmutes it (both mutes).
-            if tab.state.isAudioMuted {
-                tab.setAudioMuted(false)
-                tab.state.personMutedMedia = false
-                if muted { tab.callInAereWorld("return window.__aereMedia.setMuted(false);") }
-                self.updateMediaControls()
-                return
-            }
-            tab.state.personMutedMedia = !muted  // (Dog-ear) their mute keeps the tab awake
-            tab.callInAereWorld("return window.__aereMedia.setMuted(\(!muted));")
+            // (2026-12-22) Muting is the tab's own mute too, never the player's `muted`, which the page can put back.
+            let mutedByPage = tab.state.media?.isMuted ?? false
+            let muted = !(mutedByPage || tab.state.isAudioMuted)
+            tab.setAudioMuted(muted)
+            if !muted, mutedByPage { tab.callInAereWorld("return window.__aereMedia.setMuted(false);") }
+            BrowserWindowController.muteDidChange()
         }
         // (Media controls 2026-12-13) Skips, the timeline and previous / next track act on the card's tab.
         media.onSkip = { [weak self] delta in
@@ -531,11 +545,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if agentChatTabOpen { showAgentChatTab() }
             return
         }
+        if id == learn.rowID {
+            if learn.isOpen { showLearn() }
+            return
+        }
         guard windowTabs.canShow(id) else { return }
         agentChatIsFront = false
+        learn.isFront = false
         windowTabs.select(id)
         // (Flip side) An agent's tab selected on the Tabs side opens the "Agent tabs" folder it sits in.
-        if projectSide == .tabs, ProjectSpaces.chat(owningTab: id) != nil {
+        if projectSide == .tabs, ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id) {
             agentTabsFolderExpanded = true
         }
         reloadSidebar()
@@ -572,6 +591,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             agentPaneController.putAway(animated: false)
             return
         }
+        if id == learn.rowID { return leaveLearn(closing: true) }
         // (M16b QA) Closing a Today folder row deletes the folder, with everything in it (as Delete Folder does).
         if let folder = workspace.items[id], folder.kind == .folder, folder.section == .today {
             deleteItem(id)
@@ -583,7 +603,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             easelCanvases[id] = nil
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
+        let staysOnLearn = isShowingLearn
+        let page = staysOnLearn ? nil : tipPage(of: item)
         windowTabs.close(id)
+        if let page { tipClosed(page) }
+        if staysOnLearn { keepLearnInFront() }
         reloadSidebar()
         refreshSelection()
     }
@@ -812,6 +836,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.dismiss()
         // (2026-12-16) On the Agents side ⇧⌘T brings back the chat this window closed last.
         if reopenClosedAgentChat() { return }
+        if !closedItems.isEmpty { noteMove(.reopen) }
         windowTabs.reopenClosed()
     }
 
@@ -826,7 +851,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// An Easel or a note is selected and no Peek is open: there is no page for page commands to act on. The one
     /// rule behind the disabled menu items (`PageMenuModel`), the quiet shortcuts and the commands not offered.
     var hasNoPageSelected: Bool {
-        privateLock.isLocked || isShowingAgentChat || ((selectedEaselID != nil || selectedNoteID != nil) && peek == nil)
+        privateLock.isLocked || isShowingAgentChat || isShowingLearn || ((selectedEaselID != nil || selectedNoteID != nil) && peek == nil)
+    }
+
+    /// (#2343) `tab` is in this window's card but its page isn't: another window took it, and nothing shows it now.
+    func isMissingPage(of tab: BrowserTabHandle) -> Bool { rootView.container.paneMissingPage(of: tab) != nil }
+
+    /// (#2343) Puts the page back in the card. The keyboard went with it: it comes back too, unless something else has it.
+    func takeBackPage(of tab: BrowserTabHandle) {
+        guard let pane = rootView.container.paneMissingPage(of: tab) else { return }
+        pane.show(tab: tab)
+        if let window, window.firstResponder === window, tab === selectedTab, rootView.overlay == nil, !privateLock.isLocked {
+            window.makeFirstResponder(tab.contentView)
+        }
     }
 
     /// Detaches the window from its tabs (they stay in the Workspace).
@@ -866,6 +903,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return false
         }
         selectTab(id: itemID)
+        noteMove(.split)
         return true
     }
 
@@ -967,6 +1005,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         presentCard(session.card, .centered, identifier: "aere.peekBackdrop")
         peek = session
+        noteMove(.fold)
         updatePageAIControls()
         updatePageMenu()  // (QA) a Peek is a page: the page items are enabled while it is open, even over an Easel
         if let content = tab.contentView { window?.makeFirstResponder(content) }
@@ -1000,7 +1039,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
-        if hasAgentPaneController, agentPaneController.escapePressed() { return true }
+        // (2026-12-22) Not one that is out of sight behind another Mac's project.
+        if hasAgentPaneController, !isShowingRemoteProject, agentPaneController.escapePressed() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
         if askCopyCardTakesEscape, dismissAskCopyCard() { return true }
@@ -1020,6 +1060,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if let layer = AddressSuggestionsLayer.visible(in: window) {
             layer.dismiss()
             return true
+        }
+        // (Learn Aere) Cue's card, then the open move or the search; a card over the window closes before them.
+        if rootView.overlay == nil {
+            if closeTip() || closeShowMe() { return true }
+            if isShowingLearn, learnPage.escape() { return true }
+            if isShowingRemoteProject, remotePage.back() { return true }
         }
         // (M12f) Esc in a card's form (an address, a password, a Flight Path, a profile's name) goes back to the list; a
         // second Esc closes the card.
@@ -1080,6 +1126,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         workspace.setPageZoom(next, for: url, profileID: profileID)
         rootView.zoomIndicator.show(zoom: next)
+        tipZoomed(direction)
     }
 
     /// ⇧⌘R: the page's article in a Reader card (only when the page looks like one).
@@ -1091,6 +1138,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             let card = ReaderCard(content: content)
             card.onClose = { [weak self] in self?.dismissOverlay() }
             self.presentCard(card, .centered)
+            self.noteMove(.reader)
         }
     }
 
@@ -1291,6 +1339,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
         agentChatIsFront = false
+        learn.isFront = false
+        if id != currentSpaceID { noteMove(.spaces) }
         // (Flip side) A thread shown on a project's Agents side stays with that side.
         if hasAgentPaneController, id != currentSpaceID { agentPaneController.leaveDesk() }
         rootView.sidebar.clearPress()
@@ -1487,6 +1537,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {
         linkPreviews.previewFromMenu(url, tabID: itemID)
     }
+
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID) { tipPageCame(in: itemID) }
 
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID) {
         if workspace.items[itemID]?.tab?.state.media?.isPlaying == true {
@@ -1698,9 +1750,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M15b) New, moved tabs → tabs.onCreated / onMoved.
         AereAppController.shared.contentServices?.extensions.syncTabs(of: self)
         let space = currentSpace
+        openAgentTabsFolderForNewSelection()
         var content = sidebarContent(for: space)
         content.profileName = currentProfile?.name ?? ""
-        content.selectedID = isShowingAgentChat ? agentChatRowID : selectedItemID
+        content.selectedID = isShowingAgentChat ? agentChatRowID : isShowingLearn ? learn.rowID : selectedItemID
         content.splitIDs = Set(currentSplitGroup?.itemIDs ?? [])
         rootView.sidebar.apply(content)
         favoritePreviews.sidebarDidReload(favorites: Set(content.favorites.map(\.id)))
@@ -1740,14 +1793,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if agentChatTabOpen, hasAgentPaneController, !agentPaneController.isDesk {
             content.today.append(.init(id: agentChatRowID, kind: .agentChat(name: agentPaneController.tabTitle), depth: 0))
         }
+        if learn.isOpen { content.today.append(.init(id: learn.rowID, kind: .learn, depth: 0)) }
         // (Project Spaces, step 2) A project's agent tabs sit with their thread, not in Today. (Flip side) On the Tabs
         // side they are tucked into one "Agent tabs" folder at the top of Today.
         content.project = ProjectSpaces.sectionModel(for: space, in: self)
-        let threadTabs = content.project == nil ? [] : ProjectSpaces.threadTabIDs(for: space, in: self)
-        if content.project?.side == .tabs { content.today += agentTabsFolderRows(for: space) }
+        // (2026-12-22) One list for both, whatever data the tabs use: a tab in both places has one row view, which is drawn
+        // at the second and leaves a row's gap at the first.
+        let folded = ProjectSpaces.agentTabs(for: space, in: self).ids
+        let foldedIDs = Set(folded)
+        if content.project?.side == .tabs { content.today += agentTabsFolderRows(folded, in: space) }
         content.today += workspace.todayTree(in: space).compactMap { entry in
             let item = entry.item
-            if item.kind == .tab, item.dataProfileID != nil, threadTabs.contains(item.id) { return nil }
+            if foldedIDs.contains(item.id) { return nil }
             switch item.kind {
             case .easel: return .init(id: item.id, kind: .easel(name: item.title), depth: entry.depth)
             case .note: return .init(id: item.id, kind: .note(name: item.title), depth: entry.depth)
@@ -1780,6 +1837,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         content.currentSpaceID = space.id
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
         content.isIncognito = isIncognito
+        content.isPractice = workspace.isPractice
         return content
     }
 
@@ -1792,8 +1850,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         workspace.reconcileHistoryDwells()
         cancelCaptureIfTargetChanged()
         updateNotesMenu()
-        let showsChat = isShowingAgentChat
-        let selected = showsChat ? nil : selectedTab
+        let showsChat = isShowingAgentChat, showsLearn = isShowingLearn
+        let selected = showsChat || showsLearn ? nil : selectedTab
         favoritePreviews.selectionChanged(to: selected)
         // (#1600) Away from the screen with a playing video: the card lets go of the page so the miniplayer can take
         // it; it is shown again when the window comes back.
@@ -1803,6 +1861,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.container.suppressNextTabBlend = true
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
+        } else if isShowingRemoteProject {
+            // (Your Machines) A project of another Mac, in the place of this Mac's chat.
+            rootView.container.show(easel: remotePage)
         } else if showsChat, let chat = agentPaneController.view {
             // (2026-12-12) The agent chat as a tab fills the card like an Easel (over a split too). (Flip side) On a
             // project's Agents side, with the pages its agent opened in a column beside it.
@@ -1814,6 +1875,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             } else {
                 rootView.container.show(easel: chat)
             }
+        } else if showsLearn {
+            rootView.container.show(easel: learnPage)
         } else if let group = currentSplitGroup, let selectedItemID {
             let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
             tabs.forEach { $0.wake() }
@@ -1834,6 +1897,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent monitor hides while the person looks at that agent's page, and comes back after.
         AgentMonitorController.shared.selectionDidChange()
         updateMediaControls()
+        tipSelected()
         autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
         // (2026-12-14) A pop-out that just started shows on the card (Close Miniplayer) at once.
@@ -1868,7 +1932,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         } else {
             titleBinding = nil
-            if !privateLock.isLocked { window?.title = isIncognito ? "Aere — Private" : "Aere" }
+            if !privateLock.isLocked {
+                window?.title = isShowingRemoteProject ? remotePage.title : showsLearn ? "Learn Aere" : workspace.isPractice ? "Practice" : isIncognito ? "Aere — Private" : "Aere"
+            }
         }
     }
 
@@ -1881,7 +1947,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     private func focusContentInFront() {
         guard let window else { return }
+        if isShowingRemoteProject { return remotePage.focus() }
         if isShowingAgentChat { return agentPaneController.focusLastComposer() }
+        if isShowingLearn {
+            window.makeFirstResponder(learnPage.searchField)
+            return
+        }
         if let note = selectedNoteID {
             let editor = noteEditor(for: note)
             if editor.window === window { window.makeFirstResponder(editor.textView) }
@@ -1902,6 +1973,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func showCommandBar(_ intent: CommandBarIntent) {
         guard let window, !privateLock.isLocked else { return }
+        noteMove(.goAnywhere)
         flushNoteEdits()  // (M14) the bar's note search sees what was just typed
         // (#480) A swipe the fingers still hold ends here (landing it would close the bar again), as an overlay does.
         spaceSwipe.cancelIfTracking()
@@ -1938,7 +2010,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             + workspace.favorites(for: space.profileID).map { entry($0, .favorite) }
         // Tabs of the other Spaces come after this Space's (they switch Space first). Not for a split pane: a
         // split only holds tabs of one Space.
-        guard commandBar.mode != .splitPane else { return current }
+        // Nor what is on the page already: Return on the tab in front would do nothing.
+        guard commandBar.mode != .splitPane else { return current.filter { [shown = displayedItemIDs] in !shown.contains($0.id) } }
         var others: [CommandBarSuggestion.Entry] = []
         // (Separate profiles) Only Spaces of this profile: another profile's tabs are not suggested here.
         for other in workspace.spaces where other.id != space.id && other.profileID == space.profileID {
@@ -1958,6 +2031,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if suggestion.kind == .address, case .open(let url) = suggestion.action, !isIncognito {
             OpenedNameAddresses.noteOpened(url, profileID: currentSpace.profileID)
         }
+        if suggestion.isMeaningMatch { noteMove(.meaning) }
         switch suggestion.action {
         case .switchTab(let id) where mode == .splitPane:
             addToSplit(id)
@@ -1968,6 +2042,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .open(let url) where ArtifactAddress.isAere(url):
             openAereAddress(url)  // (Agent experience PR C) an artifact's own tab, never this tab's page
         case .switchTab(let id):
+            if suggestion.kind == .tabAnswer { noteMove(.findTab) }
             jumpToTab(id: id)
         case .switchSpace(let id):
             switchToSpace(id, animated: true)
@@ -1977,6 +2052,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             deleteProject(id)
         case .command(let command):
             run(command)
+        case .showMove(let move):
+            showMe(move, isAnswer: true)
         case .siteSearch:
             break  // (M13b) Handled inside the Command Bar (it enters "Search <site>" mode).
         case .askAI(let destination):
@@ -2006,7 +2083,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
         let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
-            + [.checkForUpdates, .showLibrary, .showDownloads]
+            + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
@@ -2120,6 +2197,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .captureToClipboard: captureRegion(to: .clipboard)
         case .captureToEasel: captureRegion(to: .easel)
         case .checkForUpdates: AereAppController.shared.updater.checkForUpdates()
+        case .learnAere: showLearn()
+        case .fiveMoves:
+            commandBar.dismiss()
+            AereAppController.shared.startFiveMoves()
+        case .reportBug:
+            commandBar.dismiss()
+            BugReportCenter.shared.presentManual(in: self)
         case .previewUpdateCard: if AereBuildIdentity.current.isDev { AereUpdateCenter.shared.startPreview() }
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
         case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)
@@ -2171,6 +2255,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         commandBar.dismiss()
         let item = workspace.newEasel(in: currentSpace)
+        noteMove(.sketchbook)
         selectTab(id: item.id)
         return item.id
     }
@@ -2706,7 +2791,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return
         }
         commandBar.dismiss()
-        let card = SpaceDeleteCard(name: space.name, isEmpty: !workspace.items.values.contains { $0.spaceID == id })
+        let card = SpaceDeleteCard(name: space.name, isEmpty: !workspace.items.values.contains { $0.spaceID == id },
+                                   isSynced: SyncCenter.shared.map { $0.isOn && $0.parts.contains(.sidebar) } ?? false)
         card.onDelete = { [weak self] in
             guard let self else { return }
             try? self.workspace.deleteSpace(id)
@@ -2731,6 +2817,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let keep: (SpaceTheme, SpaceColor?) -> Void = { [weak self] theme, color in
             guard let self else { return }
             self.spaceColorPreview = nil
+            if theme != space.theme || color != space.color { self.noteMove(.paint) }
             self.workspace.updateSpaceColor(spaceID, theme: theme, color: color)
             self.dismissOverlay()
             self.reloadSidebar()
@@ -2932,6 +3019,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private func loadHistory(into card: HistoryCard, profileID: UUID, text: String) {
         let generation = card.generation
         if card.byMeaning, let index = workspace.historyIndex, !text.trimmingCharacters(in: .whitespaces).isEmpty {
+            noteMove(.meaning)
             Task { [weak self, weak card] in
                 guard self != nil else { return }
                 let missing = index.embedderStatus == .assetsMissing
@@ -3236,6 +3324,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func toggleSidebar() {
         // The root view decides whether it really animates (Reduce Motion, window on screen, the test host).
         rootView.setSidebarCollapsed(!rootView.isSidebarCollapsed, animated: true)
+        if rootView.isSidebarCollapsed { noteMove(.hide) }
     }
 
     @objc private func toggleSidebarAction() { toggleSidebar() }
@@ -3267,6 +3356,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         submitter?.cancel()
         if let projectObserver { NotificationCenter.default.removeObserver(projectObserver) }
         projectObserver = nil
+        if let pullStateObserver { NotificationCenter.default.removeObserver(pullStateObserver) }
+        pullStateObserver = nil
         downloadActivityBinding?.cancel()
         downloadActivityBinding = nil
         // (M15b) Extensions hear windows.onRemoved.
@@ -3286,6 +3377,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         rootView.dismissOverlay()
         endTidy()
         endTidyTitles()
+        endTips()
+        endLearn()
+        endRemoteProjects()
         // (M15a QA, #309) A Space-look fade still running ends with the window (its timer would outlive it).
         rootView.colorTransition.finish()
         // (#470) A slide between Spaces still running ends with the window (display link, overlays, preview).
@@ -3344,6 +3438,14 @@ extension BrowserWindowController: BrowserShortcutHandling {
         // (Easel canvas round) An Easel has no page: a key about the page does nothing, quietly (no beep, no notice).
         // (2026-12-12) ⌘W over the agent chat tab closes the chat, never the page hidden under it. (2026-12-16) On the
         // Agents side a plain chat closes for real (it leaves the sidebar's Chats; nothing is deleted).
+        // (Your Machines) ⌘W, ⌘[: the thread closes, then the page.
+        if isShowingRemoteProject, rootView.overlay == nil {
+            if case .closeTab = shortcut {
+                if !remotePage.back() { leaveRemoteProject() }
+                return true
+            }
+            if case .back = shortcut { _ = remotePage.back(); return true }
+        }
         if case .closeTab = shortcut, isShowingAgentChat, rootView.overlay == nil {
             if !showsProjectPage, hasAgentPaneController, agentPaneController.closeShownChat() { return true }
             // (Managing things) The innermost thing closes first: an open artifact, then a thread (back to the project's
@@ -3353,6 +3455,10 @@ extension BrowserWindowController: BrowserShortcutHandling {
                 if projectPageBack() { return true }
             }
             closeTab(id: agentChatRowID)
+            return true
+        }
+        if case .closeTab = shortcut, isShowingLearn, rootView.overlay == nil {
+            leaveLearn(closing: true)
             return true
         }
         // (Review) ⌘J means something only in a project Space; elsewhere the key goes on to the page or the field.
@@ -3526,12 +3632,24 @@ extension BrowserWindowController {
 
     /// Adds the chat's row (if needed) and shows the chat in the page card over the current selection.
     func showAgentChatTab() {
+        // (Your Machines) A chat of this Mac comes to the front.
+        leaveRemoteProject()
         agentChatTabOpen = true
         agentChatIsFront = true
+        learn.isFront = false
         agentChatFrontOver = selectedItemID
         reloadSidebar()
         refreshSelection()
         agentPaneController.focusLastComposer()
+    }
+
+    /// (Learn Aere) Its page over the current selection; the chat, if it was in front, gives way.
+    func bringLearnToFront() {
+        agentChatIsFront = false
+        learn.isFront = true
+        reloadSidebar()
+        refreshSelection()
+        focusSelectedContent()
     }
 
     /// The page under the chat comes back; the chat's row stays.

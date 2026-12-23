@@ -2,7 +2,7 @@
 //  AlwaysTranslateCard.swift
 //  Aere Browser
 //
-//  (Managing things, docs/design/managing-things.md) Settings ▸ Browsing ▸ "Always-Translated Languages…": the languages
+//  (Managing things, docs/design/managing-things.md) Settings ▸ Websites & Extensions ▸ "Always-translated languages": the languages
 //  whose pages are translated by themselves (`aere.alwaysTranslateCard`, rows `aere.alwaysTranslate.<code>`). One is added
 //  on the Translate card of a page in it ("Always translate French"); here it is taken away, with Undo.
 //

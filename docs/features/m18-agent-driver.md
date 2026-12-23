@@ -197,7 +197,7 @@ Files: `AgentDriver+Actions.swift` (click / type / fill / select / key / scroll 
 
 ## Input path
 
-Every action resolves the ref in its frame, runs the **probe** in the agent world, then sends input. Clicks and keys are real `NSEvent`s delivered straight to the `WKWebView` (`mouseMoved`, `mouseDown`/`mouseUp`, `keyDown`/`keyUp`), never `CGEvent`, and each one is wrapped in `AgentInputHooks.deliveringAgentInput` so Sessions' user-input pause does not see the agent's own events. Going to the web view (as the harness's `clickDirectly`) avoids the inactive-window first-mouse gate and Aere's own shortcuts. The agent cursor is shown with `AgentMarkingHooks.showCursor`. Copy / cut / paste keys are refused (no clipboard access); Meta+A and Meta+Z run the editing actions.
+Every action resolves the ref in its frame, runs the **probe** in the agent world, then sends input. Clicks and keys are real `NSEvent`s delivered straight to the `WKWebView` (`mouseMoved`, `mouseDown`/`mouseUp`, `keyDown`/`keyUp`), never `CGEvent`, and each one is wrapped in `AgentInputHooks.deliveringAgentInput` so Sessions' user-input pause does not see the agent's own events. Going to the web view (as the harness's `clickDirectly`) avoids the inactive-window first-mouse gate and Aere's own shortcuts. The agent cursor is shown with `AgentMarkingHooks.showCursor`. Copy / cut / paste keys are refused (no clipboard access); Meta+A also selects all; Meta+Z / Meta+Shift+Z undo or redo only when the page leaves the key unused.
 
 ## Probe rules
 
@@ -209,7 +209,7 @@ Every action resolves the ref in its frame, runs the **probe** in the agent worl
 
 ## The wait rule
 
-After an action the driver returns when the first of these happens: a navigation commits and finishes (cap 3 s), or the page has had 80 ms without DOM mutations (only the first style change per element counts; cap 800 ms), followed by one paint (`_doAfterNextPresentationUpdate:`, guarded, 120 ms cap). The page counts real `mouseup` / `keyup` events and the driver waits for them first, because WebKit queues a mouse-up behind the mouse-down's ack. `wait` takes `time`, `quiet`, `navigation`, `text`, `ref` with a timeout that ends in `.timeout` and a next step.
+After an action the driver returns when the first of these happens: a navigation commits and finishes (cap 3 s), or the page has had 80 ms without DOM mutations (only the first style change per element counts; cap 800 ms), or (2026-12-18, quick settle; an action's final settle, not between batch steps) 24 ms have passed with no DOM mutation since the settle began and no sign of a navigation in the page (submit, formdata, a click on a link or a form's submit control, `beforeunload`) in the last second, followed by one paint. A navigation the page can't see coming (`location.assign`, `form.submit()`, a jump menu) is caught natively from its allowed main-frame decision (`WebKitTab.mainFrameNavigationAllowedAt`). Trade-off: a change 24-80 ms after the settle began, with none before it, is no longer in the reply (`_doAfterNextPresentationUpdate:`, guarded, 120 ms cap). The page counts real `mouseup` / `keyup` events and the driver waits for them first, because WebKit queues a mouse-up behind the mouse-down's ack. `wait` takes `time`, `quiet`, `navigation`, `text`, `ref` with a timeout that ends in `.timeout` and a next step.
 
 ## Reply format
 
@@ -236,7 +236,7 @@ Console: a page-world wrapper (added only to attached agent tabs through `AgentP
 ## Speed (Debug build, test host)
 
 - click to the page's handler: p50 1-2 ms, p95 3-6 ms (25 clicks, includes the probe).
-- click + settle + diff: p50 about 90 ms, p95 about 93 ms (target 150 ms; the 80 ms quiet window is most of it).
+- click + settle + diff: p50 about 90 ms, p95 about 93 ms (target 150 ms; the 80 ms quiet window is most of it). (2026-12-18) The quick settle targets actions whose effect is immediate; `AgentDriverE2ETests/testQuickSettleAnswersAnImmediateChangeQuickly` and the opt-in `AgentBridgeE2ETests/testAgentToolTiming` measure it.
 - next overview `read` after an action: 0.3-0.6 ms from the speculative snapshot against 1.3-3.6 ms cold (small fixture). The speculative body is used only when the document generation and a fingerprint (mutation epoch, control values, focus) are unchanged.
 
 Run: `tools/e2e.sh --slot 1 --wait -only-testing:"Aere BrowserE2ETests/AgentDriverE2ETests"`: 30 tests (perception + actions) pass.
@@ -269,7 +269,7 @@ New tests: `AgentDriverE2ETests+QA.swift` (isolation, refs, odd and huge pages) 
 - **#1462 Closed tabs hung or lingered.** `read` / `find` / every action on a tab that closes meanwhile now ends with `noSuchTab` (`untilTabCloses`); a page call on a closed web view never answers. `read` frees the state of closed tabs too (`purgeClosedTabs`), not only actions.
 - **#1560** QA: control, bidi and Unicode line-break characters (U+0085, U+2028, U+2029, overrides) are stripped from snapshot lines, `read-text` and the header title.
 - **#1561** QA: `Meta+` / `Shift+` (no key) and control or format characters are not keys.
-- **#1562** QA: ⌘ + a letter other than A / Z is refused with `invalidArguments`: WebKit gives an unused ⌘ key to the main menu, so ⌘N opened windows and ⌘W closed tabs even though the event went to the web view only.
+- **#1562** QA: ⌘ + a letter other than A / Z is refused with `invalidArguments`: WebKit gives an unused ⌘ key to the main menu, so ⌘N opened windows and ⌘W closed tabs even though the event went to the web view only. (2026-12-22, lesson 2333) ⌘A and ⌘Z / ⇧⌘Z given back this way are stopped before the menu; ⌘Z / ⇧⌘Z then undo or redo that page, which has an undo stack of its own (`AereWebView.undoManager`).
 - **#1563** QA: a screenshot or click on an element inside a frame below the fold failed ("no visible area" / "outside the visible page"): the frame chain is now scrolled into view.
 - Not testable here: real NSOpenPanel (never appears by design, covered by the upload policy tests), real trackpad / pointer.
 - QA note: `testQADialogsFromTimersAndNesting` leaves one slot WebKit data store behind (the test ends with page dialogs and a beforeunload handler; the session's 5 s store removal gives up, #26). The next class's `setUp` sweep removes it through the ledger; the other QA tests leave none.

@@ -36,9 +36,15 @@ enum ProjectThreadSafety {
 
     /// Whether two folders overlap (the same folder, or one inside the other).
     nonisolated static func overlaps(_ a: URL, _ b: URL) -> Bool {
-        let one = a.standardizedFileURL.resolvingSymlinksInPath().path
-        let two = b.standardizedFileURL.resolvingSymlinksInPath().path
-        return one == two || one.hasPrefix(two + "/") || two.hasPrefix(one + "/")
+        let a = a.standardizedFileURL, b = b.standardizedFileURL
+        // (Perf, n8) The same path is the same folder: no need to ask the disk about symlinks.
+        if a.path == b.path { return true }
+        return overlaps(resolved: a.resolvingSymlinksInPath().path, b.resolvingSymlinksInPath().path)
+    }
+
+    /// `overlaps` for two paths already standardized and with their symlinks resolved.
+    private nonisolated static func overlaps(resolved one: String, _ two: String) -> Bool {
+        one == two || one.hasPrefix(two + "/") || two.hasPrefix(one + "/")
     }
 
     /// Who else works right in one of `place`'s folders in project `space`: thread ids ("t1"), and "you" when the
@@ -48,8 +54,18 @@ enum ProjectThreadSafety {
         // A thread's own scratch folder (inside the coordinator's) is its own.
         let mine = directFolders(of: place).filter { !AereProjects.isThreadScratch($0) }
         guard !mine.isEmpty else { return [] }
+        // (Perf, n8) `place`'s folders are resolved once, not once for every folder of every other chat.
+        let minePaths = mine.map { folder -> (path: String, resolved: String) in
+            let standard = folder.standardizedFileURL
+            return (standard.path, standard.resolvingSymlinksInPath().path)
+        }
         func shares(_ other: AgentChatWorkplace) -> Bool {
-            directFolders(of: other).contains { theirs in mine.contains { overlaps($0, theirs) } }
+            directFolders(of: other).contains { theirs in
+                let standard = theirs.standardizedFileURL
+                if minePaths.contains(where: { $0.path == standard.path }) { return true }
+                let resolved = standard.resolvingSymlinksInPath().path
+                return minePaths.contains { overlaps(resolved: $0.resolved, resolved) }
+            }
         }
         var names = ProjectSpaces.activeThreads(in: space)
             .filter { $0 !== chat && shares($0.workplace) }
@@ -253,7 +269,9 @@ extension AereProjects {
     /// (2026-12-18) A thread of a project with no folders works in a scratch folder of its own inside the project's
     /// (`thread-<6 hex>`), so threads don't overwrite each other's files there; the coordinator works in the project's.
     /// `create`: made now; otherwise only named (`makeThreadScratch` makes it once the thread really starts, so a box
-    /// that never starts leaves no empty folder).
+    /// that never starts leaves no empty folder). A new chat box does start (its agent works there), so one that ends
+    /// with nothing said in it keeps its folder (a retry or hand-off may still start there); only a start that fails
+    /// removes a folder it made while it is still empty (`removeEmptyThreadScratch`).
     static func threadScratch(for project: AereProject, create: Bool = true) -> URL? {
         guard let scratch = scratchFolder(for: project) else { return nil }
         let name = "thread-" + String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(6))
@@ -274,6 +292,30 @@ extension AereProjects {
         guard place.mode == .sameFolder, let folder = place.folder, isThreadScratch(folder) else { return true }
         return (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                          attributes: [.posixPermissions: 0o700])) != nil
+    }
+
+    /// (Cleanup review) Removes a thread's own scratch folder (`threadScratch`) that holds nothing (a `.DS_Store`
+    /// aside): for a thread that ended with nothing said in it, or never started. Nothing else is ever removed: only a
+    /// real folder (not a link) named `thread-<6 hex>` directly inside a project's scratch folder. True: removed.
+    @discardableResult
+    static func removeEmptyThreadScratch(_ place: AgentChatWorkplace) -> Bool {
+        guard place.mode == .sameFolder, let folder = place.folder?.standardizedFileURL, isThreadScratch(folder),
+              isThreadScratchName(folder.lastPathComponent) else { return false }
+        let manager = FileManager.default
+        // `attributesOfItem` doesn't follow a link: a link named like a thread's folder is left alone.
+        guard (try? manager.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType == .typeDirectory,
+              let contents = try? manager.contentsOfDirectory(atPath: folder.path),
+              contents.allSatisfy({ $0 == ".DS_Store" }) else { return false }
+        // (Nightly review) rmdir refuses a folder that gained a file meanwhile; removeItem would take it too.
+        if contents.contains(".DS_Store") { try? manager.removeItem(at: folder.appendingPathComponent(".DS_Store")) }
+        return Darwin.rmdir(folder.path) == 0
+    }
+
+    /// `thread-` and 6 lower-case hex digits, as `threadScratch` names them.
+    nonisolated static func isThreadScratchName(_ name: String) -> Bool {
+        guard name.hasPrefix("thread-") else { return false }
+        let id = name.dropFirst("thread-".count)
+        return id.count == 6 && id.allSatisfy { "0123456789abcdef".contains($0) }
     }
 
     /// Whether `folder` is a thread's own scratch folder (`threadScratch`).

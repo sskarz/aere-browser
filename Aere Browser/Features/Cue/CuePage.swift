@@ -40,6 +40,11 @@ struct CuePageItem: Equatable {
     var inPasswordForm = false
     /// In an alert dialog ("Are you sure?").
     var inAlert = false
+    /// (SEC-H4) What the page shows on it, uncut (at most 2,000 characters): its text, or an input's value. The name
+    /// above may come from its aria-label instead and is cut to 80 characters.
+    var visibleText = ""
+    /// (SEC-H4) Its tooltip (`title`), at most 2,000 characters.
+    var title = ""
 
     /// Words that mean pressing it could be final (money, sending, deleting, posting, agreeing). Whole words.
     static let finalWords: Set<String> = [
@@ -60,8 +65,43 @@ struct CuePageItem: Equatable {
     /// "Sign in" and a plain "Cancel" are not final; "Sign out", "Check out", "Cancel order" are, and so is a form's
     /// "Sign up" button (a "Sign up" link only opens the sign-up page), any other button of a password form, and any
     /// button of an alert dialog but its Cancel / No / Close.
+    ///
+    /// (SEC-H4) Judged on everything the item says, not just the (possibly aria, possibly cut) name: the name, the text
+    /// the page shows on it and its tooltip, each in full. A name that disagrees with the text on screen (aria "Next"
+    /// on a "Buy now" button) always asks, and the question shows the text on screen (`askName`).
     var isFinal: Bool {
-        let words = CuePageMatcher.words(name)
+        if namesDisagree { return true }
+        if finalBy(words: CuePageMatcher.words(name)) { return true }
+        // (Nightly review) The other texts count only when they have words: an icon-only "×" or "→" isn't judged.
+        return [visibleText, title].contains { text in
+            let words = CuePageMatcher.words(text)
+            return !words.isEmpty && finalBy(words: words)
+        }
+    }
+
+    /// (SEC-H4) The name Cue read (its aria-label) and the text the page shows on it are about different things: neither
+    /// one's words are all in the other's, and the name isn't just the text cut short.
+    var namesDisagree: Bool {
+        let shown = visibleText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let named = CuePageMatcher.words(name), onScreen = CuePageMatcher.words(shown)
+        // (Nightly review) Only a name cut at the page script's 80 characters may be a prefix of the text.
+        guard !named.isEmpty, !onScreen.isEmpty, !(name.count >= 80 && shown.hasPrefix(name)) else { return false }
+        let nameSet = Set(named), shownSet = Set(onScreen)
+        return !nameSet.isSubset(of: shownSet) && !shownSet.isSubset(of: nameSet)
+    }
+
+    /// What "Press “…”?" names: the text on screen when the name disagrees with it (what the person sees is what a yes
+    /// presses), else the name.
+    var askName: String {
+        let shown = visibleText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let onScreen = CuePageMatcher.words(shown)
+        guard !onScreen.isEmpty else { return name }
+        if namesDisagree { return shown }
+        // (Nightly review) The screen says more than the name (aria "Next" on "Next: pay now"): name what it shows.
+        return Set(onScreen).isSubset(of: Set(CuePageMatcher.words(name))) ? name : shown
+    }
+
+    private func finalBy(words: [String]) -> Bool {
         let signsIn = (words.contains("sign") || words.contains("log")) && (words.contains("in") || words.contains("on"))
             || ["login", "signin"].contains(words.joined())
         // A password form's own button: signing in is fine; changing a password or closing an account is not.
@@ -260,7 +300,8 @@ enum CuePageScript {
 
     /// The visible buttons and links, on-screen ones first; keeps the elements in `globalThis.__aereCue` (Aere's
     /// world only) under read number `args.gen`. Returns JSON `{gen, items: [{i, name, kind, inView, submits, secret,
-    /// alert}]}`.
+    /// alert, text, title}]}` (`text`: the element's own text or an input's value, and `title`, each up to 2,000
+    /// characters, SEC-H4).
     static let items = #"""
     const MAX = 300, SCAN = 4000;
     const sel = 'a[href],button,input[type=button],input[type=submit],input[type=reset],input[type=image],' +
@@ -269,6 +310,7 @@ enum CuePageScript {
       '[role=treeitem]';
     const vw = innerWidth, vh = innerHeight;
     const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const whole = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 2000);
     const label = el => (el.labels && el.labels.length) ? clean(el.labels[0].innerText) : '';
     function nameOf(el) {
       const aria = clean(el.getAttribute('aria-label')); if (aria) return aria;
@@ -315,13 +357,20 @@ enum CuePageScript {
         (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')));
       const secret = !!form && !!form.querySelector('input[type=password]');
       const alert = !!el.closest('[role=alertdialog]');
-      found.push({ el, name, kind: kindOf(el), inView, submits, secret, alert });
+      // A button-like input shows its value; a checkbox's value ("on") and a menu's options aren't its text.
+      const shownText = el.tagName === 'INPUT' ? (['button', 'submit', 'reset'].includes(el.type) ? el.value : '')
+        : el.tagName === 'SELECT' ? '' : el.innerText;
+      // (Nightly review) An image's alt and an icon's svg title are what the person sees too: judged with the tooltip.
+      const pictured = [...el.querySelectorAll('img[alt]')].slice(0, 5).map(i => i.alt)
+        .concat([...el.querySelectorAll('svg title')].slice(0, 5).map(t => t.textContent));
+      const text = whole(shownText), title = whole([el.title].concat(pictured).join(' '));
+      found.push({ el, name, kind: kindOf(el), inView, submits, secret, alert, text, title });
     }
     const shown = found.filter(f => f.inView).concat(found.filter(f => !f.inView)).slice(0, MAX);
     const gen = args.gen;
     globalThis.__aereCue = { gen, els: shown.map(f => new WeakRef(f.el)) };
     return JSON.stringify({ gen, items: shown.map((f, i) => ({ i, name: f.name, kind: f.kind, inView: f.inView,
-      submits: f.submits, secret: f.secret, alert: f.alert })) });
+      submits: f.submits, secret: f.secret, alert: f.alert, text: f.text, title: f.title })) });
     """#
 
     /// Brings item `args.i` of read `args.gen` into view and gives the point to click (CSS pixels in the viewport).
@@ -375,7 +424,8 @@ enum CuePageScript {
             guard let index = entry["i"] as? Int, let name = entry["name"] as? String, !name.isEmpty else { return nil }
             return CuePageItem(index: index, name: name, kind: entry["kind"] as? String ?? "button",
                                  inView: entry["inView"] as? Bool ?? false, submitsForm: entry["submits"] as? Bool ?? false,
-                                 inPasswordForm: entry["secret"] as? Bool ?? false, inAlert: entry["alert"] as? Bool ?? false)
+                                 inPasswordForm: entry["secret"] as? Bool ?? false, inAlert: entry["alert"] as? Bool ?? false,
+                                 visibleText: entry["text"] as? String ?? "", title: entry["title"] as? String ?? "")
         }
         return CuePageList(generation: generation, items: items, tabID: tabID)
     }

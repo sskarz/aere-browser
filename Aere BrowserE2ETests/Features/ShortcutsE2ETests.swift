@@ -217,7 +217,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
 
     /// A window hosting the Settings pages, as the Settings scene shows them.
     private func sm_openSettings(page: String, dark: Bool = false) -> (NSWindow, AereSettingsTabsView) {
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -573,9 +573,9 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         var window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
         registerSearchPage()
         var browser = try browser
-        let (settingsWindow, settings) = sm_openSettings(page: "siteSearch")
+        let (settingsWindow, settings) = sm_openSettings(page: "search")
         defer { settingsWindow.orderOut(nil) }
-        let editor = try XCTUnwrap(settings.currentPage as? SiteSearchEditorView)
+        let editor = try XCTUnwrap((settings.currentPage as? AereSettingsPaneView)?.siteSearch)
         XCTAssertEqual(AereSettings.shared.siteSearch.engines.map(\.keyword), ["yt", "gh", "w", "maps", "ddg"])
         for keyword in ["yt", "gh", "w", "maps", "ddg"] {
             XCTAssertNotNil(driver.findView(identifier: "aere.siteSearchEditor.row.\(keyword)", in: settingsWindow))
@@ -705,7 +705,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         XCTAssertEqual(AereSettings.shared.siteSearch.engines.map(\.keyword), ["yt", "gh", "w", "maps", "fx"])
         XCTAssertEqual(AereSettings.shared.siteSearch.engine(forKeyword: "gh")?.name, "GitHub Code")
         XCTAssertEqual(AereSettings.shared.siteSearch.engine(forKeyword: "FX")?.template, template)
-        let (again, againView) = sm_openSettings(page: "siteSearch")
+        let (again, againView) = sm_openSettings(page: "search")
         defer { again.orderOut(nil) }
         XCTAssertNotNil(driver.findView(identifier: "aere.siteSearchEditor.row.fx", in: again))
         XCTAssertTrue(driver.pressElement(identifier: "aere.siteSearchEditor.restoreDefaults", in: again))
@@ -730,7 +730,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         XCTAssertFalse(AereSettings.shared.autoPictureInPicture, "Off under the test host unless a test turns it on")
 
         // The Browsing page's switch (a real press; it moved there from General with the Settings tabs).
-        let (settingsWindow, _) = sm_openSettings(page: "browsing")
+        let (settingsWindow, _) = sm_openSettings(page: "media")
         defer { settingsWindow.orderOut(nil) }
         let toggle = try XCTUnwrap(driver.findView(identifier: "aere.settings.autoPiPToggle", in: settingsWindow) as? ScribbleToggle)
         XCTAssertFalse(toggle.isOn)
@@ -812,7 +812,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         settingsWindow.orderOut(nil)
         relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
         XCTAssertTrue(AereSettings.shared.autoPictureInPicture, "The switch survives a relaunch")
-        let (again, _) = sm_openSettings(page: "browsing")
+        let (again, _) = sm_openSettings(page: "media")
         defer { again.orderOut(nil) }
         let againToggle = try XCTUnwrap(driver.findView(identifier: "aere.settings.autoPiPToggle", in: again) as? ScribbleToggle)
         XCTAssertTrue(againToggle.isOn)
@@ -901,7 +901,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
 
     /// A window hosting the Settings pages, as the Settings scene shows them.
     private func adv_openSettings(page: String, dark: Bool = false) -> (NSWindow, AereSettingsTabsView) {
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -1532,7 +1532,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         // Delete every engine with the editor; the empty list survives a relaunch.
         defaults.removeObject(forKey: key)
         AereSettings.reload(for: AereAppController.shared.launchOptions)
-        let (settingsWindow, settings) = adv_openSettings(page: "siteSearch")
+        let (settingsWindow, settings) = adv_openSettings(page: "search")
         for engine in SiteSearchEngine.defaults {
             XCTAssertTrue(driver.pressElement(identifier: "aere.siteSearchEditor.delete.\(engine.keyword)", in: settingsWindow))
         }

@@ -20,6 +20,7 @@
 //
 
 import Darwin
+import AereAgentKit
 import Foundation
 
 @MainActor
@@ -194,7 +195,7 @@ nonisolated enum AgentBridgeWire {
 /// One accepted connection: waits for the hello, then is an MCP or a command-line client.
 @MainActor
 final class AgentBridgeClient {
-    enum Mode { case hello, mcp(AgentMCPServer), cli, script, closed }
+    enum Mode { case hello, mcp(AgentMCPServer), cli, script, tool, attach(RemoteHostConnection), devices(code: String), closed }
 
     /// Calls an `aere script` connection may have queued before Aere answered the running one (its helper sends one at a
     /// time, so more is a misbehaving client).
@@ -271,7 +272,14 @@ final class AgentBridgeClient {
                 }
                 scriptQueue.append(data)
                 runNextScriptCall()
-            case .cli, .closed: break  // one request per command-line connection
+            case .attach(let remote): remote.receive(data)
+            case .devices(let code):
+                // The person's answer, typed in Terminal.
+                guard let answer = RemoteWire.read(RemoteDeviceAnswer.self, from: data), answer.code == code else { return end(forced: false) }
+                let problem = RemoteHost.shared.answer(allow: answer.allow, code: code)
+                connection.send(RemoteWire.line(RemoteDeviceResult(problem: problem)))
+                end(forced: false)
+            case .cli, .tool, .closed: break  // one request per command-line connection
             }
         }
     }
@@ -316,11 +324,43 @@ final class AgentBridgeClient {
             connection.send(AgentBridgeWire.line(["ready": true]))
             return
         }
+        // (Project tools, 2026-12-22) A one-time key of the tool card's Check: the same rules as a script key.
+        if ProjectToolStarter.isCheckKey(token) {
+            guard modeName == "tool", caller?.parentPID == getpid(), let answer = ProjectToolStarter.takeCheck(token) else {
+                return refuse("notAllowed", "This key isn't valid here.", nil)
+            }
+            mode = .tool
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            connection.send(AgentBridgeWire.line(answer.line))
+            return end(forced: false)
+        }
+        // (Your Machines, 2026-12-22) Another Mac's Aere, over the person's SSH: it proves who it is in its own lines
+        // (`RemoteHandshake`), and a key of an agent means nothing here.
+        if modeName == "attach" {
+            server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            let opened = RemoteHost.shared.open(caller: caller, send: { [connection] in connection.send($0) },
+                                                close: { [weak self] in self?.end(forced: false) })
+            guard let opened else { return end(forced: false) }
+            mode = .attach(opened)
+            return
+        }
+        if modeName == "devices" {
+            server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
+            guard RemoteHost.mayAnswerInTerminal(caller) else {
+                return refuse("notAllowed", "Allow it on this Mac's screen, or run this yourself over SSH (ssh -t).")
+            }
+            guard let asking = RemoteHost.shared.asking else { return refuse("nothingWaits", "No Mac is asking right now.") }
+            mode = .devices(code: asking.code)
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            connection.send(RemoteWire.line(RemoteDeviceQuestion(name: asking.name, code: asking.code)))
+            return
+        }
         // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
         var paneSession: (any AgentSessionHandle)?
         let keys = AgentPaneKeys.shared
         if keys.isPaneKey(token) {
-            guard modeNameIsMCP(hello["mode"]) else {
+            guard modeNameIsMCP(hello["mode"]) || modeName == "tool" else {
                 return refuse("notAllowed", "A chat's key works for MCP only.", "Use the command line with a key from Settings ▸ Agents ▸ Connect.")
             }
             guard let sessionID = keys.session(forKey: token),
@@ -333,7 +373,13 @@ final class AgentBridgeClient {
             // logged and still works; unknown cases are logged too.
             let agentPID = ProjectSpaces.allChats.first { $0.sessionID == sessionID }?.agentProcessIdentifier
             let chain = caller.map { AgentSessionCallers.chain(from: $0.parentPID) }
-            switch AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain) {
+            let from = AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain)
+            // (Project tools) The answer would hold the tool's own keys: only to the chat's agent, never to a program outside
+            // it, or to one whose starter can't be told (it exited, which leaves no chain).
+            if modeName == "tool", from != .chatsOwnAgent {
+                return refuse("notAllowed", "This tool can only be started by its chat's agent.", nil)
+            }
+            switch from {
             case .chatsOwnAgent:
                 break
             case .unknown:
@@ -382,6 +428,22 @@ final class AgentBridgeClient {
             }
             scriptParent = callerName(parent: parent)
             connection.send(AgentBridgeWire.line(["ready": true]))
+        case "tool":
+            guard let paneSession else {
+                return refuse("notAllowed", "A project's tools work in that project's chats only.", nil)
+            }
+            mode = .tool
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            let tool = hello["tool"] as? String ?? "", refused = hello["refused"] as? String
+            let problem = (hello["problem"] as? String).map { why in
+                ProjectToolWebBridge.Problem(why: why, signIn: ProjectToolSignInChallenge(object: hello["signIn"]), isOpen: hello["isOpen"] as? Bool ?? false)
+            }
+            cliTask = Task { @MainActor [weak self] in
+                let answer = await ProjectToolStarter.answer(tool: tool, problem: problem, refused: refused, session: paneSession.id)
+                guard let self, case .tool = self.mode else { return }
+                self.connection.send(AgentBridgeWire.line(answer.line))
+                self.end(forced: false)
+            }
         default:
             refuse("protocol", "Unknown mode \"\(modeName)\".", "Use aere mcp or aere <command>.")
         }
@@ -481,6 +543,7 @@ final class AgentBridgeClient {
         helloDeadline = nil
         if case .closed = mode { return }
         if case .mcp(let server) = mode { server.connectionClosed() }
+        if case .attach(let remote) = mode { remote.closed() }
         cliTask?.cancel()
         // A script without a Connect key had a session of its own: it ends with the script (tabs it opened close).
         if case .script = mode, let scriptSession {

@@ -802,6 +802,25 @@ nonisolated final class AereStore: @unchecked Sendable {
         // v32 (Agent experience PR C): artifacts (pages, docs, diagrams, images agents made), their versions and the
         // person's comments on them; SQL in AereStore+Artifacts.swift. The files live under `<storage>/Artifacts/`.
         { db in try AereStore.createArtifactTables(db) },
+        // v33 (Sync): what this Mac and iCloud last agreed on (one row per record, see `SyncLedger`), and sync's own state.
+        // SQL in AereStore+Sync.swift.
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS sync_records (
+                name TEXT PRIMARY KEY,
+                local_id TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                applied BLOB NOT NULL,
+                is_here INTEGER NOT NULL,
+                server BLOB,
+                needs_upload INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sync_state (
+                key TEXT PRIMARY KEY,
+                value BLOB NOT NULL
+            );
+            """)
+        },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {
@@ -1739,7 +1758,20 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// that adds or raises a row counts as `added`.
     func importHistoryCounting(profileID: UUID, entries: [ImportedHistoryEntry]) async -> Workspace.ImportCounts {
         guard !entries.isEmpty else { return Workspace.ImportCounts() }
-        return await read(Workspace.ImportCounts()) { db in
+        // (Import test 2026-12-19) Up to 50,000 entries: written in transactions of `historyImportChunk`, one queue turn
+        // each, so the Command Bar and visit recording aren't held up for the whole import.
+        var total = Workspace.ImportCounts()
+        for start in stride(from: 0, to: entries.count, by: Self.historyImportChunk) {
+            let chunk = Array(entries[start..<min(start + Self.historyImportChunk, entries.count)])
+            total = total + (await importHistoryChunk(profileID: profileID, entries: chunk))
+        }
+        return total
+    }
+
+    static let historyImportChunk = 2_000
+
+    private func importHistoryChunk(profileID: UUID, entries: [ImportedHistoryEntry]) async -> Workspace.ImportCounts {
+        await read(Workspace.ImportCounts()) { db in
             var counts = Workspace.ImportCounts()
             try db.transaction {
                 for entry in entries {

@@ -44,6 +44,17 @@ nonisolated extension ManagedItems {
             noSource: "The same table as a Today tab, in another section; drawn as a tile."
         ),
         .init(
+            name: "Learn Aere",
+            found: "The tab list, while it is open.",
+            made: "Help ▸ Learn Aere, or the Command Bar.",
+            opened: "Click its row.",
+            renamed: nil,
+            closed: "⌘W, the × on its row, ⌫, or Close Learn Aere on right-click.",
+            removed: "Closing it takes the row away.",
+            removal: .nothingLost(because: "It is always in the Help menu, and its stamps are kept."),
+            sources: [.sidebarRow("learn"), .row("LearnRowView")]
+        ),
+        .init(
             name: "Folder",
             found: "The sidebar, pinned or in Today.",
             made: "The New Folder button, New Folder with Tab on right-click, or Tidy Tabs.",
@@ -101,7 +112,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Profile",
-            found: "Settings ▸ General ▸ Profiles…, or Manage Profiles….",
+            found: "Settings ▸ General ▸ Profiles ▸ Manage…, or Manage Profiles….",
             made: "Add Profile on the card.",
             opened: "Click one of its Spaces.",
             renamed: "Rename on the card or on right-click.",
@@ -114,7 +125,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Dock web app",
-            found: "The Web Apps card (Settings ▸ Browsing ▸ Manage Web Apps…), and the Dock.",
+            found: "The Web Apps card (Settings ▸ Websites & Extensions ▸ Web apps ▸ Manage…), and the Dock.",
             made: "Add to Dock.",
             opened: "Open on its card, or its Dock icon.",
             renamed: "Type in its name on the card, or Rename… on right-click.",

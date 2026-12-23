@@ -230,10 +230,13 @@ struct FirstInkSketch {
 final class FirstInkController {
     /// Whether this launch should play it: first-run onboarding only, once per Mac, never under tests or Reduce
     /// Motion, and not when the app was opened for an app's sign-in (those windows stay on top). A forced
-    /// `--show-onboarding` launch plays it only with `--first-ink` (play-tests); `--no-first-ink` always wins.
+    /// `--show-onboarding` launch plays it only with `--first-ink` (play-tests); `--no-first-ink` always wins. Both
+    /// switches are test hooks: only the Dev build reads them (`allowsTestHooks`), the shipped app ignores them.
     static func shouldPlay(options: AereLaunchOptions, arguments: [String] = ProcessInfo.processInfo.arguments,
                            alreadyShown: Bool = false, launchedForSignIn: Bool = false,
-                           reduceMotion: Bool? = nil, underTests: Bool? = nil) -> Bool {
+                           reduceMotion: Bool? = nil, underTests: Bool? = nil,
+                           allowsTestHooks: Bool = AereBuildIdentity.current.isDev) -> Bool {
+        let arguments = allowsTestHooks ? arguments : []
         if arguments.contains("--no-first-ink") { return false }
         if underTests ?? (options.isXCTestHost || options.isUITesting || options.isNonIntrusiveTesting) { return false }
         if (reduceMotion ?? AereTheme.reduceMotion) || NSScreen.screens.isEmpty { return false }

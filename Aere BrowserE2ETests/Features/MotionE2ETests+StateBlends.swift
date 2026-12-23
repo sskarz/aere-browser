@@ -351,6 +351,91 @@ extension MotionE2ETests {
         return total == 0 ? 1 : Double(white) / Double(total)
     }
 
+    /// (Perf 2026-12) A tab opened just now shows at once (no paint grace, no fade over the old page); going back to a
+    /// tab already seen still crossfades, and so does a tab that was put to sleep or loaded in the background, once it
+    /// has painted.
+    func aBrandNewTabLandsAtOnceButSwitchingBackBlends() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let a = try await openTabAndWait(fixtureURL("/page-a"))
+        AereMotion.finishAll()
+        let started = container.tabBlendsStarted, fresh = container.freshTabsShownWithoutBlend
+        let b = browser.openTab(url: fixtureURL("/page-b"))
+        XCTAssertEqual(browser.selectedTab?.id, b.id)
+        XCTAssertFalse(container.hasTabBlend, "a brand-new tab is not held under the old page")
+        XCTAssertNil(container.blendGhostWebView)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1, accuracy: 0.01, "the new tab is fully shown at once")
+        XCTAssertEqual(container.tabBlendsStarted, started)
+        XCTAssertEqual(container.freshTabsShownWithoutBlend, fresh + 1)
+        let loaded = await waitForLoad(of: b)
+        XCTAssertTrue(loaded)
+        AereMotion.finishAll()
+        browser.selectTab(id: a.id)
+        XCTAssertTrue(container.hasTabBlend, "going back to a tab already seen still crossfades")
+        XCTAssertEqual(container.tabBlendsStarted, started + 1)
+        AereMotion.finishAll()
+        browser.selectTab(id: b.id)
+        XCTAssertTrue(container.hasTabBlend, "the new tab, once seen, crossfades like any other")
+        AereMotion.finishAll()
+        // Never shown here, but its page went to sleep (as after a relaunch): selecting it wakes it, so it isn't new.
+        let sleeper = try XCTUnwrap(browser.openTab(url: fixtureURL("/page-a"), inBackground: true) as? WebKitTab)
+        let sleeperLoaded = await waitForLoad(of: sleeper)
+        XCTAssertTrue(sleeperLoaded)
+        sleeper.hibernate()
+        browser.selectTab(id: sleeper.id)
+        XCTAssertTrue(container.hasTabBlend, "a waking tab keeps the old page up while it paints")
+        let fading = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+        XCTAssertTrue(fading, "and fades in once it has")
+        AereMotion.finishAll()
+        // Loaded in the background and never in a window: WebKit has nothing to show of it yet, so the old page covers the
+        // card. Going on to another such tab before it has painted still leaves from the page that is on screen.
+        let onScreen = try webView(of: sleeper)
+        let c = browser.openTab(url: fixtureURL("/page-b"), inBackground: true)
+        let d = browser.openTab(url: fixtureURL("/page-b"), inBackground: true)
+        let cLoaded = await waitForLoad(of: c), dLoaded = await waitForLoad(of: d)
+        XCTAssertTrue(cLoaded && dLoaded)
+        // Back to `c` at the end: it was in the window for a moment, but it never painted there.
+        for tab in [c, d, c] {
+            browser.selectTab(id: tab.id)
+            XCTAssertTrue(container.hasTabBlend, "a page loaded in the background is not shown blank")
+            XCTAssertFalse(container.tabBlendIsFading, "nothing fades in before it has painted")
+            XCTAssertTrue(container.blendGhostWebView === onScreen, "the page on screen covers the card")
+            XCTAssertEqual(opacity(container.incomingPageLayer), 0, accuracy: 0.01)
+            XCTAssertTrue(container.primaryPaneIsPassive, "a click on the old page must not reach the one under it")
+        }
+        let begin = Date()
+        let shown = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+        XCTAssertTrue(shown)
+        XCTAssertLessThan(Date().timeIntervalSince(begin), 1.0, "the cover never stays long")
+        XCTAssertFalse(container.primaryPaneIsPassive)
+        AereMotion.finishAll()
+        // A page that arrived while its tab was out of the window is a first view again, though the tab was seen before.
+        browser.selectTab(id: a.id)
+        AereMotion.finishAll()
+        c.load(fixtureURL("/page-a"))
+        let away = await waitUntil(timeout: 10) { c.state.url?.path == "/page-a" && !c.state.isLoading }
+        XCTAssertTrue(away)
+        browser.selectTab(id: c.id)
+        XCTAssertTrue(container.hasTabBlend)
+        XCTAssertFalse(container.tabBlendIsFading, "the new page hasn't painted yet")
+        let again = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+        XCTAssertTrue(again)
+        AereMotion.finishAll()
+        // The paint starts the fade, not only the time limit (a busy machine may miss it once).
+        for _ in 0..<5 where container.firstViewsPaintedInTime == 0 {
+            let next = browser.openTab(url: fixtureURL("/page-b"), inBackground: true)
+            _ = await waitForLoad(of: next)
+            browser.selectTab(id: next.id)
+            _ = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+            AereMotion.finishAll()
+        }
+        XCTAssertGreaterThan(container.firstViewsPaintedInTime, 0, "WebKit says when a page is on screen")
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1)
+        XCTAssertEqual(container.tabBlendsStarted, container.tabBlendsFinished)
+    }
+
     func rapidSwitchingNeverPilesUpGhosts() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser

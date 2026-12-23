@@ -1,4 +1,55 @@
-# Settings tabs
+# Settings
+
+The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twelve sections in groups, search, and on top of a page a small moving picture that shows what the row you point at does. The owner picked this layout ("Picture on top") from three mockups; the design is in [settings-redesign](../design/settings-redesign/README.md). Everything under "Before the redesign" below is how it was, kept for the reasons it gives; where the two disagree, this part is right.
+
+## The window
+
+- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 608 at least (every section shows in the sidebar), smaller if the screen is. The person may make it larger, by hand or with the green button; the last size is kept (`aere.settings.windowSize`). Tab goes from the search field through the sections and on to the page.
+- `AereSettingsTabsView` (`AereSettingsTabs.swift`): the sidebar (`SettingsSidebar.swift`, 228 pt), the back button and the page's name, the picture panel, and under it the page in its own scroll view (`aere.settings.pageScroll.<id>`). A switch crossfades, at once under Reduce Motion; the window never moves.
+- **Search** (`aere.settings.search`, ⌘F): lists every single setting that has all the words, in any order, in its label, note, group, section or picture; those with them in their label come first. It also finds search keywords, shortcuts, and the agents and services on the agents page by name. Choosing one opens its page, scrolls to the row and lights it up. Esc or × clears it, and so does opening Settings again.
+- **Back** (`aere.settings.back`, ⌘[): the page before.
+- Section ids are the tab ids: `aere.settings.tab.<id>`, page `aere.settings.page.<id>`. A stored `aere.settings.selectedTab` from before the redesign opens the section that took its place.
+
+## What is where
+
+| Group | Section (id) | Settings |
+|---|---|---|
+| | About & Updates (`about`) | Version, Check for Updates, check and install updates automatically, offer to report problems, Report a Bug |
+| Browser | General (`general`) | Default browser, import, profiles, welcome tour, daily backup and backups, Handoff, Spotlight |
+| | Sync (`sync`) | Only in a copy of Aere that can sync: [sync](sync-design.md). The switch, what syncs, the person's Macs, deleting the copy in iCloud |
+| | Appearance (`appearance`) | Sidebar on the right, sidebar width, New Easel button, reduce motion, smoother scrolling |
+| | Tabs & Spaces (`tabs`) | Archive Today tabs after, put unused tabs to sleep, Reading List, Flight Paths |
+| | Search (`search`) | Search with, suggestions, Ask AI with, search keywords |
+| | Shortcuts (`shortcuts`) | Every shortcut |
+| Web | Privacy & Security (`privacy`) | Ads and trackers, filter lists, cookie banners, tracking in links, HTTPS, locking private windows |
+| | Passwords & Addresses (`passwords`) | Saved passwords, sites that never save, known data breaches, a note that passkeys don't work yet (2026-12-22; it goes when Apple grants the entitlement, `docs/roadmap.md`), offer to save and fill addresses, saved addresses |
+| | Media & Downloads (`media`) | Floating video, auto-play, ask where to save |
+| | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
+| Smart help | On-Device AI (`ai`) | The master switch and each feature |
+| | AI Agents (`agents`) | The master switch, your agents, keys, what agents can do, More |
+| | Your Machines (`machines`) | Other Macs whose projects open here, letting them open this one's, the setup guide ([your-machines.md](your-machines.md)) |
+
+No setting was added or removed, and no defaults key or control id changed. "Check for Updates" is the menu's command, now also here.
+
+## How a page is made
+
+`SettingsForm.swift` has the parts: `SettingsRowView` (label, note, play mark, controls), `SettingsGroupView` (the card with hairlines between rows) and `SettingsFormView` (groups under their titles, one column). `SettingsRows.swift` and `AereSettingsPane.swift` make the rows of the plain sections; the AI, agents, shortcuts, search keywords and websites pages keep their own logic and use the same rows. To add a setting: add its row to a section, and, if it needs a picture, a `SettingsTutorial`. Search finds it by itself.
+
+Colours and sizes are in `Design/AereTheme+Settings.swift` and `SettingsMetrics`; the flat hand-drawn buttons, switches and menus in `Design/ScribbleFlatControls.swift`.
+
+## The pictures
+
+- `SettingsTutorial` (29): title, caption, steps. The steps name the real shortcut, also after it was changed.
+- `Pictures/SettingsPictureKit.swift` is the drawing kit: small windows, tabs, pointers and keys as Core Animation layers in a 320 × 190 space. A part says where it stands in the finished picture and how it moves (`PictureMoment`). `SettingsPictures+Browser/+Web/+Help.swift` draw the 28.
+- `SettingsPicturePanel` is 212 pt high whatever it says: if it grew, the rows would move away from the pointer. It shows the page's first picture, then that of the row the pointer rests on for 0.12 s, the keyboard is on, or whose play mark was pressed. A row without a picture leaves it alone; a page without any has no panel.
+- **Nothing runs when nobody can see it.** Core Animation plays the loop, so Aere has no timer or display link. The animations are taken off when the window is closed, hidden or covered, or the page has no panel, and held by the pause button (`aere.settings.picture.pause`).
+- Under Reduce Motion (the Mac's or Aere's) the finished picture stands still and the pause button is gone.
+
+## Tests
+
+`SettingsTabsE2ETests`: `+Smoke` (which setting is where, ids, every page in light and dark), `+Adversarial` (the window), `+Lists`, `+PlainLabels`, `+Scrolling`, `+Pictures` (every picture has a row and its words fit; it follows the pointer and the keyboard; it stops when paused, hidden, closed or still; search and back), `+Details` (forms and messages scroll into sight, what menus say to VoiceOver, what search finds, Tab order, a page fading out). `testSettingsRedesignScreenshots` makes the pictures in `docs/pr-screenshots/settings-redesign/`; it runs with `TEST_RUNNER_AERE_SETTINGS_SHOTS=1`.
+
+# Before the redesign
 
 The Settings window (⌘,) used to be one long General page plus Shortcuts and Site Search. It is now six tabs of related settings, drawn in Scribble, with the window sized to the selected tab and a crossfade between pages.
 

@@ -65,7 +65,7 @@ public actor CodexAppServerClient: AgentChatClient {
     /// (Decision cards) Questions asked one card at a time: `request_user_input` (by question id) or an MCP server's
     /// form, by the waiting question's id.
     private enum QuestionSource { case userInput(ids: [String]), form([AgentChatQuestionForms.Field]) }
-    private var questionRuns: [String: (id: AgentJSON, source: QuestionSource, questions: [AgentChatQuestion], answers: [[String]?])] = [:]
+    private var questionRuns: [String: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun)] = [:]
     private var tools: [String: AgentChatToolCall] = [:]
     /// (Chat redesign) `model/list`: each model's id, name, efforts and default effort.
     private struct ModelEntry { var id: String; var name: String; var description: String?; var efforts: [(String, String)]; var defaultEffort: String? }
@@ -235,6 +235,7 @@ public actor CodexAppServerClient: AgentChatClient {
         info.canDeleteSessions = true
         // (2026-12-17, queueing) `turn/steer` is part of the stable v2 API.
         info.steering = .codexTurnSteer
+        info.acceptsInstructions = true
         return info
     }
 
@@ -242,13 +243,13 @@ public actor CodexAppServerClient: AgentChatClient {
         // (2026-12-11, owner rule) Aere adds its MCP server and the folder: no approval policy, sandbox or ephemeral flag,
         // so Codex runs the way the person's own Codex config says (Aere provides the UI, not the rules). The one
         // owner-approved exception (2026-12-17): a Codex project chat's short fixed role note (`roleNote`, from
-        // `ProjectMCPTools.roleNote`), sent as developer instructions ahead of the person's own (`developerInstructions`).
+        // `ProjectMCPTools.roleNote`), sent as developer instructions ahead of the person's own (`addKit`). And (2026-12-22)
+        // what the person wrote for the chat's project, word for word.
         var params = Self.threadParams(options)
         let folder = options.projectFolder ?? launch.workingDirectory
         if let folder { params["cwd"] = folder.path }
-        if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
-            params["developerInstructions"] = instructions
-        }
+        await addKit(options, to: &params)
+        await addSkills(options.skillsFolder)
         let answer: AgentJSON?
         do {
             answer = try await call("thread/start", params, timeout: Self.requestTimeout)
@@ -267,34 +268,73 @@ public actor CodexAppServerClient: AgentChatClient {
         return id
     }
 
-    /// What `thread/start` and `thread/resume` both carry: Aere's MCP server in the per-thread config, and the model
+    /// What a chat says when Codex didn't take them (it says each once).
+    public nonisolated static let kitNotices = [
+        "This version of Codex can't load the project's skills. Update Codex to use them here.",
+        "Codex didn't take the project's skills this time. This chat goes on without them.",
+        "Aere couldn't read Codex's settings this time, so this chat goes on without the project's instructions.",
+        "Aere couldn't read Codex's settings this time, so the tools you turned off in this project are on in this chat.",
+    ]
+
+    /// (Project skills, 2026-12-22) The project's own skills, beside the ones Codex finds by itself. It holds for this
+    /// app-server only, which runs this one chat; nothing is written to the person's Codex settings. An older Codex that
+    /// doesn't know the call goes on without them.
+    private func addSkills(_ folder: URL?) async {
+        guard let folder else { return }
+        do {
+            _ = try await call("skills/extraRoots/set", ["extraRoots": [folder.path]], timeout: Self.requestTimeout)
+        } catch {
+            guard !closed else { return }
+            // Unknown to an older one ("Method not found", or "unknown variant" when it reads the call as one of its own).
+            let answer = error as? AgentRPCError
+            let isUnknown = answer.map { $0.code == -32601 || $0.message.contains("unknown variant") } ?? false
+            continuation.yield(.notice(isUnknown ? Self.kitNotices[0] : Self.kitNotices[1]))
+        }
+    }
+
+    /// What `thread/start` and `thread/resume` both carry: Aere's MCP server and the project's in the per-thread config, and the model
     /// only when the person picked one.
     private nonisolated static func threadParams(_ options: AgentChatSessionOptions) -> [String: Any] {
-        let server = options.mcpServer
-        var params: [String: Any] = [
-            "config": ["mcp_servers": [server.name: [
-                "command": server.command, "args": server.arguments, "env": server.environment,
-            ] as [String: Any]]],
-        ]
+        var servers: [String: Any] = [:]
+        for server in options.allServers {
+            servers[server.name] = ["command": server.command, "args": server.arguments, "env": server.environment] as [String: Any]
+        }
+        var params: [String: Any] = ["config": ["mcp_servers": servers]]
         if let model = options.model, !model.isEmpty { params["model"] = model }
         return params
     }
 
-    /// (2026-12-17, Sanskar's pick: Codex project chats only) A thread's `developerInstructions` replace the person's own
-    /// `developer_instructions` from config.toml, so Aere's role note goes first and theirs follows, word for word, as
-    /// `config/read` gives it for the folder. When the config can't be read the note isn't sent (nil): the person's own
-    /// instructions are never dropped for it. Probed: Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only
-    /// (it shows them cut off inside a tool namespace and doesn't act on them), 3/3 with this note.
-    private func developerInstructions(adding note: String, cwd: String?) async -> String? {
-        var params: [String: Any] = [:]
-        if let cwd { params["cwd"] = cwd }
-        guard let answer = try? await call("config/read", params, timeout: Self.requestTimeout),
+    /// Aere's role note, the project's own instructions and the servers this project goes without. All of them need the
+    /// person's own settings, read once for the folder (`config/read`):
+    ///
+    /// - (2026-12-17, Sanskar's pick: Codex project chats only) A thread's `developerInstructions` replace the person's own
+    ///   `developer_instructions` from config.toml, so Aere's role note goes first and theirs last, word for word. Probed:
+    ///   Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only (it shows them cut off inside a tool namespace and
+    ///   doesn't act on them), 3/3 with this note.
+    /// - (2026-12-22, Sanskar's pick "Build all three") Between them, word for word, what the person wrote for the project.
+    /// - Only a server the settings name can be turned off for the thread: Codex refuses the whole thread for any other.
+    ///
+    /// When the settings can't be read nothing is sent: the person's own instructions are never dropped for it.
+    private func addKit(_ options: AgentChatSessionOptions, to params: inout [String: Any]) async {
+        let project = options.projectInstructions.flatMap { $0.isEmpty ? nil : $0 }
+        guard options.roleNote != nil || project != nil || !options.hiddenServers.isEmpty else { return }
+        guard let answer = try? await call("config/read", params["cwd"].map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout),
               let config = answer.object?["config"] as? [String: Any] else {
-            return nil
+            guard !closed else { return }
+            if project != nil { continuation.yield(.notice(Self.kitNotices[2])) }
+            if !options.hiddenServers.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
+            return
         }
-        let own = (config["developer_instructions"] ?? config["developerInstructions"]) as? String
-        guard let own, !own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return note }
-        return note + "\n\n" + own
+        let own = ((config["developer_instructions"] ?? config["developerInstructions"]) as? String)
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let words = [options.roleNote, project].compactMap { $0 }
+        if !words.isEmpty { params["developerInstructions"] = (words + [own].compactMap { $0 }).joined(separator: "\n\n") }
+        let known = (config["mcp_servers"] ?? config["mcpServers"]) as? [String: Any] ?? [:]
+        let hidden = options.hiddenServers.filter { known[$0] != nil }
+        guard !hidden.isEmpty, var settings = params["config"] as? [String: Any], var servers = settings["mcp_servers"] as? [String: Any] else { return }
+        for name in hidden where servers[name] == nil { servers[name] = ["enabled": false] }
+        settings["mcp_servers"] = servers
+        params["config"] = settings
     }
 
     // MARK: Session history
@@ -352,12 +392,11 @@ public actor CodexAppServerClient: AgentChatClient {
         params["threadId"] = id
         let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
         if let folder { params["cwd"] = folder.path }
-        if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
-            params["developerInstructions"] = instructions
-            // The config read was a wait: check again that nothing closed or took this chat meanwhile.
-            guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
-            guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
-        }
+        await addKit(options, to: &params)
+        await addSkills(options.skillsFolder)
+        // Those were waits: check again that nothing closed or took this chat meanwhile.
+        guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
         // Notifications for the thread (an unfinished item's `item/started`) may come before the answer.
         threadID = id
         let answer: AgentJSON?
@@ -389,16 +428,26 @@ public actor CodexAppServerClient: AgentChatClient {
     private func replay(_ rawTurns: Any?) {
         guard let turns = rawTurns as? [[String: Any]] else { return }
         let items = turns.flatMap { ($0["items"] as? [[String: Any]]) ?? [] }.suffix(Self.maxReplayItems)
+        // (Play-test, #2354) Two of the agent's messages in a row are two paragraphs, not one run of words.
+        var followsReply = false
         for item in items {
             switch item["type"] as? String {
             case "userMessage":
+                followsReply = false
                 let parts = ((item["content"] as? [[String: Any]]) ?? []).compactMap { part -> String? in
                     guard (part["type"] as? String) == "text", let text = part["text"] as? String, !text.isEmpty else { return nil }
                     return text
                 }
-                if !parts.isEmpty { continuation.yield(.userMessageChunk(parts.joined(separator: "\n\n"))) }
+                // (Codex's questions) An answer to them is a message in Codex's own form: shown as people read it.
+                if !parts.isEmpty {
+                    let text = parts.joined(separator: "\n\n")
+                    continuation.yield(.userMessageChunk(AgentChatAsked.readable(text) ?? text))
+                }
             case "agentMessage":
-                if let text = item["text"] as? String, !text.isEmpty { continuation.yield(.messageChunk(text)) }
+                if let text = item["text"] as? String, !text.isEmpty {
+                    continuation.yield(.messageChunk(followsReply ? "\n\n" + text : text))
+                    followsReply = true
+                }
             default:
                 break
             }
@@ -884,7 +933,8 @@ public actor CodexAppServerClient: AgentChatClient {
         // own input is a `userMessage` too.
         let input = Self.input(content)
         let words = input.first?["text"] as? String ?? ""
-        steersWaiting.append(words)
+        // (Codex's questions) An answer to them isn't one of the person's queued messages: nobody waits to hear it was read.
+        if AgentChatAsked.readable(words) == nil { steersWaiting.append(words) }
         do {
             _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": input],
                                timeout: Self.requestTimeout)
@@ -910,37 +960,39 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
-        if var run = questionRuns.removeValue(forKey: requestID) {
-            guard answer != .cancelled, run.answers.count < run.questions.count else { return finishQuestions(run, cancelled: true) }
-            run.answers.append(run.questions[run.answers.count].labels(for: answer))
-            if run.answers.count < run.questions.count { askNext(run) } else { finishQuestions(run, cancelled: false) }
+        if var asked = questionRuns.removeValue(forKey: requestID) {
+            switch asked.run.take(answer) {
+            case .ask: askNext(asked)
+            case .finished: finishQuestions(asked, cancelled: false)
+            case .cancelled: finishQuestions(asked, cancelled: true)
+            }
             return
         }
         guard let waiting = permissions.removeValue(forKey: requestID) else { return }
         reply(waiting, answer)
     }
 
-    /// (Decision cards) The run's next question as a card.
-    private func askNext(_ run: (id: AgentJSON, source: QuestionSource, questions: [AgentChatQuestion], answers: [[String]?])) {
+    /// (Decision cards) The run's question as a card.
+    private func askNext(_ asked: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun)) {
         let key = "q-\(nextPermission)"
         nextPermission += 1
-        questionRuns[key] = run
-        continuation.yield(.permissionRequest(.asking(run.questions[run.answers.count], id: key)))
+        questionRuns[key] = asked
+        continuation.yield(.permissionRequest(.asking(asked.run.current, id: key, form: asked.form)))
     }
 
-    private func finishQuestions(_ run: (id: AgentJSON, source: QuestionSource, questions: [AgentChatQuestion], answers: [[String]?]),
-                                 cancelled: Bool) {
-        switch run.source {
+    private func finishQuestions(_ asked: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun), cancelled: Bool) {
+        let answers = asked.run.answers
+        switch asked.source {
         case .userInput(let ids):
             // Skipped or stopped questions are left out (an empty answer map tells codex nothing was picked).
-            channel.reply(to: run.id, result: AgentChatQuestionForms.codexResult(ids: ids, answers: cancelled ? [] : run.answers))
+            channel.reply(to: asked.id, result: AgentChatQuestionForms.codexResult(ids: ids, answers: cancelled ? [] : answers))
         case .form(let fields):
-            channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(fields, answers: run.answers, cancelled: cancelled))
+            channel.reply(to: asked.id, result: AgentChatQuestionForms.elicitationResult(fields, answers: answers, cancelled: cancelled))
         }
     }
 
     private func cancelQuestions() {
-        for (_, run) in questionRuns { finishQuestions(run, cancelled: true) }
+        for (_, asked) in questionRuns { finishQuestions(asked, cancelled: true) }
         questionRuns.removeAll()
     }
 
@@ -1075,11 +1127,18 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let item = params["item"] as? [String: Any] else { return }
             if let call = tool(from: item, finished: true) {
                 continuation.yield(.toolCallUpdate(call))
-            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String,
-                      streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
-                // (PR 2) A message that came whole (a review's answer): no deltas went before it.
+            } else if let asked = AgentChatAsked(codexItem: item) {
+                // Questions for the person that this turn doesn't wait for.
+                streamedMessages.remove(asked.id)
                 reviewSaid = true
-                continuation.yield(.messageChunk(text))
+                continuation.yield(.asked(asked))
+            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String {
+                // (PR 2) A message that came whole (a review's answer): no deltas went before it.
+                if streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
+                    reviewSaid = true
+                    continuation.yield(.messageChunk(text))
+                }
+                continuation.yield(.messageEnded)
             }
         case "thread/tokenUsage/updated":
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
@@ -1277,7 +1336,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 // (Review R3-4 / SEC-B2) The server asks, not Codex: its cards say so.
                 let server = String(AgentChatText.line((params["serverName"] as? String) ?? "").prefix(60))
                 for index in form.indices { form[index].question.source = server.isEmpty ? "An MCP server" : server }
-                askNext((id, .form(form), form.map(\.question), []))
+                askNext((id, .form(form), "form-\(nextPermission)", AgentChatQuestionRun(form.map(\.question))))
                 return
             }
             let server = (params["serverName"] as? String) ?? "mcp"
@@ -1297,7 +1356,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 channel.reply(to: id, result: ["answers": [String: Any]()])
                 return
             }
-            askNext((id, .userInput(ids: asked.map(\.id)), asked.map(\.question), []))
+            askNext((id, .userInput(ids: asked.map(\.id)), "form-\(nextPermission)", AgentChatQuestionRun(asked.map(\.question))))
         case "applyPatchApproval", "execCommandApproval":
             channel.reply(to: id, result: ["decision": "denied"])
         default:

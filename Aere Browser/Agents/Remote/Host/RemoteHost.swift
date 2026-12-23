@@ -1,0 +1,399 @@
+//
+//  RemoteHost.swift
+//  Aere Browser
+//
+//  (Your Machines, step 1, 2026-12-22) The side whose projects are opened (docs/features/your-machines.md). Other Macs come in
+//  through `ssh … aere attach` and this Mac's own agent socket: Aere listens on no network port. This file decides who may:
+//  the switch "Let my other devices open this Mac's projects" (off by default), the devices the person allowed, and the one
+//  that is asking now. What an allowed device gets and does is in RemoteHostConnection.swift and RemoteHostActions.swift.
+//
+//  With the switch off, or nobody connected, nothing here runs.
+//
+
+import AereAgentKit
+import AppKit
+import Darwin
+
+/// A device the person allowed. `id`: its public key.
+nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var allowedAt: Date
+    var lastSeen: Date?
+    /// `RemoteIdentity.voucher(for:)`. Without a right one the device is asked about again.
+    var voucher: String?
+}
+
+@MainActor
+final class RemoteHost {
+    static let shared = RemoteHost()
+    static let didChange = Notification.Name("aere.remoteHost.didChange")
+    static let sharingKey = "aere.machines.shares"
+    static let devicesKey = "aere.machines.allowedDevices"
+    /// How long a new device's question waits for the person.
+    static var answerTimeout: TimeInterval = 300
+    /// After a Don't Allow, how long until anyone new may ask again; twice as long after each one more.
+    static var coolDown: TimeInterval = 10
+
+    /// The device that is asking to be allowed.
+    struct Asking {
+        let connection: RemoteHostConnection
+        var device: String
+        var name: String
+        var code: String
+        /// It came in with a setup link this Mac made a moment ago.
+        var usedSetupLink: Bool
+    }
+
+    private(set) var asking: Asking?
+    private(set) var connections: [RemoteHostConnection] = []
+    private(set) var shownCard: RemoteAllowCardView?
+    private var timeout: DispatchWorkItem?
+    private var refusals = 0
+    private var quietUntil = Date.distantPast
+    /// Presses done, by device: one sent again after the connection dropped is done once.
+    var presses: [String: RemotePresses] = [:]
+    /// One request at a time for each device, in the order they came, also when it connects again meanwhile: a press sent
+    /// again waits for the first to be done.
+    var work: [String: Task<Void, Never>] = [:]
+    /// Devices that came in with a setup link: each may still say its lasting key after the link ran out.
+    var mayRegister: Set<String> = []
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {}
+
+    private var defaults: UserDefaults { AereSettings.shared.defaults }
+
+    // MARK: The switch and the devices
+
+    var isSharing: Bool { defaults.bool(forKey: Self.sharingKey) }
+
+    func setSharing(_ on: Bool) {
+        guard on != isSharing else { return }
+        defaults.set(on, forKey: Self.sharingKey)
+        if !on {
+            endAll(.sharingOff)
+            RemoteSetupHost.shared.withdrawLink()
+        }
+        RemoteAwake.shared.follow()
+        changed()
+    }
+
+    var devices: [RemoteAllowedDevice] {
+        defaults.data(forKey: Self.devicesKey).flatMap { try? JSONDecoder().decode([RemoteAllowedDevice].self, from: $0) } ?? []
+    }
+
+    private func setDevices(_ devices: [RemoteAllowedDevice]) {
+        defaults.set(try? JSONEncoder().encode(devices), forKey: Self.devicesKey)
+        changed()
+    }
+
+    func isConnected(_ device: String) -> Bool { connections.contains { $0.device == device } }
+
+    /// It is disconnected at once, has to ask again, and the SSH key made for it stops working.
+    func remove(_ device: String) {
+        for connection in connections where connection.device == device { connection.end(.removed) }
+        presses[device] = nil
+        mayRegister.remove(device)
+        setDevices(devices.filter { $0.id != device })
+        RemoteSetupHost.shared.forget(device: device)
+    }
+
+    func changed() {
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+        NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
+    }
+
+    // MARK: Connections
+
+    /// A helper said `attach`. Nil: `refuse` was sent, nothing stays.
+    func open(caller: AgentBridgeCaller?, send: @escaping (Data) -> Void, close: @escaping () -> Void) -> RemoteHostConnection? {
+        func refuse(_ why: RemoteRefusal) -> RemoteHostConnection? {
+            send(RemoteWire.line(RemoteGreeting.refused(why)))
+            return nil
+        }
+        guard AereSettings.shared.agentsEnabled else { return refuse(.notOpen) }
+        guard isSharing else { return refuse(.sharingOff) }
+        // An agent on this Mac could otherwise open a door to the whole project's chats for itself.
+        guard !Self.isUnderAChat(caller) else { return refuse(.notForAgents) }
+        observe()
+        let connection = RemoteHostConnection(host: self, send: send, close: close)
+        connections.append(connection)
+        return connection
+    }
+
+    static func isUnderAChat(_ caller: AgentBridgeCaller?) -> Bool {
+        guard let caller else { return false }
+        return AgentSessionCallers.chatIndex(callerChain: AgentSessionCallers.chain(from: caller.parentPID),
+                                             agentPIDs: ProjectSpaces.allChats.map(\.agentProcessIdentifier)) != nil
+    }
+
+    /// `aere devices allow` is for a person at a terminal who logged in over SSH from another machine, as the one who set this
+    /// up can. Not for a chat's agent, nor for a program on this Mac, which could log in to it with `ssh localhost`: the card
+    /// on its screen is the only way for those. A login whose other end can't be read doesn't count either.
+    static func mayAnswerInTerminal(_ caller: AgentBridgeCaller?) -> Bool {
+        guard let caller, !isUnderAChat(caller) else { return false }
+        let logins = AgentSessionCallers.chain(from: caller.parentPID).filter { pid in
+            ["sshd", "sshd-session"].contains(AgentBridgeCaller.executableName(pid) ?? "")
+        }
+        return RemoteLoginOrigin.isElsewhere(logins.flatMap(RemoteLoginOrigin.connections))
+    }
+
+    func closed(_ connection: RemoteHostConnection) {
+        connections.removeAll { $0 === connection }
+        followStreams()
+        followPullStates()
+        if asking?.connection === connection { settle() }
+        if connection.device != nil { changed() }
+    }
+
+    func endAll(_ why: RemoteEnding) {
+        for connection in connections { connection.end(why) }
+    }
+
+    /// The device proved its key. A known one comes in; a new one has to be allowed by the person here.
+    func proved(_ connection: RemoteHostConnection, device: String, name: String, code: String) {
+        guard isSharing else { return connection.refuse(.sharingOff) }
+        var list = devices
+        if let index = list.firstIndex(where: { $0.id == device }), connection.identity?.vouched(for: device, list[index].voucher) == true {
+            list[index].lastSeen = Date()
+            list[index].name = name
+            if RemoteSetupHost.shared.hasOpenLink { mayRegister.insert(device) }
+            connection.welcome(device)
+            return setDevices(list)
+        }
+        guard asking == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
+        asking = Asking(connection: connection, device: device, name: name, code: code, usedSetupLink: RemoteSetupHost.shared.hasOpenLink)
+        connection.wait(code)
+        showCard()
+        let work = DispatchWorkItem { [weak self, weak connection] in
+            MainActor.assumeIsolated {
+                guard let self, let connection, self.asking?.connection === connection else { return }
+                self.answer(allow: false, code: code)
+            }
+        }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout, execute: work)
+        changed()
+    }
+
+    /// The person's answer, from the card or `aere devices allow`. `code`: the digits they saw. Returns why it did nothing.
+    @discardableResult
+    func answer(allow: Bool, code: String) -> String? {
+        guard let asking, asking.code == code else { return "That Mac isn't asking any more." }
+        settle()
+        guard allow else {
+            quietUntil = Date().addingTimeInterval(min(Self.coolDown * pow(2, Double(min(refusals, 5))), 300))
+            refusals += 1
+            asking.connection.refuse(.denied)
+            changed()
+            return nil
+        }
+        refusals = 0
+        var list = devices.filter { $0.id != asking.device }
+        list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
+                                        voucher: asking.connection.identity?.voucher(for: asking.device)))
+        if asking.usedSetupLink { mayRegister.insert(asking.device) }
+        asking.connection.welcome(asking.device)
+        setDevices(list)
+        return nil
+    }
+
+    private func settle() {
+        timeout?.cancel()
+        timeout = nil
+        asking = nil
+        shownCard?.onAnswer = nil
+        shownCard?.removeFromSuperview()
+        shownCard = nil
+    }
+
+    // MARK: The card
+
+    /// A window opened or closed: the question shows in one of those that are left.
+    func windowsChanged() {
+        guard asking != nil else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let card = self.shownCard, !AereAppController.shared.browserControllers.contains(where: { Self.canShow($0) && $0.window === card.window }) {
+                    card.onAnswer = nil
+                    card.removeFromSuperview()
+                    self.shownCard = nil
+                }
+                self.showCard()
+            }
+        }
+    }
+
+    private func showCard() {
+        guard let asking, shownCard == nil else { return }
+        let app = AereAppController.shared
+        // Without a window the question waits in Settings and for `aere devices allow`; a window isn't opened for it.
+        let browser = [app.currentBrowser].compactMap { $0 }.first { Self.canShow($0) }
+            ?? app.browserControllers.first { Self.canShow($0) }
+        guard let browser else { return }
+        let card = RemoteAllowCardView(name: asking.name, code: asking.code)
+        card.onAnswer = { [weak self] allow in self?.answer(allow: allow, code: asking.code) }
+        card.frame = browser.rootView.bounds
+        browser.rootView.addSubview(card, positioned: .above, relativeTo: nil)
+        card.needsLayout = true
+        card.layoutSubtreeIfNeeded()
+        shownCard = card
+    }
+
+    private static func canShow(_ browser: BrowserWindowController) -> Bool {
+        !browser.isIncognito && !browser.isClosingWindow && browser.window != nil
+    }
+
+    // MARK: Changes of this Mac's chats and projects
+
+    /// Told by every chat of the app on every change: nothing to do unless another Mac watches it.
+    func chatChanged(_ chat: AgentPaneChat) {
+        guard !connections.isEmpty else { return }
+        let key = chat.projectKey
+        guard connections.contains(where: { $0.watches(key) }) else { return }
+        dirty.insert(key)
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { self.flush() } }
+    }
+
+    private var dirty: Set<UUID> = []
+    private var flushScheduled = false
+    private var listScheduled = false
+
+    /// The chats devices look at, and those they looked at a moment ago: one that lost its connection asks for what it missed.
+    private var streams: [UUID: RemoteStream] = [:]
+    /// Since when nobody looks at a chat of `streams`.
+    private var unwatchedSince: [UUID: Date] = [:]
+    /// How long what was said is kept for a device that lost its connection.
+    static let streamLifetime: TimeInterval = 600
+
+    private func flush() {
+        flushScheduled = false
+        let keys = dirty
+        dirty = []
+        for key in keys { refresh(key) }
+    }
+
+    /// Looks at the chat as it is now and tells every device on it what changed.
+    private func refresh(_ key: UUID) {
+        let watching = connections.filter { $0.watches(key) }
+        let had = streams[key]?.chat
+        guard let chat = RemoteHostChats.chat(key) else {
+            streams[key] = nil
+            guard had != nil else { return }
+            return watching.forEach { $0.send(.gone(chat: key)) }
+        }
+        guard had?.project == chat.project, var stream = streams[key] else {
+            let stream = RemoteStream(chat)
+            streams[key] = stream
+            return watching.forEach { $0.send(.chat(stream.chat)) }
+        }
+        let change = stream.update(to: chat)
+        streams[key] = stream
+        guard let change else { return }
+        watching.forEach { $0.send(.changed(change)) }
+    }
+
+    /// `connection` looks at `key` from now on. `mark`: what it has of it already.
+    func watch(_ key: UUID, from mark: RemoteMark?, on connection: RemoteHostConnection) {
+        unwatchedSince[key] = nil
+        // First everyone is brought up to now; `connection` isn't among them yet.
+        refresh(key)
+        connection.startWatching(key)
+        guard let stream = streams[key] else { return connection.send(.gone(chat: key)) }
+        guard let missed = mark.flatMap({ stream.missed(since: $0) }) else { return connection.send(.chat(stream.chat)) }
+        missed.forEach { connection.send(.changed($0)) }
+    }
+
+    /// Lets go of what nobody looks at any more, after a while.
+    func followStreams() {
+        let now = Date()
+        for key in streams.keys where !connections.contains(where: { $0.watches(key) }) {
+            guard let since = unwatchedSince[key] else {
+                unwatchedSince[key] = now
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.streamLifetime + 1) { MainActor.assumeIsolated { self.followStreams() } }
+                continue
+            }
+            if now.timeIntervalSince(since) >= Self.streamLifetime {
+                streams[key] = nil
+                unwatchedSince[key] = nil
+            }
+        }
+    }
+
+    private func projectsChanged() {
+        guard !listScheduled, connections.contains(where: { $0.device != nil }) else { return }
+        listScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            MainActor.assumeIsolated {
+                self.listScheduled = false
+                let open = self.connections.filter { $0.device != nil }
+                guard !open.isEmpty else { return }
+                let projects = RemoteHostChats.projects()
+                for connection in open {
+                    connection.show(projects)
+                    // A chat that woke, went to sleep or was deleted is found here.
+                    self.dirty.formUnion(connection.watched)
+                }
+                self.flush()
+            }
+        }
+    }
+
+    /// While a device is connected, pull requests are looked at again now and then: whether a thread is ready for review
+    /// depends on them, and nobody may have the project open here. How old a state may get is `askForPullStates`'s own.
+    func followPullStates() {
+        guard connections.contains(where: { $0.device != nil }) else {
+            pullStates?.invalidate()
+            pullStates = nil
+            return
+        }
+        guard pullStates == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: ProjectThreadsModel.askAgainAfter / 2, repeats: true) { _ in
+            MainActor.assumeIsolated { RemoteHost.shared.projectsChanged() }
+        }
+        timer.tolerance = 30
+        pullStates = timer
+    }
+    private(set) var pullStates: Timer?
+
+    private func observe() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { RemoteHost.shared.projectsChanged() }
+            },
+            // A pull request that opened or merged moves its thread between Ready for review and Idle.
+            center.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { RemoteHost.shared.projectsChanged() }
+            },
+            center.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil, queue: .main) { note in
+                let on = note.userInfo?["enabled"] as? Bool ?? false
+                MainActor.assumeIsolated { if !on { RemoteHost.shared.endAll(.agentsOff) } }
+            },
+        ]
+    }
+
+    func resetForTests() {
+        settle()
+        for connection in connections { connection.end(.quitting) }
+        connections = []
+        followPullStates()
+        presses = [:]
+        work = [:]
+        mayRegister = []
+        refusals = 0
+        quietUntil = .distantPast
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        dirty = []
+        streams = [:]
+        unwatchedSince = [:]
+        Self.answerTimeout = 300
+        Self.coolDown = 10
+        for key in [Self.sharingKey, Self.devicesKey] { defaults.removeObject(forKey: key) }
+    }
+}

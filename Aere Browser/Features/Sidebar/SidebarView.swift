@@ -26,6 +26,16 @@ struct SidebarContent {
             case note(name: String)
             /// (2026-12-12) The window's agent chat opened as a tab (presentation only: no workspace item, never saved).
             case agentChat(name: String)
+            /// Learn Aere, opened as a tab.
+            case learn
+
+            /// A row of the window itself, not an item of the Space.
+            var isWindowTab: Bool {
+                switch self {
+                case .agentChat, .learn: true
+                default: false
+                }
+            }
         }
         let id: UUID
         let kind: Kind
@@ -63,6 +73,8 @@ struct SidebarContent {
     var currentSpaceID: UUID?
     var profileName = ""
     var isIncognito = false
+    /// The practice window: private by nature, but it doesn't say so.
+    var isPractice = false
     var selectedID: UUID?
     /// Tabs shown with the selected one in its Split View.
     var splitIDs: Set<UUID> = []
@@ -308,6 +320,7 @@ final class SidebarView: FlippedDrawnView {
         ScribbleLabels.identify(incognitoTag, "aere.incognitoTag", label: "Private window")
         incognitoTag.isHidden = true
         favoritesGrid.onSelect = { [weak self] id in self?.onSelectTab?(id) }
+        favoritesGrid.onToggleMute = { [weak self] id in self?.onToggleMute?(id) }
         favoritesGrid.onHover = { [weak self] tile in self?.onFavoriteHover?(tile) }
         favoritesGrid.menuProvider = { [weak self] id in self?.menuProvider?(.item(id)) }
         extensionsToolbar.menuProvider = { [weak self] id in self?.menuProvider?(.extensionAction(id)) }
@@ -574,6 +587,7 @@ final class SidebarView: FlippedDrawnView {
         for case let note as NoteRowView in pinnedRows + todayRows { existingNotes[note.itemID] = note }
         var existingChats: [UUID: AgentChatRowView] = [:]
         for case let chat as AgentChatRowView in pinnedRows + todayRows { existingChats[chat.itemID] = chat }
+        let existingLearn = todayRows.lazy.compactMap { $0 as? LearnRowView }.first
         var used = Set<ObjectIdentifier>()
 
         func tabRow(_ tab: BrowserTabHandle, depth: Int, homeURL: URL? = nil, liveUnread: Bool = false) -> TabRowView {
@@ -613,6 +627,7 @@ final class SidebarView: FlippedDrawnView {
                 chat.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: true)
                 used.insert(ObjectIdentifier(chat))
                 newPinned.append(chat)
+            case .learn: break  // only ever in Today
             }
         }
         var newToday: [NSView] = []
@@ -635,6 +650,11 @@ final class SidebarView: FlippedDrawnView {
                 chat.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: false)
                 used.insert(ObjectIdentifier(chat))
                 newToday.append(chat)
+            case .learn:
+                let learn = existingLearn ?? makeLearnRow(entry.id)
+                learn.configure(name: "Learn Aere", depth: 0, isSelected: entry.id == content.selectedID, isPinned: false)
+                used.insert(ObjectIdentifier(learn))
+                newToday.append(learn)
             case .folder(let name, let isExpanded):
                 let folder = existingFolders.removeValue(forKey: entry.id) ?? makeFolderRow(entry.id)
                 folder.isVirtual = entry.isVirtual
@@ -667,7 +687,7 @@ final class SidebarView: FlippedDrawnView {
         let goneStaples = syncStapleViews()
 
         setSpaces(content.spaces, current: content.currentSpaceID)
-        incognitoTag.isHidden = !content.isIncognito
+        incognitoTag.isHidden = !content.isIncognito || content.isPractice
         agentButton.isHidden = content.isIncognito
         newSpaceButton.isHidden = content.isIncognito
         newFolderButton.isEnabled = true
@@ -797,8 +817,11 @@ final class SidebarView: FlippedDrawnView {
     }
 
     /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × closes the chat (opening the pane again goes back to it).
-    private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView {
-        let row = AgentChatRowView(itemID: id)
+    private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView { connected(AgentChatRowView(itemID: id)) }
+    private func makeLearnRow(_ id: UUID) -> LearnRowView { connected(LearnRowView(itemID: id)) }
+
+    private func connected<Row: WindowTabRowView>(_ row: Row) -> Row {
+        let id = row.itemID
         row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
         row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }

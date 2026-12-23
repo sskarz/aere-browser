@@ -84,6 +84,7 @@ final class ArtifactCommentTray: FlippedDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     private var hasBar: Bool { look.target != nil || look.showsClear }
 

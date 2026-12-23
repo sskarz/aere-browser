@@ -96,6 +96,8 @@ final class ProjectThreadsKeyboard: NSView {
         guard let target else { return super.keyDown(with: event) }
         if keys?(target).handle(event) == true { return }
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return super.keyDown(with: event) }
+        // ↓ on the last row before "Show more" opens the group and goes on.
+        if event.keyCode == 125 { panel.showMore(after: target) }
         let lines = panel.keyTargets
         guard lines.indices.contains(line) else { return super.keyDown(with: event) }
         switch event.keyCode {
@@ -119,6 +121,13 @@ extension ProjectThreadsPanel {
             default: nil
             }
         }
+    }
+
+    /// Lists the rest of a long group when `target` is the last row before its "Show more".
+    func showMore(after target: ProjectThreadsKeyboard.Target) {
+        let index = items.firstIndex { if case .row(let row) = $0 { target == .thread(row.id) } else { false } }
+        guard let index, items.indices.contains(index + 1), case .more(let group, _) = items[index + 1] else { return }
+        showAll(group)
     }
 
     /// Its view, scrolled to.

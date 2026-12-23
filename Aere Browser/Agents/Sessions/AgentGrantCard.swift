@@ -15,7 +15,7 @@
 //  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.historyKey(profileID:)`.
 //
 //  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
-//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends; Always allow keeps
+//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends (a checkout: this order); Always allow keeps
 //  that for the site. The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
 //  hard blocks (password, card and code fields) still apply whatever the answer. `answer(_:)` gives any answer directly
 //  (tests of the gate's finer levels).
@@ -37,10 +37,12 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     /// (2026-12-12, review) Read the user's own page on an origin (the `page` tool), read only. Its grant key is
     /// `AgentOrigin.pageKey(origin, profileID:)`.
     case userPage(origin: String)
+    /// (2026-12-22) Open a shop's checkout, for this order only (`AgentSafety+Checkout.swift`). Never "Always allow".
+    case checkout(origin: String)
 
     var origin: String {
         switch self {
-        case .open(let origin), .act(let origin), .download(let origin, _): origin
+        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin): origin
         case .history: AgentOrigin.history
         case .userPage(let origin): AgentOrigin.pagePrefix + origin  // display form; the stored key adds the profile
         }
@@ -107,6 +109,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .userPage:
             title = "\(agentName) wants to read your page on \(host)"
             message = "It can read the text of the page you have open there. It can't click or type on it."
+        case .checkout:
+            title = "\(agentName) wants to check out on \(host)"
+            message = "Allow covers this one order: it can fill in the checkout and place the order. It never types into password, card or code fields."
         }
         ScribbleLabels.identify(self, "aere.agentGrantCard", label: title)
         setAccessibilityValue(title)
@@ -131,7 +136,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         if case .download = question {
             configure(allowButton, "Download", "aere.agentGrant.allow", .primary, #selector(downloadPressed))
         } else {
-            if offersAlways {
+            if case .checkout = question {} else if offersAlways {
                 configure(alwaysButton, "Always allow", "aere.agentGrant.always", .secondary, #selector(alwaysPressed))
             }
             configure(allowButton, "Allow", "aere.agentGrant.allow", .primary, #selector(allowPressed))
@@ -157,8 +162,10 @@ final class AgentGrantCardView: ScribbleDrawnView {
         addSubview(button)
     }
 
+    var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay }
+
     private var acceptsAnswer: Bool {
-        guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay else {
+        guard isGuardOver else {
             ignoredEarlyPresses += 1
             return false
         }
@@ -183,6 +190,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
     }
 
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     override func layout() {
         super.layout()

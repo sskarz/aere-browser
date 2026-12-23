@@ -32,10 +32,16 @@ extension BrowserWindowController {
 
     var openProjectID: UUID? { openProject?.id }
 
+    /// (2026-12-22) The open project while the Agents side shows. A Space remembers its open project on the Tabs side too;
+    /// there "@agent" starts a plain chat, never a thread of a project that isn't on screen. (The pane has its own, stricter
+    /// `AgentPaneController.currentProject`: it can be beside a page while the Space is on its Agents side.)
+    var projectInFront: AereProject? { projectSide == .agents ? openProject : nil }
+
     /// (PR 3) Opens `id`'s page on the Agents side (nil: the plain new chat): the chat box for its next thread, its
     /// threads under its row.
     func openProjectPage(_ id: UUID?) {
         guard projectSide != nil else { return }
+        leaveRemoteProject()
         AereProjects.setOpenProject(id, in: currentSpace.id)
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
         let pane = agentPaneController
@@ -54,11 +60,16 @@ extension BrowserWindowController {
     func setProjectSide(_ side: ProjectSide) {
         guard projectSide != nil else { return }
         let space = currentSpace.id
+        // (Your Machines) ⌘J and back shows another Mac's project again.
+        let remoteOpen = side == .agents && remote.space == space ? remote.open : nil
+        defer { if let remoteOpen { openRemoteProject(remoteOpen.project, on: remoteOpen.machine, thread: remoteOpen.thread) } }
         ProjectSides.set(side, for: space)
         if side == .tabs {
             if hasAgentPaneController { agentPaneController.leaveDesk() }
             // A tab of the thread in front stays in front (it is now in the open "Agent tabs" folder).
-            if let selectedItemID, ProjectSpaces.chat(owningTab: selectedItemID) != nil { agentTabsFolderExpanded = true }
+            if let selectedItemID, ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selectedItemID) {
+                agentTabsFolderExpanded = true
+            }
         } else {
             let pane = agentPaneController
             pane.openAsDesk()
@@ -147,9 +158,9 @@ extension BrowserWindowController {
 
     // MARK: The Tabs side's "Agent tabs" folder
 
-    /// The folder row and (when open) the agent tabs under it, for the Tabs side's Today. None when no agent opened a tab.
-    func agentTabsFolderRows(for space: Space) -> [SidebarContent.PinnedRow] {
-        let (ids, _) = ProjectSpaces.agentTabs(for: space, in: self)
+    /// The folder row and (when open) the agent tabs under it (`ids`, `ProjectSpaces.agentTabs`), for the Tabs side's Today.
+    /// None when no agent opened a tab.
+    func agentTabsFolderRows(_ ids: [UUID], in space: Space) -> [SidebarContent.PinnedRow] {
         guard !ids.isEmpty else { return [] }
         // (Review) That Space's own state: the swipe preview builds a neighbouring Space's rows too.
         let expanded = agentTabsFolderOpenIn.contains(space.id)
@@ -165,6 +176,40 @@ extension BrowserWindowController {
             rows.append(.init(id: id, kind: .tab(tab), depth: 1))
         }
         return rows
+    }
+
+    /// The selection moved to an agent's tab by any path (the tab in front closed, a Space came back): the folder opens, so
+    /// the selected row is in sight. Also when the selected tab itself goes into the folder (unpinned, out of a folder of
+    /// the person's). Only then: the person can close the folder over the selected tab.
+    func openAgentTabsFolderForNewSelection() {
+        guard projectSide == .tabs, let selected = selectedItemID else { return }
+        let inFolder = ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(selected) ? selected : nil
+        guard agentTabsFolderLastSelection[currentSpaceID] != inFolder else { return }
+        agentTabsFolderLastSelection[currentSpaceID] = inFolder
+        if inFolder != nil { agentTabsFolderExpanded = true }
+    }
+
+    /// Tab `id` was just moved out of Pinned, Favorites or a folder: when that put it in the closed "Agent tabs" folder, the
+    /// folder opens, so the tab doesn't seem to be gone.
+    func openAgentTabsFolder(ifHolding id: UUID) {
+        guard projectSide == .tabs, !agentTabsFolderExpanded,
+              ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id) else { return }
+        agentTabsFolderExpanded = true
+        reloadSidebar()
+    }
+
+    /// An agent's tab dropped loose in Today would stay in the "Agent tabs" folder, so that drop isn't offered. Pinned,
+    /// Favorites, a folder of the person's and another Space take it. So does another window on the same Space (`foreign`):
+    /// the tab goes to the front there, in the folder.
+    func staysInAgentTabs(_ id: UUID, droppedOn target: SidebarDropTarget, foreign: Bool) -> Bool {
+        guard !foreign else { return false }
+        let isLoose: Bool = switch target {
+        case .section(let section, _): section == .today
+        case .before(let anchor), .after(let anchor):
+            workspace.items[anchor].map { $0.section == .today && $0.parentID == nil } ?? false
+        case .intoFolder, .space: false
+        }
+        return isLoose && ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id)
     }
 
     func toggleAgentTabsFolder() {
@@ -206,17 +251,6 @@ extension BrowserWindowController {
         if hasAgentPaneController {
             agentPaneController.refreshProjectPage()
             agentPaneController.threadPane?.refreshProjectPage()
-        }
-    }
-
-    /// Opens the pane where a project wants it: on the Agents side the chat fills the window (the desk); elsewhere the
-    /// pane opens as the person placed it.
-    func openAgentPaneForProject() {
-        let pane = agentPaneController
-        if projectSide == .agents {
-            pane.openAsDesk()
-        } else if !pane.isOpen {
-            pane.open(animated: true)
         }
     }
 }

@@ -42,8 +42,8 @@ final class AgentsCopiesSection: AgentsSectionView {
     private var loadedAt: Date?
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.copyFocusMark")
     let noteLabel = ScribbleLabels.body("Folders Aere made for agents to work in, and copies it kept because files in them weren’t committed.",
-                                        size: 12, swatch: .inkSecondary)
-    let emptyLabel = ScribbleLabels.body("There are no saved copies.", size: 12, swatch: .inkSecondary)
+                                        size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("There are no saved copies.", size: 12, swatch: .settingsInkSecondary)
     let messageLabel = ScribbleLabels.body("", size: 12, swatch: .accent)
 
     init() {
@@ -114,11 +114,11 @@ final class AgentsCopiesSection: AgentsSectionView {
         let name = AgentsLayout.valueLabel(copy.title, size: 13, swatch: .ink, weight: .medium)
         AgentsLayout.expose(name, "aere.settings.agents.copy.\(index)", value: copy.url.path)
         name.toolTip = copy.url.path
-        let detail = AgentsLayout.valueLabel(size: 11.5)
+        let detail = AgentsLayout.valueLabel(size: 12)
         ScribbleLabels.identify(detail, "aere.settings.agents.copyDetail.\(index)")
-        let show = ScribbleNSButton.make("Show in Finder", identifier: "aere.settings.agents.copyShow.\(index)",
+        let show = ScribbleNSButton.flat("Show in Finder", identifier: "aere.settings.agents.copyShow.\(index)",
                                          target: self, action: #selector(showPressed(_:)))
-        let remove = ScribbleNSButton.make("Remove…", identifier: "aere.settings.agents.copyRemove.\(index)",
+        let remove = ScribbleNSButton.flat("Remove…", identifier: "aere.settings.agents.copyRemove.\(index)",
                                            target: self, action: #selector(removePressed(_:)))
         show.tag = index
         remove.tag = index

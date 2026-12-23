@@ -82,6 +82,9 @@ nonisolated public struct AgentChatMCPServer: Sendable, Equatable, CustomStringC
 
 nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     public var mcpServer: AgentChatMCPServer
+    /// (Project tools, 2026-12-22) The MCP servers the person added to this chat's project, beside Aere's own. Each runs
+    /// through the `aere` helper (`aere project-tool <id>`), so no agent is handed a tool's keys. Empty outside a project.
+    public var projectServers: [AgentChatMCPServer] = []
     /// The folder the user picked for this chat, or nil: then no file-system or terminal capability is offered and
     /// the agent's working directory is a fresh empty temporary folder.
     public var projectFolder: URL?
@@ -94,6 +97,27 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// MCP notes but doesn't act on them (Codex): sent as its developer instructions, before the person's own. Nil for
     /// every other agent and outside a project. Never anything the person or a page wrote.
     public var roleNote: String?
+
+    /// (Project skills, 2026-12-22) The folder that holds the project's own skills (a folder with a SKILL.md each), for an
+    /// agent told of it in words of its own: Codex (`skills/extraRoots/set`). Agents that read skills in their extra roots
+    /// have it in `additionalDirectories`, OpenCode in its environment.
+    public var skillsFolder: URL?
+
+    /// (Project marketplace, 2026-12-22) The project's plugins, a folder each, for an agent that loads a plugin from a folder for
+    /// one session (Claude Code). Their MCP servers are in `projectServers`: the agent is told to leave the ones in them alone.
+    public var pluginFolders: [URL] = []
+
+    /// (Project instructions, 2026-12-22, Sanskar's pick "Build all three") What the person wrote for every chat of this
+    /// project, sent word for word through the agent's own way of adding to its instructions; Aere adds nothing to it. The
+    /// person's exception to "no injected prompts": only words they typed in the project's Context tab. Nil outside a project.
+    /// (OpenCode reads them from a file named in its environment.)
+    public var projectInstructions: String?
+    /// (Project tools) MCP servers from the agent's own settings, by name, that the person turned off in this project. Only
+    /// this session is told; the agent's settings stay as they are.
+    public var hiddenServers: [String] = []
+
+    /// Aere's own server first, then the project's.
+    public var allServers: [AgentChatMCPServer] { [mcpServer] + projectServers }
 
     public init(mcpServer: AgentChatMCPServer, projectFolder: URL? = nil, model: String? = nil,
                 additionalDirectories: [URL] = []) {
@@ -122,6 +146,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
     /// object when supported, stable since June 2026; codex `thread/delete`).
     public var canDeleteSessions = false
+    /// (Project instructions, 2026-12-22) The agent takes words to add to its own instructions when a session starts (ACP
+    /// `sessionCapabilities.systemPrompt`, Antigravity's `_meta.antigravity.systemPrompt`, codex `developerInstructions`).
+    public var acceptsInstructions = false
     /// (2026-12-17, queueing) How the agent takes a message into a turn that runs (steering), if it can.
     public var steering: AgentChatSteering = .none
 
@@ -348,6 +375,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     /// (Friendly steps, 2026-12-16) What the step is for in the agent's own words, when its input carries one (the
     /// `description` a shell call gives: "Show working tree status"). One line, at most 200 characters.
     public var summary: String?
+    /// (Your Machines) What the Mac this call runs on says it is ("Discord: send message"): only that Mac knows its projects' tools.
+    public var words: String?
     public static let maxSummaryCharacters = 200
 
     public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,
@@ -400,16 +429,19 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
     /// (`choice.<n>`, kind `answer`) and Skip (`skip`, kind `reject_once`); it is answered with `.selected` (one choice
     /// or Skip) or `.answered` (several choices, or the person's own words).
     public var question: AgentChatQuestion?
+    /// (Question card) The questions asked together share this (nil: a question on its own).
+    public var form: String?
 
-    public init(id: String, toolCall: AgentChatToolCall, options: [Option], question: AgentChatQuestion? = nil) {
+    public init(id: String, toolCall: AgentChatToolCall, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
         self.question = question
+        self.form = form
     }
 
     /// A question as a request: a choice per option, then Skip.
-    public static func asking(_ question: AgentChatQuestion, id: String) -> AgentChatPermissionRequest {
+    public static func asking(_ question: AgentChatQuestion, id: String, form: String? = nil) -> AgentChatPermissionRequest {
         var options = question.options.enumerated().map { index, option in
             Option(id: "choice.\(index)", name: option.label, kind: "answer")
         }
@@ -417,7 +449,7 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
         // (SEC-B2) A question from someone other than the agent says who asks, wherever its title is shown.
         let title = question.source.map { "\($0) asks: \(question.text)" } ?? question.text
         let call = AgentChatToolCall(id: id, title: title, kind: "question", status: .pending, detail: question.header)
-        return AgentChatPermissionRequest(id: id, toolCall: call, options: options, question: question)
+        return AgentChatPermissionRequest(id: id, toolCall: call, options: options, question: question, form: form)
     }
 }
 
@@ -429,6 +461,21 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
         public init(label: String, detail: String? = nil) {
             self.label = label
             self.detail = detail
+        }
+
+        /// (Question card) Agents mark the choice they advise in its label ("Postgres (Recommended)"): a card shows that
+        /// as a tag. The answer is always the whole label.
+        public var isRecommended: Bool { Self.withoutRecommended(label) != nil }
+        /// The label as a card shows it, without that mark.
+        public var shownLabel: String { Self.withoutRecommended(label) ?? label }
+
+        private static func withoutRecommended(_ label: String) -> String? {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            for mark in ["(recommended)", "[recommended]"] where trimmed.lowercased().hasSuffix(mark) {
+                let rest = trimmed.dropLast(mark.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                return rest.isEmpty ? nil : rest
+            }
+            return nil
         }
     }
 
@@ -449,6 +496,29 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
     /// (Review R3-4 / SEC-B2) Who really asks, when it isn't the agent itself: the MCP server of a Codex
     /// `mcpServer/elicitation/request` form (one line). Cards name it, and its answers are never shown on them.
     public var source: String?
+    /// (Question card) The person answered or skipped this one before and went back to it: they can keep that answer.
+    public var wasAnswered: Bool {
+        get { answeredBefore ?? false }
+        set { answeredBefore = newValue ? true : nil }
+    }
+    /// What they answered then, for the card to show (nil: skipped, not answered yet, or an answer that is never shown).
+    public var earlierAnswer: [String]?
+    /// Optional: cards saved before this was kept don't have it.
+    private var answeredBefore: Bool?
+
+    /// (SEC-B2) What the person answers is never shown again: a secret, or an MCP server's form (it may ask for a token).
+    public var hidesAnswer: Bool { isSecret || source != nil }
+
+    /// One before it in the same form, to go back to.
+    public var canGoBack: Bool { positionIndex > 0 }
+    /// Nothing comes after it in the same form.
+    public var isLast: Bool { positionIndex + 1 >= positionCount }
+
+    /// An answer's labels as a card shows them (without "(Recommended)").
+    public func shown(_ labels: [String]) -> [String] {
+        labels.map { label in options.first { $0.label == label }?.shownLabel ?? label }
+    }
+
     /// Which of `n` questions this is ("2 of 3"), when the agent asked several at once.
     public var position: (index: Int, count: Int)? {
         get { positionCount > 1 ? (positionIndex, positionCount) : nil }
@@ -471,6 +541,7 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
         lhs.header == rhs.header && lhs.text == rhs.text && lhs.options == rhs.options && lhs.multiSelect == rhs.multiSelect
             && lhs.allowsOther == rhs.allowsOther && lhs.isSecret == rhs.isSecret && lhs.positionIndex == rhs.positionIndex
             && lhs.positionCount == rhs.positionCount && lhs.source == rhs.source
+            && lhs.wasAnswered == rhs.wasAnswered && lhs.earlierAnswer == rhs.earlierAnswer
     }
 
     /// (SEC-B2) Text with characters that don't show on a card (format, control, private-use or unassigned characters:
@@ -503,7 +574,7 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
         case .answered(let words):
             let clean = words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             return clean.isEmpty ? nil : clean
-        case .cancelled:
+        case .back, .keep, .cancelled:
             return nil
         }
     }
@@ -513,6 +584,10 @@ nonisolated public enum AgentChatPermissionAnswer: Sendable, Equatable {
     case selected(optionID: String)
     /// (Decision cards) A question answered with several choices or the person's own words (labels, or typed text).
     case answered([String])
+    /// (Question card) Back to the question before this one in the same form.
+    case back
+    /// (Question card) On to the next question, leaving this one as it was answered before.
+    case keep
     /// The card was dismissed, the turn cancelled or the chat closed.
     case cancelled
 }
@@ -528,11 +603,16 @@ nonisolated public enum AgentChatStopReason: String, Sendable, Equatable {
 /// Everything the pane renders. Chunks arrive in order; a tool call's later updates carry the same `id`.
 nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case messageChunk(String)
+    /// The message its chunks made is complete; later text is another one (Codex says so, other agents don't).
+    case messageEnded
     case thoughtChunk(String)
     case toolCall(AgentChatToolCall)
     case toolCallUpdate(AgentChatToolCall)
     case plan([AgentChatPlanEntry])
     case permissionRequest(AgentChatPermissionRequest)
+    /// Questions the agent asked without waiting for them (Codex outside its Plan mode): the answers go to it as a message
+    /// (`AgentChatAsked.reply`), into the turn or after it. Never in a replay (their text comes as a `messageChunk`).
+    case asked(AgentChatAsked)
     /// (Chat redesign) The session's settings (the whole list, each time it changes).
     case configOptions([AgentChatConfigOption])
     /// (Chat redesign) The agent's slash commands (the whole list).

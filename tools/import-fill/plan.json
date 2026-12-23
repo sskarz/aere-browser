@@ -1,0 +1,50 @@
+{
+  "_comment": "What every browser is filled with before an import check (tools/import-fill/README.md). Real sites only; logins are fake.",
+  "history": [
+    "https://en.wikipedia.org/wiki/Quokka", "https://www.apple.com/", "https://developer.apple.com/documentation/",
+    "https://github.com/", "https://news.ycombinator.com/", "https://www.bbc.com/news", "https://developer.mozilla.org/en-US/",
+    "https://www.nytimes.com/", "https://www.reddit.com/r/macapps/", "https://stackoverflow.com/questions",
+    "https://www.youtube.com/", "https://maps.apple.com/", "https://weather.com/", "https://arxiv.org/",
+    "https://www.imdb.com/", "https://www.allrecipes.com/", "https://www.theverge.com/", "https://www.nasa.gov/"
+  ],
+  "oldHistory": [
+    {"url": "https://www.metmuseum.org/", "daysAgo": 120},
+    {"url": "https://www.nationalgeographic.com/", "daysAgo": 400}
+  ],
+  "bookmarks": [
+    {"title": "Hacker News", "url": "https://news.ycombinator.com/"},
+    {"title": "Reading", "children": [
+      {"title": "The Verge", "url": "https://www.theverge.com/"},
+      {"title": "BBC News", "url": "https://www.bbc.com/news"},
+      {"title": "Science", "children": [
+        {"title": "NASA", "url": "https://www.nasa.gov/"},
+        {"title": "arXiv", "url": "https://arxiv.org/"}
+      ]}
+    ]},
+    {"title": "Cooking 🍳", "children": [{"title": "Allrecipes", "url": "https://www.allrecipes.com/"}]},
+    {"title": "Deep", "children": [{"title": "L2", "children": [{"title": "L3", "children": [{"title": "L4", "children": [
+      {"title": "L5", "children": [{"title": "L6", "children": [{"title": "L7", "children": [{"title": "L8", "children": [
+        {"title": "L9", "children": [{"title": "Nine deep", "url": "https://www.imdb.com/"}]}]}]}]}]}]}]}]}]},
+    {"title": "Bookmarklet", "url": "javascript:alert(document.title)"},
+    {"title": "Wikipedia search", "url": "https://en.wikipedia.org/w/index.php?search=%s", "keyword": "w"},
+    {"title": "Empty folder", "children": []}
+  ],
+  "otherBookmarks": [{"title": "MDN", "url": "https://developer.mozilla.org/en-US/"}],
+  "windows": [
+    {"tabs": [
+      {"url": "https://en.wikipedia.org/wiki/Main_Page", "pinned": true},
+      {"url": "https://www.apple.com/", "then": "https://developer.apple.com/", "back": true},
+      {"url": "https://maps.apple.com/", "group": "Trip ✈️"},
+      {"url": "https://weather.com/", "group": "Trip ✈️"},
+      {"url": "https://github.com/", "group": ""},
+      {"url": "https://news.ycombinator.com/", "close": true}
+    ]},
+    {"tabs": [{"url": "https://www.bbc.com/news"}, {"url": "https://developer.mozilla.org/en-US/"}]}
+  ],
+  "savedGroup": {"title": "Saved trip", "tabs": ["https://www.nasa.gov/", "https://www.metmuseum.org/"]},
+  "logins": [
+    {"url": "https://github.com", "username": "aere.tester@example.com", "password": "Fake-Pass-1!"},
+    {"url": "https://www.reddit.com", "username": "aere_tester", "password": "Fake-Pass-2!"},
+    {"url": "https://news.ycombinator.com", "username": "aeretester", "password": "Fake-Pass-3!"}
+  ]
+}

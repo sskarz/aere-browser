@@ -298,6 +298,8 @@ protocol WorkspaceObserver: AnyObject {
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool
     /// A tab's media state changed (mini-player); cheaper than a full workspaceDidChange.
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID)
+    /// (Tips from Cue) A new page came up in a tab this window shows.
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID)
     /// (M16d) The pointer is over a link (nil: none) in a tab this window shows, with these modifier keys.
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID)
     /// (M16d) "Preview Link" from a link's context menu in a tab this window shows.
@@ -309,6 +311,7 @@ protocol WorkspaceObserver: AnyObject {
 }
 
 extension WorkspaceObserver {
+    func workspace(_ workspace: Workspace, pageCameIn itemID: UUID) {}
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool { false }
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
@@ -342,11 +345,13 @@ final class Workspace {
     let store: AereStore?
     let engine: TabEngine
     let isIncognito: Bool
+    /// (Learn Aere) The practice window's (`Workspace.practice`).
+    private(set) var isPractice = false
     /// Idle time before the idle sweep puts a background tab to sleep (0 = never). The launch's value until the app
-    /// applies Settings ▸ Browsing ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
+    /// applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
     private(set) var hibernationThreshold: TimeInterval
     /// Idle time before a Today item is archived (0 = never). The launch's value (12 h, `--archive-threshold-seconds`)
-    /// until the app applies Settings ▸ Browsing ▸ "Archive Today tabs after" (`setArchiveClock`).
+    /// until the app applies Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after" (`setArchiveClock`).
     private(set) var archiveThreshold: TimeInterval
     /// (2026-12-13) When the archive time was last shortened: items last used before it count from it instead (no mass
     /// archive when the time is shortened; `TodayArchiveSetting.swift`).
@@ -401,7 +406,21 @@ final class Workspace {
     /// (M16b) Tidy Tabs puts folders into the item table and takes them out (apply, rollback, undo).
     func tidySetItem(_ id: UUID, _ item: SidebarItem?) { items[id] = item }
     /// Per-origin site settings (zoom, permissions), keyed by `SiteKey`.
-    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:]
+    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:] {
+        didSet { notificationsAllowedProfiles = nil }
+    }
+    /// (Perf, n8) The profiles with at least one site allowed to send notifications, worked out on first use after any
+    /// change to `siteSettings` (nil: not known). Lets `awakeReason` skip parsing every tab's origin when none is.
+    private var notificationsAllowedProfiles: Set<UUID>?
+
+    /// True when some site of the profile is allowed to send notifications.
+    private func hasNotificationsAllowedSite(profileID: UUID) -> Bool {
+        if let known = notificationsAllowedProfiles { return known.contains(profileID) }
+        var profiles = Set<UUID>()
+        for record in siteSettings.values where record.permissions[.notifications] == true { profiles.insert(record.profileID) }
+        notificationsAllowedProfiles = profiles
+        return profiles.contains(profileID)
+    }
     /// Data stores deleted this session (with the error, if WebKit refused).
     private(set) var removedDataStores: [(id: UUID, error: Error?)] = []
     /// (M6) Air Traffic Control rules for links from other apps.
@@ -547,7 +566,9 @@ final class Workspace {
         guard let store, !isIncognito else { return }
         Task { [weak self] in
             let stored = await store.spaceIcons()
-            guard let self, !stored.isEmpty else { return }
+            guard let self else { return }
+            self.spaceIconsAreRead = true
+            guard !stored.isEmpty else { return }
             var changed = false
             for space in self.spaces where space.icon == nil && !self.iconsEdited.contains(space.id) {
                 if let icon = SpaceIcon.clean(stored[space.id]) {
@@ -558,6 +579,9 @@ final class Workspace {
             if changed { self.notify() }
         }
     }
+
+    /// Until then a Space without an icon may have one.
+    private(set) var spaceIconsAreRead = false
 
     /// Spaces whose icon was set in this session (a late launch read must not undo them).
     private var iconsEdited = Set<UUID>()
@@ -592,6 +616,19 @@ final class Workspace {
                          hibernationThreshold: hibernationThreshold, archiveThreshold: 0)
     }
 
+    /// (Learn Aere) The practice window's workspace: throwaway like a private one (nothing of it is saved), one Space.
+    static func practice(engine: TabEngine) -> Workspace {
+        let now = Date()
+        let profile = ProfileRecord(id: UUID(), name: "Practice", dataStoreID: nil, sortOrder: 0, createdAt: now)
+        let space = SpaceRecord(id: UUID(), name: "Practice", profileID: profile.id, theme: SpaceTheme.green.rawValue,
+                                sortOrder: 0, selectedItemID: nil, createdAt: now)
+        let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
+        let workspace = Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
+                                  hibernationThreshold: 0, archiveThreshold: 0)
+        workspace.isPractice = true
+        return workspace
+    }
+
     private func ensureDefaults() {
         if profiles.isEmpty {
             let record = ProfileRecord(id: UUID(), name: "Personal", dataStoreID: isIncognito ? nil : UUID(),
@@ -621,6 +658,9 @@ final class Workspace {
 
     var windows: [WorkspaceObserver] { observers.compactMap(\.value) }
 
+    /// Posted after the windows were told of a change (never by a private window). Sync looks for what changed.
+    static let didChangeNotification = Notification.Name("AereWorkspaceDidChange")
+
     func notify() {
         if batchDepth > 0 {
             batchDirty = true
@@ -634,6 +674,7 @@ final class Workspace {
         }
         for window in windows { window.workspaceDidChange(self) }
         reconcileHistoryDwells()
+        if !isIncognito { NotificationCenter.default.post(name: Self.didChangeNotification, object: self) }
     }
 
     private var batchDepth = 0
@@ -946,7 +987,7 @@ final class Workspace {
         siteSettings[SiteKey(profileID: profileID, origin: origin)] ?? SiteSettingsRecord(profileID: profileID, origin: origin)
     }
 
-    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites).
+    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites & Extensions ▸ All websites).
     func allSiteSettings(profileID: UUID) -> [SiteSettingsRecord] { siteSettings.values.filter { $0.profileID == profileID } }
 
     /// Undo of a removed notifications answer: it keeps the day it was given.
@@ -2741,7 +2782,7 @@ final class Workspace {
         hibernationTimer = schedule(every: interval) { $0.hibernationSweep() }
     }
 
-    /// (Dog-ear) Settings ▸ Browsing ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
+    /// (Dog-ear) Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
     /// next sweep; a tab's idle clock is its last use, so a shorter time can put several old tabs to sleep at once
     /// (each still asked whether it is busy).
     func setHibernationThreshold(_ threshold: TimeInterval) {
@@ -2801,9 +2842,17 @@ final class Workspace {
         if state.media?.isInPictureInPicture == true || (tab as? WebKitTab)?.isHostedInMiniplayer == true { return .pictureInPicture }
         if Self.playsSound(state) { return .playback }
         if state.isLoading, now.timeIntervalSince(item.lastActiveAt) < loadingGrace { return .loading }
-        if let origin = PasswordPolicy.origin(of: state.url), !tab.profile.isIncognito,
-           permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true { return .notifications }
+        if allowsNotifications(tab) { return .notifications }
         return nil
+    }
+
+    /// (Dog-ear) The tab's site may send notifications (not in a private profile), so it stays awake for good and the
+    /// background-tab budget doesn't count it, whatever other reason `awakeReason` gives first (a load, sound…).
+    func allowsNotifications(_ tab: BrowserTabHandle) -> Bool {
+        // (Perf, n8) Most people allow no site to notify: skip the origin parse then.
+        guard !tab.profile.isIncognito, hasNotificationsAllowedSite(profileID: tab.profile.id),
+              let origin = PasswordPolicy.origin(of: tab.state.url) else { return false }
+        return permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true
     }
 
     /// (Dog-ear) Playback that keeps a hidden tab awake: anything WebKit hears (`_isPlayingAudio`, every frame), and any
@@ -2816,7 +2865,7 @@ final class Workspace {
     }
 
     /// (Dog-ear) Nothing can be heard and nobody asked for it, with positive evidence: the page's own player plays muted
-    /// by the page (not by the person through Aere's media card or miniplayer, nor from the tab's row), and WebKit, which
+    /// by the page (not by the person: any mute of Aere's is the tab's own, `isAudioMuted`), and WebKit, which
     /// hears every frame, reports no sound. Playback only in a frame (no main-frame player playing), or without WebKit's
     /// report (an older WebKit), never counts as silent.
     static func isSilentForSure(_ state: TabWebState) -> Bool {
@@ -2828,7 +2877,7 @@ final class Workspace {
     /// reports it paused). Used for WebKit's playback answer in `WebKitTab.checkCanHibernate` (the idle rules only),
     /// which then also asks the page that every player is muted and that no frame could hold one.
     static func isMutedByThePageAndUnheard(_ state: TabWebState) -> Bool {
-        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted, !state.personMutedMedia,
+        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted,
               let media = state.media, media.isMuted, !media.isInPictureInPicture else { return false }
         return true
     }
@@ -2860,6 +2909,7 @@ final class Workspace {
             }
             guard isWanted(), let tab = mayStillSleep(item) else { return completion(false) }
             self.hibernate(item, tab)
+            if !self.isIncognito { AereMoveLog.note(.sleep) }
             TabSleepLog.slept(item.id, rule: rule)
             completion(true)
         }
@@ -2925,6 +2975,7 @@ final class Workspace {
             item.section == .today && (item.kind == .tab || item.kind == .easel || item.kind == .note) && !selected.contains(item.id)
                 && now.timeIntervalSince(max(item.lastActiveAt, clockStart)) >= archiveThreshold
         }
+        if !stale.isEmpty { AereMoveLog.note(.archive) }
         for item in stale {
             if let tab = item.tab, tab.isLoaded {
                 tab.checkCanHibernate { [weak self] allowed in
@@ -2937,7 +2988,7 @@ final class Workspace {
         }
     }
 
-    /// (2026-12-13) Settings ▸ Browsing ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
+    /// (2026-12-13) Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
     /// last shortened. Applies from the next sweep. Never for a private workspace (it never archives).
     func setArchiveClock(threshold: TimeInterval, clockStart: Date?) {
         guard !isIncognito, threshold.isFinite, threshold >= 0 else { return }
@@ -3358,6 +3409,190 @@ final class Workspace {
     }
 }
 
+// MARK: - Sync
+
+/// What another Mac changed, carried out here (`Features/Sync`). The reading side is `Workspace.syncEntities`.
+extension Workspace {
+    /// Makes or changes a profile. A new one gets its own, empty website data.
+    func syncPutProfile(_ id: UUID, name raw: String?) {
+        let others = profiles.filter { $0.id != id }.map(\.name) + Self.reservedProfileNames
+        let name = Self.syncName(raw, fallback: "Profile", taken: others)
+        if let profile = profile(id) {
+            guard profile.name != name, !Self.reservedProfileNames.contains(profile.name) else { return }
+            profile.name = name
+            store?.saveProfile(profile.record)
+        } else {
+            let record = ProfileRecord(id: id, name: name, dataStoreID: UUID(),
+                                       sortOrder: (profiles.map(\.sortOrder).max() ?? -1) + 1, createdAt: Date())
+            profiles.append(Profile(record: record, isIncognito: false))
+            store?.saveProfile(record)
+        }
+        notify()
+    }
+
+    func syncPutSpace(_ id: UUID, name raw: String?, profileID: UUID, theme: SpaceTheme, color: SpaceColor?) {
+        guard profile(profileID) != nil, !isProfileHidden(profileID) else { return }
+        let name = Self.syncName(raw, fallback: "Space", taken: spaces.filter { $0.id != id }.map(\.name))
+        if let space = space(id) {
+            guard space.name != name || space.theme != theme || space.color != color || space.profileID != profileID else { return }
+            space.name = name
+            space.theme = theme
+            space.color = color
+            if space.profileID != profileID {
+                space.profileID = profileID
+                for item in items.values where item.spaceID == id {
+                    rebind(item, to: profileID)
+                    save([item])
+                }
+            }
+            store?.saveSpace(space.record)
+        } else {
+            let space = Space(record: SpaceRecord(id: id, name: name, profileID: profileID, theme: theme.rawValue,
+                                                  sortOrder: (spaces.map(\.sortOrder).max() ?? -1) + 1, selectedItemID: nil,
+                                                  createdAt: Date(), color: color?.encoded))
+            spaces.append(space)
+            if contentBlocking?.newSpacesStartOff == true { contentBlocking?.setEnabled(false, inSpace: id) }
+            store?.saveSpace(space.record)
+        }
+        notify()
+    }
+
+    /// Names are unique here, and what comes from iCloud is cleaned like what is typed.
+    private static func syncName(_ raw: String?, fallback: String, taken: [String]) -> String {
+        var name = String(cleanedName(raw ?? "").prefix(maxNameLength))
+        if name.isEmpty { name = fallback }
+        guard taken.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return name }
+        return uniqueName(String(name.prefix(maxNameLength - 4)), taken: Set(taken))
+    }
+
+    /// Makes or changes pinned tabs, folders and Favorites; a folder comes before what is in it. Nothing is loaded.
+    /// Where they sit among the others is up to `syncArrange`.
+    func syncPutItems(_ list: [SyncedItem]) {
+        var changed: [SidebarItem] = []
+        var made: [UUID] = []
+        for new in list {
+            let profileID: UUID
+            switch new.section {
+            case .favorite:
+                guard new.kind == .tab, let id = new.profileID, profile(id) != nil, !isProfileHidden(id) else { continue }
+                profileID = id
+            case .pinned:
+                guard let space = new.spaceID.flatMap(space(_:)), !isProfileHidden(space.profileID) else { continue }
+                profileID = space.profileID
+                if let parentID = new.parentID {
+                    guard let parent = items[parentID], parent.kind == .folder, parent.section == .pinned, !liveFolders.isLiveFolder(parentID) else { continue }
+                }
+            case .today: continue
+            }
+            let item: SidebarItem
+            if let existing = items[new.id] {
+                guard existing.kind == new.kind else { continue }
+                item = existing
+                if item.profileID != profileID || item.dataProfileID != nil { rebind(item, to: profileID, landingIn: new.section) }
+            } else {
+                guard new.kind == .folder || new.url != nil else { continue }
+                item = SidebarItem(id: new.id, profileID: profileID, spaceID: nil, section: new.section, kind: new.kind)
+                item.isExpanded = false
+                item.sortOrder = Int(Int32.max)
+                items[new.id] = item
+                made.append(new.id)
+                // Its Undo or its place among the closed tabs is over: it is back.
+                deletions.cancel(new.id)
+            }
+            item.section = new.section
+            item.spaceID = new.section == .favorite ? nil : new.spaceID
+            item.parentID = new.parentID
+            item.title = new.title
+            // (This Mac's address may have a user name and password, which don't sync.)
+            if let url = new.url, item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) != url {
+                item.url = url
+                // A tab that isn't open starts at the new address; one that is stays on its page.
+                if item.tab?.isLoaded != true, !selectedItemIDs.contains(item.id) {
+                    item.tab?.close()
+                    item.tab = nil
+                    item.interactionState = nil
+                    store?.saveInteractionState(nil, for: item.id)
+                }
+            }
+            changed.append(item)
+        }
+        guard !changed.isEmpty else { return }
+        save(changed)
+        if !made.isEmpty { store?.deleteArchivedItems(made) }
+        notify()
+    }
+
+    /// Puts a list in the order of `ids`. What sync leaves alone (a note, a Live Folder) keeps following the row it followed.
+    func syncArrange(_ ids: [UUID], section: SidebarSection, parentID: UUID?, spaceID: UUID?, profileID: UUID) {
+        let old = children(section: section, parentID: parentID, spaceID: spaceID, profileID: profileID)
+        let new = Self.syncOrder(old.map(\.id), following: ids).compactMap { items[$0] }
+        renumber(new)
+        if old.map(\.id) != new.map(\.id) { notify() }
+    }
+
+    func syncArrangeSpaces(_ ids: [UUID]) {
+        let order = Self.syncOrder(spaces.map(\.id), following: ids)
+        guard order != spaces.map(\.id) else { return }
+        spaces = order.compactMap(space(_:))
+        for (index, space) in spaces.enumerated() where space.sortOrder != index {
+            space.sortOrder = index
+            store?.saveSpace(space.record)
+        }
+        notify()
+    }
+
+    func syncArrangeProfiles(_ ids: [UUID]) {
+        let order = Self.syncOrder(profiles.map(\.id), following: ids)
+        guard order != profiles.map(\.id) else { return }
+        profiles = order.compactMap(profile(_:))
+        for (index, profile) in profiles.enumerated() where profile.sortOrder != index {
+            profile.sortOrder = index
+            store?.saveProfile(profile.record)
+        }
+        notify()
+    }
+
+    /// `ids` in their order, each followed by what followed it in `old` and isn't in `ids`.
+    nonisolated static func syncOrder(_ old: [UUID], following ids: [UUID]) -> [UUID] {
+        let wanted = Set(ids), here = Set(old)
+        var first: [UUID] = [], after: [UUID: [UUID]] = [:]
+        var last: UUID?
+        for id in old {
+            if wanted.contains(id) { last = id } else if let last { after[last, default: []].append(id) } else { first.append(id) }
+        }
+        return first + ids.filter(here.contains).flatMap { [$0] + (after[$0] ?? []) }
+    }
+
+    /// A pinned tab or Favorite deleted or unpinned on another Mac. One that is open here goes to Today instead of closing under
+    /// the person's hands; the others go where deleted tabs go. Of a folder only the folder goes: what is still in it (a note)
+    /// moves up.
+    func syncRemoveItem(_ id: UUID) {
+        guard let item = items[id], item.section != .today else { return }
+        if item.kind == .folder { return ungroupFolder(id) }
+        if item.tab?.isLoaded == true || selectedItemIDs.contains(id) {
+            let shown = windows.compactMap { space($0.currentSpaceID) }.first { $0.profileID == item.profileID }
+            if let target = item.spaceID.flatMap(space(_:)) ?? shown ?? spaces.first(where: { $0.profileID == item.profileID }) {
+                return unpin(id, to: target)
+            }
+        }
+        delete(id)
+    }
+
+    /// A Space deleted on another Mac. What only this Mac has in it (Today, notes, Sketchbooks) goes to the archive first. The
+    /// last Space stays; the answer is whether it went.
+    @discardableResult
+    func syncRemoveSpace(_ id: UUID) -> Bool {
+        guard let space = space(id), visibleSpaces.count > 1 else { return false }
+        performBatch {
+            for item in items.values where item.spaceID == id && item.kind != .folder && !liveFolders.isLiveItem(item.id) {
+                if item.section == .today { archive(item.id) } else { delete(item.id) }
+            }
+            try? deleteSpace(space.id)
+        }
+        return self.space(id) == nil
+    }
+}
+
 // MARK: - TabHost
 
 extension Workspace: TabHost {
@@ -3421,6 +3656,7 @@ extension Workspace: TabHost {
         guard let item = items[tab.id], item.tab === tab else { return }
         let zoom = pageZoom(for: tab.state.url, profileID: item.webDataProfileID)
         if tab.pageZoom != zoom { tab.pageZoom = zoom }
+        windowShowing(tab)?.workspace(self, pageCameIn: tab.id)
     }
 
     func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? {

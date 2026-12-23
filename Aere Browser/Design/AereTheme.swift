@@ -6,7 +6,8 @@
 //  and stable seeds. Ported from Aere's ScribbleKit (iOS) with NSColor instead of UIColor.
 //
 //  Rules (from Aere's brand README): black marker ink on warm dot-grid paper, hard 50% checkerboard offset
-//  shadows, ONE red accent used like a text cursor. No gradients, no soft/blurred shadows.
+//  shadows, ONE red accent used like a text cursor. No gradients, no soft/blurred shadows
+//  (but for the agents' question card, `AgentPaneQuestionCard`, picked that way).
 //
 
 import AppKit
@@ -64,6 +65,19 @@ nonisolated enum AereTheme {
         static let warningText = Swatch(light: 0xA35400, dark: 0xFFA94D)
         /// Paper dot grid.
         static let dots = Swatch(light: 0xD9D5CB, dark: 0x2E2D2A)
+        /// (Question card) A raised row on a card: its face, edge and the lip under it; a picked row; a red tag's tint.
+        static let row = Swatch(light: 0xFFFFFF, dark: 0x292926)
+        static let rowEdge = Swatch(light: 0xE2DED3, dark: 0x3A3935)
+        static let rowLip = Swatch(light: 0xD3CEC1, dark: 0x121211)
+        static let rowPicked = Swatch(light: 0xF4F1E8, dark: 0x34332F)
+        static let accentTint = Swatch(light: 0xFBECE8, dark: 0x3A2422)
+        /// (Roomier project page) A soft field (search, a picked row), a row under the pointer, and the quiet line between parts.
+        static let field = Swatch(light: 0xF1EEE5, dark: 0x282825)
+        static let hover = Swatch(light: 0xF4F1E8, dark: 0x272724)
+        static let rule = Swatch(light: 0xE4E0D5, dark: 0x31302C)
+        /// A thread's work waits to be looked at (green), and hasn't been yet (blue).
+        static let review = Swatch(light: 0x2C7A45, dark: 0x6CC488)
+        static let unread = Swatch(light: 0x23439B, dark: 0x9DB5FF)
         /// Text on a solid ink face.
         static let onInk = Swatch(light: 0xF7F5EF, dark: 0x141413)
     }
@@ -113,16 +127,40 @@ nonisolated enum AereTheme {
     }
 
     /// AppKit equivalents for NSView-based chrome.
+    /// (Perf, n8) Both are pure in (size, weight) and called on every layout pass, so each built font is kept.
     static func nsBodyFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: weight)
-        return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        cachedFont(FontKey(title: false, size: size, weight: weight.rawValue)) {
+            let base = NSFont.systemFont(ofSize: size, weight: weight)
+            return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        }
     }
 
     static func nsTitleFont(size: CGFloat, weight: NSFont.Weight = .bold) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: weight)
-        var descriptor = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
-        descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic))
-        return NSFont(descriptor: descriptor, size: size) ?? base
+        cachedFont(FontKey(title: true, size: size, weight: weight.rawValue)) {
+            let base = NSFont.systemFont(ofSize: size, weight: weight)
+            var descriptor = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
+            descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic))
+            return NSFont(descriptor: descriptor, size: size) ?? base
+        }
+    }
+
+    private struct FontKey: Hashable {
+        var title: Bool, size: CGFloat, weight: CGFloat
+    }
+    nonisolated(unsafe) private static var fontCache: [FontKey: NSFont] = [:]
+    private static let fontCacheLock = NSLock()
+
+    private static func cachedFont(_ key: FontKey, build: () -> NSFont) -> NSFont {
+        fontCacheLock.lock()
+        let cached = fontCache[key]
+        fontCacheLock.unlock()
+        if let cached { return cached }
+        let font = build()
+        fontCacheLock.lock()
+        if fontCache.count > 256 { fontCache.removeAll(keepingCapacity: true) }
+        fontCache[key] = font
+        fontCacheLock.unlock()
+        return font
     }
 
     /// New York upright, for long reading (Reader).
@@ -142,11 +180,15 @@ nonisolated enum AereTheme {
 
     // MARK: Motion
 
+    /// macOS's Reduce Motion (a test sets its own answer: it can't change the Mac's setting).
+    @MainActor
+    static var systemReducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     /// True when motion must stop: the system Reduce Motion setting, the `--reduce-motion` launch flag, or
     /// (M8) the "Always reduce motion" setting chosen during onboarding or in Settings.
     @MainActor
     static var reduceMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || AereLaunchOptions.current.reduceMotion
+        systemReducesMotion() || AereLaunchOptions.current.reduceMotion
             || AereSettings.shared.alwaysReduceMotion
     }
 }

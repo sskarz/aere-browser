@@ -10,7 +10,11 @@
 # the hardened runtime and a secure timestamp, because notarization refuses Sparkle's ad-hoc signatures.
 # With a Developer ID identity the dmg is then notarized (`xcrun notarytool`, keychain profile $AERE_NOTARY_PROFILE,
 # default "aere-notary") and stapled, so it opens on other Macs without the "Apple could not verify" warning.
-# --no-notarize skips that (local experiments only). Does not launch or install anything.
+# --no-notarize skips that (local experiments only). Does not install anything, and opens the finished app only
+# to ask its version (which shows nothing and touches no data).
+#
+# With AERE_SYNC_PROFILE=<Developer ID provisioning profile> the app gets Sync through iCloud (docs/development.md,
+# "Sync"). Without it there is no Sync in the release, whatever the source says.
 #
 # Versions: the marketing version (CFBundleShortVersionString) is the first line of the VERSION file (x.y.z, see
 # tools/bump-version.sh); the build number (CFBundleVersion) is `git rev-list --count HEAD` (+ 576 on the squashed public
@@ -41,6 +45,12 @@ NOTARY_PROFILE="${AERE_NOTARY_PROFILE:-aere-notary}"
 if [[ "$IDENTITY" != "Developer ID Application:"* ]]; then
   echo "warning: signing with '$IDENTITY', not a Developer ID Application identity: the dmg will not be notarized and other Macs will refuse it" >&2
   NOTARIZE=0
+fi
+
+SYNC_PROFILE="${AERE_SYNC_PROFILE:-}"
+if [[ -n "$SYNC_PROFILE" ]]; then
+  [[ -f "$SYNC_PROFILE" ]] || { echo "error: AERE_SYNC_PROFILE: no file at $SYNC_PROFILE" >&2; exit 1; }
+  [[ "$IDENTITY" == "Developer ID Application:"* ]] || { echo "error: a release with Sync needs a Developer ID Application identity" >&2; exit 1; }
 fi
 
 [[ -f VERSION ]] || { echo "error: VERSION file missing" >&2; exit 1; }
@@ -80,6 +90,8 @@ trap 'rm -rf "$STAGE"' EXIT
 echo "==> Checking AI is on-device only"
 "$ROOT/tools/ai-guard.sh"
 
+# Signing keeps what the app in the derived data was signed for, so one from an earlier release isn't built upon.
+rm -rf "$DD/Build/Products/Release/Aere Browser.app"
 echo "==> Building Release $MARKETING ($BUILD_NUMBER)"
 xcodebuild -skipPackagePluginValidation \
   -project "Aere Browser.xcodeproj" \
@@ -145,7 +157,16 @@ resign "$HELPER"
 find "$APP/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.appex' -o -name '*.framework' \) -print0 |
   while IFS= read -r -d '' bundle; do resign "$bundle"; done
 find "$APP/Contents" -type f -name '*.dylib' -print0 | while IFS= read -r -d '' lib; do resign "$lib"; done
-resign "$APP"
+if [[ -n "$SYNC_PROFILE" ]]; then
+  # Only its contents: not where it was downloaded from, nor who may read it.
+  cat "$SYNC_PROFILE" > "$APP/Contents/embedded.provisionprofile"
+  chmod 644 "$APP/Contents/embedded.provisionprofile"
+  /usr/bin/python3 "$ROOT/tools/sync-signing.py" entitlements "$SYNC_PROFILE" "$STAGE/sync.entitlements"
+  codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,flags --entitlements "$STAGE/sync.entitlements" "$APP"
+  rm "$STAGE/sync.entitlements"
+else
+  resign "$APP"
+fi
 if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then
   # Nothing inside may keep an ad-hoc or Apple Development signature: notarization refuses both.
   find "$APP" -type f -perm -u+x -print0 | while IFS= read -r -d '' exe; do
@@ -162,6 +183,15 @@ codesign -d --verbose=2 "$APP" 2>&1 | grep -E '^(Authority|TeamIdentifier|Runtim
 lipo -info "$APP/Contents/MacOS/Aere Browser"
 if [[ "$(codesign -d --entitlements :- "$APP" 2>/dev/null)" == *get-task-allow* ]]; then
   echo "error: get-task-allow is still in the app's entitlements" >&2; exit 1
+fi
+[[ -z "$SYNC_PROFILE" ]] || /usr/bin/python3 "$ROOT/tools/sync-signing.py" check "$APP"
+# The app itself, which stops after saying its version: macOS kills one whose profile doesn't fit before it gets that far.
+APP_SAYS="$("$APP/Contents/MacOS/Aere Browser" --version)" || { echo "error: macOS doesn't start the finished app" >&2; exit 1; }
+echo "$APP_SAYS"
+if [[ -n "$SYNC_PROFILE" ]]; then
+  [[ "$APP_SAYS" == "$VERSION ($BUILD), with Sync" ]] || { echo "error: the finished app has no Sync" >&2; exit 1; }
+else
+  [[ "$APP_SAYS" == "$VERSION ($BUILD)" ]] || { echo "error: expected '$VERSION ($BUILD)'" >&2; exit 1; }
 fi
 # (M18) The helper: hardened runtime, no get-task-allow, both architectures, and it runs.
 codesign --verify --strict --verbose=2 "$HELPER"
@@ -237,3 +267,6 @@ echo "==> Verifying dmg"
 hdiutil verify "$DMG" >/dev/null && echo "hdiutil verify: OK"
 
 echo "==> Done: $DMG (version $VERSION, build $BUILD, $(du -h "$DMG" | cut -f1))"
+if [[ -z "$SYNC_PROFILE" ]]; then
+  echo "    NO SYNC in this release (AERE_SYNC_PROFILE isn't set). If the last one had Sync, it goes away for everyone who updates."
+fi

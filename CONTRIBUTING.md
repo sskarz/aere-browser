@@ -5,7 +5,7 @@ Thanks for helping. Aere is a native macOS browser written in Swift on system We
 ## Before you start
 
 - **macOS 26 or later**, and Xcode with the macOS 27.3 SDK (the project is in Xcode's JSON project format, `project.xcproj`).
-- Open an issue for anything bigger than a small fix, so we can agree on the design first. Layout and behaviour may borrow from Arc, Zen or Safari, but everything is drawn in Aere's own "Scribble" style (ink outlines, hard checker shadows, dot-grid paper, one red accent). Never a straight visual copy.
+- Open an issue for anything bigger than a small fix, so we can agree on the design first — or drop into the [Aere Discord](https://discord.gg/uMwEbeAF6b) (the official community for all Aere products) for questions and design discussion. Layout and behaviour may borrow from Arc, Zen or Safari, but everything is drawn in Aere's own "Scribble" style (ink outlines, hard checker shadows, dot-grid paper, one red accent). Never a straight visual copy.
 
 ## Build and test
 

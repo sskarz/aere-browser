@@ -27,7 +27,8 @@ nonisolated struct AgentTabID: RawRepresentable, Hashable, Codable, Sendable, Cu
 }
 
 /// An element reference from a snapshot (`b7`, `t14`, `f2b4`, …). Stable for the document's life; the driver maps it
-/// back to the element inside its own content world.
+/// back to the element inside its own content world. (2026-12-22) A call may carry what the element is called instead
+/// (`button "Save"`, see `AgentDriving.named`): the session turns it into a real ref before anything is checked or done.
 nonisolated struct AgentRef: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral,
                              CustomStringConvertible {
     let rawValue: String
@@ -62,6 +63,9 @@ nonisolated struct AgentIdentity: Hashable, Codable, Sendable {
     var kind: Kind
     /// The client's own version string, when it said.
     var version: String?
+    /// (SEC-H3) No Connect key vouches for the client: an MCP client that only named itself (" (unverified)") or a
+    /// key-less `aere` command line / script session. Never offered a tab of the person's (`lendChoices`, `lend`).
+    var isUnverified: Bool = false
 }
 
 // MARK: - Grants
@@ -110,17 +114,22 @@ nonisolated struct AgentTargetInfo: Codable, Sendable, Hashable {
 
 // MARK: - Tools
 
-/// Snapshot modes: `overview` (default), `interactive` (controls only), `text` (page text).
+/// Snapshot modes: `overview` (default), `interactive` (controls only), `text` (page text), `full` (an overview with
+/// nothing folded or cut).
 nonisolated enum AgentSnapshotMode: String, Codable, Sendable, CaseIterable {
     case overview
     case interactive
     case text
+    case full
 }
 
 /// Every tool the front doors offer (MCP tool names, CLI command names, `AgentStep.tool`).
 nonisolated enum AgentTool: String, Codable, Sendable, CaseIterable {
     case navigate, read, find, click, type, fill, select, key, scroll, wait, tabs, screenshot
     case batch, console, network, inspect, handoff, run
+    /// (2026-12-22) The pointer resting on an element (menus and tips that open on hover), and one element dragged onto
+    /// another.
+    case hover, drag
     /// (2026-12-12, owner: "agents can figure out context for themselves") The user's own context, looked up by the
     /// agent instead of sent with a message: what the user has open (`browser`), the text of the page they are looking
     /// at (`page`, gated like any read) and a search of their history (`history`, its own grant). Never an agent tab,
@@ -141,6 +150,19 @@ nonisolated enum AgentTool: String, Codable, Sendable, CaseIterable {
 
 nonisolated enum AgentScrollDirection: String, Codable, Sendable {
     case up, down, left, right
+}
+
+/// (2026-12-22) Where something dragged is dropped on its target: its leading or trailing edge (to order a list).
+nonisolated enum AgentDropPlace: String, Codable, Sendable {
+    case before, after
+}
+
+/// (2026-12-22) What typing does with what the field already holds.
+nonisolated enum AgentTextEdit: Sendable, Hashable {
+    case replaceAll
+    case append
+    /// These words, which must be in the field exactly once.
+    case replacing(String)
 }
 
 /// One field of a `fill`.
@@ -182,8 +204,23 @@ nonisolated struct AgentStep: Codable, Sendable, Hashable {
     var steps: [AgentStep]?
     /// `history`: how many visits at most (default 20, at most 50).
     var limit: Int?
+    /// (2026-12-22) `click`: a double click.
+    var double: Bool?
+    /// (2026-12-22) `drag`: what `ref` is dropped on, and where on it (its middle when nil).
+    var to: AgentRef?
+    var place: AgentDropPlace?
+    /// (2026-12-22) `type`: add `text` at the end of what the field holds, or put it in place of these words (which must
+    /// be there once), instead of replacing everything.
+    var append: Bool?
+    var replace: String?
 
     init(tool: AgentTool) { self.tool = tool }
+
+    /// `type`: what happens to the text already there.
+    var textEdit: AgentTextEdit {
+        if let replace, !replace.isEmpty { return .replacing(replace) }
+        return append == true ? .append : .replaceAll
+    }
 }
 
 // MARK: - Replies

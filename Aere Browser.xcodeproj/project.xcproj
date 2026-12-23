@@ -42,6 +42,7 @@
         {
           "target": "Aere Browser",
           "exclusions": [
+            "Aere_Browser+Sync.entitlements",
             "Aere_Browser.entitlements",
             "Info.plist",
           ],
@@ -49,7 +50,21 @@
       ],
     },
     { "kind": "folder", "path": "Aere AgentKit", "target-membership": [ "AereAgentKit" ] },
-    { "kind": "folder", "path": "aere", "target-membership": [ "aere" ] },
+    {
+      "kind": "folder",
+      "path": "aere",
+      "target-membership": [
+        "aere",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "aere",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    },
     { "kind": "folder", "path": "Aere BrowserE2ETests", "target-membership": [ "Aere BrowserE2ETests" ] },
     { "kind": "folder", "path": "Aere BrowserUnitTests", "target-membership": [ "Aere BrowserUnitTests" ] },
     {
@@ -122,9 +137,12 @@
         },
       ],
       "build-settings": {
+        "AERE_ENTITLEMENTS": "Aere Browser/Aere_Browser.entitlements",
+        "AERE_ICLOUD_ENVIRONMENT": "Development",
+        "AERE_PUSH_ENVIRONMENT": "development",
         "ASSETCATALOG_COMPILER_APPICON_NAME": "$(AERE_APP_ICON_$(AERE_FLAVOR))",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
-        "CODE_SIGN_ENTITLEMENTS": "Aere Browser/Aere_Browser.entitlements",
+        "CODE_SIGN_ENTITLEMENTS": "$(AERE_ENTITLEMENTS)",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
         "CURRENT_PROJECT_VERSION": "1",
@@ -216,6 +234,7 @@
         "DEVELOPMENT_TEAM": "UK7W47N4TX",
         "ENABLE_HARDENED_RUNTIME": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "aere/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "aere",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",

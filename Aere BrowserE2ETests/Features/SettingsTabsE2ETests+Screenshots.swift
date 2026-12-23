@@ -3,39 +3,33 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (Settings redesign 2026-12-11) Opt-in: renders the Settings window at 2x for docs/media/settings-redesign/. Each page is
-/// shown at its full height (no scrolling) in a fresh session, Agents with a fake connector (nothing on this Mac is read).
+/// (Settings redesign) Opt-in: every page of the Settings window at 2x, in light and dark, for
+/// docs/pr-screenshots/settings-redesign/. Each is shown whole (no scrolling) in a fresh session, Agents with a fake connector
+/// (nothing on this Mac is read).
 ///
 ///   TEST_RUNNER_AERE_SETTINGS_SHOTS=1 tools/e2e.sh -only-testing:"Aere BrowserE2ETests/SettingsTabsE2ETests/testSettingsRedesignScreenshots"
 ///
-/// PNGs go to the slot's snapshot folder (`E2EPaths`) as settings-redesign-<name>.png.
+/// PNGs go to the slot's snapshot folder (`E2EPaths`) as settings-redesign-<page>-<light or dark>.png.
 extension SettingsTabsE2ETests {
     func testSettingsRedesignScreenshots() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AERE_SETTINGS_SHOTS"] == "1",
                           "Opt-in: TEST_RUNNER_AERE_SETTINGS_SHOTS=1")
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        defer {
-            AgentServices.shared.connectors = nil
-            AereSettings.shared.defaults.removeObject(forKey: AgentsSettingsPageView.showAdvancedKey)
-        }
-        for tab in ["general", "privacy", "ai"] {
-            try await shoot(tab: tab, name: tab == "ai" ? "on-device-ai" : tab)
-        }
+        defer { AgentServices.shared.connectors = nil }
         let connector = FakeAgentConnector()
         connector.statuses = AgentConnectTarget.allCases.map {
             AgentConnectTargetStatus(target: $0, isInstalled: $0 != .antigravity, isConnected: $0 == .codex || $0 == .claudeCode)
         }
         AgentServices.shared.connectors = connector
         AereSettings.shared.setAgentsEnabled(true)
-        try await shoot(tab: "agents", name: "ai-agents")
-        try await shoot(tab: "agents", name: "ai-agents-advanced", advanced: true)
-        try await shoot(tab: "agents", name: "ai-agents-dark", dark: true)
+        AereSettings.shared.defaults.set(true, forKey: AgentsSettingsPageView.showAdvancedKey)
+        for page in AereSettingsTabsView.pages + AereSettingsTabsView.subpages {
+            for dark in [false, true] { try await shoot(page.id, dark: dark) }
+        }
     }
 
-    private func shoot(tab: String, name: String, advanced: Bool = false, dark: Bool = false) async throws {
-        AereSettings.shared.setSelectedSettingsTab(tab)
-        AereSettings.shared.defaults.set(advanced, forKey: AgentsSettingsPageView.showAdvancedKey)
-        var view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: tab)))
+    private func shoot(_ page: String, dark: Bool) async throws {
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -43,17 +37,12 @@ extension SettingsTabsE2ETests {
         window.contentView = view
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
-        view.layoutSubtreeIfNeeded()
-        // Let the page load (Agents reads its fake connector), then grow the window to the page's laid-out height.
+        view.select(page, animated: false)
+        // Let the page load (Agents reads its fake connector), then make the window as tall as the page.
         try? await Task.sleep(nanoseconds: 700_000_000)
         view.layoutSubtreeIfNeeded()
-        let height = AereSettingsTabsView.size(for: tab).height
-        if abs(height - view.frame.height) > 1 {
-            view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: NSSize(width: AereSettingsTabsView.width, height: height)))
-            window.setContentSize(view.frame.size)
-            window.contentView = view
-            view.layoutSubtreeIfNeeded()
-            try? await Task.sleep(nanoseconds: 500_000_000)
+        if let height = view.currentPage?.pageHeight(forWidth: view.scrollerFrame.width) {
+            view.setFrameSize(NSSize(width: view.frame.width, height: max(view.frame.height, height + view.scrollerFrame.minY)))
             view.layoutSubtreeIfNeeded()
         }
         let bounds = view.bounds
@@ -66,6 +55,6 @@ extension SettingsTabsE2ETests {
         view.cacheDisplay(in: bounds, to: rep)
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try FileManager.default.createDirectory(at: Self.snapshotDirectory, withIntermediateDirectories: true)
-        try data.write(to: Self.snapshotDirectory.appendingPathComponent("settings-redesign-\(name).png"))
+        try data.write(to: Self.snapshotDirectory.appendingPathComponent("settings-redesign-\(page)-\(dark ? "dark" : "light").png"))
     }
 }

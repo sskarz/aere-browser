@@ -132,7 +132,7 @@ final class AereSettings {
     let legacyCompactModeWasOn: Bool
     /// (M13b) Custom keyboard shortcuts (Settings ▸ Shortcuts).
     private(set) lazy var shortcuts = ShortcutBindings(defaults: defaults)
-    /// (M13b) Command Bar site search keywords (Settings ▸ Site Search).
+    /// (M13b) Command Bar site search keywords (Settings ▸ Search).
     private(set) lazy var siteSearch = SiteSearchSettings(defaults: defaults)
 
     init(options: AereLaunchOptions) {
@@ -262,16 +262,33 @@ final class AereSettings {
         changed()
     }
 
-    /// The tab the Settings window opens on: the stored one when it is a known tab, else General.
+    /// The section the Settings window opens on: the stored one when it is known, else General.
     var selectedSettingsTab: String {
-        let stored = defaults.string(forKey: Self.selectedSettingsTabKey)
-        return AereSettingsTabsView.pages.contains { $0.id == stored } ? stored! : AereSettingsTabsView.pages[0].id
+        guard let stored = defaults.string(forKey: Self.selectedSettingsTabKey) else { return Self.firstSettingsTab }
+        // (Settings redesign) Two sections were called something else.
+        let id = ["browsing": "tabs", "siteSearch": "search"][stored] ?? stored
+        return AereSettingsTabsView.pages.contains { $0.id == id } ? id : Self.firstSettingsTab
     }
+
+    static let firstSettingsTab = "general"
 
     /// Remembers the tab (unknown ids are ignored). Not announced: the window that changed it already shows it.
     func setSelectedSettingsTab(_ id: String) {
         guard AereSettingsTabsView.pages.contains(where: { $0.id == id }) else { return }
         defaults.set(id, forKey: Self.selectedSettingsTabKey)
+    }
+
+    /// The size the person last gave the Settings window (its width and height).
+    static let settingsWindowSizeKey = "aere.settings.windowSize"
+
+    var settingsWindowSize: NSSize? {
+        guard let sides = defaults.array(forKey: Self.settingsWindowSizeKey) as? [Double], sides.count == 2,
+              sides.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        return NSSize(width: sides[0], height: sides[1])
+    }
+
+    func setSettingsWindowSize(_ size: NSSize) {
+        defaults.set([Double(size.width), Double(size.height)], forKey: Self.settingsWindowSizeKey)
     }
 
     /// (M14 Library) The section the Library card opens on (`LibrarySection.rawValue`; the card ignores unknown values).

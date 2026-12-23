@@ -105,6 +105,7 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 | `Agents/Pane/UI/AgentPaneTranscript.swift` | Transcript rows (user, reply, notice, condensed activity), plan checklist. |
 | `Agents/Pane/UI/AgentPaneContext.swift` | Context chips: what is gathered, what is refused, audit row, history switch per agent. |
 | `Agents/Pane/UI/AgentPanePermissionCard.swift` | The agent's permission question as a guarded card. |
+| `Agents/Pane/UI/AgentPaneQuestionCard.swift`, `AgentQuestionParts.swift`, `AgentPaneAnswersRow.swift` | The agent's own question in the message box's place, its rows, and "You answered" afterwards (`coordinator-inbox.md` §4). |
 | `Agents/Pane/UI/AgentPaneDivider.swift` | `AgentPaneWidth` (default 360, 280–720 pt), `aere.agentPane.width`, the divider. |
 | `Agents/Settings/AgentsPaneSection.swift` | Settings ▸ Agents ▸ "Agent pane". |
 | `BrowserShell/BrowserRootView.swift` | Room for the pane beside the card, its display-link motion. |
@@ -131,7 +132,8 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 
 - The chooser (`aere.agentPane.chooser`) lists `launcher.choices()`: `aere.agentPane.agent.<kind>` with value `available` / `unavailable`, and the reason under an unavailable one (`aere.agentPane.agentReason.<kind>`). Nothing runs until the pane is open AND an agent is picked.
 - Picking starts a chat: `AgentSessionManager.openSession(AgentIdentity(kind: .pane, clientID: "pane.<kind>"))` → `launcher.makeClient` → `start()` → `newSession(mcpServer(for: session))`, so the agent drives Aere only through its own session (grants, hard blocks, audit and marking as for any agent).
-- Composer `aere.agentPane.composer`: Return sends, ⇧Return / ⌥Return add a line. While a turn runs Send becomes Stop (`aere.agentPane.stop`); Esc stops it when the focus is in the pane or the permission card is up.
+- Composer `aere.agentPane.composer`: Return sends, ⇧Return / ⌥Return add a line. (2026-12-22) In a list the new line starts the next item, as in Google Docs (`ListContinuation`): `1.` `1)` `a.` `A.` `i.` `I.` and the bullets `-` `*` `•`. Items after it are renumbered (also when an item is taken out again), an empty item ends the list (or goes back up to the list around it), ⌘Z takes it back in one step, and text between ``` fences is left alone. A letter or roman number counts only as the first (`a.`, `i.`) or right after the one before it, so "J. Smith" stays text. While a turn runs Send becomes Stop (`aere.agentPane.stop`); Esc stops it when the focus is in the pane or the permission card is up.
+- What is typed and not sent stays with the chat it was typed for (2026-12-22, `AgentPaneDrafts`): through the Tabs side and back, the pane's ×, another chat, another Space, and closing and reopening the chat. The new chat box's words and files wait for the window's next one (a project's new thread has its own place), and a project's coordinator has one place whichever chat it is now. ⌘Z never brings one chat's words into another's box (the composer has its own undo stack). Kept in memory only: unsent words go when Aere quits.
 - Streaming: chunks are appended to the last entry and drawn once per frame (`AgentPaneChat.flushDelay` = 1/60 s); only changed rows re-measure. Thoughts and tool calls of a turn fold into one activity line, "Used N tools · thought S s" (`aere.agentPane.activity.<id>`, value `collapsed` / `expanded`); a click shows each tool's title, input and output (`aere.agentPane.activityDetails.<id>`). The plan is a checklist (`aere.agentPane.plan`, value `done/total`).
 - Ending: New Chat (`aere.agentPane.newChat`), the pane's × (`aere.agentPane.close`), closing the window, or Agents off → `client.close()`, `keys.revokeKey(session)`, `closeSession(session)`. An agent that exits on its own writes a notice ("… exit N"), ends its session and leaves the chat `failed`.
 - Status `aere.agentPane.status` (value `off` / `choose` / `starting` / `ready` / `running` / `failed` / `ended`), beside the title.
@@ -540,6 +542,20 @@ the call was `thread/compact/start` (a goal's turn isn't interrupted by Stop); a
 goes to it by that command's name ("/continue" → "/resume"); the person's own Codex command forwarded by the coordinator
 goes as the command alone; "/help /model and more" filters by "model"; in a test host the pane's pasteboard is a
 private one from the start.
+
+### Updating an agent (2026-12-19)
+
+Settings ▸ AI Agents ▸ Your agents: each agent on this Mac has **Update <agent>** in its row's menu (right-click, and its
+… button where the row shows one, `aere.menu.agent.update`). The row reads "Updating…" (value `updating`), and the message line then shows the
+agent's own last line ("Claude Code is up to date (2.1.345)") or why it stopped. `AgentUpdater` runs the person's copy's
+OWN updater, the same as typing it in Terminal: `claude update`, `codex update`, `agy update`, `opencode upgrade` and
+`copilot update`. Each finds out for itself whether it came from its installer, npm or Homebrew. A copy Aere installed in
+its own Agent Adapters folder is installed again at the build Aere pins instead. Nothing else changes, and nothing uses
+sudo. The usage meter's **Update Antigravity** (agy before 1.5.31 has no `/usage`, so no plan limits) goes the same way
+(`AgentUpdates`, one update at a time per agent). A chat already running keeps its agent, and the next chat starts the
+new version. Claude Code is the exception: its chats run its ACP adapter (`claude-agent-acp`, Aere's pinned copy unless
+the person has their own), so `claude update` updates the person's `claude` command (sign-in, Tools & skills), and the
+adapter moves with Aere's own updates.
 
 ### MCP servers & skills, as in each agent (2026-12-17)
 

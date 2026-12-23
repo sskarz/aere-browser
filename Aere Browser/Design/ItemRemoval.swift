@@ -156,7 +156,8 @@ final class ItemDeleteConfirm: NSObject {
     private(set) static var last: ItemDeleteConfirm?
 
     /// `identifier` names the popover; its buttons are `<identifier>.cancel` and `<identifier>.confirm`.
-    init(question: String, identifier: String = "aere.itemDelete", deleteTitle: String = "Delete") {
+    /// `destructive`: the confirm button is red (false: an ordinary primary button, for a confirm that removes nothing).
+    init(question: String, identifier: String = "aere.itemDelete", deleteTitle: String = "Delete", destructive: Bool = true) {
         let view = ItemDeleteConfirmView(frame: NSRect(x: 0, y: 0, width: 300, height: 92))
         self.view = view
         questionLabel = ScribbleLabels.body(question, size: 13, swatch: .ink, weight: .semibold)
@@ -166,7 +167,7 @@ final class ItemDeleteConfirm: NSObject {
         questionLabel.attributedStringValue = Self.styled(question, like: questionLabel)
         cancelButton = .make("Cancel", identifier: "\(identifier).cancel", target: nil, action: nil)
         deleteButton = .make(deleteTitle, identifier: "\(identifier).confirm", style: .primary, target: nil, action: nil)
-        deleteButton.faceSwatch = .accent
+        if destructive { deleteButton.faceSwatch = .accent }
         super.init()
         view.onEscape = { [weak self] in self?.withdraw() }
         ScribbleLabels.identify(view, identifier, label: question)
@@ -187,9 +188,9 @@ final class ItemDeleteConfirm: NSObject {
     }
 
     /// Asks at `anchor` (or at `rect` in it); `onDelete` runs on Delete only.
-    static func ask(_ question: String, identifier: String = "aere.itemDelete", deleteTitle: String = "Delete",
+    static func ask(_ question: String, identifier: String = "aere.itemDelete", deleteTitle: String = "Delete", destructive: Bool = true,
                     at anchor: NSView, rect: NSRect? = nil, onDelete: @escaping () -> Void) {
-        let confirm = ItemDeleteConfirm(question: question, identifier: identifier, deleteTitle: deleteTitle)
+        let confirm = ItemDeleteConfirm(question: question, identifier: identifier, deleteTitle: deleteTitle, destructive: destructive)
         confirm.onDelete = onDelete
         confirm.show(relativeTo: rect ?? anchor.bounds, of: anchor)
     }
@@ -265,6 +266,9 @@ final class ItemDeleteConfirm: NSObject {
         guard onDelete != nil else { return false }
         return AereLaunchOptions.current.isXCTestHost || popover?.isShown == true
     }
+
+    /// Whether a question waits for its answer in `window`.
+    static func isAsking(in window: NSWindow) -> Bool { last.map { $0.isOpen && $0.host?.window === window } ?? false }
 
     /// Esc while the window, not the popover, has the keyboard: closes only the question. False: none is up in `window`.
     static func escape(in window: NSWindow?) -> Bool {

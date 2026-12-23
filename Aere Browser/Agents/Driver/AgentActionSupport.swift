@@ -91,6 +91,8 @@ final class AgentGateObserver {
             self?.events.append(Event(tab: tab.id, kind: request.kind, url: request.url, outcome: allowed ? .allowed : .denied,
                                       isMainFrame: request.isMainFrame, viaCard: self?.deliveringAnswer ?? false))
             self?.savedDecide?(tab, request, allowed)
+            // (2026-12-22) A page load that turns out to be a file ends the wait for the page.
+            if request.kind == .download { AgentTabEvents.signal(tab.id) }
         }
         if savedAsk != nil {
             AgentNavigationHooks.askUser = { [weak self] tab, request, reason, answer in
@@ -110,6 +112,7 @@ final class AgentGateObserver {
                     AgentTabEvents.signal(tabID)
                 }
                 asking.returned = true
+                if request.kind == .download { AgentTabEvents.signal(tabID) }
             }
         }
         return mark

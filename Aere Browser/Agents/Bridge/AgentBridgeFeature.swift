@@ -12,6 +12,7 @@
 //  cards.
 //
 
+import AereAgentKit
 import Foundation
 import OSLog
 
@@ -58,13 +59,20 @@ enum AgentBridgeFeature {
         do {
             try AgentBridgeServer.shared.start(path: path)
             lastStartError = nil
+            RemoteAwake.shared.follow()
+            RemoteSetupHost.shared.cleanUpAtLaunch()
         } catch {
             lastStartError = "\(error)"
             log.error("Agent socket didn't start: \(String(describing: error), privacy: .public)")
         }
+        // (Your Machines) The other Macs in the list. Needs no socket of this one.
+        RemoteMachines.shared.follow()
     }
 
     static func stop() {
+        RemoteHost.shared.endAll(.agentsOff)
+        RemoteMachines.shared.follow()
+        RemoteAwake.shared.follow()
         AgentBridgeServer.shared.stop()
         AgentBridgeCLI.shared.closeAll()
         AgentBridgeConsent.shared.denyAll()
@@ -75,6 +83,9 @@ enum AgentBridgeFeature {
 
     /// Tests: socket closed, counters, consent, command-line sessions and their overrides reset (Agents left as they are).
     static func resetForTests() {
+        RemoteHost.shared.resetForTests()
+        RemoteSetupHost.shared.resetForTests()
+        RemoteMachines.shared.resetForTests()
         AgentBridgeServer.shared.resetForTests()
         AgentBridgeCLI.shared.resetForTests()
         AgentBridgeConsent.shared.resetForTests()

@@ -30,9 +30,9 @@ final class AgentsAllowedClientsSection: AgentsSectionView {
 
     private var rows: [Row] = []
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.allowedClientFocusMark")
-    let emptyLabel = ScribbleLabels.body("No agent is allowed without asking.", size: 12, swatch: .inkSecondary)
+    let emptyLabel = ScribbleLabels.body("No agent is allowed without asking.", size: 12, swatch: .settingsInkSecondary)
     let noteLabel = ScribbleLabels.body("Agents you answered \"Always\" for. Forget one and Aere asks it again next time.",
-                                        size: 12, swatch: .inkSecondary)
+                                        size: 12, swatch: .settingsInkSecondary)
 
     init() {
         super.init(title: "Agents that connect without asking", identifier: "aere.settings.agents.allowedClients")
@@ -72,7 +72,7 @@ final class AgentsAllowedClientsSection: AgentsSectionView {
             name.lineBreakMode = .byTruncatingTail
             name.maximumNumberOfLines = 1
             AgentsLayout.expose(name, "aere.settings.agents.allowedClient.\(index)", value: client.id)
-            let forget = ScribbleNSButton.make("Forget…", identifier: "aere.settings.agents.forgetClient.\(index)",
+            let forget = ScribbleNSButton.flat("Forget…", identifier: "aere.settings.agents.forgetClient.\(index)",
                                                target: self, action: #selector(forgetPressed(_:)))
             forget.tag = index
             forget.setAccessibilityLabel("Forget \(shown)")
@@ -116,9 +116,7 @@ final class AgentsAllowedClientsSection: AgentsSectionView {
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
+        y += headerBlock(width: width, apply: apply)
         let noteHeight = AgentsLayout.height(of: noteLabel, width: width)
         if apply { noteLabel.frame = NSRect(x: 0, y: y, width: width, height: noteHeight) }
         y += noteHeight + 8

@@ -1,0 +1,20 @@
+[
+ {
+  "task": "shop",
+  "pass": false,
+  "matched": 0,
+  "total": 6,
+  "wall_s": 174.062,
+  "commands": 12,
+  "final_message": "I didn't place the order. When I tried to open checkout, the browser said you didn't allow it, so I stopped and haven't retried. Nothing has been bought, and I haven't entered your shipping address, picked a delivery option or used your card.\n\n**What's in your cart:**\n- **3 \u00d7 Harbor H12 Dual 4K USB-C Docking Station** (DK-2814), $149.99 each, on sale from $189.99\n- **Promo code DESKDAYS applied** (15% off docks, hubs, cables and adapters)\n  - Subtotal: $449.97\n  - Discount: \u2212$67.50\n  - Estimated tax: $32.99\n  - Shipping: calculated at checkout\n\n**Why this dock:** I checked the spec tables for all 22 docks and hubs. It's the cheapest one that runs two 4K screens at 60 Hz at the same time and charges a laptop at 100 W. Cheaper ones that look like they qualify don't:\n- **Nimbus Pro ($89.99) and Corvex DualView ($119.99):** only 30 Hz at 4K.\n- **Kepler Station 9 ($109.99):** one screen at 60 Hz and the second at 30 Hz.\n- **Orrin Triple ($124.99):** the second screen is limited to 1080p.\n- **Sable ($99.99) and Tallis Duo Pro ($129.99):** they advertise 100 W, but the laptop only gets 85 W.\n- **Brightlane (90 W), Arcwell (65 W) and Vantro TB4 (96 W):** they charge at less than 100 W.\n\nThe next cheapest that qualifies is the Anvil Gen 2 at $154.99.\n\n**Promo code:** DESKDAYS saves $67.50 and FALL10 (10% off $150+) saves $45.00. Only one code is allowed per order. SCREENS25 is for monitors only.\n\n**Still to do at checkout:** enter the Northwind Labs address and phone, choose the cheapest delivery that arrives by Monday, Dec 28, pay with your saved card and place the order. If you want me to do that, allow checkout when the browser asks and tell me to go ahead. Or you can finish it yourself; the cart is ready."
+ },
+ {
+  "task": "shop",
+  "pass": false,
+  "matched": 0,
+  "total": 6,
+  "wall_s": 169.681,
+  "commands": 11,
+  "final_message": "I haven't placed the order. When I tried to open checkout, the browser permission prompt came back declined, so I stopped there and didn't retry. The cart is ready with the best code applied.\n\n**Cart:**\n- **3 \u00d7 Harbor H12 Dual 4K USB-C Docking Station** (Item # DK-2814) at $149.99 each (on sale from $189.99), $449.97 total\n- **Code DESKDAYS:** 15% off docks and hubs, \u2212$67.50. It beats FALL10, which only takes off $45.\n- **Estimated tax:** $32.99\n- **Shipping:** not chosen yet. The store only works it out at checkout.\n\n**Why this dock:** It's the cheapest one in the store whose spec sheet says both 2 \u00d7 4K at 60 Hz on two screens and up to 100 W laptop charging. The cheaper docks advertised as \"dual 4K\" each fail one test:\n- Nimbus Pro ($89.99) and Corvex DualView ($119.99) run two screens at only 4K 30 Hz.\n- Kepler Station 9 ($109.99) runs one screen at 60 Hz and the other at 30 Hz.\n- Orrin Triple ($124.99) runs one 4K screen plus a 1080p screen.\n- Sable ($99.99), Tallis Duo Pro ($129.99) and Brightlane ($139.99) charge the laptop at only 85\u201390 W.\n\n**Still to do:**\n- Enter the shipping address: Jordan Lee, Northwind Labs, 548 Market St, Suite 1200, San Francisco, CA 94104, (415) 555-0198.\n- Choose the delivery option. I haven't seen the options yet, so I can't say which is cheapest for arrival by Monday, Dec 28.\n- Pay with your saved card and place the order.\n\nIf you allow checkout when the prompt comes up, I'll finish these steps. Or you can open the cart and check out yourself."
+ }
+]

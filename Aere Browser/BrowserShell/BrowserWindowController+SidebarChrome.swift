@@ -27,7 +27,7 @@ extension BrowserWindowController {
         let locked = privateLock.isLocked
 
         // Group Tabs (window-wide: the same in every Space).
-        chrome.tidyAvailable = !isIncognito && settings.aiFeatureSwitch(.tidyTabs)
+        chrome.tidyAvailable = offersTidyButton
         chrome.tidyWorking = tidy.isRunning
 
         // The pill's glyphs follow the page that will be in front.

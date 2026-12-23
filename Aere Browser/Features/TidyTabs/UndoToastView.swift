@@ -46,6 +46,7 @@ class UndoToastView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     /// Adds "Show in Finder"-like button before Undo (before `present`).
     func addLink(_ title: String, identifier: String, action: @escaping () -> Void) {

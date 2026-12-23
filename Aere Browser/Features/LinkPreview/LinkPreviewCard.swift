@@ -78,6 +78,7 @@ final class LinkPreviewCardView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     // Clicks on the card never fall through to the page.
     override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     private static let pad: CGFloat = 16
     private var textWidth: CGFloat { Self.width - 2 * Self.pad - AereTheme.compactShadowOffset }

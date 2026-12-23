@@ -464,5 +464,6 @@ final class AgentPaneMenuShield: NSView {
     var onClick: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseUp(with event: NSEvent) {}
     override var mouseDownCanMoveWindow: Bool { false }
 }

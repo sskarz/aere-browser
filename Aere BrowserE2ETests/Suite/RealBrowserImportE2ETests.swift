@@ -45,6 +45,15 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
 
     // MARK: Read-only copy
 
+    /// The home the browsers are read from: this Mac's own, or a test home (`tools/e2e.sh --real-import=<folder>`, e.g.
+    /// one filled by tools/import-fill), so the check can run without touching anyone's real browser data.
+    private var sourceHome: URL {
+        if let path = ProcessInfo.processInfo.environment["AERE_REAL_IMPORT_HOME"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
     private enum CopyError: Error { case permission, other }
 
     /// Copies one file with plain reads (never SQLite, never a write to the source). Returns false when the
@@ -63,6 +72,14 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         } catch {
             if BrowserImporter.isPermissionError(error) { throw CopyError.permission }
             throw CopyError.other
+        }
+    }
+
+    /// A copy that keeps the file's modification date.
+    private func copyDated(_ source: URL, to destination: URL) throws {
+        guard try copyFile(source, to: destination) else { return }
+        if let date = try? source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+            try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
         }
     }
 
@@ -91,15 +108,29 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         func chromiumProfiles(sourceRoot: URL, targetRoot: URL, flat: Bool) throws {
             try fm.createDirectory(at: targetRoot, withIntermediateDirectories: true)
             try copyFile(sourceRoot.appendingPathComponent("Local State"), to: targetRoot.appendingPathComponent("Local State"))
-            var ids = BrowserImporter.chromiumProfiles(at: targetRoot, flat: flat).map(\.id)
+            // Asked of the real folder (metadata and Local State only): Opera 142 tells its `Default` profile from the
+            // old flat layout by the files in it, which the copy doesn't have yet.
+            var ids = BrowserImporter.chromiumProfiles(at: sourceRoot, flat: flat).map(\.id)
             if ids.isEmpty, !flat { ids = ["Default"] }
             for id in ids.prefix(8) {
                 let from = id.isEmpty ? sourceRoot : sourceRoot.appendingPathComponent(id, isDirectory: true)
                 let to = id.isEmpty ? targetRoot : targetRoot.appendingPathComponent(id, isDirectory: true)
                 try fm.createDirectory(at: to, withIntermediateDirectories: true)
-                try copyFile(from.appendingPathComponent("Bookmarks"), to: to.appendingPathComponent("Bookmarks"))
+                // The bookmarks, plain and encrypted (Chromium 162 writes only the latter), with their dates: Aere
+                // compares them to say when the bookmarks were left behind.
+                for name in ["Bookmarks", "EncryptedBookmarks2", "EncryptedBookmarks"] {
+                    try copyDated(from.appendingPathComponent(name), to: to.appendingPathComponent(name))
+                }
                 try copyFile(from.appendingPathComponent("Preferences"), to: to.appendingPathComponent("Preferences"))
                 try copyDatabase(from.appendingPathComponent("History"), to: to.appendingPathComponent("History"))
+                // (Tab import 2026-12-19) The newest session file, plain and encrypted (the open tabs), with its date.
+                for folder in ["Sessions", "Sessions_Encrypted"] {
+                    let sessions = from.appendingPathComponent(folder, isDirectory: true)
+                    let names = ((try? fm.contentsOfDirectory(atPath: sessions.path)) ?? []).filter { $0.hasPrefix("Session_") }
+                    guard let newest = BrowserImporter.newestRegularFile(names.map { sessions.appendingPathComponent($0) })
+                    else { continue }
+                    try copyDated(newest, to: to.appendingPathComponent("\(folder)/\(newest.lastPathComponent)"))
+                }
             }
         }
 
@@ -122,6 +153,11 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 if kind == .zen {
                     try copyFile(from.appendingPathComponent("zen-sessions.jsonlz4"),
                                  to: to.appendingPathComponent("zen-sessions.jsonlz4"))
+                }
+                // (Import test 2026-12-19) Firefox's session files (open and pinned tabs) and its search engine file.
+                // With their dates: Aere reads the newer of the two session files.
+                for file in ["sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "search.json.mozlz4"] {
+                    try copyDated(from.appendingPathComponent(file), to: to.appendingPathComponent(file))
                 }
             }
         case .safari:
@@ -165,7 +201,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         let copyHome = root.appendingPathComponent("home", isDirectory: true)
         try fm.createDirectory(at: copyHome, withIntermediateDirectories: true)
         scratchRoot = root
-        let realHome = fm.homeDirectoryForCurrentUser
+        let realHome = sourceHome
 
         var copied: [BrowserKind] = []
         var skipped: [BrowserKind: String] = [:]
@@ -208,7 +244,10 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 let problems = payload.problems.isEmpty ? "none" : "\(payload.problems.count) part(s) unreadable"
                 print("REAL-IMPORT \(kind.rawValue) found=true bookmarks=\(payload.bookmarkCount) folders=\(tree.folders) "
                       + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) "
-                      + "ms=\(ms) problems=\(problems)")
+                      + "ms=\(ms) problems=\(problems) left-out-history=\(payload.historyLeftOut) "
+                      + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit) "
+                      + "tab-folders=\(payload.bookmarks.filter { ["Pinned Tabs", "Open Tabs", "Saved Tab Groups"].contains($0.title) }.map { $0.linkCount }) "
+                      + "tabs-locked=\(payload.tabsLocked) bookmarks-locked=\(payload.bookmarksLocked)")
                 importable.append(kind)
                 expectedHistory += payload.history.count
 
@@ -217,7 +256,10 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 XCTAssertLessThanOrEqual(payload.history.count, BrowserImporter.historyLimit, "\(kind.rawValue): history cap")
                 XCTAssertLessThanOrEqual(tree.maxDepth, BrowserImporter.maxFolderDepth + 1, "\(kind.rawValue): folder depth")
                 XCTAssertLessThanOrEqual(spaceFolders.maxDepth, BrowserImporter.maxFolderDepth + 1, "\(kind.rawValue): pinned folder depth")
-                XCTAssertLessThanOrEqual(tree.folders, max(1, payload.bookmarkCount), "\(kind.rawValue): more folders than links")
+                // A deep chain of folders with one link at the bottom is real (the filled test profiles have one), so a
+                // folder chain's worth of slack on top of one folder per link.
+                XCTAssertLessThanOrEqual(tree.folders, max(1, payload.bookmarkCount) + BrowserImporter.maxFolderDepth + 1,
+                                         "\(kind.rawValue): far more folders than links")
                 XCTAssertLessThanOrEqual(tree.untitledFolders * 2, max(2, tree.folders), "\(kind.rawValue): most folders are untitled")
                 XCTAssertLessThanOrEqual(payload.spaces.count, 64, "\(kind.rawValue): Space count")
                 let badDates = payload.history.filter { $0.lastVisit < earliest || $0.lastVisit > latest }.count
@@ -275,7 +317,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         let copyHome = root.appendingPathComponent("home", isDirectory: true)
         try fm.createDirectory(at: copyHome, withIntermediateDirectories: true)
         scratchRoot = root
-        guard try copyBrowser(.dia, realHome: fm.homeDirectoryForCurrentUser, copyHome: copyHome) else {
+        guard try copyBrowser(.dia, realHome: sourceHome, copyHome: copyHome) else {
             print("REAL-IMPORT dia found=false")
             throw XCTSkip("Dia has no data on this Mac")
         }

@@ -492,7 +492,15 @@ final class SectionHeaderView: NSView {
 
 // MARK: - New Tab row
 
-final class NewTabRowButton: NSButton {
+final class NewTabRowButton: NSButton, HoverTipped {
+    /// (Tips from Cue) A hover tip instead of the plain tooltip; VoiceOver keeps the words.
+    var hasHoverTip = false {
+        didSet {
+            guard hasHoverTip, let words = toolTip else { return }
+            setAccessibilityHelp(words)
+            toolTip = nil
+        }
+    }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
 
@@ -665,7 +673,7 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
         closeButton.target = self
         closeButton.action = #selector(closeClicked)
         muteButton.lineWidth = 1.4
-        muteButton.glyphColor = .inkSecondary
+        muteButton.glyphOutset = 3
         muteButton.target = self
         muteButton.action = #selector(muteClicked)
         muteButton.isHidden = true
@@ -723,21 +731,8 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
         if unreadBadge.setCount(count) { needsLayout = true }
     }
 
-    /// (M13a) The speaker shows while the tab makes sound, and stays (crossed out) while it is muted.
     private func applySound(audible: Bool, muted: Bool) {
-        let visible = audible || muted
-        if muteButton.isHidden == visible {
-            muteButton.isHidden = !visible
-            needsLayout = true
-        }
-        let glyph: ScribbleGlyph = muted ? .speakerMuted : .speaker
-        if muteButton.glyph != glyph { muteButton.glyph = glyph }
-        let value = muted ? "muted" : (audible ? "playing" : "")
-        if muteButton.accessibilityValue() as? String != value {
-            muteButton.setAccessibilityValue(value)
-            muteButton.setAccessibilityLabel(muted ? "Unmute Tab" : "Mute Tab")
-            muteButton.toolTip = muted ? "Unmute Tab" : "Mute Tab"
-        }
+        if muteButton.showSound(audible: audible, muted: muted) { needsLayout = true }
     }
 
     @objc private func muteClicked() { onToggleMute?() }
@@ -1262,6 +1257,8 @@ final class FolderRowView: ScribbleDrawnView, SidebarRenamableRow {
 /// Favorites: a grid of square tiles (letter badges) above Pinned, shared by every Space of a profile.
 final class FavoritesGridView: NSView {
     var onSelect: ((UUID) -> Void)?
+    /// A tile's speaker was clicked.
+    var onToggleMute: ((UUID) -> Void)?
     var menuProvider: ((UUID) -> NSMenu?)?
     /// (2026-12-10) The pointer entered a tile (nil: left or pressed).
     var onHover: ((FavoriteTileView?) -> Void)?
@@ -1305,6 +1302,7 @@ final class FavoritesGridView: NSView {
                 let tile = FavoriteTileView(tab: tab, index: index)
                 let id = tab.id
                 tile.onSelect = { [weak self] in self?.onSelect?(id) }
+                tile.onToggleMute = { [weak self] in self?.onToggleMute?(id) }
                 tile.menuProvider = { [weak self] in self?.menuProvider?(id) }
                 tile.onHover = { [weak self] tile in self?.onHover?(tile) }
                 addSubview(tile)
@@ -1365,6 +1363,9 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     private var binding: ObservationLoop?
     /// (2026-12-10) The unread count the page's title carries (`aere.unreadBadge.<id>`), never in incognito.
     let unreadBadge: UnreadBadgeView
+    /// (2026-12-22) The row's speaker, for a favorite: shown while the tab makes sound or is muted. Value "playing" / "muted".
+    let muteButton: FavoriteSoundButton
+    var onToggleMute: (() -> Void)?
     /// (2026-12-10) The pointer entered (self) or left / pressed (nil).
     var onHover: ((FavoriteTileView?) -> Void)?
     private var hoverArea: NSTrackingArea?
@@ -1372,12 +1373,17 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     init(tab: BrowserTabHandle, index: Int) {
         self.tab = tab
         unreadBadge = UnreadBadgeView(itemID: tab.id)
+        muteButton = FavoriteSoundButton(glyph: .speaker, identifier: "aere.tabMuteButton.\(tab.id.uuidString)", label: "Mute Tab")
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.favoriteTile.\(index)")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityValue("")
+        muteButton.target = self
+        muteButton.action = #selector(muteClicked)
+        muteButton.isHidden = true
         addSubview(unreadBadge)
+        addSubview(muteButton)
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
             let state = self.tab.state
@@ -1386,6 +1392,8 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
             self.favicon = state.favicon
             self.setAccessibilityLabel(title)
             self.toolTip = title
+            if self.muteButton.showSound(audible: state.isAudible, muted: state.isAudioMuted) { self.needsLayout = true }
+            self.updateAccessibilityValue()
             // (2026-12-10) The count in the page's own title (not a tidied override), none in incognito.
             let count = self.tab.profile.isIncognito ? nil : UnreadCount.parse(title: state.title)
             if self.unreadBadge.setCount(count) {
@@ -1396,10 +1404,12 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
         }
     }
 
-    /// "selected" and "unread N" for VoiceOver (the badge is a child, and the tile is read as one button).
+    /// "selected", "unread N" and "playing sound" / "muted" for VoiceOver (the tile is read as one button; its menu mutes).
     private func updateAccessibilityValue() {
         let unread = unreadBadge.text.isEmpty ? nil : "unread \(unreadBadge.text)"
-        setAccessibilityValue([isSelected ? "selected" : nil, unread].compactMap { $0 }.joined(separator: ", "))
+        let sound = tab.state.isAudioMuted ? "muted" : (tab.state.isAudible ? "playing sound" : nil)
+        let value = [isSelected ? "selected" : nil, unread, sound].compactMap { $0 }.joined(separator: ", ")
+        if accessibilityValue() as? String != value { setAccessibilityValue(value) }
     }
 
     override func layout() {
@@ -1407,6 +1417,15 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
         let width = unreadBadge.idealWidth
         unreadBadge.frame = NSRect(x: max(0, bounds.width - AereTheme.compactShadowOffset - width - 1), y: -1, width: width,
                                    height: UnreadBadgeView.height)
+        // The bottom corner under the unread badge's, over the card's edge.
+        let side = FavoriteSoundButton.side
+        muteButton.frame = NSRect(x: bounds.width - AereTheme.compactShadowOffset - side + 1,
+                                  y: bounds.height - AereTheme.compactShadowOffset - side + 1, width: side, height: side)
+    }
+
+    @objc private func muteClicked() {
+        onHover?(nil)
+        onToggleMute?()
     }
 
     override func updateTrackingAreas() {
@@ -1424,7 +1443,10 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return !muteButton.isHidden && hit.isDescendant(of: muteButton) ? hit : self
+    }
     // (M9) Select on release unless the press became a drag (reorders Favorites).
     override func mouseDown(with event: NSEvent) {
         onHover?(nil)
@@ -1465,6 +1487,52 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
         let size = (letter as NSString).size(withAttributes: attributes)
         (letter as NSString).draw(at: CGPoint(x: face.midX - size.width / 2, y: face.midY - size.height / 2),
                                   withAttributes: attributes)
+    }
+}
+
+// MARK: - The speaker on rows and tiles (M13a)
+
+extension ScribbleIconButton {
+    /// The speaker of a tab: shown while the tab makes sound, and stays (crossed out) while it is muted. Returns
+    /// whether it appeared or went away (the owner then lays out again).
+    func showSound(audible: Bool, muted: Bool) -> Bool {
+        let hides = !(audible || muted), changed = isHidden != hides
+        if changed { isHidden = hides }
+        glyph = muted ? .speakerMuted : .speaker
+        let value = muted ? "muted" : (audible ? "playing" : "")
+        if accessibilityValue() as? String != value {
+            setAccessibilityValue(value)
+            setAccessibilityLabel(muted ? "Unmute Tab" : "Mute Tab")
+            toolTip = muted ? "Unmute Tab" : "Mute Tab"
+        }
+        return changed
+    }
+}
+
+/// The speaker on a favorite's tile: on a small card of its own, as it sits over the site's icon.
+final class FavoriteSoundButton: ScribbleIconButton {
+    static let side: CGFloat = 18
+
+    override init(glyph: ScribbleGlyph, identifier: String, label: String) {
+        super.init(glyph: glyph, identifier: identifier, label: label)
+        lineWidth = 1.3
+        glyphOutset = 2.5
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = bounds.insetBy(dx: 1, dy: 1)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 6, seed: seed, wobble: 0.3, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 6, seed: seed, wobble: 0.3, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.hairline)
+        ctx.strokePath()
+        super.draw(dirtyRect)
     }
 }
 

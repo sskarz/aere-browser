@@ -1,0 +1,52 @@
+{
+  "name": "round-full-codex",
+  "repeats": 3,
+  "tasks": [
+    "calendar",
+    "ledger",
+    "research",
+    "booking",
+    "shop",
+    "workspace",
+    "triage",
+    "multitab"
+  ],
+  "max_lanes": 3,
+  "normal_pressure_only": true,
+  "clean_run_scratch": true,
+  "cli": "installed",
+  "contenders": [
+    {
+      "id": "aere-claude",
+      "label": "Aere + Claude Code (Opus 5.5 high)",
+      "kind": "aere",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "id": "aere-codex",
+      "label": "Aere + Codex (GPT-6.2 Sol high)",
+      "kind": "aere",
+      "agent": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high"
+    },
+    {
+      "id": "ardia-claude",
+      "label": "Ardia + Claude Code (Opus 5.5 high)",
+      "kind": "ardia",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "id": "ardia-codex",
+      "label": "Ardia + Codex (GPT-6.2 Sol high)",
+      "kind": "ardia",
+      "agent": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high"
+    }
+  ]
+}

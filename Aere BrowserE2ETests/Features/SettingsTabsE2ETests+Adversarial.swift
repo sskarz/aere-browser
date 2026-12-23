@@ -14,7 +14,7 @@ import XCTest
 
 @MainActor
 extension SettingsTabsE2ETests {
-    private var tabIDs: [String] { ["general", "appearance", "browsing", "privacy", "websites", "shortcuts", "siteSearch", "ai", "agents"] }
+    private var tabIDs: [String] { ["about", "general", "appearance", "tabs", "search", "shortcuts", "privacy", "passwords", "media", "websites", "ai", "agents", "machines"] }
     private var light: [String] { ["-AppleInterfaceStyle", "Light"] }
 
     private func openRealSettings() throws -> (NSWindow, AereSettingsTabsView) {
@@ -42,12 +42,11 @@ extension SettingsTabsE2ETests {
                                file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertFalse(view.isTransitioning, file: file, line: line)
         XCTAssertEqual(view.selectedPageID, tab, file: file, line: line)
-        XCTAssertEqual(contentSize(window).height, view.fittedSize(for: tab).height, accuracy: 0.5, "Height of \(tab)", file: file, line: line)
-        XCTAssertEqual(contentSize(window).width, AereSettingsTabsView.width, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(contentSize(window), AereSettingsTabsView.fittedSize(on: window.screen), "Size at \(tab)", file: file, line: line)
         XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5, "Top edge fixed", file: file, line: line)
         let pages = pageViews(in: view)
         XCTAssertEqual(pages.count, 1, "Exactly one page in the hierarchy", file: file, line: line)
-        XCTAssertEqual(pages.first?.alphaValue ?? 0, 1, "Its alpha", file: file, line: line)
+        XCTAssertEqual(pages.first?.enclosingScrollView?.alphaValue ?? 0, 1, "Its alpha", file: file, line: line)
         XCTAssertTrue(pages.first === view.currentPage, file: file, line: line)
         let selected = view.tabButtons.filter { ($0.accessibilityValue() as? String) == "selected" }
         XCTAssertEqual(selected.count, 1, "One selected tab", file: file, line: line)
@@ -65,10 +64,10 @@ extension SettingsTabsE2ETests {
         XCTAssertFalse(NSApp.isActive, "Opening Settings never activates the app under tests")
         XCTAssertTrue(window.contentView === view)
         XCTAssertNotNil(driver.findView(identifier: "aere.settingsWindow", in: window))
-        XCTAssertTrue(window.styleMask.contains(.resizable), "Sized by the tab, and resizable in height (a page taller than the screen scrolls, #1406)")
+        XCTAssertTrue(window.styleMask.contains(.resizable), "Resizable (a page taller than the window scrolls, #1406)")
         XCTAssertEqual(window.title, "Settings")
         var top = window.frame.maxY
-        for tab in ["privacy", "shortcuts", "appearance", "siteSearch", "general", "browsing"] {
+        for tab in ["privacy", "shortcuts", "appearance", "search", "general", "tabs"] {
             pressTab(tab, in: window)
             assertSettled(tab, window, view, top: top)
             top = window.frame.maxY
@@ -82,33 +81,23 @@ extension SettingsTabsE2ETests {
         XCTAssertTrue(again.window === window)
     }
 
-    func animatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut() async throws {
+    func animatedSwitchOnTheRealWindowKeepsItsFrameAndStaysPut() async throws {
         relaunchSession(storageID: nil, arguments: light)
         let (window, view) = try openRealSettings()
         AereSettingsTabsView.transitionDuration = Self.watchedTransition
-        let top = window.frame.maxY
-        let start = contentSize(window).height
-        let target = view.fittedSize(for: "shortcuts").height
+        let frame = window.frame
         pressTab("shortcuts", in: window)
         XCTAssertTrue(view.isTransitioning)
-        var sawMiddle = false
-        var previous = start
+        XCTAssertEqual(pageViews(in: view).count, 2, "The fading pair")
         let done = await driver.waitForCondition(timeout: 20, description: "animation ends") {
-            let height = self.contentSize(window).height
-            if view.isTransitioning, height > min(start, target) + 6, height < max(start, target) - 6 { sawMiddle = true }
-            if view.isTransitioning {
-                // Monotonic: never snaps back toward the old size.
-                if target > start { XCTAssertGreaterThanOrEqual(height, previous - 0.5) } else { XCTAssertLessThanOrEqual(height, previous + 0.5) }
-            }
-            previous = height
-            XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
+            XCTAssertEqual(window.frame, frame)
             return !view.isTransitioning
         }
         XCTAssertTrue(done)
-        XCTAssertTrue(sawMiddle)
-        assertSettled("shortcuts", window, view, top: top)
+        assertSettled("shortcuts", window, view, top: frame.maxY)
         try await Task.sleep(nanoseconds: 300_000_000)
-        assertSettled("shortcuts", window, view, top: top)
+        assertSettled("shortcuts", window, view, top: frame.maxY)
+        XCTAssertEqual(window.frame, frame)
     }
 
     // MARK: Rapid switching
@@ -118,7 +107,7 @@ extension SettingsTabsE2ETests {
         let (window, view) = try openRealSettings()
         AereSettingsTabsView.transitionDuration = 0.8
         let top = window.frame.maxY
-        for tab in ["appearance", "browsing", "privacy", "shortcuts", "siteSearch", "general"] {
+        for tab in ["appearance", "tabs", "privacy", "shortcuts", "search", "general"] {
             pressTab(tab, in: window)
             XCTAssertLessThanOrEqual(pageViews(in: view).count, 2, "At most the fading pair mid-animation")
         }
@@ -135,9 +124,9 @@ extension SettingsTabsE2ETests {
             if tab != "general" { XCTAssertFalse(alive?.isDescendant(of: view) ?? false, "\(tab) is not in the view") }
         }
         // And the end of a fast run on another tab.
-        for tab in ["shortcuts", "browsing", "siteSearch"] { pressTab(tab, in: window) }
+        for tab in ["shortcuts", "tabs", "search"] { pressTab(tab, in: window) }
         _ = await driver.waitForCondition(timeout: 20, description: "settles again") { !view.isTransitioning }
-        assertSettled("siteSearch", window, view, top: top)
+        assertSettled("search", window, view, top: top)
     }
 
     func closingTheWindowMidAnimationThenReopening() async throws {
@@ -155,8 +144,7 @@ extension SettingsTabsE2ETests {
         XCTAssertTrue(again === window && sameView === view)
         XCTAssertTrue(again.isVisible)
         assertSettled("shortcuts", again, sameView, top: top)
-        // The animation that was cut by the close lasted `transitionDuration` (1.0 s) + 0.2 s margin: at +0.4 s the window is still
-        // 9-10 pt short of the tab's height (666 vs 676, measured), so this wait must outlast it.
+        // The animation that was cut by the close lasted `transitionDuration` (1.0 s): this wait outlasts it.
         try await Task.sleep(nanoseconds: 1_200_000_000)
         assertSettled("shortcuts", again, sameView, top: top)
         pressTab("general", in: again)
@@ -172,7 +160,6 @@ extension SettingsTabsE2ETests {
         let (_, again) = try openRealSettings()
         XCTAssertTrue(again === view)
         XCTAssertEqual(view.selectedPageID, "privacy")
-        XCTAssertEqual(contentSize(window).height, view.fittedSize(for: "privacy").height, accuracy: 0.5)
         XCTAssertEqual(pageViews(in: view).count, 1)
     }
 
@@ -192,10 +179,10 @@ extension SettingsTabsE2ETests {
         XCTAssertFalse(view.isTransitioning)
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.reduceMotionToggle", in: window))
         XCTAssertFalse(AereTheme.reduceMotion)
-        pressTab("browsing", in: window)
+        pressTab("tabs", in: window)
         XCTAssertTrue(view.isTransitioning)
         view.finishTransition()
-        XCTAssertEqual(view.selectedPageID, "browsing")
+        XCTAssertEqual(view.selectedPageID, "tabs")
     }
 
     // MARK: Stored garbage
@@ -227,16 +214,18 @@ extension SettingsTabsE2ETests {
         ("appearance", "aere.settings.sidebarOnRightToggle", "aere.layout.sidebarOnRight"),
         ("appearance", "aere.settings.showEaselButtonToggle", "aere.sidebar.showEaselButton"),
         ("appearance", "aere.settings.reduceMotionToggle", "aere.reduceMotion.always"),
-        ("browsing", "aere.settings.refreshRateToggle", "aere.rendering.matchDisplayRefreshRate"),
-        ("browsing", "aere.settings.autoPiPToggle", "aere.media.autoPictureInPicture"),
-        ("browsing", "aere.settings.askDownloadLocationToggle", "aere.downloads.askWhereToSave"),
-        ("privacy", "aere.settings.notificationRequestsToggle", "aere.notifications.allowRequests"),
-        ("privacy", "aere.settings.addressesToggle", "aere.addresses.offer"),
+        ("appearance", "aere.settings.refreshRateToggle", "aere.rendering.matchDisplayRefreshRate"),
+        ("media", "aere.settings.autoPiPToggle", "aere.media.autoPictureInPicture"),
+        ("media", "aere.settings.askDownloadLocationToggle", "aere.downloads.askWhereToSave"),
+        ("websites", "aere.settings.notificationRequestsToggle", "aere.notifications.allowRequests"),
+        ("passwords", "aere.settings.addressesToggle", "aere.addresses.offer"),
     ] }
 
     private func aereDefaults() -> [String: String] {
         var out: [String: String] = [:]
-        for (key, value) in AereSettings.shared.defaults.dictionaryRepresentation() where key.hasPrefix("aere.") && key != AereSettings.selectedSettingsTabKey {
+        // (The first change of the sidebar's side also stamps that move in Learn Aere; a stamp is no setting.)
+        let others = [AereSettings.selectedSettingsTabKey, AereMoveLog.key]
+        for (key, value) in AereSettings.shared.defaults.dictionaryRepresentation() where key.hasPrefix("aere.") && !others.contains(key) {
             out[key] = "\(value)"
         }
         return out
@@ -245,7 +234,7 @@ extension SettingsTabsE2ETests {
     func everyToggleOnEveryTabWritesTheSameKeysAsTheOnePagePane() async throws {
         relaunchSession(storageID: nil, arguments: light)
         let (window, view) = try openRealSettings()
-        let all = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 480, height: AereSettingsPaneView.height))
+        let all = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: AereSettingsPaneView.height))
         let allWindow = NSWindow(contentRect: all.frame, styleMask: [.titled], backing: .buffered, defer: false)
         allWindow.isReleasedWhenClosed = false
         allWindow.animationBehavior = .none
@@ -316,9 +305,13 @@ extension SettingsTabsE2ETests {
 
     func searchEngineAndGeneralControlsWork() async throws {
         relaunchSession(storageID: nil, arguments: light)
-        let (window, _) = try openRealSettings()
+        let (window, view) = try openRealSettings()
+        pressTab("search", in: window)
+        view.finishTransition()
         try choose("aere.settings.searchEngine.kagi", inPicker: "aere.settings.searchEngine", in: window)
         XCTAssertEqual(AereSettings.shared.searchEngine, .kagi)
+        pressTab("general", in: window)
+        view.finishTransition()
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.defaultBrowserButton", in: window))
         XCTAssertEqual(AereAppController.shared.defaultBrowserRequestCount, 1)
     }
@@ -341,9 +334,10 @@ extension SettingsTabsE2ETests {
                 XCTAssertGreaterThanOrEqual(page.frame.minX, AereSettingsTabsView.sidebarWidth - 0.5, "\(tab) page right of the sidebar (\(mode))")
                 XCTAssertLessThanOrEqual(page.frame.maxY, view.bounds.height + 0.5, "\(tab) page inside the window (\(mode))")
                 for button in view.tabButtons {
-                    XCTAssertLessThanOrEqual(button.frame.maxX, AereSettingsTabsView.sidebarWidth, "tab sidebar (\(mode))")
-                    XCTAssertGreaterThanOrEqual(button.frame.minX, 0)
-                    XCTAssertLessThanOrEqual(button.frame.maxY, view.bounds.height)
+                    let frame = view.convert(button.bounds, from: button)
+                    XCTAssertLessThanOrEqual(frame.maxX, AereSettingsTabsView.sidebarWidth, "tab sidebar (\(mode))")
+                    XCTAssertGreaterThanOrEqual(frame.minX, 0)
+                    XCTAssertLessThanOrEqual(frame.maxY, view.bounds.height)
                 }
                 saveSnapshot(of: view, "adv-settings-tabs-\(tab)-\(mode)")
             }
@@ -373,31 +367,33 @@ extension SettingsTabsE2ETests {
     func keyboardSpaceOnAFocusedTabSelectsIt() async throws {
         relaunchSession(storageID: nil, arguments: light)
         let (window, view) = try openRealSettings()
-        let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.tab.browsing", in: window) as? SettingsTabButton)
+        let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.tab.tabs", in: window) as? SettingsTabButton)
         XCTAssertTrue(button.acceptsFirstResponder)
         XCTAssertTrue(window.makeFirstResponder(button))
         driver.pressKey(" ", keyCode: 49, in: window)
         view.finishTransition()
-        XCTAssertEqual(view.selectedPageID, "browsing", "Space presses the focused tab")
+        XCTAssertEqual(view.selectedPageID, "tabs", "Space presses the focused tab")
     }
 
     // MARK: A smaller window
 
-    func windowMadeSmallerBeforeSwitchingStillEndsAtTheTabsSize() async throws {
+    func windowMadeSmallerKeepsThatSizeAndEveryPageFits() async throws {
         relaunchSession(storageID: nil, arguments: light)
         let (window, view) = try openRealSettings()
-        // Not user-resizable, but a script or the system can shrink it: the next switch still ends exactly right.
-        window.setContentSize(NSSize(width: AereSettingsTabsView.pageWidth, height: 120))
+        // The smallest it can be dragged to: every section keeps that size, fits it across and scrolls the rest.
+        window.setContentSize(AereSettingsTabsView.minimumSize)
         view.layoutSubtreeIfNeeded()
-        for tab in ["privacy", "shortcuts", "general"] {
-            let top = window.frame.maxY
+        let frame = window.frame
+        for tab in tabIDs {
             pressTab(tab, in: window)
             view.finishTransition()
             view.layoutSubtreeIfNeeded()
-            XCTAssertGreaterThan(contentSize(window).height, 0)
-            XCTAssertEqual(contentSize(window).height, view.fittedSize(for: tab).height, accuracy: 0.5, "\(tab) after a shrink")
-            XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
-            XCTAssertGreaterThanOrEqual(view.currentPageScroller?.frame.minX ?? -1, AereSettingsTabsView.sidebarWidth - 0.5)
+            XCTAssertEqual(window.frame, frame, "\(tab) in a small window")
+            XCTAssertEqual(layoutProblems(in: view), [], "\(tab) in a small window")
+            let scroller = try XCTUnwrap(view.currentPageScroller)
+            XCTAssertGreaterThanOrEqual(scroller.frame.minX, AereSettingsTabsView.sidebarWidth - 0.5)
+            XCTAssertEqual(scroller.documentView?.frame.width ?? 0, scroller.frame.width, accuracy: 0.5, "\(tab) fits across")
+            XCTAssertLessThanOrEqual(scroller.frame.maxY, view.bounds.height + 0.5)
         }
     }
 

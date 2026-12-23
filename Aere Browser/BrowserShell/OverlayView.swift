@@ -49,6 +49,9 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
     // Clicks on the card never fall through to the page.
     override func mouseDown(with event: NSEvent) {}
+    // The release too: AppKit gives one that nothing takes to the view beneath, and a click into a field of the card then
+    // pressed what lay there (#2352). Every view that floats over others needs both.
+    override func mouseUp(with event: NSEvent) {}
     /// (2026-12-16) Nor do right-clicks. AppKit gives a right-click that nothing under the pointer has a menu for to the view
     /// beneath, and that was the page: its menu (Reload, Add Page to Sketchbook) opened over the card. A row or a field
     /// with a menu of its own shows it before the click gets here. (The overlay under the card keeps them too; this one is
@@ -187,6 +190,7 @@ final class OverlayView: ScribbleDrawnView {
         let point = convert(event.locationInWindow, from: nil)
         if !card.frame.contains(point) { onDismiss?() }
     }
+    override func mouseUp(with event: NSEvent) {}
 
     /// (2026-12-16) A right-click on the card or beside it does nothing: it never opens the menu of what is behind (the page, a
     /// sidebar row), which AppKit would hand it to, and (owner) it doesn't close the card either, so a stray two-finger tap keeps

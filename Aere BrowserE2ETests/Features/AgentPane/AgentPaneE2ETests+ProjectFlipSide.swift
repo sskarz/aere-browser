@@ -261,6 +261,117 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(driver.findView(identifier: "aere.project.agentTabsFolder", in: window) == nil)
     }
 
+    /// (2026-12-22, owner's screenshot) With "Let agents use my signed-in sessions" on, an agent's tab uses the person's own
+    /// data (no `dataProfileID`). It was listed in the open "Agent tabs" folder and again in Today: one row view, drawn at
+    /// the second place, with a row's gap under the folder. It is only in the folder; pinned, only in Pinned; and once the
+    /// session ends it is the person's, in Today.
+    func testASignedInAgentTabSitsOnlyInTheAgentTabsFolder() async throws {
+        let rig = paneRig()
+        AereSettings.shared.setAgentsUseSignedInSessions(false)
+        AereSettings.shared.setAgentsUseSignedInSessions(true, consentAt: Date())
+        addTeardownBlock { @MainActor in AereSettings.shared.setAgentsUseSignedInSessions(false) }
+        let folder = try makePlainFolder("signed-in-site")
+        let (controller, window) = try paneWindow()
+        frontDoorCleanup(controller)
+        let space = controller.currentSpace
+        paneMakeProject(controller, space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)
+        controller.agentPaneController.threadBoxRequested = true
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let chat = try XCTUnwrap(panes.chat)
+        try await paneSend("Set up the bot", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let first = try await projectAgentTab(chat)
+        let second = try await projectAgentTab(chat)
+        addTeardownBlock { @MainActor in
+            for id in [first.id, second.id] where controller.workspace.items[id] != nil { controller.workspace.closeItem(id) }
+        }
+        XCTAssertNil(controller.workspace.items[first.id]?.dataProfileID, "on the person's own data")
+
+        controller.setProjectSide(.tabs)
+        controller.selectTab(id: first.id)
+        window.layoutIfNeeded()
+        let sidebar = controller.rootView.sidebar
+        /// Where the lists have `id`: the depth of each row (Pinned, then Today).
+        func places(_ id: UUID) -> [Int] { (sidebar.content.pinned + sidebar.content.today).filter { $0.id == id }.map(\.depth) }
+        /// Every Today row sits right under the one before it.
+        func expectNoGaps(file: StaticString = #filePath, line: UInt = #line) {
+            let rows = sidebar.todayRows
+            XCTAssertEqual(Set(rows.map(ObjectIdentifier.init)).count, rows.count, "one view per row", file: file, line: line)
+            for (above, below) in zip(rows, rows.dropFirst()) {
+                XCTAssertEqual(below.frame.minY - above.frame.minY, TabRowView.height + 4, accuracy: 0.5, "no gap", file: file, line: line)
+            }
+        }
+        XCTAssertTrue(controller.agentTabsFolderExpanded)
+        XCTAssertEqual(places(first.id), [1], "in the folder, not in Today too")
+        XCTAssertEqual(places(second.id), [1])
+        expectNoGaps()
+        await paneSnapshot(window, "project-flip-agent-tabs-signed-in-light")
+
+        // Closed over the selected tab, the folder stays closed; it opens when the selection comes back to an agent's tab.
+        controller.toggleAgentTabsFolder()
+        controller.reloadSidebar()
+        XCTAssertEqual(places(first.id), [], "the person may close it")
+        controller.openTab(url: fixtureURL("/pane/page"))
+        let mine = try XCTUnwrap(controller.selectedItemID)
+        controller.reloadSidebar()
+        XCTAssertFalse(controller.agentTabsFolderExpanded)
+        controller.closeTab(id: mine)
+        let selected = try XCTUnwrap(controller.selectedItemID)
+        XCTAssertTrue([first.id, second.id].contains(selected), "the next tab in Today is an agent's")
+        XCTAssertEqual(places(selected), [1], "the tab in front is in sight")
+        controller.agentTabsFolderExpanded = true
+        controller.reloadSidebar()
+
+        // Not offered loose in Today (it would stay in the folder); in a folder of the person's, it is only there.
+        XCTAssertFalse(controller.rootView.sidebar.canDrop?(first.id, .section(.today, index: 0)) ?? true)
+        XCTAssertTrue(controller.rootView.sidebar.canDrop?(first.id, .section(.pinned, index: nil)) ?? false)
+        let own = controller.workspace.newTodayFolder(in: space, containing: first.id)
+        controller.workspace.setFolderExpanded(own.id, true)
+        window.layoutIfNeeded()
+        XCTAssertEqual(places(first.id), [1])
+        XCTAssertFalse(ProjectSpaces.agentTabs(for: space, in: controller).ids.contains(first.id))
+        expectNoGaps()
+
+        // Pinned, it has its place there.
+        controller.workspace.pin(first.id)
+        window.layoutIfNeeded()
+        XCTAssertEqual(controller.workspace.items[first.id]?.section, .pinned)
+        XCTAssertEqual(places(first.id), [0], "in Pinned, not in the folder too")
+        XCTAssertEqual(places(second.id), [1])
+        expectNoGaps()
+
+        // Unpinned while selected and the folder is closed, it goes back into the folder, which opens for it.
+        controller.selectTab(id: first.id)
+        controller.agentTabsFolderExpanded = false
+        controller.reloadSidebar()
+        XCTAssertFalse(controller.agentTabsFolderExpanded, "a pinned tab in front leaves the folder closed")
+        controller.workspace.unpin(first.id)
+        controller.reloadSidebar()
+        XCTAssertEqual(places(first.id), [1], "the tab in front is in sight")
+        expectNoGaps()
+
+        // Unpinned from its menu while the folder is closed and another tab is in front: the folder opens, as after a drag.
+        controller.workspace.pin(first.id)
+        controller.selectTab(id: second.id)
+        controller.agentTabsFolderExpanded = false
+        controller.reloadSidebar()
+        window.layoutIfNeeded()
+        let pinnedRow = try XCTUnwrap(sidebar.row(for: first.id))
+        try press("aere.menu.unpin", in: try rightClickMenu(on: pinnedRow))
+        XCTAssertTrue(controller.agentTabsFolderExpanded)
+        XCTAssertEqual(places(first.id), [1])
+
+        // The session ends: the tab on the person's data stays open, now a tab of Today.
+        AgentSessionManager.shared.closeSession(try XCTUnwrap(chat.openSessionID))
+        let back = await waitUntil(timeout: 3) { places(second.id) == [0] }
+        XCTAssertTrue(back, "out of the folder, in Today")
+        XCTAssertFalse(sidebar.content.today.contains { $0.isVirtual }, "no Agent tabs folder without agent tabs")
+        window.layoutIfNeeded()
+        expectNoGaps()
+    }
+
     func testTheTabsSideCountsWhatWaitsAndAnswersIt() async throws {
         let rig = paneRig()
         let folder = try makePlainFolder("answer-site")
@@ -282,6 +393,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(section.sideSwitch.attention, 1)
         XCTAssertEqual(driver.findView(identifier: "aere.project.side.agents", in: window)?.accessibilityHelp(), "1 waiting for you")
         XCTAssertFalse(section.answerCard.isHidden)
+        section.answerCard.layoutSubtreeIfNeeded()
+        let answer = section.answerCard.answerButton
+        XCTAssertGreaterThanOrEqual(answer.frame.width, answer.oneLineWidth(), "\u{201C}Answer\u{201D} stays on one line")
         await paneSnapshot(window, "project-flip-answer-card-light")
 
         paneClick(section.answerCard.answerButton, in: window)

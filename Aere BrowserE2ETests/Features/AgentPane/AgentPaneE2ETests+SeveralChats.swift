@@ -182,15 +182,27 @@ extension AgentPaneE2ETests {
         chat.cancel()
         _ = await waitUntil(timeout: 3) { chat.phase == .ready }
 
-        // Memory pressure: nothing new starts, even with a free slot; it starts when memory eases.
+        // Memory pressure: chats take turns one at a time. The only message still starts (2026-12-19: it used to wait
+        // for memory for good on a Mac resting in "warning"), a second waits even with free slots, and it starts when
+        // memory eases.
         slots.chosenLimit = 3
         slots.setPressure(true)
+        try await paneSend("[slow] alone while memory is tight", controller: controller, window: window)
+        _ = await waitUntil(timeout: 2) { busy.isRunning }
+        XCTAssertTrue(busy.isRunning, "a lone message starts while memory is tight")
+        XCTAssertEqual(slots.working, 1)
+        paneShowChat(controller, chat)
+        _ = await waitUntil(timeout: 2) { panes.chat === chat }
         try await paneSend("when there's room", controller: controller, window: window)
-        XCTAssertEqual(busy.phase, .waiting)
+        XCTAssertEqual(chat.phase, .waiting)
         XCTAssertEqual(pane.statusLabel.stringValue, "waiting for memory")
+        XCTAssertEqual(paneWorkingPhrase(pane), "waiting for memory to free up")
+        XCTAssertTrue(AgentPaneChatStatus.of(chat, needsYou: false).line.hasPrefix("Waiting for memory to free up"))
         slots.setPressure(false)
         _ = await paneWaitTurn(controller)
         XCTAssertTrue(paneTranscriptText(controller).contains("You said: when there's room"))
+        busy.cancel()
+        _ = await waitUntil(timeout: 3) { busy.phase == .ready }
     }
 
     func testRunLimitFollowsThisMacsMemoryAndSettings() throws {

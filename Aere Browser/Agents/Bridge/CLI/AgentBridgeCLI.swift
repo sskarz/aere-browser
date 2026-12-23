@@ -8,11 +8,12 @@
 //  the caller's files itself.
 //
 //  Grammar (also the skill file's; docs/features/m18-agent-bridge.md):
-//    navigate <url> [--new-tab] · read [ref] [--mode overview|interactive|text] · find <query> · click <ref>
-//    type <ref> <text> [--submit] · fill <ref>=<value>… · select <ref> <value>… · key <key>
+//    navigate <url> [--new-tab] · read [ref] [--mode overview|interactive|text|full] · find <query> · click <ref> [--double]
+//    hover <ref> · drag <ref> <onto ref> [--before|--after] · type <ref> <text> [--submit] [--append|--replace <old>] · fill <ref>=<value>… · select <ref> <value>… · key <key>
 //    scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S]
 //    tabs · screenshot [ref] [--boxes] [--out file] · batch <file.json|-> · console [--since N] · network [--since N]
 //    inspect <ref> · handoff · run <script.js|-> · browser · page · history [words…] [--limit N] · close · help
+//    <ref>: one from a read (b7), or what the element is called: Save, button "Save", "Edit" in "Order 7" (2026-12-22)
 //    global: --tab <id>, --json (the raw result as JSON)
 //  Exit codes: 0 ok, 1 tool error, 2 not allowed / Agents off / consent denied, 3 Aere unreachable (helper), 64 usage.
 //
@@ -40,9 +41,11 @@ final class AgentBridgeCLI {
 
     static let usage = """
     usage: aere <command> [args] [--tab <id>] [--json]
-      navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text]
-      find <query>                        click <ref>
-      type <ref> <text> [--submit]        fill <ref>=<value>...
+      navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text|full]
+      find <query>                        click <ref> [--double]
+      hover <ref>                         drag <ref> <onto ref> [--before|--after]
+      type <ref> <text> [--submit] [--append | --replace <old words>]
+      fill <ref>=<value>...
       select <ref> <value>...             key <key>
       scroll <up|down|left|right> [ref] [--amount N]
       wait <navigation|quiet|text|ref|time> [value] [--timeout S]
@@ -51,6 +54,7 @@ final class AgentBridgeCLI {
       inspect <ref>                       handoff                  run <script.js|->
       browser (what the user has open)    page (the user's page)   history [words...] [--limit N]
       close                               aere mcp (for coding agents)
+    <ref>: one from read (b7), or a name: Save, 'button "Save"', '"Edit" in "Order 7"'
     aere script <file.js|-> | -e '<code>' [--timeout S]: several commands in one go (aere script --help)
     """
 
@@ -87,8 +91,9 @@ final class AgentBridgeCLI {
 
     struct UsageError: Error { var message: String }
 
-    private static let valueOptions: Set<String> = ["--tab", "--mode", "--amount", "--timeout", "--since", "--out", "--limit"]
-    private static let flagOptions: Set<String> = ["--json", "--new-tab", "--submit", "--boxes"]
+    private static let valueOptions: Set<String> = ["--tab", "--mode", "--amount", "--timeout", "--since", "--out", "--limit",
+                                                    "--replace"]
+    private static let flagOptions: Set<String> = ["--json", "--new-tab", "--submit", "--boxes", "--double", "--append", "--before", "--after", "--full"]
 
     static func parse(_ argv: [String], files: [String: String]) throws -> ParsedCommand {
         var positional: [String] = []
@@ -140,6 +145,12 @@ final class AgentBridgeCLI {
             return text
         }
 
+        /// The words as one ref: the first when it is one, else all of them as a name (click Add to cart).
+        func target(_ words: [String]) -> AgentRef {
+            let first = AgentRef(rawValue: words[0])
+            return AgentDriver.isRef(first) ? first : AgentRef(rawValue: words.joined(separator: " "))
+        }
+
         var step = AgentStep(tool: tool)
         step.tab = values["--tab"].map { AgentTabID(rawValue: $0) }
         switch tool {
@@ -148,22 +159,36 @@ final class AgentBridgeCLI {
             step.url = rest[0]
             step.newTab = flags.contains("--new-tab") ? true : nil
         case .read:
-            step.ref = rest.first.map { AgentRef(rawValue: $0) }
+            step.ref = rest.isEmpty ? nil : target(rest)
             if let mode = values["--mode"] {
-                guard let parsedMode = AgentSnapshotMode(rawValue: mode) else { throw UsageError(message: "--mode is overview, interactive or text.") }
+                guard let parsedMode = AgentSnapshotMode(rawValue: mode) else { throw UsageError(message: "--mode is overview, interactive, text or full.") }
                 step.mode = parsedMode
+            } else if flags.contains("--full") {
+                step.mode = .full
             }
         case .find:
             try need(1, "a query")
             step.query = rest.joined(separator: " ")
-        case .click, .inspect:
+        case .click, .inspect, .hover:
             try need(1, "a ref")
-            step.ref = AgentRef(rawValue: rest[0])
+            step.ref = target(rest)
+            if tool == .click, flags.contains("--double") { step.double = true }
+        case .drag:
+            // drag b7 b9 · drag b7 to b9 · drag b7 onto b9
+            let ends = rest.count == 3 && ["to", "onto", "on", "into"].contains(rest[1].lowercased()) ? [rest[0], rest[2]] : rest
+            guard ends.count == 2 else {
+                throw UsageError(message: "drag needs what to drag and what to drop it on, two refs or names in quotes.")
+            }
+            step.ref = AgentRef(rawValue: ends[0])
+            step.to = AgentRef(rawValue: ends[1])
+            step.place = flags.contains("--before") ? .before : flags.contains("--after") ? .after : nil
         case .type:
             try need(2, "a ref and text")
             step.ref = AgentRef(rawValue: rest[0])
             step.text = rest.dropFirst().joined(separator: " ")
             step.submit = flags.contains("--submit") ? true : nil
+            step.append = flags.contains("--append") ? true : nil
+            step.replace = values["--replace"]
         case .fill:
             try need(1, "ref=value pairs")
             step.fields = try rest.map { pair in
@@ -185,7 +210,7 @@ final class AgentBridgeCLI {
                 throw UsageError(message: "scroll takes up, down, left or right.")
             }
             step.direction = direction
-            step.ref = rest.count > 1 ? AgentRef(rawValue: rest[1]) : nil
+            step.ref = rest.count > 1 ? target(Array(rest.dropFirst())) : nil
             step.amount = try number("--amount")
         case .wait:
             try need(1, "what to wait for")
@@ -197,7 +222,7 @@ final class AgentBridgeCLI {
         case .tabs, .handoff:
             break
         case .screenshot:
-            step.ref = rest.first.map { AgentRef(rawValue: $0) }
+            step.ref = rest.isEmpty ? nil : target(rest)
             step.boxes = flags.contains("--boxes") ? true : nil
         case .console, .network:
             if let since = values["--since"] {
@@ -347,7 +372,7 @@ final class AgentBridgeCLI {
         let name = AgentBridgeText.cleaned(parent, limit: 40)
         // A key-less script's card covers every call of that script: it says so.
         let shown = client?.name ?? "\(name.isEmpty ? "shell" : name) (aere \(script ? "script" : "command line"))"
-        let identity = AgentIdentity(displayName: shown, clientID: clientID, kind: .cli, version: nil)
+        let identity = AgentIdentity(displayName: shown, clientID: clientID, kind: .cli, version: nil, isUnverified: client == nil)
         let requester = AgentBridgeConsent.Requester(clientID: clientID, displayName: shown, verified: client != nil,
                                                      startedBy: caller?.summary)
         let task = Task { @MainActor () throws -> any AgentSessionHandle in

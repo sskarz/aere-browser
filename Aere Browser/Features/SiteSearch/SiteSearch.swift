@@ -4,7 +4,7 @@
 //
 //  (M13b) Site search keywords for the Command Bar (Arc's / Chrome's "Tab to search"): type a keyword ("yt",
 //  "gh", "w"), press Tab, and the bar becomes "Search YouTube"; Return opens the site's search URL with the query
-//  percent-encoded into its `%s`. The list is edited in Settings ▸ Site Search and stored as JSON in the launch's
+//  percent-encoded into its `%s`. The list is edited in Settings ▸ Search and stored as JSON in the launch's
 //  defaults (`aere.siteSearch.engines`; absent = the defaults below). Nothing is fetched to build a row.
 //
 //  Rules (`SiteSearchEngine.validated`): keyword 1–20 characters, no spaces or `%`, unique ignoring case; name
@@ -226,6 +226,19 @@ final class SiteSearchSettings {
         engines = old
         changed()
         return true
+    }
+
+    /// (Sync) The keywords as another Mac left them. One that isn't valid here, or whose keyword is taken by one before it, is
+    /// left out.
+    func replaceAll(_ new: [SiteSearchEngine]) {
+        var clean: [SiteSearchEngine] = []
+        for engine in new.prefix(SiteSearchEngine.maxCount) where !clean.contains(where: { $0.id == engine.id }) {
+            if case .success(let valid) = SiteSearchEngine.validated(keyword: engine.keyword, name: engine.name, template: engine.template,
+                                                                     existing: clean, replacing: engine.id) { clean.append(valid) }
+        }
+        guard clean != engines else { return }
+        engines = clean
+        changed()
     }
 
     private func changed() {

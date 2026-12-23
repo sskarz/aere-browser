@@ -131,6 +131,8 @@ extension AgentPaneController {
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
+        chat.pickedModel = record.pickedModel
+        if record.isUnseen == true { chat.stillUnseen() }
         showSaved(record.entries, in: chat)
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
@@ -226,7 +228,7 @@ extension AgentPaneController {
         } else if chat.isCoordinator {
             switch chat.phase {
             case .ready, .idle, .starting, .resting:
-                pane.composer.placeholder = chat.isNewChat || chat.entries.isEmpty ? "What should we work on in \(project.name)?"
+                pane.composer.placeholder = chat.entries.isEmpty || chat.isNewCoordinatorBox ? "What should we work on in \(project.name)?"
                     : "Message the coordinator…"
             default: break
             }
@@ -323,7 +325,13 @@ extension AgentPaneController {
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
-        case .catchUp, .reportedBack:
+        case .away:
+            if action == AwaySummaryRow.moreAction {
+                browser?.showThreadsList()
+            } else if action.hasPrefix(AwaySummaryRow.threadAction) {
+                openThread(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count))))
+            }
+        case .catchUp, .reportedBack, .answered:
             break
         case .projectServers:
             // (PR MCP servers & skills) The answer goes to the chat that asked, which then starts Claude Code.
@@ -357,29 +365,33 @@ extension AgentPaneController {
                                                   kind: .info)
                 openThread(thread)
             }
-        case .plan(let items):
-            guard let coordinator = chat, coordinator.isCoordinator, let space = coordinator.projectSpaceID else { return }
-            let indexes = action == "startAll" ? Array(items.indices)
-                : Int(action.replacingOccurrences(of: "start.", with: "")).map { [$0] } ?? []
-            let cardID = card.id
-            Task { [weak self, weak coordinator] in
-                for index in indexes {
-                    guard let self, let coordinator, let current = coordinator.card(cardID),
-                          case .plan(let now) = current.kind, index < now.count, now[index].started == nil else { continue }
-                    let item = now[index]
-                    // Marked at once, so a second press can't start it twice.
-                    coordinator.updateCard(cardID) { card in
-                        if case .plan(var list) = card.kind { list[index].started = "…"; card.kind = .plan(items: list) }
-                    }
-                    let result = await ProjectMCPTools.startThread(item.agent, title: item.title, task: item.task, in: space, byCoordinator: nil, fromPlan: true, owner: self)
-                    let label: String? = switch result {
-                    case .success(let started): started.id
-                    case .failure(let why):
-                        { self.browser?.rootView.pageNotice.show(why.text, kind: .problem); return nil }()
-                    }
-                    coordinator.updateCard(cardID) { card in
-                        if case .plan(var list) = card.kind { list[index].started = label; card.kind = .plan(items: list) }
-                    }
+        case .plan:
+            guard let coordinator = chat, coordinator.isCoordinator else { return }
+            startPlanned(card.id, action, of: coordinator) { [weak self] why in self?.browser?.rootView.pageNotice.show(why, kind: .problem) }
+        }
+    }
+
+    /// Start all, or one, of a plan's threads. (Your Machines) `coordinator` may be a chat of this window that isn't on screen.
+    func startPlanned(_ cardID: UUID, _ action: String, of coordinator: AgentPaneChat, refused: @escaping (String) -> Void) {
+        guard let space = coordinator.projectSpaceID, case .plan(let items)? = coordinator.card(cardID)?.kind else { return }
+        let indexes = action == "startAll" ? Array(items.indices)
+            : Int(action.replacingOccurrences(of: "start.", with: "")).map { [$0] } ?? []
+        Task { [weak self, weak coordinator] in
+            for index in indexes {
+                guard let self, let coordinator, let current = coordinator.card(cardID),
+                      case .plan(let now) = current.kind, now.indices.contains(index), now[index].started == nil else { continue }
+                let item = now[index]
+                // Marked at once, so a second press can't start it twice.
+                coordinator.updateCard(cardID) { card in
+                    if case .plan(var list) = card.kind { list[index].started = "…"; card.kind = .plan(items: list) }
+                }
+                let result = await ProjectMCPTools.startThread(item.agent, title: item.title, task: item.task, in: space, byCoordinator: nil, fromPlan: true, owner: self)
+                let label: String? = switch result {
+                case .success(let started): started.id
+                case .failure(let why): { refused(why.text); return nil }()
+                }
+                coordinator.updateCard(cardID) { card in
+                    if case .plan(var list) = card.kind { list[index].started = label; card.kind = .plan(items: list) }
                 }
             }
         }

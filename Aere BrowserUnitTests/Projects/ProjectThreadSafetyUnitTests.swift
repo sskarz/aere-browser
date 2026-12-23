@@ -62,4 +62,86 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         XCTAssertTrue(AereProjects.isScratchFolder(one.deletingLastPathComponent()))
         XCTAssertFalse(AereProjects.isThreadScratch(root.appendingPathComponent("thread-abc", isDirectory: true)), "not inside a project's")
     }
+
+    /// (Cleanup review) A thread's scratch folder that is still empty (a `.DS_Store` aside) goes when its thread ends
+    /// with nothing said; one with files stays, and nothing but a thread's own folder is ever removed.
+    func testOnlyAnEmptyThreadScratchFolderIsRemoved() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("scratch-unit-\(UUID().uuidString)", isDirectory: true)
+        AereProjects.scratchRootOverride = root
+        defer {
+            AereProjects.scratchRootOverride = nil
+            try? manager.removeItem(at: root)
+        }
+        let project = AereProject(id: UUID(), profileID: UUID(), name: "Errands", icon: .stamp(.star, .ink), folders: [], coordinator: nil)
+
+        // Named, then made as when its box starts; still empty: removed.
+        let named = try XCTUnwrap(AereProjects.threadScratch(for: project, create: false))
+        XCTAssertFalse(manager.fileExists(atPath: named.path), "only named")
+        XCTAssertTrue(AereProjects.makeThreadScratch(.sameFolder(named)))
+        XCTAssertTrue(manager.fileExists(atPath: named.path))
+        XCTAssertTrue(AereProjects.removeEmptyThreadScratch(.sameFolder(named)))
+        XCTAssertFalse(manager.fileExists(atPath: named.path))
+        XCTAssertFalse(AereProjects.removeEmptyThreadScratch(.sameFolder(named)), "already gone")
+
+        // Finder's `.DS_Store` alone doesn't count as work.
+        let finder = try XCTUnwrap(AereProjects.threadScratch(for: project))
+        try Data().write(to: finder.appendingPathComponent(".DS_Store"))
+        XCTAssertTrue(AereProjects.removeEmptyThreadScratch(.sameFolder(finder)))
+        XCTAssertFalse(manager.fileExists(atPath: finder.path))
+
+        // A folder with the thread's files stays.
+        let used = try XCTUnwrap(AereProjects.threadScratch(for: project))
+        try Data("notes".utf8).write(to: used.appendingPathComponent("notes.md"))
+        XCTAssertFalse(AereProjects.removeEmptyThreadScratch(.sameFolder(used)))
+        XCTAssertTrue(manager.fileExists(atPath: used.appendingPathComponent("notes.md").path))
+
+        // Never the project's own scratch folder, a folder named otherwise, or one outside a project's scratch folder.
+        let shared = try XCTUnwrap(AereProjects.scratchFolder(for: project))
+        let other = shared.appendingPathComponent("thread-notes", isDirectory: true)
+        try manager.createDirectory(at: other, withIntermediateDirectories: true)
+        let outside = root.appendingPathComponent("thread-abc123", isDirectory: true)
+        try manager.createDirectory(at: outside, withIntermediateDirectories: true)
+        XCTAssertFalse(AereProjects.removeEmptyThreadScratch(.sameFolder(other)))
+        XCTAssertFalse(AereProjects.removeEmptyThreadScratch(.sameFolder(outside)))
+        XCTAssertTrue(manager.fileExists(atPath: other.path))
+        XCTAssertTrue(manager.fileExists(atPath: outside.path))
+        try manager.removeItem(at: other)
+        XCTAssertFalse(AereProjects.removeEmptyThreadScratch(.sameFolder(shared)), "the project's own: not a thread's")
+        XCTAssertTrue(manager.fileExists(atPath: shared.path))
+
+        // A link named like a thread's folder is left alone (and what it points to too).
+        let target = manager.temporaryDirectory.appendingPathComponent("scratch-target-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: target) }
+        let link = shared.appendingPathComponent("thread-0a1b2c", isDirectory: true)
+        try manager.createSymbolicLink(at: link, withDestinationURL: target)
+        XCTAssertFalse(AereProjects.removeEmptyThreadScratch(.sameFolder(link)))
+        XCTAssertTrue(manager.fileExists(atPath: target.path))
+
+        XCTAssertTrue(AereProjects.isThreadScratchName("thread-0a1b2c"))
+        XCTAssertFalse(AereProjects.isThreadScratchName("thread-0A1B2C"))
+        XCTAssertFalse(AereProjects.isThreadScratchName("thread-0a1b2"))
+        XCTAssertFalse(AereProjects.isThreadScratchName("project-0a1b2c"))
+    }
+}
+
+/// (2026-12-18, thread safety PR 2) How a thread's branch check reads, and what the person's fix request asks.
+@MainActor
+final class ProjectThreadMergeUnitTests: AereUnitTestCase {
+    func testACheckReadsInOneLine() {
+        XCTAssertEqual(ProjectThreadMerge.Check(target: "main", ahead: 2, conflicts: []).line, "Merges cleanly into main")
+        XCTAssertEqual(ProjectThreadMerge.Check(target: "main", ahead: 1, conflicts: ["a", "b", "c", "d"]).line,
+                       "Conflicts with main in a, b, c, …")
+        let both = ProjectThreadMerge.Check(target: "dev", ahead: 1, conflicts: [], others: [("t2", ["App.tsx"]), ("t4", ["x", "y"])])
+        XCTAssertEqual(both.line, "Merges cleanly into dev; conflicts with t2 in App.tsx, t4 in x, y")
+        XCTAssertNotEqual(both, ProjectThreadMerge.Check(target: "dev", ahead: 1, conflicts: []), "a new clash counts as a change")
+    }
+
+    func testTheFixRequestNamesTheBranchAndFiles() {
+        let source = ProjectThreadMerge.Source(root: URL(fileURLWithPath: "/tmp/recipes"), branch: "aere/claude-3f2a", label: "t2")
+        XCTAssertEqual(ProjectThreadMerge.fixRequest(source, target: "main", files: ["README.md"]),
+                       "Your branch aere/claude-3f2a conflicts with main in README.md. Merge main into your branch, fix the conflicts, "
+                           + "commit, and report when it merges cleanly.")
+    }
 }

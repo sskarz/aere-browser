@@ -499,6 +499,9 @@ extension AgentPaneE2ETests {
     /// A saved thread from before a relaunch counts too.
     func testAThreadWhosePullRequestMergedIsResolved() async throws {
         let rig = paneRig()
+        // (The threads panel asks for the pull request's mark too: never the real `gh`.)
+        AerePullRequests.testAnswer = { _ in AerePullRequests.Info(state: .merged, title: nil, checkedAt: Date()) }
+        addTeardownBlock { MainActor.assumeIsolated { AerePullRequests.resetForTests() } }
         let (controller, _, space) = try inboxProject("merge-site")
         let thread = try await startPersonThread(controller, space.id, task: "Open the PR")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
@@ -703,22 +706,129 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !recording.currentNotes.contains(asked.identifier) }
         XCTAssertFalse(recording.currentNotes.contains(asked.identifier))
 
-        // Back: one catch-up card in the coordinator chat; the digest goes.
+        // Back: one line in the coordinator chat, with the threads' titles (AI is off); the digest goes.
+        _ = await waitUntil(timeout: 5) { one.phase == .ready && !one.isBusy }
         ProjectInbox.isAppActive = { true }
         ProjectInbox.cameBack()
-        let catchUps = inboxCards(coordinator).filter { if case .catchUp = $0.kind { true } else { false } }
-        XCTAssertEqual(catchUps.count, 1)
-        guard case .catchUp(let lines, let since)? = catchUps.first?.kind else { return XCTFail() }
-        XCTAssertEqual(since, "10m")
-        XCTAssertTrue(lines.contains { $0.hasPrefix("t1 · Piece one started") }, "\(lines)")
-        XCTAssertTrue(lines.contains { $0.hasPrefix("t2 · Piece two finished") }, "\(lines)")
+        XCTAssertEqual(awayLines(coordinator).count, 1)
+        let summary = try XCTUnwrap(awayLines(coordinator).first)
+        XCTAssertEqual(summary.away, "10 min")
+        XCTAssertEqual(Set(summary.parts.map(\.name)), ["t1 · Piece one", "t2 · Piece two"])
+        XCTAssertTrue(summary.parts.allSatisfy { $0.state == .paused && $0.phrase == nil }, summary.text)
         XCTAssertFalse(recording.currentNotes.contains(digest.identifier), "the digest goes on return")
+        XCTAssertEqual(AwaySummaries.pendingCount, 0, "AI is off: the model is never asked")
 
         // A short absence: no card.
         ProjectInbox.wentAway(at: Date().addingTimeInterval(-5))
-        ProjectInbox.noteAway(space.id, "t1 reported: tiny")
+        ProjectInbox.noteAway(space.id, .reported, thread: one, words: "tiny")
         ProjectInbox.cameBack()
-        XCTAssertEqual(inboxCards(coordinator).filter { if case .catchUp = $0.kind { true } else { false } }.count, 1)
+        XCTAssertEqual(awayLines(coordinator).count, 1)
+    }
+
+    /// (#2346) The person never wrote to the project's coordinator: its box shows the line all the same, the newest one only,
+    /// also after it starts again with another agent. With the first message it takes its place among the kept cards.
+    func testAwayLineShowsInACoordinatorsBoxNobodyWroteIn() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try inboxProject("away-box-site")
+        let box = try await paneCoordinator(controller, space.id)
+        XCTAssertTrue(box.isNewCoordinatorBox)
+        let thread = try await startPersonThread(controller, space.id, task: "Tidy the README")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 && ProjectInbox.keptCards(in: space.id).count >= 2 }
+        XCTAssertEqual(ProjectInbox.keptCards(in: space.id).count, 2, "started, and ended without a report")
+        XCTAssertTrue(inboxCards(box).isEmpty)
+        let pane = try XCTUnwrap(controller.agentPaneController.view)
+        XCTAssertTrue(pane.showsEmpty)
+
+        func comeBack(after minutes: Double) {
+            ProjectInbox.wentAway(at: Date().addingTimeInterval(-60 * minutes))
+            ProjectInbox.noteAway(space.id, .reported, thread: thread, words: "Done")
+            ProjectInbox.cameBack()
+        }
+        comeBack(after: 10)
+        comeBack(after: 20)
+        XCTAssertEqual(awayLines(box).map(\.away), ["20 min"], "the newest one only")
+        XCTAssertEqual(inboxCards(box).count, 1, "the other cards wait for the first message")
+        XCTAssertTrue(box.isNewCoordinatorBox, "nobody wrote in it")
+        _ = await waitUntil(timeout: 5) { !pane.showsEmpty && pane.transcript.awayRows.count == 1 }
+        XCTAssertFalse(pane.showsEmpty)
+        XCTAssertEqual(pane.transcript.awayRows.map(\.title), ["New · you were away 20 min"])
+        XCTAssertEqual(pane.composer.placeholder, "What should we work on in away-box-site?")
+
+        // The box starts again, as when another agent is picked: the line is there again.
+        controller.agentPaneController.restartNewChat()
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id).map { $0 !== box && $0.phase == .ready } == true }
+        let next = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        XCTAssertFalse(next === box)
+        XCTAssertEqual(awayLines(next).map(\.away), ["20 min"])
+
+        // The first message: every kept card once, in the order they came, then the message.
+        let kept = ProjectInbox.keptCards(in: space.id).map(\.id)
+        XCTAssertEqual(kept.count, 4)
+        XCTAssertTrue(next.send("What happened?", context: [], contextNames: nil))
+        XCTAssertEqual(inboxCards(next).map(\.id), kept)
+        XCTAssertTrue(ProjectInbox.keptCards(in: space.id).isEmpty)
+        let firstUser = try XCTUnwrap(next.entries.firstIndex { if case .user = $0.kind { true } else { false } })
+        XCTAssertEqual(firstUser, kept.count, "the cards come before the person's message")
+        _ = await waitUntil(timeout: 8) { next.phase == .ready && !next.isBusy }
+    }
+
+    private func awayLines(_ chat: AgentPaneChat) -> [AwaySummary] {
+        inboxCards(chat).compactMap { if case .away(let summary) = $0.kind { summary } else { nil } }
+    }
+
+    /// (2026-12-22) With on-device AI, "While you were away" says what each thread worked on: one small request per thread,
+    /// made while the person is away. How a thread stands is Aere's to say; each phrase opens its thread.
+    func testAwayLineSaysWhatTheThreadsWorkedOn() async throws {
+        _ = paneRig()
+        enableAI()
+        fakeAI.respond(to: .awayPhrase) { request in
+            let asked = request.untrusted.first { $0.label == "first request" }?.text ?? ""
+            if asked.contains("toolbar") { return .json(#"{"phrase": "Redrawing the toolbar icons."}"#) }
+            if asked.contains("footer") { return .json(#"{"phrase": "The agent did some things"}"#) }
+            return .json(#"{"phrase": "fixing the export button"}"#)
+        }
+        let (controller, _, space) = try inboxProject("away-ai-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        ProjectInbox.isAppActive = { false }
+        ProjectInbox.wentAway(at: Date().addingTimeInterval(-600))
+
+        let done = try await startPersonThread(controller, space.id, task: "Redraw the toolbar icons")
+        let vague = try await startPersonThread(controller, space.id, task: "Tidy the footer")
+        _ = await waitUntil(timeout: 8) { [done, vague].allSatisfy { $0.phase == .ready && $0.entries.count >= 2 } }
+        ProjectCoordinator.reported(done, text: "All icons are redrawn.")
+        let busy = try await startPersonThread(controller, space.id, task: "Fix the export button [slow]")
+        _ = await waitUntil(timeout: 8) { busy.isBusy }
+        // Every thread was asked about, each with its own words only, and its answer is in.
+        _ = await waitUntil(timeout: 8) {
+            let asked = self.fakeAI.requests.filter { $0.taskID == AITask.awayPhrase.id }
+            return ["toolbar", "footer", "export"].allSatisfy { word in asked.contains { $0.rendered.contains(word) } } && AwaySummaries.pendingCount == 0
+        }
+        let requests = fakeAI.requests.filter { $0.taskID == AITask.awayPhrase.id }
+        XCTAssertFalse(requests.isEmpty)
+        for request in requests {
+            XCTAssertEqual(request.kind, .automatic)
+            XCTAssertEqual(["toolbar", "footer", "export"].filter { request.rendered.contains($0) }.count, 1, "one thread per request")
+            XCTAssertLessThan(request.estimatedInputTokens, 1500)
+        }
+
+        ProjectInbox.isAppActive = { true }
+        ProjectInbox.cameBack()
+        let summary = try XCTUnwrap(awayLines(coordinator).first)
+        XCTAssertEqual(summary.text, "Reported back after redrawing the toolbar icons. Paused: Tidy the footer. Still fixing the export button.",
+                       "an answer that isn't a phrase leaves the title")
+        XCTAssertEqual(AwaySummaries.pendingCount, 0)
+
+        // On the page: a phrase opens its thread.
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 5) { controller.agentPaneController.view?.transcript.awayRows.isEmpty == false }
+        let row = try XCTUnwrap(controller.agentPaneController.view?.transcript.awayRows.last)
+        row.layoutSubtreeIfNeeded()
+        XCTAssertTrue(row.line.shownText.hasPrefix("Reported back after redrawing the toolbar icons."), row.line.shownText)
+        XCTAssertTrue(try XCTUnwrap(row.line.links.first).accessibilityPerformPress())
+        _ = await waitUntil(timeout: 5) { controller.agentPaneController.panelThread === done }
+        XCTAssertTrue(controller.agentPaneController.panelThread === done)
+        busy.cancel()
+        _ = await waitUntil(timeout: 5) { !busy.isBusy }
     }
 
     /// (Review) A thread whose agent dies mid-turn gets a Failed card and a note; away, a reported turn still digests.
@@ -795,12 +905,13 @@ extension AgentPaneE2ETests {
         row.layoutSubtreeIfNeeded()
         let field = try XCTUnwrap(row.otherField, "an own-answer field")
         XCTAssertEqual(field.identifier?.rawValue, "aere.card.\(entry.id).otherField")
-        XCTAssertEqual(field.placeholderString, "Or your own answer…")
+        XCTAssertEqual(field.placeholderAttributedString?.string, AgentQuestionOwnAnswer.otherPlaceholder)
         XCTAssertNotNil(row.button(for: "choice.0"))
         XCTAssertNotNil(row.button(for: "other"), "Send")
         XCTAssertNotNil(row.button(for: "skip"))
-        XCTAssertGreaterThan(field.frame.width, 100)
-        for button in row.buttons { XCTAssertFalse(button.frame.intersects(field.frame), "\(button.title) clear of the field") }
+        let fieldFrame = row.convert(field.bounds, from: field)
+        XCTAssertGreaterThan(fieldFrame.width, 100)
+        for button in row.buttons { XCTAssertFalse(button.frame.intersects(fieldFrame), "\(button.title) clear of the field") }
         // An empty field sends nothing; words answer the thread's question.
         var sent: [String] = []
         row.onWords = { _, words in sent = words }
@@ -858,7 +969,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(thread.send("[question] again", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 8) { controller.agentPaneController.threadPane?.view?.permissionCard?.request.question != nil }
         window.layoutIfNeeded()
-        let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.permissionCard)
+        let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.questionCard)
         XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.choice.0", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.skip", in: window))
         let field = try XCTUnwrap(paneCard.otherField)

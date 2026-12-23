@@ -1,0 +1,395 @@
+//
+//  ProjectPluginContents.swift
+//  Aere Browser
+//
+//  (Project marketplace, 2026-12-22) What a plugin's folder really has in it, read from its files. A marketplace's words
+//  about a plugin are its maker's; what Aere says it brings, and what it hands to agents, comes from here.
+//
+//  The three agents' plugins have one shape: a manifest (`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, or
+//  Antigravity's `plugin.json`), skills in `skills/`, MCP servers in `.mcp.json` (Antigravity: `mcp_config.json`), and what
+//  only Claude Code reads: commands, agents, hooks, language servers. Nothing in the folder is run to read it. (What only
+//  Antigravity reads, such as its rules and its own `hooks.json`, no agent is given.)
+//
+
+import AereAgentKit
+import Foundation
+
+nonisolated struct ProjectPluginContents: Codable, Equatable, Sendable {
+    struct Skill: Codable, Equatable, Sendable {
+        /// What its folder is called for an agent that is given the skill by itself.
+        var id: String
+        var name: String
+        var summary: String
+        /// From the plugin's folder ("" for a plugin that is one skill).
+        var path: String
+    }
+
+    struct Server: Codable, Equatable, Sendable {
+        var name: String
+        var recipe: ProjectToolRecipe
+    }
+
+    /// What a plugin says about something the person has to give it.
+    struct Ask: Codable, Equatable, Sendable {
+        var title: String
+        var help: String
+    }
+
+    /// Something that runs without anyone asking for it.
+    struct Hook: Codable, Equatable, Sendable {
+        /// Claude Code's name for when ("SessionStart"), or one of these.
+        var event: String
+        /// A program that runs along with every chat (a monitor).
+        static let monitor = "Monitor"
+        /// Code of its own inside Claude Code (a mod).
+        static let module = "Module"
+        static let languageServer = "LanguageServer"
+        /// A skill, command or helper agent with scripts of its own.
+        static let inUse = "InUse"
+        /// Programs an agent's commands find before the Mac's own of that name (`bin`).
+        static let programs = "Programs"
+        var command: String
+    }
+
+    var name: String?
+    var version: String?
+    var skills: [Skill] = []
+    var servers: [Server] = []
+    /// Servers Aere can't start, and why.
+    var unusable: [String: String] = [:]
+    /// By the name of what is asked for, where its maker has words for it.
+    var asks: [String: Ask]?
+    var commands: [String] = []
+    var agents: [String] = []
+    var hooks: [Hook] = []
+    var hasLanguageServers = false
+
+    var isEmpty: Bool { skills.isEmpty && servers.isEmpty && commands.isEmpty && agents.isEmpty && hooks.isEmpty && !hasLanguageServers }
+
+    /// The keys all of its servers need, once each.
+    var keyNames: [String] {
+        var seen: Set<String> = []
+        return servers.flatMap(\.recipe.keyNames).filter { seen.insert($0).inserted }
+    }
+
+    /// Whether the servers that are at what was typed for `name` have an address with it.
+    func isAddress(filledWith keys: [String: String], for name: String) -> Bool {
+        servers.filter { $0.recipe.addressName == name }.allSatisfy { server in
+            let others = Dictionary(uniqueKeysWithValues: server.recipe.keyNames.map { ($0, keys[$0] ?? "x") })
+            return server.recipe.launch(keys: others, places: nil, searchPath: nil) != nil
+        }
+    }
+
+    static let maxServers = 10
+
+    // MARK: Reading
+
+    /// Everything in `folder` an agent would load or run. Throws, in a sentence, when there is a list of it that Aere can't
+    /// read: the person is to see all that would run before they add it. Each list is written again as Aere understood it, so
+    /// that an agent can't read another meaning in it (a name that is there twice, say).
+    /// `isAntigravity`: from its marketplace, whose plugins have files of their own that mean something to it only.
+    static func read(_ folder: URL, isAntigravity: Bool = false) throws -> ProjectPluginContents {
+        let reader = Reader(root: folder, isAntigravity: isAntigravity)
+        // (Google's own for its services: Antigravity fetches their programs and signs them in.)
+        if isAntigravity, reader.list("binaries.json") != nil {
+            throw AgentToolsFailure("It works only in Antigravity, which has programs and a sign-in of its own for it.")
+        }
+        let manifest = manifests.lazy.compactMap { reader.object($0) }.first ?? [:]
+        var contents = ProjectPluginContents()
+        contents.name = (manifest["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        contents.version = (manifest["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        contents.skills = reader.skills(["skills"] + words(manifest["skills"]))
+        contents.commands = reader.texts(["commands"] + words(manifest["commands"]))
+        contents.commands += (manifest["commands"] as? [String: Any] ?? [:]).keys.sorted().filter { !contents.commands.contains($0) }
+        contents.agents = reader.texts(["agents"] + words(manifest["agents"]))
+        let experimental = manifest["experimental"] as? [String: Any] ?? [:]
+        let languages = reader.languageServers(manifest["lspServers"])
+        contents.hooks = reader.hooks(manifest["hooks"]) + reader.monitors(experimental["monitors"] ?? manifest["monitors"]) + languages
+            + reader.ownScripts() + reader.programs()
+        contents.hasLanguageServers = !languages.isEmpty
+        reader.servers(manifest["mcpServers"], into: &contents)
+        if let name = reader.unreadable.first {
+            throw AgentToolsFailure("Aere can’t read \(name) in it, so it can’t show you everything it would run. It wasn’t added.")
+        }
+        try reader.writeAgain()
+        return contents
+    }
+
+    static let manifests = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json"]
+
+    /// "a" or ["a", "b"].
+    private static func words(_ value: Any?) -> [String] { (value as? String).map { [$0] } ?? value as? [String] ?? [] }
+
+    private final class Reader {
+        let root: URL
+        let isAntigravity: Bool
+        private var manager: FileManager { .default }
+        /// Lists that are there and can't be read.
+        private(set) var unreadable: [String] = []
+        private var lists: [URL: Any] = [:]
+
+        init(root: URL, isAntigravity: Bool) {
+            self.root = root
+            self.isAntigravity = isAntigravity
+        }
+
+        /// A place in the plugin; nil for one outside it.
+        func place(_ path: String) -> URL? {
+            ProjectToolRecipe.path(path, in: root.path).map { URL(fileURLWithPath: $0) }
+        }
+
+        /// What is in a list at `path`; nil when there is none.
+        func list(_ path: String) -> Any? {
+            guard let file = place(path), manager.fileExists(atPath: file.path) else { return nil }
+            if let list = lists[file] { return list }
+            guard let data = try? Data(contentsOf: file), let list = try? JSONSerialization.jsonObject(with: data) else {
+                if !unreadable.contains(path) { unreadable.append(path) }
+                return nil
+            }
+            lists[file] = list
+            return list
+        }
+
+        func object(_ path: String) -> [String: Any]? { list(path) as? [String: Any] }
+
+        func writeAgain() throws {
+            for (file, list) in lists {
+                try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file)
+            }
+        }
+
+        /// The objects of `value` (one, a list of them, or files with one), after those in `files`.
+        private func objects(_ files: [String], _ value: Any?) -> [[String: Any]] {
+            var found = files.compactMap(object)
+            for value in value as? [Any] ?? [value as Any] {
+                if let path = value as? String { object(path).map { found.append($0) } }
+                if let object = value as? [String: Any] { found.append(object) }
+            }
+            return found
+        }
+
+        private func isFolder(_ url: URL) -> Bool {
+            var isFolder: ObjCBool = false
+            return manager.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
+        }
+
+        private func names(in folder: URL) -> [String] {
+            ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+        }
+
+        private func path(of url: URL) -> String {
+            String(url.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+
+        // MARK: Skills
+
+        func skills(_ places: [String]) -> [Skill] {
+            var folders: [URL] = []
+            for place in places.compactMap(place) {
+                if manager.fileExists(atPath: place.appendingPathComponent("SKILL.md").path) { folders.append(place) } else {
+                    folders += names(in: place).map { place.appendingPathComponent($0, isDirectory: true) }
+                }
+            }
+            // A plugin that is one skill.
+            if folders.isEmpty { folders = [root] }
+            var skills: [Skill] = []
+            for folder in folders {
+                let words = AgentToolsSkills.frontMatter(folder.appendingPathComponent("SKILL.md")), path = path(of: folder)
+                guard let summary = words.description, !skills.contains(where: { $0.path == path }) else { continue }
+                let name = words.name ?? folder.lastPathComponent, id = ProjectSkills.folderName(name)
+                guard !skills.contains(where: { $0.id == id }) else { continue }
+                skills.append(Skill(id: id, name: name, summary: summary, path: path))
+            }
+            return skills
+        }
+
+        /// The names of the Markdown files in `places` (commands and agents).
+        func texts(_ places: [String]) -> [String] {
+            var found: [String] = []
+            for place in places.compactMap(place) {
+                let files = isFolder(place) ? (manager.enumerator(atPath: place.path)?.compactMap { $0 as? String }.sorted() ?? []) : [place.lastPathComponent]
+                for file in files where file.lowercased().hasSuffix(".md") && !file.lowercased().hasSuffix("readme.md") {
+                    let name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+                    if !found.contains(name) { found.append(name) }
+                }
+            }
+            return found
+        }
+
+        // MARK: Hooks
+
+        func hooks(_ manifest: Any?) -> [Hook] {
+            var found: [Hook] = []
+            func add(_ hook: Hook) { if !found.contains(hook) { found.append(hook) } }
+            // (Antigravity has its own at the top, which only it runs.)
+            for source in objects(isAntigravity ? ["hooks/hooks.json"] : ["hooks/hooks.json", "hooks.json"], manifest) {
+                for path in ProjectPluginContents.words(source["modules"]) { add(Hook(event: Hook.module, command: path)) }
+                let events = source["hooks"] as? [String: Any] ?? source
+                for (event, groups) in events.sorted(by: { $0.key < $1.key }) {
+                    for group in groups as? [[String: Any]] ?? [] {
+                        for hook in group["hooks"] as? [[String: Any]] ?? [group] { add(Hook(event: event, command: line(hook))) }
+                    }
+                }
+            }
+            return found
+        }
+
+        /// What it runs, as in Terminal; one Aere has no words for, as it is written.
+        private func line(_ hook: [String: Any]) -> String {
+            guard let runs = (hook["command"] ?? hook["prompt"] ?? hook["url"]) as? String else {
+                return (try? JSONSerialization.data(withJSONObject: hook, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "?"
+            }
+            return ([runs] + (hook["args"] as? [Any] ?? []).map { AgentToolsDraft.shellQuoted("\($0)") }).joined(separator: " ")
+        }
+
+        /// Programs that run beside every chat.
+        func monitors(_ manifest: Any?) -> [Hook] {
+            var entries = list("monitors/monitors.json") as? [Any] ?? []
+            for value in manifest as? [Any] ?? [manifest as Any] {
+                if let path = value as? String { entries += list(path) as? [Any] ?? [] } else { entries.append(value) }
+            }
+            var found: [Hook] = []
+            for entry in entries.compactMap({ $0 as? [String: Any] }) {
+                let hook = Hook(event: Hook.monitor, command: line(entry))
+                if !found.contains(hook) { found.append(hook) }
+            }
+            return found
+        }
+
+        func languageServers(_ manifest: Any?) -> [Hook] {
+            objects([".lsp.json"], manifest).flatMap { source in
+                ((source["lspServers"] as? [String: Any]) ?? source).sorted { $0.key < $1.key }.compactMap { $0.value as? [String: Any] }
+                    .map { Hook(event: Hook.languageServer, command: line($0)) }
+            }
+        }
+
+        /// Skills, commands and helper agents that say, above their text, that scripts run while they are used.
+        func ownScripts() -> [Hook] {
+            let files = (manager.enumerator(atPath: root.path)?.compactMap { $0 as? String } ?? []).filter { $0.lowercased().hasSuffix(".md") }.sorted()
+            return files.compactMap { path in
+                guard let data = try? Data(contentsOf: root.appendingPathComponent(path)) else { return nil }
+                let lines = String(decoding: data, as: UTF8.self).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                guard lines.first?.trimmingCharacters(in: .whitespaces).hasSuffix("---") == true else { return nil }
+                let top = lines.dropFirst().prefix { !$0.hasPrefix("---") }
+                guard top.contains(where: { $0.range(of: "(^|[{,\\s\"'])hooks[\"']?\\s*:", options: .regularExpression) != nil }) else { return nil }
+                return Hook(event: Hook.inUse, command: path)
+            }
+        }
+
+        func programs() -> [Hook] {
+            guard let bin = place("bin"), isFolder(bin) else { return [] }
+            return names(in: bin).map { Hook(event: Hook.programs, command: $0) }
+        }
+
+        // MARK: Servers
+
+        func servers(_ manifest: Any?, into contents: inout ProjectPluginContents) {
+            let bundles = (manifest as? [Any] ?? [manifest as Any]).compactMap { $0 as? String }.filter { !$0.lowercased().hasSuffix(".json") }
+            for bundle in bundles { contents.unusable[(bundle as NSString).lastPathComponent] = "It’s a bundle, which Aere can’t open." }
+            let others = (manifest as? [Any])?.filter { ($0 as? String).map { !bundles.contains($0) } ?? true } ?? (bundles.isEmpty ? manifest : nil)
+            var sources = objects([".mcp.json", "mcp_config.json"], others)
+            // (Another name for it, which Antigravity takes too.)
+            if isAntigravity, sources.isEmpty { sources = objects(["mcp.json"], nil) }
+            for source in sources {
+                for (name, entry) in ((source["mcpServers"] as? [String: Any]) ?? source).sorted(by: { $0.key < $1.key }) {
+                    guard let entry = entry as? [String: Any], !contents.servers.contains(where: { $0.name == name }) else { continue }
+                    guard contents.servers.count < ProjectPluginContents.maxServers else {
+                        contents.unusable[name] = "It has more than \(ProjectPluginContents.maxServers) servers."
+                        continue
+                    }
+                    switch recipe(entry) {
+                    case .success(var recipe):
+                        var asks = asks(entry)
+                        if isAntigravity, let why = signIn(of: name, in: &recipe, asks: &asks) {
+                            contents.unusable[name] = why
+                            continue
+                        }
+                        // "Log level (default: info)."
+                        let optional = asks.filter { ask in
+                            ask.value.help.lowercased().contains("default: ") && recipe.uses(of: ask.key) > 0
+                                && recipe.uses(of: ask.key) == ProjectToolRecipe(environment: recipe.environment).uses(of: ask.key)
+                        }.keys.sorted()
+                        if !optional.isEmpty { recipe.optional = optional }
+                        contents.servers.append(Server(name: name, recipe: recipe))
+                        if !asks.isEmpty { contents.asks = (contents.asks ?? [:]).merging(asks) { first, _ in first } }
+                    case .failure(let why): contents.unusable[name] = why.message
+                    }
+                }
+            }
+        }
+
+        /// Antigravity's `auth.json`: how it signs in to things. One that gives the server a key of the person's is a key to ask
+        /// for; one with a sign-in made for Antigravity is a reason why the server can't be used.
+        private func signIn(of server: String, in recipe: inout ProjectToolRecipe, asks: inout [String: Ask]) -> String? {
+            let providers = object("auth.json")?["providers"] as? [String: Any] ?? [:]
+            for (_, provider) in providers.sorted(by: { $0.key < $1.key }) {
+                guard let provider = provider as? [String: Any], (provider["mcpServers"] as? [String] ?? []).contains(server) else { continue }
+                let given = (provider["env"] as? [String: String] ?? [:]).filter { $0.value == "{key}" && !$0.key.hasPrefix("AERE_") }.keys
+                    .filter { !ProjectToolRecipe.blanks(in: "${\($0)}").allSatisfy(\.isPlace) }.sorted()
+                guard provider["type"] as? String == "api_key", !recipe.isWeb, !given.isEmpty else { return "It works only in Antigravity, with a sign-in of its own." }
+                for name in given where recipe.environment[name] == nil {
+                    recipe.environment[name] = "${\(name)}"
+                    asks[name] = Ask(title: "", help: Self.line(provider["setupInstructions"], 300))
+                }
+            }
+            return nil
+        }
+
+        private static func line(_ value: Any?, _ limit: Int) -> String {
+            let text = (value as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return text.count > limit ? text.prefix(limit - 1) + "…" : text
+        }
+
+        /// Antigravity's `variables`: [{"name": "N8N_URL", "title": "n8n address", "description": "Copy it from…"}].
+        private func asks(_ entry: [String: Any]) -> [String: Ask] {
+            (entry["variables"] as? [[String: Any]] ?? []).reduce(into: [:]) { asks, ask in
+                guard let name = ask["name"] as? String else { return }
+                asks[name] = Ask(title: Self.line(ask["title"], 60), help: Self.line(ask["description"], 300))
+            }
+        }
+
+        private func recipe(_ entry: [String: Any]) -> Result<ProjectToolRecipe, AgentToolsFailure> {
+            func texts(_ value: Any?) -> [String: String] {
+                (value as? [String: Any] ?? [:]).compactMapValues { $0 as? String ?? ($0 as? NSNumber)?.stringValue }
+            }
+            var recipe = ProjectToolRecipe()
+            let type = (entry["type"] as? String)?.lowercased()
+            if let url = (entry["url"] ?? entry["serverUrl"] ?? entry["httpUrl"]) as? String, entry["command"] == nil {
+                if type == "sse" || type == "ws" { return .failure(.init("It uses a kind of connection Aere can’t make.")) }
+                recipe.url = url
+                recipe.headers = texts(entry["headers"] ?? entry["http_headers"])
+                // (Codex: the name of the variable the key is in.)
+                if let variable = entry["bearer_token_env_var"] as? String { recipe.headers["Authorization"] = "Bearer ${\(variable)}" }
+                // One with a key in its address or its headers can't also be anywhere on the plain web.
+                // (A blank it starts with is a whole address.)
+                var fill = Dictionary(uniqueKeysWithValues: Set(recipe.keyNames).map { ($0, "x") })
+                if url.hasPrefix("${"), let first = ProjectToolRecipe.blanks(in: url).first, first.fallback == nil, !first.isPlace { fill[first.name] = "https://x.example" }
+                let bare = ProjectToolRecipe.filled(url, keys: fill, places: nil)
+                guard let address = URL(string: bare), ProjectToolLaunch.isWebAddress(address), ProjectToolLaunch.mayReach(address), !recipe.hasLogin else {
+                    return .failure(.init("Its address isn’t one Aere can use."))
+                }
+                // ("https://not-setup/mcp")
+                if isAntigravity, let host = address.host(), !host.contains("."), !host.contains(":"), host.lowercased() != "localhost", recipe.addressName == nil {
+                    return .failure(.init("It works only in Antigravity, which sets up its address."))
+                }
+                if entry["authProviderType"] != nil { return .failure(.init("It works only in Antigravity, with its sign-in to Google.")) }
+                return .success(recipe)
+            }
+            guard let command = entry["command"] as? String, !command.isEmpty else { return .failure(.init("It doesn’t say what it runs.")) }
+            if command == "agy-node" { return .failure(.init("It runs on a program that only Antigravity has.")) }
+            recipe.command = command
+            recipe.arguments = entry["args"] as? [String] ?? []
+            recipe.environment = texts(entry["env"]).filter { !$0.key.hasPrefix("AERE_") }
+            recipe.folder = entry["cwd"] as? String
+            if let folder = recipe.folder {
+                // From the plugin's own folder; one from the chat's is left out (see `HelperProjectTool`).
+                recipe.folder = ProjectToolRecipe.inPlugin(folder)
+                if recipe.folder == nil, !folder.hasPrefix("${") { return .failure(.init("It starts in a folder Aere can’t find.")) }
+            } else if recipe.arguments.contains(where: { $0.contains("/") && !$0.hasPrefix("/") && place($0).map { manager.fileExists(atPath: $0.path) && !isFolder($0) } == true }) {
+                // ("node dist/server.js": a file of its own.)
+                recipe.folder = ""
+            }
+            return .success(recipe)
+        }
+    }
+}

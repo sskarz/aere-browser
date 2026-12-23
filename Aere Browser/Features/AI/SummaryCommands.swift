@@ -315,6 +315,7 @@ extension BrowserWindowController {
             if self?.pageAI.summary === session { self?.pageAI.summary = nil }
         }
         pageAI.summary = session
+        noteMove(.summary)
         if let peekCard = peek?.card {
             session.peekCard = peekCard
             peekCard.showSummary(session.card) { [weak self] in self?.dismissSummaryCard() }

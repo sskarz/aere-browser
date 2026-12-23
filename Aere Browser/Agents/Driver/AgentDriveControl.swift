@@ -26,6 +26,8 @@ import Observation
 @MainActor
 enum AgentWaitProbe {
     static var wakeups = 0
+    /// Tests: whether the last action's settle took the quick exit (AgentWaits' settle rule).
+    static var lastSettleWasQuick = false
 }
 
 // MARK: - The guard
@@ -35,6 +37,12 @@ enum AgentDriveGuard {
     /// Tests: called with the checkpoint's name right before each check (a test does the user's press here to land
     /// a take over or Stop exactly between two side effects). Reset in tearDown.
     static var beforeCheck: (@MainActor (String, WebKitTab) -> Void)?
+
+    /// (2026-12-22) Why the agent may not go on with the page the tab shows now, although the call was allowed when it began: an
+    /// app turned it into a checkout (`AgentSafety.pageBlock`). Nil: it may.
+    static var pageBlock: (@MainActor (WebKitTab) -> AgentError?)?
+    /// Where the page isn't checked: before the session asks about a batch's next step, and while only waiting.
+    static let waitingCheckpoints: Set<String> = ["batch.step", "card", "wait"]
 
     static var cancelled: AgentError {
         AgentError(code: .cancelled, message: "The call was cancelled.", nextStep: nil)
@@ -58,6 +66,7 @@ enum AgentDriveGuard {
             throw AgentError(code: .paused, message: "The user has control of this tab.",
                              nextStep: "The user took over this tab; wait until they give it back.")
         }
+        if !waitingCheckpoints.contains(checkpoint), let block = pageBlock?(tab) { throw block }
     }
 }
 

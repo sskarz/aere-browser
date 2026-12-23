@@ -1,0 +1,53 @@
+09:20:01 took /tmp/aere-bench/QUIET
+09:20:01 waiting: xcodebuild (pid 33651), xcodebuild (pid 33690), E2E run aere-e2e-slot-slot28.lock (pid 33523)
+09:20:31 waiting: xcodebuild (pid 33651), xcodebuild (pid 33690), swift-frontend (pid 34906), swift-frontend (pid 34945), swift-frontend (pid 34947), swift-frontend (pid 34949), swift-frontend (pid 34952), swift-frontend (pid 34953), swift-frontend (pid 34956), swift-frontend (pid 34957), swift-frontend (pid 34958), swift-frontend (pid 34963), swift-frontend (pid 34966), swift-frontend (pid 34967), swift-frontend (pid 34970), swift-frontend (pid 34972), swift-frontend (pid 34974), swift-frontend (pid 34975), swift-frontend (pid 34978), swift-frontend (pid 34979), swift-frontend (pid 34982), swift-frontend (pid 34983), swift-frontend (pid 34985), swift-frontend (pid 34998), E2E run aere-e2e-slot-slot28.lock (pid 33523)
+09:21:02 waiting: xcodebuild (pid 33690), swift-frontend (pid 35030), swift-frontend (pid 35104), swift-frontend (pid 35133), swift-frontend (pid 35136), swift-frontend (pid 35141), swift-frontend (pid 35153), swift-frontend (pid 35154), swift-frontend (pid 35157), swift-frontend (pid 35161), swift-frontend (pid 35162), swift-frontend (pid 35179), E2E run aere-e2e-slot-slot28.lock (pid 33523)
+09:21:32 waiting: xcodebuild (pid 35232), xcodebuild (pid 36848), E2E run aere-e2e-slot-slot28.lock (pid 36095)
+09:22:02 waiting: E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:22:32 waiting: xcodebuild (pid 37689), swift-frontend (pid 38253), swift-frontend (pid 38255), swift-frontend (pid 38257), swift-frontend (pid 38258), swift-frontend (pid 38261), swift-frontend (pid 38262), swift-frontend (pid 38265), swift-frontend (pid 38269), swift-frontend (pid 38271), swift-frontend (pid 38273), swift-frontend (pid 38275), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:23:02 waiting: xcodebuild (pid 38571), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:23:32 waiting: xcodebuild (pid 38571), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:24:02 waiting: xcodebuild (pid 40525), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:24:32 waiting: xcodebuild (pid 40525), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:25:02 waiting: xcodebuild (pid 40525), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:25:32 waiting: xcodebuild (pid 40525), E2E run aere-e2e-slot-slot28.lock (pid 37468)
+09:26:02 waiting: xcodebuild (pid 41423), E2E run aere-e2e-slot-slot28.lock (pid 41357)
+09:26:32 waiting: xcodebuild (pid 41423), E2E run aere-e2e-slot-slot28.lock (pid 41357)
+09:27:02 waiting: xcodebuild (pid 41423), E2E run aere-e2e-slot-slot28.lock (pid 41357)
+09:27:32 waiting: xcodebuild (pid 41423), E2E run aere-e2e-slot-slot28.lock (pid 41357)
+09:28:02 waiting: xcodebuild (pid 41423), E2E run aere-e2e-slot-slot28.lock (pid 41357)
+09:28:32 waiting: xcodebuild (pid 43617)
+09:29:02 waiting: xcodebuild (pid 43617), swift-frontend (pid 44171), swift-frontend (pid 44175), swift-frontend (pid 44178), swift-frontend (pid 44180), swift-frontend (pid 44181), swift-frontend (pid 44183), swift-frontend (pid 44186), swift-frontend (pid 44188)
+09:29:32 idle baseline: 30 s with no browser open
+09:30:05    idle power 4.364 W
+09:30:05 == loads round 1: aere
+09:30:05 -> loads r1 aere
+09:31:02       wikipedia first: {"SpeedIndex": 1076, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 73}
+09:31:37       wikipedia repeat: {"SpeedIndex": 1131, "FirstVisualChange": 166, "VisualComplete95": 8341, "syncLagMs": 74}
+09:31:41    INVALID: error: lost the start page after wikipedia: RuntimeError('input key: frontmost app is pid 519, not 44605: input stopped')
+09:31:51 == tabops round 1: aere
+09:31:51 -> tabops r1 aere
+09:34:27       timings (median ms): newtab 177.6 (n=5), newtab-fcp 112.1 (n=5), switch-page 2892.6 (n=10)
+09:34:29    PARTIAL: switch #0: orange never seen; switch #1: green already on screen before the action; switch #2: orange already on screen before the action; switch #3: green already on screen before the action; switch #4: orange already on screen before the action; switch #5: green already on screen before the action; switch #6: orange already on screen before the action; switch #7: green already on screen before the action; switch #8: orange already on screen before the action; switch #9: green already on screen before the action; newwindow #0: recording clock unchecked (no flash seen); newwindow-ui #0: recording clock unchecked (no flash seen); newwindow #1: violet already on screen before the action; newwindow-ui #1: recording clock unchecked (no flash seen); newwindow #2: violet already on screen before the action; newwindow-ui #2: recording clock unchecked (no flash seen); newwindow #3: violet already on screen before the action; newwindow-ui #3: recording clock unchecked (no flash seen); newwindow #4: violet already on screen before the action; newwindow-ui #4: recording clock unchecked (no flash seen)
+09:34:39 released /tmp/aere-bench/QUIET
+# Real-world benchmark summary
+
+Every browser as shipped (its own blocking on). Safari runs in a private window (no extensions; memory-only caches and Advanced Fingerprinting Protection apply there). Loads count only with the recording clock checked (|syncLagMs| <= 100).
+
+Idle Mac power: 4.364 W
+
+## Ardia-comparable rows (median (min–max, n); lower is better)
+
+Launch rows count every launch; new tab, switch and new window count each run's median; memory, idle and power one value per run. Power is the whole Mac above the session's idle baseline (macmon); energy is the browser's own processes (ri_energy). Rows marked x: are cross-checks. – is no measurement (the note says why).
+
+| Row | Aere |
+| --- | --- |
+| New tab → first paint (ms) | 177.6 (177.6–177.6, n=1) |
+| x: new tab, Return → page's own FCP (ms) | 112.1 (112.1–112.1, n=1) |
+| x: ⌘T → new tab shown (ms) | – (never left the screen) |
+| x: tab switch → visibilitychange + 2 rAF (page clock) (ms) | 2892.6 (2892.6–2892.6, n=1) |
+
+## Runs not fully valid
+
+- loads r1 aere : INVALID: error: lost the start page after wikipedia: RuntimeError('input key: frontmost app is pid 519, not 44605: input stopped')
+- tabops r1 aere : PARTIAL: switch #0: orange never seen; switch #1: green already on screen before the action; switch #2: orange already on screen before the action; switch #3: green already on screen before the action; switch #4: orange already on screen before the action; switch #5: green already on screen before the action

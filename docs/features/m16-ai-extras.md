@@ -16,6 +16,7 @@ XCTest host uses `FakeAIEngine` / `FakePageEmbedder`. AI features never wake a t
 | `tidyTitlesAutomatic` | `aere.settings.ai.feature.tidyTitlesAutomatic` / `aere.ai.feature.tidyTitlesAutomatic` | automatic | off |
 | `tidyDownloads` | `aere.settings.ai.feature.tidyDownloads` / `aere.ai.feature.tidyDownloads` | automatic | off |
 | `askTabsHistory` | `aere.settings.ai.feature.askTabsHistory` / `aere.ai.feature.askTabsHistory` | user-started | on |
+| `awaySummary` (2026-12-22, `coordinator-inbox.md` §5) | `aere.settings.ai.feature.awaySummary` / `aere.ai.feature.awaySummary` | automatic | on |
 
 ## Tidy Tab Titles
 
@@ -203,7 +204,8 @@ cached per text (`AnswerVectorCache`, 2,000 max, pruned to the open tabs, writte
 out of budget still fills it for the next key); scores ≥ the embedder's minimum, within 0.12 of the best, ≤ 3. History: full
 text match on the content words + `HistoryVectorIndex.searchScored` (the open tabs' own History rows removed first, so they
 don't crowd the window), filtered to the time window; a question with only a time phrase lists that window's newest pages
-(`historyEntries`, newest first). At most 3 rows: 2 tab rows, then History, then more tab rows if room.
+(`historyEntries`, newest first). (2026-12-21) Without a time phrase, a page
+found only by meaning must share a word of the subject (`MeaningMatch.sharesSubject`). At most 3 rows: 2 tab rows, then History, then more tab rows if room.
 
 **Rows.** New `CommandBarSuggestion.Kind`s `tabAnswer` / `historyAnswer`, raw values = accessibility help `answer.tab` /
 `answer.history`; the row keeps the normal `aere.commandBarResult.N` id. Title = page title; subtitle `Open tab · <Space name>`
@@ -212,8 +214,10 @@ don't crowd the window), filtered to the time window; a question with only a tim
 (a plain History row of the same page is replaced by the answer; an answer for a tab the bar already lists is dropped).
 
 **Ranking.** Answers lead only when the text is a question AND the best answer is confident (tab score ≥ minimum + 40 % of
-the way to 1.0; a History answer found by full text or inside a time window): they go above the commands / address /
-search rows and replace duplicates, and the cursor starts on the first one unless the user already moved it. Otherwise they
+the way to 1.0; a History answer found by full text or inside a time window): they go right under the rows made from the
+typed text (Search, Ask, commands it mentions) and replace duplicates. They never go above the search and never move the
+cursor off it (owner decision 2026-12-21: "do i need to pay for chatgpt to use skydive" has a question's shape, and one
+word shared with an open tab made Return open that tab). Otherwise they
 sit just above the History rows (below address, search, tabs, Spaces, notes). A bare search is never answered, so existing
 rows and their order are untouched.
 

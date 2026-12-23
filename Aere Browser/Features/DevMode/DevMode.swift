@@ -114,7 +114,7 @@ extension AereSettings {
     /// The most answers kept per profile (a page can't grow the list by visiting).
     static let devModeMaxAnswers = 500
 
-    /// Settings ▸ Browsing "Show a developer bar on sites running on this Mac" (default on).
+    /// Settings ▸ Websites & Extensions "Show a developer bar on sites running on this Mac" (default on).
     var devModeEnabled: Bool {
         defaults.object(forKey: Self.devModeEnabledKey) as? Bool ?? true
     }
@@ -204,6 +204,7 @@ extension BrowserWindowController {
         let url = devModeURL
         let active = DevMode.isActive(url: url, profileID: currentSpace.profileID, isIncognito: isIncognito)
         devMode.setActive(active)
+        if active, !AereMoveLog.isUsed(.developer) { noteMove(.developer) }
         rootView.sidebar.setDevMode(active: active, url: url)
     }
 

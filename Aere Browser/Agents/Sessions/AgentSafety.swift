@@ -116,6 +116,14 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// (Lend a tab, review 3) Lent tabs whose last pop-up the gate saw was opened by the person's own click while they
     /// browse (`decide`): the tab it opens is theirs too (`tabDidOpenChild`). Any other pop-up is gated until they use it.
     var personOpenedPopups: Set<UUID> = []
+    /// (2026-12-22) Checkouts the person allowed, by tab, and those for a tab the session is about to open
+    /// (AgentSafety+Checkout.swift).
+    var checkoutPasses: [UUID: AgentCheckoutPass] = [:]
+    var newTabCheckouts: [AgentSessionID: AgentCheckoutPass] = [:]
+    /// (2026-12-22) The addresses a session's `navigate` calls are opening, and the tabs whose main-frame load is one of them: a text
+    /// file there is shown (`showsAsText`).
+    var openingAddresses: [AgentSessionID: [URL]] = [:]
+    var openedLoads: Set<UUID> = []
     /// Sessions the user allowed to use `run` (default none).
     private(set) var runAllowed: Set<AgentSessionID> = []
     /// Tabs adopted as a session's through `tabDidOpenChild` (tests).
@@ -148,6 +156,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             safety.askForNavigation(tab, request, reason: reason, completion: completion)
         }
         AgentNavigationHooks.didDecide = { tab, request, allowed in AgentSafety.shared?.didDecide(tab, request, allowed) }
+        AgentNavigationHooks.showsAsText = { tab, url, type in AgentSafety.shared?.showsAsText(tab, url: url, mimeType: type) ?? false }
+        AgentNavigationHooks.openAsText = { tab, download, response in AgentTextFile.open(download, response: response, in: tab) }
+        AgentNavigationHooks.addressDidChange = { tab in AgentSafety.shared?.addressDidChange(tab) }
+        AgentDriveGuard.pageBlock = { tab in AgentSafety.shared?.pageBlock(tab) }
         AgentNavigationHooks.tabDidOpenChild = { parent, child in AgentSafety.shared?.tabDidOpenChild(parent: parent, child: child) }
         if observer == nil {
             observer = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,
@@ -176,6 +188,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         mainFrameTargets = [:]
         agentMainFrameLoads = []
         personOpenedPopups = []
+        checkoutPasses = [:]
+        newTabCheckouts = [:]
+        openingAddresses = [:]
+        openedLoads = []
         presenter.reset()
         grants.reset()
         strict.reset()
@@ -194,6 +210,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         } else {
             stopPruning()
             presenter.cancelAll()
+            checkoutPasses = [:]
+            newTabCheckouts = [:]
         }
     }
 
@@ -257,7 +275,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     nonisolated static func neededLevel(for tool: AgentTool) -> AgentGrantLevel? {
         switch tool {
         case .read, .find, .wait, .screenshot, .console, .network, .inspect, .scroll: .read
-        case .click, .type, .fill, .select, .key, .run: .act
+        case .click, .hover, .drag, .type, .fill, .select, .key, .run: .act
         // The user-context tools aren't page tools: `page` and `history` are gated by `authorizeUserPage` /
         // `authorizeHistory` (AgentSafety+UserContext.swift), `browser` needs none.
         case .navigate, .tabs, .handoff, .batch, .browser, .page, .history: nil
@@ -307,11 +325,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             AgentSessionManager.shared.takeOver(tab: tab.id)
             return
         }
-        let lent = lentKey(tab)
-        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent,
-                   lentProfileID: lent == nil ? nil : tab.profile.id)
+        grants.add(origin: origin, level: .read, scope: .session, session: session)
         strictRefreshIfNeeded(session)
-        setLease(origin, session: session.id, lentTab: lent)
+        setLease(origin, session: session.id)
         writeAudit(session: session, tool: .navigate, origin: origin, action: "user typed \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
     }
@@ -362,8 +378,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// Makes sure `session` holds `needed` on `origin`, asking with the card when it doesn't. Throws `.notGranted`.
     /// `lentTab` (`lentKey(tab)`, the call is on a tab the person lent): only that lent tab's grants count, the answer is
     /// kept for it, and the card offers no "Always allow".
+    /// (2026-12-22) `checkout`: the page is a shop's checkout, which no grant covers: the card asks about this order, and the
+    /// answer is a pass for `tab` (AgentSafety+Checkout.swift), not a grant.
     func ensure(origin: String, needed: AgentGrantLevel, tab: WebKitTab?, session: any AgentSessionContext,
-                tool: AgentTool, leasing: Bool = false, lentTab: UUID? = nil) async throws -> AgentAuthorization {
+                tool: AgentTool, leasing: Bool = false, lentTab: UUID? = nil, checkout: AgentCheckoutAsk? = nil) async throws -> AgentAuthorization {
         // (Review round, #1651) The task this call belongs to: Stop starts a new one, and a call that was waiting (for
         // the folder, behind another call's card, or on its own card) must not raise a card or record a grant for it.
         let task = session.taskID
@@ -385,6 +403,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         try stillSameTask()
         try stillHoldsTab()
         func satisfied() -> AgentAuthorization? {
+            if let checkout {
+                guard checkout == .onPage, let tab, hasCheckoutPass(tab, session: session.id, level: needed) else { return nil }
+                return AgentAuthorization(origin: origin, level: needed, scope: .once)
+            }
             guard let cover = grants.coverage(origin: origin, needed: needed, session: session, lentTab: lentTab) else { return nil }
             grants.consume(cover, origin: origin, session: session.id, lentTab: lentTab)
             if leasing { setLease(origin, session: session.id, lentTab: lentTab) }
@@ -393,7 +415,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         if let done = satisfied() { return done }
         // One question per (session, origin, level) at a time: concurrent calls that need the same grant wait for the
         // first answer instead of stacking identical cards (a `once` answer is spent by its call, so the next re-asks).
-        let key = "\(session.id.rawValue)|\(lentTab?.uuidString ?? "")|\(origin)|\(needed.rawValue)"
+        let key = "\(session.id.rawValue)|\(lentTab?.uuidString ?? "")|\(origin)|"
+            + (checkout == nil ? needed.rawValue : "checkout \(tab?.id.uuidString ?? "new")")
         while askingKeys.contains(key) {
             await withCheckedContinuation { askWaiters[key, default: []].append($0) }
             if AgentSessionDirectory.session(session.id) == nil {
@@ -410,7 +433,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             waiting.forEach { $0.resume() }
         }
         var questions: [AgentGrantQuestion] = []
-        if AgentOrigin.isHistoryKey(origin) {
+        if checkout != nil {
+            questions.append(.checkout(origin: origin))
+        } else if AgentOrigin.isHistoryKey(origin) {
             questions.append(.history)  // read only: "<Agent> wants to search your history"
         } else if origin.hasPrefix(AgentOrigin.pagePrefix) {
             questions.append(.userPage(origin: AgentOrigin.pageOrigin(ofKey: origin)))  // read only
@@ -434,6 +459,23 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
                            decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
                 throw error
             }
+            if checkout != nil {
+                let allowed = answer != .deny
+                writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
+                           decision: "asked:\(answer.auditWord)", scope: allowed ? .once : nil, profileID: session.profileID)
+                guard allowed else { throw Self.checkoutDenied }
+                if checkout == .onPage {
+                    // The Allow is for the checkout the person saw: not for whatever the tab moved to while the card was up.
+                    guard let tab, let page = pageURL(of: tab), AgentHardBlocks.isCheckout(page), AgentOrigin.string(of: page) == origin else {
+                        throw AgentError(code: .notAllowed, message: "The page left the checkout while the user was asked.",
+                                         nextStep: "Read the page to see where it is.")
+                    }
+                    grantCheckout(origin, tab: tab, session: session.id, page: page)
+                } else {
+                    grantCheckout(origin, tab: tab, session: session.id)
+                }
+                return AgentAuthorization(origin: origin, level: needed, scope: .once)
+            }
             let scope = record(answer, origin: origin, session: session, lentTab: lentTab)
             writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
                        decision: "asked:\(answer.auditWord)", scope: scope, profileID: session.profileID)
@@ -456,6 +498,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         case .download(let origin, _): "card download \(origin)"
         case .history: "card history"
         case .userPage(let origin): "card page \(origin)"
+        case .checkout(let origin): "card checkout \(origin)"
         }
     }
 
@@ -566,6 +609,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     func taskDidEnd(_ session: AgentSessionID) {
         grants.taskDidEnd(session)
+        dropCheckouts(of: session)
         presenter.cancel(session: session)
         leases[session] = nil
         lentLeases[session] = nil
@@ -573,6 +617,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     func sessionDidEnd(_ session: AgentSessionID) {
         grants.sessionDidEnd(session)
+        dropCheckouts(of: session)
+        openingAddresses[session] = nil
         presenter.cancel(session: session)
         strict.sessionDidEnd(session)
         runAllowed.remove(session)
@@ -601,7 +647,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         mainFrameDenials = mainFrameDenials.filter { live.contains($0.key) }
         mainFrameTargets = mainFrameTargets.filter { live.contains($0.key) }
         agentMainFrameLoads = agentMainFrameLoads.filter { live.contains($0) }
+        openedLoads = openedLoads.filter { live.contains($0) }
         personOpenedPopups = personOpenedPopups.filter { live.contains($0) }
+        checkoutPasses = checkoutPasses.filter { live.contains($0.key) }
         gateNotes = gateNotes.filter { key, _ in
             key.split(separator: "|", maxSplits: 1).first.map { liveKeys.contains(String($0)) } ?? false
         }
@@ -652,7 +700,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         strict.reapply(tab, session: session.id, to: controller)
     }
 
-    func tabWasPaused(_ tab: UUID) { presenter.cancel(tab: tab) }
+    func tabWasPaused(_ tab: UUID) {
+        presenter.cancel(tab: tab)
+        AgentTextFile.drop(id: tab)
+    }
 
     /// (Lend a tab, review) The person took `tabID` back from `session` (`AgentSession.takeBack`), or a lent tab closed:
     /// strict mode's list leaves the tab, and the grants of lent tabs no tab of the session is under any more
@@ -661,7 +712,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         if let tab { strict.detach(tab, session: session) }
         mainFrameTargets[tabID] = nil
         agentMainFrameLoads.remove(tabID)
+        openedLoads.remove(tabID)
         personOpenedPopups.remove(tabID)
+        checkoutPasses[tabID] = nil
         grants.keepLentGrants(only: lentTabsInUse, session: session)
         // (Lend a tab, review 2) And its leases: a tab lent again later starts with none.
         lentLeases[session] = lentLeases[session]?.filter { lentTabsInUse.contains($0.key) }
@@ -674,6 +727,13 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         var set = Set(grants.grantedOrigins(session: session, lentTab: lentKey(tab))).union(authorizedOrigins[tab.id] ?? [])
         if let origin = authorization?.origin { set.insert(origin) }
         return set
+    }
+
+    func hasReadGrant(_ origin: String, on tab: WebKitTab, session: any AgentSessionContext) -> Bool {
+        // On a checkout only the person's OK for this order counts.
+        if let page = pageURL(of: tab), AgentHardBlocks.isCheckout(page) { return hasCheckoutPass(tab, session: session.id) }
+        guard let cover = grants.coverage(origin: origin, needed: .read, session: session, lentTab: lentKey(tab)) else { return false }
+        return cover.scope != .once
     }
 
     func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {

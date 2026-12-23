@@ -75,9 +75,11 @@ final class DiaImportE2ETests: AereE2ETestCase {
         XCTAssertEqual(payload.source, "Dia")
         XCTAssertEqual(payload.bookmarkCount, 4, "Chrome fixture: a bar link, two in a folder (a javascript: one dropped), one in Other")
         XCTAssertEqual(payload.history.map(\.url.absoluteString).sorted(),
-                       ["https://bandicoot.example/guide", "https://numbat.example/", "https://quokka.example/facts",
-                        "https://wombat.example/burrows"],
-                       "History: hidden, older than 90 days and non-web entries stay behind")
+                       ["https://ancient.example/", "https://bandicoot.example/guide", "https://numbat.example/",
+                        "https://quokka.example/facts", "https://wombat.example/burrows"],
+                       "History: hidden and non-web entries stay behind; old pages come over (no age limit)")
+        XCTAssertEqual(payload.historyLeftOut, 0)
+        XCTAssertEqual(payload.nonWebBookmarksLeftOut, 1, "the javascript: bookmark is counted, so the summary can say so")
         XCTAssertEqual(payload.spaces.map(\.name), ["Dia tabs"])
         XCTAssertEqual(payload.spaces.first?.pinned.compactMap(\.url?.absoluteString),
                        ["https://dia-one.example/", "https://dia-two.example/"])
@@ -131,7 +133,7 @@ final class DiaImportE2ETests: AereE2ETestCase {
         press("aere.onboarding.browser.dia", in: window)
         press("aere.onboarding.importButton", in: window)
         let status = await waitForImport(controller)
-        XCTAssertTrue(status.hasPrefix("Imported 1 Space with 2 pinned tabs, 4 bookmarks and 4 history entries from Dia"), status)
+        XCTAssertTrue(status.hasPrefix("Imported 1 Space with 2 pinned tabs, 4 bookmarks and 5 history entries from Dia"), status)
 
         let workspace = try XCTUnwrap(AereAppController.shared.workspace)
         let space = try XCTUnwrap(workspace.spaces.first { $0.name == "Dia tabs" })
@@ -145,7 +147,7 @@ final class DiaImportE2ETests: AereE2ETestCase {
         press("aere.onboarding.browser.dia", in: window)
         press("aere.onboarding.importButton", in: window)
         let second = await waitForImport(controller)
-        XCTAssertEqual(second, "Nothing new to import from Dia. Already here: 1 Space, 2 pinned tabs, 4 bookmarks and 4 history entries.")
+        XCTAssertEqual(second, "Nothing new to import from Dia. Already here: 1 Space, 2 pinned tabs, 4 bookmarks and 5 history entries. Left in Dia: 1 bookmark that isn't a web page.")
         let names = workspace.spaces.map(\.name)
         XCTAssertEqual(names.filter { $0 == "Dia tabs" }.count, 1, "The first Space keeps its name: \(names)")
         XCTAssertEqual(Set(names).count, names.count, "Space names stay unique after a second import: \(names)")

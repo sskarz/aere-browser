@@ -20,6 +20,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [sidebar layout](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
 [settings tabs](features/settings-tabs.md) ·
+[Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
+[Tips from Cue](features/tips.md) ·
 [outline corners](features/outline-corners.md)
 
 **Spaces, profiles and the sidebar**
@@ -84,8 +86,9 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [shell](features/shell-2026-12-10.md) ·
 [privacy](features/privacy-2026-12-10.md) ·
 [system](features/system-2026-12-10.md) ·
-[sync design (not built)](features/sync-design.md) ·
+[sync between Macs](features/sync-design.md) ·
 [security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·
+[Report Bug (crash reports to GitHub issues)](features/bug-reports.md) ·
 [reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·
 [apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md) ·
 [M18 agent groundwork: hooks, identity, schema v29](features/m18-agents-groundwork.md) ·
@@ -94,7 +97,14 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [M18 sessions and safety: Agent profile, grants, hard blocks, audit](features/m18-agent-safety.md) ·
 [M18 Settings ▸ Agents, onboarding, credentials](features/m18-agent-settings.md) ·
 [M18 bridge: socket, `aere` helper, MCP, CLI, one-click setup, real agents](features/m18-agent-bridge.md) ·
+[Agents do more with fewer calls: names instead of refs, drag, hover, whole pages in answers](features/agent-reach.md) ·
 [`aere script`: several browser steps in one call, only what the script prints comes back](features/agent-script.md) ·
+[a project's own tools (MCP servers only its chats load)](features/project-tools.md) ·
+[a project's own skills](features/project-skills.md) ·
+[a project's instructions](features/project-instructions.md) ·
+[the marketplace for a project's tools and skills](features/project-marketplace.md) ·
+[signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
+[projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

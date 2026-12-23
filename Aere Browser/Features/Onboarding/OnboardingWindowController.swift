@@ -61,6 +61,8 @@ final class OnboardingRootView: NSView {
     let pointer = OnboardingPointerView(frame: .zero)
     let bar: OnboardingBarView
     let pendingLinkCard: OnboardingNoticeCard
+    /// (Learn Aere) Cue's card on the last page.
+    let cue = CueCardLayer(frame: .zero)
 
     init(bar: OnboardingBarView, pendingLinkCard: OnboardingNoticeCard) {
         self.bar = bar
@@ -75,6 +77,13 @@ final class OnboardingRootView: NSView {
             addSubview(view)
         }
         if let agents = agentsStep?.view { addSubview(agents, positioned: .below, relativeTo: bar) }
+        addSubview(cue)
+        // At the bottom right, over the bar.
+        cue.page = { [weak self] in
+            guard let self else { return .zero }
+            let size = self.cue.cardView?.paperSize ?? .zero
+            return NSRect(x: self.bounds.maxX - size.width - 24, y: self.bounds.maxY - OnboardingStage.barHeight - size.height - 64, width: size.width, height: 0)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -85,6 +94,7 @@ final class OnboardingRootView: NSView {
         super.layout()
         canvas.frame = bounds
         pointer.frame = bounds
+        cue.frame = bounds
         let stage = OnboardingStage(bounds: bounds)
         let panelRect = stage.rect(CGRect(x: 90, y: 136, width: 1020, height: 560))
         importPanel.frame = panelRect
@@ -148,6 +158,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     var tourScenes: [OnboardingScene] { OnboardingScene.allCases.filter { $0 != .agents || includesAgentsStep } }
     /// Next pressed on the agents step: it is connecting (Next waits).
     private(set) var isCommittingAgents = false
+    /// (Learn Aere) Show Me on Cue's card: the five quick moves come after the setup.
+    private(set) var wantsFiveMoves = false
+    private var declinedFiveMoves = false
     var onboardingWindow: OnboardingWindow { window as! OnboardingWindow }
 
     private struct ImportRun {
@@ -362,8 +375,32 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         setHidden(importPanel, !(ready && timeline.scene == .importData))
         setHidden(customizePanel, !(ready && timeline.scene == .customize))
         if let agents = agentsStep?.view { setHidden(agents, !(ready && timeline.scene == .agents)) }
+        syncCue(ready && timeline.scene == .done)
         setHidden(bar, exiting)
         setHidden(rootView.pendingLinkCard, exiting || pendingURLs.isEmpty)
+    }
+
+    /// (Learn Aere) "Five quick moves?" on the last page, once it has settled. It never takes the keyboard: Return still
+    /// starts browsing.
+    private func syncCue(_ isWanted: Bool) {
+        let cue = rootView.cue
+        guard isWanted, !declinedFiveMoves else {
+            if cue.isShowing, !isWanted { cue.clear() }
+            return
+        }
+        guard !cue.isShowing else { return }
+        cue.onGo = { [weak self] in
+            self?.wantsFiveMoves = true
+            self?.finish(.finished)
+        }
+        let later: () -> Void = { [weak self] in
+            self?.declinedFiveMoves = true
+            self?.rootView.cue.leave()
+        }
+        cue.onOther = later
+        cue.onClose = later
+        cue.show(CueCard(title: AereAppController.shared.canPractiseSorting ? "Five quick moves?" : "Four quick moves?", text: "About a minute, in a practice Space. None of your own tabs are touched.",
+                         button: "Show Me", other: "Maybe Later"))
     }
 
     private func setHidden(_ view: NSView, _ hidden: Bool) {
@@ -592,6 +629,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func importBrowser(_ browser: DetectedBrowser, profileID: String?) {
+        // (Import test 2026-12-19) Found while macOS kept its folder private (no profiles then): read them now, so the
+        // folder name and the re-import key match a browser whose profiles were readable from the start.
+        var browser = browser
+        if browser.profiles.isEmpty { browser.profiles = BrowserImporter.profiles(of: browser.kind, at: browser.dataURL) }
         // (K4) One "From Chrome" folder and one set of Spaces per browser profile: the first profile keeps the plain
         // name, another gets its name added ("From Chrome (Work)"), so two profiles never merge into each other.
         let profile = profileID.flatMap { id in browser.profiles.first { $0.id == id } } ?? browser.profiles.first
@@ -599,7 +640,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let folderName = isFirst ? "From \(browser.kind.displayName)"
             : "From \(browser.kind.displayName) (\(String(Workspace.cleanedName(profile?.name ?? "").prefix(30))))"
         runImport(source: browser.kind.displayName, folderName: folderName,
-                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") {
+                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") { [browser] in
             try BrowserImporter.load(browser, profileID: profileID)
         }
     }
@@ -690,7 +731,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
                                    pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, bookmarks: bookmarks,
-                                   history: history)
+                                   history: history, leftOut: Self.leftOut(payload))
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
@@ -700,7 +741,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
     static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
-                        bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts) -> String {
+                        bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts, leftOut: [String] = []) -> String {
         func count(_ n: Int, _ one: String, _ many: String) -> String {
             "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
         }
@@ -725,7 +766,34 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if history.existing > 0 { kept.append(count(history.existing, "history entry", "history entries")) }
         var line = added.isEmpty ? "Nothing new to import from \(source)." : "Imported \(list(added)) from \(source)."
         if !kept.isEmpty { line += " Already here: \(list(kept))." }
+        // (Import test 2026-12-19) What stayed behind is said, never dropped silently.
+        if !leftOut.isEmpty { line += " Left in \(source): \(list(leftOut))." }
         return line
+    }
+
+    /// The parts of `payload` the import left in the other browser, as summary phrases.
+    static func leftOut(_ payload: BrowserImportPayload) -> [String] {
+        func count(_ n: Int, _ one: String, _ many: String) -> String {
+            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
+        }
+        var parts: [String] = []
+        if payload.historyLeftOut > 0 {
+            parts.append(count(payload.historyLeftOut, "older history entry", "older history entries"))
+        }
+        if payload.bookmarksPastLimit > 0 {
+            parts.append(count(payload.bookmarksPastLimit, "bookmark", "bookmarks")
+                + " past the first \(BrowserImporter.bookmarkLimit.formatted(.number.grouping(.automatic)))")
+        }
+        if payload.nonWebBookmarksLeftOut > 0 {
+            parts.append(count(payload.nonWebBookmarksLeftOut, "bookmark that isn't a web page", "bookmarks that aren't web pages"))
+        }
+        if payload.bookmarksLocked {
+            parts.append("\(payload.olderBookmarksRead ? "newer" : "the") bookmarks (\(payload.source) keeps them encrypted)")
+        }
+        if payload.tabsLocked {
+            parts.append("the open tabs (\(payload.source) keeps them encrypted)")
+        }
+        return parts
     }
 
     private func refreshImportStatus() {

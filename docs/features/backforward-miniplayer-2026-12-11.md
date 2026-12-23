@@ -46,7 +46,7 @@ Now (`BrowserShell/BrowserWindowController+ScreenPresence.swift`):
 - `startFollowingScreenPresence()` (in `init`) observes `NSWorkspace.activeSpaceDidChangeNotification`, `NSApplication.didHide/didUnhide`; `windowDidMiniaturize/Deminiaturize` also call `screenPresenceMayHaveChanged()`. `stopFollowingScreenPresence()` runs in `windowWillClose`.
 - While away, `refreshSelection` passes an empty displayed set to `AutoPictureInPicture`, so a playing unmuted video pops out exactly as on a tab switch; the page card lets go of that tab (`itemsPoppingOutWhileAway` → `container.show(tab: nil)`) because `MiniplayerController.enter` refuses a web view its pane still shows in a window.
 - Back on screen: `container.show(tab: nil)` first, then `refreshSelection()`, so the card re-attaches the web view the miniplayer gave back (#1600's second half, below), and auto PiP closes the miniplayer as it does on returning to a tab.
-- Paused or muted video never pops out; the Settings switch (`aere.media.autoPictureInPicture`) still governs it. Logged at `.notice` (category `media`): "window left the screen" / "window is back on the screen".
+- A paused video, or one the page itself muted, never pops out (one in a tab the person muted does, still muted: the page can't see that mute); the Settings switch (`aere.media.autoPictureInPicture`) still governs it. Logged at `.notice` (category `media`): "window left the screen" / "window is back on the screen".
 
 ## 3. Miniplayer corners (#1601)
 

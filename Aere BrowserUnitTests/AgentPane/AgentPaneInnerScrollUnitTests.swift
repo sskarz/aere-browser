@@ -84,6 +84,10 @@ final class AgentPaneInnerScrollUnitTests: AereUnitTestCase {
         XCTAssertTrue(scroll.keeps(dx: -20, dy: 2), "sideways is the table's own")
         XCTAssertTrue(scroll.keeps(dx: 20, dy: 0), "even at its left edge (a bounce, never a back swipe)")
         XCTAssertFalse(scroll.keeps(dx: 2, dy: -20), "up and down is the chat's")
+        // (2026-12-22) Only a plainly sideways move is the table's: a slanted scroll down the chat isn't.
+        XCTAssertFalse(scroll.keeps(dx: -12, dy: -8), "slanted goes to the chat")
+        XCTAssertFalse(scroll.keeps(dx: -16, dy: -8), "exactly 2:1 is still up and down")
+        XCTAssertTrue(scroll.keeps(dx: -20, dy: -8), "more than 2:1 is sideways")
 
         // Began sideways: the rest of that swipe stays with the table even when it drifts up or down.
         scroll.scrollWheel(with: try wheel(dx: -15, phase: 1))

@@ -1,0 +1,84 @@
+09:53:03 took /tmp/aere-bench/QUIET
+09:53:03 idle baseline: 30 s with no browser open
+09:53:35    idle power 1.639 W
+09:53:35 == loads round 1: aere
+09:53:35 -> loads r1 aere
+09:54:32       wikipedia first: {"SpeedIndex": 1075, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 65}
+09:55:06       wikipedia repeat: {"SpeedIndex": 840, "FirstVisualChange": 166, "VisualComplete95": 8341, "syncLagMs": 96}
+09:55:39       cnn first: {"SpeedIndex": 2025, "FirstVisualChange": 500, "VisualComplete95": 3300, "syncLagMs": 87}
+09:56:12       cnn repeat: {"SpeedIndex": 1607, "FirstVisualChange": 266, "VisualComplete95": 11666, "syncLagMs": 97}
+09:56:40       theverge first: {"SpeedIndex": 334, "FirstVisualChange": 300, "VisualComplete95": 500, "syncLagMs": 78}
+09:57:08       theverge repeat: {"SpeedIndex": 216, "FirstVisualChange": 200, "VisualComplete95": 300, "syncLagMs": 91}
+09:57:36       google first: {"SpeedIndex": 499, "FirstVisualChange": 333, "VisualComplete95": 900, "syncLagMs": 74}
+09:58:03       google repeat: {"SpeedIndex": 230, "FirstVisualChange": 200, "VisualComplete95": 366, "syncLagMs": 108}
+09:58:34       amazon first: {"SpeedIndex": 1661, "FirstVisualChange": 1000, "VisualComplete95": 8341, "syncLagMs": 87}
+09:59:05       amazon repeat: {"SpeedIndex": 1523, "FirstVisualChange": 866, "VisualComplete95": 8333, "syncLagMs": 92}
+09:59:33       reddit first: {"SpeedIndex": 593, "FirstVisualChange": 501, "VisualComplete95": 1136, "syncLagMs": 86}
+10:00:02       reddit repeat: {"SpeedIndex": 507, "FirstVisualChange": 333, "VisualComplete95": 800, "syncLagMs": 61}
+10:00:29       youtube first: {"SpeedIndex": 1091, "FirstVisualChange": 433, "VisualComplete95": 1133, "syncLagMs": 73}
+10:00:57       youtube repeat: {"SpeedIndex": 543, "FirstVisualChange": 500, "VisualComplete95": 600, "syncLagMs": 102}
+10:01:30       maps first: {"SpeedIndex": 1151, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 74}
+10:02:03       maps repeat: {"SpeedIndex": 1115, "FirstVisualChange": 400, "VisualComplete95": 8333, "syncLagMs": 81}
+10:02:31       github first: {"SpeedIndex": 1226, "FirstVisualChange": 1200, "VisualComplete95": 1500, "syncLagMs": 83}
+10:03:00       github repeat: {"SpeedIndex": 239, "FirstVisualChange": 200, "VisualComplete95": 366, "syncLagMs": 107}
+10:03:29       airbnb first: {"SpeedIndex": 1380, "FirstVisualChange": 734, "VisualComplete95": 2202, "syncLagMs": 91}
+10:03:58       airbnb repeat: {"SpeedIndex": 1477, "FirstVisualChange": 900, "VisualComplete95": 2035, "syncLagMs": 114}
+10:04:06    PARTIAL: google repeat: recording clock off by 108 ms; youtube repeat: recording clock off by 102 ms; github repeat: recording clock off by 107 ms; airbnb repeat: recording clock off by 114 ms
+10:04:16 == tabops round 1: aere
+10:04:16 -> tabops r1 aere
+10:06:52       timings (median ms): newtab 159.1 (n=5), newtab-fcp 101.4 (n=5), switch-page 2915.75 (n=10)
+10:06:54    PARTIAL: switch #0: orange never seen; switch #1: green already on screen before the action; switch #2: orange already on screen before the action; switch #3: green already on screen before the action; switch #4: orange already on screen before the action; switch #5: green already on screen before the action; switch #6: orange already on screen before the action; switch #7: green already on screen before the action; switch #8: orange already on screen before the action; switch #9: green already on screen before the action; newwindow #0: recording clock unchecked (no flash seen); newwindow-ui #0: recording clock unchecked (no flash seen); newwindow #1: violet already on screen before the action; newwindow-ui #1: recording clock unchecked (no flash seen); newwindow #2: violet already on screen before the action; newwindow-ui #2: recording clock unchecked (no flash seen); newwindow #3: violet already on screen before the action; newwindow-ui #3: recording clock unchecked (no flash seen); newwindow #4: violet already on screen before the action; newwindow-ui #4: recording clock unchecked (no flash seen)
+10:07:04 released /tmp/aere-bench/QUIET
+# Real-world benchmark summary
+
+Every browser as shipped (its own blocking on). Safari runs in a private window (no extensions; memory-only caches and Advanced Fingerprinting Protection apply there). Loads count only with the recording clock checked (|syncLagMs| <= 100).
+
+Idle Mac power: 1.639 W
+
+## Page loads, first visit: Speed Index (ms, median over sites and rounds; lower is better)
+
+| Site | Aere |
+| --- | --- |
+| wikipedia | 1075 |
+| cnn | 2025 |
+| theverge | 334 |
+| google | 499 |
+| amazon | 1661 |
+| reddit | 593 |
+| youtube | 1091 |
+| maps | 1151 |
+| github | 1226 |
+| airbnb | 1380 |
+| all sites | 1121 (334–2025) |
+
+## Page loads, repeat visit: Speed Index (ms, median over sites and rounds; lower is better)
+
+| Site | Aere |
+| --- | --- |
+| wikipedia | 840 |
+| cnn | 1607 |
+| theverge | 216 |
+| google | n/a |
+| amazon | 1523 |
+| reddit | 507 |
+| youtube | n/a |
+| maps | 1115 |
+| github | n/a |
+| airbnb | n/a |
+| all sites | 977.5 (216–1607) |
+
+## Ardia-comparable rows (median (min–max, n); lower is better)
+
+Launch rows count every launch; new tab, switch and new window count each run's median; memory, idle and power one value per run. Power is the whole Mac above the session's idle baseline (macmon); energy is the browser's own processes (ri_energy). Rows marked x: are cross-checks. – is no measurement (the note says why).
+
+| Row | Aere |
+| --- | --- |
+| New tab → first paint (ms) | 159.1 (159.1–159.1, n=1) |
+| x: new tab, Return → page's own FCP (ms) | 101.4 (101.4–101.4, n=1) |
+| x: ⌘T → new tab shown (ms) | – (never left the screen) |
+| x: tab switch → visibilitychange + 2 rAF (page clock) (ms) | 2915.8 (2915.8–2915.8, n=1) |
+
+## Runs not fully valid
+
+- loads r1 aere : PARTIAL: google repeat: recording clock off by 108 ms; youtube repeat: recording clock off by 102 ms; github repeat: recording clock off by 107 ms; airbnb repeat: recording clock off by 114 ms
+- tabops r1 aere : PARTIAL: switch #0: orange never seen; switch #1: green already on screen before the action; switch #2: orange already on screen before the action; switch #3: green already on screen before the action; switch #4: orange already on screen before the action; switch #5: green already on screen before the action

@@ -2,7 +2,7 @@
 //  TabSleepSetting.swift
 //  Aere Browser
 //
-//  (Dog-ear, 2026-12-18) Settings ▸ Browsing ▸ "Put unused tabs to sleep": Sooner, Normally (the default), Later or
+//  (Dog-ear, 2026-12-18) Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep": Sooner, Normally (the default), Later or
 //  Never. Aere's name for it is Dog-ear: like folding a page corner, a sleeping tab lets go of its memory and its
 //  share of the battery, and opens right where you left off (page, back / forward and scroll position).
 //

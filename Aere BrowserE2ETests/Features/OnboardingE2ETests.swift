@@ -121,6 +121,47 @@ final class OnboardingE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (Learn Aere, 2026-12-21) Cue's card on the last page: Maybe Later puts it away for good and the setup ends as before;
+    /// Show Me ends the setup and starts the five quick moves over the person's own window.
+    func testTheLastPageOffersTheFiveQuickMovesOnce() async throws {
+        defer { try? removeFakeBrowserHomes() }
+        func lastPage() throws -> (OnboardingWindowController, NSWindow) {
+            let controller = try launchOnboarding(), window = try onboardingWindow(controller)
+            settle(controller)
+            for scene in controller.tourScenes.dropFirst() {
+                XCTAssertFalse(controller.rootView.cue.isShowing, "Not before the last page (\(scene.id))")
+                press("aere.onboarding.nextButton", in: window)
+                settle(controller)
+            }
+            XCTAssertEqual(controller.timeline.scene, .done)
+            window.layoutIfNeeded()
+            return (controller, window)
+        }
+
+        var (controller, window) = try lastPage()
+        let cue = controller.rootView.cue
+        XCTAssertEqual(cue.card?.title, "Five quick moves?")
+        XCTAssertTrue(cue.bounds.contains(cue.paperFrame), "\(cue.paperFrame) in \(cue.bounds)")
+        XCTAssertFalse(cue.paperFrame.intersects(cue.convert(controller.bar.bounds, from: controller.bar)), "Never over Start Browsing")
+        saveSnapshot(window: window, "learn-onboarding-hello")
+        press("aere.cueCard.other", in: window)
+        let gone = await waitUntil { !cue.isShowing }
+        XCTAssertTrue(gone)
+        settle(controller)
+        XCTAssertFalse(cue.isShowing, "Asked once")
+        press("aere.onboarding.nextButton", in: window)
+        _ = try await completeExit(controller)
+        XCTAssertFalse(controller.wantsFiveMoves)
+        XCTAssertFalse(app.browserControllers.contains { $0.workspace.isPractice })
+
+        (controller, window) = try lastPage()
+        press("aere.cueCard.go", in: window)
+        _ = try await completeExit(controller)
+        let started = await waitUntil { self.app.browserControllers.contains { $0.workspace.isPractice } }
+        XCTAssertTrue(started, "Show Me starts the five moves")
+        XCTAssertEqual(app.browserControllers.count { !$0.workspace.isPractice }, 1, "Their own window is there too")
+    }
+
     /// Runs every old class's teardown once more: a failed assertion aborts the test before the scenario's `defer`.
     override func tearDownWithError() throws {
         try? removeFakeBrowserHomes()
@@ -392,7 +433,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
                        ["aere.onboarding.importProfile.0", "aere.onboarding.importProfile.1"])
         press("aere.onboarding.importButton", in: window)
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 4 bookmarks and 4 history entries from Chrome.")
+        XCTAssertEqual(status, "Imported 4 bookmarks and 5 history entries from Chrome. Left in Chrome: 1 bookmark that isn't a web page.")
         saveSnapshot(window: window, "m8-import-chrome-done")
 
         let space = controller.targetSpace
@@ -421,7 +462,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         // History lands in the history table: the Command Bar finds it.
         let store = try XCTUnwrap(AereAppController.shared.store)
         let historyCount = await store.historyCount(profileID: space.profileID)
-        XCTAssertEqual(historyCount, 4)
+        XCTAssertEqual(historyCount, 5, "History has no age limit: the 120-day-old page comes over too")
         controller.skip()
         let browser = try await completeExit(controller)
         browser.showCommandBar(.newTab)
@@ -539,7 +580,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         press("aere.onboarding.importFileButton", in: window)
         XCTAssertTrue(asked, "The open panel is answered by the test hook, never shown")
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 3 bookmarks from exported-bookmarks.html.")
+        XCTAssertEqual(status, "Imported 3 bookmarks from exported-bookmarks.html. Left in exported-bookmarks.html: 1 bookmark that isn't a web page.")
         let space = controller.targetSpace
         let folder = try XCTUnwrap(pinnedFolder("Imported Bookmarks", in: space))
         XCTAssertEqual(pinnedTitles(in: space, parent: folder.id), ["Trips & Plans", "Possum <3"])
@@ -740,7 +781,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         pane.layoutSubtreeIfNeeded()
         try choose("aere.settings.searchEngine.kagi", inPicker: "aere.settings.searchEngine", in: settingsWindow)
         XCTAssertEqual(AereSettings.shared.searchEngine, .kagi)
-        XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, "kagi")
+        XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, SearchEngine.kagi.displayName)
         let workspace = try XCTUnwrap(AereAppController.shared.workspace)
         press("aere.settings.contentBlockingToggle", in: settingsWindow)
         XCTAssertFalse(workspace.contentBlocking.isEnabled(inSpace: browser.currentSpaceID))

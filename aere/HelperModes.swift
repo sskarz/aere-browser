@@ -94,8 +94,10 @@ nonisolated enum HelperMCP {
         }
     }
 
-    /// A minimal MCP server that only says why Aere's tools aren't there.
-    static func fallback(_ reason: String) -> Never {
+    /// A minimal MCP server that only says why Aere's tools aren't there. (Project tools) `tool`: the same for a project's
+    /// tool that can't start, so a broken tool never stops a chat; `aereProblem` tells Aere's own "Check" that nothing
+    /// else is behind it.
+    static func fallback(_ reason: String, tool: String? = nil) -> Never {
         FileHandle.standardError.write(Data("aere: \(reason)\n".utf8))
         let reader = HelperLineReader(fd: STDIN_FILENO)
         while let line = reader.nextLine(limit: 8 * 1024 * 1024) {
@@ -109,12 +111,14 @@ nonisolated enum HelperMCP {
                 let params = message["params"] as? [String: Any] ?? [:]
                 let asked = params["protocolVersion"] as? String
                 let version = asked.flatMap { HelperText.protocolVersions.contains($0) ? $0 : nil } ?? HelperText.protocolVersions[0]
-                respond(["jsonrpc": "2.0", "id": id, "result": [
+                var result: [String: Any] = [
                     "protocolVersion": version,
                     "capabilities": ["tools": ["listChanged": false]],
-                    "serverInfo": ["name": "aere", "version": "helper"],
-                    "instructions": HelperText.instructions + " " + reason,
-                ] as [String: Any]])
+                    "serverInfo": ["name": tool ?? "aere", "version": "helper"],
+                    "instructions": tool == nil ? HelperText.instructions + " " + reason : reason,
+                ]
+                if tool != nil { result[ProjectToolLaunch.problemKey] = reason }
+                respond(["jsonrpc": "2.0", "id": id, "result": result])
             case "ping":
                 respond(["jsonrpc": "2.0", "id": id, "result": [:] as [String: Any]])
             case "tools/list":

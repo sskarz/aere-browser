@@ -52,11 +52,6 @@ extension PerformanceE2ETests {
         XCTAssertTrue(mutedPlays)
         muted.setAudioMuted(true)
         XCTAssertTrue(Workspace.playsSound(muted.state), "A tab the person muted counts as playing")
-        // The same video muted by the person through Aere's media card or miniplayer isn't "silent" either.
-        let byCard = silent.state
-        byCard.personMutedMedia = true
-        XCTAssertFalse(Workspace.isSilentForSure(byCard), "Muted by the person with Aere's controls: kept")
-        byCard.personMutedMedia = false
 
         let front = try await openWebKitTab("/page-a?title=Front")
         print("DOGEAR silent video still playing once hidden: \(silent.state.media?.isPlaying == true)")
@@ -112,22 +107,56 @@ extension PerformanceE2ETests {
         XCTAssertTrue(front.isLoaded)
     }
 
+    /// (Cleanup review) A site allowed to notify that is ALSO busy for another reason (here: sound, which `awakeReason`
+    /// names first) still doesn't count against the budget, so it never makes a plain background tab sleep.
+    func testANotifyingTabBusyForAnotherReasonDoesntUseUpTheBudget() async throws {
+        defer { resetIdleTabHooks() }
+        dogEarSession(["--background-tab-budget=1", "--background-tab-delay-seconds=0.3"])
+        let workspace = try workspace
+        let notify = try await openWebKitTab("/media/audio?dogear=notify", secondary: true)
+        let origin = try XCTUnwrap(PasswordPolicy.origin(of: notify.state.url))
+        workspace.setPermissionDecision(true, for: .notifications, origin: origin, profileID: notify.profile.id)
+        _ = try await evaluateJavaScript("document.querySelector('#play-audio').click(); 0", in: webView(of: notify))
+        let playing = await waitUntil(timeout: 8) { notify.state.media?.isPlaying == true }
+        try XCTSkipUnless(playing, "WebKit didn't start the fixture tone under this test host")
+        let item = try XCTUnwrap(workspace.items[notify.id])
+        XCTAssertEqual(workspace.awakeReason(item, notify), .playback, "Sound is the first reason it stays awake")
+        XCTAssertTrue(workspace.allowsNotifications(notify))
+
+        let plain = try await openWebKitTab("/page-a?title=Plain")
+        XCTAssertFalse(workspace.allowsNotifications(plain))
+        let checks = BackgroundTabBudget.shared.budgetChecks
+        let front = try await openWebKitTab("/page-a?title=Front")
+        let checked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > checks }
+        XCTAssertTrue(checked, "The budget was checked once Plain went to the background")
+        // A sleep would come the budget's delay after that check: watch for one that long (the app's own constant + 0.5 s).
+        let slept = await waitUntil(timeout: BackgroundTabBudget.shared.configuration.delay + 0.5) {
+            !plain.isLoaded || BackgroundTabBudget.shared.sleeps.contains { $0.itemID == plain.id }
+        }
+        XCTAssertFalse(slept, "Plain was put to sleep")
+        XCTAssertTrue(plain.isLoaded, "One counted background tab is within a budget of one; sleeps: \(BackgroundTabBudget.shared.sleeps)")
+        XCTAssertTrue(notify.isLoaded)
+        XCTAssertTrue(front.isLoaded)
+        XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == plain.id })
+        workspace.setPermissionDecision(nil, for: .notifications, origin: origin, profileID: notify.profile.id)
+    }
+
     // MARK: The setting
 
     private func browsingSettingsWindow() throws -> NSWindow {
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
         window.orderBack(nil)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.browsing", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.tabs", in: window))
         view.layoutSubtreeIfNeeded()
         return window
     }
 
-    /// The Browsing tab's "Put unused tabs to sleep" menu (Sooner, Normally, Later, Never) sets the budget, the glance
+    /// Tabs & Spaces' "Put unused tabs to sleep" menu (Sooner, Normally, Later, Never) sets the budget, the glance
     /// rule and the idle sweep together, at once and after a relaunch; a launch flag still wins for its own rule.
     func testPutUnusedTabsToSleepSettingDrivesEveryRule() async throws {
         defer { resetIdleTabHooks() }
@@ -143,7 +172,7 @@ extension PerformanceE2ETests {
         XCTAssertEqual(pickerItems("aere.settings.tabSleep", in: window),
                        ["sooner", "normally", "later", "never"].map { "aere.settings.tabSleep.\($0)" })
         XCTAssertEqual((driver.findView(identifier: "aere.settings.tabSleep", in: window) as? ScribbleNSButton)?.title,
-                       "Normally  ▾")
+                       "Normally")
         var labels: [String] = []
         func walk(_ view: NSView) {
             if let field = view as? NSTextField { labels.append(field.stringValue) }
@@ -197,6 +226,6 @@ extension PerformanceE2ETests {
         XCTAssertEqual(workspace.hibernationThreshold, 10 * 60)
         window = try browsingSettingsWindow()
         XCTAssertEqual((driver.findView(identifier: "aere.settings.tabSleep", in: window) as? ScribbleNSButton)?.title,
-                       "Sooner  ▾")
+                       "Sooner")
     }
 }

@@ -57,6 +57,18 @@ final class AgentInkwellButton: FlippedDrawnView {
     /// Just the ring, for a header with no room for the words (they stay the accessibility value).
     static let compactWidth: CGFloat = 24
     var isCompact = false { didSet { if isCompact != oldValue { needsDisplay = true } } }
+    /// (Roomier project page) No pill round it: the ring and its words sit right on the header, tinted under the pointer.
+    var isQuiet = false { didSet { if isQuiet != oldValue { needsDisplay = true } } }
+    private var hovering = false { didSet { if hovering != oldValue, isQuiet { needsDisplay = true } } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -71,13 +83,17 @@ final class AgentInkwellButton: FlippedDrawnView {
         let tone = AgentInkwell.tone(fraction ?? 0)
         let ink = tone.resolved(dark: dark)
         let face = bounds.insetBy(dx: 1, dy: 1)
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: false).cgPath)
-        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-        ctx.fillPath()
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-        ctx.setLineWidth(1.2)
-        ctx.strokePath()
+        if !isQuiet || hovering {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: false).cgPath)
+            ctx.setFillColor((isQuiet ? AereTheme.Swatch.hover : AereTheme.Swatch.card).cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        if !isQuiet {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: face.height / 2, seed: 29, wobble: 0.4, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(1.2)
+            ctx.strokePath()
+        }
         // The ring: faint all round, inked as far as the context is full (clockwise from the top).
         let ring = CGRect(x: isCompact ? bounds.midX - 7.5 : 6, y: bounds.midY - 7.5, width: 15, height: 15).insetBy(dx: 1.3, dy: 1.3)
         ctx.setLineWidth(2.4)
@@ -104,6 +120,7 @@ final class AgentInkwellButton: FlippedDrawnView {
 enum AgentInkwell {
     static let detailsID = "aere.agentPane.usage.details"
     static let contextCommandID = "aere.agentPane.usage.contextCommand"
+    static let updateAgentID = "aere.agentPane.usage.updateAgent"
 
     /// The agent reported something the ring and its menu can show.
     static func hasSomethingToShow(_ usage: AgentChatUsage) -> Bool {
@@ -217,7 +234,11 @@ enum AgentInkwell {
     }
 
     /// The Inkwell menu's rows. `details`: the advanced part is open. `offersContextCommand`: the agent lists `/context`.
-    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, offersContextCommand: Bool, now: Date = Date()) -> [AgentPaneMenuItem] {
+    /// `tooOldForLimits`: the agent's version (or "" when unknown) is too old to report plan limits a newer one does
+    /// (Antigravity before 1.5.31): the menu says so and offers to update it instead of saying it reports none.
+    /// `updateNote`: an update started from here runs or ran ("Updating Antigravity…"): said instead of the offer.
+    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, offersContextCommand: Bool, tooOldForLimits: String? = nil,
+                      updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
             items.append(.heading("Context"))
@@ -238,7 +259,15 @@ enum AgentInkwell {
             items.append(.heading("Spent"))
             items.append(.meter("aere.agentPane.usage.cost", "This chat", value: money(cost, currency: usage.costCurrency), fraction: nil, tone: .ink))
         }
-        if !usage.hasLimits {
+        if !usage.hasLimits, let old = tooOldForLimits {
+            let which = old.isEmpty ? "This version of \(agent)" : "\(agent) \(old)"
+            items.append(.note("\(which) doesn't report plan limits. A newer one does."))
+            if let updateNote {
+                items.append(.note(updateNote))
+            } else {
+                items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)", detail: "Gets its newest version"))
+            }
+        } else if !usage.hasLimits {
             items.append(.note("\(agent) doesn't report plan limits, so none are shown."))
         }
         let hasDetails = usage.lastTurn != nil || usage.chatTotal != nil || (usage.cost != nil && usage.isSubscription == true)

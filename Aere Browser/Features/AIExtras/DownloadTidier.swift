@@ -129,6 +129,8 @@ final class DownloadTidier {
         let name = DownloadNaming.filename(base: base, originalName: inputs.originalName)
         // An extension too long to leave room for any name: leave the file alone rather than cut the extension.
         guard name.utf8.count <= DownloadNaming.maxFilenameBytes else { return finish(item, .invalidName) }
-        finish(item, center.renameFinished(item, to: name, remembersOriginal: true) ? outcome : .renameFailed)
+        let isRenamed = center.renameFinished(item, to: name, remembersOriginal: true)
+        if isRenamed { AereMoveLog.note(.downloads) }
+        finish(item, isRenamed ? outcome : .renameFailed)
     }
 }

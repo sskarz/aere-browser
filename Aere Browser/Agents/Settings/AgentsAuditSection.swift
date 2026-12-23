@@ -58,10 +58,11 @@ final class AgentsAuditSection: AgentsSectionView {
     private var hasLoaded = false
     private var loadedAt: Date?
     private var generation = 0
-    let unavailableLabel = ScribbleLabels.body("The audit log isn't available in this build.", size: 12, swatch: .inkSecondary)
-    let emptyLabel = ScribbleLabels.body("Nothing yet.", size: 12, swatch: .inkSecondary)
+    let unavailableLabel = ScribbleLabels.body("The audit log isn't available in this build.", size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("Nothing yet.", size: 12, swatch: .settingsInkSecondary)
     let statusLabel = AgentsLayout.valueLabel()
-    let filterButton = ScribbleMenuButton(identifier: "aere.settings.agents.auditFilter", title: "All agents")
+    let filterButton = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.auditFilter", title: "All agents",
+                                                       label: "Show the activity of")
     let jsonButton: ScribbleNSButton
     let csvButton: ScribbleNSButton
     let clearButton: ScribbleNSButton
@@ -70,9 +71,9 @@ final class AgentsAuditSection: AgentsSectionView {
     static let loadLimit = 500
 
     init() {
-        jsonButton = ScribbleNSButton.make("Export JSONL", identifier: "aere.settings.agents.auditExportJSON", target: nil, action: nil)
-        csvButton = ScribbleNSButton.make("Export CSV", identifier: "aere.settings.agents.auditExportCSV", target: nil, action: nil)
-        clearButton = ScribbleNSButton.make("Clear all…", identifier: "aere.settings.agents.auditClear", target: nil, action: nil)
+        jsonButton = ScribbleNSButton.flat("Export JSONL", identifier: "aere.settings.agents.auditExportJSON", target: nil, action: nil)
+        csvButton = ScribbleNSButton.flat("Export CSV", identifier: "aere.settings.agents.auditExportCSV", target: nil, action: nil)
+        clearButton = ScribbleNSButton.flat("Clear all…", identifier: "aere.settings.agents.auditClear", target: nil, action: nil)
         super.init(title: "Activity log", identifier: "aere.settings.agents.audit")
         jsonButton.target = self; jsonButton.action = #selector(exportJSON)
         csvButton.target = self; csvButton.action = #selector(exportCSV)
@@ -106,6 +107,8 @@ final class AgentsAuditSection: AgentsSectionView {
         generation += 1
         let mine = generation
         Task { [weak self] in
+            // Switched off before this began: nothing is read while off, and it is read again when they are switched back on.
+            guard self?.agentsOn == true else { self?.loadedAt = nil; return }
             let list = await source.auditEntries(profileID: nil, before: nil, limit: Self.loadLimit)
             guard let self, self.generation == mine, self.agentsOn else { return }
             self.entries = list.sorted { $0.at > $1.at }
@@ -181,7 +184,7 @@ final class AgentsAuditSection: AgentsSectionView {
         filterButton.title = filterAgent ?? "All agents"
         if available {
             for (index, entry) in shown.enumerated() {
-                let label = ScribbleLabels.body(Self.rowText(entry), size: 11.5, swatch: .ink)
+                let label = ScribbleLabels.body(Self.rowText(entry), size: 12, swatch: .ink)
                 label.lineBreakMode = .byTruncatingMiddle
                 AgentsLayout.expose(label, "aere.settings.agents.auditRow.\(index)")
                 addSubview(label)
@@ -260,9 +263,7 @@ final class AgentsAuditSection: AgentsSectionView {
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
+        y += headerBlock(width: width, apply: apply)
         if source == nil {
             let height = AgentsLayout.height(of: unavailableLabel, width: width)
             if apply { unavailableLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }

@@ -23,6 +23,7 @@ extension BrowserWindowController {
 
     /// A row of the Agents side's "Chats": an open chat shows; a recent one reopens.
     func openSidebarChat(_ row: ProjectSectionModel.ChatRow) {
+        leaveRemoteProject()
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
         AereProjects.setOpenProject(nil, in: currentSpace.id)
         switch row.id {

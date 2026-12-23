@@ -67,7 +67,8 @@ enum ProjectMCPTools {
     static let maxAskChoices = 6
 
     /// Whether `kind`'s own question tool reaches Aere as a card (checked 2026-12-14): Claude Code's AskUserQuestion
-    /// comes as an ACP form once Aere offers forms. Codex's request_user_input does too, but only in its Plan mode;
+    /// comes as an ACP form once Aere offers forms. Codex's request_user_input does too, but only in its Plan mode, and
+    /// its request_user_input_async (cards too, 2026-12-22) only with models Codex's own list marks for it;
     /// OpenCode turns its question tool off over ACP; Antigravity and Copilot send none: those get `ask_person`.
     static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool { kind == .claude }
 
@@ -298,6 +299,8 @@ enum ProjectMCPTools {
             }
             ProjectSpaces.addReport(from: chat, text: message)
             if !isDone { await ProjectThreadSafety.recheckHeldWork(of: chat) }
+            // (Thread safety PR 2) Whether its branch merges, read only, without holding up its answer.
+            Task { await ProjectThreadMerge.recheck(chat, andOthers: true) }
             if isDone {
                 // (2026-12-18, thread safety) Done means committed: a copy with uncommitted changes is asked to commit first, once.
                 if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
@@ -341,6 +344,11 @@ enum ProjectMCPTools {
             line += " · \(status.line)"
             if let place = place(of: chat) { line += " · works in \(place)" + ProjectThreadSafety.sharedSuffix(of: chat, in: space, forCoordinator: forCoordinator) }
             if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil { line += " · \(ProjectThreadSafety.uncommittedLine.lowercased())" }
+            // (Thread safety PR 2) What it changed, what Aere noticed, and whether its branch merges.
+            let changed = ProjectThreadEdits.changedFiles(of: chat)
+            if !changed.isEmpty { line += " · changed \(changed.joined(separator: ", "))" }
+            for alert in ProjectThreadEdits.alerts(of: chat.projectKey) { line += " · \(alert)" }
+            if let check = ProjectThreadMerge.check(of: chat.projectKey) { line += " · \(check.line)" }
             // (PR agent commands) Who made it, either way: a thread the person started isn't one the coordinator forgot.
             line += " · " + chat.threadOrigin.listLabel
             if let report = reports.last(where: { $0.chatKey == chat.projectKey }) {
@@ -480,8 +488,9 @@ enum ProjectMCPTools {
         }
         // (Review) A thread's own scratch folder is made only now that it starts.
         guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
-        guard let thread = owner.startChat(choice, workplace: place, project: start, shows: false),
-              let id = ProjectSpaces.threadID(of: thread) else {
+        let started = owner.startChat(choice, workplace: place, project: start, shows: false)
+        if started == nil { AereProjects.removeEmptyThreadScratch(place) }  // (Cleanup review) it didn't start after all
+        guard let thread = started, let id = ProjectSpaces.threadID(of: thread) else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window (it holds \(AgentPaneController.maxChats) at most)."))
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.

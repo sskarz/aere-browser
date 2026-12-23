@@ -85,8 +85,8 @@ workspace with fewer tabs than the budget is untouched.
 | `--glance-visible-seconds=S` | visible total below which a tab is "glanced" | 15 | 15 |
 | `--background-tab-delay-seconds=S` | debounce before the budget check | 1.5 | 1.5 |
 
-They are parsed with `AereLaunchOptions.parse` like the other flags, so they work in Release builds (the benchmark passes
-them with `--aere-args`). Under the XCTest host both rules are off unless a flag is passed, so the existing tests that
+They are parsed with `AereLaunchOptions.parse` like the other test flags: the Dev flavor only (the shipped app ignores
+them). The benchmark's optimized copy is Dev flavor (`build-bench-app.sh`), so it still passes them with `--aere-args`. Under the XCTest host both rules are off unless a flag is passed, so the existing tests that
 open many tabs are unaffected; tests that turn them on reset `BackgroundTabBudget.shared` in `tearDownWithError`
 (`resetIdleTabHooks()`) and `startTestSession` re-reads the flags for every session. The defaults above are the proposal
 the numbers below will confirm or change.
@@ -100,7 +100,7 @@ opens right where you left off). Benchmark report 2026-12-18: with 30 idle real-
 (Ardia 18 s) and woke 307 times/s (Chromium browsers 197–260). Owner (2026-12-18): address it, keep the memory lead,
 don't break audio / video / PiP or tabs people expect alive.
 
-**Settings ▸ Browsing ▸ "Put unused tabs to sleep"** (`TabSleepSetting.swift`, `aere.settings.tabSleep`, key
+**Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep"** (`TabSleepSetting.swift`, `aere.settings.tabSleep`, key
 `aere.tabs.sleepPace`), one choice for all three rules:
 
 | Choice | Budget | Glance (hidden after < 15 s shown) | Idle sweep |
@@ -120,8 +120,8 @@ own `mayUnloadUnderPressure`):
 
 - prompt / HTTP sign-in, password or address banner, an agent's hold, PiP or the miniplayer (as before);
 - **playback** (`Workspace.playsSound`): anything WebKit hears (`_isPlayingAudio`), playing media the page plays unmuted
-  (the media controls follow it), any playing media in a tab the person muted from its row, and a player the person
-  muted with Aere's media card or miniplayer (`TabWebState.personMutedMedia`). **Changed:** a main-frame player muted
+  (the media controls follow it), any playing media in a tab the person muted from its row, Aere's media card or the
+  miniplayer (all three set `TabWebState.isAudioMuted`). **Changed:** a main-frame player muted
   by the page while WebKit hears nothing (`isSilentForSure`, e.g. a muted autoplay preview) no longer keeps a hidden
   tab awake; `WebKitTab.checkCanSleep` lets WebKit's `.playing` through only in that case (playback only inside a
   frame never counts as silent). WebKit keeps answering `.playing` for a muted autoplay video it paused itself in a

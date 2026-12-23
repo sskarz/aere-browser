@@ -93,6 +93,20 @@ final class FirstInkUnitTests: AereUnitTestCase {
         XCTAssertFalse(plays(["--first-ink", "--no-first-ink"]))
     }
 
+    /// (Cleanup review) `--first-ink` / `--no-first-ink` are play-test switches: the shipped (Release) app ignores them.
+    func testFirstInkSwitchesAreDevOnly() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "needs a screen")
+        func plays(_ args: [String], shown: Bool = false, dev: Bool) -> Bool {
+            let options = AereLaunchOptions.parse(arguments: ["Aere"] + args, environment: [:], createDirectories: false)
+            return FirstInkController.shouldPlay(options: options, arguments: ["Aere"] + args, alreadyShown: shown,
+                                                 reduceMotion: false, underTests: false, allowsTestHooks: dev)
+        }
+        XCTAssertTrue(plays(["--first-ink"], shown: true, dev: true))
+        XCTAssertFalse(plays(["--first-ink"], shown: true, dev: false), "Release: --first-ink doesn't force it")
+        XCTAssertFalse(plays(["--no-first-ink"], dev: true))
+        XCTAssertTrue(plays(["--no-first-ink"], dev: false), "Release: --no-first-ink doesn't skip a real first launch")
+    }
+
     /// The overlay is Core Animation layers moved each frame; run one screen's layers through the whole story.
     func testLayersFollowTheStoryAndFoldOntoTheSetupWindow() throws {
         let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)          // global y-down

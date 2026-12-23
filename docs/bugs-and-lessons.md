@@ -6082,3 +6082,217 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentToolsConfigEdit.removing`, `AgentToolsServer.sourceFile`/`sourcePath`, `AgentToolsFiles.offMain`/`replace(_:with:unchangedFrom:)`, `AgentToolsCLI.stopAll`; `ClaudeProjectServers.answers`/`unanswered(inCopy:source:)`/`record`/`ignoreInGit` (the project's `.git/info/exclude`, never the global ignore file); `AgentPaneChat.recheckProjectServerWaits`, `settled`; `AgentPaneCardRow.observeSurroundings`.
 - **Fix / Mitigation:** Each fixed as named; a verification review then added: git only through `AgentWorktrees.gitPath`/`environment` with a time limit, the exclude line appended to the project's `.git/info/exclude` (never the global ignore file), one `ProjectServersRecorder`, a closed sheet lets an add or remove finish (its result shows in the next sheet), a timeout always kills the process group. Lessons: an answer that lets code run counts only from files the person owns (git-ignored or in their home), never from the repository; a text edit of JSONC deletes whole lines only when the member had the line to itself; in this project, file and JSON work in a `nonisolated async` function still runs on main unless it is `@concurrent` or detached.
 - **Verification:** `AgentToolsUnitTests` (JSONC comments, the recorded place, permissions and a changed file, `--` names), `AgentProjectServersUnitTests` (11), `AgentPaneE2ETests.testTheMcpJsonCardTakesTheFirstClick` (guard aged, no sleep), real Claude Code 2.1.345 play-test of the card (first clicks, Use / Don't saved, git status clean).
+
+### 2332. A typed question opened an open tab instead of searching (2026-12-21)
+- **Area:** Command Bar ranking (tab / History answers, pages found by meaning)
+- **Symptom:** "do i need to pay for chatgpt to use skydive" listed two open tabs and a History page above "Search google.com" with the cursor on the first, so Return switched tabs. Under them, "by meaning" rows for unrelated old searches.
+- **Root Cause:** `AnswerQuestion` takes any text starting with "do i", "what", "when"… for a question about the user's own tabs, and one word shared with a tab title made the answer "confident", which put it above everything. The meaning index's scores don't separate related from unrelated pages (wrong pairs up to 0.889, right ones from 0.79), so a long question always found "similar" ones.
+- **Files / Symbols:** `CommandBarSuggestion.suggestions` (`answersStart`, `mentionRank`), `MeaningMatch.sharesSubject`, `TabsHistoryAnswerEngine.answers(for:)`.
+- **Fix / Mitigation:** Owner rule "Search first, except names": only an address, a visited site the text starts, or a command's name sits above the search. Answers go under Search and Ask; a command the text only mentions goes under the search. Pages found by meaning must share a word of the subject. Lesson: a guess about what was meant never takes Return away from what was typed.
+- **Verification:** `CommandBarCommandsUnitTests.testAQuestionIsSearchedFirstAndItsAnswersComeUnderIt`, `testKeywordPlusWordsSearchesFirstWithTheCommandUnderIt`, `CommandBarHistoryUnitTests.testPagesFoundByMeaningMustShareAWordOfTheSubject`, `AIExtrasE2ETests`, `LinksAIE2ETests.testBackfillCommandBarAndHistoryCard`.
+
+### 2334. Agents couldn't see a button inside a heading, or a card that only drags (2026-12-22)
+- **Area:** Agents, the page view (`read`, `find`)
+- **Symptom:** In the benchmark an agent never found the gear button beside an issue's title and failed the task; board cards and spreadsheet cells had no ref, so nothing could be done to them.
+- **Root Cause:** A heading was printed as its text and its children were never visited; refs went only to roles on a list of controls, so an element whose only behaviour is `draggable` or a grid's focus had none.
+- **Files / Symbols:** `AgentSnapshotScript.swift` (`headingParts`, `renderControls`, `isHandle`, `foldHandle`).
+- **Fix / Mitigation:** Controls in a heading are listed under it; draggable and focusable items get a ref. Lesson: when a page view leaves something out to be short, it may leave out text, never something that can be used.
+- **Verification:** `AgentDriverE2ETests.testReadReachesHeadingButtonsCellsAndDraggableCards`.
+
+### 2335. Opening a file's address kept an agent waiting 30 seconds (2026-12-22)
+- **Area:** Agents, `navigate`
+- **Symptom:** Opening a link to a .csv answered only after 30 s, with a timeout that said nothing about a file.
+- **Root Cause:** The load became a download, so the tab never showed a page and never failed; the wait looked only at the tab's loading state.
+- **Files / Symbols:** `AgentSession.waitForNavigation`, `fileInstead`; `AgentGateObserver` (signals the tab on a download).
+- **Fix / Mitigation:** The wait also ends on the gate's download event and says what became of it. The download question is unchanged. Lesson: a wait needs every way its event can end, not only success and failure.
+- **Verification:** `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`.
+
+### 2336. Names for elements, reviewed: a name took a neighbour's button, and a list of steps could reach a checkout (2026-12-22)
+- **Area:** Agents, naming an element instead of using its ref (found in review, never shipped)
+- **Symptom:** "Cancel" in "Order 2" pressed Order 1's Cancel when Order 2 had none; "Send" pressed "Don't send"; a batch whose first step opened `/checkout` could press a button there that its second step only named; a wrong name's error, quoting the page, went into the audit log.
+- **Root Cause:** Part of a name counted as the name, and "in" climbed to any ancestor with the words, the whole list included. A batch is authorized before it runs, and until then a step could only use a ref that already existed; a name made later pages reachable.
+- **Files / Symbols:** `AgentSnapshotScript.swift` (`locateOnce`, `homeFor`, `hasWords`); `AgentSession.naming`, `AgentLateStepCheck`, `AgentNamingFailure`; `AgentDriver.lateNamed`.
+- **Fix / Mitigation:** Whole names only, a row or section of its own, else an error that lists what is close. The page is authorized before it is searched, and a step named late is checked again when it runs. Lesson: whatever turns words into a thing to press must rather fail than pick; and a check made before a list of steps runs covers only what existed then.
+- **Verification:** `AgentDriverE2ETests.testANameNeverTakesSomethingElse`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`.
+
+### 2337. Shopify and Amazon checkouts weren't blocked for agents (2026-12-22)
+- **Area:** Agents, hard-blocked pages (found while making checkouts ask)
+- **Symptom:** "Agents never open a checkout" didn't hold on Shopify shops (`/checkouts/cn/…`) and Amazon (`/gp/buy/…`): with the shop allowed, an agent could go through them.
+- **Root Cause:** The rule was the path segment `/checkout`, matched whole, and nobody had listed how large shops spell theirs.
+- **Files / Symbols:** `AgentHardBlocks.rules`, `isCheckout`.
+- **Fix / Mitigation:** Both are rules now and, like every checkout, ask the person for each order. Lesson: test a protection with the addresses of the biggest real sites, not only with made-up ones.
+- **Verification:** `AgentSafetyUnitTests.testHardBlockedAddresses`, `testCheckoutsAreToldFromOtherPaymentPages`.
+
+### 2338. A checkout's text reached the agent before the person was asked, and a shown CSV couldn't be read (2026-12-22)
+- **Area:** Agents, checkouts and text files (found by the review of the change, before it was merged)
+- **Symptom:** In a shop that opens its checkout without a load, a click's reply carried the checkout page before the card, and after a Deny. One Allow could cover a second order when the app left the checkout and came back. A CSV the site sends as an attachment opened in the tab, but the agent got "not granted" or a script error.
+- **Root Cause:** Permission was checked when a call begins, and an action's reply describes the page as it is at the end. The Allow was only dropped at a load. WebKit sandboxes a document whose response says `Content-Disposition: attachment`, for every script world.
+- **Files / Symbols:** `AgentSafety+Checkout.swift` (`pageBlock`, `addressDidChange`), `AgentDriveGuard`, `AgentDriver.finishAction`, `AgentTextFile`.
+- **Fix / Mitigation:** The page is checked again before each input and before the reply; the pass follows the tab's address; the file's bytes are loaded as plain text. Lesson: a rule about a page must follow the page's address, not only its loads, and must be asked where text leaves, not only where a call enters.
+- **Verification:** `AgentSafetyE2ETests+Checkout`, `AgentSafetyUnitTests.testACheckoutPassCoversOneOrder`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`, `testNavigateReadsACSVExport`.
+### 2340. + in the agent pane beside a page made a thread of the open project (2026-12-22)
+- **Area:** Agents, the pane and projects
+- **Symptom:** With a project once opened on a Space's Agents side, + in the agent pane beside a web page (and "@agent" in the Command Bar) made a thread of that project: in its folder, with its tools and memory, listed on its page. Opening the pane there could also bring the project's coordinator chat up, so an unrelated question went to it.
+- **Root Cause:** A Space remembers its open project whichever side shows (`AereProjects.openProject(in:)`). The pane asked "is a project open?" (`openProject`) where it meant "am I the project's page?". The Space's side alone doesn't answer that either (review): just after a Space switch, or when a second window flips the same Space to Agents, the pane is still beside a web page, and its empty box was swapped for the coordinator or a thread.
+- **Files / Symbols:** `AgentPaneController.currentProject`, `startChat`, `BrowserWindowController.projectInFront`, `refreshWorkplace`, `open`; `startAgentThread`.
+- **Fix / Mitigation:** New chats, their folder and Recent use `currentProject` (nil unless the pane is the desk); the Command Bar's "@agent" uses `projectInFront` (nil on the Tabs side). A pane opened beside a page shows the newest plain chat or a new one, never a project's chat left in it. Lesson: remembered state isn't what is on screen; anything that adds to a project must check the project is what the person is looking at.
+- **Verification:** `AgentPaneE2ETests.testPlusBesideAPageIsAPlainChatWhileAProjectIsOpen`, `testAnEmptyBoxCarriedToAProjectsSpaceNeverBringsItsCoordinatorBesideAPage`, `testAPaneBesideAPageStaysPlainWhenAnotherWindowOpensTheProject`.
+### 2341. An agent's answer ended with an empty code box (2026-12-22)
+- **Area:** Agent pane, Markdown answers (every agent; chats, threads and artifact documents share the parser)
+- **Symptom:** Under an answer: a code box with only "Copy" in it, no language and no text. Above it, half of the prompt the agent had put in a "markdown" box was drawn outside the box as normal text.
+- **Root Cause:** The agent put a Markdown text with a ```` ```json ```` block in it inside a ```` ```markdown ```` block, three backticks for both. Read by the book, the inner block's closing fence ends the outer one, and the outer block's own closing fence then opens a new block that runs to the end: empty. Its label was blank, not "code", because `AgentPaneCodeBlockView.show` skips an empty block (nothing differs from a new view).
+- **Files / Symbols:** `AgentPaneCodeFence` (new, `AgentPaneMarkdown.swift`), `AgentPaneMarkdownParser.parse`, `AgentPaneStreamingMarkdown.openFence`.
+- **Fix / Mitigation:** In a block marked `markdown`, `md`, `mdx`, `text`, `txt`, `plaintext` or nothing, a fence with a language opens a block inside it and the next bare fence closes that one. If the fences don't pair up that way by the end of the finished answer, it is read by the book from that block on, so a stray fence can't swallow the rest (while it streams, it may show in one box until the end). A code block with nothing in it is not drawn. The parser and the streaming pass share one fence reader. Still read by the book: an inner block without a language (its opening fence can't be told from the outer one's end).
+- **Verification:** `AgentPaneCodeFenceUnitTests` (the reported shape, whole and at every streamed prefix), `AgentPaneMarkdownIncrementalUnitTests` (nested fences added).
+### 2342. What was typed to an agent and not sent was gone after a look at the Tabs side (2026-12-22)
+- **Area:** Agents, the pane's chat box
+- **Symptom:** Half a message in an agent chat, ⌘J to the Tabs side and back: the box was empty. The same after the pane's × or another Space. And going from one chat to another in the pane left the words in the box, so they could be sent to the wrong chat.
+- **Root Cause:** Leaving the Agents side puts the pane away and throws its view out (`dismissView`), and the text lived only in that view. The chats go on; nothing kept their words. `select` changed the chat under the box without touching the box. Only the thread pane kept drafts.
+- **Files / Symbols:** `AgentPaneDrafts`, `AgentPaneController.chat` (`didSet`), `draftFollowsChat`, `putDraftBy`, `bringDraftBack`, `closeChat`; `AgentPaneChat.unsentDraft`; `AgentPaneComposerTextView.undoManager`.
+- **Fix / Mitigation:** Words belong to a chat (or to the window's new chat box, or a project's coordinator), not to the view: they are put by when the chat on screen changes or the view goes, and come back with it, from the one place every change of chat passes. A chat whose first message waits for its agent is no longer "new" (`isNewChat`, `isDisposableWhenEmpty`): leaving it used to end it and lose that message. Lesson: state a person typed never lives only in a view that can be thrown away.
+- **Verification:** `AgentPaneE2ETests+Drafts` (every ready agent through ⌘J and back, the new chat box with a file, two chats side by side with ⌘Z, ⌘W / ⇧⌘T, a project's coordinator, ⌘Z between two empty boxes, a first message still waiting for the agent, files behind another chat).
+### 2333. An agent's ⌘Z crashed Aere a moment later, in a timer that had nothing to do with it (2026-12-22)
+- **Area:** Agents, driver (`key`)
+- **Symptom:** Twice in the agent benchmark Aere died with SIGSEGV on the main thread, 1 s and 44 s after an agent pressed Meta+Z in a rich-text editor. Both times inside `MainActor.assumeIsolated`'s executor check (`swift_task_isCurrentExecutorWithFlagsImpl`), under two different timers (the attention marks' caret, a Workspace sweep).
+- **Root Cause:** `AgentInput.press` sent `undo:` / `redo:` to the web view with `NSApp.sendAction`. `WKWebView` implements `selectAll:` but neither of those, so AppKit raised "unrecognized selector". The press runs inside a Swift task: the exception unwound through the task's frames, the run loop caught it and carried on, and the Swift runtime's record of the current executor was left pointing at a dead stack frame. The next check that read it crashed. Two more bugs hid behind it: "Meta+Z" counted its capital as a Shift, so it meant redo; and WebKit gives a ⌘ key the page didn't use back to the app, whose Edit menu ran it on whatever had the keyboard (the user's text).
+- **Files / Symbols:** `AgentInput.parse`, `press`, `claim`, `takeBack`, `runUndo`; `AereWebView.undoManager`, `undo`, `redo`.
+- **Fix / Mitigation:** Undo and redo go through the web view's `undoManager` (where WebKit registers a page's edits), asked only when it can't raise. Each `AereWebView` now has its own: a window's is shared by all its pages and text fields, so one ⌘Z by an agent could have undone what the user typed last (found in review). The user's Edit ▸ Undo in a page uses the same one, so it is per page too; within one page the user's and an agent's edits share a stack. They run when WebKit gives the key back, so an editor that handles ⌘Z itself isn't undone twice, and an agent's ⌘A / ⌘Z stops there instead of reaching the menu. A capital after ⌘ or ⌃ is no Shift. Lesson: never let an Objective-C exception cross a Swift task; a crash in an executor check means something raised earlier, so look for the last caught exception, not at the timer.
+- **Verification:** `AgentDriverE2ETests.testMetaZUndoesAndRedoesInARichTextEditor`, `testMetaZIsNotUndoneTwiceWhenThePageHandlesIt`, `testMetaZUndoesItsOwnPageNotTheLastEditedOne`, `testUnusedCommandKeysStopBeforeTheEditMenu`, `testEditUndoStillUndoesAFocusedPage`, `AgentDriverUnitTests.testShortcutLettersNeedAWrittenShift`, `testRunUndoNeverAsksAManagerThatWouldRaise`. Reproduced on main on the Mac mini (2026-12-22): in the real app an agent's Meta+z raised `NSInvalidArgumentException` in `sendAction`, the key call never returned, and 0.43 s later Aere crashed in the same executor check under a third timer (`SpotlightIndexer.schedule`). In a test host the runtime aborts at once instead (`_swift_task_dealloc_specific`), so a test shows the exception, never the late crash. Still true, on main too: WebKit forgets a page's undo when its tab leaves the window, so ⌘Z does nothing after switching tabs and back, nor for an agent whose page was hosted out of its window in between (the reply still says the key was pressed).
+
+### 2343. Closing a second window left the first one's page blank (2026-12-22)
+- **Area:** Browser shell, two windows on one Space
+- **Symptom:** With two tabs open, ⌘N, ⌘T and a page, ⌘W, then closing that window left the first window's page card blank until another tab was selected (beta 44).
+- **Root Cause:** A tab has one web view. A new window opens on the Space's selected tab, so it takes that page out of the first window's card. When it closed (or showed another tab) the web view was left in no view: nothing told the first window, and its next refresh skipped the tab, because `WebViewHostContainerView.show(tab:)` returns early for the tab it believes it already shows.
+- **Files / Symbols:** `AereWebView.viewDidMoveToSuperview`, `AereAppController.pageMayBeFree(_:)`, `BrowserWindowController.takeBackPage(of:)`, `WebViewHostContainerView.paneMissingPage(of:)`, `TabPaneView.isMissingPage(of:)`, `WebKitTab.isHostedInMiniplayer`.
+- **Fix / Mitigation:** A web view that leaves its last view says so. On the next turn, if it is still in no view (and not in the miniplayer or fullscreen), the front-most window whose card shows its tab puts it back, with the keyboard if nothing else has it. Nor does a window that leaves a playing video pop it out while another window's card shows it (`AutoPictureInPicture.isShownInAnotherWindow`). Known limits: while two windows have the same tab selected, the one without the page stays blank; its pane still listens to the tab, so a new prompt or password offer can move the page over (`TabPaneView.bindNotices`), and the Picture in Picture button takes it. Lesson: a view shared between windows needs someone to hear that it is free; a cached "already shown" is only true while the view is still there.
+- **Verification:** `WindowsE2ETests.testAPageAnotherWindowTookComesBackWhenThatWindowLetsGo` (close, tab switch, Split View, miniplayer, a playing video).
+
+### 2344. Agents' settings could read once more just after agents were switched off (2026-12-22)
+- **Area:** Settings ▸ Agents, the off rule
+- **Symptom:** `AgentSettingsE2ETests/testNothingRunsWhileAgentsAreOff` failed now and then under load: one more `targets()` call after the switch went off. Nothing shows in the app: the late answer was already dropped.
+- **Root Cause:** The connect, sites and activity sections check the switch, then read in a `Task`. A task that starts after the switch went off still read once, because only its answer was checked.
+- **Files / Symbols:** `AgentsConnectSection.reload`, `AgentsSitesSection.reload`, `AgentsAuditSection.reload`.
+- **Fix / Mitigation:** The task checks the switch again as it starts. Lesson: a check before a `Task` says nothing about the moment the task runs.
+- **Verification:** `AgentSettingsE2ETests/testNothingRunsWhileAgentsAreOff`.
+- **Same run, a test's own fault:** `AgentSafetyE2ETests/testCardSpamIsBoundedAndClearedByClosingTheTab` waited for `navigate` on a page that leaves for another site at once. `navigate` doesn't finish while a card about its tab is up (2026-12-18), so when the card came before the page had finished loading, the test sat for 10 minutes on a card nobody answered. It now looks at the cards while the call is open.
+
+### 2345. A video muted in the miniplayer played sound again after a few seconds (2026-12-22)
+- **Area:** Miniplayer and the sidebar media card, tab mute
+- **Symptom:** Mute in the miniplayer held for a few seconds, then the sound came back. While it was muted, the tab's row in the sidebar showed no speaker, and a favorite's tile never had one, so there was no visible way to mute the tab itself.
+- **Root Cause:** Both buttons set the video's own `muted`. That belongs to the page: players such as YouTube's keep their own mute setting and write it back when the quality, an ad or the video changes. The row's speaker uses WebKit's page mute, which the page can't see. A DOM-muted tab is neither audible nor page-muted, so the row hid its speaker.
+- **Files / Symbols:** `MiniplayerController.toggleMute`, `unmuteScript`, `onDidChangeMute`; `BrowserWindowController` (`media.onMute`, `muteDidChange`); `FavoriteTileView.muteButton`, `FavoriteSoundButton`, `ScribbleIconButton.showSound`; `TabWebState.personMutedMedia` (removed: every mute by the person is `isAudioMuted` now).
+- **Fix / Mitigation:** One mute per tab, used by the row, the tile, the media card and the miniplayer. Unmuting also clears the page's own mute, so there is sound. It stays through the next video and page, until unmuted. Lesson: what the person asks of a tab is kept where the page can't write; page state is only a report.
+- **Verification:** `MediaE2ETests.testMiniplayerScribbleHoverHUDAndPlaybackControls` (a page that unmutes its video at once), `testTabMuteAndTheMiniPlayerWithManyAudibleTabs` (the tile's speaker), the mini-player scenario of `MediaE2ETests` (row and card agree).
+
+### 2346. "While you were away" stayed out of sight until the coordinator was written to (2026-12-22)
+- **Area:** A project's page, away mode
+- **Symptom:** In a project whose threads were started by hand, coming back to Aere showed no "New · you were away" line. It came up only after the first message to the coordinator (seen in beta 45).
+- **Root Cause:** `ProjectInbox.post` keeps every card while the coordinator is a box nobody wrote in. That is right for the chips and reports, which are the start of its history, but the away line is only of use at once.
+- **Files / Symbols:** `ProjectInbox.showAwayLine`, `putIn`; `AgentPaneChat.showAwayLine`, `takeOut(cards:)`; `AgentPaneController.startChat`.
+- **Fix / Mitigation:** The box shows the newest away line, and the inbox keeps it until the first message puts all kept cards in, in order. Lesson: what waits for a later moment needs a look at each kind of thing in the queue.
+- **Verification:** `AgentPaneE2ETests.testAwayLineShowsInACoordinatorsBoxNobodyWroteIn`.
+
+### 2347. The last section of Settings was cut off in the smallest window (2026-12-22)
+- **Area:** Settings window, the sidebar
+- **Symptom:** With "Your Machines" added, the last row of the sidebar was under the window's edge at its smallest height, with nothing to say that the list scrolls.
+- **Root Cause:** The smallest height (540) was measured for twelve sections. A new section needs 33 pt more.
+- **Files / Symbols:** `AereSettingsTabsView.minimumSize`, `SettingsSidebarView.layout`.
+- **Fix / Mitigation:** 608 at least, which has room for Sync's row too. On a screen lower than that the list still scrolls. Lesson: a new section is also a taller smallest window.
+- **Verification:** `AIFoundationE2ETests.testOffByDefaultFakeEngineSettingsTabAndBuiltExecutable` (every section fits at the smallest height).
+- **Same run, the tests' own faults:** `startAgentsForPane` comes before `paneRig`, which turns Agents on too: the other way round nothing starts the socket. A chat box nobody wrote in starts again when the project's tools change, so a test asks for the coordinator again afterwards. `BridgeMCPClient.call` drops a protocol error; use `request` to read one. A plugin's new version is offered only from the same place as the old one. A frame that is removed never says that its cookie schedule ended. `AereMotion.finishAll()` doesn't end a tab blend that still waits for its page to paint: wait for `tabBlendIsFading` first.
+
+### 2348. Sidebar rows stayed lit after the pointer had left them (2026-12-22)
+- **Area:** Hover: sidebar rows, buttons, the media card
+- **Symptom:** The pointer rests on a row, ⌘T puts a new tab above it, the row moves down and stays lit with its close button. Up to three rows were lit at once. Beta 45 did it too.
+- **Root Cause:** `refreshHoverArea` took the tracking area away and added a new one each time AppKit asked for an update. The new one never saw the pointer inside, so it never said that the pointer left.
+- **Files / Symbols:** `NSView.refreshHoverArea` (ScribbleControls.swift).
+- **Fix / Mitigation:** An area that is there with the same options stays: `.inVisibleRect` already moves it along with its view. Lesson: replace a tracking area only when its options change.
+- **Verification:** `PerfAndDeadCodeE2ETests.testShellQAHoverAreasSurviveResizes` (the same area after a row moved).
+
+### 2349. ⌘Z did nothing in the text fields of the browser window (2026-12-22)
+- **Area:** Edit ▸ Undo / Redo: Rename, New Note, a project's instructions, every other card
+- **Symptom:** A wrong paste over long instructions couldn't be taken back. The Command Bar was fine: it is a panel of its own.
+- **Root Cause:** `BrowserWindow.undo` asked the window's undo manager. A text field's editor keeps its typing in a manager of the field's cell.
+- **Files / Symbols:** `BrowserWindow.undo` / `redo` / `validateMenuItem`, `managerForUndo`.
+- **Fix / Mitigation:** The tidy's manager when it is offered, else the first responder's, else the window's. Lesson: a window that overrides `undo:` must ask the first responder's manager.
+- **Verification:** `TabNamesE2ETests.testUndoAndRedoWhileTypingANewName`.
+
+### 2350. A click on the New thread card folded the group under it (2026-12-22)
+- **Area:** Project page, threads panel, the New thread card
+- **Symptom:** With threads listed, a click into "What should this thread do?" folded or unfolded "Ready for review", which lies under the card.
+- **Root Cause:** The card took the click (hit testing was right) but handled neither the press nor the release, so AppKit passed them on, and the heading in the list got the release. Only real clicks do it: AppKit doesn't pass on one that a test sends to the window or to the view.
+- **Files / Symbols:** `ProjectNewThreadCard.mouseDown` / `mouseUp`.
+- **Fix / Mitigation:** The card ends them itself. Lesson: a card that lies over a list must take both the press and the release (all the others: #2352).
+- **Verification:** `FloatingViewClicksUnitTests`, `AgentPaneE2ETests.testClicksOnTheNewThreadCardStayOnTheCard`, and seven real clicks across the card in the play-test app.
+
+### 2351. A program that connected to the agent socket and hung up at once ended Aere (2026-12-22)
+- **Area:** Agent bridge, the listening socket
+- **Symptom:** Aere was gone, without a crash report or a question. launchd's log said "exited due to SIGPIPE". Every program of the same user could cause it by connecting to `aere.sock` and closing at once. An earlier test copy that ended with "signal pipe" fits this cause too.
+- **Root Cause:** `SO_NOSIGPIPE` was set on the accepted socket. macOS refuses that (EINVAL) once the other side has hung up, as does `F_SETNOSIGPIPE`, so the first answer raised SIGPIPE.
+- **Files / Symbols:** `AgentBridgeListener.start`.
+- **Fix / Mitigation:** The listening socket has `SO_NOSIGPIPE`, and accepted sockets inherit it. Lesson: set it on the listener, and look at launchd's log when an app is gone without a crash report.
+- **Verification:** `AgentBridgeUnitTests.testACallerThatHungUpGetsASocketWithoutSIGPIPE`, and 200 connections closed at once against the play-test app.
+
+### 2352. A click into a field of a card pressed what lay behind the card (2026-12-22)
+- **Area:** Every card, bar and toast that floats over the window's views
+- **Symptom:** In "Add a tool", a click into "Key name" also opened a thread: its "Started ..." line lay under the card. The thread took the keyboard, so what was typed next, a key for example, went into the thread's message box.
+- **Root Cause:** The cards took the press (`mouseDown {}`) but not the release. AppKit gives a release that nothing takes to the view beneath, as it does with right-clicks, and rows act on the release. As in #2350, only real clicks do it.
+- **Files / Symbols:** `OverlayCardView`, `OverlayView` and 17 more (the list is in the test).
+- **Fix / Mitigation:** Each has an empty `mouseUp` beside its `mouseDown`. Lesson: a new floating view needs both, and a place in the test's list.
+- **Verification:** `FloatingViewClicksUnitTests`, and real clicks on "Add a tool" over such lines in the play-test app.
+
+### 2353. A new thread that was refused took its task with it (2026-12-22)
+- **Area:** Project page, the New thread card
+- **Symptom:** With eight chats in the window, Start closed the card, a notice said Aere couldn't start another chat, and the typed task was gone.
+- **Root Cause:** The card closes at Start, before the answer, and a refusal only showed the notice.
+- **Files / Symbols:** `startThreadFromPanel`, `ProjectThreadsPanel.returnNewThread`, `ProjectNewThreadCard.fill`.
+- **Fix / Mitigation:** After a refusal the card is back with the words and the agent, unless something else has been typed in it since. Lesson: what a person typed outlives a refusal.
+- **Verification:** `AgentPaneE2ETests.testARefusedThreadGivesItsWordsBack`.
+
+### 2354. Codex messages that followed each other ran together (2026-12-22)
+- **Area:** Agent chats, Codex, live and reopened
+- **Symptom:** After a relaunch a chat read "I'll send both questions together.Cat or dog?" and "ColdOK". Live, two messages with no step between them read "Starting now.All done."
+- **Root Cause:** Both the replay and the chat took each `agentMessage` as more of the same answer. Live, a step or a card mostly stands between them; the replay leaves those out.
+- **Files / Symbols:** `CodexAppServerClient.replay`, `AgentPaneChat.gapBeforeNextMessage`.
+- **Fix / Mitigation:** A message that follows another one of the agent's begins a new paragraph.
+- **Verification:** `AgentPaneUnitTests.testAReopenedCodexChatKeepsItsMessagesApart`, `AgentPaneQueueUnitTests.testTwoMessagesInARowAreTwoParagraphs`.
+
+### 2355. One ⌘Z by an agent emptied two fields (2026-12-22)
+- **Area:** Agents, driver (`type`, `fill`, `key`)
+- **Symptom:** In the beta 46 play-test OpenCode typed in one field, 14 s later in another, and pressed Meta+Z once: both were empty. Antigravity did the same and only the last one was undone.
+- **Root Cause:** `UndoManager` ends the step it opened by itself only after `NSApplication` has handled an event (`_handleEvent:` ends all open steps); a turn of the run loop isn't enough. An agent's keys go straight to the web view and its text through a script, so no event comes: everything it typed until the person clicked or pressed something was one step. With Antigravity the clicks on "Allow" came in between.
+- **Files / Symbols:** `AgentInput.endUndoStep`, `AgentDriver.typeInto`.
+- **Fix / Mitigation:** After each text it enters, the driver posts an event that does nothing; handling it ends the step. Calling `endUndoGrouping()` instead is wrong: until an event has come the manager believes its step is still open and raises on the next edit, the kind of exception that crashed Aere in lesson 2333 (six driver tests caught it). Lesson: what macOS does "per event" doesn't happen for input that never was an event; and test an agent feature without touching the app, because each click of yours repairs it.
+- **Verification:** `AgentDriverE2ETests.testMetaZTakesBackOneTypedFieldAtATime` (fails without the fix).
+
+### 2356. A finished thread nobody had looked at was "Idle" after a relaunch (2026-12-22)
+- **Area:** Project page, threads panel, also of a project opened from another Mac
+- **Symptom:** A thread that finished while the person was elsewhere waited under Ready for review. After Aere quit and opened again it was under Idle, without its blue dot.
+- **Root Cause:** `hasUnseenFinish` lived only in the open chat. The saved chat had no word of it, so the panel gave every sleeping thread `isUnread: false`.
+- **Files / Symbols:** `ProjectChatRecord.isUnseen`, `ProjectCoordinator.keepUnseen`, `AgentPaneChat.stillUnseen`, `ProjectThreadsModel.build`, `RemoteHostActions.seen`.
+- **Fix / Mitigation:** The finish is kept in the thread's saved chat the moment it changes, and cleared when the thread is looked at (here or on another Mac), written to or resolved. A saved chat without the word counts as seen, so an update doesn't make every old thread new. Lesson: a group that says "you haven't seen this" is worth nothing if a restart forgets it.
+- **Verification:** `AgentPaneUnitTests.testASavedThreadStaysReadyForReviewUntilItIsSeen`, `AgentPaneE2ETests.testTheCoordinatorChatAndThreadsSurviveARelaunch`, `AgentPaneE2ETests.testAThreadThatFinishedBeforeARestartIsSeenFromTheOtherMac`.
+
+### 2357. Small things that were wrong around another Mac's projects (2026-12-22)
+- **Area:** Sidebar (Tabs side's waiting card, a machine's row), the line over another Mac's project
+- **Symptom:** "Answer" on the waiting card broke into "Answe" and "r". A machine's row said "press Allow there · 4…" with the number to compare cut off. With Aere closed on the other Mac the line said "Its agents may still be working." The line's button read "Open the Guide…" but was "Try Again" to VoiceOver.
+- **Root Cause:** The card gave the button 8 pt less than its own size. The number stood last in a text that is cut at its end. The sentence went by "Aere tries again by itself", which is also so where Aere isn't open. A button's title was changed without its accessibility label.
+- **Files / Symbols:** `ProjectAnswerCard.layout`, `BrowserWindowController.remoteMachineRows`, `RemoteProjectView`'s banner.
+- **Fix / Mitigation:** `ScribbleNSButton.oneLineWidth()` is the width; the number comes first; where Aere isn't open the line says what to do there; the label follows the title. Lesson: put what a person has to compare at the start of a text that may be cut.
+- **Verification:** `AgentPaneE2ETests.testTheTabsSideCountsWhatWaitsAndAnswersIt`, `AgentPaneE2ETests.testARowAndItsLineSayWhatIsTrueWhileThatMacIsAway` (both fail without the fix).
+
+### 2358. Two tests that failed once in the release run and passed alone (2026-12-22)
+- **Area:** E2E tests (miniplayer with a video in a frame; the real Wikipedia check)
+- **Symptom:** "cross-origin iframe: the page went hidden: (hidden, visible)". "A real click follows the link (now …/wiki/WebKit)".
+- **Root Cause:** The tests, not Aere. (1) The page's watcher starts two frames after it is asked to; the test left the tab right away, so the watcher mostly started after the tab was back and saw nothing. A frame from another site loads slower, and once the watcher was ready in time: it saw what every background tab without a playing video does. (2) Wikipedia puts in a donation banner late (in 2 of 4 loads), which pushes the article down by 620 pt; the click went to where the link had been. The first is proven (waiting for the watcher made it fail every time); the second fits what was measured, the failed run itself wasn't recorded.
+- **Files / Symbols:** `testMiniplayerQASilentVideoFramesIframesAndPageVisibility`, `testWikipediaLinkBackForwardAndReload`.
+- **Fix / Mitigation:** The first waits for the watcher and expects exactly one "hidden" and one "visible". The second clicks once the link has stayed put for 1.5 s. Lesson: a watcher that counts nothing also passes; wait until it runs.
+- **Verification:** `tools/e2e.sh --verify` for the first; the second six times in a row.
+
+### 2359. Two more tests that failed once with 8 workers (2026-12-22)
+- **Area:** E2E tests (translation, capture)
+- **Symptom:** "aere.translateButton is showing" failed 0.3 s into `testAlwaysTranslateAndTargetPersistAcrossRelaunch`. In `testSnappingIsForgivingAndReachesTheWholeWindow` ⇧⌘2 opened no picker for 10 s, on a page that had loaded.
+- **Root Cause:** The first: the test pressed the button as soon as the page's language was known; the button comes in one turn later. The second: not found. It passed alone and in 23 repeats, three of them under load.
+- **Files / Symbols:** `TranslationE2ETests.openCard`, `CaptureE2ETests.partAPartNearThePointerIsFoundAndHoldsSteady`.
+- **Fix / Mitigation:** `openCard` waits for the button. The capture check now says the outcome, the page, the pick count and the first responder when it fails.
+- **Verification:** `tools/e2e.sh --verify=20` for both. The capture one stays open.

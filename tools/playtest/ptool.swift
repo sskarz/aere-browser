@@ -28,6 +28,8 @@
 //   ptool key <combo> [<combo>…]                → e.g. cmd+t, cmd+shift+], return, esc, down, f5, cmd+1
 //   ptool type <text>                           → types text as keystrokes (Unicode, layout independent)
 //   ptool press <query> [--index N]             → AXPress on an element (not real input; fallback only)
+//   ptool close-banners                         → closes the notification banners on screen, with their own Close action
+//                                                 (target: Notification Center, --pid P --any-app); {"closed": N}
 //   ptool shot <path.png> [--window I | --screen] → screenshot of the target's front window (or whole screen)
 //   ptool others                                → other running Aere copies (any flavor) that could take the front
 //   ptool pointer                               → {"x", "y"} of the real pointer
@@ -334,7 +336,11 @@ func ownerAt(_ point: CGPoint) -> (pid: pid_t, name: String)? {
         let owner = w[kCGWindowOwnerName as String] as? String ?? ""
         if owner == "Window Server" { continue }
         if (w[kCGWindowAlpha as String] as? Double ?? 1) <= 0.01 { continue }
-        if bounds(w).contains(point) { return (pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0), owner) }
+        guard bounds(w).contains(point) else { continue }
+        let pid = pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0)
+        // The Dock's window can span the whole screen (macOS 27.3): it takes clicks only where its tiles are.
+        if owner == "Dock", !children(appElement(pid)).contains(where: { frame(of: $0)?.contains(point) ?? false }) { continue }
+        return (pid, owner)
     }
     return nil
 }
@@ -888,6 +894,22 @@ case "press":
     guard found.indices.contains(index) else { fail("nothing matches \"\(raw)\" at index \(index)", code: 2) }
     let ok = AXUIElementPerformAction(found[index].element, kAXPressAction as CFString) == .success
     emit(["pressed": ok, "element": found[index].json])
+
+case "close-banners":
+    // While a banner shows, Notification Center has a window over the whole screen, so every pointer command is refused.
+    var closed = 0
+    func closeBanners(in e: AXUIElement) {
+        guard (attribute(e, kAXSubroleAttribute) as? String)?.hasPrefix("AXNotificationCenter") == true else {
+            children(e).forEach(closeBanners)
+            return
+        }
+        var names: CFArray?
+        AXUIElementCopyActionNames(e, &names)
+        let close = (names as? [String])?.first { $0.hasPrefix("Name:Close") || $0.hasPrefix("Name:Clear") }
+        if let close, AXUIElementPerformAction(e, close as CFString) == .success { closed += 1 }
+    }
+    axWindows(targetPID()).forEach(closeBanners)
+    emit(["closed": closed])
 
 case "shot":
     let pid = targetPID()

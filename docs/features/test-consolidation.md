@@ -817,11 +817,11 @@ One line per test of the base (main `b76938f`, 1,391 tests in 151 classes), grou
 **AdversarialSettingsTabsE2ETests** (motion stream)
 
 - `testRealSettingsWindowIsAppKitOwnedAndFollowsEveryTab` → merged `SettingsTabsE2ETests.testTheRealSettingsWindowSurvivesRapidSwitchingClosingAndResizing`
-- `testAnimatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut` → merged `SettingsTabsE2ETests.testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion`
+- `testAnimatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut` → merged `SettingsTabsE2ETests.testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion`
 - `testSixTabsPressedWithinOneAnimationAndBackMidAnimation` → merged `SettingsTabsE2ETests.testTheRealSettingsWindowSurvivesRapidSwitchingClosingAndResizing`
 - `testClosingTheWindowMidAnimationThenReopening` → merged `SettingsTabsE2ETests.testTheRealSettingsWindowSurvivesRapidSwitchingClosingAndResizing`
 - `testReopeningFollowsATabStoredMeanwhile` → merged `SettingsTabsE2ETests.testTheRealSettingsWindowSurvivesRapidSwitchingClosingAndResizing`
-- `testReduceMotionToggledOnAppearanceMakesTheNextSwitchInstant` → merged `SettingsTabsE2ETests.testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion`
+- `testReduceMotionToggledOnAppearanceMakesTheNextSwitchInstant` → merged `SettingsTabsE2ETests.testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion`
 - `testGarbageStoredTabsOpenGeneralWithoutCrashing` → merged `SettingsTabsE2ETests.testTabsExistOnceAreRememberedAndGarbageOpensGeneral`
 - `testEveryToggleOnEveryTabWritesTheSameKeysAsTheOnePagePane` → merged `SettingsTabsE2ETests.testEveryControlWritesItsKeyAndSurvivesARelaunch`
 - `testEveryToggleSurvivesARelaunchOnItsOwnTab` → merged `SettingsTabsE2ETests.testEveryControlWritesItsKeyAndSurvivesARelaunch`
@@ -1759,9 +1759,9 @@ One line per test of the base (main `b76938f`, 1,391 tests in 151 classes), grou
 
 - `testEveryTabHasItsIdPageAndSelectedValue` → merged `SettingsTabsE2ETests.testTabsExistOnceAreRememberedAndGarbageOpensGeneral`
 - `testEveryExistingSettingIsOnExactlyOneTab` → merged `SettingsTabsE2ETests.testTabsExistOnceAreRememberedAndGarbageOpensGeneral`
-- `testSwitchingTabsResizesTheWindowKeepingTheTopLeft` → merged `SettingsTabsE2ETests.testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion`
-- `testAnimatedSwitchPassesThroughInBetweenSizes` → merged `SettingsTabsE2ETests.testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion`
-- `testReduceMotionSwitchesInstantlyEvenWithALongHook` → merged `SettingsTabsE2ETests.testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion`
+- `testSwitchingTabsResizesTheWindowKeepingTheTopLeft` → merged `SettingsTabsE2ETests.testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion`
+- `testAnimatedSwitchPassesThroughInBetweenSizes` → merged `SettingsTabsE2ETests.testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion`
+- `testReduceMotionSwitchesInstantlyEvenWithALongHook` → merged `SettingsTabsE2ETests.testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion`
 - `testSelectedTabSurvivesReopeningAndRelaunch` → merged `SettingsTabsE2ETests.testTabsExistOnceAreRememberedAndGarbageOpensGeneral`
 - `testUnknownStoredTabOpensGeneral` → merged `SettingsTabsE2ETests.testTabsExistOnceAreRememberedAndGarbageOpensGeneral`
 - `testToggleOnAnotherTabPersistsAndBehavesAsBefore` → merged `SettingsTabsE2ETests.testEveryControlWritesItsKeyAndSurvivesARelaunch`

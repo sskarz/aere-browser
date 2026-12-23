@@ -3,8 +3,8 @@
 //  Aere Browser
 //
 //  (Agent experience PR A, 2026-12-15) What the threads panel shows, and how it is searched (design.md "Threads
-//  panel"). A row is one thread of the open project: its id ("t3"), title, agent, group (Needs you, Working, Idle,
-//  Resolved), the time of its last change, its status line, and the chips under it (PR numbers and the branch found in
+//  panel"). A row is one thread of the open project: its id ("t3"), title, agent, group (Needs you, Ready for review,
+//  Working, Idle, Resolved), the time of its last change, its status line, and the chips under it (PR numbers and the branch found in
 //  its reports and messages).
 //
 //  The status line is the first of these that exists: the thread's latest `update_status` text (PR C fills
@@ -23,10 +23,11 @@ import Foundation
 
 struct ProjectThreadsModel: Equatable {
     enum Group: Int, CaseIterable, Sendable {
-        case needsYou, working, idle, resolved
+        case needsYou, review, working, idle, resolved
         var name: String {
             switch self {
             case .needsYou: "Needs you"
+            case .review: "Ready for review"
             case .working: "Working"
             case .idle: "Idle"
             case .resolved: "Resolved"
@@ -35,6 +36,7 @@ struct ProjectThreadsModel: Equatable {
         var key: String {
             switch self {
             case .needsYou: "needsYou"
+            case .review: "review"
             case .working: "working"
             case .idle: "idle"
             case .resolved: "resolved"
@@ -74,6 +76,10 @@ struct ProjectThreadsModel: Equatable {
         var branch: String?
         /// (PR C) How many artifacts it made (the "▤ 2" chip).
         var artifacts = 0
+        /// (Roomier project page) It finished since the person last looked at it (the blue dot).
+        var isUnread = false
+        /// The newest artifacts it made that have a picture (shown small under it).
+        var pictures: [Picture] = []
 
         /// "t3 · Fix export".
         var title: String { threadID.map { "\($0) · \(name)" } ?? name }
@@ -87,8 +93,33 @@ struct ProjectThreadsModel: Equatable {
         /// What VoiceOver reads: "t3, Fix export, Codex, working, Running npm test, 6 minutes ago".
         var spoken: String {
             var parts = [threadID, name, agentName, group.name.lowercased(), line].compactMap { $0 }.filter { !$0.isEmpty }
+            if isUnread { parts.append("new since you looked") }
             if let since { parts.append(ProjectThreadsModel.spokenAgo(since)) }
             return parts.joined(separator: ", ")
+        }
+    }
+
+    /// An artifact's small picture under its thread.
+    struct Picture: Equatable, Hashable, Sendable {
+        var id: UUID
+        var title: String
+        /// Changes with the picture, so the row draws the new one.
+        var stamp = 0
+    }
+
+    /// What the list is narrowed to (the button beside the search field).
+    enum Filter: Equatable {
+        case everything, unread, withPullRequest, withArtifact
+        case agent(AgentPaneAgentKind)
+
+        func keeps(_ row: Row) -> Bool {
+            switch self {
+            case .everything: true
+            case .unread: row.isUnread
+            case .withPullRequest: !row.pullRequests.isEmpty
+            case .withArtifact: row.artifacts > 0
+            case .agent(let kind): row.kind == kind
+            }
         }
     }
 
@@ -117,6 +148,13 @@ struct ProjectThreadsModel: Equatable {
     func matches(_ query: String) -> [Row] {
         let words = ProjectThreadsSearch.words(query)
         return rows.filter { ProjectThreadsSearch.matches($0.searchText, words: words) }.sorted(by: Self.newestFirst)
+    }
+
+    /// The agents that have a thread here, in the order they first show (the filter's menu).
+    var agents: [(kind: AgentPaneAgentKind, name: String)] {
+        rows.reduce(into: []) { found, row in
+            if !found.contains(where: { $0.kind == row.kind }) { found.append((row.kind, row.agentName)) }
+        }
     }
 
     static func newestFirst(_ a: Row, _ b: Row) -> Bool {
@@ -203,6 +241,19 @@ struct ProjectThreadsModel: Equatable {
         return "Resolved · " + note
     }
 
+    /// (2026-12-18, thread safety PR 2) A row's line with what Aere noticed, first (the row shows two lines): a file another
+    /// thread also changed or the real folder changed, a conflict, or (once it stopped working) that its branch merges cleanly.
+    @MainActor static func withSafetyMarks(_ line: String, of key: UUID, working: Bool, resolved: Bool = false) -> String {
+        var line = line
+        if let check = ProjectThreadMerge.check(of: key) {
+            let clean = check.conflicts.isEmpty && check.others.isEmpty
+            if !clean || !working { line = check.line + " · " + line }
+        }
+        // A resolved thread's warnings are over (its work is checked or brought in from here).
+        if !resolved, let alert = ProjectThreadEdits.alert(of: key) { line = alert + " · " + line }
+        return line
+    }
+
     /// (Perf) Built once, not on every call (a regex literal is compiled again for each new instance).
     private nonisolated static let pullLinkPattern = #/https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/#
     private nonisolated static let pullNumberPattern = #/(?:^|[\s(\[])(?:(?:PRs?\s*)?#|PRs?\s)(\d{1,6})\b/#
@@ -249,6 +300,35 @@ struct ProjectThreadsModel: Equatable {
 
     // MARK: Building
 
+    /// (Roomier project page) A thread at rest waits to be looked at: it finished while the person was elsewhere, or a
+    /// pull request of its is still open. Nothing is asked of `gh` here (`askForPullStates` and the row's own mark ask).
+    @MainActor
+    static func waitsForReview(isUnread: Bool, pulls: [PullRequest]) -> Bool {
+        isUnread || pulls.contains { pr in
+            switch pr.url.flatMap(AereInlineRefs.pull(in:)).flatMap({ AerePullRequests.info($0)?.state }) {
+            case .open, .draft: true
+            case .merged, .closed, nil: false
+            }
+        }
+    }
+
+    /// The threads `askForPullStates` asks about, and how old an open pull request's state may get there. (The calls come
+    /// out of the same small budget as the links in answers.)
+    static let maxAsked = 20
+    static let askAgainAfter: TimeInterval = 600
+
+    /// Asks for the state of the resting threads' pull requests, the newest threads first: a row further down, or behind
+    /// "Show more", has no mark on screen that asks.
+    @MainActor
+    func askForPullStates() {
+        for row in rows.filter({ $0.group == .idle || $0.group == .review }).sorted(by: Self.newestFirst).prefix(Self.maxAsked) {
+            for pull in row.pullRequests.compactMap({ $0.url.flatMap(AereInlineRefs.pull(in:)) }) {
+                if let known = AerePullRequests.info(pull), Date().timeIntervalSince(known.checkedAt) < Self.askAgainAfter { continue }
+                _ = AerePullRequests.state(of: pull)
+            }
+        }
+    }
+
     /// The panel's rows for project `projectID`: its live threads and the ones saved from before a quit.
     @MainActor
     static func build(for projectID: UUID, shown: AgentPaneChat?) -> ProjectThreadsModel {
@@ -258,7 +338,7 @@ struct ProjectThreadsModel: Equatable {
         let live = ProjectSpaces.threads(in: projectID).filter { !ProjectDeletion.isHidden(thread: $0.projectKey) }
         for chat in live {
             let status = ProjectSpaces.status(of: chat)
-            let group: Group
+            var group: Group
             var since: Date?
             let resolvedRecord = ProjectCoordinator.isResolved(chat) ? ProjectChatStore.record(chat.projectKey) : nil
             switch status.kind {
@@ -288,14 +368,19 @@ struct ProjectThreadsModel: Equatable {
             if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil {
                 line = group == .resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line
             }
+            // (Thread safety PR 2) A file another thread also changed, or the real folder changed: said first.
+            line = Self.withSafetyMarks(line, of: chat.projectKey, working: group == .working, resolved: group == .resolved)
             let texts = own + (last.map { [$0] } ?? [])
-            model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
+            let pulls = linked(pullRequests(in: texts), in: AgentPaneLinkContext.of(chat))
+            if group == .idle, waitsForReview(isUnread: chat.hasUnseenFinish, pulls: pulls) { group = .review }
+            var row = Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
                                   name: ProjectSpaces.title(of: chat), agentName: chat.choice.displayName, line: line,
                                   since: since ?? chat.lastTurnEndedAt, group: group,
                                   question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" },
                                   isSelected: chat === shown, firstTask: firstTask(of: chat), latestReport: own.last ?? "",
-                                  pullRequests: linked(pullRequests(in: texts), in: AgentPaneLinkContext.of(chat)),
-                                  branch: chat.workplace.branch))
+                                  pullRequests: pulls, branch: chat.workplace.branch)
+            row.isUnread = chat.hasUnseenFinish
+            model.rows.append(row)
         }
         let liveKeys = Set(live.map(\.projectKey))
         let projectContext = AgentPaneLinkContext(projectID: projectID, folders: AereProjects.project(projectID)?.folders.map(\.url) ?? [])
@@ -309,22 +394,43 @@ struct ProjectThreadsModel: Equatable {
             if ProjectThreadSafety.heldWork(of: record.key) != nil {
                 line = record.resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line
             }
+            line = Self.withSafetyMarks(line, of: record.key, working: false, resolved: record.resolved)
             let texts = own + (lastMessage.map { [$0] } ?? [])
             let first = record.entries.first { $0.type == "user" }?.text ?? record.title ?? ""
             // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.
             let branch: String? = nil
-            model.rows.append(Row(id: .saved(record.key), kind: record.kind, threadID: record.number.map { "t\($0)" },
-                                  name: record.title ?? AereAgent(kind: record.kind).displayName,
-                                  agentName: AereAgent(kind: record.kind).displayName, line: line, since: record.updatedAt,
-                                  group: record.resolved ? .resolved : .idle, question: nil, isSelected: false,
-                                  firstTask: first, latestReport: own.last ?? "",
-                                  pullRequests: linked(pullRequests(in: texts), in: projectContext), branch: branch))
+            let pulls = linked(pullRequests(in: texts), in: projectContext)
+            // It finished before Aere quit, and nobody has looked yet.
+            let isUnread = record.isUnseen == true && !record.resolved
+            var row = Row(id: .saved(record.key), kind: record.kind, threadID: record.number.map { "t\($0)" },
+                          name: record.title ?? AereAgent(kind: record.kind).displayName,
+                          agentName: AereAgent(kind: record.kind).displayName, line: line, since: record.updatedAt,
+                          group: record.resolved ? .resolved : waitsForReview(isUnread: isUnread, pulls: pulls) ? .review : .idle,
+                          question: nil, isSelected: false,
+                          firstTask: first, latestReport: own.last ?? "", pullRequests: pulls, branch: branch)
+            row.isUnread = isUnread
+            model.rows.append(row)
         }
         // (PR C) The artifacts are read once, and counted once for every row's chip.
         model.artifacts = ArtifactShelfModel.build(projectID: projectID)
-        let made = model.artifacts.counts
-        if !made.isEmpty { for index in model.rows.indices { model.rows[index].artifacts = made[model.rows[index].id.key] ?? 0 } }
+        model.showArtifactsUnderRows()
         return model
+    }
+
+    /// How many small pictures a row has at most.
+    static let maxPictures = 3
+
+    /// Each row's artifact count and newest pictures, and which artifacts come from a thread not looked at yet.
+    mutating func showArtifactsUnderRows() {
+        guard !artifacts.isEmpty else { return }
+        let made = Dictionary(grouping: artifacts.items, by: \.chatKey)
+        for index in rows.indices {
+            guard let own = made[rows[index].id.key] else { continue }
+            rows[index].artifacts = own.count
+            rows[index].pictures = own.lazy.filter { $0.thumbnail != 0 }.prefix(Self.maxPictures)
+                .map { Picture(id: $0.id, title: $0.title, stamp: $0.thumbnail) }
+        }
+        artifacts.markNew(madeBy: Set(rows.lazy.filter(\.isUnread).map(\.id.key)))
     }
 }
 

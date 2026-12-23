@@ -486,7 +486,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
         _ = hiStart()
         try await seed(sample)
         AereSettings.shared.setSelectedSettingsTab("ai")
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "ai")))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -734,12 +734,12 @@ final class LinksAIE2ETests: AereE2ETestCase {
             resetLinksAI()
             fixtureServer.clearRequests()
             let window = hiStart()
-            try await seed(sample)
+            try await seed(sample + [("/more/cycling-paths", "Cycling paths")])
             let tab = try await openTabAndWait(fixtureURL("/page-a?title=Cycling%20Open%20Tab"))
             _ = tab
             let storeRef = try store
-            _ = await waitUntilAsync { await storeRef.historyCount() >= 4 }
-            let rows = try await commandBarRows(for: "cycling routes", window: window, waitFor: "history")
+            _ = await waitUntilAsync { await storeRef.historyCount() >= 5 }
+            let rows = try await commandBarRows(for: "cycling lisbon", window: window, waitFor: "history")
             let kinds = rows.map(\.kind)
             XCTAssertTrue(rows.contains { $0.title == "Bike paths in Lisbon" }, "\(rows)")
             let meaning = try XCTUnwrap(rows.firstIndex { $0.title == "Bike paths in Lisbon" })
@@ -751,6 +751,13 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(marked?.isMeaningMatch, true)
             XCTAssertTrue(marked?.subtitle.contains("by meaning") ?? false)
             XCTAssertLessThanOrEqual(suggestions.filter(\.isMeaningMatch).count, 3)
+            // (2026-12-21) Found by meaning alone, with no word in common: only the History card offers it.
+            // "Cycling paths" shares a word and arrives in the same pass, so once it shows the other one was left out.
+            _ = try await commandBarRows(for: "cycling routes", window: window)
+            let arrived = await waitUntil { self.readRows().contains { $0.title == "Cycling paths" } }
+            XCTAssertTrue(arrived, "\(readRows())")
+            let alone = readRows()
+            XCTAssertFalse(alone.contains { $0.title == "Bike paths in Lisbon" }, "\(alone)")
         }
         try await scenario("HistoryIndexSmokeE2ETests.testHistoryCardByMeaningToggleAndMissingAssetsNotice") {
             resetLinksAI()

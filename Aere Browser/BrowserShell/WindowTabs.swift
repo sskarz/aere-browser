@@ -32,6 +32,8 @@ final class WindowTabs {
     private(set) var selectedItemID: UUID?
     /// (Easel canvas round) What this window closed, newest last: ⇧⌘T reopens the latest of any kind.
     private(set) var closedItems = ClosedItemsStack()
+    /// The history was cleared (what else remembers its pages for a moment forgets them).
+    var didClearPages: (() -> Void)?
 
     /// (M17) The selection is shown without its page for now: the app opens links first, then calls `wakeSelection`.
     private var waitsToWake = false
@@ -370,6 +372,9 @@ final class WindowTabs {
         closedItems.pop(profileID: profileID, currentProfile: currentProfile)
     }
 
+    /// What ⇧⌘T would bring back now.
+    var nextToReopen: ClosedItemsStack.Entry? { closedItems.last(profileID: currentSpace.profileID, currentProfile: currentProfile) }
+
     private func currentProfile(of item: ClosedItem) -> UUID? {
         switch item {
         case .deleted(let deleted): workspace.currentProfile(of: deleted)
@@ -381,6 +386,7 @@ final class WindowTabs {
     /// Clear Browsing Data with the history (`Workspace.clearBrowsingData`). Notes and Sketchbooks can still be reopened.
     func clearClosedPages(of profileID: UUID, since: Date?) {
         closedItems.clear(profileID: profileID, since: since)
+        didClearPages?()
         host?.windowTabsClosedItemsDidChange(self)
     }
 

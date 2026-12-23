@@ -370,6 +370,8 @@ final class AgentAttentionModel {
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow searching your history?"))
         case .userPage:
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: let it read your page?"))
+        case .checkout:
+            return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an order on \(host)?"))
         }
     }
 

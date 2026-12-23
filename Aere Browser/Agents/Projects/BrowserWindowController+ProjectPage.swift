@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Agent experience PR A, 2026-12-15) The window's side of a project's page (design.md "The project page"): its
-//  52 pt header (the project menu, the Needs you pill, the panel button), the right panel
+//  56 pt header (the project menu, the Needs you pill, the panel button), the right panel
 //  (Threads and Context, its width and shown state kept per window), the New thread card, the Context tab's folders and
 //  rules, ⌥⌘P / ⌥⌘F, a thread open in the panel (2026-12-16: beside the coordinator's chat, or filling the page with ⤢), and
 //  Esc / ⌘[ back from it to the list.
@@ -78,7 +78,7 @@ extension BrowserWindowController {
             guard let self, self.hasAgentPaneController else { return }
             self.agentPaneController.focusComposer()
         }
-        panel.preferredWidth = { [weak desk] in desk?.panelWidth ?? ProjectThreadsPanel.defaultWidth }
+        panel.preferredWidth = { [weak desk] in desk?.wantedPanelWidth ?? ProjectThreadsPanel.defaultWidth }
         panel.onWidthDragging = { [weak desk] width in
             desk?.panelWidth = width
             desk?.layoutSubtreeIfNeeded()
@@ -96,6 +96,13 @@ extension BrowserWindowController {
         panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         let context = panel.context
         wireProjectMemory(context)
+        wireProjectPlugins(context)
+        wireProjectTools(context)
+        wireProjectModels(context)
+        wireProjectSignIn(context)
+        wireProjectSkills(context)
+        wireProjectInstructions(context)
+        wireProjectSharedTools(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -149,7 +156,7 @@ extension BrowserWindowController {
 
     /// The window shows a project's page (its header and panel).
     var showsProjectPage: Bool {
-        openProjectID != nil && projectDeskStorage?.showsThreads == true && showsProjectDesk && projectDeskStorage?.superview != nil
+        !isShowingRemoteProject && openProjectID != nil && projectDeskStorage?.showsThreads == true && showsProjectDesk && projectDeskStorage?.superview != nil
     }
 
     /// The open project's thread open in the panel (nil: the panel shows its list, or no project's page).
@@ -198,9 +205,10 @@ extension BrowserWindowController {
         let thread = hasAgentPaneController ? agentPaneController.panelThread : nil
         let model = ProjectThreadsModel.build(for: project.id, shown: thread)
         desk.threadsPanel.apply(model)
+        model.askForPullStates()
         desk.showsThreads = true
         desk.threadsPanel.showThread(thread == nil ? nil : agentPaneController.threadPane?.view,
-                                     thread.map { .init(kind: $0.choice.kind, title: Self.threadTitle($0)) })
+                                     thread.map { .init(kind: $0.choice.kind, title: ProjectSpaces.title(of: $0), threadID: ProjectSpaces.threadID(of: $0)) })
         if let thread {
             desk.threadsPanel.threadBar.showUsage(thread.usage)
             if thread.isOnScreen() { thread.markSeen() }
@@ -233,7 +241,14 @@ extension BrowserWindowController {
         let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }
             ?? "Coordinator: the agent you pick in the chat's agent chip"
         let memory = ProjectMemoryTool.items(for: project.id)
-        return .init(folders: project.folders, missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
+        return .init(project: project.id, instructions: ProjectInstructions.text(in: project.id),
+                     plugins: ProjectPlugins.plugins(in: project.id).map { ProjectContextView.PluginItem($0, in: project.id) },
+                     // (A plugin's tools are in its row.)
+                     tools: ProjectKit.tools(in: project.id).filter { $0.plugin == nil }.map { ProjectContextView.ToolItem($0) },
+                     sharedOff: ProjectSharedTools.off(in: project.id),
+                     skills: ProjectSkills.skills(in: project.id), folders: project.folders,
+                     missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
+                     models: projectModelRows(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
                      about: about, coordinator: coordinator, isArchived: project.isArchived,
                      memory: memory, tidy: tidyLine(project.id, memory: memory))
@@ -316,6 +331,14 @@ extension BrowserWindowController {
     func showProjectPanel() {
         guard let desk = projectDeskStorage, showsProjectPage, !desk.panelWanted else { return }
         toggleProjectPanel()
+    }
+
+    /// "+5 more" on the "While you were away" card: the panel's list of threads (an open thread steps aside).
+    func showThreadsList() {
+        guard let desk = projectDeskStorage, showsProjectPage else { return }
+        leavePanelThread()
+        desk.threadsPanel.select(.threads)
+        showProjectPanel()
     }
 
     /// ⌥⌘F: the panel (shown first) and its search field.
@@ -441,6 +464,8 @@ extension BrowserWindowController {
                 self.rootView.pageNotice.show("Started \(started.id) with \(started.agent).", kind: .saved)
             case .failure(let refusal):
                 self.rootView.pageNotice.show(refusal.text, kind: .problem)
+                // (Play-test, #2353) The words aren't lost: they are back in the card.
+                if self.openProjectID == project.id { self.projectDeskStorage?.threadsPanel.returnNewThread(kind, task: task) }
             }
             self.refreshProjectDesk()
         }

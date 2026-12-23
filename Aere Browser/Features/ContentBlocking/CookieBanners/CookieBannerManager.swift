@@ -189,6 +189,7 @@ final class CookieBannerManager {
         guard !list.contains(where: { $0.cmp == result.cmp }), list.count < 8 else { return }
         list.append(result)
         results[tab.id] = list
+        if !tab.profile.isIncognito { AereMoveLog.note(.cookies) }
         notify()
     }
 

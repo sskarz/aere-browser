@@ -508,7 +508,7 @@ extension AgentBridgeUnitTests {
             let frontMatter = text.split(separator: "\n").dropFirst(3).prefix { $0 != "---" }
             XCTAssertTrue(frontMatter.allSatisfy { $0.hasPrefix("allowed-tools: Bash(") && $0.hasSuffix("/aere:*)") }, "\(frontMatter)")
             XCTAssertLessThanOrEqual(text.split(whereSeparator: { $0.isWhitespace }).count, 420)
-            for token in ["aere script", "print", "navigate <url> [--new-tab]", "read [ref] [--mode overview|interactive|text]",
+            for token in ["aere script", "print", "navigate <url> [--new-tab]", "read [ref] [--mode overview|interactive|text|full]",
                           "find <words>", "click <ref>", "type <ref> <text> [--submit]", "fill <ref>=<value>",
                           "select <ref> <value>", "key <key>", "scroll <up|down|left|right> [ref]",
                           "wait <navigation|quiet|text|ref|time> [value]", "`tabs`", "screenshot [ref] [--out file]", "`handoff`",

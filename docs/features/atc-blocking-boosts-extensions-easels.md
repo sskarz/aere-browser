@@ -98,7 +98,7 @@ When a Space is deleted, `spaceWasDeleted` resets a fallback that pointed at it 
 
 ### Editor
 
-`AirTrafficCard` (`aere.atcRulesCard`) opens with Settings ▸ Browsing ▸ **Flight Paths…** or the Command Bar command "Air Traffic Control".
+`AirTrafficCard` (`aere.atcRulesCard`) opens with Settings ▸ Tabs & Spaces ▸ **Flight Paths** or the Command Bar command "Air Traffic Control".
 
 - New-rule controls:
   - kind picker: `aere.atcMatchKindPicker`, items `aere.atcKind.{host,prefix,regex}`;

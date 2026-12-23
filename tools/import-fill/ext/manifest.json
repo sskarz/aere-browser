@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Aere import fill (test only)",
+  "version": "1",
+  "description": "Fills a TEST browser profile through the browser's own APIs for Aere's import checks.",
+  "permissions": ["tabs", "tabGroups", "bookmarks"],
+  "background": {"service_worker": "bg.js"}
+}

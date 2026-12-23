@@ -31,7 +31,7 @@ protocol HandoffSink: AnyObject {
 
 /// The system: one `NSUserActivity` reused for every page (its address and title are updated, as Safari does).
 @MainActor
-final class SystemHandoffSink: HandoffSink {
+final class SystemHandoffSink: NSObject, HandoffSink, NSUserActivityDelegate {
     private var activity: NSUserActivity?
 
     func publish(url: URL, title: String) {
@@ -43,10 +43,16 @@ final class SystemHandoffSink: HandoffSink {
         activity.title = title
         if self.activity == nil {
             self.activity = activity
+            activity.delegate = self
             activity.becomeCurrent()
         } else {
             activity.needsSave = true
         }
+    }
+
+    /// The page was opened on another device.
+    nonisolated func userActivityWasContinued(_ userActivity: NSUserActivity) {
+        Task { @MainActor in AereMoveLog.note(.handoff) }
     }
 
     func clear() {
@@ -121,7 +127,7 @@ enum HandoffPolicy {
 extension AereSettings {
     static let handoffKey = "aere.handoff.enabled"
 
-    /// Settings ▸ Privacy "Allow Handoff with your other devices" (default on).
+    /// Settings ▸ General "Allow Handoff with your other devices" (default on).
     var handoffEnabled: Bool {
         defaults.object(forKey: Self.handoffKey) as? Bool ?? true
     }

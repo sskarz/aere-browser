@@ -16,7 +16,11 @@ import SwiftUI
 
 class ScribbleNSButton: ScribbleDrawnButton {
     enum Style { case primary, secondary }
+    /// How it is drawn: a card with its checker shadow, or (Settings) flat in a row, as a button or as a pop-up menu
+    /// with its two arrows.
+    enum Look { case card, flat, popUp }
 
+    var look: Look = .card { didSet { if look != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
     var style: Style = .secondary { didSet { if style != oldValue { needsDisplay = true } } }
     /// Draws a red hand-drawn loop around the button (selected state, e.g. the current Space).
     var isCircled = false { didSet { if isCircled != oldValue { needsDisplay = true } } }
@@ -30,7 +34,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
     /// of buttons, such as the agent monitor's, uses less).
     var labelInset: CGFloat = 12 { didSet { if labelInset != oldValue { needsDisplay = true } } }
 
-    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private(set) var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -47,7 +51,11 @@ class ScribbleNSButton: ScribbleDrawnButton {
 
     override var isFlipped: Bool { true }
 
+    /// The height of a flat button.
+    static let flatHeight: CGFloat = 28
+
     override var intrinsicContentSize: NSSize {
+        guard look == .card else { return flatSize }
         let text = (title as NSString).size(withAttributes: [.font: titleFont])
         return NSSize(width: ceil(text.width) + 30 + AereTheme.shadowOffset, height: 30 + AereTheme.shadowOffset)
     }
@@ -81,6 +89,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        guard look == .card else { return drawFlat(ctx, dark: dark, hovering: isHovering) }
         let off = AereTheme.shadowOffset
         let face = CGRect(x: 1.5, y: 1.5, width: bounds.width - off - 3, height: bounds.height - off - 3)
         let pressed = isHighlighted
@@ -334,10 +343,16 @@ final class SpaceBezelView: NSView {
 }
 
 extension NSView {
-    /// Replaces `slot` with a fresh enter / exit tracking area over the visible rect.
+    /// Keeps one enter / exit tracking area over the visible rect in `slot`. AppKit moves it along with the view
+    /// (`.inVisibleRect`), so one that is there stays: a new one in its place never hears that the pointer left the
+    /// old one, and a row that moved away under a still pointer stayed lit (#2348).
     func refreshHoverArea(_ slot: inout NSTrackingArea?, active: NSTrackingArea.Options = .activeInKeyWindow) {
-        if let slot { removeTrackingArea(slot) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, active, .inVisibleRect], owner: self, userInfo: nil)
+        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, active, .inVisibleRect]
+        if let slot {
+            if slot.options == options, trackingAreas.contains(slot) { return }
+            removeTrackingArea(slot)
+        }
+        let area = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
         addTrackingArea(area)
         slot = area
     }

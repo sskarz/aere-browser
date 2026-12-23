@@ -10,7 +10,7 @@ nonisolated extension ManagedItems {
     static let settings: [ManagedItem] = [
         .init(
             name: "Password",
-            found: "Settings ▸ Privacy ▸ Passwords…, the Tools menu or the Command Bar.",
+            found: "Settings ▸ Passwords & Addresses ▸ Saved passwords ▸ Open…, the Tools menu or the Command Bar.",
             made: "Aere offers to save it when you sign in; Add Password… or Import… on the card.",
             opened: "The pen on its row, or Edit… on right-click, after Touch ID.",
             renamed: "The pen on its row, or Edit… on right-click, after Touch ID: site, user name and password.",
@@ -21,7 +21,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Site whose passwords are never saved",
-            found: "Settings ▸ Privacy ▸ Never-Saved Sites…: the Passwords card, under the passwords.",
+            found: "Settings ▸ Passwords & Addresses ▸ Sites that never save ▸ Show…: the Passwords card, under the passwords.",
             made: "“Never” when Aere offers to save a password.",
             opened: nil,
             renamed: nil,
@@ -32,7 +32,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Address",
-            found: "Settings ▸ Privacy ▸ Addresses…, the Tools menu or the Command Bar.",
+            found: "Settings ▸ Passwords & Addresses ▸ Saved addresses ▸ Open…, the Tools menu or the Command Bar.",
             made: "Add Address on the card.",
             opened: "The pen on its row, or Edit… on right-click.",
             renamed: "The pen on its row, or Edit… on right-click.",
@@ -43,7 +43,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Flight Path",
-            found: "Settings ▸ Browsing ▸ Flight Paths…, the Tools menu or the Command Bar.",
+            found: "Settings ▸ Tabs & Spaces ▸ Flight Paths ▸ Edit…, the Tools menu or the Command Bar.",
             made: "Add Rule on the card.",
             opened: "The pen on its row, or Edit… on right-click.",
             renamed: "The pen on its row, or Edit… on right-click.",
@@ -54,7 +54,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Search keyword",
-            found: "Settings ▸ Search Keywords.",
+            found: "Settings ▸ Search ▸ Search keywords.",
             made: "Add on that page.",
             opened: "Edit on its row.",
             renamed: "Edit on its row.",
@@ -76,7 +76,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Filter list",
-            found: "Settings ▸ Privacy ▸ Filter Lists…, the Tools menu or the Command Bar.",
+            found: "Settings ▸ Privacy & Security ▸ Filter lists ▸ Manage…, the Tools menu or the Command Bar.",
             made: "Type its address on the card and press Add List.",
             opened: nil,
             renamed: nil,
@@ -87,7 +87,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Extension",
-            found: "Settings ▸ Browsing ▸ Manage Extensions…; its button in the sidebar.",
+            found: "Settings ▸ Websites & Extensions ▸ Extensions ▸ Manage…; its button in the sidebar.",
             made: "Add one from a file or a store.",
             opened: "Click its button.",
             renamed: nil,
@@ -98,7 +98,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Backup",
-            found: "Settings ▸ General ▸ Backups… lists them all, with date, size and what is inside.",
+            found: "Settings ▸ General ▸ Your backups ▸ Show All… lists them all, with date, size and what is inside.",
             made: "Back Up Now, or Back up Aere every day.",
             opened: "Restore on the card, or Show in Finder.",
             renamed: nil,
@@ -109,9 +109,9 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "What a site may do",
-            found: "Settings ▸ Websites lists every site; the site card shows the one in front.",
+            found: "Settings ▸ Websites & Extensions ▸ All websites lists every site; the site card shows the one in front.",
             made: "Answering a site that asks, changing its zoom, or a switch on the card.",
-            opened: "Show on its row in Settings ▸ Websites.",
+            opened: "Show on its row in Settings ▸ Websites & Extensions ▸ All websites.",
             renamed: "Pick another answer in the menu on its row.",
             closed: nil,
             removed: "× on its row, with Undo. Delete… for its data and Forget This Site… ask first.",
@@ -120,7 +120,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Always-translated language",
-            found: "Settings ▸ Browsing ▸ Always-Translated Languages….",
+            found: "Settings ▸ Websites & Extensions ▸ Always-translated languages ▸ Edit….",
             made: "“Always translate French” on the card.",
             opened: nil,
             renamed: nil,

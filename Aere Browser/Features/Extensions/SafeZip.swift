@@ -55,6 +55,8 @@ nonisolated enum SafeZip {
         var compressedSize: UInt64
         var uncompressedSize: UInt64
         var localHeaderOffset: UInt64
+        /// Whether an archive made on Unix says it is a program.
+        var isProgram = false
         var isDirectory: Bool { name.hasSuffix("/") }
     }
 
@@ -143,7 +145,8 @@ nonisolated enum SafeZip {
             guard total <= maxTotalSize else { throw Failure.tooLarge("over 128 MB unpacked") }
             guard seen.insert(name.lowercased()).inserted else { throw Failure.damaged("“\(name)” appears twice") }
             entries.append(Entry(name: name, method: method, crc: crc, compressedSize: compressed,
-                                 uncompressedSize: uncompressed, localHeaderOffset: localOffset))
+                                 uncompressedSize: uncompressed, localHeaderOffset: localOffset,
+                                 isProgram: madeBy >> 8 == 3 && (external >> 16) & 0o100 != 0))
         }
         return entries
     }

@@ -30,7 +30,7 @@ MediaE2ETests/testMiniplayerQAVideoElementChangesWhilePresented | 2026-12-12 | -
 MediaE2ETests/testMiniplayerScribbleHoverHUDAndPlaybackControls | 2026-12-12 | - | hover HUD needs the real pointer
 MediaE2ETests/testVideoFullscreenStaysInFullscreen | 2026-12-12 | - | full screen takes the whole display
 ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard | 2026-12-12 | - | real click on a reader card
-SettingsTabsE2ETests/testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion | 2026-12-12 | - | watches on-screen window frames during an animation; its 0.5 s animation was too short for a busy Mac until 2026-12-14 (now 3 s)
+SettingsTabsE2ETests/testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion | 2026-12-12 | - | watches an on-screen crossfade
 
 [flaky]
 # From the Mac mini notes (2026-12-13/14): all pass alone, fail now and then in long or parallel runs.

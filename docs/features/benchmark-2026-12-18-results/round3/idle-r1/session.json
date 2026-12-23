@@ -1,0 +1,511 @@
+{
+ "versionsAtStart": {
+  "macOS": "27.3",
+  "macOSBuild": "26C62",
+  "safari": "27.3 (22626.1.17.11.6)",
+  "chrome": "159.0.8154.113 (8154.113)",
+  "ardia": "0.2.52 (166)",
+  "dia": "1.62.2 (93918)",
+  "helium": "0.23.4.1 (0.23.4.1)",
+  "aside": "2.0.2651.161 (2651.161)",
+  "zen": "1.27.1b (Firefox 162.0.1)",
+  "firefox": "162.0.1",
+  "aere": "1.0.0 (1009) com.sanskarthapa.Aere-Browser",
+  "tabSleep": "off",
+  "benchmarks": {
+   "speedometer": "Speedometer 3.1",
+   "motionmark": "MotionMark 1.3.2",
+   "jetstream": "JetStream 3.0"
+  }
+ },
+ "frame": {
+  "x": 100,
+  "y": 50,
+  "w": 1400,
+  "h": 1000
+ },
+ "viewport": {
+  "w": 1160,
+  "h": 850
+ },
+ "args": {
+  "aere_app": "/Applications/Aere Browser.app",
+  "aere_release": true,
+  "aere_keep_storage": false,
+  "aere_arg": [
+   "-aere.tabs.sleepPace",
+   "never"
+  ],
+  "profile": [
+   "dia=~/Library/Application Support/Dia"
+  ],
+  "browsers": "aere,safari,chrome,firefox,zen,helium,ardia,dia,aside",
+  "plan": "idle:1",
+  "sites": "",
+  "video_seconds": 360,
+  "tabs_idle": 300,
+  "baseline_seconds": 180,
+  "timing_fps": 60,
+  "keep_timing_videos": false,
+  "restore_wait": 20,
+  "tabops_n": 5,
+  "switch_n": 10,
+  "idle_window": 60,
+  "idle_settled_after": 120,
+  "power_seconds": 60,
+  "power_settle": 10,
+  "viewport": "1160,850",
+  "frame": "100,50,1400,1000",
+  "settle": 15,
+  "budget_min": 0,
+  "cooldown": 10,
+  "poll": 3,
+  "safari_settle": 60,
+  "safari_private_check": "ax",
+  "max_quiet_wait": 0,
+  "out": "/tmp/aere-bench/new-mini/idle-r1",
+  "setup": false,
+  "check": false,
+  "skip_browserbench_check": false,
+  "dry_run": false,
+  "self_test": false,
+  "summarize": null,
+  "rows_json": null,
+  "benchmarks": "",
+  "rounds": 0,
+  "expect_fps": null,
+  "mm_fps": "auto",
+  "no_ax": false,
+  "jetstream_diagnostic": false
+ },
+ "screenScale": 2.0,
+ "sites": [
+  [
+   "wikipedia",
+   "https://en.wikipedia.org/wiki/Web_browser",
+   "long article"
+  ],
+  [
+   "cnn",
+   "https://www.cnn.com/",
+   "news with ads"
+  ],
+  [
+   "theverge",
+   "https://www.theverge.com/",
+   "news with ads"
+  ],
+  [
+   "google",
+   "https://www.google.com/search?q=weather+new+york",
+   "search results"
+  ],
+  [
+   "amazon",
+   "https://www.amazon.com/s?k=wireless+headphones",
+   "shopping"
+  ],
+  [
+   "reddit",
+   "https://www.reddit.com/r/popular/",
+   "social feed"
+  ],
+  [
+   "youtube",
+   "https://www.youtube.com/",
+   "video home"
+  ],
+  [
+   "maps",
+   "https://www.google.com/maps/@40.7580,-73.9855,15z",
+   "web app (maps)"
+  ],
+  [
+   "github",
+   "https://github.com/microsoft/vscode",
+   "developer site"
+  ],
+  [
+   "airbnb",
+   "https://www.airbnb.com/s/San-Francisco--CA/homes",
+   "heavy script"
+  ]
+ ],
+ "workflows": {
+  "reading": [
+   [
+    "nav",
+    "https://en.wikipedia.org/wiki/Internet"
+   ],
+   [
+    "wait",
+    6
+   ],
+   [
+    "repeat",
+    20,
+    [
+     [
+      "scroll",
+      60,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ],
+   [
+    "nav",
+    "https://en.wikipedia.org/wiki/World_Wide_Web"
+   ],
+   [
+    "wait",
+    5
+   ],
+   [
+    "repeat",
+    12,
+    [
+     [
+      "scroll",
+      60,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ],
+   [
+    "nav",
+    "https://en.wikipedia.org/wiki/Hypertext"
+   ],
+   [
+    "wait",
+    5
+   ],
+   [
+    "repeat",
+    12,
+    [
+     [
+      "scroll",
+      60,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ]
+  ],
+  "news": [
+   [
+    "nav",
+    "https://www.theverge.com/"
+   ],
+   [
+    "wait",
+    8
+   ],
+   [
+    "repeat",
+    15,
+    [
+     [
+      "scroll",
+      80,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ],
+   [
+    "nav",
+    "https://www.theverge.com/tech"
+   ],
+   [
+    "wait",
+    8
+   ],
+   [
+    "repeat",
+    10,
+    [
+     [
+      "scroll",
+      80,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ],
+   [
+    "nav",
+    "https://www.theverge.com/reviews"
+   ],
+   [
+    "wait",
+    8
+   ],
+   [
+    "repeat",
+    10,
+    [
+     [
+      "scroll",
+      80,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ]
+  ],
+  "shopping": [
+   [
+    "nav",
+    "https://www.amazon.com/s?k=wireless+headphones"
+   ],
+   [
+    "wait",
+    8
+   ],
+   [
+    "repeat",
+    10,
+    [
+     [
+      "scroll",
+      80,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ],
+   [
+    "nav",
+    "https://www.amazon.com/s?k=running+shoes"
+   ],
+   [
+    "wait",
+    8
+   ],
+   [
+    "repeat",
+    10,
+    [
+     [
+      "scroll",
+      80,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ],
+   [
+    "nav",
+    "https://www.amazon.com/s?k=coffee+maker"
+   ],
+   [
+    "wait",
+    8
+   ],
+   [
+    "repeat",
+    10,
+    [
+     [
+      "scroll",
+      80,
+      5,
+      40
+     ],
+     [
+      "wait",
+      2
+     ]
+    ]
+   ]
+  ],
+  "maps": [
+   [
+    "nav",
+    "https://www.google.com/maps/@40.7580,-73.9855,14z"
+   ],
+   [
+    "wait",
+    12
+   ],
+   [
+    "click",
+    "center"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "repeat",
+    4,
+    [
+     [
+      "keys",
+      "equal"
+     ],
+     [
+      "wait",
+      3
+     ]
+    ]
+   ],
+   [
+    "repeat",
+    8,
+    [
+     [
+      "keys",
+      "right"
+     ],
+     [
+      "wait",
+      1.5
+     ],
+     [
+      "keys",
+      "down"
+     ],
+     [
+      "wait",
+      1.5
+     ]
+    ]
+   ],
+   [
+    "repeat",
+    4,
+    [
+     [
+      "keys",
+      "minus"
+     ],
+     [
+      "wait",
+      3
+     ]
+    ]
+   ],
+   [
+    "repeat",
+    8,
+    [
+     [
+      "keys",
+      "left"
+     ],
+     [
+      "wait",
+      1.5
+     ],
+     [
+      "keys",
+      "up"
+     ],
+     [
+      "wait",
+      1.5
+     ]
+    ]
+   ]
+  ]
+ },
+ "video": "https://www.youtube.com/embed/LXb3EKWsInQ?autoplay=1&mute=1&loop=1&playlist=LXb3EKWsInQ&controls=1",
+ "tabs": [
+  "https://en.wikipedia.org/wiki/Web_browser",
+  "https://www.youtube.com/",
+  "https://www.reddit.com/r/popular/",
+  "https://www.amazon.com/",
+  "https://github.com/microsoft/vscode",
+  "https://stackoverflow.com/questions",
+  "https://www.nytimes.com/",
+  "https://www.cnn.com/",
+  "https://www.bbc.com/news",
+  "https://www.theverge.com/",
+  "https://www.espn.com/",
+  "https://weather.com/",
+  "https://www.imdb.com/",
+  "https://www.apple.com/",
+  "https://www.microsoft.com/",
+  "https://www.twitch.tv/",
+  "https://www.pinterest.com/",
+  "https://www.ebay.com/",
+  "https://www.walmart.com/",
+  "https://www.target.com/",
+  "https://medium.com/",
+  "https://www.booking.com/",
+  "https://www.airbnb.com/",
+  "https://www.yelp.com/",
+  "https://www.nasa.gov/",
+  "https://www.wikipedia.org/",
+  "https://developer.mozilla.org/en-US/",
+  "https://news.ycombinator.com/",
+  "https://www.washingtonpost.com/",
+  "https://www.google.com/maps"
+ ],
+ "timingFps": 60,
+ "screenPt": [
+  1728.0,
+  1117.0
+ ],
+ "localPages": {
+  "marker": "/color (one solid colour, FCP + visibility reports)",
+  "content": "/page (120 paragraphs, 60 boxes, 1 s timer; long: 800 paragraphs)"
+ },
+ "startedAt": "2026-12-22T07:31:20",
+ "versionsAtEnd": {
+  "macOS": "27.3",
+  "macOSBuild": "26C62",
+  "safari": "27.3 (22626.1.17.11.6)",
+  "chrome": "159.0.8154.113 (8154.113)",
+  "ardia": "0.2.52 (166)",
+  "dia": "1.63.0 (94068)",
+  "helium": "0.23.4.1 (0.23.4.1)",
+  "aside": "2.0.2651.161 (2651.161)",
+  "zen": "1.27.1b (Firefox 162.0.1)",
+  "firefox": "162.0.1",
+  "aere": "1.0.0 (1009) com.sanskarthapa.Aere-Browser",
+  "tabSleep": "off",
+  "benchmarks": {
+   "speedometer": "Speedometer 3.1",
+   "motionmark": "MotionMark 1.3.2",
+   "jetstream": "JetStream 3.0"
+  }
+ },
+ "endedAt": "2026-12-22T08:45:17"
+}

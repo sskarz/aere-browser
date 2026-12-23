@@ -144,6 +144,28 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         setInterval(make, 150);
         </script>
         """)
+        // (Page speed 2026-12-18) Ad-like sub-frames on another host (busy, no banner) next to a Sourcepoint frame
+        // whose buttons appear only after the frame loaded, on a host that is no consent platform's own.
+        let adFrame = """
+        <!doctype html><html><head><title>ad</title></head><body><div id="slot"></div><script>
+        var slot = document.getElementById('slot'), n = 0;
+        var t = setInterval(function () { slot.appendChild(document.createElement('span')); if (++n > 150) { clearInterval(t); } }, 10);
+        </script></body></html>
+        """
+        fixtureServer.registerRoute("/qa/ad-frame") { _ in .html(adFrame) }
+        let lateSP = """
+        <!doctype html><html><head><meta charset="utf-8"><title>late sp</title></head><body><script>
+        setTimeout(function () {
+          document.body.innerHTML = '<button id="acc" class="sp_choice_type_11" title="Accept All" onclick="parent.postMessage({click: \\'acc\\', result: \\'ACCEPTED\\'}, \\'*\\')">Accept All</button>'
+            + '<button id="rej" class="sp_choice_type_REJECT_ALL" title="Reject All" onclick="parent.postMessage({click: \\'rej\\', result: \\'rejected\\'}, \\'*\\')">Reject All</button>';
+        }, 150);
+        </script></body></html>
+        """
+        fixtureServer.registerRoute("/qa/sp-late") { _ in .html(lateSP) }
+        let ads = (0..<8).map { _ in "<iframe src=\"\(frame)/qa/ad-frame\" width=\"120\" height=\"40\"></iframe>" }.joined()
+        // The answered banner is hidden, not removed: a removed frame's script can't say that it ended.
+        let hides = "<script>function done(r) { window.__result = r; document.querySelector('[data-root]').style.display = 'none'; }</script>"
+        route("/qa/ad-frames", "Ad frames", CookieBannerFixtures.sourcepoint(frameURL: "\(frame)/qa/sp-late") + ads + hides)
     }
 
     // MARK: Helpers
@@ -400,6 +422,25 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         XCTAssertEqual(styles, true, "no CSS was added to the page")
         let exposure = try await evaluateJavaScript("[typeof (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aereCookies), typeof window.__aereCookieBanners, typeof window.__aereCookieVocab, typeof window.__aereCookieStats].join(',')", in: web) as? String
         XCTAssertEqual(exposure, "undefined,undefined,undefined,undefined", "nothing of the script is visible to the page world")
+    }
+
+    /// (Page speed 2026-12-18) Ordinary sub-frames (ads) only look for a frame banner a few times and then stop; a
+    /// Sourcepoint frame on a host that isn't a consent platform's own, whose buttons appear after it loaded, is still
+    /// found by one of those looks and rejected, and no frame presses anything that consents.
+    func testBusyAdFramesOnlyLookAndALateFrameBannerIsStillRejected() async throws {
+        useCookieTestSchedule(Self.timeScale)
+        registerTraps()
+        let manager = try banners
+        let (tab, web) = try await open("/qa/ad-frames")
+        _ = await waitUntil(timeout: 8) { !manager.results(for: tab.id).isEmpty }
+        XCTAssertEqual(manager.results(for: tab.id).first, CookieBannerManager.Result(cmp: "Sourcepoint", outcome: .rejected))
+        let seen = try await result(web)
+        XCTAssertEqual(seen, "rejected")
+        try await waitForCookieSchedule(of: tab)
+        let left = Self.cookieScheduleProgress(manager, tabID: tab.id, since: 0).unendedFrames
+        XCTAssertTrue(left.isEmpty, "every frame's run loop ended: \(left)")
+        let log = try await clicks(web)
+        XCTAssertEqual(log, ["rej"])
     }
 
     func testBannerReinsertedForeverIsHandledOnceAndWorkStops() async throws {

@@ -48,7 +48,7 @@ extension AgentDriver {
 
     /// Runs `body` as one action and answers the reply. `realInput`: the action sends real events, so the tab's web view
     /// is put in a window first when none shows it (`hostForInput`).
-    private func performAction(_ id: AgentTabID, allowingPrompt: Bool = false, realInput: Bool = false,
+    func performAction(_ id: AgentTabID, allowingPrompt: Bool = false, realInput: Bool = false,
                                _ body: @escaping @MainActor (AgentActionContext) async throws -> String) async throws -> AgentActionReply {
         let ctx = try await beginAction(id, allowingPrompt: allowingPrompt)
         try ctx.ensureStillDriving("begin")
@@ -69,7 +69,7 @@ extension AgentDriver {
     /// settled from the answer on, so the reply carries the new page; on a no the effect line says the person refused.
     private func finishAction(_ ctx: AgentActionContext, fragment: String, failure: String? = nil) async throws -> AgentActionReply {
         let tab = ctx.tab
-        var outcome = await settle(ctx)
+        var outcome = await settle(ctx, quick: Self.quickSettle)
         // A redirect of an allowed navigation can ask again: a few rounds at most.
         for _ in 0..<3 where outcome != .prompt {
             guard try await awaitPageQuestions(ctx) == true else { break }
@@ -77,7 +77,11 @@ extension AgentDriver {
         }
         var diff: String?
         var revision = ctx.state.revision
-        if outcome != .prompt, blockingPrompt(tab) == nil {
+        // (2026-12-22) A page the agent has no OK for yet (an app went on to its checkout): nothing of it is in the reply.
+        let hidden = AgentDriveGuard.pageBlock?(tab)
+        if hidden == nil, outcome != .prompt, blockingPrompt(tab) == nil {
+            // (2026-12-22) A new page (or an app's new address) that still says "Loading…" gets a moment more.
+            if ctx.navigated || tab.state.url != ctx.urlBefore { await awaitContent(tab) }
             let fingerprint = ctx.state.frames.isEmpty ? await currentFingerprint(tab) : nil
             if let result = try? await raced(tab, timeout: 8, { try await self.snapshotDiff(tab: tab) }) {
                 diff = result.diff
@@ -90,6 +94,10 @@ extension AgentDriver {
         }
         var effect = failure ?? "ok \(fragment)"
         effect += outcomeText(ctx)
+        if let hidden = hidden ?? AgentDriveGuard.pageBlock?(tab) {
+            diff = nil
+            if failure == nil { effect += " → \(hidden.message)" + (hidden.nextStep.map { " \($0)" } ?? "") }
+        }
         effect += " (\(ctx.elapsedMilliseconds) ms)"
         return AgentActionReply(effect: effect, diff: diff, revision: revision, elapsedMilliseconds: ctx.elapsedMilliseconds,
                                 navigated: ctx.navigated)
@@ -140,8 +148,12 @@ extension AgentDriver {
             var line: String?
             switch (event.kind, event.outcome) {
             case (.download, .allowed): line = "download of \(name) started"; sawDownloadEvent = true
-            case (.download, .asked): line = "download of \(name) needs the user's OK (nothing saved yet)"; sawDownloadEvent = true
-            case (.download, .denied): line = "download of \(name) was refused (nothing saved)"; sawDownloadEvent = true
+            case (.download, .asked):
+                line = "download of \(name) needs the user's OK (nothing saved yet)" + Self.readInstead(event.url)
+                sawDownloadEvent = true
+            case (.download, .denied):
+                line = "download of \(name) was refused (nothing saved)" + Self.readInstead(event.url)
+                sawDownloadEvent = true
             case (.popup, .denied): line = "a pop-up to \(Self.shortURL(event.url)) was blocked"
             case (.popup, .asked): line = "a pop-up to \(Self.shortURL(event.url)) needs the user's OK"
             case (_, .denied): line = "\(event.kind.rawValue) to \(Self.shortURL(event.url)) was blocked"
@@ -155,6 +167,13 @@ extension AgentDriver {
         }
         for note in ctx.notes { text += " → \(note)" }
         return text
+    }
+
+    /// (2026-12-22) A text file can be read without the download: navigate shows it (`AgentSafety.showsAsText`).
+    nonisolated static func readInstead(_ url: URL?) -> String {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              ["csv", "tsv", "txt", "json", "md", "log"].contains(url.pathExtension.lowercased()) else { return "" }
+        return "; to only read it, navigate to \(AgentUntrustedText.line(url.absoluteString, limit: 300))"
     }
 
     /// (2026-12-18, card waits) The most an action waits for the person's answer to its cards, seconds: under the 60 s
@@ -238,7 +257,7 @@ extension AgentDriver {
     private func prefixed(_ frame: AgentFrameHandle, _ ref: String) -> String { frame.refPrefix + ref }
 
     /// Resolves and probes `ref`. Throws the actionable error when the element can't be acted on.
-    private func locate(_ ref: AgentRef, ctx: AgentActionContext, scroll: Bool = true, hit: Bool = true,
+    func locate(_ ref: AgentRef, ctx: AgentActionContext, scroll: Bool = true, hit: Bool = true,
                         forText: Bool = false) async throws -> AgentTarget {
         let tab = ctx.tab
         try ctx.ensureStillDriving("locate")  // the probe may scroll the page
@@ -335,7 +354,7 @@ extension AgentDriver {
     /// user selected another tab there, the agent window closed). `AgentInput` drops events to a web view with no window,
     /// so without this the action reported a click or key that never happened. The hosted size is the one the probe saw
     /// (same agent window page, or the web view's own frame off screen).
-    private func webViewForInput(_ tab: WebKitTab) throws -> WKWebView {
+    func webViewForInput(_ tab: WebKitTab) throws -> WKWebView {
         if let webView = tab.webView, webView.window == nil, let host = AgentDriverHooks.hostForInputNow {
             host(tab)
             if tab.webView?.window != nil { hostedForInput += 1 }
@@ -352,7 +371,7 @@ extension AgentDriver {
     }
 
     /// The point in the web view's own coordinates (points), checked to be inside the visible page.
-    private func viewPoint(for target: AgentTarget, in webView: WKWebView) throws -> CGPoint {
+    func viewPoint(for target: AgentTarget, in webView: WKWebView) throws -> CGPoint {
         guard let point = target.point else {
             throw AgentError(code: .notInteractable, message: "\(target.ref) has no point to click.", nextStep: "Read the page again.")
         }
@@ -388,20 +407,43 @@ extension AgentDriver {
     // MARK: click
 
     func click(_ id: AgentTabID, ref: AgentRef) async throws -> AgentActionReply {
-        try await performAction(id, realInput: true) { ctx in try await self.doClick(ctx, ref: ref) }
+        try await click(id, ref: ref, double: false)
     }
 
-    private func doClick(_ ctx: AgentActionContext, ref: AgentRef) async throws -> String {
+    func click(_ id: AgentTabID, ref: AgentRef, double: Bool) async throws -> AgentActionReply {
+        try await performAction(id, realInput: true) { ctx in try await self.doClick(ctx, ref: ref, double: double) }
+    }
+
+    private func doClick(_ ctx: AgentActionContext, ref: AgentRef, double: Bool = false) async throws -> String {
         let target = try await locate(ref, ctx: ctx)
-        try await clickTarget(target, ctx: ctx)
-        return "click \(ref)"
+        guard double else {
+            try await clickTarget(target, ctx: ctx)
+            return "click \(ref)"
+        }
+        guard !target.viaJS else {
+            throw AgentError(code: .notInteractable, message: "\(ref) is a hidden control: it can't be double-clicked.", nextStep: "Click it once.")
+        }
+        // Both clicks in one main-actor turn: a page that rearranges itself on the first can't slip something else under
+        // the second.
+        try ctx.ensureStillDriving("click")
+        let webView = try webViewForInput(ctx.tab)
+        let point = try viewPoint(for: target, in: webView)
+        AgentMarkingHooks.showCursor(at: point, tabID: ctx.tab.id)
+        AgentInput.click(at: point, in: webView)
+        AgentInput.secondClick(at: point, in: webView)
+        await awaitInput(ctx.tab, frame: target.frame, key: false, baseline: (target.inputs.mouseup + 1, target.inputs.keyup))
+        return "double-click \(ref)"
     }
 
     // MARK: type, fill
 
     func type(_ id: AgentTabID, ref: AgentRef, text: String, submit: Bool) async throws -> AgentActionReply {
+        try await type(id, ref: ref, text: text, submit: submit, edit: .replaceAll)
+    }
+
+    func type(_ id: AgentTabID, ref: AgentRef, text: String, submit: Bool, edit: AgentTextEdit) async throws -> AgentActionReply {
         try await performAction(id, allowingPrompt: true, realInput: true) { ctx in
-            try await self.doType(ctx, ref: ref, text: text, submit: submit)
+            try await self.doType(ctx, ref: ref, text: text, submit: submit, edit: edit)
         }
     }
 
@@ -502,7 +544,8 @@ extension AgentDriver {
                          nextStep: "Use handoff so the user can fill this field.")
     }
 
-    private func doType(_ ctx: AgentActionContext, ref: AgentRef, text: String, submit: Bool) async throws -> String {
+    private func doType(_ ctx: AgentActionContext, ref: AgentRef, text: String, submit: Bool,
+                        edit: AgentTextEdit = .replaceAll) async throws -> String {
         // A pending prompt() dialog is answered by typing its text (accepted with Enter or `submit`).
         if let prompt = blockingPrompt(ctx.tab) {
             guard case .textInput = prompt.kind else { throw dialogError(prompt) }
@@ -512,6 +555,10 @@ extension AgentDriver {
             return "type dialog \(Self.quoted(text, 40)) (press Enter to accept)"
         }
         let target = try await locate(ref, ctx: ctx, scroll: true, hit: true, forText: true)
+        if edit != .replaceAll, target.kind != .text, target.kind != .editable {
+            throw AgentError(code: .invalidArguments, message: "\(ref) \(target.desc) isn't a text field, so only part of it can't be changed.",
+                             nextStep: "Set its whole value: type without append or replace.")
+        }
         switch target.kind {
         case .select:
             return try await setValue(ctx, target, values: [text])
@@ -522,7 +569,7 @@ extension AgentDriver {
             throw AgentError(code: .invalidArguments, message: "\(ref) is a file input.",
                              nextStep: "Use `select` with the absolute path of a file in a shared folder.")
         case .text, .editable:
-            return try await typeInto(ctx, ref, text: text, submit: submit, located: target)
+            return try await typeInto(ctx, ref, text: text, submit: submit, located: target, edit: edit)
         default:
             throw AgentError(code: .invalidArguments, message: "\(ref) \(target.desc) isn't a field you can type into.",
                              nextStep: target.kind == .button || target.kind == .toggle ? "Click it instead." : "Read the page for the field's ref.")
@@ -530,9 +577,10 @@ extension AgentDriver {
     }
 
     /// Click to focus, select all, `insertText` for all but the last character, the last one as a real key press (so
-    /// autocomplete and key handlers react), then check what the field holds.
+    /// autocomplete and key handlers react), then check what the field holds. (2026-12-22) `edit`: only the end of the text,
+    /// or the words to replace, are selected instead of everything.
     private func typeInto(_ ctx: AgentActionContext, _ ref: AgentRef, text: String, submit: Bool,
-                          located: AgentTarget? = nil) async throws -> String {
+                          located: AgentTarget? = nil, edit: AgentTextEdit = .replaceAll) async throws -> String {
         let tab = ctx.tab
         let target: AgentTarget
         if let located { target = located } else { target = try await locate(ref, ctx: ctx, scroll: true, hit: true, forText: true) }
@@ -553,12 +601,30 @@ extension AgentDriver {
             head = String(text.dropLast())
             tail = String(last)
         }
-        let prepared = try await actionsCall("prepareText(args.ref, args.head, args.willKey)", in: tab, frame: target.frame,
-                                             arguments: ["ref": target.localRef, "head": head, "willKey": tail != nil])
+        var how: [String: Any] = ["mode": "all", "tail": tail ?? ""]
+        switch edit {
+        case .replaceAll: break
+        case .append: how["mode"] = "append"
+        case .replacing(let old): how["mode"] = "replace"; how["old"] = old
+        }
+        // What goes in here is one step for ⌘Z, apart from what comes after.
+        defer { AgentInput.endUndoStep() }
+        let prepared = try await actionsCall("prepareText(args.ref, args.head, args.willKey, args.edit)", in: tab, frame: target.frame,
+                                             arguments: ["ref": target.localRef, "head": head, "willKey": tail != nil, "edit": how])
         guard prepared["ok"] as? Bool == true else {
-            if prepared["reason"] as? String == "sensitive" { throw AgentError.sensitiveField }
+            let reason = prepared["reason"] as? String
+            if reason == "sensitive" { throw AgentError.sensitiveField }
+            if case .replacing(let old) = edit, reason == "no-match" || reason == "many" {
+                let has = (prepared["has"] as? String) ?? ""
+                throw AgentError(code: .invalidArguments,
+                                 message: "\(ref) has \(Self.quoted(old, 60)) \(reason == "many" ? "more than once" : "nowhere in it").",
+                                 nextStep: reason == "many" ? "Give more of the words around it." : (has.isEmpty ? "The field is empty: type without replace."
+                                    : "It holds \(Self.quoted(has, 160)). Copy the words exactly."))
+            }
             throw AgentError(code: .notInteractable, message: "\(ref) can't take text.", nextStep: "Read the page again.")
         }
+        // A field that can't be edited in part got its whole new value at once, last character included.
+        if prepared["whole"] as? Bool == true { tail = nil }
         let before = (prepared["before"] as? String) ?? ""
         let inputs = prepared["inputs"] as? [String: Any]
         let baseline = (inputs?["mouseup"] as? Int ?? 0, inputs?["keyup"] as? Int ?? 0)
@@ -583,8 +649,9 @@ extension AgentDriver {
             if (try? ctx.ensureStillDriving("type.rest")) != nil, webView.bounds.contains(end) { AgentMarkingHooks.showCursor(at: end, tabID: tab.id, action: .rest) }
         }
         let isPassword = target.type.lowercased() == "password"
-        var fragment = "type \(ref) " + (isPassword ? "(\(text.count) chars)" : Self.quoted(text, 40))
-        if !isPassword, target.kind == .text, let value = after["value"] as? String, text.count <= 200, value != text {
+        var fragment = "type \(ref) " + (edit == .append ? "+= " : "") + (isPassword ? "(\(text.count) chars)" : Self.quoted(text, 40))
+        if case .replacing(let old) = edit { fragment += " in place of \(Self.quoted(old, 40))" }
+        if edit == .replaceAll, !isPassword, target.kind == .text, let value = after["value"] as? String, text.count <= 200, value != text {
             fragment += " ⚠ field now reads \(Self.quoted(value, 40))"
         }
         if submit {
@@ -739,7 +806,7 @@ extension AgentDriver {
                              nextStep: "Use `type` to enter text.")
         }
         // (QA) WebKit hands a ⌘ key the page didn't use to the main menu, so ⌘N / ⌘W / ⌘T … would run Aere's own commands
-        // (windows opened, tabs closed). Only ⌘A and ⌘Z / ⇧⌘Z (run as editing actions) and ⌘ with a named key
+        // (windows opened, tabs closed). Only ⌘A and ⌘Z / ⇧⌘Z (taken back when unused, `AgentInput.takeBack`) and ⌘ with a named key
         // (arrows, Backspace: text editing) are sent.
         if key.modifiers.contains(.command), key.name.count == 1, !["a", "z"].contains(key.name.lowercased()) {
             throw AgentError(code: .invalidArguments, message: "\(Self.quoted(keyText, 40)) is a browser shortcut, not a page key.",
@@ -828,13 +895,19 @@ extension AgentDriver {
         try await batch(id, steps: steps, change: .set(allowedFrameOrigins))
     }
 
-    private func batch(_ id: AgentTabID, steps: [AgentStep], change: AgentFrameFilterChange) async throws -> AgentActionReply {
+    func batch(_ id: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?, checkLate: @escaping AgentLateStepCheck)
+        async throws -> AgentActionReply {
+        try await batch(id, steps: steps, change: .set(allowedFrameOrigins), checkLate: checkLate)
+    }
+
+    private func batch(_ id: AgentTabID, steps: [AgentStep], change: AgentFrameFilterChange,
+                       checkLate: AgentLateStepCheck? = nil) async throws -> AgentActionReply {
         guard !steps.isEmpty, steps.count <= 50 else {
             throw AgentError(code: .invalidArguments, message: "A batch has 1 to 50 steps.", nextStep: "Pass `steps`.")
         }
         let ctx = try await beginAction(id, allowingPrompt: true)
         try ctx.ensureStillDriving("begin")
-        if steps.contains(where: { [.click, .type, .fill, .select, .key].contains($0.tool) }) { await hostForInput(ctx.tab) }
+        if steps.contains(where: { [.click, .hover, .drag, .type, .fill, .select, .key].contains($0.tool) }) { await hostForInput(ctx.tab) }
         if case .set(let filter) = change { setFrameFilter(filter, state: ctx.state) }
         let observer = AgentGateObserver.shared
         let gateMark = observer.begin()
@@ -847,7 +920,9 @@ extension AgentDriver {
         for (index, step) in steps.enumerated() {
             do {
                 try ctx.ensureStillDriving("batch.step")  // (Review round, #1645)
-                let fragment = try await untilTabCloses(ctx.tab) { try await self.runStep(step, ctx: ctx) }
+                let fragment = try await untilTabCloses(ctx.tab) {
+                    try await self.runStep(try await self.lateNamed(step, index: index, ctx: ctx, check: checkLate), ctx: ctx)
+                }
                 done.append(fragment)
                 if index < steps.count - 1 {
                     // Between steps: a short settle (a navigation is waited for), not the full one.
@@ -904,16 +979,21 @@ extension AgentDriver {
             return value
         }
         switch step.tool {
-        case .click: return try await doClick(ctx, ref: try need(step.ref, "ref"))
-        case .type: return try await doType(ctx, ref: step.ref ?? "b0", text: try need(step.text, "text"), submit: step.submit ?? false)
-        case .fill: return try await doFill(ctx, fields: try need(step.fields, "fields"))
+        case .click: return try await doClick(ctx, ref: try need(step.ref, "ref"), double: step.double ?? false)
+        case .hover: return try await doHover(ctx, ref: try need(step.ref, "ref"))
+        case .drag: return try await doDrag(ctx, ref: try need(step.ref, "ref"), to: try need(step.to, "to"), place: step.place)
+        case .type:
+            // A step without a ref answers the page's prompt() dialog.
+            return try await doType(ctx, ref: step.ref ?? "b0", text: try need(step.text, "text"), submit: step.submit ?? false, edit: step.textEdit)
+        case .fill:
+            return try await doFill(ctx, fields: try need(step.fields, "fields"))
         case .select: return try await doSelect(ctx, ref: try need(step.ref, "ref"), values: try need(step.values, "values"))
         case .key: return try await doKey(ctx, try need(step.key, "key"))
-        case .scroll: return try await doScroll(ctx, ref: step.ref, direction: step.direction ?? .down, amount: step.amount)
+        case .scroll: return try await doScroll(ctx, ref: step.ref == nil ? nil : try need(step.ref, "ref"), direction: step.direction ?? .down, amount: step.amount)
         case .wait: return try await doWait(ctx, condition: try need(step.wait, "wait"), timeout: step.timeout ?? 10)
         default:
             throw AgentError(code: .invalidArguments, message: "\(step.tool.rawValue) can't run inside a batch.",
-                             nextStep: "A batch runs click, type, fill, select, key, scroll and wait.")
+                             nextStep: "A batch runs click, hover, drag, type, fill, select, key, scroll and wait.")
         }
     }
 

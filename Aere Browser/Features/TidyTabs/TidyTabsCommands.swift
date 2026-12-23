@@ -92,9 +92,10 @@ extension BrowserWindowController {
     /// The button shows when Tidy Tabs is switched on and the window isn't private; it turns into "Tidying…" + × while a
     /// run is going.
     func refreshTidyButton() {
-        let available = !isIncognito && AereSettings.shared.aiFeatureSwitch(.tidyTabs)
-        rootView.sidebar.setTidy(available: available, working: tidy.isRunning)
+        rootView.sidebar.setTidy(available: offersTidyButton, working: tidy.isRunning)
     }
+
+    var offersTidyButton: Bool { (!isIncognito || workspace.isPractice) && AereSettings.shared.aiFeatureSwitch(.tidyTabs) }
 
     /// Re-reads the button when Settings ▸ AI changes.
     func observeTidySettings() {
@@ -149,7 +150,8 @@ extension BrowserWindowController {
         hideTidyNotices()
         stopWatchingForModelReady()
         let service = AereAppController.shared.aiService
-        if let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito) {
+        // (Learn Aere) Practising needs no model: the answer is written down (`PracticePage.sort`).
+        if !workspace.isPractice, let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito) {
             tidy.finish(.refused(AIService.code(failure)))
             showAINotice(failure)
             return
@@ -157,7 +159,8 @@ extension BrowserWindowController {
         let space = currentSpace
         // More tabs than the calls can cover (10 calls of 40): the first (newest) ones are tidied, and the notice says so;
         // before, the run failed whole with "Couldn't tidy these tabs" (QA finding).
-        let everyCandidate = workspace.tidyCandidates(in: space)
+        let agentTabs = Set(ProjectSpaces.agentTabs(for: space, in: self).ids)
+        let everyCandidate = workspace.tidyCandidates(in: space, excluding: agentTabs)
         let limit = TidyTabsPlanner.maxTabsPerCall * TidyTabsPlanner.maxCalls
         let candidates = Array(everyCandidate.prefix(limit))
         tidy.truncatedFrom = everyCandidate.count > limit ? everyCandidate.count : nil
@@ -183,10 +186,17 @@ extension BrowserWindowController {
         }
         tidy.begin()
         refreshTidyButton()
+        let isPractice = workspace.isPractice
         tidy.task = Task { [weak self] in
             var outcome: TidyTabsPlanner.Outcome?
             var failure: Error?
-            do { outcome = try await planner.plan(for: tabs, hadExistingGroups: hadGroups) } catch { failure = error }
+            do {
+                if isPractice {
+                    outcome = try await PracticePage.sort(tabs, onProgress: { planner.onProgress?($0) })
+                } else {
+                    outcome = try await planner.plan(for: tabs, hadExistingGroups: hadGroups)
+                }
+            } catch { failure = error }
             guard let self, self.tidy.token == token else { return }
             // (Ink Threads) Groups named in the run's last answer: their threads ink in before the rows move (Esc still
             // stops it meanwhile; nothing has moved yet).
@@ -249,8 +259,9 @@ extension BrowserWindowController {
         }
         // Tabs opened, closed, moved or excluded while the model worked: the plan is for a sidebar that is gone. A title or
         // host that changed (a page finished loading) is not a structure change: the ids are the stamp (#710).
+        let candidateIDs = candidates.map(\.item.id)
         guard workspace.tidyStampIsCurrent(stamp), currentSpaceID == space.id,
-              workspace.tidyCandidates(in: space).prefix(candidates.count).map(\.item.id) == candidates.map(\.item.id) else {
+              workspace.tidyCandidates(in: space).map(\.item.id).filter(Set(candidateIDs).contains) == candidateIDs else {
             end(.changedMeanwhile, batches: outcome.batches)
             rootView.pageNotice.show("Your tabs changed while tidying. Nothing moved.", kind: .problem)
             return
@@ -273,6 +284,7 @@ extension BrowserWindowController {
             rootView.sidebar.tidyThreads.didApply(createdFolders: record.createdFolders)
             tidy.undoRecord = record
             registerTidyUndo()
+            noteMove(.group)
             end(.applied(groups: record.groupCount, grouped: record.groupedCount), batches: outcome.batches)
             showUndoNotice(record, of: candidates.count)
         } catch {
@@ -311,8 +323,9 @@ extension BrowserWindowController {
     }
 
     /// The undo manager Edit ▸ Undo / ⌘Z reach through the window while a tidy can be undone / redone, and only when the
-    /// first responder is neither a text editor nor a web page: those register their own edits with the window's
-    /// manager and must never put them on the tidy's stack (#715, #728).
+    /// first responder is neither a text editor nor a web page: text editors (and web views
+    /// other than a tab's, which has its own manager) register their edits with the window's manager and must never put
+    /// them on the tidy's stack (#715, #728).
     func tidyUndoManager(forResponder responder: NSResponder?) -> UndoManager? {
         let manager = tidy.undoManager
         guard manager.canUndo || manager.canRedo || manager.isUndoing || manager.isRedoing else { return nil }

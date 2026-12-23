@@ -238,7 +238,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         case .codex: AgentAdapterInstaller.programPath("codex", detection)
         case .antigravity: AgentAntigravityRuntime.programPath(detection)
         case .opencode: AgentOpenCodeRuntime.programPath(detection)
-        case .copilot: nil
+        // (2026-12-19, agent updates) Copilot has no "Tools & skills" (`AgentToolsServices.kinds`), only its own updater.
+        case .copilot: AgentAdapterInstaller.programPath("copilot", detection)
         }
         guard let path else { return nil }
         let plan = Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: path), arguments: [], keyVariable: nil,
@@ -248,6 +249,12 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             return nil
         }
         return AgentToolsProgram(executable: launch.executable, environment: launch.environment)
+    }
+
+    /// (Project tools, 2026-12-22) The login environment a project's tools are checked in, and whose PATH they are found on.
+    func toolEnvironment() async -> [String: String] {
+        let detection = await cachedDetection()
+        return Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath)
     }
 
     /// (2026-12-13) `codex app-server` for Codex's own account calls (Settings' "ChatGPT plan" line): the `codex` program
@@ -356,8 +363,14 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
+        try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID, kit: ProjectChatKit())
+    }
+
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
+                    kit: ProjectChatKit) throws -> any AgentChatClient {
         if var launch = AgentPaneServices.testLaunchOverride?(kind) {
             if let projectFolder { launch.workingDirectory = projectFolder }
+            if kind == .opencode { launch.environment = Self.adding(kit, to: launch.environment) }
             return track(Self.client(for: launch, projectFolder: nil))
         }
         guard let plan = plan(for: kind) else {
@@ -371,6 +384,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
                 let added = await Self.openCodeAdditions(inherited: inherited, profileID: profileID)
                 if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
+                // (Project skills and instructions) After those, so that all of it fits in the one variable.
+                plan.environment = Self.adding(kit, to: plan.environment ?? inherited)
             }
             var credential: String?
             if let variable = plan.keyVariable {
@@ -394,6 +409,40 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 if isTemporary { try? FileManager.default.removeItem(at: folder) }
             }
         })
+    }
+
+    func projectKitProblem(_ kind: AgentPaneAgentKind) -> String? {
+        if AgentPaneServices.testLaunchOverride?(kind) != nil { return nil }
+        return detection.flatMap { Self.projectKitProblem(kind, $0) }
+    }
+
+    static func projectKitProblem(_ kind: AgentPaneAgentKind, _ detection: AgentDetection) -> String? {
+        let name = AereAgent(kind: kind).displayName
+        switch kind {
+        case .claude, .antigravity:
+            return nil
+        case .codex:
+            // The adapter has no call for more skills folders or for instructions.
+            return detection.program("codex-acp")?.isFound == true ? "\(name) can't load the project's skills and instructions through codex-acp." : nil
+        case .opencode:
+            // OpenCode 1 has `skills` in another shape, and doesn't start at all with a setting it can't read. (The person's
+            // own runs before Aere's copy, which is newer.)
+            guard let own = detection.program(AgentOpenCodeRuntime.programName), own.isFound else { return nil }
+            let version = own.version.map { String($0.drop { !$0.isNumber }) }
+            return AgentAntigravityRuntime.isOlder(version, than: "2.0.0") == false ? nil : "The project's skills and instructions need OpenCode 2 or newer."
+        case .copilot:
+            return "\(name) can't load a project's own skills and instructions yet."
+        }
+    }
+
+    /// (Project skills and instructions, 2026-12-22) OpenCode's environment with what the project has of its own. As it was
+    /// when there is nothing, or the person's own inline config can't be read.
+    nonisolated static func adding(_ kit: ProjectChatKit, to environment: [String: String]) -> [String: String] {
+        let name = AgentOpenCodeEnvironment.inlineConfigVariable
+        guard kit.skills != nil || kit.instructionsFile != nil || !kit.hiddenServers.isEmpty,
+              let config = AgentOpenCodeEnvironment.adding(skills: kit.skills?.skills, instructions: kit.instructionsFile,
+                                                           hiding: kit.hiddenServers, to: environment[name]) else { return environment }
+        return environment.merging([name: config]) { _, new in new }
     }
 
     /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the chat's profile's "Other AI services" (`profileID`; nothing

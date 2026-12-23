@@ -35,9 +35,9 @@ enum ProjectForwards {
     /// started; nil otherwise.
     static func latest(in coordinator: AgentPaneChat) -> AgentPaneEntry? {
         // (Review) Exactly the message `personWroteAt` dates, and only while nothing came after it (an Inkwell
-        // `/context` Aere sent for them, an Aere note).
+        // `/context` Aere sent for them, an Aere note). Answers to the coordinator's own questions belong to it.
         guard coordinator.isCoordinator, coordinator.personWroteAt != nil, let wrote = coordinator.personWroteEntry,
-              let last = coordinator.entries.last(where: { if case .user = $0.kind { true } else { false } }),
+              let last = coordinator.newestMessage,
               last.id == wrote, last.from == nil else { return nil }
         return last
     }

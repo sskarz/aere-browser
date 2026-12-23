@@ -106,6 +106,12 @@ enum ScribbleLabels {
             field.cell?.isScrollable = true
             field.lineBreakMode = .byTruncatingTail
         }
+        if field is NSSecureTextField {
+            // (Play-test) A long key's dots ran out of the field and over the card beside it: AppKit neither shortens nor
+            // clips them.
+            field.lineBreakMode = .byClipping
+            field.clipsToBounds = true
+        }
         if let placeholder {
             field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
                 .font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
@@ -193,6 +199,26 @@ class ScribbleDrawnButton: NSButton {
     /// old tracking loop.)
     var removesAtOnce = false
 
+    /// The keyboard came here with a key press (Tab), so the control draws a line round itself. A click, or a window that
+    /// just opened, doesn't.
+    private(set) var showsKeyboardFocus = false { didSet { if showsKeyboardFocus != oldValue { needsDisplay = true } } }
+
+    private static var isMovingByKeyboard: Bool {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return false }
+        return !event.modifierFlags.contains(.command)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        showsKeyboardFocus = became && Self.isMovingByKeyboard
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        showsKeyboardFocus = false
+        return super.resignFirstResponder()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
@@ -202,9 +228,11 @@ class ScribbleDrawnButton: NSButton {
 /// A Scribble text input: a plain NSTextField inside a hand-drawn paper box. The identifier goes on the
 /// field itself, so tests type into it directly.
 final class ScribbleFieldBox: ScribbleDrawnView {
-    let field = NSTextField(string: "")
+    let field: NSTextField
 
-    init(identifier: String, placeholder: String) {
+    /// `isSecret`: what is typed shows as dots (a key).
+    init(identifier: String, placeholder: String, isSecret: Bool = false) {
+        field = isSecret ? NSSecureTextField(string: "") : NSTextField(string: "")
         super.init(frame: .zero)
         ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: placeholder)
         ScribbleLabels.identify(field, identifier, label: placeholder)
