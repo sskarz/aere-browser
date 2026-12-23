@@ -199,6 +199,54 @@ extension AgentPaneUnitTests {
                        "a number nothing is known about is not an open pull request")
     }
 
+    /// A finish nobody looked at waits on after a relaunch, until the thread is looked at or resolved. Threads saved before Aere
+    /// kept that don't all turn up as new after the update.
+    func testASavedThreadStaysReadyForReviewUntilItIsSeen() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-project-chats-\(UUID().uuidString)", isDirectory: true)
+        let before = ProjectChatStore.folderOverride
+        ProjectChatStore.folderOverride = folder
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectChatStore.flushNow()
+                ProjectChatStore.folderOverride = before
+                ProjectChatStore.resetForTests()
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+        let project = UUID(), when = Date(timeIntervalSince1970: 1_700_000_000)
+        let new = ProjectChatRecord(key: UUID(), projectID: project, role: .thread, kind: .codex, title: "New", number: 1, updatedAt: when)
+        let old = ProjectChatRecord(key: UUID(), projectID: project, role: .thread, kind: .codex, title: "Old", number: 2, updatedAt: when)
+        for record in [new, old] { ProjectChatStore.save(record) }
+        ProjectCoordinator.keepUnseen(true, of: new.key)
+        func relaunch() async {
+            await ProjectChatStore.flush()
+            ProjectChatStore.loadNow()
+        }
+        func saved(_ record: ProjectChatRecord) -> ProjectThreadsModel.Row? {
+            ProjectThreadsModel.build(for: project, shown: nil).rows.first { $0.id == .saved(record.key) }
+        }
+
+        await relaunch()
+        let file = try String(contentsOf: folder.appendingPathComponent("\(old.key.uuidString).json"), encoding: .utf8)
+        XCTAssertFalse(file.contains("isUnseen"), "as every thread saved before the update")
+        XCTAssertEqual(saved(new)?.group, .review)
+        XCTAssertEqual(saved(new)?.isUnread, true)
+        XCTAssertEqual(saved(old)?.group, .idle)
+        XCTAssertEqual(saved(old)?.isUnread, false)
+
+        ProjectCoordinator.keepUnseen(false, of: new.key)
+        await relaunch()
+        XCTAssertEqual(saved(new)?.group, .idle)
+        XCTAssertEqual(saved(new)?.since, when, "looking at it doesn't make it newer")
+
+        ProjectCoordinator.keepUnseen(true, of: new.key)
+        ProjectCoordinator.resolve(record: new.key, note: nil)
+        await relaunch()
+        XCTAssertEqual(saved(new)?.group, .resolved)
+        XCTAssertEqual(saved(new)?.isUnread, false)
+        XCTAssertNil(ProjectChatStore.record(new.key)?.isUnseen, "reopened, it isn't new again")
+    }
+
     func testResolvedOpensByItselfWhenItIsAllThereIs() {
         let panel = threadsPanel([row(1, "One", group: .resolved), row(2, "Two", group: .resolved)])
         XCTAssertEqual(panel.shownRows.count, 2, "never an empty sheet over a folded heading")

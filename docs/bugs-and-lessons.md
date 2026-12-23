@@ -6264,3 +6264,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentInput.endUndoStep`, `AgentDriver.typeInto`.
 - **Fix / Mitigation:** After each text it enters, the driver posts an event that does nothing; handling it ends the step. Calling `endUndoGrouping()` instead is wrong: until an event has come the manager believes its step is still open and raises on the next edit, the kind of exception that crashed Aere in lesson 2333 (six driver tests caught it). Lesson: what macOS does "per event" doesn't happen for input that never was an event; and test an agent feature without touching the app, because each click of yours repairs it.
 - **Verification:** `AgentDriverE2ETests.testMetaZTakesBackOneTypedFieldAtATime` (fails without the fix).
+
+### 2356. A finished thread nobody had looked at was "Idle" after a relaunch (2026-12-22)
+- **Area:** Project page, threads panel, also of a project opened from another Mac
+- **Symptom:** A thread that finished while the person was elsewhere waited under Ready for review. After Aere quit and opened again it was under Idle, without its blue dot.
+- **Root Cause:** `hasUnseenFinish` lived only in the open chat. The saved chat had no word of it, so the panel gave every sleeping thread `isUnread: false`.
+- **Files / Symbols:** `ProjectChatRecord.isUnseen`, `ProjectCoordinator.keepUnseen`, `AgentPaneChat.stillUnseen`, `ProjectThreadsModel.build`, `RemoteHostActions.seen`.
+- **Fix / Mitigation:** The finish is kept in the thread's saved chat the moment it changes, and cleared when the thread is looked at (here or on another Mac), written to or resolved. A saved chat without the word counts as seen, so an update doesn't make every old thread new. Lesson: a group that says "you haven't seen this" is worth nothing if a restart forgets it.
+- **Verification:** `AgentPaneUnitTests.testASavedThreadStaysReadyForReviewUntilItIsSeen`, `AgentPaneE2ETests.testTheCoordinatorChatAndThreadsSurviveARelaunch`, `AgentPaneE2ETests.testAThreadThatFinishedBeforeARestartIsSeenFromTheOtherMac`.

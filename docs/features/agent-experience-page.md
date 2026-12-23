@@ -111,7 +111,8 @@ These items are gone:
 - **Groups**: Needs you, Ready for review, Working, Idle and Resolved (`aere.threads.group.<key>`). Empty groups are hidden.
   - **Ready for review** (2026-12-22): a thread at rest that finished since the person last looked at it, or whose pull
     request is still open or a draft (`ProjectThreadsModel.waitsForReview`). The 20 newest resting threads' pull requests are asked about at most
-    every ten minutes (`askForPullStates`), so a row that isn't on screen moves too.
+    every ten minutes (`askForPullStates`), so a row that isn't on screen moves too. A finish nobody looked at is kept with the
+    thread (`ProjectChatRecord.isUnseen`), so it still waits here after a relaunch. Threads saved before that was kept count as seen.
   - **Resolved** starts folded, and opens by itself while it is the only group.
   - **Show more** (`aere.threads.more.<key>`): Ready for review, Idle and Resolved list six threads, then the rest on a
     press, or on ↓ from the last row. What needs the person or works now is always listed whole.

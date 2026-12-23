@@ -55,6 +55,7 @@ extension BrowserWindowController {
                                           record.resolved ? "aere.menu.thread.reopen" : "aere.menu.thread.resolve") {
                 guard var record = ProjectChatStore.record(key) else { return }
                 record.resolved.toggle()
+                record.isUnseen = nil
                 record.resolvedNote = nil
                 ProjectChatStore.save(record)
                 ProjectSpaces.changed()

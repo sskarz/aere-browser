@@ -400,12 +400,16 @@ struct ProjectThreadsModel: Equatable {
             // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.
             let branch: String? = nil
             let pulls = linked(pullRequests(in: texts), in: projectContext)
-            model.rows.append(Row(id: .saved(record.key), kind: record.kind, threadID: record.number.map { "t\($0)" },
-                                  name: record.title ?? AereAgent(kind: record.kind).displayName,
-                                  agentName: AereAgent(kind: record.kind).displayName, line: line, since: record.updatedAt,
-                                  group: record.resolved ? .resolved : waitsForReview(isUnread: false, pulls: pulls) ? .review : .idle,
-                                  question: nil, isSelected: false,
-                                  firstTask: first, latestReport: own.last ?? "", pullRequests: pulls, branch: branch))
+            // It finished before Aere quit, and nobody has looked yet.
+            let isUnread = record.isUnseen == true && !record.resolved
+            var row = Row(id: .saved(record.key), kind: record.kind, threadID: record.number.map { "t\($0)" },
+                          name: record.title ?? AereAgent(kind: record.kind).displayName,
+                          agentName: AereAgent(kind: record.kind).displayName, line: line, since: record.updatedAt,
+                          group: record.resolved ? .resolved : waitsForReview(isUnread: isUnread, pulls: pulls) ? .review : .idle,
+                          question: nil, isSelected: false,
+                          firstTask: first, latestReport: own.last ?? "", pullRequests: pulls, branch: branch)
+            row.isUnread = isUnread
+            model.rows.append(row)
         }
         // (PR C) The artifacts are read once, and counted once for every row's chip.
         model.artifacts = ArtifactShelfModel.build(projectID: projectID)

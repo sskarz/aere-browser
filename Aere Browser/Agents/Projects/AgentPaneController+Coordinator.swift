@@ -132,6 +132,7 @@ extension AgentPaneController {
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
         chat.pickedModel = record.pickedModel
+        if record.isUnseen == true { chat.stillUnseen() }
         showSaved(record.entries, in: chat)
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)

@@ -235,6 +235,45 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(coordinator.hasUnseenFinish)
     }
 
+    /// Aere at home restarted since the thread finished: it still waits under Ready for review on the other Mac, and looking at
+    /// it there settles it on both without waking it.
+    func testAThreadThatFinishedBeforeARestartIsSeenFromTheOtherMac() async throws {
+        let inFront = RemoteChatView.isInFront
+        var isInFront = false
+        RemoteChatView.isInFront = { _ in isInFront }
+        addTeardownBlock { MainActor.assumeIsolated { RemoteChatView.isInFront = inFront } }
+        let (rig, controller, window, space, _, _) = try await machinesRig()
+        let result = await ProjectMCPTools.startThread(.claude, task: "Write the docs", in: space, byCoordinator: nil,
+                                                       owner: controller.agentPaneController)
+        guard case .success(let started) = result else { return XCTFail("the thread didn't start: \(result)") }
+        let key = started.chat.projectKey
+        _ = await waitUntil(timeout: 8) { started.chat.phase == .ready && started.chat.hasUnseenFinish }
+        XCTAssertTrue(started.chat.hasUnseenFinish)
+        controller.agentPaneController.closeChat(started.chat, ask: false)
+        await ProjectChatStore.flush()
+        ProjectChatStore.loadNow()
+        let saved = try XCTUnwrap(ProjectChatStore.record(key))
+        let programs = rig.launcher.clients.count
+
+        let (machine, link) = try await addMachine()
+        let group = { link.projects?.first?.threads.first { $0.id == key }?.group }
+        _ = await waitUntil(timeout: 5) { group() == "review" }
+        XCTAssertEqual(group(), "review")
+        controller.openRemoteProject(space, on: machine.id, thread: key)
+        window.layoutIfNeeded()
+        _ = await waitUntil(timeout: 5) { link.chats[key]?.state.isUnseen == true }
+        XCTAssertEqual(link.chats[key]?.state.isUnseen, true)
+
+        isInFront = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        _ = await waitUntil(timeout: 5) { group() == "idle" && link.chats[key]?.state.isUnseen == nil }
+        XCTAssertEqual(group(), "idle")
+        XCTAssertNil(link.chats[key]?.state.isUnseen)
+        XCTAssertNil(ProjectChatStore.record(key)?.isUnseen)
+        XCTAssertEqual(ProjectChatStore.record(key)?.updatedAt, saved.updatedAt, "looking at it doesn't make it newer")
+        XCTAssertEqual(rig.launcher.clients.count, programs, "nor start its agent")
+    }
+
     /// Nobody has the project open at home: a pull request that merges still moves its thread on the other Mac.
     func testAPullRequestThatMergesMovesItsThreadOnTheOtherMac() async throws {
         let (_, controller, _, space, _, _) = try await machinesRig()

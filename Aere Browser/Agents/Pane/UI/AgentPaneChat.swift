@@ -603,8 +603,13 @@ final class AgentPaneChat {
     /// and chats outside a project.
     var projectThreadNumber: Int?
     /// (Project Spaces, step 2) A turn ended while the person wasn't looking at this chat ("Ready to review" in the
-    /// inbox) until they open it.
-    private(set) var hasUnseenFinish = false
+    /// inbox) until they open it. (2026-12-22) Kept with a project's thread, so it still waits after a relaunch.
+    private(set) var hasUnseenFinish = false {
+        didSet {
+            guard hasUnseenFinish != oldValue, projectSpaceID != nil else { return }
+            ProjectCoordinator.keepUnseen(hasUnseenFinish, of: projectKey)
+        }
+    }
     /// (Project Spaces, step 2) When the last turn ended (the inbox sorts by it).
     private(set) var lastTurnEndedAt: Date?
     /// (Project Spaces, step 2) Says whether the person is looking at this chat now (set by the pane).
@@ -669,6 +674,12 @@ final class AgentPaneChat {
         guard hasUnseenFinish else { return }
         hasUnseenFinish = false
         onChange?(.phase)
+    }
+
+    /// (2026-12-22) A saved thread that finished unseen was opened again: seen if it is on screen, else it waits on.
+    func stillUnseen() {
+        hasUnseenFinish = true
+        if isOnScreen() { markSeen() }
     }
 
     /// (Project Spaces, step 3) Sends `text` now when the chat can take a message, else keeps it (at most

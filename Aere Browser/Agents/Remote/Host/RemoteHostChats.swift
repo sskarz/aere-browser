@@ -90,9 +90,10 @@ enum RemoteHostChats {
                 return RemoteOut.entry(entry)
             }
             let agentName = AereAgent(kind: record.kind).displayName
-            let state = RemoteChatState(title: record.title ?? agentName, agent: record.kind.rawValue, agentName: agentName,
+            var state = RemoteChatState(title: record.title ?? agentName, agent: record.kind.rawValue, agentName: agentName,
                                         isCoordinator: record.role == .coordinator, status: RemoteOut.status(.resting),
                                         line: record.resolved ? ProjectThreadsModel.resolvedLine(record.resolvedNote) : "Asleep · a message wakes it")
+            if record.isUnseen == true { state.isUnseen = true }
             return RemoteChat(id: key, project: record.projectID, revision: 1, state: state, entries: entries).fitted()
         case nil: return nil
         }

@@ -51,7 +51,12 @@ enum RemoteHostActions {
 
     /// The person looked at a chat on their other Mac: it no longer waits to be looked at on either.
     static func seen(_ key: UUID) {
-        guard case .live(let chat) = RemoteHostChats.find(key) else { return }
+        guard case .live(let chat) = RemoteHostChats.find(key) else {
+            // Asleep since Aere restarted here: its saved chat says so.
+            guard case .saved(let record) = RemoteHostChats.find(key), record.isUnseen == true else { return }
+            ProjectCoordinator.keepUnseen(false, of: key)
+            return ProjectSpaces.changed()
+        }
         chat.markSeen()
         // As at home: its reports leave the inbox, and the coordinator's chat holds every report's card.
         if let project = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: project, of: ObjectIdentifier(chat), all: chat.isCoordinator) }
