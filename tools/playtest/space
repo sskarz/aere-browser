@@ -1,0 +1,234 @@
+#!/bin/zsh
+# A play-test in its own virtual Mac: its own screen, pointer, keyboard and clipboard, so two of them can go at once
+# next to the real screen's play-test and next to tools/e2e.sh runs. The guest is macOS under Tart (tart.run); the app is
+# built on this Mac and copied in, and tools/playtest/pt runs inside exactly as it does here.
+#
+#   space setup                   once per Mac: fetch the macOS image and make the base every space is copied from (~35 GB)
+#   space start [pt start options] build first with tools/playtest/pt build. Takes a free space (--wait[=MIN] to queue),
+#                                 boots a fresh copy of the base, copies the build and starts the app in it
+#   space sync                    copy a newer build into this checkout's space (then: space restart)
+#   space <pt command> …          any other pt command, run in the space: key, type, click, drag, scroll, find, wait, text,
+#                                 tree, state, restart, status … Screenshots (space shot) are copied back to this Mac
+#   space stop                    throw the virtual Mac away and free the space
+#   space list                    who holds which space
+#   space exec <command> …        run something else inside (looking into a problem)
+#
+#   AERE_SPACE_MEMORY=6144        megabytes per virtual Mac        AERE_SPACE_CPU=4    processors per virtual Mac
+#
+# Two at once is Apple's limit for macOS guests on one Mac. A space nobody used for 60 minutes can be taken over.
+# Not for: speed or power numbers, smooth motion by eye, camera, Touch ID, iCloud. Those need the real Mac.
+set -uo pipefail
+
+HERE="${0:A:h}"
+ROOT="${0:A:h:h:h}"
+KEY="$(print -rn -- "$ROOT" | shasum | cut -c1-10)"     # as in pt: same checkout path in the guest, so the same key
+APP_NAME="Aere Browser Dev"
+IMAGE="${AERE_SPACE_IMAGE:-ghcr.io/cirruslabs/macos-golden-gate-base:latest}"
+VM_BASE="aere-space-base"
+SPACES=2
+IDLE_MINUTES=60
+LOCKS="/tmp/aere-spaces-$(id -un)"
+HOST_SESSION="/tmp/aere-playtest-$(id -un)/$KEY"
+DD="${AERE_PLAYTEST_DD:-/tmp/aere-playtest-dd-$KEY}"
+GUEST_BASE="/tmp/aere-playtest-admin"                   # pt's folder for the guest's user (admin)
+GUEST_DD="/tmp/aere-playtest-dd-$KEY"
+VM=""
+
+die() { print -u2 -- "space: $*"; exit 1; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+
+command -v tart >/dev/null || PATH="/opt/homebrew/bin:$PATH"
+need_tart() { command -v tart >/dev/null || die "Tart is not installed (brew install openai/tools/tart)"; }
+vm_exists() { tart list --source local --quiet 2>/dev/null | grep -qx -- "$1"; }
+
+own_locks() {
+  [[ -d "$LOCKS" ]] || mkdir -m 700 "$LOCKS" || die "cannot create $LOCKS"
+  [[ ! -L "$LOCKS" && -O "$LOCKS" && -z "$(find "$LOCKS" -maxdepth 0 \( -perm -g+w -o -perm -o+w \))" ]] \
+    || die "$LOCKS is not a folder only $(id -un) can write"
+}
+owner_of() { cat "$LOCKS/$1/owner" 2>/dev/null; }       # "<key> <checkout>"
+mine() {                                                # the number of this checkout's space, or nothing
+  local i
+  for i in {1..$SPACES}; do [[ "$(owner_of $i | cut -d' ' -f1)" == "$KEY" ]] && { print $i; return 0; }; done
+  return 1
+}
+idle() { [[ -n "$(find "$LOCKS/$1/used" -maxdepth 0 -mmin "+$IDLE_MINUTES" 2>/dev/null)" ]]; }
+drop_lock() {                                           # a lock is a folder with exactly these two files
+  rm -f "$1/used" "$1/owner"
+  rmdir "$1" 2>/dev/null
+}
+
+drop_vm() {   # stop and delete one space's virtual Mac (never the base)
+  [[ "$1" =~ '^aere-space-[0-9]+$' ]] || die "refusing to delete '$1'"
+  vm_exists "$1" || return 0
+  tart stop --timeout 5 "$1" >/dev/null 2>&1
+  tart delete "$1" >/dev/null 2>&1 || print -u2 "space: could not delete $1"
+}
+
+take() {   # take <wait minutes>: sets n to a space that is now this checkout's
+  local until=$(( SECONDS + $1 * 60 )) told=0 old
+  while true; do
+    for n in {1..$SPACES}; do
+      if [[ -d "$LOCKS/$n" ]] && idle $n; then
+        # Renamed first, so of two checkouts that see the same idle space only one gets to clear it.
+        old="$LOCKS/idle-$n-$$"
+        mv "$LOCKS/$n" "$old" 2>/dev/null || continue
+        print -u2 "space: space $n was idle for over $IDLE_MINUTES minutes ($(cut -d' ' -f2- "$old/owner" 2>/dev/null)); taking it over"
+        drop_lock "$old"
+      fi
+      if mkdir -m 700 "$LOCKS/$n" 2>/dev/null; then
+        : > "$LOCKS/$n/used"; print -r -- "$KEY $ROOT" > "$LOCKS/$n/owner"
+        drop_vm "aere-space-$n"
+        return 0
+      fi
+    done
+    (( SECONDS < until )) || { cmd_list >&2; die "both spaces are in use; use --wait"; }
+    (( told )) || { print -u2 "space: both spaces are in use; waiting up to $1 min"; told=1; }
+    sleep 10
+  done
+}
+release() { drop_vm "aere-space-$1"; drop_lock "$LOCKS/$1"; }
+
+guest() { tart exec "$VM" "$@"; }
+
+boot() {   # boot <vm>: starts it without a window, sound or shared clipboard and waits until its user is logged in
+  local log="$LOCKS/$1.log" i
+  nohup tart run --no-graphics --no-audio --no-clipboard "$1" >"$log" 2>&1 </dev/null &!
+  for i in {1..90}; do
+    # The Dock is up once the user is logged in; before that there is no screen to click on.
+    tart exec "$1" /usr/bin/pgrep -x Dock >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  tail -5 "$log" >&2
+  return 1
+}
+
+vm_state() {
+  tart list --source local --format json \
+    | /usr/bin/python3 -I -c 'import json, sys; print(next((v["State"] for v in json.load(sys.stdin) if v["Name"] == sys.argv[1]), ""))' "$1"
+}
+
+cmd_setup() {
+  local free i
+  [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 27 ]] || die "needs macOS 27 on this Mac"
+  if vm_exists "$VM_BASE"; then print "==> $VM_BASE is there already (tart delete $VM_BASE to make it again)"; return 0; fi
+  free="$(df -g "$HOME" | awk 'NR==2 {print $4}')"
+  (( free > 80 )) || die "only $free GB free; the image and two spaces need about 80"
+  VM="$VM_BASE-new"
+  if ! vm_exists "$VM"; then
+    print "==> Fetching $IMAGE (about 25 GB the first time)"
+    tart clone "$IMAGE" "$VM" || die "could not fetch the image"
+  fi
+  tart set "$VM" --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-6144}" --display 1728x1117pt || die "tart set failed"
+  boot "$VM" || { tart stop "$VM"; die "the base did not start"; }
+  guest /bin/zsh -c 'defaults -currentHost write com.apple.screensaver idleTime 0; sw_vers -productVersion' || die "could not prepare the base"
+  # A normal shutdown, so what was written is on the disk that gets copied.
+  guest /usr/bin/sudo /sbin/shutdown -h now >/dev/null 2>&1
+  for i in {1..60}; do [[ "$(vm_state "$VM")" == stopped ]] && break; sleep 2; done
+  [[ "$(vm_state "$VM")" == stopped ]] || die "the base did not shut down"
+  tart rename "$VM" "$VM_BASE" || die "could not name the base"
+  print "==> Ready: $VM_BASE"
+}
+
+send() {   # send <host folder> <guest folder> <names…>: copies them in (links, permissions and signatures kept)
+  local from="$1" to="$2" sent; shift 2
+  tar --no-mac-metadata -C "$from" -cf - -- "$@" | tart exec -i "$VM" /bin/zsh -c 'mkdir -p "$1" && tar -xf - -C "$1"' - "$to"
+  sent=("${pipestatus[@]}")
+  (( sent[1] == 0 && sent[2] == 0 )) || die "could not copy into the space"
+}
+
+cmd_sync() {
+  local config products tool
+  config="$(cat "$DD/playtest-config" 2>/dev/null)"; [[ "$config" == Release ]] || config=Debug
+  products="$DD/Build/Products/$config"
+  [[ -d "$products/$APP_NAME.app" ]] || die "no play-test build in $DD; run: tools/playtest/pt build"
+  # An older copy is moved aside, not merged into: the whole virtual Mac goes away on stop.
+  guest /bin/zsh -c '
+    umask 077
+    app="$1/Build/Products/$2/$5.app"
+    [[ -d "$app" ]] && mv "$app" "$1/replaced-$(date +%s).app"
+    mkdir -p "$1" "$3/tool" "$4/tools" && chmod 700 "$1" "$3" "$3/tool" && print -r -- "$2" > "$1/playtest-config"' \
+    - "$GUEST_DD" "$config" "$GUEST_BASE" "$ROOT" "$APP_NAME" || die "could not prepare the space"
+  send "$products" "$GUEST_DD/Build/Products/$config" "$APP_NAME.app"
+  send "$ROOT/tools" "$ROOT/tools" playtest
+  # The guest has no Swift compiler: give it the ptool this Mac compiled (pt finds it by its source's checksum).
+  "$HERE/pt" perm >/dev/null || die "could not compile ptool"
+  tool="ptool-$(shasum "$HERE/ptool.swift" | cut -c1-12)"
+  send "/tmp/aere-playtest-$(id -un)/tool" "$GUEST_BASE/tool" "$tool"
+}
+
+# Paths in the guest's answers are written as this Mac's, where the same files are after pull_shots.
+run_pt() {
+  tart exec "$VM" "$ROOT/tools/playtest/pt" "$@" 2>&1 | sed "s#$GUEST_BASE/$KEY#$HOST_SESSION#g"
+  return $pipestatus[1]
+}
+
+pull_shots() {
+  mkdir -p -m 700 "${HOST_SESSION:h}" "$HOST_SESSION" && mkdir -p "$HOST_SESSION/shots" || die "cannot create $HOST_SESSION/shots"
+  guest /usr/bin/tar -C "$GUEST_BASE/$KEY" -cf - shots 2>/dev/null | tar -xf - -C "$HOST_SESSION"
+}
+
+cmd_start() {
+  local wait=0 a
+  local -a rest
+  for a in "$@"; do
+    case "$a" in
+      --wait) wait=90 ;;
+      --wait=<->) wait="${a#--wait=}" ;;
+      *) rest+=("$a") ;;
+    esac
+  done
+  vm_exists "$VM_BASE" || die "no base yet; run: tools/playtest/space setup"
+  mine >/dev/null && die "this checkout has space $(mine) already (space restart, or space stop first)"
+  [[ -d "$DD" ]] || die "no play-test build in $DD; run: tools/playtest/pt build"
+  take "$wait"
+  VM="aere-space-$n"
+  starting="$n"     # until it runs, any way out gives the space back (the traps below)
+  tart clone "$VM_BASE" "$VM" || die "could not copy the base"
+  tart set "$VM" --random-mac --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-6144}" || die "tart set failed"
+  boot "$VM" || die "the virtual Mac did not start"
+  cmd_sync
+  run_pt start "${rest[@]}" || die "the app did not start in the space"
+  starting=""
+  : > "$LOCKS/$n/used"
+  print "==> In space $n (its own screen and pointer). Next: tools/playtest/space <pt command>; space stop when done"
+}
+
+cmd_list() {
+  local i
+  for i in {1..$SPACES}; do
+    if [[ -d "$LOCKS/$i" ]]; then
+      print "space $i: $(owner_of $i | cut -d' ' -f2-), last used $(stat -f '%Sm' -t '%H:%M' "$LOCKS/$i/used")"
+    else
+      print "space $i: free"
+    fi
+  done
+}
+
+n=""
+starting=""
+# Set out here: a trap set inside a zsh function belongs to that function.
+give_back() { local s="$starting"; starting=""; [[ -z "$s" ]] || { drop_vm "aere-space-$s"; drop_lock "$LOCKS/$s"; }; }
+trap give_back EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+(( $# )) || { usage; exit 0; }
+cmd="$1"; shift
+case "$cmd" in
+  -h|--help|help) usage; exit 0 ;;
+  build) die "build on this Mac: tools/playtest/pt build" ;;
+esac
+need_tart; own_locks
+case "$cmd" in
+  setup) cmd_setup; exit ;;
+  start) cmd_start "$@"; exit ;;
+  list) cmd_list; exit ;;
+esac
+n="$(mine)" || die "this checkout has no space; run: tools/playtest/space start"
+VM="aere-space-$n"
+: > "$LOCKS/$n/used"
+case "$cmd" in
+  stop|clean) release "$n"; print "==> Space $n is free again" ;;
+  sync) cmd_sync; print "==> Copied; run: tools/playtest/space restart" ;;
+  exec) guest "$@" ;;
+  shot) run_pt shot "$@"; rc=$?; pull_shots; exit $rc ;;
+  *) run_pt "$cmd" "$@" ;;
+esac
