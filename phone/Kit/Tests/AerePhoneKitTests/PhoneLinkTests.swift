@@ -231,6 +231,13 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertTrue(link.outgoing.first?.problem?.contains("may not have arrived") == true, "it was sent, so it may be there")
         link.send(String(repeating: "a", count: 100_001), project: project, chat: chat)
         XCTAssertEqual(link.outgoing.last?.problem, "It’s too long for one message.")
+        XCTAssertEqual(link.outgoing.map(\.isTooLong), [false, true])
+
+        // Back in the box, before what is written there meanwhile.
+        link.setDraft("Meanwhile", project: project, chat: chat)
+        link.edit(link.outgoing[0].id)
+        XCTAssertEqual(link.outgoing.map(\.isTooLong), [true])
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Third\n\nMeanwhile")
     }
 
     /// iOS ends the app when it likes: what was written, and what didn't arrive, is there the next time. Also after setting the Mac up again.

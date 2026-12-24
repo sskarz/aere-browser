@@ -77,7 +77,9 @@ struct AgentPaneChatStatus: Equatable {
         case .resting:
             return AgentPaneChatStatus(kind: .resting, line: "Resting · wakes when you write to it")
         case .failed(let why):
-            return AgentPaneChatStatus(kind: .failed, line: "Stopped · " + AgentAttentionCaption.singleLine(why, limit: 60))
+            // (iPhone, 2026-12-24) "Stopped · The agent stopped (exit 7)." said it twice.
+            let why = AgentAttentionCaption.singleLine(why, limit: 60)
+            return AgentPaneChatStatus(kind: .failed, line: why.hasPrefix("The agent stopped") ? why : "Stopped · " + why)
         case .closed:
             return AgentPaneChatStatus(kind: .ended, line: "Ended")
         }

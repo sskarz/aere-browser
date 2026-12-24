@@ -82,6 +82,8 @@ And in the app:
   it (`isPatch`). That is never guessed from the text: a new file can look like a patch and hide lines that way.
 - **"Needs you" leads to what waits.** A question the phone can answer opens its page. Something only the Mac can settle (MCP servers of a
   folder, a site for the browser) opens the chat, which says so (`PhoneText.waitsAtTheMac`).
+- **An agent that failed.** A turn that ended with an error (`AgentPaneChat.turnProblem`) is under "Needs you" with its reason until somebody looks at it or writes again. After a crash the
+  chat takes a message as always, and that message starts the agent again (`AgentPaneController.startAgain(forRemote:)`): the same chat, its messages and settings. The Mac shows it where it showed the old one.
 - **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
 - Letters that hide or reorder text in a command are shown as their codes (`PhoneText.visible`).
 

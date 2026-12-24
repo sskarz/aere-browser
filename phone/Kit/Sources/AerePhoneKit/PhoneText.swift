@@ -58,6 +58,36 @@ public enum PhoneText {
         return RemoteNames.oneLine(text ?? "Used a tool")
     }
 
+    /// "now", "5m ago". That Mac's clock may be a little ahead: never "in 0s".
+    public static func ago(_ date: Date, now: Date = Date()) -> String {
+        now.timeIntervalSince(date) < 60 ? "now" : date.formatted(Date.RelativeFormatStyle(presentation: .numeric, unitsStyle: .narrow))
+    }
+
+    /// A chat's entries for people. Aere tells a coordinator about its threads in a message to the agent: where a card right above already
+    /// says it, nothing is left of that, else one line.
+    public static func shown(_ entries: [RemoteEntry]) -> [RemoteEntry] {
+        /// The threads whose cards came since somebody last said something.
+        var said = Set<String>()
+        return entries.compactMap { entry in
+            guard entry.isOnCard != true, entry.from != RemoteEntry.cardAnswers else { return nil }
+            if entry.kind == "user", entry.from == RemoteEntry.threadUpdates {
+                var names: [String] = []
+                for line in entry.text.split(separator: "\n") where line.hasPrefix("- t") {
+                    let name = String(line.dropFirst(2).prefix { $0 != " " })
+                    if name.count > 1, name.dropFirst().allSatisfy(\.isNumber), !names.contains(name) { names.append(name) }
+                }
+                defer { said = [] }
+                if !said.isEmpty, said.isSuperset(of: names) { return nil }
+                var line = RemoteEntry(id: entry.id, kind: "notice")
+                line.text = names.isEmpty ? "Caught up on its threads" : "Caught up on " + names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+                return line
+            }
+            if case .report(_, let from, _, _)? = RemoteCard(entry)?.kind { said.insert(from.components(separatedBy: " \u{00B7} ")[0]) }
+            else if entry.kind != "activity", entry.kind != "card" { said = [] }
+            return entry
+        }
+    }
+
     /// What the person has to do at the Mac, where nothing here can answer it: its browser waits for a site, or a folder brings tools
     /// of its own. Nil: nothing, or it is a question with a page.
     public static func waitsAtTheMac(_ state: RemoteChatState) -> String? {
@@ -110,7 +140,7 @@ public struct PhoneDiffLine: Equatable, Sendable {
         change.isPatch == true ? patch(change.new) : lines(old: change.old, new: change.new)
     }
 
-    /// All that went and all that came, with a little of what is around it. Long unchanged parts are left out.
+    /// What went and what came, with a little of what is around it. Long unchanged parts are left out.
     public static func lines(old: String?, new: String, around: Int = 2) -> [PhoneDiffLine] {
         let before = split(old ?? ""), after = split(new)
         // Byte by byte: Swift takes an \u{E9} and an e with an accent behind it for the same.
@@ -124,18 +154,55 @@ public struct PhoneDiffLine: Equatable, Sendable {
         let removed = before[start..<before.count - end], added = after[start..<after.count - end]
         if start > around { lines.append(.init(kind: .skipped, text: "\u{2026}")) }
         add(.same, before[max(0, start - around)..<start])
-        add(.removed, removed)
-        add(.added, added)
+        let between = changes(Array(removed), Array(added), around: around, isSame: isSame)
+        lines += between.lines
         add(.same, after[(after.count - end)..<min(after.count, after.count - end + around)])
         if end > around { lines.append(.init(kind: .skipped, text: "\u{2026}")) }
         // Nothing of it shows in the lines above.
         if old != nil {
-            let ends = Set(removed.compactMap(\.end)), newEnds = Set(added.compactMap(\.end))
+            let ends = Set(between.removed.compactMap(\.end)), newEnds = Set(between.added.compactMap(\.end))
             func differs(_ a: Line, _ b: Line) -> Bool { a.end != nil && b.end != nil && a.end != b.end }
             let differ = zip(before.prefix(start), after.prefix(start)).contains(where: differs) || zip(before.suffix(end), after.suffix(end)).contains(where: differs)
-            if differ || (!ends.isEmpty && !newEnds.isEmpty && ends != newEnds) { lines.append(.init(kind: .skipped, text: "Line ends change (Windows or Mac)")) }
+            if differ || between.same.contains(where: differs) || (!ends.isEmpty && !newEnds.isEmpty && ends != newEnds) { lines.append(.init(kind: .skipped, text: "Line ends change (Windows or Mac)")) }
         }
         return lines
+    }
+
+    /// The part between the first and the last line that changed: what stays the same in it stands there once.
+    private static func changes(_ before: [Line], _ after: [Line], around: Int, isSame: (Line, Line) -> Bool)
+        -> (lines: [PhoneDiffLine], removed: [Line], added: [Line], same: [(Line, Line)]) {
+        // Finding them takes long in very long parts: those show all that went, then all that came.
+        guard !before.isEmpty, !after.isEmpty, before.count + after.count <= 2_000 else {
+            let lines = before.map { PhoneDiffLine(kind: .removed, text: String($0.text)) } + after.map { PhoneDiffLine(kind: .added, text: String($0.text)) }
+            return (lines, before, after, [])
+        }
+        var gone = Set<Int>(), new = Set<Int>()
+        for change in after.difference(from: before, by: isSame) {
+            switch change {
+            case .remove(let offset, _, _): gone.insert(offset)
+            case .insert(let offset, _, _): new.insert(offset)
+            }
+        }
+        var lines: [PhoneDiffLine] = [], same: [(Line, Line)] = [], old = 0, now = 0
+        while old < before.count || now < after.count {
+            while gone.contains(old) {
+                lines.append(.init(kind: .removed, text: String(before[old].text)))
+                old += 1
+            }
+            while new.contains(now) {
+                lines.append(.init(kind: .added, text: String(after[now].text)))
+                now += 1
+            }
+            var run: [PhoneDiffLine] = []
+            while old < before.count, now < after.count, !gone.contains(old), !new.contains(now) {
+                same.append((before[old], after[now]))
+                run.append(.init(kind: .same, text: String(after[now].text)))
+                old += 1
+                now += 1
+            }
+            lines += run.count > 2 * around + 1 ? run.prefix(around) + [.init(kind: .skipped, text: "\u{2026}")] + run.suffix(around) : run
+        }
+        return (lines, gone.sorted().map { before[$0] }, new.sorted().map { after[$0] }, same)
     }
 
     /// `end`: nil after the last line, which has none.

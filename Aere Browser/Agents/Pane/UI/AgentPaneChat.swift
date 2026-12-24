@@ -686,10 +686,15 @@ final class AgentPaneChat {
     }
     static let maxQueuedMessages = 5
 
-    /// The person opened the chat: it no longer waits to be looked at.
-    func markSeen() {
-        guard hasUnseenFinish else { return }
+    /// (iPhone, 2026-12-24) What went wrong at the end of the last turn ("API Error: 529 the service is overloaded"), until the chat is
+    /// looked at or written to: the agent is ready again, so nothing else says from afar that the work isn't done.
+    private(set) var turnProblem: String?
+
+    /// The person opened the chat: it no longer waits to be looked at. `isLook` false: it is on this Mac's screen, where nobody may be.
+    func markSeen(isLook: Bool = true) {
+        guard hasUnseenFinish || (isLook && turnProblem != nil) else { return }
         hasUnseenFinish = false
+        if isLook { turnProblem = nil }
         onChange?(.phase)
     }
 
@@ -2230,7 +2235,7 @@ final class AgentPaneChat {
     }
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
-    static let aereNoteSource = "Aere · thread updates"
+    static let aereNoteSource = RemoteEntry.threadUpdates
     /// (Review) Who an ask_person answer comes from: Aere relays what the person picked on the card (the labels are the
     /// agent's own words, so it isn't written as the person's message, and it doesn't count as the person writing).
     static let aereAnswerSource = "Aere · your question"
@@ -2242,7 +2247,7 @@ final class AgentPaneChat {
     /// Who the person's answers to Codex's own questions come from (`AgentChatEvent.asked`). Codex gets them in the form its
     /// own app writes; the chat keeps them as people read them, for the coordinator's tools. The transcript leaves the
     /// message out: "You answered Codex" says it.
-    static let codexAnswerSource = "Aere · answers on the question card"
+    static let codexAnswerSource = RemoteEntry.cardAnswers
 
     /// (Codex's questions) What a question card says already: the agent's own questions, and the answers sent to it.
     static func isShownByCard(_ entry: AgentPaneEntry) -> Bool { entry.isOnCard || entry.from == codexAnswerSource }
@@ -2300,6 +2305,7 @@ final class AgentPaneChat {
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
+        turnProblem = nil
         let isForwarded = from == Self.forwardedSource
         // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
@@ -2984,6 +2990,8 @@ final class AgentPaneChat {
         }
         turnStartedAt = nil
         lastTurnEndedAt = Date()
+        // An agent may also say what went wrong and then end its turn as usual.
+        if case .failed(let why) = outcome { turnProblem = why } else if outcome == .finished, case .notice(let why, true)? = entries.last?.kind { turnProblem = why } else { turnProblem = nil }
         if outcome == .finished, backgroundTasks > 0, projectSpaceID != nil, !isCoordinator {
             backgroundHold = .waiting
             // What comes out of the background is news of its own, also when this turn reported.

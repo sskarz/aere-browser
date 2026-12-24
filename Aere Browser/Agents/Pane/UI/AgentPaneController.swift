@@ -1604,7 +1604,7 @@ final class AgentPaneController {
                 select(nil)
             }
         } else {
-            if threadPane?.chat === chat { closePanelThread() }  // back to the list
+            if threadPane?.chat === chat, !keepsPanel { closePanelThread() }  // back to the list
             refreshTitle()  // (2026-12-16) "Claude Code 2" becomes "Claude Code" when the other untitled one ends
             refreshRecent()
         }
@@ -3012,6 +3012,47 @@ final class AgentPaneController {
         let unsent = failed.takeUnsentText()
         let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
         fillBox(nil)  // (2026-12-22) they go with this chat, and are no other's unsent words
+        guard let next = startAgain(failed, words: words, shows: true) else { return refreshChips() }
+        if !words.isEmpty || !next.attachments.pending.isEmpty {
+            // (Pasted text chips go in as the message's words: not counted as files.)
+            let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
+            let text = words.isEmpty ? (realFiles == 0 ? "" : AgentPaneChat.filesOnlyText(realFiles)) : words
+            // Sent once it is ready (as the person's own message, with the files in its box).
+            _ = next.deliver(text, from: nil)
+        }
+        refreshChips()
+    }
+
+    /// (iPhone, 2026-12-24) A message from another device goes to a chat that failed: it starts again for it. This Mac's screen shows it
+    /// where it showed the failed one, and the keyboard stays where it is. Nil: it can't start, and stays as it was.
+    func startAgain(forRemote failed: AgentPaneChat) -> AgentPaneChat? {
+        let key = failed.projectKey, wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
+        // What the person wrote here and didn't go: queued, waiting for a start, or only typed (the panel keeps its own by the thread's key).
+        let queued = failed.takeDraftToRestore()
+        queued.map { failed.putBackIntoBox($0.files) }
+        let words = [failed.takeUnsentText(), queued?.text, wasInPanel ? nil : takeDraft(of: failed)].compactMap { $0 }.filter { !$0.isEmpty }
+        keepsPanel = wasInPanel
+        let next = startAgain(failed, words: "", shows: false)
+        keepsPanel = false
+        if let next {
+            // Its window may be in another Space by now.
+            next.profileID = failed.profileID
+            // The device goes on showing it under the same key.
+            if next.projectSpaceID == nil { next.keepGivenKey(key) }
+        }
+        let shown = next ?? failed
+        if wasHere { select(shown) } else if wasInPanel, let next {
+            setPanelThread(next)
+            browser?.refreshProjectDesk()
+        }
+        if !words.isEmpty { giveDraft(words.joined(separator: "\n\n"), to: shown) }
+        return next
+    }
+    /// The thread in the panel gives way to itself, started again: the panel stays, and so does the keyboard in its box.
+    private var keepsPanel = false
+
+    /// `failed` as a new chat: the same conversation, settings and files. `words`: they go back into its box if it can't start (nil).
+    private func startAgain(_ failed: AgentPaneChat, words: String, shows: Bool) -> AgentPaneChat? {
         let choice = readyChoices.first { $0.kind == failed.choice.kind } ?? failed.choice
         // (Review) Only a session the agent wrote (or one it listed and this chat reopened): one made just before the
         // start failed isn't on disk, and reopening it would only fail again.
@@ -3049,13 +3090,13 @@ final class AgentPaneController {
                 // number and rows), so no second record of it is left behind. A session made just before the start
                 // failed isn't reopened: the one before it is (or none).
                 if failed.writtenSessionID == nil, record.sessionID == failed.agentSessionID { record.sessionID = failed.resume?.id }
-                next = reopenProjectChat(record, shows: true, model: failed.model)
+                next = reopenProjectChat(record, shows: shows, model: failed.model)
             } else {
                 // Never saved (it never took a message): the same key and number all the same.
                 let start = AgentProjectStart(spaceID: spaceID, isCoordinator: isCoordinator, startedByCoordinator: byCoordinator,
                                               origin: isCoordinator ? nil : origin)
                 let startPlace = isCoordinator ? AereProjects.project(spaceID).flatMap { ProjectCoordinator.workplace(for: $0) } ?? place : place
-                next = startChat(choice, model: failed.model, workplace: startPlace, project: start, startsWhenWritten: true)
+                next = startChat(choice, model: failed.model, workplace: startPlace, project: start, shows: shows, startsWhenWritten: shows)
                 if let next {
                     next.projectKey = key
                     next.projectThreadNumber = number
@@ -3066,7 +3107,7 @@ final class AgentPaneController {
         } else {
             // (Play-test) It starts now, not when written: the reopened session's replay comes first, and the words go
             // after it (a resting chat woken by them drew the replay into their bubble).
-            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil)
+            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows)
         }
         isTryingAgain = false
         guard let next else {
@@ -3075,23 +3116,15 @@ final class AgentPaneController {
             chats.insert(failed, at: min(index, chats.count))
             follow(failed)
             if let files { failed.attachments.adopt(files) }
-            select(failed)
+            if shows { select(failed) }
             if !words.isEmpty { giveDraft(words, to: failed) }
-            refreshChips()
-            return
+            return nil
         }
         endSetAside(failed)
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let files { next.attachments.adopt(files) }
-        if !words.isEmpty || !next.attachments.pending.isEmpty {
-            // (Pasted text chips go in as the message's words: not counted as files.)
-            let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
-            let text = words.isEmpty ? (realFiles == 0 ? "" : AgentPaneChat.filesOnlyText(realFiles)) : words
-            // Sent once it is ready (as the person's own message, with the files in its box).
-            _ = next.deliver(text, from: nil)
-        }
-        refreshChips()
+        return next
     }
     /// Try again presses (tests).
     private(set) var retries = 0
