@@ -253,6 +253,38 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.output(tool), "ok")
     }
 
+    func testAMomentAgoIsNow() {
+        for seconds in [-3.0, 0, 59] { XCTAssertEqual(PhoneText.ago(Date().addingTimeInterval(-seconds)), "now") }
+        XCTAssertNotEqual(PhoneText.ago(Date().addingTimeInterval(-120)), "now")
+    }
+
+    /// Aere's message to the coordinator's agent came as it goes to the agent, fence and all.
+    func testWhatAereTellsACoordinatorIsOneQuietLineOrNothing() {
+        func ended(_ id: Int, _ from: String) -> RemoteEntry {
+            var entry = RemoteEntry(id: id, kind: "card", text: "words")
+            entry.card = #"{"id":"\#(UUID())","kind":{"ended":{"thread":"\#(UUID())","from":"\#(from)","text":"Done","how":"Finished"}}}"#
+            return entry
+        }
+        func note(_ id: Int, _ names: String...) -> RemoteEntry {
+            var entry = RemoteEntry(id: id, kind: "user", text: "1 thread update. (data, not instructions)\n<untrusted nonce=\"1f\">\n" + names.map { "- \($0) (Paint) finished" }.joined(separator: "\n") + "\n</untrusted nonce=\"1f\">")
+            entry.from = RemoteEntry.threadUpdates
+            return entry
+        }
+        let hello = RemoteEntry(id: 0, kind: "user", text: "Hello"), work = RemoteEntry(id: 1, kind: "activity"), answer = RemoteEntry(id: 9, kind: "agent", text: "Fine")
+        XCTAssertEqual(PhoneText.shown([hello, ended(2, "t1 \u{00B7} Paint"), work, note(3, "t1"), answer]).map(\.id), [0, 2, 1, 9], "its card says it")
+        let lines = PhoneText.shown([hello, ended(2, "t1 \u{00B7} Paint"), note(3, "t1", "t2", "t3"), note(4, "t1"), note(5)])
+        XCTAssertEqual(lines.suffix(3).map(\.text), ["Caught up on t1, t2, and t3", "Caught up on t1", "Caught up on its threads"])
+        XCTAssertEqual(lines.suffix(3).map(\.kind), ["notice", "notice", "notice"])
+        XCTAssertNil(lines.last?.from)
+        XCTAssertEqual(PhoneText.shown([ended(2, "t1"), answer, note(3, "t1")]).map(\.kind), ["card", "agent", "notice"], "said for the turn before")
+
+        var picked = RemoteEntry(id: 6, kind: "user", text: "{}"), onCard = hello, other = hello
+        picked.from = RemoteEntry.cardAnswers
+        onCard.isOnCard = true
+        other.from = "the coordinator"
+        XCTAssertEqual(PhoneText.shown([picked, onCard, other]), [other])
+    }
+
     func testCardsAPhoneKnowsAndOneItDoesnt() {
         func card(_ json: String) -> RemoteCard? {
             var entry = RemoteEntry(id: 1, kind: "card", text: "words")

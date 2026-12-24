@@ -160,7 +160,19 @@ struct GoneView: View {
 
 private struct FloatingBack: View {
     @Environment(\.hidesBack) private var hidesBack
-    var body: some View { if !hidesBack { FloatingBar { BackMark(); Spacer() } } }
+    @Environment(\.dismiss) private var dismiss
+    var body: some View { if !hidesBack { BackBar { dismiss() } } }
+}
+
+/// The bar of a page with nothing to write: all of it leads back.
+struct BackBar: View {
+    var says = "Back"
+    let action: () -> Void
+    var body: some View {
+        FloatingBar {
+            Button(action: action) { BarMark(symbol: "chevron.left").frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(says)
+        }
+    }
 }
 
 /// "Can't reach Mac mini", with what to do about it.

@@ -358,7 +358,7 @@ struct ProjectThreadsModel: Equatable {
             case .working: chat.isWorkingInBackground ? "Working in the background…" : "Working…"
             default: nil
             }
-            // (Review) A stopped thread's line is its own ("Stopped · …"), not a question. (Play-test) Always: under Needs
+            // (Review) A stopped thread's line is its own ("The agent stopped (exit 3)."), not a question. (Play-test) Always: under Needs
             // you, its last report ("Done: …") said nothing of why it's there.
             var line = status.kind == .failed ? status.line
                 : statusLine(question: status.kind == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
