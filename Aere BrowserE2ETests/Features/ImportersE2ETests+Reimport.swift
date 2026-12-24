@@ -130,6 +130,11 @@ extension ImportersE2ETests {
         XCTAssertEqual(first, "Imported 2 Spaces with 4 pinned tabs, 3 favorites and 2 history entries from Arc. Already here: 1 favorite.")
         XCTAssertEqual(favorites(), ["Mine", "Wallaby Mail", "Lyrebird", "Numbat"])
         XCTAssertTrue(workspace.favorites(for: profileID).allSatisfy { $0.tab?.isLoaded != true }, "nothing loads")
+        // A tab renamed in Arc keeps that name when its page says something else; the others show their page's title.
+        let pins = workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }
+        let koala = try XCTUnwrap(pins.first { $0.title == "Koala Paper" }), emu = try XCTUnwrap(pins.first { $0.title == "Emu Paper" })
+        for item in [koala, emu] { try XCTUnwrap(workspace.tab(for: item)).state.title = "The page's title" }
+        XCTAssertEqual([koala, emu].map(\.displayTitle), ["Koala Paper", "The page's title"])
 
         workspace.remove(workspace.favorites(for: profileID).filter { $0.title == "Lyrebird" })
         let second = await importOnce(controller, browser: .arc, in: window)

@@ -133,6 +133,8 @@ nonisolated struct ImportedBookmark: Sendable, Equatable {
     var title: String
     var url: URL?
     var children: [ImportedBookmark] = []
+    /// (Arc import 2026-12-24) `title` is a name the person gave the tab, not its page's title: the tab keeps it.
+    var isNamed = false
 
     var isFolder: Bool { url == nil }
 
@@ -840,7 +842,8 @@ nonisolated enum BrowserImporter {
                         continue
                     }
                     budget -= 1
-                    result.append(ImportedBookmark(title: PageText.singleLine(node.title, limit: 300), url: url))
+                    result.append(ImportedBookmark(title: PageText.singleLine(node.title, limit: 300), url: url,
+                                                   isNamed: node.isNamed))
                 } else if depth >= maxFolderDepth {
                     result += walk(node.children, depth: depth)
                 } else {

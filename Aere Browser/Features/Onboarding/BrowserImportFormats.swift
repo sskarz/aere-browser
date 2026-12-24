@@ -823,7 +823,8 @@ nonisolated enum BrowserImportFormats {
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             if let tab = data["tab"] as? [String: Any] {
                 guard let url = (tab["savedURL"] as? String).flatMap(URL.init(string:)) else { return nil }
-                return ImportedBookmark(title: title ?? tab["savedTitle"] as? String ?? url.host() ?? "", url: url)
+                // Arc leaves the item's own title null until the person renames the tab.
+                return ImportedBookmark(title: title ?? tab["savedTitle"] as? String ?? url.host() ?? "", url: url, isNamed: title != nil)
             }
             let children = (item["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: depth + 1) } }
             return children.isEmpty ? nil : .folder(title ?? "Folder", children)
