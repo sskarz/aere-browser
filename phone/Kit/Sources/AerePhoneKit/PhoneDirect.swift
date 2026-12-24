@@ -81,6 +81,8 @@ public final class PhoneDirectPipe: PhonePipe {
 
     private func use(_ line: RemoteDirectLine) {
         self.line = line
+        // A long chat arrives in many pieces: the line is alive all the while.
+        line.onData = { [weak self] in self?.say.yield(.more) }
         let isUsed = line.use { [weak self] said in
             switch said {
             case .line(let data): self?.say.yield(.line(data))
@@ -93,6 +95,9 @@ public final class PhoneDirectPipe: PhonePipe {
 
     /// The person pressed Connect here. Before the first line: without it the Mac asks nobody.
     func saysConnect() { line?.say(.connects) }
+
+    /// The Mac proved its key. From now on the line takes whole chats.
+    func isProved(by host: String) { line?.peer = host }
 
     private func end(_ why: RemoteTrouble) {
         guard !isOver else { return }

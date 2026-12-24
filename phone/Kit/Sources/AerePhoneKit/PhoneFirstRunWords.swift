@@ -63,7 +63,7 @@ extension PhoneFirstRun {
         }
         return switch trouble {
         case .refused: say("Aere can\u{2019}t look for your Mac", "Turn on Local Network for \(Self.app) in Settings. This page goes on by itself.", "Open Settings")
-        case .nobody: say("Not connected", "Nobody pressed Allow on \(name), so nothing was shared.", "Try Again")
+        case .nobody: say("Not connected", "It needs a yes on both, so nothing was shared.", "Try Again")
         case .differs: say("Good that you looked", "Another device may have answered. Nothing was shared with it.", "Look Again")
         case .gone: say("\(name) went away", "It may be asleep. Wake it, and this page goes on by itself.", "Try Again")
         case .old: say("\(name) needs a newer Aere", "On your Mac: Aere, Check for Updates. Then try again.", "Try Again")

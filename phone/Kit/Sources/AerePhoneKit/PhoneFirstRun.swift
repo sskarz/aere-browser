@@ -119,6 +119,9 @@ public final class PhoneFirstRun {
     @ObservationIgnored private var tracking = 0
     /// Not This One: offered again once it went away and came back.
     @ObservationIgnored private var passed: Set<String> = []
+    /// Don't Allow was pressed: that Mac asks nobody for a while, longer each time (`RemoteHost.quietUntil`).
+    @ObservationIgnored private var noes = 0
+    @ObservationIgnored private var quietUntil = Date.distantPast
 
     /// `place`: where it was left the last time (`PhoneFirstRunWorld.keep`).
     public init(_ part: Part, place: String? = nil, world: PhoneFirstRunWorld) {
@@ -254,12 +257,13 @@ public final class PhoneFirstRun {
 
     /// The one below it.
     public func pressOther() {
-        guard !isBusy || page == .mac || page == .scan else { return }
+        guard !isBusy || page == .mac || page == .scan || page == .alerts else { return }
         switch page {
         case .find: page = .help
         case .mac:
             let wasConnecting = isBusy
             dropLink()
+            going?.cancel()
             isBusy = false
             if macs.count > 1 { page = .several } else if !wasConnecting {
                 if let chosen { passed.insert(chosen.sign) }
@@ -349,8 +353,8 @@ public final class PhoneFirstRun {
         } else { page = .several }
     }
 
-    /// Connected already, unless that Mac has taken this phone off its list.
-    private func isNew(_ mac: PhoneFoundMac) -> Bool { world.macs.known(mac.sign).map { $0.trouble == .removed } ?? true }
+    /// Connected already, unless only connecting it again helps: where it is listed, a button leads here.
+    private func isNew(_ mac: PhoneFoundMac) -> Bool { world.macs.known(mac.sign).map { $0.troubleText?.help == .setUp } ?? true }
 
     /// While iOS still asks, the app isn't active.
     private func settle() {
@@ -371,8 +375,20 @@ public final class PhoneFirstRun {
         dropLink()
         chosen = mac
         if page != .mac { page = .mac }
-        link = world.macs.connect(mac)
         isBusy = true
+        let quiet = quietUntil.timeIntervalSinceNow
+        guard quiet > 0 else { return reach(mac) }
+        // The person need not know: it takes a moment longer.
+        going?.cancel()
+        going = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(quiet))
+            guard !Task.isCancelled, let self, page == .mac, isBusy, chosen == mac, link == nil else { return }
+            reach(mac)
+        }
+    }
+
+    private func reach(_ mac: PhoneFoundMac) {
+        link = world.macs.connect(mac)
         follow()
     }
 
@@ -416,6 +432,11 @@ public final class PhoneFirstRun {
         // A code's key works for ten minutes only: that try can go on with it (`PhoneLink.wake`), a new one needs a new code.
         dropLink()
         if isScanned { page = .trouble(text.help == .settings ? .refused : .code(text)); return }
+        if why == .denied {
+            // (A little more than the Mac's own ten seconds.)
+            quietUntil = Date().addingTimeInterval(min(10.5 * pow(2, Double(min(noes, 5))), 300) * world.second)
+            noes += 1
+        }
         page = switch why {
         // Its page there was closed.
         case .notLooking: .find

@@ -359,7 +359,9 @@ public final class PhoneLink: Identifiable {
         // What a shell's start-up files print comes first: only a line of the handshake counts.
         guard let greeting = RemoteWire.read(RemoteGreeting.self, from: line), let step = handshake?.receive(greeting) else { return }
         switch step {
-        case .send(let greeting): pipe?.send(RemoteWire.line(greeting))
+        case .send(let answer):
+            if case .challenge(_, let host, _, _, _) = greeting { (pipe as? PhoneDirectPipe)?.isProved(by: host) }
+            pipe?.send(RemoteWire.line(answer))
         case .showCode(let code):
             state = .waiting(code: code)
             if meeting != nil { digits = code }
@@ -377,7 +379,7 @@ public final class PhoneLink: Identifiable {
             // Earlier entries that didn't come are only sent with all of it.
             for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) ? nil : chats[key]?.mark, most: most[key])) }
             sendWaitingPresses()
-            beat()
+            if digits == nil || isAdded { beat() }
         }
     }
 
@@ -481,7 +483,13 @@ public final class PhoneLink: Identifiable {
         mac.host = host
         if meeting.known == host || saidYes { return keepMac() }
         // Its person was faster: the digits stay until the one here has compared them.
-        guard digits == nil else { return }
+        guard digits == nil else {
+            // They don't stay for good: a phone put away here must not say yes an hour later. Two Macs give each other as long.
+            return after(300) { link in
+                link.ask(.forgetMe)
+                link.stop(.unanswered)
+            }
+        }
         // It knows this phone from before, but not the other way round. It could be any Mac, so both are asked.
         guard !meeting.askedAgain else { return stopSettingUp("Remove this iPhone there, then try again.") }
         self.meeting?.askedAgain = true
@@ -512,6 +520,7 @@ public final class PhoneLink: Identifiable {
 
     private func keepMac() {
         isAdded = true
+        if isOn { beat() }
         meeting = nil
         onAdded?()
         if let offer { take(offer) }

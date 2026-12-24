@@ -122,12 +122,18 @@ private struct MacPage: View {
             // The person looks from one to the other: neither the page nor the phone goes meanwhile.
             .interactiveDismissDisabled(isComparing || run.isBusy)
             .sensoryFeedback(.success, trigger: run.page == .ready) { _, isReady in isReady }
-            .onChange(of: isComparing || run.page == .find || run.isBusy, initial: true) { _, isUsed in UIApplication.shared.isIdleTimerDisabled = isUsed }
+            // Not for good: one that was put down goes dark like any other.
+            .task(id: "\(page) \(isAwake)") {
+                UIApplication.shared.isIdleTimerDisabled = isAwake
+                guard isAwake, (try? await Task.sleep(for: .seconds(run.page == .find ? 180 : 330))) != nil else { return }
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
             .onChange(of: phase, initial: true) { _, phase in if phase == .active { run.active() } else { run.inactive() } }
             .onChange(of: run.end) { _, end in if end != nil { done() } }
     }
 
+    private var isAwake: Bool { isComparing || run.page == .find || run.isBusy }
     private var isComparing: Bool { run.page == .digits || run.page == .wait }
 
     private func press() {

@@ -19,13 +19,16 @@ final class FakeFinder: PhoneLooking {
 @MainActor
 private final class Stage {
     let mac = FakeDirectMac(), finder = FakeFinder()
-    var offersAlerts = false, alertProblem: String?, readsAloud = false
+    var offersAlerts = false, alertProblem: String?, readsAloud = false, alertsHang = false
     var kept: [String] = []
     lazy var macs = PhoneMacs(file: nil, world: mac.world())
 
     func world() -> PhoneFirstRunWorld {
         macs.wake()
-        return PhoneFirstRunWorld(macs: macs, finder: finder, canOfferAlerts: { [self] _ in offersAlerts }, turnOnAlerts: { [self] _ in alertProblem },
+        return PhoneFirstRunWorld(macs: macs, finder: finder, canOfferAlerts: { [self] _ in offersAlerts }, turnOnAlerts: { [self] _ in
+            if alertsHang { try? await Task.sleep(for: .seconds(1)) }
+            return alertProblem
+        },
         waitsForPerson: { [self] in readsAloud }, keep: { [self] in kept.append($0) }, second: 0.02)
     }
 
@@ -224,12 +227,89 @@ final class PhoneFirstRunTests: XCTestCase {
         }
     }
 
+    @MainActor func testAskedTooOften() async {
+        let stage = Stage(), run = stage.run(.mac)
+        await digits(stage, run)
+        for _ in 0..<4 {
+            run.pressOther()
+            run.press()
+            await wait("there it is") { run.page == .mac }
+            run.press()
+            await wait("the digits") { run.page == .digits }
+            await rest(20)
+        }
+        run.pressOther()
+        run.press()
+        await wait("there it is") { run.page == .mac }
+        run.press()
+        await wait("later") { run.page == .trouble(.other(PhoneTroubleText(.tryLater, name: "Mac mini"))) }
+    }
+
+    @MainActor func testCancelWhileTheMacIsQuiet() async {
+        let stage = Stage(), run = stage.run(.mac)
+        await digits(stage, run)
+        run.press()
+        await wait("its turn") { run.page == .wait }
+        stage.mac.answer(false)
+        await wait("nobody") { run.page == .trouble(.nobody) }
+        run.press()
+        XCTAssertTrue(run.isBusy)
+        run.pressOther()
+        XCTAssertFalse(run.isBusy)
+        await rest(300)
+        XCTAssertEqual(run.page, .mac, "nothing goes on after Cancel")
+        XCTAssertEqual(stage.mac.asked, 1)
+    }
+
+    @MainActor func testDigitsDontWaitForGood() async {
+        let stage = Stage()
+        stage.macs = PhoneMacs(file: nil, world: stage.mac.world(second: 0.001))
+        let run = stage.run(.mac)
+        await digits(stage, run)
+        stage.mac.answer(true)
+        await wait("over") { run.page == .trouble(.nobody) }
+        await wait("that Mac forgets it") { stage.mac.allowed.isEmpty }
+        XCTAssertTrue(stage.macs.links.isEmpty)
+    }
+
+    /// Before a Mac has proved its key the line takes only short ones.
+    @MainActor func testALongListComesInAtOnce() async {
+        let stage = Stage(), run = stage.run(.mac)
+        stage.mac.projects = [RemoteProject(id: UUID(), name: "Site", icon: String(repeating: "x", count: 300_000), threads: [])]
+        await digits(stage, run)
+        run.press()
+        stage.mac.answer(true)
+        await wait("ready") { run.page == .ready }
+        await wait("its projects") { stage.macs.links.first?.projects.count == 1 }
+        XCTAssertEqual(stage.mac.asked, 1)
+        XCTAssertNil(stage.macs.links.first?.trouble)
+    }
+
+    @MainActor func testAMacWithoutThisPhonesKeyIsOfferedAgain() async {
+        let stage = Stage(), run = stage.run(.mac)
+        // Connected over SSH by the version before, and it took this phone off its list.
+        var old = PhoneMac(FakeMac().link)
+        old.host = stage.mac.identity.id
+        stage.macs = PhoneMacs(file: nil, world: stage.mac.world())
+        run.close()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try? JSONEncoder().encode([old]).write(to: file)
+        stage.macs = PhoneMacs(file: file, world: stage.mac.world())
+        let again = stage.run(.mac)
+        await wait("no key") { stage.macs.links.first?.trouble == .keyRefused }
+        stage.finder.found = [stage.mac.found]
+        await wait("offered") { again.page == .mac }
+    }
+
     @MainActor func testCancelTakesTheQuestionAway() async {
         let stage = Stage(), run = stage.run(.mac)
         await digits(stage, run)
         run.press()
+        XCTAssertTrue(stage.mac.isAsking)
         run.pressOther()
         XCTAssertTrue(stage.macs.links.isEmpty)
+        await wait("the question goes there too") { !stage.mac.isAsking }
         stage.mac.answer(true)
         await rest()
         XCTAssertTrue(stage.macs.links.isEmpty, "a late yes changes nothing here")
@@ -375,6 +455,21 @@ final class PhoneFirstRunTests: XCTestCase {
         XCTAssertEqual(run.page, .alerts)
         run.press()
         XCTAssertNotNil(run.end)
+    }
+
+    @MainActor func testAlertsThatTakeForeverCanBeLeft() async {
+        let stage = Stage()
+        stage.offersAlerts = true
+        stage.alertsHang = true
+        let run = stage.run(.mac)
+        await digits(stage, run)
+        run.press()
+        stage.mac.answer(true)
+        await wait("alerts") { run.page == .alerts }
+        run.press()
+        XCTAssertTrue(run.isBusy)
+        run.pressOther()
+        XCTAssertEqual(run.end, .connected)
     }
 
     @MainActor func testVoiceOverIsWaitedFor() async {

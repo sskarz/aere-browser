@@ -22,6 +22,12 @@ final class FakeDirectMac {
     private(set) var heard: [RemoteRequest] = []
     private var lines: [Line] = []
     private var asksAgain: Set<String> = []
+    /// As `RemoteHost`: after a No nobody new is asked about for ten seconds, longer each time, and five beginnings in five minutes are enough.
+    private var quietUntil = Date.distantPast, refusals = 0, tries = 0
+    private let second = 0.02
+    var isAsking: Bool { lines.last?.isAsking == true }
+    /// Sent with its projects: how large the first line is.
+    var projects: [RemoteProject] = []
 
     var found: PhoneFoundMac { PhoneFoundMac(name: name, kind: kind, sign: RemoteDirect.sign(of: identity.id)) }
 
@@ -74,9 +80,10 @@ final class FakeDirectMac {
             self.mac = mac
             self.line = line
             line.onWord = { [weak line] word in if word == .connects { line?.isToConnect = true } }
-            line.onTheirs = { [weak self] said in if case .line(let data) = said { self?.take(data) } }
+            line.onTheirs = { [weak self] said in if case .line(let data) = said { self?.take(data) } else { self?.asking = nil } }
         }
 
+        var isAsking: Bool { asking != nil }
         func breaks() { line.endAnswering() }
         private func say(_ greeting: RemoteGreeting) { line.answer(RemoteWire.line(greeting)) }
         func send(_ event: RemoteEvent) { number += 1; line.answer(RemoteWire.line(RemoteNumbered(n: number, event: event))) }
@@ -85,15 +92,23 @@ final class FakeDirectMac {
         func answer(_ allow: Bool) {
             guard let asking else { return }
             self.asking = nil
-            guard allow else { return refuse(.denied) }
+            guard allow else {
+                mac.quietUntil = Date().addingTimeInterval(10 * pow(2, Double(mac.refusals)) * mac.second)
+                mac.refusals += 1
+                return refuse(.denied)
+            }
+            mac.tries = 0
+            mac.refusals = 0
             mac.allowed.insert(asking)
             welcome(asking)
         }
 
         private func welcome(_ id: String) {
             device = id
+            // From here on the real one takes long lines too (`RemoteDirectCenter.isKnown`).
+            line.peer = id
             say(.welcome(app: "1"))
-            send(.projects(RemoteProjects([], about: RemoteAbout(kind: mac.kind, route: mac.route))))
+            send(.projects(RemoteProjects(mac.projects, about: RemoteAbout(kind: mac.kind, route: mac.route))))
         }
 
         private func take(_ data: Data) {
@@ -114,6 +129,10 @@ final class FakeDirectMac {
             guard let greeting = RemoteWire.read(RemoteGreeting.self, from: data) else { return }
             if case .hello(_, _, let id, _, _, _) = greeting {
                 guard mac.isLooking && line.isToConnect || mac.allowed.contains(id) else { return refuse(.notLooking) }
+                if !mac.allowed.contains(id) || mac.asksAgain.contains(id) {
+                    guard mac.tries < 5 else { return refuse(.tryLater) }
+                    mac.tries += 1
+                }
                 shake = RemoteHostHandshake(identity: mac.identity, name: mac.name, binding: line.binding)
             }
             switch shake?.receive(greeting) {
@@ -122,6 +141,7 @@ final class FakeDirectMac {
             case .proved(let id, _, let kind, let digits):
                 precondition(kind == .phone)
                 if mac.allowed.contains(id), !mac.asksAgain.contains(id) { return welcome(id) }
+                guard Date() >= mac.quietUntil else { return refuse(.tryLater) }
                 mac.asksAgain.remove(id)
                 mac.code = digits
                 mac.asked += 1

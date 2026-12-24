@@ -19,6 +19,8 @@ public final class PhoneMacFinder: PhoneLooking {
     public private(set) var isRefused = false
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var isOn = false
+    /// This look has said what is there. One that finds nothing says nothing.
+    @ObservationIgnored private var hasSaid = false
 
     public init() {}
 
@@ -48,12 +50,19 @@ public final class PhoneMacFinder: PhoneLooking {
         parameters.includePeerToPeer = false
         let made = NWBrowser(for: .bonjourWithTXTRecord(type: RemoteDirect.service, domain: nil), using: parameters)
         browser = made
+        hasSaid = false
         made.stateUpdateHandler = { [weak self, weak made] state in
             MainActor.assumeIsolated {
                 guard let self, let made, self.browser === made else { return }
                 switch state {
                 // Also while iOS still asks: it only finds nothing then.
-                case .ready: self.isRefused = false
+                case .ready:
+                    self.isRefused = false
+                    // What an earlier look found may have gone since.
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        if self.browser === made, !self.hasSaid, !self.found.isEmpty { self.found = [] }
+                    }
                 case .waiting(.dns(PhoneDialer.policyDenied)), .failed(.dns(PhoneDialer.policyDenied)):
                     self.isRefused = true
                     self.found = []
@@ -74,6 +83,7 @@ public final class PhoneMacFinder: PhoneLooking {
             }
             MainActor.assumeIsolated {
                 guard let self, let made, self.browser === made else { return }
+                self.hasSaid = true
                 // One that is on Wi-Fi and on a cable is there twice.
                 var seen = Set<String>()
                 let new = macs.filter { $0.kind != .phone && seen.insert($0.sign).inserted }.sorted { ($0.name, $0.sign) < ($1.name, $1.sign) }
@@ -163,7 +173,7 @@ final class PhoneTCP: RemoteDirectSocket {
 @MainActor
 public final class PhoneDialer {
     /// Bonjour's own word for "iOS doesn't let this app look at the local network".
-    nonisolated static let policyDenied: DNSServiceErrorType = -65_570
+    nonisolated static let policyDenied: Int32 = -65_570
 
     private var attempts: [Attempt] = []
     private var troubles: [RemoteTrouble] = []
@@ -197,16 +207,18 @@ public final class PhoneDialer {
             }
         }
         // A connection made right after the yes to iOS's question can stay silent for good, and the next one is through at once (seen on macOS 27,
-        // lesson of `RemoteTCP`). So it dials anew until something answers.
+        // lesson of `RemoteTCP`). So a Mac on this network is dialed anew until something answers. One that is known already gets the whole
+        // time: from elsewhere the way to it can take longer than this to open.
+        guard place.host == nil else { return }
         for after in stride(from: 2.5, to: seconds - 1, by: 2.5) {
             DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.done != nil, !self.attempts.contains(where: \.isAnswered) else { return }
-                    let silent = attempts
-                    attempts = []
-                    troubles += silent.compactMap(\.soFar)
+                    let silent = self.attempts
+                    self.attempts = []
+                    self.troubles += silent.compactMap(\.soFar)
                     silent.forEach { $0.cancel() }
-                    dial(ends, place)
+                    self.dial(ends, place)
                 }
             }
         }
@@ -297,10 +309,11 @@ public final class PhoneDialer {
             let socket = PhoneTCP(connection), line = RemoteDirectLine(.dials, socket: socket)
             self.line = line
             line.onEnd = { [weak self] end in
-                self?.fail(switch end {
+                let why: RemoteTrouble = switch end {
                 case .problem(.otherVersion(let theirs)): theirs > RemoteSecureLine.spoken ? .thisMacNeedsUpdate : .hostNeedsUpdate
                 case .problem, .closed: .nothingAnswers
-                })
+                }
+                self?.fail(why)
             }
             line.onOpen = { [weak self, weak line] in if let self { line?.say(.areYou(sign: self.place.sign)) } }
             line.onWord = { [weak self, weak line] word in
