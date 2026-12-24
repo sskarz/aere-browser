@@ -176,9 +176,11 @@ final class AgentPaneRecentRow: KeyedItemView {
     private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
-    static let height: CGFloat = 32
-    private static let titleFont = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
-    private static let stateFont = AereTheme.nsBodyFont(size: 11)
+    static let height: CGFloat = 40
+    private static let titleFont = AereTheme.nsBodyFont(size: 14, weight: .medium)
+    private static let stateFont = AereTheme.nsBodyFont(size: 13)
+    private static let pad: CGFloat = 12
+    private static let titleX: CGFloat = 42
 
     init(item: AgentPaneRecentItem, index: Int) {
         self.item = item
@@ -218,14 +220,11 @@ final class AgentPaneRecentRow: KeyedItemView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         if isHovering || isPressed {
-            let box = bounds.insetBy(dx: 0, dy: 1)
-            let path = ScribblePen.roughRoundedRect(box, radius: 8, seed: AereTheme.seed(for: identifier?.rawValue ?? "recent"),
-                                                    wobble: 0.4, outline: false).cgPath
-            ctx.addPath(path)
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: dark))
             ctx.fillPath()
         }
-        let logoRect = CGRect(x: 8, y: (bounds.height - 18) / 2, width: 18, height: 18)
+        let logoRect = CGRect(x: Self.pad, y: (bounds.height - 18) / 2, width: 18, height: 18)
         AgentBrandLogo.forAgent(item.kind.rawValue)?.draw(in: logoRect, ctx: ctx, dark: dark)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
@@ -233,23 +232,22 @@ final class AgentPaneRecentRow: KeyedItemView {
                                                               .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
         let stateWidth = min(bounds.width * 0.45, ceil((item.state as NSString).size(withAttributes: stateAttributes).width))
         let stateSize = (item.state as NSString).size(withAttributes: stateAttributes)
-        (item.state as NSString).draw(with: NSRect(x: bounds.width - 10 - stateWidth, y: (bounds.height - stateSize.height) / 2,
+        (item.state as NSString).draw(with: NSRect(x: bounds.width - Self.pad - stateWidth, y: (bounds.height - stateSize.height) / 2,
                                                    width: stateWidth, height: stateSize.height),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                       attributes: stateAttributes.merging([.paragraphStyle: style]) { $1 })
         let titleAttributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
                                                               .paragraphStyle: style]
         let titleHeight = (item.title as NSString).size(withAttributes: titleAttributes).height
-        (item.title as NSString).draw(with: NSRect(x: 34, y: (bounds.height - titleHeight) / 2,
-                                                   width: max(0, bounds.width - 34 - 10 - stateWidth - 12), height: titleHeight),
+        (item.title as NSString).draw(with: NSRect(x: Self.titleX, y: (bounds.height - titleHeight) / 2,
+                                                   width: max(0, bounds.width - Self.titleX - Self.pad - stateWidth - 12), height: titleHeight),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttributes)
     }
 }
 
 /// "Recent" (in a project: "Recent in <project>") under the new chat box.
 final class AgentPaneRecentList: FlippedView {
-    let caption = AgentPaneRowView.label("RECENT", font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy), swatch: .inkSecondary,
-                                         selectable: false)
+    let caption = AgentPaneRowView.label("Recent", font: AereTheme.nsBodyFont(size: 13), swatch: .inkSecondary, selectable: false)
     private(set) var rows: [AgentPaneRecentRow] = []
     var onPick: ((AgentPaneRecentItem) -> Void)?
     /// What can be done with a row's chat (its right-click menu and its keys).
@@ -272,7 +270,7 @@ final class AgentPaneRecentList: FlippedView {
     var items: [AgentPaneRecentItem] { rows.map(\.item) }
 
     func show(_ items: [AgentPaneRecentItem], projectName: String?) {
-        caption.stringValue = projectName.map { "RECENT IN \($0.uppercased())" } ?? "RECENT"
+        caption.stringValue = projectName.map { "Recent in \($0)" } ?? "Recent"
         setAccessibilityLabel(projectName.map { "Recent in \($0)" } ?? "Recent chats")
         guard items != self.items else { return }
         keyed.update {
@@ -293,15 +291,16 @@ final class AgentPaneRecentList: FlippedView {
     }
 
     func height(forRows count: Int) -> CGFloat {
-        count == 0 ? 0 : 20 + CGFloat(count) * AgentPaneRecentRow.height
+        count == 0 ? 0 : Self.captionHeight + CGFloat(count) * AgentPaneRecentRow.height
     }
 
     var preferredHeight: CGFloat { height(forRows: min(rows.count, maxRows)) }
+    private static let captionHeight: CGFloat = 26
 
     override func layout() {
         super.layout()
-        caption.frame = NSRect(x: 8, y: 0, width: bounds.width - 16, height: 14)
-        var y: CGFloat = 20
+        caption.frame = NSRect(x: 10, y: 0, width: bounds.width - 20, height: 18)
+        var y = Self.captionHeight
         for (index, row) in rows.enumerated() {
             row.isHidden = index >= maxRows
             guard !row.isHidden else { continue }

@@ -29,7 +29,7 @@ final class RemoteAllowCardView: ScribbleDrawnView {
         self.code = code
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        let title = "Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?"
+        let title = asking.isDirect ? "Connect \u{201C}\(asking.name)\u{201D} and this Mac?" : "Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?"
         ScribbleLabels.identify(self, "aere.remoteAllowCard", label: title)
         setAccessibilityValue(code)
         titleLabel.stringValue = title

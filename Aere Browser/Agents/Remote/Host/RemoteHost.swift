@@ -26,6 +26,11 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     var kind: String?
     /// It is told when an agent needs the person (`RemoteHostAlerts`).
     var alerts: Bool?
+    /// It connects directly, without SSH (`RemoteDirectCenter`).
+    var isDirect: Bool?
+    /// Allowed here, while its own person hasn't said yes yet (`RemoteHost.unconfirmed`). Aere may have ended in between: then it is as if
+    /// nobody had asked.
+    var isUnconfirmed: Bool?
 
     var isPhone: Bool { kind != nil && kind != RemoteDeviceKind.mac.rawValue }
 }
@@ -41,6 +46,10 @@ final class RemoteHost {
     /// After a Don't Allow, how long until anyone new may ask again; twice as long after each one more.
     static var coolDown: TimeInterval = 10
 
+    /// How many handshakes that would end in a question may begin within `triesTime`, on direct lines. See `mayTry`.
+    static let maxTries = 5
+    static var triesTime: TimeInterval = 300
+
     /// The device that is asking to be allowed.
     struct Asking {
         let connection: RemoteHostConnection
@@ -52,19 +61,34 @@ final class RemoteHost {
         var usedSetupLink: Bool
 
         /// What an Allow lets it do.
-        var powers: String {
+        @MainActor var powers: String {
             isPhone ? "It can then read chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
-                : "It can then read chats, send messages, answer questions from agents and open sites and servers that run here."
+                : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
+                : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
         var itself: String { isPhone ? "iPhone" : "other Mac" }
+        @MainActor var isDirect: Bool { connection.isDirect }
     }
 
     private(set) var asking: Asking?
     private(set) var connections: [RemoteHostConnection] = []
     private(set) var shownCard: RemoteAllowCardView?
     private var timeout: DispatchWorkItem?
+    /// A Mac that was allowed here a moment ago, on a direct line: its own person hasn't said yes yet. If they don't, it is as if
+    /// nobody had asked (`isMutual`).
+    private(set) var unconfirmed: Unconfirmed?
+    struct Unconfirmed {
+        var device: String, name: String
+        var connection: RemoteHostConnection
+        /// It could open this Mac before, one way: that stays if nothing comes of this.
+        var wasKnown: Bool
+    }
+    /// Known here, and yet to be asked about the next time they come (`RemoteRequest.askAgain`).
+    private var toAskAgain: Set<String> = []
     private var refusals = 0
     private var quietUntil = Date.distantPast
+    /// When they began (`ProcessInfo.systemUptime`).
+    private var tries: [TimeInterval] = []
     /// Presses done, by device: one sent again after the connection dropped is done once.
     var presses: [String: RemotePresses] = [:]
     /// One request at a time for each device, in the order they came, also when it connects again meanwhile: a press sent
@@ -101,10 +125,43 @@ final class RemoteHost {
     func setDevices(_ devices: [RemoteAllowedDevice]) {
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.devicesKey)
         RemoteHostAlerts.shared.follow()
+        RemoteDirectCenter.shared.follow()
         changed()
     }
 
     func isConnected(_ device: String) -> Bool { connections.contains { $0.device == device } }
+
+    /// Whether the person here allowed that Mac: the list alone can be written by any program of this user.
+    func isVouched(_ device: String, by identity: RemoteIdentity) -> Bool {
+        devices.contains { $0.id == device && !$0.isPhone && $0.isUnconfirmed != true && identity.vouched(for: device, $0.voucher) }
+    }
+
+    /// Aere ended before the other Mac's person had said yes.
+    func forgetUnconfirmed() {
+        let left = devices.filter { $0.isUnconfirmed == true && $0.id != unconfirmed?.device }
+        if !left.isEmpty { setDevices(devices.filter { !left.contains($0) }) }
+    }
+
+    /// The person here doesn't wait for the other Mac's yes any longer.
+    func cancelUnconfirmed() {
+        guard let connection = unconfirmed?.connection else { return }
+        leaves(connection, isSaid: false)
+    }
+
+    /// Nothing came of a connection that this Mac's person had allowed. `isSaid`: the other one stopped it, and the page says so.
+    func leaves(_ connection: RemoteHostConnection, isSaid: Bool) {
+        guard let left = unconfirmed, left.connection === connection else { return }
+        unconfirmed = nil
+        if left.wasKnown { connection.end(.removed) } else { remove(left.device) }
+        if isSaid { RemotePairing.shared.wasLeft(by: left.name) }
+        changed()
+    }
+
+    /// The other Mac doesn't know this one, so its person has to see digits.
+    func askAgain(_ device: String, on connection: RemoteHostConnection) {
+        toAskAgain.insert(device)
+        connection.end(.removed)
+    }
 
     /// It is disconnected at once, has to ask again, and the SSH key made for it stops working.
     func remove(_ device: String) {
@@ -138,6 +195,65 @@ final class RemoteHost {
         return connection
     }
 
+    /// Another Mac came in on a direct line, which its own page or a pairing before let it do. Nil: `refuse` was sent.
+    func open(on line: RemoteDirectLine, close: @escaping () -> Void) -> RemoteHostConnection? {
+        func refuse(_ why: RemoteRefusal) -> RemoteHostConnection? {
+            line.answer(RemoteWire.line(RemoteGreeting.refused(why)))
+            return nil
+        }
+        guard AereSettings.shared.agentsEnabled else { return refuse(.notOpen) }
+        guard isSharing || RemoteDirectCenter.shared.isLooking else { return refuse(.notLooking) }
+        observe()
+        let connection = RemoteHostConnection(host: self, line: line, send: { [weak line] in line?.answer($0) }, close: close)
+        connections.append(connection)
+        return connection
+    }
+
+    /// On a direct line: it is known here, or the person has the page open to connect one.
+    func mayAsk(_ device: String, on line: RemoteDirectLine?) -> Bool { RemoteDirectCenter.shared.isLooking && line?.isToConnect == true || isSharing && devices.contains { $0.id == device } }
+
+    /// It is allowed here and needn't be asked about: its place in `devices`.
+    /// With the switch off it is as if nobody had ever been allowed: the person is asked, and their yes turns it on.
+    private func known(_ device: String, on connection: RemoteHostConnection) -> Int? {
+        guard isSharing, !(connection.isDirect && toAskAgain.contains(device)) else { return nil }
+        let list = devices
+        guard let index = list.firstIndex(where: { $0.id == device && $0.isUnconfirmed != true }),
+              connection.identity?.vouched(for: device, kind: list[index].isPhone ? .phone : .mac, list[index].voucher) == true else { return nil }
+        return index
+    }
+
+    /// Before a new device on a direct line is told this Mac's random bytes. From then on it can work out the six digits, before it
+    /// goes on and before the person sees anything. A machine in between could begin over and over, until they are the ones the other Mac
+    /// shows, or begin with both Macs until two of its numbers are the same. So each beginning counts, whatever comes of it. Five in five
+    /// minutes on each Mac are 25 pairs: one chance in 40,000. Only an Allow clears them.
+    func mayTry(_ device: String, on connection: RemoteHostConnection) -> Bool {
+        guard connection.isDirect, known(device, on: connection) == nil else { return true }
+        let now = ProcessInfo.processInfo.systemUptime
+        tries.removeAll { now - $0 >= Self.triesTime }
+        guard tries.count < Self.maxTries else { return false }
+        tries.append(now)
+        connection.isCounted = true
+        return true
+    }
+
+    /// The person there allowed this Mac too: now each opens the other's projects.
+    func isMutual(_ device: String, about: RemoteAbout) {
+        var list = devices
+        guard let index = list.firstIndex(where: { $0.id == device }) else { return }
+        let known = list[index]
+        if unconfirmed?.device == device {
+            unconfirmed = nil
+            list[index].isUnconfirmed = nil
+            list[index].isDirect = true
+            RemoteReach.wasConnected()
+            setDevices(list)
+            // What an earlier try ended with is over.
+            RemotePairing.shared.dismiss()
+        }
+        RemoteMachines.shared.isMutual(device, name: known.name, about: about)
+        changed()
+    }
+
     static func isUnderAChat(_ caller: AgentBridgeCaller?) -> Bool {
         guard let caller else { return false }
         return AgentSessionCallers.chatIndex(callerChain: AgentSessionCallers.chain(from: caller.parentPID),
@@ -159,8 +275,11 @@ final class RemoteHost {
         connections.removeAll { $0 === connection }
         followStreams()
         followPullStates()
-        if asking?.connection === connection { settle() }
-        if connection.device != nil { changed() }
+        // It gave up while the person was asked about it: the page takes its number away too.
+        let wasAsking = asking?.connection === connection
+        if wasAsking { settle() }
+        leaves(connection, isSaid: true)
+        if wasAsking || connection.device != nil { changed() }
     }
 
     func endAll(_ why: RemoteEnding) {
@@ -169,17 +288,28 @@ final class RemoteHost {
 
     /// The device proved its key. A known one comes in; a new one has to be allowed by the person here.
     func proved(_ connection: RemoteHostConnection, device: String, name: String, kind: RemoteDeviceKind, code: String) {
-        guard isSharing else { return connection.refuse(.sharingOff) }
+        guard isSharing || connection.isDirect else { return connection.refuse(.sharingOff) }
+        // On a line that is somebody's already, nobody else comes in.
+        if let peer = connection.line?.peer, peer != device { return connection.refuse(.wrongProof) }
+        if connection.isDirect, !mayAsk(device, on: connection.line) { return connection.refuse(.notLooking) }
         var list = devices
-        if let index = list.firstIndex(where: { $0.id == device }), connection.identity?.vouched(for: device, kind: list[index].isPhone ? .phone : .mac, list[index].voucher) == true {
+        if let index = known(device, on: connection) {
             list[index].lastSeen = Date()
             list[index].name = name
+            if connection.isDirect { list[index].isDirect = true }
             if RemoteSetupHost.shared.hasOpenLink { mayRegister.insert(device) }
             // Once a phone, always one, whatever its key says it is now.
             connection.welcome(device, isPhone: kind == .phone || list[index].isPhone)
             return setDevices(list)
         }
-        guard asking == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
+        // Its page may have closed while the handshake went on.
+        guard !connection.isDirect || RemoteDirectCenter.shared.isLooking && connection.line?.isToConnect == true && connection.isCounted else { return connection.refuse(.notLooking) }
+        guard asking == nil, unconfirmed == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
+        // Both people pressed Connect: one of the two is enough.
+        guard !connection.isDirect || RemotePairing.shared.yields(to: device, own: connection.identity?.id ?? "") else { return connection.refuse(.tryLater) }
+        toAskAgain.remove(device)
+        // What the last try ended with is over.
+        RemotePairing.shared.dismiss()
         asking = Asking(connection: connection, device: device, name: name, code: code, isPhone: kind == .phone,
                         usedSetupLink: RemoteSetupHost.shared.hasOpenLink)
         connection.wait(code)
@@ -187,7 +317,10 @@ final class RemoteHost {
         let work = DispatchWorkItem { [weak self, weak connection] in
             MainActor.assumeIsolated {
                 guard let self, let connection, self.asking?.connection === connection else { return }
-                self.answer(allow: false, code: code)
+                guard connection.isDirect else { self.answer(allow: false, code: code); return }
+                self.settle()
+                connection.refuse(.unanswered)
+                self.changed()
             }
         }
         timeout = work
@@ -208,14 +341,36 @@ final class RemoteHost {
             return nil
         }
         refusals = 0
+        tries = []
+        if asking.isDirect, !asking.isPhone {
+            // One that could open this Mac before still can if the other person says no.
+            let wasKnown = isSharing && asking.connection.identity.map { isVouched(asking.device, by: $0) } == true
+            unconfirmed = Unconfirmed(device: asking.device, name: asking.name, connection: asking.connection, wasKnown: wasKnown)
+            if wasKnown {
+                asking.connection.welcome(asking.device, isPhone: false)
+                changed()
+                return nil
+            }
+        }
         var list = devices.filter { $0.id != asking.device }
         list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
                                         voucher: asking.connection.identity?.voucher(for: asking.device, kind: asking.isPhone ? .phone : .mac),
-                                        kind: asking.isPhone ? RemoteDeviceKind.phone.rawValue : nil))
+                                        kind: asking.isPhone ? RemoteDeviceKind.phone.rawValue : nil, isDirect: asking.isDirect ? true : nil,
+                                        // A Mac is asked back by its own person; a phone only opens this one.
+                                        isUnconfirmed: asking.isDirect && !asking.isPhone ? true : nil))
+        if asking.isDirect, asking.isPhone { RemoteReach.wasConnected() }
         if asking.usedSetupLink { mayRegister.insert(asking.device) }
         asking.connection.welcome(asking.device, isPhone: asking.isPhone)
         setDevices(list)
         return nil
+    }
+
+    /// The person here said yes to a Mac this one connected to (`RemotePairing`), so that one may come in as well.
+    func allow(_ device: String, name: String, by identity: RemoteIdentity) {
+        var list = devices.filter { $0.id != device }
+        list.append(RemoteAllowedDevice(id: device, name: name, allowedAt: Date(), lastSeen: Date(), voucher: identity.voucher(for: device), isDirect: true))
+        RemoteReach.wasConnected()
+        setDevices(list)
     }
 
     private func settle() {
@@ -245,7 +400,8 @@ final class RemoteHost {
     }
 
     private func showCard() {
-        guard let asking, shownCard == nil else { return }
+        // One that came in directly is on the Your Machines page, which has to be open for it. If it was closed, it is here.
+        guard let asking, shownCard == nil, !(asking.isDirect && RemoteDirectCenter.shared.isLooking) else { return }
         let app = AereAppController.shared
         // Without a window the question waits in Settings and for `aere devices allow`; a window isn't opened for it.
         let browser = [app.currentBrowser].compactMap { $0 }.first { Self.canShow($0) }
@@ -342,7 +498,7 @@ final class RemoteHost {
         }
     }
 
-    private func projectsChanged() {
+    func projectsChanged() {
         guard !listScheduled, connections.contains(where: { $0.device != nil }) else { return }
         listScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -406,7 +562,12 @@ final class RemoteHost {
         presses = [:]
         work = [:]
         mayRegister = []
+        RemoteHostProjects.resetForTests()
         refusals = 0
+        tries = []
+        Self.triesTime = 300
+        unconfirmed = nil
+        toAskAgain = []
         quietUntil = .distantPast
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []

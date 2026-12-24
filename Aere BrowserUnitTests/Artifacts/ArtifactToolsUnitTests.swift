@@ -517,6 +517,11 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(key, ArtifactCards.chatKey(.claude, sessionID: "s1"))
         XCTAssertNotEqual(key, ArtifactCards.chatKey(.claude, sessionID: "s2"))
         XCTAssertNotEqual(key, ArtifactCards.chatKey(.codex, sessionID: "s1"))
+        // A saved chat without a key of its own is called the same on the person's other machines; one with a key keeps it.
+        var saved = AgentPaneLastChat(kind: .claude, sessionID: "s1", cwd: nil, title: nil)
+        XCTAssertEqual(saved.wireKey, key)
+        saved.key = UUID()
+        XCTAssertEqual(saved.wireKey, saved.key)
     }
 
     /// (Review R1-1) A long replay whose last rows made artifacts: the cards it gets back never trim the rows under the

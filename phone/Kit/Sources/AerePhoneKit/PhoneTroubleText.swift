@@ -13,14 +13,39 @@ public struct PhoneTroubleText: Equatable, Sendable {
         case tryAgain
         /// Scan a new code on that Mac.
         case setUp
+        /// This app's page in iOS's Settings.
+        case settings
+    }
+
+    /// What is known besides, when a Mac can't be reached.
+    public enum Hint: Equatable, Sendable {
+        case offline
+        case localNetworkOff
+        /// Something at one of its addresses takes no SSH.
+        case maybeLoginOff
     }
 
     public var title: String
     public var detail: String
     public var help = Help.tryAgain
 
-    public init(_ trouble: RemoteTrouble, name: String) {
+    /// `isAdded`: false while the Mac is being set up.
+    public init(_ trouble: RemoteTrouble, name: String, isAdded: Bool = true, hint: Hint? = nil) {
         switch trouble {
+        case .unreachable where hint == .offline, .lost where hint == .offline:
+            title = "Your iPhone is offline"
+            detail = "\(name) opens again when the connection is back."
+        case .unreachable where hint == .localNetworkOff:
+            title = "iOS doesn\u{2019}t let Aere find \(name)"
+            detail = "Turn Local Network on for Aere Agents: Settings, Apps, Aere Agents."
+            help = .settings
+        case .unreachable where hint == .maybeLoginOff:
+            title = "Can\u{2019}t reach \(name)"
+            detail = "If it is awake, look whether Remote Login is on there: System Settings, General, Sharing. Away from home, Tailscale has to be on, here and on the Mac."
+        case .keyRefused where !isAdded:
+            title = "That code doesn\u{2019}t work any more"
+            detail = "Each one lets in one device, within 10 minutes. Make a new one on \(name)."
+            help = .setUp
         case .unreachable, .lost, .unknownName, .tailscaleCheck:
             title = "Can\u{2019}t reach \(name)"
             detail = "It may be asleep or off. Away from home, Tailscale has to be on, here and on the Mac."
@@ -37,13 +62,14 @@ public struct PhoneTroubleText: Equatable, Sendable {
             help = .setUp
         case .otherMachine(let other):
             title = "Another Mac answers there"
-            detail = "\(other) answers where \(name) did. Nothing was sent to it."
-        case .aereMissing:
+            detail = "\(other) answers where \(name) did. Nothing was sent to it. If it is yours, make a new code there and scan it."
+            help = .setUp
+        case .aereMissing, .aereMissingOnLinux:
             title = "Aere isn\u{2019}t on \(name)"
             detail = "Install Aere there, in the Applications folder, and open it."
-        case .aereNotOpen:
+        case .aereNotOpen, .nothingAnswers:
             title = "Aere isn\u{2019}t open on \(name)"
-            detail = "Agents work inside it. On that Mac, Settings, Your Machines can keep them working when it\u{2019}s closed."
+            detail = "Open it there. If it is open, turn agents on: Settings, AI Agents. Settings, Your Machines can keep them working when it\u{2019}s closed."
         case .hostNeedsUpdate:
             title = "\(name) needs a newer Aere"
             detail = "Update it there: Aere, Check for Updates."
@@ -56,16 +82,22 @@ public struct PhoneTroubleText: Equatable, Sendable {
         case .agentsOff:
             title = "Agents are off on \(name)"
             detail = "Turn them on there: Settings, AI Agents."
-        case .denied:
+        case .denied, .unanswered, .notLooking:
             title = "\(name) said no"
             detail = "Nobody pressed Allow there."
         case .tryLater:
-            title = "\(name) is busy with another request"
-            detail = "Wait a moment, then try again."
+            title = "\(name) can\u{2019}t ask right now"
+            detail = "Another device is asking, or somebody there just said no. Wait a moment, then try again."
         case .removed:
             title = "\(name) removed this iPhone"
             detail = "Somebody took it off the list there. If that was a mistake, make a new code there and scan it."
             help = .setUp
+        case .localNetworkOff:
+            title = "iOS doesn\u{2019}t let Aere look for your Mac"
+            detail = "Turn on Local Network for Aere Agents in the Settings app."
+        case .offline:
+            title = "This iPhone is offline"
+            detail = "It connects again by itself."
         case .other(let line):
             title = "\(name) couldn\u{2019}t be opened"
             detail = line ?? "Aere there said no and didn\u{2019}t say why."
@@ -77,7 +109,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
         switch problem {
         case .unreadable:
             title = "That isn\u{2019}t a setup code"
-            detail = "On your Mac: Aere, Settings, Your Machines, Set Up This Mac."
+            detail = "On your Mac: Aere, Settings, Your Machines, Connect an iPhone."
         case .expired:
             title = "That code ran out"
             detail = "Each one works for 10 minutes. Make a new one on your Mac."

@@ -1241,7 +1241,9 @@ public actor CodexAppServerClient: AgentChatClient {
                 let kind = ((change["kind"] as? [String: Any])?["type"] as? String) ?? (change["kind"] as? String)
                 let body = String(diff.prefix(16 * 1024))
                 if kind == "delete" { return AgentChatDiff(path: path, oldText: body, newText: "") }
-                return AgentChatDiff(path: path, oldText: nil, newText: body)
+                guard kind == "update" else { return AgentChatDiff(path: path, oldText: nil, newText: body) }
+                // Where a moved file goes stands under it: "Moved to: …".
+                return AgentChatDiff(path: path, oldText: nil, newText: body, isPatch: true)
             }
             call.status = Self.status(item["status"] as? String)
         case "mcpToolCall":

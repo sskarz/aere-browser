@@ -78,7 +78,13 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
     public static let scheme = "aere-setup:"
     /// How long its key works.
     public static let lifetime: TimeInterval = 10 * 60
-    static let maxAddresses = 8
+    public static let maxAddresses = 8
+    /// A name or number of a Tailscale network (100.64.0.0/10).
+    public static func isTailscale(_ address: String) -> Bool {
+        if address.hasSuffix(".ts.net") { return true }
+        let parts = address.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+    }
 
     public var version: Int
     /// The host's name for people, its id (`RemoteIdentity.id`), and the account there.
@@ -127,6 +133,13 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
 
     /// Reads what the person pasted: line breaks and spaces a chat app put in are fine.
     public static func read(_ pasted: String, now: Date = Date()) -> Result<RemoteSetupLink, Problem> {
+        let whole = read(joined: pasted, now: now)
+        guard case .failure(.unreadable) = whole, let start = pasted.range(of: scheme, options: .caseInsensitive) else { return whole }
+        // Words stand after it: "Sent from my Mac".
+        return read(joined: String(pasted[start.lowerBound...].prefix { !$0.isWhitespace }), now: now)
+    }
+
+    private static func read(joined pasted: String, now: Date) -> Result<RemoteSetupLink, Problem> {
         var text = pasted.filter { !$0.isWhitespace }
         guard text.count <= 8_000, let start = text.range(of: scheme, options: .caseInsensitive) else { return .failure(.unreadable) }
         text = String(text[start.upperBound...]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")

@@ -155,7 +155,8 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(actCard.window === personsWindow && safety.presenter.shownCard === actCard, "the card outlives its window")
         try await answerCard("aere.agentGrant.act", scope: "task")
         _ = try await click.value
-        XCTAssertEqual(tab.state.title, "clicked")
+        let clicked = await waitUntil(timeout: 3) { tab.state.title == "clicked" }
+        XCTAssertTrue(clicked, "the click reached the page: \(tab.state.title)")
 
         // Password / card / code fields: refused, audited, nothing typed.
         let secret = "Hunter2-secret-\(UUID().uuidString.prefix(6))"

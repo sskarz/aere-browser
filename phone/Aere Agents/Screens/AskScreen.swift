@@ -40,6 +40,7 @@ struct AskScreen: View {
             case .asking: asking
             }
         }
+        .motion(value: phase)
         .safeAreaInset(edge: .top, spacing: 0) {
             TitleLine(title: link.project(project)?.name ?? link.name, place: link.project(project)?.coordinator?.id == chat ? link.name : link.thread(chat)?.title ?? link.name, hasBack: true) {}
         }
@@ -48,9 +49,7 @@ struct AskScreen: View {
         .watching(chat, on: link)
         .onChange(of: current, initial: true) { _, new in
             guard let new else { return }
-            // The next question of the same form follows by itself.
-            let isNext = shown?.form != nil && shown?.form == new.form && phase != .asking
-            if shown == nil || isNext { show(new) }
+            if shown == nil || (follows(new) && phase != .asking) { show(new) }
         }
         // Its card was pressed in the list beside this page.
         .onChange(of: app.opened) { if phase != .sending, isOver, let current { show(current) } }
@@ -65,6 +64,9 @@ struct AskScreen: View {
         }
     }
 
+    /// The next question of the same form comes up by itself.
+    private func follows(_ new: RemoteAsk) -> Bool { shown?.form != nil && shown?.form == new.form && shown?.id != new.id }
+
     private func show(_ ask: RemoteAsk) {
         shown = ask
         phase = .asking
@@ -76,11 +78,12 @@ struct AskScreen: View {
             Group {
                 if let question = shown.question {
                     QuestionView(question: question, options: shown.options, who: who, goesOn: shown.holdsTurn == false, isOff: isOff,
+                                 kept: link.answer(to: shown.id, in: chat), keep: { link.setAnswer(.init(ask: shown.id, picked: $0, words: $1), in: chat) },
                                  answer: { option, words in answer(option, words, "It goes on with your answer.") },
                                  move: { back in send("") { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                         .id(shown.id)
                 } else {
-                    PermissionView(ask: PhoneAsk(shown, mac: link.name), who: who, place: link.project(project)?.folderLine ?? "", since: link.thread(chat)?.since, isOff: isOff,
+                    PermissionView(ask: PhoneAsk(shown, mac: link.name), who: who, place: link.project(project)?.folderLine ?? "", isOff: isOff,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, "It knows, and looks for another way.") })
                         .id(shown.id)
                 }
@@ -101,7 +104,7 @@ struct AskScreen: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let trouble = link.troubleText {
-            VStack { TroubleView(text: trouble) { link.wake() }; Spacer() }.padding(18)
+            VStack { TroubleView(link: link, text: trouble); Spacer() }.padding(18)
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -130,8 +133,11 @@ struct AskScreen: View {
         let asked = shown?.id
         Task {
             let problem = await link.press(make)
-            // The next question may be on screen already.
-            if shown?.id == asked, phase == .sending { phase = .done(problem: problem) }
+            // What comes after it is said a moment later: the next question of a form, or nothing.
+            let end = Date().addingTimeInterval(2)
+            while problem == nil, shown?.id == asked, current?.id == asked, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+            guard shown?.id == asked, phase == .sending else { return }
+            if problem == nil, let current, follows(current) { show(current) } else { phase = .done(problem: problem) }
         }
     }
 }
@@ -140,12 +146,13 @@ private struct PermissionView: View {
     let ask: PhoneAsk
     let who: String
     let place: String
-    let since: Date?
     let isOff: Bool
     let allow: (RemoteAsk.Option) -> Void
     let deny: (RemoteAsk.Option) -> Void
     /// The end of what it wants was on screen once: only then it can be allowed.
     @State private var isRead = false
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var scrolled = Scrolled()
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -153,12 +160,23 @@ private struct PermissionView: View {
         VStack(spacing: 0) {
             ScrollViewReader { page in
                 scroll
-                if !size.isAccessibilitySize { BottomBar { buttons { withAnimation { page.scrollTo(Self.end, anchor: .bottom) } } }.disabled(isOff) }
+                if !size.isAccessibilitySize { BottomBar { buttons { withAnimation { showMore(page) } } }.disabled(isOff) }
             }
         }
     }
 
     private static let end = "end"
+
+    /// Where the page is, for the next press of "Show More". Not observed: it changes with every frame of a scroll.
+    private final class Scrolled { var geometry: ScrollGeometry? }
+
+    /// One screenful down, with two lines of the last one kept, so that nothing goes by unread.
+    private func showMore(_ page: ScrollViewProxy) {
+        guard let now = scrolled.geometry else { return page.scrollTo(Self.end, anchor: .bottom) }
+        let step = max(80, now.containerSize.height - now.contentInsets.top - now.contentInsets.bottom - 48)
+        let last = now.contentSize.height + now.contentInsets.bottom - now.containerSize.height
+        if now.contentOffset.y + step >= last { page.scrollTo(Self.end, anchor: .bottom) } else { position.scrollTo(y: now.contentOffset.y + step) }
+    }
 
     private var scroll: some View {
         ScrollView {
@@ -171,6 +189,8 @@ private struct PermissionView: View {
                         case .code(let text): CodeView(text: text)
                         case .change(let path, let lines): DiffView(path: path, lines: lines)
                         case .note(let text): Text(verbatim: text).font(.subheadline)
+                        // As it was written: drawn as a page, a table or a link would leave things out.
+                        case .plan(let text): CodeView(text: text)
                         }
                     }
                 }
@@ -184,22 +204,20 @@ private struct PermissionView: View {
                         Text(verbatim: "\u{201C}\(why)\u{201D}")
                     }
                 }
-                Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 7) {
-                    if !place.isEmpty { GridRow { Text("Where").soft(); Text(verbatim: place).bold() } }
-                    if let since { GridRow { Text("Asked").soft(); Text(since, format: .relative(presentation: .named)).bold() } }
-                }
-                .font(.subheadline)
+                if !place.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 14) { Text("Where").soft(); Text(verbatim: place).bold() }.font(.subheadline) }
                 // Large letters: buttons that stay would leave no room to read.
                 if size.isAccessibilitySize { VStack(spacing: 10) { buttons {} }.disabled(isOff) }
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, new in scrolled.geometry = new }
     }
 
-    @ViewBuilder private func buttons(showRest: @escaping () -> Void) -> some View {
+    @ViewBuilder private func buttons(showMore: @escaping () -> Void) -> some View {
         if !ask.allow.isEmpty, !isRead, !size.isAccessibilitySize {
-            Button("Show the Rest", action: showRest).buttonStyle(.inkPrimary)
+            Button("Show More", action: showMore).buttonStyle(.inkPrimary)
         } else {
             ForEach(ask.allow, id: \.id) { option in
                 Button { allow(option) } label: { Label(ask.allow.count == 1 ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)
@@ -218,6 +236,9 @@ private struct QuestionView: View {
     let who: String
     let goesOn: Bool
     let isOff: Bool
+    /// What was picked and written before, on this page or before it was left.
+    let kept: PhoneLink.Answer?
+    let keep: (Set<Int>, String) -> Void
     /// An option's id, or words.
     let answer: (String?, [String]?) -> Void
     let move: (_ back: Bool) -> Void
@@ -225,6 +246,15 @@ private struct QuestionView: View {
     @State private var words = ""
 
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.
+    private var wordsCount: Bool { question.multiSelect || picked.isEmpty }
+    private var typed: Binding<String> {
+        Binding { words } set: { new in
+            guard new != words else { return }
+            words = new
+            if !question.multiSelect, !ownWords.isEmpty { picked = [] }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -238,9 +268,10 @@ private struct QuestionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if !question.options.isEmpty { Text("Or say it your way").font(.subheadline).soft() }
                         Group {
-                            if question.isSecret { SecureField("Your answer", text: $words) } else { TextField("Your answer", text: $words, axis: .vertical).lineLimit(3...8) }
+                            if question.isSecret { SecureField("Your answer", text: typed) } else { TextField("Your answer", text: typed, axis: .vertical).lineLimit(3...8) }
                         }
                         .padding(13)
+                        .opacity(wordsCount ? 1 : 0.45)
                         .paperCard(corner: 14)
                     }
                     .padding(.top, 4)
@@ -261,14 +292,24 @@ private struct QuestionView: View {
             }
             .disabled(isOff)
         }
-        .onChange(of: words) { if !question.multiSelect, !ownWords.isEmpty { picked = [] } }
-        .onAppear { picked = Set(question.options.indices.filter { question.earlierAnswer?.contains(question.options[$0].label) ?? false }) }
+        .onAppear {
+            if let kept {
+                picked = kept.picked.filter { question.options.indices.contains($0) }
+                words = kept.words
+                return
+            }
+            let earlier = question.earlierAnswer ?? []
+            picked = Set(question.options.indices.filter { earlier.contains(question.options[$0].label) })
+            if question.allowsOther { words = earlier.filter { answer in !question.options.contains { $0.label == answer } }.joined(separator: "\n") }
+        }
+        .onChange(of: picked) { keep(picked, words) }
+        .onChange(of: words) { keep(picked, words) }
     }
 
     private func choiceRow(_ index: Int, _ choice: AgentChatQuestion.Choice) -> some View {
         let isOn = picked.contains(index)
         return Button {
-            if question.multiSelect { picked.formSymmetricDifference([index]) } else { picked = isOn ? [] : [index]; words = "" }
+            if question.multiSelect { picked.formSymmetricDifference([index]) } else { picked = isOn ? [] : [index] }
         } label: {
             HStack(spacing: 13) {
                 Text("\(index + 1)").font(.small).foregroundStyle(isOn ? Color.card : .ink).frame(width: 28, height: 28)
@@ -292,10 +333,10 @@ private struct QuestionView: View {
 
     private func send() {
         // One choice and nothing else is the agent's own option; anything more goes as words, as from a card on the Mac.
-        if picked.count == 1, let index = picked.first, ownWords.isEmpty, !question.multiSelect, options.contains(where: { $0.id == "choice.\(index)" }) {
+        if picked.count == 1, let index = picked.first, !question.multiSelect, options.contains(where: { $0.id == "choice.\(index)" }) {
             return answer("choice.\(index)", nil)
         }
-        answer(nil, picked.sorted().map { question.options[$0].label } + (ownWords.isEmpty ? [] : [ownWords]))
+        answer(nil, picked.sorted().map { question.options[$0].label } + (ownWords.isEmpty || !wordsCount ? [] : [ownWords]))
     }
 }
 

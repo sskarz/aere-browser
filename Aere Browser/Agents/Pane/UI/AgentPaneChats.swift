@@ -100,7 +100,8 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
     static let glyphSide: CGFloat = 15
     private var textX: CGFloat { glyph == nil ? 0 : Self.glyphSide + 5 }
     private var trackingArea: NSTrackingArea?
-    static let font = AereTheme.nsBodyFont(size: 11.5)
+    var textSize: CGFloat = 11.5 { didSet { if textSize != oldValue { needsDisplay = true } } }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: textSize) }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -116,7 +117,7 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
     override var isFlipped: Bool { true }
 
     /// The width it wants: the icon (if any) and the text.
-    var textWidth: CGFloat { textX + ceil((title as NSString).size(withAttributes: [.font: Self.font]).width) }
+    var textWidth: CGFloat { textX + ceil((title as NSString).size(withAttributes: [.font: textFont]).width) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -132,7 +133,7 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        var attributes: [NSAttributedString.Key: Any] = [.font: Self.font,
+        var attributes: [NSAttributedString.Key: Any] = [.font: textFont,
                                                          .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
         if hovering { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if let glyph, let ctx = NSGraphicsContext.current?.cgContext {
@@ -145,7 +146,8 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
             ctx.setLineJoin(.round)
             ctx.strokePath()
         }
-        let rect = NSRect(x: textX, y: (bounds.height - 15) / 2, width: max(0, bounds.width - textX), height: 16)
+        let textHeight = ceil((title as NSString).size(withAttributes: attributes).height)
+        let rect = NSRect(x: textX, y: (bounds.height - textHeight) / 2, width: max(0, bounds.width - textX), height: textHeight + 1)
         (title as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
 }

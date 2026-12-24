@@ -75,8 +75,13 @@ And in the app:
   says so and has no Allow (`PhoneAsk.isCut`).
 - **What is on screen is what is answered.** When the agent asks something else meanwhile, the page says so and doesn't change under
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
-- **All of it was on screen.** Until the end of a long command was, the button says Show the Rest. With very large letters the buttons
+- **All of it was on screen.** Until the end of a long command was, the button says Show More and goes on by one screenful. With very large letters the buttons
   come after the text.
+- **What one line or page can't show isn't left out silently.** A plan stands there letter for letter, not drawn as a page, since a table or a
+  link would leave things out. A change of line ends is said in words. Codex sends a finished `diff -u` instead of two texts, and its client marks
+  it (`isPatch`). That is never guessed from the text: a new file can look like a patch and hide lines that way.
+- **"Needs you" leads to what waits.** A question the phone can answer opens its page. Something only the Mac can settle (MCP servers of a
+  folder, a site for the browser) opens the chat, which says so (`PhoneText.waitsAtTheMac`).
 - **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
 - Letters that hide or reorder text in a command are shown as their codes (`PhoneText.visible`).
 
@@ -91,6 +96,15 @@ And in the app:
   open it and it connects and asks for what it missed; leave it and presses under way get up to 20 seconds.
 - **Only the end of a chat travels** (`RemoteRequest.watch(most:)`, `RemoteTranscript.ending`), "Show earlier" asks for more. A project's
   picture travels once per connection.
+- **What the person wrote isn't lost.** Half-written messages (`drafts`) and messages that didn't arrive (`undelivered`) are kept with the Mac in
+  the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
+  newer setup takes the other's place.) Half-given answers to a question live as long as the app does, since one may be a secret.
+- **Addresses change.** After each start the Mac says where it is now (`RemoteProjects.addresses`), so Tailscale turned on later, or another
+  network, needs no new setup. A Mac without Tailscale just then doesn't take its Tailscale names away.
+- **What is wrong is said by its cause** (`PhoneTroubleText`): no network, iOS's Local Network switch off for this app, Remote Login probably off
+  (the Mac refuses at once), another machine at the address, Aere closed.
+- **A long file's change** travels as the lines that change with three around them (`AgentChatDiff.fitting`), so it isn't cut and can be allowed.
+- **Links in a chat** (web and mail, nothing else) open the way iOS opens any. The app takes no links itself, so nothing from outside can put something into it.
 - **Aere's cards** come as JSON of the Mac app's own type; `RemoteCard` reads the kinds a phone draws, and the words stand in for
   any other.
 

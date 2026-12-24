@@ -120,6 +120,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         hasHadTab = true
         if !tabIDs.contains(tab.id) {
             tabIDs.append(tab.id)
+            noteUse(of: tab)
             ProjectSpaces.changed()  // (Project Spaces, step 2) the tab moves under its thread in a project's sidebar
         }
         if tab.state.agentAwakeUntil == nil { refreshAwake(tab.id) }
@@ -192,10 +193,25 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// other tab of the session is held for `AgentSleepRules.untouchedSeconds` after its last use and then sleeps like
     /// any background tab; the driver wakes it when the agent uses it again.
     private(set) var currentTabID: UUID?
+    /// (2026-12-23) The session's own tabs in the order they were last used or opened: where a call without a tab goes. A list,
+    /// so that a pop-up that closes leads back to the tab before it.
+    private var usedTabIDs: [UUID] = []
+
+    private func noteUse(of tab: WebKitTab) {
+        guard !lentTabIDs.contains(tab.id) else { return }
+        usedTabIDs.removeAll { $0 == tab.id }
+        usedTabIDs.append(tab.id)
+    }
+
+    private var lastUsedOwnTab: WebKitTab? {
+        let own = liveTabs.filter { !lentTabIDs.contains($0.id) }
+        return usedTabIDs.reversed().lazy.compactMap { id in own.first { $0.id == id } }.first ?? own.last
+    }
 
     private func markCurrent(_ tab: WebKitTab) {
         let previous = currentTabID
         currentTabID = tab.id
+        noteUse(of: tab)
         if let previous, previous != tab.id { refreshAwake(previous) }
         refreshAwake(tab.id)
         // (2026-12-12) The Agent pane's Watch chip follows the agent to the tab it works in now.
@@ -227,6 +243,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         let gone = tabIDs.filter { !live.contains($0) }
         guard !gone.isEmpty else { return }
         tabIDs.removeAll { gone.contains($0) }
+        usedTabIDs.removeAll { gone.contains($0) }
         let goneLent = gone.filter { lentTabIDs.contains($0) }
         if !goneLent.isEmpty {
             lentTabIDs.subtract(goneLent)
@@ -239,12 +256,10 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         }
     }
 
-    /// (Lend a tab, review) The tab a call with no tab uses: the session's newest own tab; a tab the person lent only when
-    /// the session has no tab of its own (it is theirs: the agent names it to use it).
-    private var defaultTab: WebKitTab? {
-        let live = liveTabs
-        return live.last(where: { !lentTabIDs.contains($0.id) }) ?? live.last
-    }
+    /// (Lend a tab, review) The tab a call with no tab uses: the own tab used or opened last (2026-12-23; it was the newest one,
+    /// which an agent that had gone back to an older tab didn't expect); a tab the person lent only when the session has no
+    /// tab of its own (it is theirs: the agent names it to use it).
+    private var defaultTab: WebKitTab? { lastUsedOwnTab ?? liveTabs.last }
 
     private func resolveTab(_ requested: AgentTabID?) throws -> WebKitTab {
         guard let requested else {
@@ -582,7 +597,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 pruneClosedTabs()
                 // (Lend a tab, review) Never a tab the person lent: with no tab of its own the session opens a new one
                 // instead of taking the person's page somewhere else.
-                existing = liveTabs.last(where: { !lentTabIDs.contains($0.id) })
+                existing = lastUsedOwnTab
             }
             if let existing { try ensureNotPaused(existing) }
             target = existing
@@ -796,6 +811,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let target = try resolveTab(step.tab)
             tab = target
             try ensureNotPaused(target)
+            noteUse(of: target)  // also when the name isn't found: the next try is meant for the same tab
             // Said before anything is looked up: a card may come up for it.
             if step.withoutNames != step { call.begin(step, tab: target) }
             let named = try await naming(step, on: target, checker: checker)
@@ -976,7 +992,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             var waiting: [Int: AgentAuthorization] = [:]
             var covered: [Int: AgentAuthorization] = [:]
             for index in steps.indices {
-                let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true)
+                let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true, isFirst: index == 0)
                 steps[index] = named.step
                 covered[index] = named.covered
                 if named.waits { waiting[index] = named.covered }

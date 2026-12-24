@@ -34,7 +34,7 @@ struct ChatView: View {
                     }
                     ForEach(link.outgoing(project: project, chat: chat)) { OutgoingView(link: link, message: $0) }
                     // At the end: a chat opens at its newest line, and what is above that isn't on screen.
-                    if let trouble = link.troubleText { TroubleView(text: trouble) { link.wake() } }
+                    if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                 }
                 // On a wide screen lines stay as long as they are good to read.
                 .frame(maxWidth: 700)
@@ -50,7 +50,7 @@ struct ChatView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let closed = shown?.state.closed { FloatingBar { BackMark(); Text(closed).font(.subheadline).soft().padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) } }
-            else { WriteBox(placeholder: placeholder) { link.send($0, project: project, chat: chat) } }
+            else { WriteBox(placeholder: placeholder, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { link.send($0, project: project, chat: chat) } }
         }
         .onPaper()
         .watching(chat, on: link)
@@ -59,7 +59,7 @@ struct ChatView: View {
 
     @ViewBuilder private func entries(of shown: RemoteChat, _ chat: UUID) -> some View {
         if (shown.hidden ?? 0) > 0 {
-            Button("Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).frame(maxWidth: .infinity)
+            Button(link.isFetching(chat) ? "Getting Them" : "Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).disabled(link.isFetching(chat) || !link.isOn).frame(maxWidth: .infinity)
         } else if shown.isCut {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
@@ -72,6 +72,8 @@ struct ChatView: View {
             NeedCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: ask.holdsTurn == false ? "Asks you, and works on meanwhile" : "Waits for your answer") {
                 app.path.append(.ask(mac: link.id, project: project, chat))
             }
+        } else if let what = PhoneText.waitsAtTheMac(shown.state) {
+            NeedNote(title: "Needs you on \(link.name)", line: what)
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini)
@@ -107,8 +109,9 @@ private struct OutgoingView: View {
 
 private struct WriteBox: View {
     let placeholder: String
+    /// Kept by the link: this view comes and goes with the page.
+    @Binding var draft: String
     let send: (String) -> Void
-    @State private var draft = ""
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height

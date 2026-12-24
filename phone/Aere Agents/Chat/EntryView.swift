@@ -115,7 +115,12 @@ private struct StepView: View {
                 Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }
             ForEach(Array((tool.changes ?? []).enumerated()), id: \.offset) { _, change in
-                DiffView(path: change.path, lines: PhoneDiffLine.lines(old: change.old, new: change.new), most: 30)
+                DiffView(path: change.path, lines: PhoneDiffLine.lines(change), most: 30)
+            }
+            if let output = PhoneText.output(tool) {
+                Text(verbatim: output).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(11).background(Color.codeBack, in: .rect(cornerRadius: 11))
+                    .accessibilityLabel("It printed: \(output)")
             }
         }
     }

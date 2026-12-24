@@ -249,6 +249,43 @@ extension AgentSafetyE2ETests {
         _ = try await session.perform(tabKey)
     }
 
+    /// (2026-12-23) A call without a tab goes to the tab used or opened last, not always to the newest one.
+    func testACallWithoutATabGoesWhereTheAgentWorksNow() async throws {
+        realDriverRig()
+        let session = try await openAgentSession("Claude Code")
+        let older = try await driveTab(session)
+        let newer = try await navigateAgent(session, "/agents/drive", newTab: true)
+        _ = await waitUntil(timeout: 8) { newer.state.title == "Drive" }
+        func change() async throws {
+            var click = AgentStep(tool: .click)
+            click.ref = "button \"Change\""
+            _ = try await session.perform(click)
+        }
+        try await change()
+        var said = [try await outText(older), try await outText(newer)]
+        XCTAssertFalse(said[0].hasPrefix("changed"), "the tab opened last")
+        XCTAssertTrue(said[1].hasPrefix("changed"), said[1])
+        _ = try await session.perform(driveStep(.read, tab: older))
+        try await change()
+        said = [try await outText(older), try await outText(newer)]
+        XCTAssertTrue(said[0].hasPrefix("changed"), "the tab used last: \(said[0])")
+
+        // A name that isn't there: the next try is meant for the same tab. An address without a tab goes there too.
+        var wrong = driveStep(.click, tab: newer)
+        wrong.ref = "button \"Nowhere\""
+        await expectAgentError(.staleRef) { _ = try await session.perform(wrong) }
+        _ = try await session.navigate(fixtureURL("/agents/page").absoluteString, tab: nil, newTab: false)
+        XCTAssertEqual([older.state.url?.path(), newer.state.url?.path()], ["/agents/drive", "/agents/page"])
+        _ = try await session.perform(driveStep(.read, tab: older))
+        _ = try await session.navigate(fixtureURL("/agents/drive").absoluteString, tab: nil, newTab: true)
+        let third = try XCTUnwrap(session.liveTabs.last)
+        AereAppController.shared.openWorkspaces.first { $0.items[third.id] != nil }?.closeItem(third.id)
+        let closed = await waitUntil { session.liveTabs.count == 2 }
+        XCTAssertTrue(closed)
+        _ = try await session.navigate(fixtureURL("/agents/page").absoluteString, tab: nil, newTab: false)
+        XCTAssertEqual(older.state.url?.path(), "/agents/page", "back to the tab before the one that closed, not the newest")
+    }
+
     /// A signed-in session's tab (the user's profile, never selected in the user's window) acts with the monitor off:
     /// it is hosted off screen and the user's window keeps its selection.
     func testSignedInTabActsWithTheMonitorOff() async throws {

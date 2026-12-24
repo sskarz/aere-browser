@@ -12,14 +12,14 @@ import SwiftUI
 
 struct WriteScreen: View {
     @State var to: ProjectID?
-    @State private var text = ""
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isEmpty: Bool { app.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        @Bindable var app = app
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
@@ -37,7 +37,7 @@ struct WriteScreen: View {
                             }
                         }
                     }
-                    TextField("What should they work on? The microphone on your keyboard works here too.", text: $text, axis: .vertical)
+                    TextField("What should they work on? The microphone on your keyboard works here too.", text: $app.message, axis: .vertical)
                         .lineLimit(7...20).padding(15).paperCard().focused($isWriting)
                     Text("Agents keep working on the Mac after you lock your phone.").font(.subheadline).soft()
                 }
@@ -47,7 +47,7 @@ struct WriteScreen: View {
             .onPaper()
             .navigationTitle("New Message")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { app.message = ""; dismiss() } } }
         }
         .interactiveDismissDisabled(!isEmpty)
         .onAppear {
@@ -60,7 +60,8 @@ struct WriteScreen: View {
 
     private func send() {
         guard let to, let link = app.shown[to.mac] else { return }
-        link.send(text, project: to.project, chat: link.project(to.project)?.coordinator?.id)
+        link.send(app.message, project: to.project, chat: link.project(to.project)?.coordinator?.id)
+        app.message = ""
         app.path = [.project(mac: to.mac, to.project)]
         dismiss()
     }

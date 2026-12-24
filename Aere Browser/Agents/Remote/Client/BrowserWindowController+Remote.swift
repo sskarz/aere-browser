@@ -36,15 +36,20 @@ extension BrowserWindowController {
         section.onMachine = { [weak self] machine in self?.machinePressed(machine) }
         section.machineMenu = { [weak self] machine in self?.machineItemMenu(machine)?.build() }
         section.remoteProjectMenu = { [weak self] machine, project in
-            ItemMenu(open: [.init("Open Project", "aere.menu.remote.open") { self?.openRemoteProject(project, on: machine) }]).build()
+            self?.remoteProjectItemMenu(project, on: machine).build()
+        }
+        section.onOpenRemoteChat = { [weak self] machine, chat in self?.openRemote(.init(machine: machine, project: RemoteWire.noProject, thread: chat)) }
+        section.onMachinePlus = { [weak self] machine, button in
+            self?.machinePlusMenu(machine).popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
         }
         remote.observer = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow else { return }
-                if let open = self.remote.open, RemoteMachines.shared.machine(open.machine) == nil {
+                if var open = self.remote.open, RemoteMachines.shared.machine(open.machine) == nil {
                     if let again = RemoteMachines.shared.successors[open.machine], RemoteMachines.shared.machine(again) != nil {
                         // It was set up again: the same project, over the new connection.
-                        self.remote.open = .init(machine: again, project: open.project, thread: open.thread)
+                        open.machine = again
+                        self.remote.open = open
                         self.remote.view?.show(self.remote.open)
                     } else {
                         // It was taken off the list.
@@ -73,13 +78,17 @@ extension BrowserWindowController {
     }
 
     func openRemoteProject(_ project: UUID, on machine: UUID, thread: UUID? = nil) {
-        guard projectSide != nil, RemoteMachines.shared.machine(machine) != nil else { return }
+        openRemote(.init(machine: machine, project: project, thread: thread))
+    }
+
+    func openRemote(_ shown: RemoteProjectView.Shown) {
+        guard projectSide != nil, RemoteMachines.shared.machine(shown.machine) != nil else { return }
         commandBar.dismiss()
         // First nothing is open, so that bringing the Agents side up doesn't bring the last one back.
         remote.open = nil
         if projectSide == .tabs || !isShowingAgentChat { setProjectSide(.agents) }
         if !isShowingAgentChat { showAgentChatTab() }
-        remote.open = .init(machine: machine, project: project, thread: thread)
+        remote.open = shown
         remote.space = currentSpace.id
         remotePage.show(remote.open)
         reloadSidebar()
@@ -113,6 +122,8 @@ extension BrowserWindowController {
         view.onThread = { [weak self] in
             guard let self, let shown = self.remote.view?.shown else { return }
             self.remote.open = shown
+            // A new chat that started has its row lit.
+            if shown.isPlain { self.reloadSidebar() }
         }
         remote.view = view
         return view
@@ -150,14 +161,16 @@ extension BrowserWindowController {
     private func machinePressed(_ id: UUID) {
         guard let machine = RemoteMachines.shared.machine(id), let link = RemoteMachines.shared.link(id) else { return }
         guard case .trouble(let trouble) = link.state else { return RemoteSettings.open() }
-        helpMachine(id, RemoteTroubleText(trouble, name: machine.name, usesOwnKey: machine.ownKey != nil).help)
+        // Without a button it comes back by itself: trying now does no harm.
+        helpMachine(id, RemoteTroubleText(trouble, machine: machine).help ?? .tryAgain)
     }
 
     private func helpMachine(_ id: UUID, _ help: RemoteTroubleText.Help) {
         switch help {
-        case .tryAgain: RemoteMachines.shared.link(id)?.connect()
+        case .tryAgain, .askAgain: RemoteMachines.shared.link(id)?.connect()
         case .guide: RemoteJoinGuide.show(in: window, again: RemoteMachines.shared.machine(id))
         case .open(let url): openTab(url: url, inBackground: false)
+        case .connect, .update, .localNetwork, .tailscale: RemoteSettings.help(help, in: window)
         }
     }
 
@@ -166,13 +179,19 @@ extension BrowserWindowController {
         let isOn = RemoteMachines.shared.link(id)?.isOn ?? false
         return ItemMenu(
             open: [.init("Try Again", "aere.menu.machine.connect", isEnabled: !isOn) { RemoteMachines.shared.link(id)?.connect() }],
-            own: [.action(.init("Your Machines Settings\u{2026}", "aere.menu.machine.settings") { RemoteSettings.open() })],
+            own: (machine.isLinux == true ? [] : [
+                .action(.init("New Chat", "aere.menu.machine.newChat", isEnabled: isOn) { [weak self] in self?.newRemoteChat(on: id) }),
+            ]) + [
+                .action(.init("New Project\u{2026}", "aere.menu.machine.newProject", isEnabled: isOn) { [weak self] in self?.newProject(on: id) }),
+            ] + [.action(.init("Your Machines Settings\u{2026}", "aere.menu.machine.settings") { RemoteSettings.open() })],
             rename: .init("Rename\u{2026}", "aere.menu.machine.rename") { [weak self] in RemoteSettings.rename(machine, in: self?.window) },
             delete: [.init("Remove \(machine.name)\u{2026}", "aere.menu.machine.remove") { [weak self] in
                 guard let self else { return }
                 RemoteSettings.remove(machine, at: self.rootView.sidebar.projectSection.machineRow(id) ?? self.rootView.sidebar.projectSection)
             }])
     }
+
+    static let shownRemoteChats = 6
 
     /// The rows for the sidebar. `space`'s own open one is lit.
     func remoteMachineRows(in space: Space) -> [ProjectSectionModel.MachineGroup] {
@@ -184,16 +203,99 @@ extension BrowserWindowController {
             case .on: ""
             case .connecting(let isAgain): isAgain ? "connecting again\u{2026}" : "connecting\u{2026}"
             // The number first: it is what the person compares, and a narrow row cuts the end off.
-            case .waiting(let code): "\(code) \u{00B7} press Allow there"
-            case .trouble(let trouble) where trouble.triesAgain: "not reachable"
-            case .trouble: "needs a look"
+            case .waiting(let code): "\(code) \u{00B7} " + (machine.isLinux == true ? "aere devices allow" : "press Allow there")
+            case .trouble(let trouble): RemoteTroubleText.short(trouble, machine: machine)
             case .off, nil: "not connected"
             }
             let projects = (link?.shownProjects ?? (machine.projects ?? []).map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }).map { project in
                 ProjectSectionModel.ProjectRow(id: project.id, name: project.name, icon: RemoteIn.icon(project.icon), needsYou: link?.isOn == true ? project.needsYou : 0,
                                                isOpen: open?.machine == machine.id && open?.project == project.id)
             }
-            return .init(id: machine.id, name: machine.name, isOn: link?.isOn ?? false, status: status, projects: projects)
+            // Those that wait for the person first; the rest are a search away on that machine.
+            let chats = (link?.chatList ?? []).sorted { ($0.group == "needsYou" ? 1 : 0) > ($1.group == "needsYou" ? 1 : 0) }.prefix(Self.shownRemoteChats).map { chat in
+                ProjectSectionModel.MachineChat(id: chat.id, title: chat.title, agent: chat.agent, at: chat.since, needsYou: link?.isOn == true && chat.group == "needsYou",
+                                                isOpen: open?.machine == machine.id && open?.isPlain == true && open?.thread == chat.id)
+            }
+            return .init(id: machine.id, name: machine.name, isOn: link?.isOn ?? false, status: status, kind: machine.shownKind, projects: projects, chats: chats,
+                         hasPlus: link?.isOn == true)
         }
+    }
+
+    // MARK: What is made, renamed and removed there from here
+
+    /// An Aere there from before that says no agents: then only opening is left.
+    func remoteProjectItemMenu(_ project: UUID, on machine: UUID) -> ItemMenu {
+        var menu = ItemMenu(open: [.init("Open Project", "aere.menu.remote.open") { [weak self] in self?.openRemoteProject(project, on: machine) }])
+        guard let link = RemoteMachines.shared.link(machine), link.agents != nil else { return menu }
+        menu.rename = .init("Rename\u{2026}", "aere.menu.remote.rename", isEnabled: link.isOn) { [weak self] in self?.renameRemoteProject(project, on: machine) }
+        menu.delete = [.init("Remove Project\u{2026}", "aere.menu.remote.remove", isEnabled: link.isOn) { [weak self] in self?.removeRemoteProject(project, on: machine) }]
+        return menu
+    }
+
+    /// Makes what the New project sheet says on its machine and opens it. `done`: what that machine said against it.
+    func makeRemoteProject(_ result: ProjectSheetResult, done: @escaping (String?) -> Void) {
+        guard let id = result.machine, let link = RemoteMachines.shared.link(id) else { return done("That machine isn\u{2019}t in your list any more.") }
+        let before = Set(link.shownProjects.map(\.id)), name = result.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // One it has. Its own choice otherwise.
+        let agent = link.agents?.first { $0.kind == result.coordinator?.rawValue }?.kind
+        link.press({ .project(id: $0, .add(folder: result.remoteFolder ?? "", name: name, agent: agent, icon: RemoteOut.icon(result.icon))) }, done: { [weak self] problem in
+            done(problem)
+            guard problem == nil, let self, !self.isClosingWindow else { return }
+            // Its list with the new one in it comes right after.
+            Task { @MainActor [weak self] in
+                for _ in 0..<50 {
+                    guard let self, !self.isClosingWindow else { return }
+                    let new = link.shownProjects.filter { !before.contains($0.id) }
+                    if let made = new.first(where: { $0.name == name }) ?? new.first { return self.openRemoteProject(made.id, on: id) }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+        })
+    }
+
+    /// A chat outside projects there. It starts with its first message.
+    func newRemoteChat(on id: UUID) {
+        guard let machine = RemoteMachines.shared.machine(id) else { return }
+        if let problem = RemotePlaces.place(machine).problem {
+            RemotePlaces.lookForAgents(on: id)
+            return rootView.pageNotice.show(problem, kind: .problem)
+        }
+        openRemote(.init(machine: id, project: RemoteWire.noProject, thread: UUID(), isNew: true))
+    }
+
+    /// What the + of a machine's heading offers.
+    func machinePlusMenu(_ id: UUID) -> NSMenu {
+        let menu = NSMenu()
+        // A chat of a Linux machine belongs to a project.
+        if RemoteMachines.shared.machine(id)?.isLinux != true {
+            menu.addAction("New Chat", "aere.menu.machine.newChat") { [weak self] in self?.newRemoteChat(on: id) }
+        }
+        menu.addAction("New Project\u{2026}", "aere.menu.machine.newProject") { [weak self] in self?.newProject(on: id) }
+        return menu
+    }
+
+    private func renameRemoteProject(_ project: UUID, on id: UUID) {
+        guard let window, let link = RemoteMachines.shared.link(id), let name = link.project(project)?.name else { return }
+        RemoteSettings.askName("Rename \(name)", note: "It is called that on \(link.name) and on every device that opens it.", name: name, in: window) { [weak self] name in
+            self?.changeRemoteProject(.rename(project: project, name: name), on: link)
+        }
+    }
+
+    private func removeRemoteProject(_ project: UUID, on id: UUID) {
+        guard let link = RemoteMachines.shared.link(id), let known = link.project(project) else { return }
+        let section = rootView.sidebar.projectSection
+        // Words from that Mac (`AgentPaneController.folderLine`).
+        let stays = known.folderLine.hasPrefix("No folder") ? "" : " The folder, its branches and copies with unsaved work stay."
+        ItemDeleteConfirm.ask("Remove \(known.name)? Its chats go from \(link.name).\(stays)",
+                              identifier: "aere.remote.removeConfirm", deleteTitle: "Remove", at: section.remoteProjectRow(project, on: id) ?? section) { [weak self] in
+            self?.changeRemoteProject(.remove(project: project), on: link)
+        }
+    }
+
+    private func changeRemoteProject(_ change: RemoteProjectChange, on link: RemoteMachineLink) {
+        link.press({ .project(id: $0, change) }, done: { [weak self] problem in
+            guard let problem, let self, !self.isClosingWindow else { return }
+            self.rootView.pageNotice.show(problem, kind: .problem)
+        })
     }
 }

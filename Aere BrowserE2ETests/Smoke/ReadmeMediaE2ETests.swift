@@ -5,10 +5,10 @@ import Foundation
 import WebKit
 import XCTest
 
-/// Records the README's feature clips and stills into `dist/readme-media/` (gitignored); `tools/make-readme-media.sh`
-/// then turns them into the GIFs and PNGs under `docs/media/`. Opt-in:
+/// Makes the README's two stills (`testHeroStills`) in `dist/readme-media/` (gitignored); `tools/make-readme-media.sh` then
+/// puts them into `docs/media/`. The other tests record clips of the app; the README has shown none since 2026-12-23. Opt-in:
 ///
-///     TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests"
+///     TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests/testHeroStills"
 ///
 /// Every page is an invented site served by the fixture server; nothing is loaded from the internet. Transitions run
 /// on their held clocks, stepped one 30 fps frame at a time, and each frame is composed from the window's own layers

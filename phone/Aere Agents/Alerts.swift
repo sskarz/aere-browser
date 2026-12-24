@@ -73,6 +73,9 @@ final class Alerts: NSObject {
         UserDefaults.standard.set(kept != now, forKey: Self.otherAccountKey)
     }
 
+    /// The person switched them off in iOS's Settings since.
+    func areForbidden() async -> Bool { await center.notificationSettings().authorizationStatus == .denied }
+
     func turnOn(for link: PhoneLink) async -> Outcome {
         let isAllowed: Bool
         do { isAllowed = try await center.requestAuthorization(options: [.alert, .sound]) } catch { return .problem("iOS didn\u{2019}t allow notifications: \(error.localizedDescription)") }

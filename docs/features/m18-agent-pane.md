@@ -298,7 +298,7 @@ The chat was rebuilt from the mockups (design A, "Notebook"). What changed and w
   italic, code, strikethrough and links. Only http(s) and mailto links work; they open in a new tab beside the chat.
   `<` outside code spans is escaped, so HTML-looking text shows as typed. While an answer streams, only the blocks that
   changed are rebuilt (`viewsMade`).
-- **Tool trail** (`AgentPaneTranscript.swift`): a run of thinking and tool calls is a dashed trail of steps (red ring
+- **Tool trail** (`AgentPaneTranscript.swift`): a run of thinking and tool calls is a trail of steps (red ring
   while running, tick when done, cross when failed), open while the agent works, folded once it's done
   (`aere.agentPane.activity.<n>`). Each step (`aere.agentPane.tool.<entry>.<i>`) opens to its input, output and file
   changes as coloured diffs (ACP `diff` content; Codex `fileChange` unified diffs). `activityDetails.<n>` now carries
@@ -710,7 +710,7 @@ themselves. This supersedes the Watch mode, context chip and screenshot parts ab
 - **The pill caption** next to the sidebar address bar is no longer drawn (it said "Paused — you have control").
 - **Chat as a tab.** Header button `aere.agentPane.placement` (value `side` / `tab`). In tab mode the window's sidebar
   gets a row `aere.agentChatRow` (`SidebarContent` kind `.agentChat`, top of Today, not draggable, × closes the chat);
-  selecting it shows the pane full width in the page card (no card drawn, content in a centred 780 pt column). Any other
+  selecting it shows the pane full width in the page card (no card drawn, content in a centred column, at most 880 pt). Any other
   tab in front hides it; the row stays. The placement is remembered under `aere.agentPane.placement` ("tab", absent =
   side) and ⇧⌘A reopens it the same way. `BrowserWindowController`: `agentChatRowID`, `agentChatTabOpen`,
   `isShowingAgentChat`, `showAgentChatTab()` / `leaveAgentChatTab()` / `removeAgentChatTab()`.
