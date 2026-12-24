@@ -739,15 +739,19 @@ final class AgentPaneComposerView: FlippedDrawnView {
     }
 
     /// The choices that say less, so that all four stay on one line: first the thinking level ("High"), then the agent (its
-    /// logo). None when even that isn't enough: they go on to a second line, with all their words.
+    /// logo). None when even that isn't enough: they go on to a second line, with all their words. While a turn runs Send can
+    /// come and go beside Stop as one types, so its room is kept, or the choices would change with every message.
     private func shortPills(width: CGFloat) -> [AgentPanePillButton] {
         let pills = pills, room = barRoom(width: width)
-        let end = room.end - (showsBoth ? metrics.side + 6 : 0)
         let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton]]
-        return steps.first { short in
-            let gaps = CGFloat(max(0, pills.count - 1)) * metrics.pillGap
-            return room.start + pills.reduce(gaps) { $0 + $1.width(short: short.contains($1)) } <= end
-        } ?? []
+        func fitting(_ end: CGFloat) -> [AgentPanePillButton]? {
+            steps.first { short in
+                let gaps = CGFloat(max(0, pills.count - 1)) * metrics.pillGap
+                return room.start + pills.reduce(gaps) { $0 + $1.width(short: short.contains($1)) } <= end
+            }
+        }
+        // (One line without Send's room is still one line: the last choice is cut a little while Send shows.)
+        return (isTurnRunning ? fitting(room.end - metrics.side - 6) : nil) ?? fitting(room.end) ?? []
     }
 
     /// (Agents redesign PR 2) The choices line by line: the first line starts after +, every line ends before Send.

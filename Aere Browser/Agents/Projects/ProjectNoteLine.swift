@@ -205,8 +205,8 @@ struct ProjectNoteLine: Equatable {
         }
     }
 
-    /// The line as a chat draws it: threads by their names, without "t3", and no words
-    /// for what the arrow before it says (a report came in, a message went out).
+    /// The line as a chat draws it: threads by their names, without "t3", and no words for what the arrow before it says (a
+    /// report came in, a message went out).
     var quietPieces: [Piece] {
         let named = threads.enumerated().flatMap { index, thread -> [Piece] in
             let before: [Piece] = index == 0 ? [] : [.text(index == threads.count - 1 ? " and " : ", ")]
@@ -290,8 +290,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     var onOpen: ((AgentPaneCard) -> Void)?
     private(set) var links: [ProjectNoteLink] = []
     private var parts: [NSView] = []
-    /// "· 2 steps": what the agent did around the note, opened under the line (the transcript gives
-    /// them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
+    /// "· 2 steps": what the agent did around the note, opened under the line (the transcript gives them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
     let stepsButton = NSButton(title: "", target: nil, action: nil)
     private(set) var steps: [AgentPaneActivityRow] = []
 
@@ -312,6 +311,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     override func restyle() {
         super.restyle()
         apply()
+        showSteps(steps)
     }
 
     /// The steps the line opens (none: it has no "· 2 steps").
@@ -326,11 +326,8 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         }
         let count = steps.reduce(0) { $0 + $1.stepCount }
         let title = count == 0 ? first.shortTitle : "\(count) step\(count == 1 ? "" : "s")"
-        if stepsButton.attributedTitle.string != "· " + title {
-            stepsButton.attributedTitle = NSAttributedString(string: "· " + title, attributes: [
-                .font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
-            ])
-        }
+        let words = NSAttributedString(string: "· " + title, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor])
+        if stepsButton.attributedTitle != words { stepsButton.attributedTitle = words }
         ScribbleLabels.identify(stepsButton, AgentPaneActivityRow.toggleID(first.entry.id), label: title)
         stepsButton.setAccessibilityValue(showsSteps ? "expanded" : "collapsed")
         needsLayout = true

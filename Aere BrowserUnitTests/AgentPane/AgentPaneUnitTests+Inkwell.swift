@@ -382,6 +382,17 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(beside.short, [true, false, false, true], "then the agent's logo alone")
         XCTAssertEqual(beside.lines, 1)
         XCTAssertEqual(beside.height, wide.height)
+        // While the agent works, Send comes beside Stop with the first letter: nothing else may move.
+        for width in stride(from: CGFloat(300), through: 620, by: 8) {
+            box.isTurnRunning = true
+            let empty = shown(width)
+            box.offersSendWhileRunning = true
+            let typed = shown(width)
+            XCTAssertEqual(typed.short, empty.short, "\(width)")
+            XCTAssertEqual(typed.height, empty.height, "\(width)")
+            box.offersSendWhileRunning = false
+            box.isTurnRunning = false
+        }
         let tight = shown(200)
         XCTAssertEqual(tight.short, [false, false, false, false], "too narrow for one line: all the words, on more lines")
         XCTAssertGreaterThan(tight.lines, 1)
