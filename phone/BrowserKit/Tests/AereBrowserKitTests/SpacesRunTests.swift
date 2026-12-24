@@ -6,15 +6,16 @@ import XCTest
 private final class Cloud {
     var answer = PhoneSync.Look.nothing
     var looks = 0, isSlow = false, canBringIn = true, brought = 0, isStuck = false
-    var kept: [String] = []
+    var kept: [String] = [], own: String?, keptOwn: Bool?
 
     func run(_ part: PhoneSpacesRun.Part = .whole, place: String? = nil) -> PhoneSpacesRun {
         let run = PhoneSpacesRun(part, place: place, world: .init(look: { [self] in
             looks += 1
             while isSlow, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
             return answer
-        }, bringIn: { [self] in
+        }, own: { [self] in own }, bringIn: { [self] in
             brought += 1
+            keptOwn = $0
             while isStuck { try? await Task.sleep(for: .milliseconds(2)) }
             return canBringIn
         }, keep: { [self] in kept.append($0) }, second: 0.02))
@@ -36,7 +37,12 @@ final class SpacesRunTests: XCTestCase {
     @MainActor private func isFound(_ run: PhoneSpacesRun) -> Bool { if case .found = run.spaces { true } else { false } }
 
     /// What the pretend iCloud has.
-    @MainActor private func three() async -> PhoneSync.Look { await PhoneBrowser.demo().sync.look() }
+    @MainActor private func three() async -> PhoneSync.Look {
+        // It asks its browser what the phone has: that has to be there still.
+        let browser = PhoneBrowser.demo()
+        defer { withExtendedLifetime(browser) {} }
+        return await browser.sync.look()
+    }
 
     @MainActor func testTheWholeWay() async {
         let cloud = Cloud()
@@ -182,6 +188,52 @@ final class SpacesRunTests: XCTestCase {
         run.press()
         await wait("the end") { run.page == .done && run.broughtIn }
         XCTAssertTrue(cloud.kept.isEmpty, "it says nothing about the first run")
+    }
+
+    @MainActor func testWhatOnlyThePhoneHas() async {
+        for keeps in [true, false] {
+            let cloud = Cloud()
+            cloud.answer = await three()
+            cloud.own = "2 pinned tabs"
+            let run = cloud.run(.spaces)
+            XCTAssertNil(run.ownWords, "not before there is something to join")
+            await wait("found") { self.isFound(run) }
+            XCTAssertEqual(run.ownWords, "Your Macs get 2 pinned tabs from this iPhone.")
+            if !keeps {
+                run.keepsOwn = false
+                XCTAssertEqual(run.ownWords, "This iPhone loses 2 pinned tabs. Open tabs stay.")
+            }
+            run.press()
+            await wait("the end") { run.page == .done }
+            XCTAssertEqual(cloud.keptOwn, keeps)
+        }
+    }
+
+    /// Another account, say: a No to something else isn't one to this.
+    @MainActor func testAnOldAnswerDoesntCountForNewSpaces() async {
+        let cloud = Cloud()
+        cloud.answer = await three()
+        cloud.own = "2 pinned tabs"
+        cloud.canBringIn = false
+        let run = cloud.run(.spaces)
+        await wait("found") { self.isFound(run) }
+        run.keepsOwn = false
+        cloud.own = "1 folder"
+        run.press()
+        await wait("shown anew") { !run.isBusy && self.isFound(run) }
+        XCTAssertTrue(run.keepsOwn)
+        XCTAssertEqual(run.ownWords, "Your Macs get 1 folder from this iPhone.")
+    }
+
+    @MainActor func testWithNothingOfItsOwnThereIsNoQuestion() async {
+        let cloud = Cloud()
+        cloud.answer = await three()
+        let run = cloud.run(.spaces)
+        await wait("found") { self.isFound(run) }
+        XCTAssertNil(run.ownWords)
+        run.press()
+        await wait("the end") { run.page == .done }
+        XCTAssertEqual(cloud.keptOwn, true)
     }
 
     @MainActor func testItComesBackToItsPage() {

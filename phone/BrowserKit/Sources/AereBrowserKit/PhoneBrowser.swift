@@ -28,6 +28,7 @@ public final class PhoneBrowser {
         self.feeds = feeds ?? PhoneFeeds()
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        // (Never an empty one instead: sync would take it for tabs the person deleted.)
         sync.sidebar = { [unowned self] in sidebar }
         sync.setSidebar = { [unowned self] in sidebar = $0 }
         sync.resume(kept)
