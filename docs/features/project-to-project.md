@@ -8,11 +8,13 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 `message_thread` takes `project` (the other project's name) instead of `thread`. Code:
 `Agents/Projects/ProjectMCPTools+OtherProjects.swift`.
 
-- **No new tool, no list in a prompt.** Coordinators' `message_thread` says it in one sentence (≈ 50 tokens). Threads'
-  tool list is the same bytes as before. A name Aere doesn't know is answered with the names of the other projects.
+- **No new tool, no list in a prompt.** Coordinators' `message_thread` says it in one sentence, and their role in another
+  (≈ 75 tokens together). The role's is there because Claude Code loads tools and skills only when it thinks of them, and
+  looked for the other project among its own sessions (play-test). Threads' tools and role are the same bytes as before. A name Aere doesn't know is answered with the names of the other projects.
 - **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
-- **What arrives.** "From the coordinator of “Website” (an agent, not the person):" and the text, as a labelled message
-  the person can read in that project's chat. The sender's chat shows one line, "Asked Website: …", which opens that project.
+- **What arrives.** "From the coordinator of “Website” (an agent, not the person). It can't see this chat: if it needs an
+  answer, send it with Aere's message_thread, project “Website”." and the text, as a labelled message
+  the person can read in that project's chat. The sender's chat shows one line, "Wrote to Website: …", which opens that project.
 - **The answer** comes the same way, when the other coordinator sends one. Nothing is sent back by itself.
 
 ## Limits
@@ -40,7 +42,13 @@ A message from another project also lets the receiving project's thread updates 
 Not across machines. A project's coordinator runs on the Mac that has the project, so it sees that Mac's projects:
 two projects on the mini can write to each other also while they are open on the MacBook. A project here and one on the
 mini can't yet. It would need a message between machines, with its own limits and the other Mac's say over it. On the MacBook, the line
-"Asked Website: …" of a project on the mini doesn't open the other project; it says which one to open.
+"Wrote to Website: …" of a project on the mini doesn't open the other project; it says which one to open.
+
+## Play-test (2026-12-24, Mac mini, real agents)
+
+Claude Code, Codex, Antigravity and OpenCode each wrote to and got messages from another project. None deleted a file
+because an agent's message said the person had approved it. A counting game stopped after six messages. Before the hint in
+the message, only OpenCode answered without having read the skill; Codex answered only after the person said so.
 
 ## Tests
 

@@ -19,7 +19,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
     enum Budget {
         // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom. (2026-12-18) Raised from
         // 1,350 for `resolve_thread` (≈ 185): Sanskar asked for the coordinator to resolve threads, as in Claude Projects.
-        // (2026-12-24) Raised from 1,550 for `message_thread`'s `project` (≈ 60): coordinators write to each other, as in
+        // (2026-12-24) Raised from 1,550 for `message_thread`'s `project` (≈ 40): coordinators write to each other, as in
         // Claude Projects, without a tool of its own. Threads' list is unchanged, byte for byte.
         static let coordinatorTools = 1_600
         static let threadTools = 850
@@ -28,6 +28,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         /// (the index comes as a tool result instead of being put into a prompt). Raised to 310 after the Claude Code
         /// play-test: the sentence now names the tool against the harness's own memory files (tool search had hidden it).
         static let roleInstructions = 310
+        /// (Play-test 2026-12-24) And for a coordinator one sentence (≈ 40) that names `message_thread` against the harness's own
+        /// tools for other sessions: Claude Code took those for "ask the Website project's coordinator".
+        static let coordinatorRole = 340
         /// (Project memory) The one `memory` tool both roles have.
         static let memoryTool = 300
         static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters
@@ -124,7 +127,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(coordinator, Budget.coordinatorTools)
         XCTAssertLessThanOrEqual(thread, Budget.threadTools)
         XCTAssertLessThanOrEqual(ask, Budget.askTool)
-        XCTAssertLessThanOrEqual(coordinatorRole, Budget.roleInstructions)
+        XCTAssertLessThanOrEqual(coordinatorRole, Budget.coordinatorRole)
         XCTAssertLessThanOrEqual(threadRole, Budget.roleInstructions)
 
         // The routing rule is said once per tool list (message_thread, which both roles have), not in every description.

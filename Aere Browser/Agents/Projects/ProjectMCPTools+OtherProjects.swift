@@ -25,8 +25,8 @@ import Foundation
 
 extension ProjectMCPTools {
     /// What `message_thread` tells a coordinator about `project` (threads aren't told: they can't).
-    static let otherProjects = "Or give `project` (another project's name) instead of `thread`: its coordinator gets `text` as "
-        + "yours, an agent's, and can answer; a wrong name lists the projects. "
+    static let otherProjects = "Or `project` (another Aere project's name) instead of `thread`: its coordinator gets `text` and "
+        + "can answer; a wrong name lists them. "
     static let maxListedProjects = 40
 
     /// `message_thread` with `project`: `text` goes to that project's coordinator.
@@ -119,7 +119,7 @@ extension ProjectMCPTools {
             }
         }
         ProjectInbox.otherProjectWrote(in: target.id)
-        // The person sees it in the sender's chat ("Asked X: …"), and as a labelled message in the other project's.
+        // The person sees it in the sender's chat ("Wrote to X: …"), and as a labelled message in the other project's.
         sender.appendCard(AgentPaneCard(kind: .asked(thread: key, name: target.name, text: AgentAttentionCaption.singleLine(message, limit: 300))))
         ProjectSpaces.changed()
         // (Review) An agent that can't start drops the message, and nothing says so here: the coordinator knows it was asleep.
@@ -141,6 +141,9 @@ extension ProjectMCPTools {
             return .failure(Refusal(text: "\(found.count) projects are called “\(found[0].name)”. Ask the person which one, and to rename it."))
         }
         if isSame(own.name, bare) { return .failure(Refusal(text: "That's your own project: give thread (t2) instead.")) }
+        if let archived = AereProjects.list(profileID: own.profileID, archived: true).first(where: { isSame($0.name, bare) }) {
+            return .failure(Refusal(text: "“\(archived.name)” is archived. The person can unarchive it; then you can write to it."))
+        }
         guard !others.isEmpty else { return .failure(Refusal(text: "There is no other project to write to.")) }
         let names = others.prefix(maxListedProjects).map { "“\($0.name)”" }.joined(separator: ", ")
         let more = others.count > maxListedProjects ? " and \(others.count - maxListedProjects) more" : ""

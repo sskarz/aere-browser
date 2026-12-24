@@ -49,6 +49,8 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
     func testNotesOfATurnShareALine() {
         XCTAssertEqual(texts([steps(), started("t1"), steps(), started("t2"), started("t3"), started("t4")]), [1: "Started 4 threads t1 t2 t3 t4"])
         XCTAssertEqual(texts([asked("t3", "a"), asked("t1", "b")]), [0: "Asked t3 and t1"])
+        // Another project's coordinator: a question or an answer.
+        XCTAssertEqual(texts([card(.asked(thread: UUID(), name: "Website", text: "The page is teal"))]), [0: "Wrote to Website: The page is teal"])
         XCTAssertEqual(texts([asked("t3", "a"), asked("t3", "b")]), [0: "Asked t3: a", 1: "Asked t3: b"])
         // Three threads, two of which said something; Aere's message about them is part of those lines.
         XCTAssertEqual(texts([reported("t3"), ended("t2"), reported("t4"), reported("t1"), told("t3", "t2", "t4", "t1")]),

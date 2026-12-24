@@ -2211,6 +2211,10 @@ final class AgentPaneChat {
     /// (2026-12-24) Another project's coordinator, as the sender of a message: "the coordinator of “Aere Keyboard”".
     static func otherCoordinatorSource(_ project: String) -> String { otherCoordinatorStart + project + "”" }
     private static let otherCoordinatorStart = "the coordinator of “"
+    /// The project in it; nil: another sender.
+    private static func projectName(ofCoordinator source: String) -> String? {
+        source.hasPrefix(otherCoordinatorStart) ? String(source.dropFirst(otherCoordinatorStart.count).dropLast()) : nil
+    }
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
     static let aereNoteSource = "Aere · thread updates"
@@ -2259,6 +2263,11 @@ final class AgentPaneChat {
         if from == aereNoteSource { return "From Aere (an update about this project's threads, not the person):\n\(text)" }
         if from == aereAnswerSource { return "From Aere (what the person picked on your ask_person card):\n\(text)" }
         guard isAgentSource(from), let from else { return text }
+        // (Play-test) Three of four agents answered only in their own chat, where the other project never sees it.
+        if let project = projectName(ofCoordinator: from) {
+            return "From \(from) (an agent, not the person). It can't see this chat: if it needs an answer, send it with "
+                + "Aere's message_thread, project “\(project)”.\n\(text)"
+        }
         return "From \(from) (an agent, not the person):\n\(text)"
     }
 

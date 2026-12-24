@@ -68,7 +68,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(said(site, from: source), ["Beta 49 is out: update the page"])
         XCTAssertTrue(site.entries.contains {
             if case .agent(let text) = $0.kind {
-                text.contains("From the coordinator of “Browser” (an agent, not the person):\nBeta 49 is out: update the page")
+                text.contains("From the coordinator of “Browser” (an agent, not the person). It can't see this chat: if it needs an "
+                    + "answer, send it with Aere's message_thread, project “Browser”.\nBeta 49 is out: update the page")
             } else { false }
         }, "Aere's own line says who wrote it")
         XCTAssertTrue(AgentPaneChat.isAgentSource(source))
@@ -121,7 +122,10 @@ extension AgentPaneE2ETests {
         // Two with one name: the person is asked, nobody guesses.
         _ = try otherProject("website", controller)
         await refused(["project": "WEBSITE", "text": "hello"], "2 projects are called")
-        // An archived one is read-only.
+        // An archived one is read-only, and Aere says that's why.
+        let old = try otherProject("Old", controller)
+        AereProjects.edit(old.id) { $0.isArchived = true }
+        await refused(["project": "old", "text": "hello"], "“Old” is archived")
         AereProjects.edit(site.id) { $0.isArchived = true }
         await refused(["project": "Website", "text": "hello"], "has no coordinator chat yet")  // (the other "website")
         // Nor does an archived one write to others.
