@@ -43,11 +43,14 @@ public enum PhoneSSHEnd: Equatable, Sendable {
     /// `aere attach` ended by itself. `said`: what it wrote to its error output.
     case exited(Int, said: String)
     case lost
+    /// A direct line, which knows the reason.
+    case other(RemoteTrouble)
 }
 
 public enum PhonePipeEvent: Equatable, Sendable {
     /// That Mac let this phone in, and `aere attach` starts.
-    case opened
+    /// `binding`: of a direct line, which the handshake has to name (`RemoteSecureLine.binding`). Nil over SSH.
+    case opened(binding: String?)
     /// Without its newline.
     case line(Data)
     /// Part of a long line came.
@@ -230,7 +233,7 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
         made.futureResult.whenComplete { result in
             guard case .success(let child) = result, !self.isOver else { return self.end(.lost) }
             self.session = child
-            self.say.yield(.opened)
+            self.say.yield(.opened(binding: nil))
             for line in self.waiting { self.write(line, to: child) }
             self.waiting = []
         }

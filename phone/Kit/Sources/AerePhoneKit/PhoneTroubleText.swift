@@ -11,7 +11,7 @@ import Foundation
 public struct PhoneTroubleText: Equatable, Sendable {
     public enum Help: Equatable, Sendable {
         case tryAgain
-        /// Scan a new code on that Mac.
+        /// Connect that Mac again.
         case setUp
         /// This app's page in iOS's Settings.
         case settings
@@ -37,7 +37,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "\(name) opens again when the connection is back."
         case .unreachable where hint == .localNetworkOff:
             title = "iOS doesn\u{2019}t let Aere find \(name)"
-            detail = "Turn Local Network on for Aere Agents: Settings, Apps, Aere Agents."
+            detail = "Turn Local Network on for \(PhoneFirstRun.app): Settings, Apps, \(PhoneFirstRun.app)."
             help = .settings
         case .unreachable where hint == .maybeLoginOff:
             title = "Can\u{2019}t reach \(name)"
@@ -54,15 +54,15 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Turn it on there: System Settings, General, Sharing, Remote Login."
         case .keyRefused, .firstConnection:
             title = "\(name) doesn\u{2019}t let this iPhone in"
-            detail = "It doesn\u{2019}t know this iPhone\u{2019}s key any more, or the code ran out. Make a new code there and scan it."
+            detail = "It doesn\u{2019}t know this iPhone\u{2019}s key any more, or the code ran out. Connect it again."
             help = .setUp
         case .hostKeyChanged:
             title = "\(name) isn\u{2019}t the Mac it was"
-            detail = "Another Mac answers in its place, or it was set up again. If you know why, make a new code there and scan it."
+            detail = "Another Mac answers in its place, or it was set up again. If you know why, connect it again."
             help = .setUp
         case .otherMachine(let other):
             title = "Another Mac answers there"
-            detail = "\(other) answers where \(name) did. Nothing was sent to it. If it is yours, make a new code there and scan it."
+            detail = "\(other) answers where \(name) did. Nothing was sent to it. If it is yours, connect it again."
             help = .setUp
         case .aereMissing, .aereMissingOnLinux:
             title = "Aere isn\u{2019}t on \(name)"
@@ -75,7 +75,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Update it there: Aere, Check for Updates."
         case .thisMacNeedsUpdate:
             title = "This app is too old for \(name)"
-            detail = "Update Aere Agents on this iPhone."
+            detail = "Update \(PhoneFirstRun.app) on this iPhone."
         case .sharingOff:
             title = "\(name) doesn\u{2019}t let other devices in"
             detail = "Turn it on there: Settings, Your Machines."
@@ -87,14 +87,15 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Nobody pressed Allow there."
         case .tryLater:
             title = "\(name) can\u{2019}t ask right now"
-            detail = "Another device is asking, or somebody there just said no. Wait a moment, then try again."
+            detail = "Another device is asking, or it was asked too often. Try again in a few minutes."
         case .removed:
-            title = "\(name) removed this iPhone"
-            detail = "Somebody took it off the list there. If that was a mistake, make a new code there and scan it."
+            title = "\(name) doesn\u{2019}t let this iPhone in any more"
+            detail = "It was taken off the list there. If that was a mistake, connect it again."
             help = .setUp
         case .localNetworkOff:
             title = "iOS doesn\u{2019}t let Aere look for your Mac"
-            detail = "Turn on Local Network for Aere Agents in the Settings app."
+            detail = "Turn on Local Network for \(PhoneFirstRun.app) in the Settings app."
+            help = .settings
         case .offline:
             title = "This iPhone is offline"
             detail = "It connects again by itself."
@@ -115,7 +116,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Each one works for 10 minutes. Make a new one on your Mac."
         case .newer:
             title = "This app is too old for that Mac"
-            detail = "Update Aere Agents on this iPhone, then scan it again."
+            detail = "Update \(PhoneFirstRun.app) on this iPhone, then scan it again."
         }
     }
 }

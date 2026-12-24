@@ -195,7 +195,7 @@ public final class PhoneDemo: @unchecked Sendable {
             self.demo = demo
             (events, out) = AsyncStream.makeStream(of: PhonePipeEvent.self)
             shake = RemoteHostHandshake(identity: demo.identity, name: "Mac mini")
-            out.yield(.opened)
+            out.yield(.opened(binding: nil))
         }
 
         func send(_ event: RemoteEvent) {

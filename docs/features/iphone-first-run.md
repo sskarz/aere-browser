@@ -1,6 +1,6 @@
 # The first runs of the iPhone apps
 
-Aere Browser and Aere Agents each have their own first run. Neither mentions the other one. (Aere Agents' part follows in a change of its own.) Mockups: https://claude.ai/artifact/XgpS9vrX7Poqcgk9fUjnST
+Aere Browser and Aere Agents each have their own first run. Neither mentions the other one. Mockups: https://claude.ai/artifact/XgpS9vrX7Poqcgk9fUjnST
 
 ## Where it is
 

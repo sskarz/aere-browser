@@ -87,7 +87,7 @@ struct TroubleView: View {
             Text(text.detail).font(.subheadline).soft()
             switch text.help {
             case .tryAgain: Button(isTrying ? "Trying" : "Try Again") { link.wake() }.buttonStyle(.inkSmall).disabled(isTrying)
-            case .setUp: Button("Scan a New Code") { app.sheet = .setUp }.buttonStyle(.inkSmall)
+            case .setUp: Button("Connect Again") { app.sheet = .setUp }.buttonStyle(.inkSmall)
             case .settings: Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.buttonStyle(.inkSmall)
             }
         }

@@ -71,7 +71,8 @@ struct AlertSwitch: View {
 /// On the first page, once: that there are alerts.
 struct AlertOffer: View {
     @Environment(AppModel.self) private var app
-    @AppStorage("alertsOffered") private var wasOffered = false
+    static let key = "alertsOffered"
+    @AppStorage(AlertOffer.key) private var wasOffered = false
 
     var body: some View {
         if !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {

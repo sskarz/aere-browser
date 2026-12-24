@@ -42,11 +42,13 @@ struct AereAgentsApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         @Bindable var app = app
-        // Beside the page only where there is something to pick: the first pages of all explain the app.
+        // Beside the page only where there is something to pick.
+        let firstRun = AgentsFirstRun.shared
         let hasList = width == .regular && !app.shown.links.isEmpty
         let swipeBack = SwipeBack(isOn: app.path.count > (hasList ? 1 : 0)).accessibilityHidden(true)
         Panes(showsSide: hasList) {
@@ -75,6 +77,15 @@ struct RootView: View {
         }
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
+        .accessibilityHidden(firstRun.run != nil)
+        .overlay {
+            ZStack {
+                if let run = firstRun.run { AgentsFirstRunView(run: run).transition(isCalm ? .opacity : .opacity.combined(with: .scale(scale: 1.04))) }
+            }
+            .animation(.easeOut(duration: 0.4), value: firstRun.run == nil)
+        }
+        .onChange(of: app.macs.links.map(\.id), initial: true) { firstRun.look(app) }
+        .onChange(of: app.demo == nil) { firstRun.look(app) }
         .sheet(item: $app.sheet) { sheet in
             Group {
                 switch sheet {

@@ -149,6 +149,7 @@ final class AppModel {
     func open(_ alert: PhoneAlert?) {
         if demo != nil { stopLookingAround() }
         sheet = nil
+        AgentsFirstRun.shared.giveWay(self)
         guard let alert, let place = macs.place(of: alert) else { path = []; return }
         opened += 1
         path = [.ask(mac: place.link.id, project: place.project, place.chat)]

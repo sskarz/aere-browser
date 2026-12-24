@@ -16,7 +16,8 @@ struct HomeScreen: View {
     @Environment(\.topRow) private var row
 
     var body: some View {
-        Group { if app.shown.links.isEmpty { WelcomeView() } else { list } }
+        // Without a Mac the first run is over it.
+        Group { if app.shown.links.isEmpty { Color.clear.onPaper() } else { list } }
             .toolbar(.hidden, for: .navigationBar)
     }
 
@@ -52,23 +53,31 @@ private struct HomeBar: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        let canWrite = app.shown.links.contains { !$0.projects.isEmpty }, tipWaits = !canWrite || app.demo != nil || app.sheet != nil
+        VStack(spacing: 6) {
+            TipLine(.message, waits: tipWaits, alignment: .center)
+            bar(canWrite, tipWaits)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private func bar(_ canWrite: Bool, _ tipWaits: Bool) -> some View {
         FloatingBar {
-            let canWrite = app.shown.links.contains { !$0.projects.isEmpty }
-            Button { app.sheet = .write(to: nil) } label: {
+            Button { Tip.message.end(); app.sheet = .write(to: nil) } label: {
                 // (In the middle of the bar, although only its other end has a button.)
                 Text("New Message").font(.subheadline.bold()).foregroundStyle(Color.ink).opacity(canWrite ? 1 : 0.35).lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 48)
                     .frame(maxWidth: .infinity, minHeight: Floating.height).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .disabled(!canWrite)
+            .looped(by: .message, waits: tipWaits)
             Menu {
                 if app.demo == nil { Button("Your Macs", systemImage: "macbook.and.iphone") { app.sheet = .macs } } else {
-                    Button("Set Up Your Mac", systemImage: "macbook.and.iphone") { app.stopLookingAround(); app.sheet = .setUp }
+                    Button("Connect Your Mac", systemImage: "macbook.and.iphone") { AgentsFirstRun.shared.connect(app) }
                 }
             } label: { BarMark(symbol: "ellipsis") }
             .accessibilityLabel("More")
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 
@@ -176,7 +185,7 @@ private struct MacSection: View {
                 .accessibilityAddTraits(isShown(project) ? .isSelected : [])
         }
         .opacity(link.isFresh ? 1 : 0.7)
-        if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 12) }
+        if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name), and it shows up here by itself.").font(.subheadline).soft().padding(.horizontal, 12) }
     }
 
     /// It can't be reached, which says nothing about its agents. Where Aere is closed, or answers itself, nothing is left to guess.
@@ -213,33 +222,14 @@ private struct ProjectRow: View {
 }
 
 private struct DemoNote: View {
-    var body: some View {
-        Text("You\u{2019}re looking around with a pretend Mac. Nothing here leaves your iPhone.").font(.footnote).soft().padding(.horizontal, 12).padding(.top, 8)
-    }
-}
-
-private struct WelcomeView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Your agents,\nfrom anywhere").font(.display).accessibilityAddTraits(.isHeader)
-                Text("Read, write to and answer the agents that work in Aere on your Mac. The work stays on the Mac.").font(.title3)
-                Label("No account and no password", systemImage: "checkmark")
-                Label("A straight, encrypted line to your own Mac", systemImage: "checkmark")
-                Label("Lasting permissions stay on the Mac", systemImage: "checkmark")
-            }
-            .padding(24)
-            .padding(.top, 30)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 12) {
+            Text("You\u{2019}re looking around with a pretend Mac. Nothing here leaves your iPhone.").font(.footnote).soft().frame(maxWidth: .infinity, alignment: .leading)
+            Button("Connect Your Mac") { AgentsFirstRun.shared.connect(app) }.buttonStyle(.inkSmall)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomBar {
-                Button("Set Up Your Mac") { app.sheet = .setUp }.buttonStyle(.inkPrimary)
-                Button("Look Around First") { app.lookAround() }.buttonStyle(.ink)
-            }
-        }
-        .onPaper()
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 }
