@@ -6460,6 +6460,22 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testRowsKeepTheirHeadersAndWordsApart`, `testTextModeKeepsTheLinesOfCode`.
 - **Lesson:** Compare what a page says with what a person sees between the words too, not only with the words.
 
+### 2381. ⌘. right after a load was allowed left the tab loading for good (2026-12-23)
+- **Area:** Stop (⌘.), WebKit
+- **Symptom:** `testRapidRepeatsCloseAndStopDuringAnUpgrade` failed in about half its runs, listed as unreliable since December 14: 1.8 s after the stop the tab was still loading, and no end of that load was ever reported.
+- **Root Cause:** The second half of #96, read in WebKit's source. After Aere allows a load, WebKit first asks its network process (`addAllowedFirstPartyForCookies`), or starts another web process, and only then tells the page's process. A `stopLoading()` in between drops the waiting check; the answer that follows is ignored, and nothing takes back "loading". The test hit it because WebKit connects to the server before that, so "the server has a connection" didn't mean that the load had begun.
+- **Files / Symbols:** `WebKitTab.stopLoading`, `allowedLoadWaitsSince`, `didStartProvisionalNavigation`, `forgetStopIfNothingLoads`.
+- **Fix / Mitigation:** A stop in that moment waits for the start and stops the load there. If no start comes within 2 s, WebKit is told to stop then. The end of the page before no longer makes Aere forget a stop. Known limit, as before: a stop while a redirect to another site changes the web process can still be lost, and no callback marks that moment. Lesson: a test that fails now and then can be right about the app; compare the logs of a passing and a failing run before listing it.
+- **Verification:** The same test, now stopping six tabs: when the https load is asked for, when the server has a connection and when the load has started. With the old stop it failed in all of 11 runs.
+
+### 2382. Reload did nothing in a new tab whose first page was stopped (2026-12-23)
+- **Area:** Reload (⌘R), Stop
+- **Symptom:** New tab, a slow address, ⌘., then ⌘R: no request, a white page, though the address and the Reload button were there. Found by hand while testing #2381.
+- **Root Cause:** Nothing had arrived in that tab, so `WKWebView.reload()` has nothing to reload.
+- **Files / Symbols:** `WebKitTab.reload`.
+- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
+- **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
+
 ### 2390. A late answer could have met another question of the same agent (2026-12-23)
 - **Area:** Agents' questions, Your Machines
 - **Symptom:** None seen; found while planning the iPhone app. A question's id was `perm-1`, `perm-2` … and began again with every start of the agent.
