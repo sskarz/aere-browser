@@ -12,6 +12,7 @@ import SwiftUI
 
 struct SearchScreen: View {
     @Environment(BrowserModel.self) private var model
+    @Environment(\.barEdge) private var edge
     @State private var text = ""
     @State private var rows: [PhoneSearchRow] = []
     @State private var suggestions: [String] = []
@@ -54,11 +55,14 @@ struct SearchScreen: View {
             }
             .padding(.horizontal, 12)
             .paperCard(corner: 16)
-            BarButton(name: "Close", symbol: "xmark") { model.leaveSearch() }
+            // Beside the page where iOS has the buttons (`SideBar`).
+            if edge == nil { BarButton(name: "Close", symbol: "xmark") { model.leaveSearch() } }
         }
         .padding(10)
-        .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea(edges: .bottom) }
-        .overlay(alignment: .top) { Rectangle().fill(Color.ink).frame(height: 2) }
+        // From edge to edge, also under the clock beside it.
+        .background {
+            SpacePaper(look: model.sidebar.space.look).overlay(alignment: .top) { Rectangle().fill(Color.ink).frame(height: 2) }.ignoresSafeArea(edges: [.horizontal, .bottom])
+        }
     }
 
     private func look() async {

@@ -20,6 +20,7 @@ struct BrowserRoot<Agents: View>: View {
             if model.isShowingAgents { agents.transition(.opacity) } else { BrowserView().transition(.opacity) }
         }
         .environment(model)
+        .findsBarEdge()
         .motion(value: model.isShowingAgents)
         // A Mac changed something, or the person did. Also while the agents are on screen.
         .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }

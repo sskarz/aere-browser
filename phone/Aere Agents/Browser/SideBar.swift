@@ -24,18 +24,20 @@ private struct SideBar: ViewModifier {
 
     func body(content: Content) -> some View {
         content.toolbar {
-            if edge != nil, model.screen != .search {
-                if model.isOnTabs {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") { model.sheet = .settings } }
-                    ToolbarItem(placement: .bottomBar) { Button("New Tab", systemImage: "plus") { model.newTab() } }.visibilityPriority(.high)
+            if edge != nil {
+                if model.screen == .search {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { model.leaveSearch() }.tint(.ink) }
+                } else if model.isOnTabs {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") { model.sheet = .settings }.tint(.ink) }
+                    ToolbarItem(placement: .bottomBar) { Button("New Tab", systemImage: "plus") { model.newTab() }.tint(.ink) }.visibilityPriority(.high)
                 } else {
                     // Where iOS has its own Back, and never in the menu.
-                    ToolbarItem(placement: .cancellationAction) { Button("Back", systemImage: "chevron.left") { model.back() }.disabled(!model.canGoBack) }
+                    ToolbarItem(placement: .cancellationAction) { Button("Back", systemImage: "chevron.left") { model.back() }.tint(.ink).disabled(!model.canGoBack) }
                     ToolbarItem(placement: .bottomBar) {
-                        Button("Hand This Page to an Agent", systemImage: "cursorarrow") { model.sheet = .hand }.badge(agents.shown.needs.count)
+                        Button("Hand This Page to an Agent", systemImage: "cursorarrow") { model.sheet = .hand }.tint(.ink).badge(agents.shown.needs.count)
                     }
                     .visibilityPriority(.high)
-                    ToolbarItem(placement: .bottomBar) { Button(model.tabsName, systemImage: "sidebar.left") { model.pressTabs() } }.visibilityPriority(.high)
+                    ToolbarItem(placement: .bottomBar) { Button(model.tabsName, systemImage: "sidebar.left") { model.pressTabs() }.tint(.ink) }.visibilityPriority(.high)
                     if let page = model.page { ToolbarOverflowMenu { PageActions(page: page) } }
                 }
             }

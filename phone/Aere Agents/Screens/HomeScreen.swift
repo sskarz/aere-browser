@@ -54,10 +54,13 @@ struct HomeScreen: View {
 
 private struct BackToBrowser: View {
     @Environment(BrowserModel.self) private var browser
+    @Environment(\.barEdge) private var edge
     var body: some View {
         Button { browser.isShowingAgents = false } label: { Label("Browser", systemImage: "chevron.left").bold().frame(minHeight: 44).contentShape(.rect) }
             .buttonStyle(.plain).foregroundStyle(Color.ink)
             .padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
+            // With no bar above it, the screen's round corner is right there.
+            .padding(.top, edge == nil ? 0 : 14)
             .background(Color.moss.ignoresSafeArea())
     }
 }

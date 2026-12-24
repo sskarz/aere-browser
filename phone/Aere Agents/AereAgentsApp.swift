@@ -60,6 +60,8 @@ struct RootView: View {
                 }
             }
         }
+        // Seen in the bend of a half open phone.
+        .background(Color.paper.ignoresSafeArea())
         .sheet(item: $app.sheet) { sheet in
             Group {
                 switch sheet {

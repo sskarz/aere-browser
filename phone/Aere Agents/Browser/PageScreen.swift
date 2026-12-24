@@ -46,16 +46,19 @@ private struct NothingOpen: View {
 
 private struct PageCard: View {
     let page: TabPage
+    @Environment(\.barEdge) private var edge
 
     var body: some View {
+        // There its corner is close to the screen's own, which is much rounder.
+        let corner: CGFloat = edge == nil ? 17 : 26
         WebHolder(web: page.web)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
             .overlay { if let problem = page.problem { ProblemView(problem: problem) { page.reload() } } }
             .overlay(alignment: .top) { if page.isLoading { LoadingLine(progress: page.progress) } }
             .background(Color.card)
-            .clipShape(.drawn(17))
-            .overlay { UnevenRoundedRectangle.drawn(17).strokeBorder(Color.ink, lineWidth: 2).allowsHitTesting(false) }
+            .clipShape(.drawn(corner))
+            .overlay { UnevenRoundedRectangle.drawn(corner).strokeBorder(Color.ink, lineWidth: 2).allowsHitTesting(false) }
             .modifier(Questions(page: page))
     }
 }
