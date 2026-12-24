@@ -24,6 +24,31 @@ final class TabNamesE2ETests: AereE2ETestCase {
         XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: box))
     }
 
+    /// (2026-12-23) A page without a title (a JSON address) in a tab that showed another page doesn't keep that page's title;
+    /// a reload, a `#` link and going back do keep the right one.
+    func testAPageWithoutATitleDoesNotKeepTheLastOne() async throws {
+        _ = relaunchSession(storageID: UUID(), arguments: light)
+        fixtureServer.registerRoute("/names/data.json") { _ in .init(contentType: "application/json", body: Data(#"{"a":1}"#.utf8)) }
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        let pageTitle = tab.state.title
+        XCTAssertFalse(pageTitle.isEmpty)
+        tab.load(fixtureURL("/page-a#part"))
+        let moved = await waitUntil { tab.state.url?.fragment() == "part" && !tab.state.isLoading }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(tab.state.title, pageTitle)
+        tab.reload()
+        let reloaded = await waitUntil { !tab.state.isLoading && tab.state.title == pageTitle }
+        XCTAssertTrue(reloaded)
+        tab.load(fixtureURL("/names/data.json"))
+        let untitled = await waitUntil { !tab.state.isLoading && tab.state.url?.path() == "/names/data.json" && tab.state.title.isEmpty }
+        XCTAssertTrue(untitled, "still called \(tab.state.title)")
+        XCTAssertEqual(label(tab.id, in: try browser)?.contains(pageTitle), false)
+        XCTAssertEqual(try browser.workspace.items[tab.id]?.title, "", "nor after a relaunch")
+        tab.goBack()
+        let back = await waitUntil { !tab.state.isLoading && tab.state.title == pageTitle }
+        XCTAssertTrue(back)
+    }
+
     func testANamedTabKeepsItsName() async throws {
         let storage = UUID()
         var window = relaunchSession(storageID: storage, arguments: light)

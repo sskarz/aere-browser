@@ -1,28 +1,69 @@
 # Your Machines: projects of another Mac (2026-12-22)
 
 A project lives on one Mac, its home. The person's other Macs open it from there: they see its coordinator and threads, write
-to them, and answer what agents ask. The agents, files, sign-ins and chats stay at home; nothing is copied or synced. There is
-no Aere account and no Aere server: Macs talk over the person's own SSH, and Tailscale is only a way to reach a Mac from
-elsewhere.
+to them, answer what agents ask, and start new projects and chats there. The agents, files, sign-ins and chats stay at home; nothing
+is copied or synced. There is no Aere account and no Aere server: two Macs talk to each other directly, encrypted, and Tailscale is
+only a way to reach a Mac from elsewhere. Machines with Linux, servers, and Macs that were connected before beta 48 are reached over the person's SSH.
 
-Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). Not
-there yet: the list of machines in iCloud, Linux. An iPhone opens it too, with an app of its own and less it may do:
-[iphone-app.md](iphone-app.md).
+Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). A machine
+with Linux can be the home of projects too ([linux-host.md](linux-host.md); written, not offered yet). An iPhone opens it too, with
+an app of its own and less it may do: [iphone-app.md](iphone-app.md). Not there yet: the list of machines in iCloud.
 
 ## What the person sees
 
 | Where | What |
 |---|---|
-| Settings ▸ Your Machines | Machines you can open from here; This Mac (Set Up This Mac…, the switch, stay awake); the devices that were allowed |
-| Sidebar, Agents side | This Mac's projects under this Mac's name, then each other Mac with its own: a dot while connected, or what is wrong |
+| Settings ▸ Your Machines | This Mac with **Stay reachable**; the machines that are connected; **Your other machines**, which Aere finds by itself, each with Connect |
+| Sidebar, Agents side | This Mac's projects under this Mac's name, then each other Mac with its own and its latest chats: a picture of the machine, or what is wrong. **+** beside a machine makes a project or a chat there |
+| New Project | **Where**: a tile for each machine. On another one the person picks one of its folders (below) |
 | A project's page | "On Mac mini", its coordinator chat, its threads beside it (`RemoteProjectView`). ⌘W closes it, Esc and ⌘[ go back from a thread |
 | While that Mac can't be reached | Everything stays readable under a line that says how old it is. Nothing can be sent, and what was typed stays |
 
-Sharing is off until the person turns it on or finishes Set Up This Mac.
+Every machine has a picture of its kind (`RemoteMachineKind`: MacBook, Mac mini, iMac, Studio, Pro, Linux, iPhone), read from the hardware there.
+
+## Connecting two Macs
+
+The page is the same on both, and it is the whole setup: **open Settings ▸ Your Machines on both, press Connect on one, then Allow on both.**
+Then each opens the other's projects. Nobody chooses a role, a network or an address, and Remote Login stays off.
+
+1. While the page is on screen, a Mac looks for others and can be found (`RemoteNearbyFinder`): over Bonjour in the network, and by asking the
+   person's own machines on Tailscale. Neither happens while the page is closed or agents are off, so macOS' question about the local
+   network comes when it makes sense.
+2. **Connect** (`RemotePairing`). Both show the same six digits (`RemotePairingView`). A Mac that is allowed here already needs no digits.
+3. **Allow on both.** One Allow would not be enough: a machine in between could pose as the other Mac to the one that isn't asked. Each Allow
+   opens only the Mac it was pressed on, so that one's project list may be there before the other person's yes. Nothing is kept or switched
+   on before both said yes, also when one of them crashes, sleeps or leaves halfway (`RemoteAllowedDevice.isUnconfirmed`).
+4. Sharing and **Stay reachable** go on by themselves with the first machine (`RemoteReach`). Stay reachable is "keep agents working when Aere is
+   closed", and on a Mac without a battery it keeps the Mac awake too. It is the only switch.
+
+If the other Mac doesn't show up, **It Doesn't Show Up…** says what to check (Aere open there on this page, the same network, Tailscale from afar) and
+has the ways for all else: **Use an Address…** for SSH, and the iPhone's code.
+
+Both press Connect at once: the request of the Mac with the lower key goes on. Removing a Mac disconnects both, and the other one is told; if it
+can't be reached, the question says that it has to be removed there too.
+
+### When something is wrong
+
+`RemoteTroubleText` has words and one button for each case, the same in Settings, in the sidebar and on a project's page: asleep or off, Aere not
+open there, another network, Tailscale off, this Mac offline, a newer Aere needed there or here, agents off, the page not open there, nobody
+answered, Don't Allow, stopped halfway, the line dropped, removed there, another Mac at that address, macOS' local network switch off. What
+Aere can find out it says; what it can't know it doesn't guess.
+
+## A project or a chat on another Mac
+
+**New Project** shows a tile per machine. For another Mac, `RemoteFolderChoice` offers the folders used there lately, **Other Folder…** goes through all
+its folders one level at a time (`RemoteFolderSheet`, New Folder too), and the project is made there (`RemoteRequest.project`, `RemoteHostProjects`).
+Its agents are the ones signed in there. **New Chat** on a machine starts a chat outside projects in a folder there. Such chats
+are listed under the machine, the latest first.
+
+- Only names of folders travel, never of files, and only while a sheet asks (`RemoteFolderLook`). Hidden folders and what is inside a package are left out.
+- macOS may ask on the other Mac whether Aere may look into Documents, Desktop or Downloads. After six seconds the sheet says that this is what it waits for.
+- What was asked for while the line was down is sent when it is back, and done once.
+- A phone and a Mac with beta 47 don't get these parts.
 
 ## Working with Aere closed
 
-Settings ▸ Your Machines ▸ Keep agents working when Aere is closed (`KeepWorking`, off at first; it needs no other Mac).
+Settings ▸ Your Machines ▸ **Stay reachable** (`KeepWorking`). Off at first, goes on with the first machine that is connected, and works without one too.
 
 | The person | With agents at work, or with a device allowed | With neither |
 |---|---|---|
@@ -40,14 +81,14 @@ Settings ▸ Your Machines ▸ Keep agents working when Aere is closed (`KeepWor
 - **Three minutes**, because a project's coordinator reads its threads' reports up to two minutes later (`ProjectInbox.maxHold`).
 - **These quit for real:** the Dock's Quit, logging out, a restart, an update (each asks with an Apple event), Quit and Stop Agents,
   and the move to Applications.
-- **Limits.** After a restart of the Mac nothing works until Aere is opened. The Mac may sleep as always, unless "Keep this Mac
-  awake for them" is on. A device that asks to be let in for the first time waits until a window is open.
+- **Limits.** After a restart of the Mac nothing works until Aere is opened. The Mac may sleep as always, unless Stay reachable
+  is on and it has no battery. A device that asks to be let in for the first time waits until a window is open.
 
 ## Pages from the other Mac
 
 An agent on the mini starts a site and writes "It runs on http://localhost:3000". On the MacBook that address would be the
 MacBook's own. Pressed in a chat of the mini, the link opens the mini's site here, and the address field says
-**localhost:3000 on Mac mini** (":3000 on Mac mini" where that is too long). Settings ▸ Your Machines ▸ **Open their pages here** (`RemotePages`, on at first) switches it off.
+**localhost:3000 on Mac mini** (":3000 on Mac mini" where that is too long). Settings ▸ Your Machines ▸ a machine's Options ▸ **Its Local Sites Work Here** (`RemotePages`, on at first) switches it off.
 
     page ─▶ 127.0.0.1:43000 here (`RemotePages`) ─ the line that is there anyway ─▶ mini: localhost:3000 (`RemoteHostPorts`)
 
@@ -88,7 +129,7 @@ agents use this browser?** with the agent and the page it wants to open.
 Nobody there to answer isn't a no: the agent hears that, and may ask again later. One question about a Mac is up at a time; its other
 chats wait for the answer. This Mac's own agents ask first.
 
-Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at first), Always, Never (`RemoteGuests.Use`,
+A machine's Options ▸ Its Agents May Use This Browser has the same choice: Ask each time (at first), Always, Never (`RemoteGuests.Use`,
 `RemoteMachine.browserUse`). Never ends at once what is open.
 
     mini: agent ─ `browser_act … on` ─▶ `RemoteHostBrowsers` ─ `RemoteEvent.browse` ─▶ MacBook: `RemoteGuests` ─▶ an `AgentSession`
@@ -118,21 +159,19 @@ Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at f
   got first, so a device that was added later shows up in new chats.
 - **Limits.** An answer over 8 MB is refused; 16 steps at once and 8 chats of a Mac; 10 tabs and 8 servers of a chat. `browser_script` takes `on` for the whole script.
 
-## The setup guide
+## Over SSH
 
-The guide opens with agents off too; it says that connecting turns them on. It asks one question and shows only the steps that answer needs (`RemoteJoinGuide`, Settings ▸ Your Machines ▸ Add a Machine…):
+**It Doesn't Show Up… ▸ Use an Address…** (`RemoteJoinGuide`) is for a server, a machine with Linux once that is offered, and a Mac that only SSH
+reaches. The person picks one from `~/.ssh/config` or Tailscale, or types its address; their own key and config are used, and on Linux the guide puts Aere there first.
+This opens one way: that machine doesn't open this one.
 
-| Answer | Steps |
-|---|---|
-| At home | Go to the other Mac, install Aere, Set Up This Mac, copy the link, paste it here |
-| Anywhere | The same, after Tailscale is on here. A link made without Tailscale there is refused with the reason, or used at home only |
-| I already use SSH | Pick a Mac from `~/.ssh/config` or Tailscale, or type its address. No link; the person's own key and config are used |
+Macs connected before beta 48 go on as they were. Once both have it, they show up on the page as "Opens only one way until now", and one Connect makes it both ways; the
+SSH address stays as a second way to reach it.
 
-On the other Mac, **Set Up This Mac…** (`RemoteShareGuide`) looks every two seconds and ticks off by itself: Remote Login, stay
-awake, an agent that is signed in (can wait), Tailscale (only for use away from home). When Remote Login and stay awake are
-there and agents are on, the setup link appears.
+**Set Up This Mac** (`RemoteShareGuide`) now serves only the iPhone, with the code below: it looks every two seconds and ticks off by itself Remote Login, stay
+awake, an agent that is signed in (can wait), Tailscale (only for use away from home).
 
-Then both show the same six digits, and the person presses **Allow** on the other Mac: in the guide, on the card in its window,
+Over SSH too both show the same six digits, and the person presses **Allow** on the other Mac: in the guide, on the card in its window,
 in Settings, or with `aere devices allow` in Terminal over SSH when it has no screen. A device is asked about once.
 
 ### The setup link
@@ -153,12 +192,35 @@ made.
 
 ## How it works
 
-    MacBook: Aere ─ ssh ─▶ mini: aere attach ─ agent socket ─▶ Aere
+    MacBook: Aere ─ a direct, encrypted line, used both ways ─▶ mini: Aere
+    MacBook: Aere ─ ssh ─▶ server: aere attach ─ agent socket ─▶ Aere
 
-- **No open port.** `aere attach` (`HelperAttach`) passes lines between SSH and the running Aere's own socket.
-- **Two locks.** SSH lets the Mac in; then Aere there wants this Mac's own key (`RemoteIdentity`, Ed25519), allowed once by the
+### The direct connection
+
+- **The line** (`RemoteDirectLine`, `RemoteSecureLine`) is TCP on the first free port of 47370 to 47373. New X25519 keys for each line, HKDF,
+  ChaCha20-Poly1305 with a counter: a byte that was changed, left out or sent again ends it. One line carries both directions: what this Mac
+  asks and what the other one asks; it goes 20 seconds after neither does.
+- **Who it is** is decided by the handshake inside it (`RemoteHandshake`), whose signatures and six digits include the line's own `binding`. So
+  a machine in between, which has a line of its own with each side, gives different digits, and can't pass a known Mac's signature on.
+- **It says little to strangers.** Bonjour carries a short mark of the key, and the name and kind only while the page is open. A Mac that is known
+  proves that it is there (`RemoteDirectWord.itsMe`) before this one says anything about itself. Only a Mac whose person pressed Connect is asked
+  about (`.connects`): one that was removed here while it was off comes back by itself, and hears that it isn't known any more. Whoever doesn't say who they are is let go
+  after 20 seconds. There is room for 32, and for one more another goes, a silent one first. Until it is known who they are, each may ask eight things. Connections from this very Mac are refused: a chat's agent can't raise the question.
+- **The digits can't be tried out.** The Mac that asks can work them out as soon as it has the other's random bytes, before anybody is asked. A
+  machine in between could begin again and again until they are the ones the other Mac shows, or do so with both. So every beginning by a Mac that isn't known
+  counts (`RemoteHost.mayTry`): five in five minutes, over all lines and keys. With both Macs that is 25 pairs, one chance in 40,000. After that the answer is "can't be asked right now", also for the
+  person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
+- **It listens** (`RemoteDirectCenter`) only while the page is open, or once a Mac is connected this way.
+- **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first
+  that proves to be that Mac counts. Then, if it had one, by its SSH address.
+- **A line that went silent** (sleep, another network) is noticed within seconds of a network change, otherwise with the next beat, and is let go for both directions.
+
+### The rest is the same for both
+
+- **`aere attach`** (`HelperAttach`) passes lines between SSH and the running Aere's own socket. No port is opened for that.
+- **Two locks.** The line or SSH lets the Mac in; then Aere there wants this Mac's own key (`RemoteIdentity`, Ed25519), allowed once by the
   person. The handshake (`RemoteHandshake`) binds both keys and gives the six digits. Each side fixes its random part before it
-  sees the other's, so someone in between can't try until both numbers match. The list of allowed devices is signed with this
+  sees the other's, so someone in between can't choose one that makes both numbers match. The list of allowed devices is signed with this
   Mac's key: an entry written into the settings by another program is asked about like a new device.
 - **Agents can't use it.** `attach` from a program under one of Aere's chats is refused, and `aere devices allow` works only in a
   Terminal that came in over SSH from another machine (`RemoteLoginOrigin` reads the other end from `sshd`'s own connection).
@@ -168,7 +230,7 @@ made.
   says how far it was and gets only what it missed; after ten minutes, or many changes, it gets the whole chat. A press
   carries an id: sent again after a broken line, it is done once. A phone asks only for a chat's newest entries (`watch(most:)`).
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards, open
-  sites that run there (above). The same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
+  sites that run there, look through its folders, make, rename and remove projects, and start chats, in projects and outside (above). The same rules as at home apply. It can't change settings, or read files except what a chat shows. A phone may do less (`RemotePhoneLimits`).
 - **Ids of questions** never come twice (`perm-<run>-<number>`): a late answer from afar can't meet another question.
 - **Questions.** A question that holds up the agent's turn takes the message box's place, as at home. One it doesn't wait for
   (`RemoteAsk.holdsTurn` is false: `ask_person`, Codex outside its Plan mode) leaves the box, and its text shows only on the card.
@@ -186,8 +248,8 @@ made.
   (`RemotePages.hand`) go on with the new one.
 - With an empty list and sharing off, nothing runs.
 
-Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; pictures and files can't be sent yet; a chat outside a
-project can't be opened from afar; a laptop still sleeps when its lid is closed.
+Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; pictures and files can't be sent yet; a chat outside
+projects can't be renamed or deleted from afar; a project has its folders on one machine; a laptop still sleeps when its lid is closed.
 
 ## Code
 
@@ -197,8 +259,11 @@ project can't be opened from afar; a laptop still sleeps when its lid is closed.
 | `aere attach`, `aere devices` | `aere/HelperAttach.swift` |
 | The Mac that is opened | `Aere Browser/Agents/Remote/Host/` |
 | The Mac that opens | `Aere Browser/Agents/Remote/Client/` |
-| Guide and Settings page | `Aere Browser/Agents/Remote/Setup/` |
+| The direct line, finding, connecting | `Aere Browser/Agents/Remote/Direct/` |
+| Settings page, the guides over SSH and for the iPhone | `Aere Browser/Agents/Remote/Setup/` |
 | Working with Aere closed | `Aere Browser/Agents/Background/` |
+| The program for a machine with Linux | `linux/` |
 
-Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`), `AgentPaneE2ETests+KeepWorking`. By hand:
-two Macs, or one Mac over `ssh localhost` with two Dev copies.
+Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `RemoteSecureLineUnitTests`, `RemoteConnectUnitTests`,
+`AgentPaneE2ETests+ConnectMachines` (another Mac with a key of its own behind a wire that can be cut, go silent or change a byte), `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`), `AgentPaneE2ETests+KeepWorking`. By hand:
+two Macs or two virtual ones (`tools/playtest/space`), or one Mac over `ssh localhost` with two Dev copies.

@@ -41,6 +41,14 @@ final class RemoteMachineLink {
     private(set) var projects: [RemoteProject]?
     /// Its Aere can open the sites that run there on this Mac (`RemotePages`).
     private(set) var opensPorts = false
+    /// (Linux host) Projects there are made from here, with one of these agents. Nil: a Mac.
+    private(set) var agents: [RemoteAgent]?
+    /// It just started and doesn't know its agents yet: `agents` is empty for now.
+    private(set) var looksForAgents = false
+    /// Its chats outside projects, the newest first. Nil: an Aere from before that.
+    private(set) var chatList: [RemoteThread]?
+    /// The version of Aere's program there. Nil: a Mac.
+    private(set) var linuxProgram: String?
     /// When what is on screen was last true. Nil while it is connected.
     private(set) var staleSince: Date?
     private(set) var chats: [UUID: RemoteChat] = [:]
@@ -67,6 +75,13 @@ final class RemoteMachineLink {
     private var expected = 1
     /// The key from a setup link, until this Mac's own is registered (the guide).
     var setupKey: RemoteSSHKey?
+    /// It is being connected (`RemotePairing`): what is known of it before its key is. Nil once it is in the list.
+    struct Pairing {
+        var sign: String?
+        var place: NWEndpoint?
+    }
+    var pairing: Pairing?
+    private var whenForgotten: (() -> Void)?
 
     private struct Press {
         var request: RemoteRequest
@@ -83,6 +98,9 @@ final class RemoteMachineLink {
         id = machine.id
         self.machine = machine
     }
+
+    /// It runs Linux, which it says itself only once it let this Mac in.
+    func noteLinux() { machine.isLinux = true }
 
     var isOn: Bool { state == .on }
     var name: String { RemoteMachines.shared.machine(id)?.name ?? machine.name }
@@ -119,10 +137,11 @@ final class RemoteMachineLink {
             if self.machine.ownKey != nil, RemoteMachines.pipeOverride == nil { await self.startWithOwnKey(current) } else { self.start(current) }
         }
     }
-    private var identity: RemoteIdentity?
+    private(set) var identity: RemoteIdentity?
 
     private func start(_ current: Int) {
         if let make = RemoteMachines.pipeOverride { return run(make(machine), current) }
+        if let route = machine.direct { return run(RemoteDirectPipe(route: route, host: machine.host, sign: pairing?.sign, place: pairing?.place), current) }
         guard let target = machine.address.flatMap({ RemoteTarget($0) }), let arguments = RemoteSSH.arguments(for: target, helperPath: machine.helperPath) else {
             return fail(.unknownName, generation: current)
         }
@@ -164,9 +183,13 @@ final class RemoteMachineLink {
     private func run(_ pipe: any RemotePipe, _ current: Int) {
         guard let identity else { return }
         self.pipe = pipe
-        let handshake = RemoteDeviceHandshake(identity: identity, name: RemoteMac.name, knownHost: machine.host)
-        self.handshake = handshake
         expected = 1
+        func greet(_ binding: String?) {
+            let handshake = RemoteDeviceHandshake(identity: identity, name: RemoteMac.name, knownHost: machine.host, binding: binding)
+            self.handshake = handshake
+            if pairing != nil { (pipe as? RemoteDirectPipe)?.line?.say(.connects) }
+            pipe.send(RemoteWire.line(handshake.hello))
+        }
         pipe.onLine = { [weak self] line in self?.receive(line, current) }
         pipe.onErrorText = { [weak self] text in
             guard let self, self.generation == current, self.handshakeIsOpen, let url = RemoteTrouble.tailscaleCheck(in: text) else { return }
@@ -174,8 +197,28 @@ final class RemoteMachineLink {
             self.state = .trouble(.tailscaleCheck(url))
         }
         pipe.onEnd = { [weak self] code, text in self?.ended(code, text, current) }
+        if let direct = pipe as? RemoteDirectPipe {
+            // Which line it is belongs to what both sides sign.
+            direct.onOpen = { [weak self] binding in
+                guard let self, self.generation == current else { return }
+                self.watchForSilence(current, seconds: 40)
+                greet(binding)
+            }
+            direct.onTrouble = { [weak self] why in
+                guard let self, self.generation == current else { return }
+                guard !self.isOn, self.pairing == nil, [.unreachable, .nothingAnswers].contains(why), let target = self.machine.address.flatMap({ RemoteTarget($0) }),
+                      let arguments = RemoteSSH.arguments(for: target, helperPath: self.machine.helperPath) else { return self.stop(self.isOn ? .lost : why) }
+                // It was opened over the person's own SSH before, which may know a way from here that a direct line doesn't (a VPN, a jump host).
+                self.firstTrouble = why
+                self.pipe = nil
+                self.run(RemoteSSHPipe(arguments: arguments), current)
+            }
+            // Before `start`, which may find a line at once. macOS may ask the person first.
+            watchForSilence(current, seconds: pairing == nil ? 40 : RemoteDialer.patience + 20)
+            return direct.start()
+        }
         pipe.start()
-        pipe.send(RemoteWire.line(handshake.hello))
+        greet(nil)
         watchForSilence(current, seconds: 40)
     }
 
@@ -213,13 +256,98 @@ final class RemoteMachineLink {
             machine.host = host
             if machine.isRenamed != true { machine.name = hostName }
             RemoteMachines.shared.update(id) { $0.host = host; if $0.isRenamed != true { $0.name = hostName }; $0.lastSeen = Date() }
+            if let line = (pipe as? RemoteDirectPipe)?.line { RemoteDirectCenter.shared.isKnown(line, as: host) }
             state = .on
+            guard generation == current, isOn else { return }
+            if pairing == nil { saysItIsMutual() }
             // Only what was missed, if that Mac still knows it.
             for key in watching.keys { pipe?.send(RemoteWire.line(RemoteRequest.watch(chat: key, have: chats[key]?.mark))) }
             RemoteGuests.shared.lineIsBack(id)
             sendWaitingPresses()
             beat(current)
         }
+    }
+
+    /// (Direct connection) That Mac may open this one too, as far as this one knows: it is told, with where this one is.
+    func saysItIsMutual() {
+        guard machine.direct != nil, let host = machine.host, RemoteHost.shared.isStillAllowed(host) else { return }
+        ask(.mutual(RemoteDirectCenter.shared.about))
+    }
+
+    /// (Direct connection) That Mac is to forget this one, or to ask its person again. `done`: it heard it, or isn't there.
+    func forgetThisMac(_ request: RemoteRequest = .forgetMe, _ done: @escaping () -> Void) {
+        guard isOn, machine.direct != nil else {
+            close()
+            return done()
+        }
+        whenForgotten = done
+        ask(request)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.isForgotten() }
+    }
+
+    private func isForgotten() {
+        guard let done = whenForgotten else { return }
+        whenForgotten = nil
+        close()
+        done()
+    }
+
+    /// (Direct connection) That Mac came here by itself, so there is a way to it, and it knows this one.
+    func isThere() {
+        guard case .trouble = state, pipe == nil else { return }
+        attempt = 0
+        connect()
+    }
+
+    /// Another network, or a VPN that came or went: what was on may be dead, and what couldn't be reached may be there now.
+    func networkChanged() {
+        switch state {
+        case .on: checkNow()
+        case .trouble(let why) where triesAgain(why):
+            attempt = 0
+            if pipe != nil { letGo() }
+            connect()
+        default: break
+        }
+    }
+
+    /// Is it still there? Known within seconds, not with the next beat.
+    private func checkNow() {
+        let current = generation
+        checkIsThere { [weak self] isThere in
+            guard let self, !isThere, self.generation == current, self.isOn else { return }
+            self.attempt = 0
+            self.isSilent()
+        }
+    }
+
+    /// Asks that Mac for a sign of life. `done` with false after six seconds without one, and at once when the connection ends.
+    func checkIsThere(_ done: @escaping (Bool) -> Void) {
+        guard isOn else { return done(false) }
+        checks.append(done)
+        guard checks.count == 1 else { return }
+        checkNumber += 1
+        let current = checkNumber
+        ask(.ping)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            MainActor.assumeIsolated { if let self, self.checkNumber == current { self.isThereNow(false) } }
+        }
+    }
+    private var checks: [(Bool) -> Void] = []
+    /// Which of them the six seconds belong to.
+    private var checkNumber = 0
+
+    private func isThereNow(_ isThere: Bool) {
+        let waiting = checks
+        checks = []
+        waiting.forEach { $0(isThere) }
+    }
+
+    /// Nothing comes any more. The line under it counts as open until the system gives up on it: no try after this one gets it again.
+    private func isSilent() {
+        let line = (pipe as? RemoteDirectPipe)?.line
+        stop(.lost)
+        if let line { RemoteDirectCenter.shared.isDead(line) }
     }
 
     /// Ends this try and says why; tries again later where that can help.
@@ -236,6 +364,7 @@ final class RemoteMachineLink {
 
     private func settle(_ why: RemoteTrouble) {
         if projects != nil, staleSince == nil { staleSince = Date() }
+        if isOn { RemoteMachines.shared.update(id) { $0.lastSeen = lastHeard } }
         state = .trouble(why)
         guard triesAgain(why) else { return finishPresses(Self.unsureProblem) }
         guard setupKey == nil, RemoteMachines.shared.machine(id) != nil else { return }
@@ -263,6 +392,13 @@ final class RemoteMachineLink {
         generation += 1
         stall?.cancel()
         stall = nil
+        let asked = lookings
+        lookings = [:]
+        // After whatever ended it was said: that is the better reason.
+        let checks = checks
+        self.checks = []
+        if !checks.isEmpty { DispatchQueue.main.async { checks.forEach { $0(false) } } }
+        asked.values.forEach { $0(.failure(.lost)) }
         let old = pipe
         pipe = nil
         handshake = nil
@@ -290,7 +426,8 @@ final class RemoteMachineLink {
         // The connection that was on, or the only address there is.
         guard !isOn, firstTrouble != nil else { return stop(trouble) }
         note(trouble)
-        stop(isElsewhere ? .unreachable : firstTrouble ?? trouble)
+        // What the direct way said is the better reason: the old address may be long out of date.
+        stop(isElsewhere && machine.direct == nil ? .unreachable : firstTrouble ?? trouble)
     }
 
     private func note(_ trouble: RemoteTrouble) {
@@ -318,7 +455,7 @@ final class RemoteMachineLink {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == current, self.isOn else { return }
-                if self.lastHeard < asked { return self.stop(.lost) }
+                if self.lastHeard < asked { return self.isSilent() }
                 self.beat(current)
             }
         }
@@ -370,6 +507,8 @@ final class RemoteMachineLink {
 
     private func take(_ line: Data) {
         lastHeard = Date()
+        // Whatever it says: a long chat may be on its way before the answer.
+        isThereNow(true)
         guard let numbered = RemoteWire.read(RemoteNumbered.self, from: line) else { return }
         // Over one connection none can go missing; if one did, everything on screen is asked for again.
         if numbered.n != expected { for key in watching.keys { ask(.watch(chat: key, have: nil)) } }
@@ -379,8 +518,19 @@ final class RemoteMachineLink {
         case .projects(let new):
             projects = new.projects
             opensPorts = new.opensPorts ?? false
+            agents = new.agents
+            looksForAgents = new.looksForAgents ?? false
+            chatList = new.chats
+            if let about = new.about {
+                let kind = RemoteMachineKind(said: about.kind).rawValue, route = about.route?.cleaned
+                machine.kind = kind
+                if machine.direct != nil, let route { machine.direct = route }
+                RemoteMachines.shared.update(id) { $0.kind = kind; if $0.direct != nil, let route { $0.direct = route } }
+            }
+            linuxProgram = new.linuxProgram
+            machine.isLinux = new.linuxProgram == nil ? nil : true
             let known = new.projects.map { RemoteMachine.KnownProject(id: $0.id, name: $0.name, icon: $0.icon.flatMap { $0.utf8.count > 4_000 ? nil : $0 }) }
-            RemoteMachines.shared.update(id) { $0.projects = known }
+            RemoteMachines.shared.update(id) { [isLinux = machine.isLinux] in $0.projects = known; $0.isLinux = isLinux }
             onChange?()
             RemoteMachines.shared.changed()
         case .chat(let chat):
@@ -398,6 +548,7 @@ final class RemoteMachineLink {
             gone.insert(key)
             noteChat(key, change: nil)
         case .done(let id, let problem): finish(id, problem)
+        case .folders(let id, let folders): lookings.removeValue(forKey: id)?(.success(folders))
         case .port(let stream, let message): RemotePages.shared.hear(message, on: stream, of: id)
         case .browse(let step, let chat, let agent, let text): RemoteGuests.shared.browse(step, chat: chat, agent: agent, step: text, from: id)
         case .stopBrowsing(let step): RemoteGuests.shared.stop(step, from: id)
@@ -405,7 +556,9 @@ final class RemoteMachineLink {
         case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
         // For phones only.
         case .alerts, .pong: break
-        case .ended(let why): stop(.init(why))
+        case .ended(let why):
+            if whenForgotten != nil { return isForgotten() }
+            stop(.init(why))
         }
     }
 
@@ -462,6 +615,18 @@ final class RemoteMachineLink {
         ask(request)
     }
 
+    /// The folders there. A question, not a press: it is asked again by whoever still wants to know.
+    func folders(_ path: String?, done: @escaping (Result<RemoteFolders, RemoteTrouble>) -> Void) {
+        guard isOn else { return done(.failure(.lost)) }
+        let id = UUID().uuidString
+        lookings[id] = done
+        ask(.folders(id: id, path: path))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            MainActor.assumeIsolated { self?.lookings.removeValue(forKey: id)?(.failure(.unreachable)) }
+        }
+    }
+    private var lookings: [String: (Result<RemoteFolders, RemoteTrouble>) -> Void] = [:]
+
     private func finish(_ press: String, _ problem: String?) {
         pressOrder.removeAll { $0 == press }
         presses.removeValue(forKey: press)?.done(problem)
@@ -487,7 +652,8 @@ final class RemoteMachineLink {
 /// Which addresses take a connection to SSH's port right now, those that answered first in front.
 enum RemoteKnock {
     static func answering(_ addresses: [String], seconds: TimeInterval = 4) async -> [String] {
-        await withTaskGroup(of: String?.self) { group in
+        guard RemoteDirectCenter.mayUseTheNetwork else { return [] }
+        return await withTaskGroup(of: String?.self) { group in
             for address in addresses { group.addTask { await answers(address, seconds: seconds) ? address : nil } }
             var found: [String] = []
             for await address in group {

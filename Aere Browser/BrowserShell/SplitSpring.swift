@@ -33,9 +33,12 @@ nonisolated enum SplitSpringMath {
         var to: CGFloat
         /// Speed at the start (points per second), kept from a run this one takes over.
         var velocity: CGFloat = 0
+        /// Damping ratio (under 1) and natural frequency (rad/s): Split View's, unless a calmer spring is asked for.
+        var damping = T.damping
+        var omega = T.omega
 
         private var terms: (decay: Double, wd: Double, a: Double, b: Double) {
-            let decay = T.damping * T.omega, wd = T.omega * (1 - T.damping * T.damping).squareRoot()
+            let decay = damping * omega, wd = omega * (1 - damping * damping).squareRoot()
             let a = Double(from - to)
             return (decay, wd, a, (Double(velocity) + decay * a) / wd)
         }

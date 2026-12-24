@@ -41,6 +41,11 @@ extension BrowserWindowController {
     /// threads under its row.
     func openProjectPage(_ id: UUID?) {
         guard projectSide != nil else { return }
+        // One project's page fades over the next one's.
+        if id == openProjectID { showProjectPage(id) } else { rootView.container.fading { projectDesk.changingPage { showProjectPage(id) } } }
+    }
+
+    private func showProjectPage(_ id: UUID?) {
         leaveRemoteProject()
         AereProjects.setOpenProject(id, in: currentSpace.id)
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
@@ -244,10 +249,14 @@ extension BrowserWindowController {
     /// The project changed (a thread opened a tab, a title changed): the desk's column follows.
     func refreshProjectDesk() {
         guard let desk = projectDeskStorage, desk.superview != nil else { return }
-        desk.columnOwner = projectPageThread.flatMap { ProjectSpaces.threadID(of: $0) }
-        desk.apply(tabs: projectDeskTabs())
+        let owner = projectPageThread.flatMap { ProjectSpaces.threadID(of: $0) }
+        let tabs = projectDeskTabs()
+        // The pages column comes in with an agent's first page and goes with its last; with another chat it is just there.
+        let slides = desk.columnOwner == owner && desk.pageProjectID == openProjectID && desk.showsColumn == tabs.isEmpty
+        desk.columnOwner = owner
+        if slides { desk.settling { desk.apply(tabs: tabs) } } else { desk.apply(tabs: tabs) }
         // (PR A) The page's header and panel: beside the open project's coordinator chat and its threads.
-        refreshProjectPage(desk)
+        if desk.pageProjectID == openProjectID { refreshProjectPage(desk) } else { desk.changingPage { refreshProjectPage(desk) } }
         if hasAgentPaneController {
             agentPaneController.refreshProjectPage()
             agentPaneController.threadPane?.refreshProjectPage()

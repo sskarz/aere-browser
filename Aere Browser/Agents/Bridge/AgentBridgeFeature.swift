@@ -67,12 +67,15 @@ enum AgentBridgeFeature {
             log.error("Agent socket didn't start: \(String(describing: error), privacy: .public)")
         }
         // (Your Machines) The other Macs in the list. Needs no socket of this one.
+        RemoteDirectCenter.shared.follow()
         RemoteMachines.shared.follow()
     }
 
     static func stop() {
         RemoteHost.shared.endAll(.agentsOff)
         RemoteMachines.shared.follow()
+        RemoteDirectCenter.shared.follow()
+        RemoteDirectCenter.shared.closeAll()
         RemoteAwake.shared.follow()
         RemoteHostAlerts.shared.follow()
         AgentBridgeServer.shared.stop()

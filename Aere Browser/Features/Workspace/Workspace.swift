@@ -3097,10 +3097,12 @@ final class Workspace {
         }
         var counts = ImportCounts()
         var createdIDs = Set(created.map(\.id))
+        var names: [UUID: String] = [:]
         mergeImported(bookmarks, parentID: folder.id, in: space, origin: origin, created: &created,
-                      createdIDs: &createdIDs, counts: &counts)
+                      createdIDs: &createdIDs, counts: &counts, names: &names)
         save(created)
         saveFolderOrigins()
+        nameImported(names)
         if !created.isEmpty { notify() }
         return (folder, counts)
     }
@@ -3131,6 +3133,7 @@ final class Workspace {
         let themes: [SpaceTheme] = [.blue, .green, .red, .ink, .paper]
         let targetProfile = profileID.flatMap(profile(_:))?.id ?? profiles.first?.id
         var result = SpaceImportResult()
+        var names: [UUID: String] = [:]
         var newIndex = 0
         for entry in imported {
             let space: Space
@@ -3160,13 +3163,58 @@ final class Workspace {
             let before = result.pinned.added
             mergeImported(entry.pinned, parentID: nil, in: space,
                           origin: source.map { FolderOrigin(source: $0, path: ["space:" + entry.name.lowercased()]) },
-                          created: &created, createdIDs: &createdIDs, counts: &result.pinned)
+                          created: &created, createdIDs: &createdIDs, counts: &result.pinned, names: &names)
             if result.made.contains(where: { $0 === space }) { result.pinnedInNew += result.pinned.added - before }
             save(created)
         }
         saveFolderOrigins()
+        nameImported(names)
         if !imported.isEmpty { notify() }
         return result
+    }
+
+    /// (Arc import 2026-12-24) Imported links as Favorites of `profileID`, unloaded, after the ones already there. A tile
+    /// is one site, so an address (`importKey`) that is a Favorite already, or comes twice, is kept once.
+    func importFavorites(_ links: [ImportedBookmark], profileID: UUID) -> ImportCounts {
+        var counts = ImportCounts()
+        guard !links.isEmpty, profile(profileID) != nil else { return counts }
+        let existing = favorites(for: profileID)
+        let before = Set(existing.compactMap { $0.url.map(Self.importKey) })
+        var added = Set<String>()
+        var order = (existing.map(\.sortOrder).max() ?? -1) + 1
+        var created: [SidebarItem] = []
+        var names: [UUID: String] = [:]
+        for link in links {
+            guard let url = link.url else { continue }
+            let key = Self.importKey(url)
+            guard !before.contains(key) else { counts.existing += 1; continue }
+            guard added.insert(key).inserted else { continue }
+            let item = SidebarItem(profileID: profileID, spaceID: nil, section: .favorite, kind: .tab, url: url,
+                                   title: link.title.isEmpty ? (url.host() ?? "Untitled") : link.title)
+            item.sortOrder = order
+            order += 1
+            items[item.id] = item
+            created.append(item)
+            if link.isNamed { names[item.id] = link.title }
+            counts.added += 1
+        }
+        save(created)
+        nameImported(names)
+        if !created.isEmpty { notify() }
+        return counts
+    }
+
+    /// (Arc import 2026-12-24) Tabs the person had named in the other browser get those names as Rename Tab… gives them, so
+    /// the page's own title doesn't take over once it loads. Written at once: during the setup no window has loaded the
+    /// names yet, and names still waiting would be lost if the person quits before one opens.
+    private func nameImported(_ names: [UUID: String]) {
+        guard !names.isEmpty else { return }
+        let center = TabTitleCenter.center(for: self)
+        for (id, title) in names {
+            let name = TabTitleFile.tabName(title)
+            if !name.isEmpty { center.setName(name, of: id) }
+        }
+        center.flush()
     }
 
     /// (K4) Where an imported Space came from: the browser and the Space's name there.
@@ -3247,7 +3295,8 @@ final class Workspace {
     /// the same place before (`importedFolderOrigins`), never one matched by title, and two source folders are never
     /// merged. Without an origin every folder is new. New rows go after the folder's last row.
     private func mergeImported(_ bookmarks: [ImportedBookmark], parentID: UUID?, in space: Space, origin: FolderOrigin?,
-                               created: inout [SidebarItem], createdIDs: inout Set<UUID>, counts: inout ImportCounts) {
+                               created: inout [SidebarItem], createdIDs: inout Set<UUID>, counts: inout ImportCounts,
+                               names: inout [UUID: String]) {
         let siblings = children(section: .pinned, parentID: parentID, spaceID: space.id, profileID: space.profileID)
         var alreadyHere: [String: Int] = [:]
         for item in siblings where item.kind == .tab && !createdIDs.contains(item.id) {
@@ -3280,7 +3329,7 @@ final class Workspace {
                     if let childOrigin { importedFolderOrigins[folder.id] = childOrigin }
                 }
                 mergeImported(bookmark.children, parentID: folder.id, in: space, origin: childOrigin, created: &created,
-                              createdIDs: &createdIDs, counts: &counts)
+                              createdIDs: &createdIDs, counts: &counts, names: &names)
             } else if let url = bookmark.url {
                 let key = Self.importKey(url)
                 if let left = alreadyHere[key], left > 0 {
@@ -3295,6 +3344,7 @@ final class Workspace {
                 items[item.id] = item
                 created.append(item)
                 createdIDs.insert(item.id)
+                if bookmark.isNamed { names[item.id] = bookmark.title }
                 counts.added += 1
             }
         }
@@ -3700,8 +3750,10 @@ extension Workspace: TabHost {
         let state = tab.state
         let restoring = tab.consumeSessionRestoreFlag()
         if item.section == .today {
+            // (2026-12-23) Another page without a title of its own (a JSON address) isn't called like the last one.
+            let isAnotherPage = state.url != nil && state.url != item.url
             item.url = state.url ?? item.url
-            if !state.title.isEmpty { item.title = state.title }
+            if !state.title.isEmpty || isAnotherPage { item.title = state.title }
             save([item])
         }
         guard !isIncognito, let store else { return }

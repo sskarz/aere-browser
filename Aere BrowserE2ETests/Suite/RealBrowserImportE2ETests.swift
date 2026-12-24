@@ -243,7 +243,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 }
                 let problems = payload.problems.isEmpty ? "none" : "\(payload.problems.count) part(s) unreadable"
                 print("REAL-IMPORT \(kind.rawValue) found=true bookmarks=\(payload.bookmarkCount) folders=\(tree.folders) "
-                      + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) "
+                      + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) favorites=\(payload.favorites.count) "
                       + "ms=\(ms) problems=\(problems) left-out-history=\(payload.historyLeftOut) "
                       + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit) "
                       + "tab-folders=\(payload.bookmarks.filter { ["Pinned Tabs", "Open Tabs", "Saved Tab Groups"].contains($0.title) }.map { $0.linkCount }) "

@@ -107,7 +107,8 @@ extension BrowserWindowController {
 
     /// "New project" (the + by Projects, the Command Bar, the + menu, File ▸ New Project…, folders dropped on the
     /// sidebar): the New project sheet; the project made opens. `then` gets it once it is open.
-    func newProject(folders: [URL] = [], then: ((UUID) -> Void)? = nil) {
+    /// `on`: another machine that is picked at first (Your Machines).
+    func newProject(folders: [URL] = [], on machine: UUID? = nil, then: ((UUID) -> Void)? = nil) {
         guard !isIncognito else {
             rootView.pageNotice.show("Projects aren't available in private windows.", kind: .problem)
             return
@@ -117,10 +118,14 @@ extension BrowserWindowController {
             return
         }
         let sheet = ProjectSheetController(mode: .new, folders: folders.map(\.standardizedFileURL),
-                                           coordinator: AgentPaneLastAgent.load())
+                                           coordinator: AgentPaneLastAgent.load(),
+                                           // A folder dropped here is on this Mac, and so is what goes on with it.
+                                           asksWhere: folders.isEmpty && then == nil, machine: machine)
+        sheet.makeThere = { [weak self] result, done in self?.makeRemoteProject(result, done: done) }
         Self.lastProjectSheet = sheet
         let finish: (ProjectSheetResult?) -> Void = { [weak self] result in
-            guard let self, let result else { return }
+            // One on another machine opens once that machine has it.
+            guard let self, let result, result.machine == nil else { return }
             let project = self.createProject(result)
             then?(project.id)
         }

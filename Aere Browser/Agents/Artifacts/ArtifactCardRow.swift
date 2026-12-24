@@ -263,13 +263,6 @@ final class ArtifactCardRow: AgentPaneRowView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: "aere.card.\(entry.id)")
         let rect = cardRect(bounds.size)
-        // (2026-12-22) On a project's page the card is a soft field, without the outline and the hard shadow.
-        func card() {
-            guard style.isRoomy else { return ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, anchored: true) }
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 14, cornerHeight: 14, transform: nil))
-            ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
-            ctx.fillPath()
-        }
         func outline(_ rect: NSRect, radius: CGFloat, _ swatch: AereTheme.Swatch, dashed: Bool = false, width: CGFloat = 1.2) {
             ctx.saveGState()
             ctx.addPath(ScribblePen.roughRoundedRect(rect, radius: radius, seed: seed, wobble: 0.4, outline: true, anchored: true).cgPath)
@@ -281,17 +274,15 @@ final class ArtifactCardRow: AgentPaneRowView {
         }
         switch look {
         case "making":
-            card()
+            AgentPaneStyle.drawField(ctx, rect, dark: dark)
             outline(pictureRect, radius: 6, .inkFaint, dashed: true)
         case "saved":
-            card()
+            AgentPaneStyle.drawField(ctx, rect, dark: dark)
             drawPicture(ctx, shown, dark: dark)
-            if !style.isRoomy { outline(pictureRect, radius: 6, .inkFaint) }
             drawGlyph(ctx, shown.kind ?? .page, in: NSRect(x: titleLabel.frame.minX, y: handleLabel.frame.minY, width: 14, height: 14), .inkSecondary, dark: dark)
         case "updated":
-            if style.isRoomy { card() } else { outline(rect, radius: AereTheme.cornerRadius, .inkFaint) }
+            AgentPaneStyle.drawField(ctx, rect, dark: dark)
             drawPicture(ctx, shown, dark: dark)
-            if !style.isRoomy { outline(pictureRect, radius: 4, .inkFaint) }
         case "refused":
             outline(rect, radius: AereTheme.cornerRadius, .warningText, width: 1.5)
             drawWarning(ctx, in: NSRect(x: rect.minX + Self.pad + 2, y: rect.minY + 14, width: 18, height: 17), dark: dark)

@@ -28,7 +28,7 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 | | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
 | Smart help | On-Device AI (`ai`) | The master switch and each feature |
 | | AI Agents (`agents`) | The master switch, your agents, keys, what agents can do, More |
-| | Your Machines (`machines`) | Other Macs whose projects and local sites open here, letting them open this one's, agents that work while Aere is closed, the setup guide ([your-machines.md](your-machines.md)) |
+| | Your Machines (`machines`) | Finding and connecting other Macs, whose projects, chats and local sites then open here and this one's there, and Stay reachable ([your-machines.md](your-machines.md)) |
 
 "Check for Updates" is the menu's command, also here.
 

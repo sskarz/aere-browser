@@ -536,6 +536,8 @@ extension MotionE2ETests {
         XCTAssertTrue(container.keptPage === (try? webView(of: b)))
         XCTAssertNotNil(browser.newEasel())
         XCTAssertNil(container.keptPage)
+        // (Smooth transitions) The page fades over the Sketchbook first, on the held clock.
+        AereMotion.finishAll()
         hidden = await sees("hidden", c)
         XCTAssertTrue(hidden)
     }
