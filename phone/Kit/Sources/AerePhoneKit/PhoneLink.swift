@@ -278,6 +278,8 @@ public final class PhoneLink: Identifiable {
 
     /// The app left the screen. A press that still has no answer is told so.
     public func sleep() {
+        // That Mac's person may have said yes already, and the one here hasn't: it doesn't keep this phone.
+        if meeting != nil, !isAdded { ask(.forgetMe) }
         isAwake = false
         retry?.cancel()
         retry = nil
@@ -511,10 +513,9 @@ public final class PhoneLink: Identifiable {
         if isOn { keepMac() }
     }
 
-    /// No, Cancel, or the page was left. That Mac's person may have said yes already.
+    /// No, Cancel, or the page was left.
     public func refuse() {
         guard meeting != nil, !isAdded else { return }
-        ask(.forgetMe)
         sleep()
     }
 

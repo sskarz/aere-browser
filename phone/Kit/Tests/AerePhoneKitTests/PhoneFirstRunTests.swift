@@ -366,6 +366,23 @@ final class PhoneFirstRunTests: XCTestCase {
         XCTAssertEqual(run.link?.saidYes, false)
     }
 
+    @MainActor func testPutAwayAfterTheMacSaidYesAndNotThePhone() async {
+        let stage = Stage(), run = stage.run(.mac)
+        await digits(stage, run)
+        stage.mac.answer(true)
+        await wait("it let the phone in") { run.link?.isOn == true && !stage.mac.allowed.isEmpty }
+        run.inactive()
+        stage.macs.sleep()
+        await wait("off its list") { stage.mac.allowed.isEmpty }
+        stage.macs.wake()
+        run.active()
+        await wait("asked anew") { stage.mac.asked == 2 && run.page == .digits && run.digits == stage.mac.code }
+        await rest(20)
+        run.press()
+        stage.mac.answer(true)
+        await wait("ready") { run.page == .ready }
+    }
+
     @MainActor func testAMacThatKnowsThisPhoneStillShowsDigits() async {
         let stage = Stage(), keys = InMemoryPhoneKeys(), me = RemoteIdentity()
         _ = keys.save(me.secret, as: "identity")
