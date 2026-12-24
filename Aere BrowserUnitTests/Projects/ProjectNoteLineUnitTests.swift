@@ -46,6 +46,13 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(texts([person("hello"), said("hi")]), [:])
     }
 
+    /// Bug class: a thread whose plan the person declined was "finished without a report".
+    func testADeclinedPlanIsNoFinish() {
+        XCTAssertEqual(texts([ended("t2", how: ProjectNoteLine.planDeclined)]), [0: "t2 · Title t2 waits for you: you declined its plan"])
+        XCTAssertEqual(texts([ended("t2", how: ProjectNoteLine.planDeclined), ended("t3")]).values.sorted(),
+                       ["t2 · Title t2 waits for you: you declined its plan", "t3 · Title t3 finished without a report"])
+    }
+
     func testNotesOfATurnShareALine() {
         XCTAssertEqual(texts([steps(), started("t1"), steps(), started("t2"), started("t3"), started("t4")]), [1: "Started 4 threads t1 t2 t3 t4"])
         XCTAssertEqual(texts([asked("t3", "a"), asked("t1", "b")]), [0: "Asked t3 and t1"])

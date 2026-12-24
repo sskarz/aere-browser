@@ -34,6 +34,14 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(AgentPaneToolText.literal(for: call("git status", "execute", summary: "Show working tree status")), "git status")
     }
 
+    /// OpenCode's MCP calls are all titled "Execute", with code that calls the tools.
+    func testOpenCodesExecuteSaysWhoseToolsItUses() {
+        for kind in ["other", "execute"] {
+            XCTAssertEqual(line(call("Execute", kind, detail: #"{"code":"return await tools.aere_browser_act({command: \"read\"})"}"#)), "Used Aere’s tools", kind)
+            XCTAssertEqual(line(call("execute", kind, .inProgress, detail: #"{"code":"return await tools.linear.list()"}"#)), "Running a script", kind)
+        }
+    }
+
     func testCommandsWithoutWordsReadAsWhatTheyDo() {
         XCTAssertEqual(line(call("ls -la ~/Desktop", "execute")), "Listed files")
         XCTAssertEqual(line(call("`cat README.md`", "execute", .inProgress)), "Reading README.md")

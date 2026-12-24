@@ -138,6 +138,11 @@ enum AgentPaneToolText {
         let title = placeholderTitles.contains(fullTitle.lowercased()) ? "" : fullTitle
         // The input is parsed only for the kinds that read it (it can be 4 KB of JSON).
         func input() -> [String: Any] { call.detail.flatMap { AgentPanePermissionText.jsonObject(in: $0) } ?? [:] }
+        // (OpenCode) It calls MCP tools from code of its own, all under one name: the code says whose they are.
+        if title.lowercased() == "execute", let code = string(input(), ["code"]) {
+            return code.range(of: #"\baere\b|\baere_"#, options: [.regularExpression, .caseInsensitive]) == nil
+                ? Phrase(verb: verb("run"), rest: "a script") : Phrase(verb: verb("use"), rest: "Aere’s tools")
+        }
         switch call.kind {
         case "read":
             return file(call, title: title, verb: "read", dropping: ["read "], fallback: "a file")
@@ -170,11 +175,6 @@ enum AgentPaneToolText {
         case "switch_mode":
             return title.isEmpty ? Phrase(verb: verb("switch"), rest: "modes") : Phrase(verb: nil, rest: title)
         default:
-            // (OpenCode) It calls MCP tools from code of its own, all under one name: the code says whose they are.
-            if title.lowercased() == "execute", let code = string(input(), ["code"]) {
-                return code.range(of: #"\baere\b|\baere_"#, options: [.regularExpression, .caseInsensitive]) == nil
-                    ? Phrase(verb: verb("run"), rest: "a script") : Phrase(verb: verb("use"), rest: "Aere’s tools")
-            }
             if title.lowercased().hasPrefix("mcp__") || title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
             return title.isEmpty ? Phrase(verb: verb("use"), rest: "a tool") : Phrase(verb: nil, rest: title)
         }

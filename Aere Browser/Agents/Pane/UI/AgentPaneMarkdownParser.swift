@@ -416,7 +416,7 @@ nonisolated enum AgentPaneMarkdownParser {
         func isMeant(after i: Int) -> Bool {
             guard keepsLines, widths[i] > 0, widths[i + 1] > 0 else { return false }
             let next = lines[i + 1].trimmingCharacters(in: .whitespaces).prefix { !$0.isWhitespace }.count
-            return widest < shortestWrap || widths[i] + 1 + next <= widest
+            return widest < shortestWrap || widths[i] + 1 + next <= widest || lines[i].trimmingCharacters(in: .whitespaces).hasSuffix(":")
         }
         for (i, raw) in lines.enumerated() {
             var line = raw

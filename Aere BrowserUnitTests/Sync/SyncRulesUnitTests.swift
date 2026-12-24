@@ -206,6 +206,30 @@ final class SyncRulesUnitTests: AereUnitTestCase {
         XCTAssertEqual(ledger.revision, revision)
     }
 
+    /// Bug class (#2412): a tab pinned again after that month had no name and no address on the other Macs, because this Mac's own
+    /// hadn't changed.
+    func testATabPinnedAgainAfterAMonthSaysItsWordsAgain() throws {
+        let entity = SyncEntity(kind: .item, id: UUID().uuidString, fields: ["type": "tab", "section": "pinned", "title": "Bread", "url": "https://t.example/"])
+        let name = "item.\(entity.id)", start = Date()
+        var ledger = SyncLedger(mac: "a")
+        _ = ledger.observe([entity], parts: [.sidebar], now: start)
+        let record = try XCTUnwrap(ledger.records.values.first { $0.localID == entity.id }?.name, name)
+        _ = ledger.observe([], parts: [.sidebar], now: start.addingTimeInterval(60))
+        ledger.settle(now: start.addingTimeInterval(31 * 86_400))
+        XCTAssertEqual(ledger.records[record]?.payload.hasWords, false)
+        _ = ledger.observe([entity], parts: [.sidebar], now: start.addingTimeInterval(32 * 86_400))
+        let payload = try XCTUnwrap(ledger.records[record]?.payload)
+        XCTAssertFalse(payload.isDeleted)
+        XCTAssertEqual(payload["url"], "https://t.example/")
+        XCTAssertEqual(payload["title"], "Bread")
+    }
+
+    func testASignInInAKeywordsAddressStaysOnItsMac() {
+        XCTAssertEqual(SyncChoices.withoutSignIn("https://me:pw@wiki.example/?q=%s"), "https://wiki.example/?q=%s")
+        XCTAssertEqual(SyncChoices.withoutSignIn("https://wiki.example/@me?q=%s"), "https://wiki.example/@me?q=%s")
+        XCTAssertEqual(SyncChoices.withoutSignIn("https://wiki.example?to=a@b.example"), "https://wiki.example?to=a@b.example")
+    }
+
     func testARecordOfANewerAereIsLeftAlone() throws {
         let payload = try XCTUnwrap(SyncPayload.decode(Data(#"{"v":2,"f":[1,2,3]}"#.utf8)))
         XCTAssertTrue(payload.needsNewerAere)

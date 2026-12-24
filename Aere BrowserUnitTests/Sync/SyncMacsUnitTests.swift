@@ -147,6 +147,24 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: tab), "Sourdough")
     }
 
+    /// Bug class (#2412): a file of names that can't be read was taken for "no names", and sync took them away everywhere.
+    func testADamagedFileOfNamesIsFilledFromICloud() async throws {
+        let (a, b) = try await pair()
+        let tab = a.pin("bread")
+        TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: tab)
+        rounds()
+        let there = try XCTUnwrap(b.item("bread")), root = try XCTUnwrap(TabTitleCenter.center(for: b.workspace).storageRoot)
+        try await b.relaunch { _ in
+            TabTitleIO.queue.sync {}
+            try Data("{ not names".utf8).write(to: TabTitleFile.url(root: root, profile: there.profileID))
+        }
+        rounds()
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: there.id), "Sourdough")
+        XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: tab), "Sourdough")
+        let kept = TabTitleFile.url(root: root, profile: there.profileID).deletingPathExtension().appendingPathExtension("unreadable")
+        XCTAssertEqual(try Data(contentsOf: kept), Data("{ not names".utf8), "the damaged file is kept beside it")
+    }
+
     func testADeletedSpaceIsAnnouncedAndCanBePutBack() async throws {
         let (a, b) = try await pair()
         let garden = try a.workspace.createSpace(name: "Garden", theme: SpaceTheme.allCases[1], profileID: a.home.profileID)
