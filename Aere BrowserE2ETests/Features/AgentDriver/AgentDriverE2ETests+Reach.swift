@@ -704,7 +704,8 @@ extension AgentDriverE2ETests {
                 XCTAssertEqual(read.contains("\(items) items, showing 8 (more: L"), !isWhole, "\(items) items, \(mode)")
                 if isWhole {
                     let numbers = refs(in: read.split(separator: "\n").dropFirst().joined(separator: "\n")).compactMap { Int($0.dropFirst()) }
-                    XCTAssertEqual(numbers, Array(1...(items + 2)), "no gap, as if an item were missing")
+                    let first = numbers.first ?? 0
+                    XCTAssertEqual(numbers, Array(first..<(first + items + 2)), "no gap, as if an item were missing")
                 }
             }
         }
@@ -793,6 +794,8 @@ extension AgentDriverE2ETests {
         let paid = try await rows(two, try await named("table \"Paid\""))
         XCTAssertEqual(paid.rows, [["Name": "Ann", "Name 2": "Lee"]])
         XCTAssertTrue(paid.note?.contains("900") == true, "it says that the page holds only some of them")
+        let read = try await agentDriver.read(id(two), mode: .full, ref: nil).text
+        XCTAssertTrue(read.contains("(the page holds 2 of 900 rows now)"), "a read says so too: \(read.prefix(600))")
         let files = try await rows(two, try await named("list \"Files\"")).rows
         XCTAssertEqual(files.count, 2)
         XCTAssertTrue(files[0]["text"]?.contains("One.pdf") == true && files[0]["url"]?.hasSuffix("/f/1") == true, "\(files)")

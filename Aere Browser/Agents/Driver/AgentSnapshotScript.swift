@@ -921,6 +921,9 @@ function unfoldedWhenShort(root, render, ctx) {
     return lines;
   } finally { newRefs = null; }
 }
+function rowsIn(node) {
+  return node.children.reduce((n, c) => typeof c === 'string' ? n : n + (c.role === 'row' ? 1 : rowsIn(c)), 0);
+}
 function countNodes(node, ctx) {
   if (++ctx.hiddenNodes > UNFOLD_NODES) return;
   for (const child of node.children) if (typeof child !== 'string') countNodes(child, ctx);
@@ -1135,6 +1138,12 @@ function renderNode(node, depth, out, ctx) {
   if (ctx.mode === 'interactive') {
     renderChildren(node, depth, out, ctx);
     return;
+  }
+
+  if (TABLE_ROLES.has(role)) {
+    // (2026-12-24) A table that draws only the rows in sight says how many it has: what is read here isn't all of it.
+    const said = Number(node.el.getAttribute('aria-rowcount')), held = said > 0 ? rowsIn(node) : 0;
+    if (held && said > held) out.push({ d: depth, s: '(the page holds ' + held + ' of ' + said + ' rows now)', el: node.el });
   }
 
   if (role === 'listitem') {

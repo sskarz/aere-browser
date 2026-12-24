@@ -45,10 +45,13 @@ nonisolated enum AgentBridgeFormat {
         return "<untrusted nonce=\"\(nonce)\">\n\(text)\n</untrusted nonce=\"\(nonce)\">"
     }
 
-    /// Whether a read holds all that it was asked for: nothing folded or cut, no frame left out, no page behind a dialog.
-    static func isComplete(_ snapshot: AgentSnapshot) -> Bool {
-        [.overview, .full].contains(snapshot.mode) && !AgentDriver.isShortened(snapshot.text)
-            && !["(not granted)", "the rest of the page is hidden"].contains { snapshot.text.contains($0) }
+    /// Whether a read shows its lists and texts whole: nothing folded or cut, no frame or row left out, no page behind a dialog.
+    /// Only what stands under the first line counts: that one has the address, shortened when it is long.
+    static func isWhole(_ snapshot: AgentSnapshot) -> Bool {
+        guard [.overview, .full].contains(snapshot.mode), let end = snapshot.text.firstIndex(of: "\n") else { return false }
+        let body = String(snapshot.text[end...])
+        return body.contains { !$0.isWhitespace } && !AgentDriver.isShortened(body)
+            && !["(not granted)", "(frame not loaded yet)", "(the page holds ", "the rest of the page is hidden"].contains { body.contains($0) }
     }
 
     /// The blocks of one answer. `resourceURI(kind)` names a new resource (`snapshot/r<rev>` or `screenshot/<n>.png`).
@@ -70,8 +73,6 @@ nonisolated enum AgentBridgeFormat {
             var header = "\(tool == .find ? "find" : "snapshot") r\(snapshot.revision) \(snapshot.mode.rawValue)"
             if let base = snapshot.baseRevision { header += ", changes since r\(base)" }
             let isFull = snapshot.baseRevision == nil && tool == .read
-            // (2026-12-24) Said when it is so: all four agents looked at a list of 23 again to be sure that it was all of it.
-            if isFull, isComplete(snapshot) { header += ", complete (nothing folded or cut)" }
             if isFull, allowsResources, !inline, snapshot.text.count > inlineSnapshotLimit {
                 let uri = resourceURI("snapshot/r\(snapshot.revision)")
                 let resource = AgentBridgeResource(uri: uri, name: "Snapshot r\(snapshot.revision)", mimeType: "text/plain",
@@ -80,6 +81,8 @@ nonisolated enum AgentBridgeFormat {
                               + "\(uri) (read it with resources/read), or call read with a ref or inline: true."),
                         .resource(resource)]
             }
+            // (2026-12-24) Said when it is so: agents looked at a list of 23 again to be sure that it was all of it.
+            if isFull, isWhole(snapshot) { header += ", nothing folded or cut" }
             return [.text(header + "\n" + untrusted(snapshot.text))]
         case .screenshot(let shot):
             var text = "screenshot \(shot.pixelWidth)x\(shot.pixelHeight) px, \(shot.png.count) bytes"
