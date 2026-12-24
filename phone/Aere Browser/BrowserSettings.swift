@@ -36,7 +36,7 @@ struct BrowserSettings: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Clear website data?", isPresented: $isClearing, titleVisibility: .visible) {
                 Button("Clear", role: .destructive) { Task { await model.clearWebsiteData() } }
-            } message: { Text("You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone. Your Macs keep theirs.") }
+            } message: { Text("You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone. Your Macs keep theirs.").inBox() }
         }
     }
 }
@@ -95,7 +95,7 @@ struct HistoryList: View {
                 model.forgetHistory()
                 visits = []
             }
-        } message: { Text("Only on this iPhone. Your Macs keep theirs.") }
+        } message: { Text("Only on this iPhone. Your Macs keep theirs.").inBox() }
         .task(id: text) {
             let found = await model.browser.store.recent(text, profile: profile)
             if !Task.isCancelled { visits = found }

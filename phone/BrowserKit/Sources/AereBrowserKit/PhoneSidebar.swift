@@ -565,7 +565,11 @@ extension PhoneSidebar {
         spaces.removeAll { $0.id == id }
         let heir = spaces.first { $0.profile == space.profile } ?? spaces[0]
         for index in items.indices where items[index].space == id { items[index].space = heir.id }
-        if current == id { current = heir.id }
+        guard current == id else { return }
+        current = heir.id
+        // What the person was reading stays on the screen.
+        if let shown = self[space.selected], shown.space == heir.id || (shown.section == .favorite && shown.profile == heir.profile),
+           let index = spaces.firstIndex(where: { $0.id == heir.id }) { spaces[index].selected = shown.id }
     }
 
     /// Puts these in this order, each followed by what followed it before and isn't among them.

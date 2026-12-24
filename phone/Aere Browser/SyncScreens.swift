@@ -39,6 +39,6 @@ struct SyncSection: View {
                     isLeaving = false
                 }
             }
-        } message: { Text("Everything here stays, and so does everything on your Macs.") }
+        } message: { Text("Everything here stays, and so does everything on your Macs.").inBox() }
     }
 }

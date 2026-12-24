@@ -443,11 +443,17 @@ final class BrowserModel {
 
     /// The network says it is there a moment before it is.
     private func networkChanged() {
-        loadWaitingPages()
+        goOn()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
-            self?.loadWaitingPages()
+            self?.goOn()
         }
+    }
+
+    private func goOn() {
+        loadWaitingPages()
+        // (By itself it would try again a minute later.)
+        if network.currentPath.status == .satisfied, browser.sync.trouble == .offline, UIApplication.shared.applicationState == .active { browser.sync.wake() }
     }
 
     /// Deletes for good, on the Macs too.

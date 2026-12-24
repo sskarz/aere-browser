@@ -265,6 +265,21 @@ struct Dice: RandomNumberGenerator {
         #expect(!other.browser.sidebar.items.contains { $0.shownTitle == "News" || $0.shownTitle == "Board" }, "\(other.browser.sidebar.items.map(\.shownTitle))")
     }
 
+    @Test func aPageThatIsReadStaysWhenAMacDeletesItsSpace() {
+        var sidebar = PhoneSidebar()
+        sidebar.open(URL(string: "https://home.example/"), title: "Home")
+        let home = sidebar.current, work = PhoneSpace(id: UUID(), name: "Work", profile: sidebar.space.profile)
+        sidebar.putSpace(work)
+        sidebar.go(to: work.id)
+        let read = sidebar.open(URL(string: "https://read.example/"), title: "Read")
+        sidebar.removeSpace(work.id)
+        #expect(sidebar.current == home && sidebar.selected?.id == read && sidebar.isSound)
+        // Read on in another Space: nothing changes there.
+        sidebar.putSpace(work)
+        sidebar.removeSpace(work.id)
+        #expect(sidebar.selected?.id == read)
+    }
+
     /// "From Desk Mac", also when this phone was the last one to change something.
     @Test func theSpacesArentFromThisPhone() async {
         let phone = Device(cloudWithAMac(), "My iPhone")

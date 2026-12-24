@@ -98,7 +98,7 @@ private struct SpacesPage: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        FirstRunPage(content: run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, press: run.press, pressOther: run.pressOther) { below } instead: { EmptyView() }
+        FirstRunPage(content: run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, belowStays: true, press: run.press, pressOther: run.pressOther) { below } instead: { EmptyView() }
             .onChange(of: phase, initial: true) { _, phase in if phase == .active { run.active() } }
             .onChange(of: run.page) { _, page in if page == .done { done() } }
     }

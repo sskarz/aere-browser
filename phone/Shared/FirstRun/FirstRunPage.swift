@@ -40,6 +40,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     /// The second button works, also while the first one is busy.
     var canLeave = true
     var hidesDrawing = false
+    /// `below` has to be read before the button is pressed: it stands with that one, and only the words above it scroll.
+    var belowStays = false
     let press: () -> Void
     let pressOther: () -> Void
     @ViewBuilder var below: Below
@@ -154,7 +156,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
                         }
                         .padding(.top, 4)
                     }
-                    below.padding(.top, 6)
+                    if !belowStays { below.padding(.top, 6) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -190,6 +192,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     /// `keepsRoom`: a button stands at the same place on each page.
     private func buttons(keepsRoom: Bool) -> some View {
         VStack(spacing: 2) {
+            if belowStays { below.fixedSize(horizontal: false, vertical: true).padding(.vertical, 10).transition(.opacity) }
             if let button = text.button { Button(action: press) { Text(button).contentTransition(.opacity).frame(minHeight: 26) }.buttonStyle(.inkPrimary).disabled(isBusy).transition(.opacity) }
             if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).multilineTextAlignment(.center).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
         }

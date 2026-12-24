@@ -214,7 +214,7 @@ private struct Questions: ViewModifier {
                     Button("Log In") { page.logIn(text, password) }
                     Button("Cancel", role: .cancel) { page.answer(nil) }
                 }
-            } message: { Text($0.text) }
+            } message: { Text($0.text).inBox() }
             .inkButtons()
         }
         .onChange(of: page.question?.id) {
@@ -230,6 +230,11 @@ private struct Questions: ViewModifier {
 extension View {
     /// For what has a box on it: red letters are hard to read on its glass.
     func inkButtons() -> some View { tint(.ink) }
+}
+
+extension Text {
+    /// What such a box says: iOS's grey is weak on dark glass.
+    func inBox() -> Text { foregroundStyle(Color.ink) }
 }
 
 struct FileSheet: View {
