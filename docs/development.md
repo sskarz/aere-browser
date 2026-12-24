@@ -479,7 +479,7 @@ A Dev build uses CloudKit's Development database, a release the Production one: 
 1. Makes the profile: developer account ▸ Profiles ▸ +, *Developer ID* under Distribution, App ID `com.sanskarthapa.Aere-Browser`, the *Developer ID Application* certificate the build Mac signs with. It is a file to keep on the build Mac, not in the repository; it isn't secret, and it doesn't run out for many years.
 2. Deploys the schema, once a Dev build has synced (that makes the record type `AereRecord` in Development): [CloudKit console](https://icloud.developer.apple.com) ▸ CloudKit Database ▸ the container ▸ Deploy Schema Changes. **This can't be taken back**: what is in Production can grow, but not be removed. It should show one record type with one encrypted field, `payload`.
 
-A later release without `AERE_SYNC_PROFILE` hides Sync again for everyone. What is in people's iCloud stays there.
+A later release without the profile hides Sync again for everyone (what is in people's iCloud stays there), so a notarized build stops when `AERE_SYNC_PROFILE` isn't set. `AERE_SYNC_PROFILE=none` builds one without Sync on purpose. The owner's profile was made and the schema deployed on 2026-12-23; the build Mac has the file at `~/asc-keys/Aere_Browser_Developer_ID.provisionprofile`.
 
 ### Test slots (parallel E2E runs)
 

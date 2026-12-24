@@ -14,7 +14,8 @@
 # to ask its version (which shows nothing and touches no data).
 #
 # With AERE_SYNC_PROFILE=<Developer ID provisioning profile> the app gets Sync through iCloud (docs/development.md,
-# "Sync"). Without it there is no Sync in the release, whatever the source says.
+# "Sync"). Without it there is no Sync in the app, whatever the source says, and updating to it takes the Sync page away
+# from everyone who uses it. So a notarized build refuses to start without it; AERE_SYNC_PROFILE=none says it is meant.
 #
 # Versions: the marketing version (CFBundleShortVersionString) is the first line of the VERSION file (x.y.z, see
 # tools/bump-version.sh); the build number (CFBundleVersion) is `git rev-list --count HEAD` (+ 576 on the squashed public
@@ -48,6 +49,12 @@ if [[ "$IDENTITY" != "Developer ID Application:"* ]]; then
 fi
 
 SYNC_PROFILE="${AERE_SYNC_PROFILE:-}"
+if [[ -z "$SYNC_PROFILE" ]] && (( NOTARIZE )); then
+  echo "error: this release would have no Sync, and take it away from everyone who uses it." >&2
+  echo "       Set AERE_SYNC_PROFILE=<Developer ID provisioning profile> (docs/development.md, \"Sync\"), or AERE_SYNC_PROFILE=none to leave Sync out." >&2
+  exit 1
+fi
+[[ "$SYNC_PROFILE" != none ]] || SYNC_PROFILE=""
 if [[ -n "$SYNC_PROFILE" ]]; then
   [[ -f "$SYNC_PROFILE" ]] || { echo "error: AERE_SYNC_PROFILE: no file at $SYNC_PROFILE" >&2; exit 1; }
   [[ "$IDENTITY" == "Developer ID Application:"* ]] || { echo "error: a release with Sync needs a Developer ID Application identity" >&2; exit 1; }
