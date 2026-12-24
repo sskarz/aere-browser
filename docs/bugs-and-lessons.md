@@ -6432,3 +6432,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `WebKitTab.stopLoading`, `allowedLoadWaitsSince`, `didStartProvisionalNavigation`, `forgetStopIfNothingLoads`.
 - **Fix / Mitigation:** A stop in that moment waits for the start and stops the load there. If no start comes within 2 s, WebKit is told to stop then. The end of the page before no longer makes Aere forget a stop. Known limit, as before: a stop while a redirect to another site changes the web process can still be lost, and no callback marks that moment. Lesson: a test that fails now and then can be right about the app; compare the logs of a passing and a failing run before listing it.
 - **Verification:** The same test, now also stopping 0, 2, 5, 10, 20 and 50 ms after the attempt began.
+
+### 2378. Reload did nothing in a new tab whose first page was stopped (2026-12-23)
+- **Area:** Reload (⌘R), Stop
+- **Symptom:** New tab, a slow address, ⌘., then ⌘R: no request, a white page, though the address and the Reload button were there. Found by hand while testing #2377.
+- **Root Cause:** Nothing had arrived in that tab, so `WKWebView.reload()` has nothing to reload.
+- **Files / Symbols:** `WebKitTab.reload`.
+- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
+- **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.

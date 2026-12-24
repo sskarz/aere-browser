@@ -408,6 +408,13 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
                 XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, "\(delay) ms")
             }
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), httpRequestsBefore)
+
+            // Reload in a tab whose first page was stopped asks for that page again.
+            let again = stopped[0].tab
+            again.reload()
+            let reloads = await waitUntil(timeout: 5) { again.state.isLoading && self.navigation(of: again).events.last == "start" }
+            XCTAssertTrue(reloads, navigation(of: again).events.joined(separator: " | "))
+            again.stopLoading()
         }
     }
 
