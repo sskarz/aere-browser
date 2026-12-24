@@ -2235,7 +2235,7 @@ final class AgentPaneChat {
     }
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
-    static let aereNoteSource = "Aere · thread updates"
+    static let aereNoteSource = RemoteEntry.threadUpdates
     /// (Review) Who an ask_person answer comes from: Aere relays what the person picked on the card (the labels are the
     /// agent's own words, so it isn't written as the person's message, and it doesn't count as the person writing).
     static let aereAnswerSource = "Aere · your question"
@@ -2247,7 +2247,7 @@ final class AgentPaneChat {
     /// Who the person's answers to Codex's own questions come from (`AgentChatEvent.asked`). Codex gets them in the form its
     /// own app writes; the chat keeps them as people read them, for the coordinator's tools. The transcript leaves the
     /// message out: "You answered Codex" says it.
-    static let codexAnswerSource = "Aere · answers on the question card"
+    static let codexAnswerSource = RemoteEntry.cardAnswers
 
     /// (Codex's questions) What a question card says already: the agent's own questions, and the answers sent to it.
     static func isShownByCard(_ entry: AgentPaneEntry) -> Bool { entry.isOnCard || entry.from == codexAnswerSource }

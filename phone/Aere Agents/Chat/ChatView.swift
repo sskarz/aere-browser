@@ -21,7 +21,7 @@ struct ChatView: View {
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
     private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
 
-    private var entries: [RemoteEntry] { shown?.entries.filter { $0.isOnCard != true } ?? [] }
+    private var entries: [RemoteEntry] { PhoneText.shown(shown?.entries ?? []) }
 
     private static let all = "all", place = "place"
     /// How far down the reader was when earlier messages came in above. `number`: the same place may be meant twice.
@@ -30,7 +30,9 @@ struct ChatView: View {
     @State private var seen = Seen()
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
-        var top: CGFloat = 0
+        var top: CGFloat = 0, bottom: CGFloat = 0
+        /// Where the page ends.
+        var end: CGFloat = 0
         /// The first message there was when the page last changed its size.
         var first: Int?
     }
@@ -62,6 +64,7 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                        seen.end = new.maxY
                         // While it only scrolls nothing came, or it isn't laid out yet.
                         if seen.first != nil, new.height == old.height { return }
                         // Asked here: `onChange` of the messages comes only after this.
@@ -71,11 +74,16 @@ struct ChatView: View {
                         place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.top = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    seen.top = $0.minY
+                    seen.bottom = $0.maxY
+                }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+                // A question comes in below: to it, unless the person reads further up.
+                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // The line broke: said at the end, which the box and the keyboard may cover.
                 .onChange(of: link.troubleText != nil) { if link.troubleText != nil { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // Sent from further up: to the new message.
@@ -169,6 +177,8 @@ private struct WriteBox: View {
             BackMark(height: tall)
             TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
+                // Above and below the line too.
+                .contentShape(.rect).onTapGesture { isWriting = true }
             Button {
                 send(draft)
                 draft = ""

@@ -93,7 +93,7 @@ private struct ThreadsList: View {
             .motion(value: project.threads.map { $0.group + $0.id.uuidString })
         }
         // The bar's Back leads out of the project: from here that is one page too far.
-        .safeAreaInset(edge: .bottom, spacing: 0) { FloatingBar { Button { toChat() } label: { BarMark(symbol: "chevron.left") }.buttonStyle(.plain).accessibilityLabel("Back to the chat"); Spacer() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { BackBar(says: "Back to the chat", action: toChat) }
         .onPaper()
     }
 
@@ -110,7 +110,7 @@ private struct ThreadsList: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text([thread.label, thread.title].compactMap { $0 }.joined(separator: ", ")).bold().multilineTextAlignment(.leading)
                     Spacer()
-                    if let since = thread.since { Text(since, format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.caption).soft() }
+                    if let since = thread.since { Text(PhoneText.ago(since)).font(.caption).soft() }
                     if thread.isUnseen == true { Circle().fill(Color.signal).frame(width: 8, height: 8).accessibilityLabel("New") }
                 }
                 if !thread.line.isEmpty { Text(thread.line).font(.subheadline).soft().lineLimit(2).multilineTextAlignment(.leading) }
@@ -119,5 +119,7 @@ private struct ThreadsList: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // A row that goes to another group is a new one: the same one moved there with its old words.
+        .id(thread.group + thread.id.uuidString)
     }
 }
