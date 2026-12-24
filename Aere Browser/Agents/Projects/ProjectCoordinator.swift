@@ -493,6 +493,7 @@ enum ProjectCoordinator {
         case "search": "Search files"
         case "fetch": "Fetch from the web"
         case "mcp": "Use tools"
+        case RemoteHostCard.planKind: "Approve its plan"
         case memoryRule: "Use the project’s memory"
         case "", "other": "Other actions"
         default: kind.prefix(1).uppercased() + kind.dropFirst()
@@ -638,7 +639,7 @@ enum ProjectCoordinator {
         let prefix = thread.projectKey.uuidString + "|"
         // (Away mode) A new question notifies at once while Aere is in the background; an answered one's goes.
         for request in thread.permissionQueue {
-            ProjectInbox.questionWaiting(thread, requestID: request.id, what: request.toolCall.title)
+            ProjectInbox.questionWaiting(thread, requestID: request.id, what: AgentPanePlanText.asked(request.toolCall))
         }
         for key in ProjectInbox.notifiedQuestions(of: thread) where !waiting.contains(key) {
             ProjectInbox.questionDone(thread, requestID: String(key.dropFirst(prefix.count)))
@@ -674,7 +675,7 @@ enum ProjectCoordinator {
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: needsYouTool(request.toolCall),
-                toolKind: request.toolCall.kind,
+                toolKind: request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
@@ -687,7 +688,9 @@ enum ProjectCoordinator {
     /// ("Run commands: “Wants to …”").
     static func needsYouTool(_ call: AgentChatToolCall) -> String {
         if let summary = AgentPanePermissionText.aereSummary(call) { return AgentAttentionCaption.singleLine(summary, limit: 200) }
-        let raw = AgentAttentionCaption.singleLine(call.title, limit: 196)
+        // (Plan card) The plan itself is on the thread's own card.
+        if let plan = call.plan, AgentPanePlanText.title(plan) == nil { return "Wants to show you its plan" }
+        let raw = AgentAttentionCaption.singleLine(call.plan.flatMap { AgentPanePlanText.title($0, limit: 160) } ?? call.title, limit: 196)
         return raw.lowercased().hasPrefix("wants to") ? "“\(raw)”" : raw
     }
 
@@ -742,7 +745,7 @@ enum ProjectCoordinator {
     static func answer(_ answer: Answer, thread key: UUID, requestID: String) -> Bool {
         guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
               let request = thread.permissionQueue.first(where: { $0.id == requestID }),
-              thread.pendingPermission?.id == requestID else { return false }
+              thread.pendingPermission?.id == requestID, request.toolCall.plan == nil || answer == .deny else { return false }
         // (Review) Exactly what was pressed: Allow once never picks the agent's allow-always. (PR 97 review) Always
         // allow in this project answers allow once too: the project-wide rule is Aere's alone, so it can be taken back.
         let wanted: [String] = switch answer {
@@ -950,6 +953,14 @@ enum ProjectCoordinator {
         return project.folders.first { AgentWorkplaceMemory.isFolder($0.path) }.map { .sameFolder($0.url) }
     }
 
+    /// (2026-12-24) The project whose coordinator chat `key` is, open or saved; nil: a thread's, or none.
+    static func projectCoordinated(by key: UUID) -> UUID? {
+        if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) {
+            return chat.isCoordinator ? chat.projectSpaceID : nil
+        }
+        return ProjectChatStore.record(key).flatMap { $0.role == .coordinator ? $0.projectID : nil }
+    }
+
     static func resetForTests() {
         permissionCards = [:]
         answers = [:]
@@ -973,11 +984,16 @@ enum ProjectMessageGuard {
     private static var received: [UUID: [Date]] = [:]
     private static var last: [String: String] = [:]
     private static var exchanges: [UUID: Int] = [:]
+    /// (2026-12-24) Messages between two projects' coordinators, both ways together, since the person last wrote in either.
+    private static var across: [Set<UUID>: Int] = [:]
 
     enum Verdict: Equatable { case ok, duplicate, tooMany(String), stopped }
 
-    static func check(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, now: Date = Date()) -> Verdict {
+    static func check(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
+                      now: Date = Date()) -> Verdict {
         if last["\(sender.projectKey)>\(target)"] == text { return .duplicate }
+        // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
+        if let otherProject, exchanges(between: project, and: otherProject) >= maxExchanges { return .stopped }
         if !sender.isCoordinator, (exchanges[project] ?? 0) >= maxExchanges { return .stopped }
         let recent = { (list: [Date]?) in (list ?? []).filter { now.timeIntervalSince($0) < 60 }.count }
         if recent(sent[sender.projectKey]) >= perMinute { return .tooMany("you've sent \(perMinute) messages in the last minute") }
@@ -985,7 +1001,9 @@ enum ProjectMessageGuard {
         return .ok
     }
 
-    static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, now: Date = Date()) {
+    static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
+                       now: Date = Date()) {
+        if let otherProject { across[[project, otherProject], default: 0] += 1 }
         last["\(sender.projectKey)>\(target)"] = text
         sent[sender.projectKey, default: []].append(now)
         received[target, default: []].append(now)
@@ -995,6 +1013,7 @@ enum ProjectMessageGuard {
     }
 
     static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
+    static func exchanges(between project: UUID, and other: UUID) -> Int { across[[project, other]] ?? 0 }
 
     /// A message that didn't get through may be sent again (it still counted against the limits).
     static func forgetLast(from sender: AgentPaneChat, to target: UUID) { last["\(sender.projectKey)>\(target)"] = nil }
@@ -1022,6 +1041,7 @@ enum ProjectMessageGuard {
     /// The person wrote in one of the project's chats: threads may talk again.
     static func personWrote(in project: UUID) {
         exchanges[project] = 0
+        across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
     }
 
@@ -1030,6 +1050,7 @@ enum ProjectMessageGuard {
         received = [:]
         last = [:]
         exchanges = [:]
+        across = [:]
         reports = [:]
         lastReport = [:]
         perMinute = 3

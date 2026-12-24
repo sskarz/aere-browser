@@ -673,6 +673,8 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     let header = NSButton(title: "", target: nil, action: nil)
     private let spinner = AgentPaneSpinnerView(frame: .zero)
     private let body = AgentPaneTextBlockView()
+    /// (Plan card) The plan the step asked to approve, drawn like an answer above the rest.
+    private var planView: AgentPaneMarkdownView?
     private(set) var isExpanded = false
     var onHeightChange: (() -> Void)?
     /// The person opened (true) or folded (false) this step.
@@ -680,7 +682,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     var style = AgentPaneStyle.side { didSet { if style.kind != oldValue.kind { apply() } } }
     static let headerHeight: CGFloat = 22
     /// The open step's text (tests).
-    var bodyText: String { body.isHidden ? "" : body.string }
+    var bodyText: String { body.isHidden ? "" : (planView.map { $0.renderedText + "\n" } ?? "") + body.string }
 
     init(call: AgentChatToolCall, identifier: String) {
         self.call = call
@@ -706,7 +708,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     }
 
     private var hasDetails: Bool {
-        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty || literal != nil
+        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty || literal != nil || call.plan != nil
     }
 
     /// The call as the agent sent it, when the sentence doesn't already say it (shown first in the details; worked
@@ -718,7 +720,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         // (Friendly steps, 2026-12-16) Any other call reads as a sentence ("Showed free disk space"); a command's own
         // text follows faint, and the call as sent is in the details.
         let aereLine = AgentPanePermissionText.stepLine(call)
-        literal = aereLine == nil ? AgentPaneToolText.literal(for: call) : nil
+        literal = aereLine == nil && call.plan == nil ? AgentPaneToolText.literal(for: call) : nil
         let title = NSMutableAttributedString()
         let failedColor = AereTheme.Swatch.accent.nsColor
         // Grey, like the line that opens the steps.
@@ -730,12 +732,12 @@ final class AgentPaneToolStepView: FlippedDrawnView {
             ]))
             title.append(NSAttributedString(string: AgentAttentionCaption.singleLine(aereLine, limit: 160), attributes: [
                 .font: AereTheme.nsBodyFont(size: size),
-                .foregroundColor: call.status == .failed ? failedColor : ink,
+                .foregroundColor: call.isFailure ? failedColor : ink,
             ]))
         } else {
             title.append(NSAttributedString(string: AgentPaneToolText.line(for: call), attributes: [
                 .font: AereTheme.nsBodyFont(size: size),
-                .foregroundColor: call.status == .failed ? failedColor : ink,
+                .foregroundColor: call.isFailure ? failedColor : ink,
             ]))
             // A command Aere read itself follows its sentence, faint (the agent's own words need no subtitle).
             if call.kind == "execute", call.summary == nil, let command = literal {
@@ -751,9 +753,28 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.setAccessibilityLabel(title.string.trimmingCharacters(in: .whitespaces))
         header.setAccessibilityValue(call.status.rawValue)
         spinner.isHidden = !(call.status == .inProgress || call.status == .pending)
-        if isExpanded { body.show(details()) }
+        if isExpanded { showDetails() }
         needsDisplay = true
         needsLayout = true
+    }
+
+    private func showDetails() {
+        body.show(details())
+        guard let plan = call.plan else {
+            planView?.removeFromSuperview()
+            planView = nil
+            return
+        }
+        let view = planView ?? AgentPaneMarkdownView(frame: .zero)
+        view.showsAll = true
+        if planView == nil {
+            planView = view
+            view.onOpenLink = { [weak self] url in self?.body.onOpenLink?(url) }
+            addSubview(view)
+        }
+        view.style = style
+        view.show(AgentPaneChat.displayText(plan))
+        view.isHidden = !isExpanded
     }
 
     /// Input, output and file changes as mono text (a diff's lines in red / green).
@@ -772,7 +793,10 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         // (Security review N5, SEC-E3) Only when the input's command is exactly the one shown above: a command longer than
         // the title's 300 characters (or an input that isn't whole JSON) keeps its Input, which says when it is cut itself.
         let inputRepeatsCommand = call.kind == "execute" && literal.map { AgentPaneToolText.inputRepeats($0, detail: call.detail) } == true
-        if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
+        if call.plan != nil {
+            let rest = AgentPanePlanText.rest(call)
+            if !rest.isEmpty { add("Input", rest) }
+        } else if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
             add("Input", AgentPaneToolText.shownInput(detail, limit: AgentPaneActivityRow.maxPartLength * 2))
         }
         if let output = call.output.map(AgentPaneToolText.withoutFences), !output.isEmpty {
@@ -804,15 +828,21 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         guard open != isExpanded, !open || hasDetails else { return }
         isExpanded = open
         body.isHidden = !isExpanded
-        if isExpanded { body.show(details()) }
+        planView?.isHidden = !isExpanded
+        if isExpanded { showDetails() }
         header.setAccessibilityValue(isExpanded ? "expanded" : call.status.rawValue)
         needsLayout = true
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         var h = Self.headerHeight
-        if isExpanded { h += 4 + body.height(forWidth: width - 22) + 10 }
+        if isExpanded { h += 4 + planHeight(width - 22) + body.height(forWidth: width - 22) + 10 }
         return h
+    }
+
+    /// The plan and the space under it.
+    private func planHeight(_ width: CGFloat) -> CGFloat {
+        planView.map { $0.height(forWidth: width) + (body.string.isEmpty ? 0 : style.blockGap) } ?? 0
     }
 
     override func layout() {
@@ -821,7 +851,9 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.frame = NSRect(x: 0, y: 2, width: bounds.width - spin, height: 18)
         spinner.frame = NSRect(x: bounds.width - 14, y: 5, width: 12, height: 12)
         if isExpanded {
-            body.frame = NSRect(x: 10, y: Self.headerHeight + 6, width: bounds.width - 22, height: body.height(forWidth: bounds.width - 22))
+            let width = bounds.width - 22, top = Self.headerHeight + 6, plan = planHeight(width)
+            planView?.frame = NSRect(x: 10, y: top, width: width, height: planView?.height(forWidth: width) ?? 0)
+            body.frame = NSRect(x: 10, y: top + plan, width: width, height: body.height(forWidth: width))
         }
         needsDisplay = true
     }
@@ -1049,12 +1081,15 @@ final class AgentPaneActivityRow: AgentPaneRowView {
             case .pending: mark = "○"
             case .inProgress: mark = "▸"
             case .completed: mark = "✓"
-            case .failed: mark = "✗"
+            case .failed: mark = call.isFailure ? "✗" : "–"
             }
             let kind = call.kind.isEmpty ? "tool" : call.kind
             // (Friendly steps) VoiceOver reads the step's sentence, then the call as sent.
             let literal = AgentPaneToolText.literal(for: call).map { "  (\($0))" } ?? ""
             lines.append("\(mark) \(AgentPaneToolText.line(for: call))\(literal)")
+            if let plan = call.plan {
+                lines.append("    plan: " + AgentAttentionCaption.singleLine(plan, limit: maxPartLength))
+            }
             if let detail = call.detail, !detail.isEmpty {
                 lines.append("    in:  " + AgentAttentionCaption.singleLine(detail, limit: maxPartLength))
             }
@@ -1123,12 +1158,12 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         ctx.addLine(to: CGPoint(x: trailX, y: bottom))
         ctx.strokePath()
         // A dot by a step that runs (a red ring) or failed (red).
-        for step in steps where step.call.status != .completed {
+        for step in steps where step.call.isFailure || [.pending, .inProgress].contains(step.call.status) {
             let center = CGPoint(x: trailX, y: details.frame.minY + step.frame.minY + 11)
             let dot = CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
             ctx.setFillColor(style.ground.cgColor(dark: dark))
             ctx.fillEllipse(in: dot)
-            if step.call.status == .failed {
+            if step.call.isFailure {
                 ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
                 ctx.fillEllipse(in: dot.insetBy(dx: 0.5, dy: 0.5))
             } else {

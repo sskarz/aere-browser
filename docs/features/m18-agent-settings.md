@@ -2,7 +2,7 @@
 
 > **Superseded in part (Agents redesign PR 1, 2026-12-14):** the page is now four blocks (Your agents · Your own keys · What agents can do · More). "Agent programs on this Mac", Developer tools (the console capture switch), "Other AI services", "Show advanced settings" and Cursor are gone. See `docs/features/agents-redesign.md`.
 
-Plan: `docs/features/m18-agents-plan.md` Phase 4. Groundwork: `docs/features/m18-agents-groundwork.md`. Lessons #1500–#1524. E2E slot 4,
+Groundwork: `docs/features/m18-agents-groundwork.md`. Lessons #1500–#1524. E2E slot 4,
 class `AgentSettingsE2ETests`.
 
 ## File split between the two streams
@@ -189,7 +189,7 @@ Same shape as `KeychainPasswordStore`: private serial queue, login keychain (`kS
 
 ### Unverified against the live services (no real accounts were used)
 
-- ChatGPT: client id `dynamic_agent_client` (from the plan), the `auth.openai.com` authorize / token endpoints, the scope list, the extra `id_token_add_organizations` parameter and the redirect port 1455 (the port OpenAI's own CLI uses; its client registration decides what is accepted). All are in `AgentChatGPTConfig.live`; change them there only.
+- ChatGPT: client id `dynamic_agent_client` (from the 2026-12-10 plan, in Git), the `auth.openai.com` authorize / token endpoints, the scope list, the extra `id_token_add_organizations` parameter and the redirect port 1455 (the port OpenAI's own CLI uses; its client registration decides what is accepted). All are in `AgentChatGPTConfig.live`; change them there only.
 - OpenRouter: the docs show `limit` / `expires_at` on the code-creation endpoint (`POST /auth/keys/code`, management key); that the consent page honours them on its URL is unconfirmed. If ignored, the user sets them on OpenRouter's page and the key is simply unlimited by Aere; `metadata.limit` then overstates it. Check before shipping.
 - Claude has no sign-in; Copilot is a note only.
 

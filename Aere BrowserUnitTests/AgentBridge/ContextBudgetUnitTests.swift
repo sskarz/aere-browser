@@ -19,13 +19,18 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
     enum Budget {
         // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom. (2026-12-18) Raised from
         // 1,350 for `resolve_thread` (≈ 185): Sanskar asked for the coordinator to resolve threads, as in Claude Projects.
-        static let coordinatorTools = 1_550
+        // (2026-12-24) Raised from 1,550 for `message_thread`'s `project` (≈ 40): coordinators write to each other, as in
+        // Claude Projects, without a tool of its own. Threads' list is unchanged, byte for byte.
+        static let coordinatorTools = 1_600
         static let threadTools = 850
         static let askTool = 300
         /// (Project memory, 2026-12-17) Raised from 250: the role now has one fixed sentence asking for `view /memories`
         /// (the index comes as a tool result instead of being put into a prompt). Raised to 310 after the Claude Code
         /// play-test: the sentence now names the tool against the harness's own memory files (tool search had hidden it).
         static let roleInstructions = 310
+        /// (Play-test 2026-12-24) And for a coordinator one sentence (≈ 40) that names `message_thread` against the harness's own
+        /// tools for other sessions: Claude Code took those for "ask the Website project's coordinator".
+        static let coordinatorRole = 340
         /// (Project memory) The one `memory` tool both roles have.
         static let memoryTool = 300
         static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters
@@ -43,7 +48,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         return AgentMCPTools.estimatedTokens(object).tokens
     }
 
-    private func projectTools(_ names: [String]) -> [[String: Any]] { names.map(ProjectMCPTools.definition) }
+    private func projectTools(_ names: [String], coordinator: Bool = false) -> [[String: Any]] {
+        names.map { ProjectMCPTools.definition($0, forCoordinator: coordinator) }
+    }
 
     /// What a project chat is offered (`ProjectMCPTools.names(for:)`): its role's tools, then memory, then ask_person
     /// for agents without their own question tool.
@@ -66,7 +73,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
     func testWireBytesAreSortedAndTheSameEveryTime() throws {
         let roles: [(String, [[String: Any]])] = [
             ("plain", AgentMCPTools.definitions() + artifactTools()),
-            ("coordinator", AgentMCPTools.definitions() + projectTools(coordinatorNames) + artifactTools()),
+            ("coordinator", AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
             ("thread", AgentMCPTools.definitions() + projectTools(threadNames(ask: true)) + artifactTools(thread: true)),
         ]
         for (role, tools) in roles {
@@ -76,7 +83,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             XCTAssertEqual(line, try canonical(line), "\(role): keys go out sorted, so every launch sends the same bytes")
             // Built again from scratch (new dictionaries): the same bytes.
             let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": AgentMCPTools.definitions()
-                + (role == "plain" ? [] : projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true)))
+                + (role == "plain" ? [] : projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true),
+                                                     coordinator: role == "coordinator"))
                 + artifactTools(thread: role == "thread")]]
             var second = AgentBridgeWire.line(again)
             if second.last == 0x0A { second.removeLast() }
@@ -99,7 +107,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
     }
 
     func testProjectLayerStaysWithinBudget() {
-        let coordinator = tokens(projectTools(ProjectMCPTools.coordinatorTools))
+        let coordinator = tokens(projectTools(ProjectMCPTools.coordinatorTools, coordinator: true))
         let thread = tokens(projectTools(ProjectMCPTools.threadTools))
         let ask = tokens(projectTools([ProjectMCPTools.askTool]))
         let memory = tokens(projectTools([ProjectMemoryTool.name]))
@@ -120,13 +128,15 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(coordinator, Budget.coordinatorTools)
         XCTAssertLessThanOrEqual(thread, Budget.threadTools)
         XCTAssertLessThanOrEqual(ask, Budget.askTool)
-        XCTAssertLessThanOrEqual(coordinatorRole, Budget.roleInstructions)
+        XCTAssertLessThanOrEqual(coordinatorRole, Budget.coordinatorRole)
         XCTAssertLessThanOrEqual(threadRole, Budget.roleInstructions)
 
         // The routing rule is said once per tool list (message_thread, which both roles have), not in every description.
-        for names in [ProjectMCPTools.coordinatorTools, ProjectMCPTools.threadTools] {
-            let descriptions = projectTools(names).compactMap { $0["description"] as? String }
+        for (names, isCoordinator) in [(ProjectMCPTools.coordinatorTools, true), (ProjectMCPTools.threadTools, false)] {
+            let descriptions = projectTools(names, coordinator: isCoordinator).compactMap { $0["description"] as? String }
             XCTAssertEqual(descriptions.filter { $0.contains(ProjectMCPTools.routing) }.count, 1, "\(names)")
+            // (2026-12-24) Only a coordinator hears of other projects, once: threads can't write to them.
+            XCTAssertEqual(descriptions.filter { $0.contains(ProjectMCPTools.otherProjects) }.count, isCoordinator ? 1 : 0, "\(names)")
         }
 
         // The skill's description is loaded in every session of that agent, in Aere or not.
@@ -157,7 +167,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             ("plain", base, AgentMCPTools.definitions() + artifactTools()),
             // Claude Code has its own question tool, so no ask_person (`ProjectMCPTools.hasOwnQuestionTool`).
             ("coordinator", ProjectMCPTools.coordinatorRole + "\n\n" + base,
-             AgentMCPTools.definitions() + projectTools(coordinatorNames) + artifactTools()),
+             AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
             ("thread", ProjectMCPTools.threadRole + "\n\n" + base,
              AgentMCPTools.definitions() + projectTools(threadNames(ask: false)) + artifactTools(thread: true)),
         ]

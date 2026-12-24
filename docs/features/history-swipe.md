@@ -97,6 +97,18 @@ each scenario prints a `PLAYTEST <name>: PASS / FAIL / SKIP` line. Google Maps (
 wheel event (it zooms on the vertical wheel and doesn't pan sideways), so a sideways swipe there goes back, as Safari's
 own swipe does.
 
+## What going back restores
+Back and forward show the same live page from WebKit's back-forward cache: no request, no new parse, `pageshow` with
+`persisted = true`, JavaScript state kept. Aere adds no cache of its own; it would only cost memory. Measured 2026-12-11: 26 ms
+on local pages, 58 to 96 ms on Wikipedia, MDN and Apple, 361 ms on Google's results, all from the cache.
+
+A page loads again when WebKit refuses to keep it (`Cache-Control: no-store`, an `unload` handler, an open connection), when it was
+dropped for memory, or after its tab slept (only the list of addresses survives, through `interactionState`).
+Test: `BrowserShellE2ETests.testBackAndForwardRestoreTheLivePageFromTheBackForwardCache`.
+
+Page hosts stay on whole points (`NSView.swipeAligned`): WebKit's own swipe, still used in some places, slides in a blank page when
+the web view's width is fractional (#1760).
+
 ## Demo
 [`docs/media/history-swipe/ink-nudge.mp4`](../media/history-swipe/ink-nudge.mp4) (10.6 s): back, forward, a short swipe
 let go, then back again at quarter speed. Recorded from the real app with invented local pages:

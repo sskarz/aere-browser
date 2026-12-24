@@ -2,7 +2,7 @@
 //  MiniplayerPointer.swift
 //  Aere Browser
 //
-//  (PiP build 2026-12-08, lessons #964–#969; docs/features/pip-zen-2026-12-08.md "Build") What makes the floating
+//  (PiP build 2026-12-08, lessons #964–#969; docs/features/miniplayer.md) What makes the floating
 //  miniplayer answer two-finger gestures on first contact and hide the pointer the way Arc's picture in picture does:
 //
 //  - `MiniplayerEventRouter`: an app-local event monitor, installed only while the panel is shown. A scroll, pinch,

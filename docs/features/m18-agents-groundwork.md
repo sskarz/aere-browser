@@ -1,6 +1,6 @@
 # M18 Phase 0: agent groundwork (2026-12-10)
 
-Phase 0 of M18 "Agentic browsing" (plan: `docs/features/m18-agents-plan.md`). It builds nothing a user can use yet: it
+Phase 0 of M18 "Agentic browsing". It builds nothing a user can use yet: it
 makes the shared skeleton and the hooks in shared files so the four area teams (driver, sessions and safety, bridge,
 settings and credentials) can work in their own folders without editing each other's files or the Lead's.
 
@@ -8,6 +8,17 @@ settings and credentials) can work in their own folders without editing each oth
 off nothing of Agents runs: no socket, no page scripts, no timers, no work in observers. Every hook below is a closure
 that is nil until an area sets it, and every hook first checks that the tab is agent-controlled
 (`TabWebState.agentControl != nil`), so ordinary tabs take exactly the old paths.
+
+## Owner decisions (2026-12-10)
+
+1. **Separate module.** Agents are apart from the on-device AI (M16): their own Settings page, off by default. "Nothing leaves the Mac" holds for `Features/AI/`, not for agents, which say on screen which provider they send to.
+2. **Logged out by default.** Agent tabs use the Agent profile. "Let agents use my signed-in sessions" is off, asks for consent when it is turned on, and each site still needs its own grant.
+3. **Console capture is allowed, within limits:** only in agent tabs, in memory only (200 entries / 64 KB a tab), and its script goes when the tab leaves agent control.
+4. **Not for now:** mods ([research](../research/mods-2026-12-10.md)), agent-made extensions, use of the whole Mac.
+
+(A fourth decision of that day, Gemini by API key only and never `agy`, was replaced later: Antigravity runs through `agy acp` with its own Google sign-in, see `m18-agent-pane.md`; the terms are in `agent-sign-in-sheet-2026-12-16.md`.)
+
+**Risks that stay:** prompt injection is made harder (grants come only from the UI, page text is marked as untrusted, hard blocks), not solved; private WebKit calls are guarded with public fallbacks; a background agent window fails `document.hasFocus()`; providers' terms can change.
 
 ## What was added
 

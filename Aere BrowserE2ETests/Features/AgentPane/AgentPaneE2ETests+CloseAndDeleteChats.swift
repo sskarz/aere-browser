@@ -500,6 +500,143 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(AgentDeleteQueue.load().isEmpty)
     }
 
+    // MARK: Opened again right after a launch (2026-12-24)
+
+    /// A saved chat, as after a relaunch: the pane was never opened, and Aere still looks for the agents. The Tabs side shows.
+    private func savedChatAfterARelaunch(_ rig: PaneRig, _ controller: BrowserWindowController, _ window: NSWindow,
+                                         _ text: String) async throws -> (ProjectSectionModel.ChatRow, String) {
+        rig.launcher.historyByKind[.claude] = []
+        plainAgentsSide(controller)
+        let (_, sessionID) = try await talkedInChat(controller, window, text)
+        // Its agent sends the conversation when it is opened again: a chat with nothing in it shows the new chat box.
+        rig.launcher.replay[sessionID] = [(user: text, agent: "Here is a plan.")]
+        let panes = controller.agentPaneController
+        panes.close(animated: false)
+        panes.forgetChoicesForTests()
+        controller.setProjectSide(.tabs)
+        rig.launcher.holdsChoices = true
+        let saved = try XCTUnwrap(AgentPaneRecentChats.load().first { $0.sessionID == sessionID })
+        return (.init(id: .recent(saved), kind: .claude, title: text, at: Date(), needsYou: false, isSelected: false), sessionID)
+    }
+
+    /// An older chat clicked before the agents are known opened an empty new chat: the click was dropped.
+    func testAnOlderChatClickedRightAfterALaunchOpensOnceTheAgentsAreKnown() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
+        let panes = controller.agentPaneController
+        let starts = panes.autoStarts
+        controller.openSidebarChat(row)
+        window.layoutIfNeeded()
+        let pane = try paneView(controller)
+        XCTAssertNil(panes.chat)
+        XCTAssertEqual(panes.chatOnItsWay?.sessionID, sessionID)
+        XCTAssertEqual(pane.titleLabel.stringValue, "Plan my trip", "its page is up at once")
+        XCTAssertTrue(pane.empty.isHidden, "not the new chat box")
+        XCTAssertTrue(pane.recentList.isHidden)
+        XCTAssertFalse(pane.composerCard.isHidden, "the message box is where it stays")
+        XCTAssertTrue(window.firstResponder === pane.composer, "typing goes to it at once")
+        XCTAssertTrue(try chatRow(controller, "Plan my trip").isSelected, "its row is lit")
+        let box = pane.composerCard.frame
+        pane.composer.insertText("and the hotel", replacementRange: NSRange(location: 0, length: 0))
+
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        window.layoutIfNeeded()
+        XCTAssertEqual(panes.chat?.agentSessionID, sessionID)
+        XCTAssertNil(panes.chatOnItsWay)
+        XCTAssertEqual(panes.autoStarts, starts, "no new chat started in its place")
+        XCTAssertEqual(pane.composer.string, "and the hotel", "what was typed for it meanwhile goes with it")
+        XCTAssertEqual(pane.composerCard.frame.minX, box.minX, accuracy: 0.5)
+        XCTAssertEqual(pane.composerCard.frame.maxY, box.maxY, accuracy: 0.5)
+        XCTAssertTrue(window.firstResponder === pane.composer, "and typing goes on in it")
+    }
+
+    /// The person went on typing somewhere else before the agents were known: the chat opens, the keyboard stays there.
+    func testAChatOnItsWayLeavesTheKeyboardWhereItWentMeanwhile() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
+        let panes = controller.agentPaneController
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        let elsewhere = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        try XCTUnwrap(window.contentView).addSubview(elsewhere)
+        defer { elsewhere.removeFromSuperview() }
+        XCTAssertTrue(window.makeFirstResponder(elsewhere))
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.agentSessionID, sessionID)
+        XCTAssertTrue(window.firstResponder === elsewhere)
+    }
+
+    /// Something else picked meanwhile goes first, and an agent that turns out not to be set up is said, not dropped.
+    func testAnOlderChatOnItsWayGivesWayToANewOneAndSaysWhenItsAgentIsGone() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
+        let panes = controller.agentPaneController
+        controller.openSidebarChat(row)
+        panes.forgetChatOnItsWay("another")
+        XCTAssertNotNil(panes.chatOnItsWay)
+        controller.newPlainChat()
+        XCTAssertNil(panes.chatOnItsWay)
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.isNewChat, true, "the new chat that was asked for")
+        XCTAssertNotEqual(panes.chat?.agentSessionID, sessionID)
+
+        // Its agent isn't on this Mac any more.
+        panes.close(animated: false)
+        panes.forgetChoicesForTests()
+        rig.launcher.holdsChoices = true
+        rig.launcher.choiceList.removeAll { $0.kind == .claude }
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 5) { panes.chatOnItsWay == nil }
+        XCTAssertNil(panes.chatOnItsWay)
+        let said = controller.rootView.pageNotice.message ?? ""
+        XCTAssertTrue(said.contains("isn't set up on this Mac"), said)
+
+        // Closed while it waits: it doesn't open after all.
+        panes.close(animated: false)
+        panes.forgetChoicesForTests()
+        rig.launcher.holdsChoices = true
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        controller.closeSidebarChat(row)
+        XCTAssertNil(panes.chatOnItsWay)
+    }
+
+    /// Left again before the agents are known: what was typed for it is there when it is opened later.
+    func testWordsForAChatOnItsWayWaitWhenItIsLeft() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
+        let panes = controller.agentPaneController
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        try paneView(controller).composer.insertText("and the hotel", replacementRange: NSRange(location: 0, length: 0))
+        controller.newPlainChat()
+        XCTAssertNil(panes.chatOnItsWay)
+        XCTAssertEqual(try paneView(controller).composer.string, "", "they aren't the new chat's")
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        controller.openSidebarChat(row)
+        XCTAssertNil(panes.chat?.agentSessionID, "it only starts")
+        let listed = ProjectSpaces.sectionModel(for: controller.currentSpace, in: controller)?.chats.filter { $0.title == "Plan my trip" }
+        XCTAssertEqual(listed?.count, 1, "its row is there once, also while it starts")
+        _ = await waitUntil(timeout: 8) { panes.chat?.agentSessionID == sessionID && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.agentSessionID, sessionID)
+        XCTAssertEqual(try paneView(controller).composer.string, "and the hotel")
+    }
+
     /// The launch sweep leaves the folders of a deleted chat alone while its Undo shows.
     func testASetAsideChatStillUsesItsFolder() async throws {
         let rig = paneRig()

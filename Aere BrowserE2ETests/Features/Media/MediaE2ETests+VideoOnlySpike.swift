@@ -9,7 +9,7 @@ import QuartzCore
 import WebKit
 import XCTest
 
-/// (PiP research 2026-12-08, lessons #950–#969; docs/features/pip-zen-2026-12-08.md) Spike measurements for showing
+/// (PiP research 2026-12-08, lessons #950–#969; docs/features/miniplayer.md) Spike measurements for showing
 /// ONLY the video in the miniplayer panel. A fixture page puts a fixed red overlay and a green "search suggestions"
 /// dropdown (opened on focus and left open, as YouTube's) over its video, and watches itself from the page world.
 ///

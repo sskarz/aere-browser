@@ -36,10 +36,10 @@ enum SettingsTutorial: String, CaseIterable {
               "Drag the sidebar’s inner edge to make it wider.",
               "Reset puts the width back."])
         case .tabSleep:
-            ("Dog-ear: tabs that nap",
-             "Tabs you haven’t used fold their corner and free memory. Click one and it opens right where you left off.",
+            ("Tabs that nap",
+             "Tabs you haven’t used fade in the sidebar and free memory. Click one and it opens right where you left off.",
              ["Sooner, Normally or Later sets how long a tab waits.",
-              "A folded corner means the tab is asleep.",
+              "A faded tab is asleep.",
               "Tabs with sound, calls or notifications stay awake."])
         case .archive:
             ("Today clears itself",

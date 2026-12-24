@@ -25,13 +25,19 @@ nonisolated enum BugReportSender {
         var url: URL
         /// The same problem was already reported: the report became a comment on that issue.
         var `repeat`: Bool
+        /// False when the report was only counted, not added to that issue (it had many reports today). A relay that
+        /// doesn't say counts as added.
+        var added: Bool = true
     }
 
     enum Failure: Error, Equatable, Sendable {
         /// No connection, or the relay didn't answer in time.
         case offline
-        /// The relay is busy (too many reports): try again later.
+        /// The relay is busy (too many reports in the last minute): try again in a minute.
         case busy
+        /// The relay has taken all the reports it can for longer than a minute (its hour or day cap, or this connection's
+        /// day share): try again later.
+        case busyForLonger
         /// The relay refused the report; its reason.
         case refused(String)
 
@@ -39,6 +45,7 @@ nonisolated enum BugReportSender {
             switch self {
             case .offline: "Aere couldn't reach the bug reporter. Check the connection and try again."
             case .busy: "The bug reporter is busy. Try again in a minute."
+            case .busyForLonger: "Too many reports were sent today. Please try again later."
             case .refused(let reason): "The bug reporter didn't take this report (\(reason))."
             }
         }
@@ -49,6 +56,7 @@ nonisolated enum BugReportSender {
         var number: Int?
         var url: String?
         var `repeat`: Bool?
+        var added: Bool?
         var error: String?
     }
 
@@ -66,14 +74,27 @@ nonisolated enum BugReportSender {
         } catch {
             return .failure(.offline)
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = response as? HTTPURLResponse
+        let retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
+            .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+        return result(of: data, status: http?.statusCode ?? 0, retryAfter: retryAfter)
+    }
+
+    /// A 429 whose Retry-After is longer than this is a cap that lasts past the minute ("try again later").
+    static let longestMinuteWait: TimeInterval = 120
+
+    /// What the relay's answer means: the filed issue, or why not. `retryAfter`: the answer's Retry-After, in seconds.
+    static func result(of data: Data, status: Int, retryAfter: TimeInterval? = nil) -> Result<Filed, Failure> {
         let answer = try? JSONDecoder().decode(Answer.self, from: data)
-        if status == 429 { return .failure(.busy) }
+        if status == 429 {
+            if let retryAfter, retryAfter > longestMinuteWait { return .failure(.busyForLonger) }
+            return .failure(.busy)
+        }
         guard (200..<300).contains(status), let answer, answer.ok, let number = answer.number,
               let url = answer.url.flatMap(URL.init(string:)), url.scheme == "https" else {
             return .failure(.refused(answer?.error.map { String($0.prefix(120)) } ?? "status \(status)"))
         }
-        return .success(Filed(number: number, url: url, repeat: answer.`repeat` ?? false))
+        return .success(Filed(number: number, url: url, repeat: answer.`repeat` ?? false, added: answer.added ?? true))
     }
 
     static var ephemeralSession: URLSession {

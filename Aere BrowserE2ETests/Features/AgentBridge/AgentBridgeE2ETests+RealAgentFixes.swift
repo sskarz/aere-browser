@@ -31,6 +31,9 @@ extension AgentBridgeE2ETests {
 
         let navigate = try required(await client.call("navigate", ["url": listURL]))
         XCTAssertFalse(navigate.isToolError, navigate.resultText)
+        // (2026-12-24) 30 closed shelves are a short page, shown whole: with 120 empty ones more the list folds.
+        let shelves = try await realAgentTab()
+        _ = try await pageValue(shelves, "document.body.insertAdjacentHTML('beforeend', '<details><summary>Spare shelf</summary></details>'.repeat(120)); 0")
 
         // Interactive read: every shown shelf is a collapsed disclosure button with a ref; the fold counts the rest.
         let interactive = try required(await client.call("read", ["mode": "interactive", "inline": true]))
@@ -39,7 +42,7 @@ extension AgentBridgeE2ETests {
         XCTAssertTrue(shelf1.hasPrefix("b"), shelf1)
         XCTAssertTrue(interactiveBody.contains("\(shelf1) button \"Shelf 1\" collapsed"), interactiveBody)
         XCTAssertNotNil(realRef("button", "Shelf 8", in: interactiveBody), interactiveBody)
-        let fold = try XCTUnwrap(realAgentLine(#"30 items, showing 8 \(more: (L\d+)\)"#, in: interactiveBody), interactiveBody)
+        let fold = try XCTUnwrap(realAgentLine(#"150 items, showing 8 \(more: (L\d+)\)"#, in: interactiveBody), interactiveBody)
 
         // Overview read: the shelves are there too (their text used to vanish).
         let overview = try required(await client.call("read", ["inline": true]))
@@ -103,13 +106,6 @@ extension AgentBridgeE2ETests {
         let save = try XCTUnwrap(realRef("button", "Save", in: body), body)
         let tab = try await realAgentTab()
         func saved() -> [String] { fixtureServer.recordedRequests.filter { $0.path == RealAgentPages.stepsSaved }.map(\.query) }
-
-        // The schema says what a step is.
-        // (2026-12-17) batch is no longer listed (browser_script took its place) but still answers: its own definition.
-        let batchTool = try XCTUnwrap(AgentMCPTools.definitions([.batch]).first)
-        XCTAssertTrue((batchTool["description"] as? String ?? "").contains(#"{"tool":"click","ref":"b7"}"#))
-        let items = (((batchTool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])?["steps"] as? [String: Any])?["items"] as? [String: Any]
-        XCTAssertEqual(items?["required"] as? [String], ["tool"])
 
         // A bad step refuses the whole batch with its number and the shape, before anything runs.
         let unknown = await client.request("tools/call", ["name": "batch", "arguments": ["steps": [

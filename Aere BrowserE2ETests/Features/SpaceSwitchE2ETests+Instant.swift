@@ -8,7 +8,7 @@ import XCTest
 /// (original class comment)
 /// (#660+) A switch between Spaces shows the target's page at once: its selected tab is woken and painted before the
 /// slide lands, the Spaces either side of the current one stay warm, and the live page slides in with the swipe.
-/// `INSTANT-SWITCH-METRIC` lines carry the measured times (see docs/features/instant-space-switch.md).
+/// `INSTANT-SWITCH-METRIC` lines carry the measured times (see docs/features/zen-space-swipe.md).
 @MainActor
 extension SpaceSwitchE2ETests {
 
@@ -112,7 +112,7 @@ extension SpaceSwitchE2ETests {
         try await Task.sleep(for: .seconds(1))
         report("loaded-hidden-1s", try await timeSwitch(tab: target) { browser.switchToSpace(spaces[1].id) })
 
-        // (b) Loaded, hidden for a long time. Was 20 s of fixed waiting (the metric table in docs/features/instant-space-switch.md);
+        // (b) Loaded, hidden for a long time. Was 20 s of fixed waiting (docs/features/zen-space-swipe.md has the numbers);
         // 6 s is past the hidden page's timer back-off steps (1 s, then the auto-increase of #261) and measures the same state
         // (the 1 s and 20 s rows differed by under 10 ms). The line is named for the time actually waited.
         browser.switchToSpace(spaces[0].id)

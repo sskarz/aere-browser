@@ -9,6 +9,9 @@
 //  `aere.agentPane.permission.<kind>` (kind = the option's kind, e.g. allow_once, reject_once; a repeated kind gets
 //  `.2`). Esc while it is up cancels the turn (the question is answered `.cancelled`), in the pane controller.
 //
+//  (Plan card) A call that asks to approve a plan (`AgentChatToolCall.plan`) shows all of it, drawn like an answer
+//  (`AgentPaneApprovalPlanView`): it scrolls when the pane is too short, and the buttons always show.
+//
 //  The agent's own questions (choices, words) are `AgentPaneQuestionCard`, which shares this card's guard.
 //
 //  Grants to read / act on sites are NOT asked here: those are Aere's own `AgentGrantCardView` on the agent's tab.
@@ -26,9 +29,11 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     var onAnswer: ((String) -> Void)?
     private(set) var ignoredEarlyPresses = 0
     private var shownAt = ProcessInfo.processInfo.systemUptime
-    private var lastWindowOrigin: NSPoint?
+    private var lastPlace: NSRect?
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    /// The plan it asks to approve, when it does.
+    let planView: AgentPaneApprovalPlanView?
     /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
     var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
 
@@ -46,6 +51,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
     init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
         self.request = request
+        planView = request.question == nil ? request.toolCall.plan.map {
+            AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall))
+        } : nil
         super.init(frame: .zero)
         // (Question card) `AgentPaneQuestionCard` draws a question.
         guard request.question == nil else { return }
@@ -70,9 +78,10 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
         // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
         // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.
-        let fullDetail = AgentAttentionCaption.singleLine(request.toolCall.detail ?? "", limit: 4000)
+        let fullDetail = planView != nil ? "" : AgentAttentionCaption.singleLine(request.toolCall.detail ?? "", limit: 4000)
         detailLabel.toolTip = fullDetail.isEmpty ? shown.detail : fullDetail
         [titleLabel, detailLabel].forEach(addSubview)
+        if let planView { addSubview(planView) }
         var used: [String: Int] = [:]
         for option in request.options.prefix(6) {
             let base = Self.slug(option.kind.isEmpty ? option.id : option.kind)
@@ -115,9 +124,10 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     /// Starts the guard again when the card is somewhere else in its window than at the last layout.
     func noteWhereItIs() {
         guard window != nil else { return }
-        let origin = convert(NSPoint.zero, to: nil)
-        if let last = lastWindowOrigin, last != origin { rearmGuard() }
-        lastWindowOrigin = origin
+        // All of it: when the card fills the chat, only its bottom moves, with the buttons.
+        let place = convert(bounds, to: nil)
+        if let last = lastPlace, last != place { rearmGuard() }
+        lastPlace = place
     }
 
     /// Whether the guard's time is over.
@@ -146,6 +156,15 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     /// The whole frame's height at `width`, both with the margins.
     func height(forWidth width: CGFloat) -> CGFloat {
+        heightWithoutPlan(forWidth: width) + (planView.map { $0.height(forWidth: Self.inner(width)) + Self.planGap } ?? 0)
+    }
+
+    /// Above a plan.
+    private static let planGap: CGFloat = 10
+    /// The least of a plan that shows, however short the pane is.
+    private static let leastPlan: CGFloat = 60
+
+    private func heightWithoutPlan(forWidth width: CGFloat) -> CGFloat {
         let inner = Self.inner(width)
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
         let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height + 6
@@ -156,8 +175,11 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     func frame(over room: NSRect) -> NSRect {
         let margins = Self.margins, width = room.width + margins.left + margins.right
         var tall = height(forWidth: width)
-        // Never past the top of the chat: a question's rows scroll then.
+        // Never past the top of the chat: a question's rows, or a plan, scroll then.
         if request.question != nil { tall = min(tall, max(120, room.height) + margins.bottom) }
+        if planView != nil {
+            tall = min(tall, max(heightWithoutPlan(forWidth: width) + Self.planGap + Self.leastPlan, room.height + margins.bottom))
+        }
         return NSRect(x: room.minX - margins.left, y: room.maxY + margins.bottom - tall, width: width, height: tall)
     }
 
@@ -191,8 +213,15 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             detailLabel.frame = NSRect(x: left, y: y, width: inner, height: h)
             y += h
         }
+        let placed = placedButtons(inner: inner)
+        if let planView {
+            // What the rest leaves: the buttons stand at the card's bottom.
+            y += Self.planGap
+            planView.frame = NSRect(x: left, y: y, width: inner, height: max(1, sheetRect.maxY - 14 - placed.height - 14 - y))
+            y = planView.frame.maxY
+        }
         y += 14
-        for (button, frame) in zip(buttons, placedButtons(inner: inner).frames) {
+        for (button, frame) in zip(buttons, placed.frames) {
             button.button.frame = frame.offsetBy(dx: left, dy: y)
         }
         needsDisplay = true
@@ -248,7 +277,7 @@ enum AgentPanePermissionText {
         var all: [String: Set<String>] = [:]
         for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool, ProjectMemoryTool.name]
             + ProjectMemoryTidy.chatTools {
-            all[name] = keys(ProjectMCPTools.definition(name))
+            all[name] = keys(ProjectMCPTools.definition(name, forCoordinator: true))
         }
         for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
             all[name] = keys(ArtifactMCPTools.definition(name))
@@ -365,6 +394,8 @@ enum AgentPanePermissionText {
     }
 
     static func present(_ call: AgentChatToolCall, agentName: String, cwd: String? = nil) -> Shown {
+        // (Plan card) The plan, and what is sent with it, stand under these words.
+        if call.plan != nil { return Shown(title: "\(agentName) made a plan. Go ahead with it?", detail: "", isProse: false) }
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some agents put the arguments in the title ("ask_person({…})").
         let arguments = jsonObject(in: call.detail ?? "") ?? jsonObject(in: rawTitle)
@@ -475,7 +506,12 @@ enum AgentPanePermissionText {
         case ProjectMCPTools.askTool: return "wants to ask you something"
         case "start_thread": return "wants to start a thread"
         case "propose_threads": return "wants to suggest threads for you to start"
-        case "message_thread": return "wants to message thread\(thread)"
+        case "message_thread":
+            // (2026-12-24) Another project's coordinator.
+            if let project = (arguments["project"] as? String).map({ AgentAttentionCaption.singleLine($0, limit: 60) }), !project.isEmpty {
+                return "wants to message the project “\(project)”"
+            }
+            return "wants to message thread\(thread)"
         case "read_thread": return "wants to read thread\(thread)"
         case "list_threads": return "wants to see the project's threads"
         case "read_reports": return "wants to read the threads' reports"

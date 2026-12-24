@@ -61,8 +61,6 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     private(set) var refusedLaunchURLs: [URL] = []
     /// Links that left an app's scope and went to the browser.
     private(set) var routedOutOfScope: [URL] = []
-    /// Discovery runs finished (tests wait on it).
-    private(set) var discoveries: [WebAppDraft] = []
     /// "Add to Dock…" / "Manage Web Apps" refused (incognito, not a web page, no tab).
     var refusedAddRequests = 0
     /// (Polish 2026-12-13) Launchers from before v2 rewritten when this session's apps were loaded.
@@ -76,7 +74,6 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         shared.upgradedLaunchers = 0
         shared.refusedLaunchURLs = []
         shared.routedOutOfScope = []
-        shared.discoveries = []
         shared.refusedAddRequests = 0
     }
 
@@ -286,13 +283,11 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         let fallbackName = WebAppManifestParser.cleanName(hints.title) ?? pageURL.host(percentEncoded: false) ?? "Web App"
         let name = chosen.name ?? fallbackName
         let site = iconPNG
-        let draft = WebAppDraft(profileID: profileID, name: name, startURL: chosen.startURL, scope: chosen.scope,
-                                themeColor: chosen.themeColor ?? hints.themeColor,
-                                iconPNG: iconPNG ?? Self.initialPNG(for: name), iconSource: source,
-                                siteIconPNG: site, siteIconSource: site == nil ? nil : source,
-                                manifestURL: manifest == nil ? nil : hints.manifestURL, iconSourcePixels: pixels, notes: notes)
-        discoveries.append(draft)
-        return draft
+        return WebAppDraft(profileID: profileID, name: name, startURL: chosen.startURL, scope: chosen.scope,
+                           themeColor: chosen.themeColor ?? hints.themeColor,
+                           iconPNG: iconPNG ?? Self.initialPNG(for: name), iconSource: source,
+                           siteIconPNG: site, siteIconSource: site == nil ? nil : source,
+                           manifestURL: manifest == nil ? nil : hints.manifestURL, iconSourcePixels: pixels, notes: notes)
     }
 
     /// The page script's answer (nil after 3 s or for a page without a web view).

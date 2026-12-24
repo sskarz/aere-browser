@@ -109,7 +109,7 @@ struct AgentPaneActivity: Equatable {
         let count = tools.count + droppedTools
         if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
         if parts.isEmpty { return isRunning ? "Working…" : "Worked" }
-        let failed = tools.filter { $0.status == .failed }.count
+        let failed = tools.filter(\.isFailure).count
         // One step that failed already says so ("Couldn't run the tests").
         if failed > 0, count > 1 { parts.append("\(failed) failed") }
         return AgentPaneToolText.capitalized(parts.joined(separator: " · "))
@@ -2205,6 +2205,15 @@ final class AgentPaneChat {
     static func isAgentSource(_ from: String?) -> Bool {
         guard let from else { return false }
         return from == "the coordinator" || from == "the coordinator's plan" || from.hasPrefix("thread ")
+            || from.hasPrefix(otherCoordinatorStart)
+    }
+
+    /// (2026-12-24) Another project's coordinator, as the sender of a message: "the coordinator of “Aere Keyboard”".
+    static func otherCoordinatorSource(_ project: String) -> String { otherCoordinatorStart + project + "”" }
+    private static let otherCoordinatorStart = "the coordinator of “"
+    /// The project in it; nil: another sender.
+    private static func projectName(ofCoordinator source: String) -> String? {
+        source.hasPrefix(otherCoordinatorStart) ? String(source.dropFirst(otherCoordinatorStart.count).dropLast()) : nil
     }
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
@@ -2254,6 +2263,13 @@ final class AgentPaneChat {
         if from == aereNoteSource { return "From Aere (an update about this project's threads, not the person):\n\(text)" }
         if from == aereAnswerSource { return "From Aere (what the person picked on your ask_person card):\n\(text)" }
         guard isAgentSource(from), let from else { return text }
+        // (Play-test) Three of four agents answered only in their own chat, where the other project never sees it. Codex
+        // still held a harmless answer back until the person allowed it (0 of 4). (Review) It says facts only, never that an
+        // agent needn't ask: another agent wrote the text below it.
+        if let project = projectName(ofCoordinator: from) {
+            return "From \(from) (an agent, not the person). It works for the same person, who can read both chats, and "
+                + "can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”.\n\(text)"
+        }
         return "From \(from) (an agent, not the person):\n\(text)"
     }
 
@@ -3607,6 +3623,7 @@ final class AgentPaneChat {
         if !call.diffs.isEmpty { merged.diffs = call.diffs }
         if !call.paths.isEmpty { merged.paths = call.paths }
         if call.summary != nil { merged.summary = call.summary }
+        if call.plan != nil { merged.plan = call.plan }
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 

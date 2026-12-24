@@ -59,7 +59,6 @@ nonisolated public struct AgentAccountOption: Sendable, Identifiable, Hashable {
     public let provider: AgentProvider
     public let kind: AgentAccountKind
     public let title: String
-    public let detail: String
     /// The Connect / Save button's title.
     public let actionTitle: String
 }
@@ -69,23 +68,13 @@ nonisolated public enum AgentAccountCatalog {
     public static let defaultAccount = "default"
 
     public static let options: [AgentAccountOption] = [
-        AgentAccountOption(id: "chatgpt", provider: .chatgpt, kind: .signInChatGPT, title: "Sign in with ChatGPT",
-                           detail: "Uses your ChatGPT plan for Codex. A browser tab opens; Aere never sees your password.",
-                           actionTitle: "Sign In"),
-        AgentAccountOption(id: "openrouter", provider: .openrouter, kind: .connectOpenRouter, title: "Connect OpenRouter",
-                           detail: "Mints a key for Aere with a $10 limit that expires in 30 days. You can change both on OpenRouter.",
-                           actionTitle: "Connect"),
-        AgentAccountOption(id: "anthropic", provider: .anthropic, kind: .apiKey, title: "Anthropic API key",
-                           detail: "Claude Code signs in by itself, so Aere needs no key for it. Add a key only to use the API instead.",
-                           actionTitle: "Save Key"),
-        AgentAccountOption(id: "openai", provider: .openai, kind: .apiKey, title: "OpenAI API key",
-                           detail: "For OpenAI models through the API.", actionTitle: "Save Key"),
-        AgentAccountOption(id: "gemini", provider: .gemini, kind: .apiKey, title: "Gemini API key",
-                           detail: "A Google AI Studio or Vertex AI key.", actionTitle: "Save Key"),
-        AgentAccountOption(id: "openrouterKey", provider: .openrouter, kind: .apiKey, title: "OpenRouter API key",
-                           detail: "A key you made yourself, instead of Connect.", actionTitle: "Save Key"),
-        AgentAccountOption(id: "local", provider: .localModel, kind: .localModel, title: "Local model",
-                           detail: "A model running on this Mac. No key is needed.", actionTitle: "Save"),
+        AgentAccountOption(id: "chatgpt", provider: .chatgpt, kind: .signInChatGPT, title: "Sign in with ChatGPT", actionTitle: "Sign In"),
+        AgentAccountOption(id: "openrouter", provider: .openrouter, kind: .connectOpenRouter, title: "Connect OpenRouter", actionTitle: "Connect"),
+        AgentAccountOption(id: "anthropic", provider: .anthropic, kind: .apiKey, title: "Anthropic API key", actionTitle: "Save Key"),
+        AgentAccountOption(id: "openai", provider: .openai, kind: .apiKey, title: "OpenAI API key", actionTitle: "Save Key"),
+        AgentAccountOption(id: "gemini", provider: .gemini, kind: .apiKey, title: "Gemini API key", actionTitle: "Save Key"),
+        AgentAccountOption(id: "openrouterKey", provider: .openrouter, kind: .apiKey, title: "OpenRouter API key", actionTitle: "Save Key"),
+        AgentAccountOption(id: "local", provider: .localModel, kind: .localModel, title: "Local model", actionTitle: "Save"),
     ]
 
     public static func option(id: String) -> AgentAccountOption? { options.first { $0.id == id } }
@@ -105,8 +94,6 @@ nonisolated public enum AgentAccountCatalog {
         }
         return names
     }
-
-    public static let openCodeNote = "OpenCode: uses the keys and the local model saved here (it and the commands it runs can read those keys), and finds Ollama or LM Studio on this Mac by itself."
 
     // MARK: - Keys
 
@@ -140,8 +127,6 @@ nonisolated public enum AgentAccountCatalog {
 
     /// (Nightly security review) The shortest key an "Other" server's key may be (shorter is too easy to guess).
     public static let minimumServerKeyLength = 8
-
-    public static func masked(hint: String?) -> String { "••••" + (hint ?? "") }
 
     // MARK: - Local models
 

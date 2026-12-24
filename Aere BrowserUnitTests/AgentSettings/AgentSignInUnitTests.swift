@@ -5,7 +5,7 @@ import Foundation
 import XCTest
 
 /// (2026-12-16, agent sign-in without Terminal) The sign-in sheet's agent side, against `AgentSignInFakeAgent.py` as a
-/// REAL child process: ACP `initialize` / `authenticate` / `auth/status` / `logout`, a login program run out of sight
+/// REAL child process: ACP `initialize` / `authenticate` / `auth/status`, a login program run out of sight
 /// (address, code, pasted code, exit status), OpenCode's local sign-in service (Basic auth, the integration routes only),
 /// and the reading rules (what Aere refuses to run, what it shows).
 @MainActor
@@ -58,9 +58,9 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertEqual(requests(scratch), ["initialize"], "asking how it signs in signs nothing in")
     }
 
-    /// An "agent" method: `authenticate` and the agent signs in by itself; `auth/status` says who; `logout` signs out.
+    /// An "agent" method: `authenticate` and the agent signs in by itself; `auth/status` says who.
     /// An error answer is the agent's own words; without `auth.status` Aere doesn't ask who.
-    func testAuthenticateAccountAndSignOut() async throws {
+    func testAuthenticateAndAccount() async throws {
         let scratch = try scratch()
         let launch = try launch(scratch)
         let before = await AgentACPSignIn.account(launch: launch)
@@ -69,12 +69,7 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.path("signed-in")))
         let account = await AgentACPSignIn.account(launch: launch)
         XCTAssertEqual(account, AgentSignInAccount(label: "Fake Pro", email: "you@example.test"), "the active account, not the first")
-        try await AgentACPSignIn.signOut(launch: launch)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path("signed-in")))
-        let after = await AgentACPSignIn.account(launch: launch)
-        XCTAssertNil(after)
-        XCTAssertEqual(requests(scratch), ["initialize", "auth/status", "initialize", "authenticate", "initialize", "auth/status",
-                                           "initialize", "logout", "initialize", "auth/status"])
+        XCTAssertEqual(requests(scratch), ["initialize", "auth/status", "initialize", "authenticate", "initialize", "auth/status"])
 
         do {
             try await AgentACPSignIn.authenticate(launch: try self.launch(scratch, ["--deny"]), methodID: "fake-oauth")

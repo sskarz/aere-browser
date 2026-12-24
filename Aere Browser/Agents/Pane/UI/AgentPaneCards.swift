@@ -117,12 +117,16 @@ final class AgentPaneCardRow: AgentPaneRowView {
                let why = ProjectCoordinator.alwaysWithheld(thread: key, requestID: requestID) {
                 body.stringValue += "\n" + why
             }
-            if answer == nil {
-                add("Allow once", "allowOnce", primary: true)
-                if always { add("Always allow in this project", "allowAlways") }
-                add("Deny", "deny")
+            if answer == nil, kind == RemoteHostCard.planKind {
+                add("Read the plan", "view", primary: true)
+            } else {
+                if answer == nil {
+                    add("Allow once", "allowOnce", primary: true)
+                    if always { add("Always allow in this project", "allowAlways") }
+                    add("Deny", "deny")
+                }
+                add("View thread", "view")
             }
-            add("View thread", "view")
             value = answer == nil ? "waiting" : answer!
         case .question(_, let thread, _, let question, let answer):
             // (Decision cards) The thread's own question: one press answers it when one choice does.

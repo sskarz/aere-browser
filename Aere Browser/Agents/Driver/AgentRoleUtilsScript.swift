@@ -31,7 +31,9 @@ nonisolated enum AgentRoleUtilsScript {
 // Ported for Aere Browser from Playwright (https://github.com/microsoft/playwright, Apache-2.0):
 // packages/injected/src/domUtils.ts and packages/injected/src/roleUtils.ts, transpiled to plain JavaScript.
 // Changes: TypeScript types and module imports/exports removed (everything lives in one closure in Aere's isolated
-// "aere-agent" content world); @isomorphic/cssTokenizer replaced by the minimal tokenizer below.
+// "aere-agent" content world); @isomorphic/cssTokenizer replaced by the minimal tokenizer below; left out, because the
+// driver has no use for them: isInsideScope, enclosingElement, getElementAccessibleNameText, getElementAccessibleDescription,
+// getElementAccessibleErrorMessage, getValidityInvalid, getReadonly, getCheckedAllowMixed, getCheckedWithoutMixed.
 
 // (Aere) A minimal stand-in for Playwright's @isomorphic/cssTokenizer: only what getCSSContent's mini parser reads
 // (strings, attr(ident), "/", whitespace). Anything else becomes a delimiter, which makes the parser give up as before.
@@ -77,19 +79,6 @@ const css = (() => {
 let globalOptions = {};
 function setGlobalOptions(options) {
     globalOptions = options;
-}
-function isInsideScope(scope, element) {
-    while (element) {
-        if (scope.contains(element))
-            return true;
-        element = enclosingShadowHost(element);
-    }
-    return false;
-}
-function enclosingElement(node) {
-    if (D.nodeType(node) === 1 /* Node.ELEMENT_NODE */)
-        return node;
-    return node.parentElement ?? undefined;
 }
 function parentElementOrShadowHost(element) {
     if (element.parentElement)
@@ -795,50 +784,6 @@ function getElementAccessibleName(element, includeHidden) {
     }
     return accessibleName;
 }
-function getElementAccessibleNameText(element, includeHidden) {
-    // Reuse the element-collecting composite if it happens to be cached, otherwise compute text only.
-    const composite = (includeHidden ? cacheAccessibleNameHidden : cacheAccessibleName)?.get(element);
-    if (composite !== undefined)
-        return composite.text;
-    const cache = (includeHidden ? cacheAccessibleNameTextHidden : cacheAccessibleNameText);
-    let text = cache?.get(element);
-    if (text === undefined) {
-        text = computeAccessibleNameComposite(element, includeHidden, false /* collectElements */).text;
-        cache?.set(element, text);
-    }
-    return text;
-}
-function getElementAccessibleDescription(element, includeHidden) {
-    const cache = (includeHidden ? cacheAccessibleDescriptionHidden : cacheAccessibleDescription);
-    let accessibleDescription = cache?.get(element);
-    if (accessibleDescription === undefined) {
-        // https://w3c.github.io/accname/#mapping_additional_nd_description
-        // https://www.w3.org/TR/html-aam-1.0/#accdesc-computation
-        accessibleDescription = { text: '', derivedFromContent: false };
-        if (element.hasAttribute('aria-describedby')) {
-            // precedence 1
-            const describedBy = getIdRefs(element, element.getAttribute('aria-describedby'));
-            accessibleDescription.text = asFlatString(describedBy.map(ref => getTextAlternativeInternal(ref, {
-                includeHidden,
-                visitedElements: new Set(),
-                embeddedInDescribedBy: { element: ref, hidden: isElementHiddenForAria(ref) },
-            }).text).join(' '));
-            accessibleDescription.derivedFromContent = describedBy.some(ref => ref === element || element.contains(ref));
-        }
-        else if (element.hasAttribute('aria-description')) {
-            // precedence 2
-            accessibleDescription.text = asFlatString(element.getAttribute('aria-description') || '');
-        }
-        else {
-            // TODO: handle precedence 3 - html-aam-specific cases like table>caption.
-            // https://www.w3.org/TR/html-aam-1.0/#accdesc-computation
-            // precedence 4
-            accessibleDescription.text = asFlatString(element.getAttribute('title') || '');
-        }
-        cache?.set(element, accessibleDescription);
-    }
-    return accessibleDescription;
-}
 // Roles where `aria-invalid` is conceptually meaningful per WAI-ARIA 1.2.
 // See https://www.w3.org/TR/wai-aria-1.2/#aria-invalid for the supported list.
 const kAriaInvalidRoles = [
@@ -867,38 +812,6 @@ function getAriaInvalid(element) {
     if (ariaInvalid === 'true' || ariaInvalid === 'grammar' || ariaInvalid === 'spelling')
         return ariaInvalid;
     return 'true';
-}
-function getValidityInvalid(element) {
-    if ('validity' in element) {
-        const validity = element.validity;
-        return validity?.valid === false;
-    }
-    return false;
-}
-function getElementAccessibleErrorMessage(element) {
-    // SPEC: https://w3c.github.io/aria/#aria-errormessage
-    //
-    // TODO: support https://developer.mozilla.org/en-US/docs/Web/API/HTMLInputElement/validationMessage
-    const cache = cacheAccessibleErrorMessage;
-    let accessibleErrorMessage = cacheAccessibleErrorMessage?.get(element);
-    if (accessibleErrorMessage === undefined) {
-        accessibleErrorMessage = '';
-        const isAriaInvalid = getAriaInvalid(element) !== 'false';
-        const isValidityInvalid = getValidityInvalid(element);
-        if (isAriaInvalid || isValidityInvalid) {
-            const errorMessageId = element.getAttribute('aria-errormessage');
-            const errorMessages = getIdRefs(element, errorMessageId);
-            // Ideally, this should be a separate "embeddedInErrorMessage", but it would follow the exact same rules.
-            // Relevant vague spec: https://w3c.github.io/core-aam/#ariaErrorMessage.
-            const parts = errorMessages.map(errorMessage => asFlatString(getTextAlternativeInternal(errorMessage, {
-                visitedElements: new Set(),
-                embeddedInDescribedBy: { element: errorMessage, hidden: isElementHiddenForAria(errorMessage) },
-            }).text));
-            accessibleErrorMessage = parts.join(' ').trim();
-        }
-        cache?.set(element, accessibleErrorMessage);
-    }
-    return accessibleErrorMessage;
 }
 function insideTargetElement(options) {
     return options.embeddedInTargetElement === 'self' || options.embeddedInTargetElement === 'descendant';
@@ -1306,13 +1219,6 @@ function getAriaChecked(element) {
     const result = getChecked(element, true);
     return result === 'error' ? false : result;
 }
-function getCheckedAllowMixed(element) {
-    return getChecked(element, true);
-}
-function getCheckedWithoutMixed(element) {
-    const result = getChecked(element, false);
-    return result;
-}
 function getChecked(element, allowMixed) {
     const tagName = elementSafeTagName(element);
     // https://www.w3.org/TR/wai-aria-1.2/#aria-checked
@@ -1329,20 +1235,6 @@ function getChecked(element, allowMixed) {
             return 'mixed';
         return false;
     }
-    return 'error';
-}
-// https://w3c.github.io/aria/#aria-readonly
-const kAriaReadonlyRoles = ['checkbox', 'combobox', 'grid', 'gridcell', 'listbox', 'radiogroup', 'slider', 'spinbutton', 'textbox', 'columnheader', 'rowheader', 'searchbox', 'switch', 'treegrid'];
-function getReadonly(element) {
-    const tagName = elementSafeTagName(element);
-    // https://www.w3.org/TR/wai-aria-1.2/#aria-checked
-    // https://www.w3.org/TR/html-aam-1.0/#html-attribute-state-and-property-mappings
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tagName))
-        return element.hasAttribute('readonly');
-    if (kAriaReadonlyRoles.includes(getAriaRole(element) || ''))
-        return getAriaBoolean(element.getAttribute('aria-readonly')) === true;
-    if (element.isContentEditable)
-        return false;
     return 'error';
 }
 const kAriaRequiredRoles = ['checkbox', 'combobox', 'gridcell', 'listbox', 'radiogroup', 'spinbutton', 'textbox', 'tree', 'columnheader', 'rowheader', 'searchbox', 'switch', 'treegrid'];
@@ -1477,11 +1369,6 @@ function receivesPointerEvents(element) {
 }
 let cacheAccessibleName;
 let cacheAccessibleNameHidden;
-let cacheAccessibleNameText;
-let cacheAccessibleNameTextHidden;
-let cacheAccessibleDescription;
-let cacheAccessibleDescriptionHidden;
-let cacheAccessibleErrorMessage;
 let cacheIsHidden;
 let cachePseudoContent;
 let cachePseudoContentBefore;
@@ -1497,11 +1384,6 @@ function beginAriaCaches() {
     cacheAriaDisabled ?? (cacheAriaDisabled = new Map());
     cacheAccessibleName ?? (cacheAccessibleName = new Map());
     cacheAccessibleNameHidden ?? (cacheAccessibleNameHidden = new Map());
-    cacheAccessibleNameText ?? (cacheAccessibleNameText = new Map());
-    cacheAccessibleNameTextHidden ?? (cacheAccessibleNameTextHidden = new Map());
-    cacheAccessibleDescription ?? (cacheAccessibleDescription = new Map());
-    cacheAccessibleDescriptionHidden ?? (cacheAccessibleDescriptionHidden = new Map());
-    cacheAccessibleErrorMessage ?? (cacheAccessibleErrorMessage = new Map());
     cacheIsHidden ?? (cacheIsHidden = new Map());
     cachePseudoContent ?? (cachePseudoContent = new Map());
     cachePseudoContentBefore ?? (cachePseudoContentBefore = new Map());
@@ -1512,11 +1394,6 @@ function endAriaCaches() {
     if (!--cachesCounter) {
         cacheAccessibleName = undefined;
         cacheAccessibleNameHidden = undefined;
-        cacheAccessibleNameText = undefined;
-        cacheAccessibleNameTextHidden = undefined;
-        cacheAccessibleDescription = undefined;
-        cacheAccessibleDescriptionHidden = undefined;
-        cacheAccessibleErrorMessage = undefined;
         cacheIsHidden = undefined;
         cachePseudoContent = undefined;
         cachePseudoContentBefore = undefined;

@@ -104,6 +104,7 @@ final class InkSettle: AereMotion.Choreography {
     private var ghosts: [InkGhostView] = []
     /// Views that went on fading in from the run before this one.
     private var taken: [NSView] = []
+    private var tookLeaving = false
     private var onFinish: [() -> Void] = []
     private var timer: DispatchWorkItem?
     private(set) var isFinished = false
@@ -143,6 +144,16 @@ final class InkSettle: AereMotion.Choreography {
             taken.append(view)
         }
         earlier.finish()
+    }
+
+    /// The pictures that fade out with `earlier` go on here (before `take(over:)`, which would end them).
+    func takeLeaving(from earlier: InkSettle?) {
+        guard let earlier, earlier !== self, !earlier.isFinished else { return }
+        let fading = earlier.ghosts.filter { $0.layer?.animation(forKey: Self.fadeKey) != nil && $0.layer?.animation(forKey: Self.glideKey) == nil }
+        guard !fading.isEmpty else { return }
+        earlier.ghosts.removeAll { ghost in fading.contains { $0 === ghost } }
+        ghosts += fading
+        tookLeaving = true
     }
 
     private var fadingIn: [NSView] { fades.filter { $0.to == 1 }.map(\.view) + taken }
@@ -207,7 +218,7 @@ final class InkSettle: AereMotion.Choreography {
     // MARK: The run
 
     func start() {
-        guard !glides.isEmpty || !fades.isEmpty || !taken.isEmpty else { return finish() }
+        guard !glides.isEmpty || !fades.isEmpty || !taken.isEmpty || tookLeaving else { return finish() }
         Self.startedCount += 1
         AereMotion.register(self)
         CATransaction.begin()
@@ -240,7 +251,7 @@ final class InkSettle: AereMotion.Choreography {
         guard !AereMotion.holdsClock else { return }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.finish() } }
         timer = work
-        let length = max(glides.isEmpty ? 0 : feel.length, taken.isEmpty ? 0 : T.fadeIn, fades.map { $0.length + $0.delay }.max() ?? 0)
+        let length = max(glides.isEmpty ? 0 : feel.length, taken.isEmpty ? 0 : T.fadeIn, tookLeaving ? T.fadeOut : 0, fades.map { $0.length + $0.delay }.max() ?? 0)
         DispatchQueue.main.asyncAfter(deadline: .now() + length + T.margin, execute: work)
     }
 

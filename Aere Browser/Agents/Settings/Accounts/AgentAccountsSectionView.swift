@@ -31,7 +31,6 @@ final class AgentAccountsSectionView: NSView {
     private final class Row {
         let option: AgentAccountOption
         let title: NSTextField
-        let detail = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
         let status = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary, weight: .semibold)
         let problem = ScribbleLabels.body("", size: 12, swatch: .accent)
         var connect: ScribbleNSButton?
@@ -43,9 +42,6 @@ final class AgentAccountsSectionView: NSView {
         init(option: AgentAccountOption) {
             self.option = option
             title = ScribbleLabels.body(option.title, size: 13, swatch: .ink, weight: .semibold)
-            detail.stringValue = option.detail
-            detail.lineBreakMode = .byWordWrapping
-            detail.maximumNumberOfLines = 0
             problem.lineBreakMode = .byWordWrapping
             problem.maximumNumberOfLines = 0
             status.alignment = .right
@@ -76,7 +72,6 @@ final class AgentAccountsSectionView: NSView {
             addSubview(chatGPTLogo)
             row.title.stringValue = "ChatGPT plan"
             row.title.font = AereTheme.nsBodyFont(size: 12, weight: .medium)
-            row.detail.isHidden = true
             row.status.alignment = .left
             row.status.font = AereTheme.nsBodyFont(size: 12)
         }
@@ -103,12 +98,11 @@ final class AgentAccountsSectionView: NSView {
         let row = Row(option: option)
         let base = "aere.settings.agents.account.\(option.id)"
         ScribbleLabels.identify(row.title, base + ".title")
-        ScribbleLabels.identify(row.detail, base + ".detail")
         ScribbleLabels.identify(row.status, base + ".status")
         ScribbleLabels.identify(row.problem, base + ".problem")
         row.status.setAccessibilityElement(true)
         row.problem.setAccessibilityElement(true)
-        [row.title, row.detail, row.status, row.problem].forEach(addSubview)
+        [row.title, row.status, row.problem].forEach(addSubview)
         let button = ScribbleNSButton.flat(option.actionTitle, identifier: base + ".connect", style: .secondary,
                                            target: self, action: #selector(connectPressed(_:)))
         row.connect = button

@@ -398,6 +398,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             new = asked
         } else {
             new = AgentPanePermissionCard(request: request, agentName: state.agentName)
+            new.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
         }
         new.onAnswer = { [weak self] option in self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: option, words: nil) } }
         setCard(new)

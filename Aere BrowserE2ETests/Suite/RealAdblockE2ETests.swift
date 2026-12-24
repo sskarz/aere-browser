@@ -262,7 +262,7 @@ final class RealAdblockE2ETests: AereE2ETestCase {
         for (index, shard) in plan.shards.enumerated() where shard.contains(FilterListConverter.topLevelDocumentAllowance) {
             let old = shard.filter { $0 != FilterListConverter.topLevelDocumentAllowance }
             for (label, rules) in [("old", old), ("new", shard)] {
-                let source = FilterListConverter.source(rules, trailer: nil)
+                let source = FilterListConverter.source(rules)
                 let start = Date()
                 _ = try await store.compileContentRuleList(forIdentifier: "perf-\(label)-\(index)", encodedContentRuleList: source)
                 let elapsed = Date().timeIntervalSince(start)

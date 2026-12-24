@@ -24,7 +24,10 @@ nothing is offered.
 - **Show What's Sent** (`aere.bugReport.details`): every line that leaves the Mac (`BugReport.shownLines`), before it does.
   A unit test checks that every frame, message and state value in the JSON is on that list.
 - **Send Report** → "Sending…" → "Thanks! Your report is issue #N on GitHub." (or "…added to issue #N" when the relay found
-  the same failure already open) with **View Issue** and **Done**. A failure says why in plain words (offline, busy, refused)
+  the same failure already open) with **View Issue** and **Done**. When that issue already had its 20 "seen again"
+  comments today, the relay only counts the report (`added: false`) and the card says so: "This crash was already reported
+  as issue #N. Your note wasn't added because that issue got many reports today." (`BugReportCard.sentMessage`; an answer
+  without `added` counts as added.) A failure says why in plain words (offline, busy, refused)
   and Send can be pressed again.
 - The relay is live (2026-12-19) at `https://aere-bug-relay.aere-bug-relay.workers.dev/v1/report`, filed by the GitHub
   App "Aere Browser Bug Reports" (installed on aere-browser only). Dev builds and tests never use it: Dev sends only with
@@ -48,13 +51,21 @@ the Mac's name, the crash reporter key, incident, boot or sleep ids, the user id
 paths and image UUIDs. A Release build is stripped, so its own frames read "Aere Browser  +0x1a2b3c"; the build number finds
 the dSYM to symbolicate them (`atos -o <dSYM> -l 0x100000000 0x100000000+0x1a2b3c`).
 
-**Cleaning** (`BugReportScrubber`, and the same rules again in the relay, `tools/bug-relay/src/report.js`): links → `<link>`,
-email addresses → `<email>`, any path under `/Users`, `/home`, `/Volumes` or a temp folder → `<path>` (the whole path, spaces
-included, up to a quote, a bracket, the line's end or a ", ", "; " or ". "), known secret shapes (sk-,
-ghp_, github_pat_, xox?-, AKIA, JWTs), long hex or base64 runs → `<secret>` (Swift's mangled `$s…` and C++'s `__Z…` names
+**Cleaning** (`BugReportScrubber`, and the same rules again in the relay, `tools/bug-relay/src/report.js`; the pattern lists
+are identical, and both test files share one table): links → `<link>`, `mailto:` and email addresses (also with a
+full-width ＠, any letters as in `jürgen@bücher.de`, or a domain already made `<host>`) → `<email>`, a file name in curly quotes (“Tax 2025.pdf”, or anything quoted after "file", "folder",
+"document", "item", "named") → `“<file>”`, any path under `/Users` (any case), `~/`, `/home`, `/Volumes`, `/Network`,
+`/private/var`, `/private/tmp`, `/var/folders`, `/tmp`, or URL-encoded (`%2FUsers%2F…`) → `<path>` (the whole path:
+spaces, apostrophes and brackets included, up to the line's end, a double quote, a brace, a closing quote mark, a final
+".", or a ", " / "; " / ") " with no "/" after it; too much goes rather than too little; so a path now runs on past ". " to
+the end of the line, on purpose: don't "fix" it back), known secret shapes (sk-,
+sk_live_/sk_test_, ghp_/gho_/…, github_pat_, xox?-, AKIA, AIza…, glpat-, npm_, JWTs, `Bearer …`, the value of
+`password=` / `token=` / `secret=` / `api_key=` …), long hex or base64 runs → `<secret>` (Swift's mangled `$s…` and C++'s `__Z…` names
 are kept), UUIDs → `<id>`, IPv4/IPv6 → `<ip>`, `*.local` / `.lan` / `.home` / `.internal` names and bare lower-case domain
 names (`www.mybank.com`) → `<host>`, phone numbers → `<phone>`; then, as whole words, the account's short and full name and
 the Mac's computer and local host names → `<name>`. Frames, symbols and hex offsets pass unchanged (unit-tested both ways).
+Every repetition in the rules is bounded (or starts only at a run's beginning), and each text is cut to its limit plus
+256 characters before it is cleaned, so hostile text can't make cleaning slow (a 62 KB description: a few ms).
 What the person writes is cut at 4,000 characters; a report of their own is titled by its first line (cleaned, 80
 characters at most).
 
@@ -62,10 +73,17 @@ characters at most).
 
 `POST /v1/report` with `Content-Type: application/json` and `X-Aere-Report: 1`. It refuses anything over 64 KB, anything that
 isn't schema 1, unknown kinds, odd versions, out-of-range numbers and nested state; drops unknown keys; strips control and
-bidi characters; cleans every string again; cuts long text (after cleaning, so nothing is cut in half and slips past). Rate limits: 2 reports a minute per sender IP, 10
-a minute in all (Workers rate-limiting bindings), and with the optional `COUNTS` KV namespace 40 an hour, 200 a day and 20
-"seen again" comments a day on one issue (only reports that passed the checks count). With a fingerprint it searches open `bug-report` issues for `aere-fp-<fingerprint>`
-and adds a "Seen again: Aere …, macOS …, Mac…" comment instead of a new issue. The issue body puts every string the app sent
+bidi characters; cuts each string to its limit plus a margin, cleans it again, then cuts it to its limit. Limits, in order:
+2 reports a minute per sender (an IPv4 address, or an IPv6 /64) before the body is read; then, only for a report that
+passed its checks, 40 an hour and 200 a day and 10 a day per sender (KV), then 10 a minute in all; new issues have their own
+smaller budget (5 a minute, 20 an hour, 80 a day), so repeats of real failures still get through a flood; and 20 "seen
+again" comments a day on one issue (later ones are answered `added: false`). The caps are only read before a report is
+filed and written after (two KV writes a filed report, none for a refused one), and KV failing never stops a report. A
+429 past the minute carries `Retry-After` to the next UTC hour or day, and the app then says "Too many reports were sent
+today. Please try again later." instead of "Try again in a minute". The
+minute limits are Workers rate-limiting bindings; the rest needs the optional `COUNTS` KV namespace (without it the relay
+works with the minute limits only). With a fingerprint it searches open `bug-report` issues for `aere-fp-<fingerprint>`
+(the tag must be in the body as a whole word) and adds a "Seen again: Aere …, macOS …, Mac…" comment instead of a new issue. The issue body puts every string the app sent
 in `~~~~` blocks or inline code (no mentions, links, HTML or images can come through) and labels it `bug-report` plus
 `crash` / `problem` / `from-app`. It signs in as a GitHub App (installation token for Issues: write on the one repository,
 cached for its hour) or with a fine-grained token. It stores nothing.
@@ -78,12 +96,15 @@ appends it to `issues.jsonl`); a Dev build sends to it with `--bug-relay-url=htt
 
 - `BugReportUnitTests` (unit): cleaning both ways, own names as whole words, reading a symbolicated Swift crash and a stripped
   uncaught exception, other apps / hangs / damaged files refused, newest crash since the session started, fingerprints,
-  `callStackSymbols` lines, what is shown = what is sent, the JSON keys, Open on GitHub's address, the running note.
+  `callStackSymbols` lines, what is shown = what is sent, the JSON keys, Open on GitHub's address, the relay's answer
+  (new / added / only counted, and the card's words for each), hostile text cleaned quickly, the running note.
 - `BugReportE2ETests` (window): a crash offered once, What's Sent, Send through a relay (the fixture server) and the request
   (header, no cookie, cleaned description), busy / refused / offline answers, the exception toast through a real
   `NSApp.reportException`, once per launch and three at most, offers off, the Command Bar's Report a Bug, Copy Report.
-- `tools/bug-relay`: `node --test test/*.test.mjs` (18): validation, cleaning, inert issue text, dedupe, refusals, rate limits,
-  a real RS256 GitHub App token verified with the public key, the token cached.
+- `tools/bug-relay`: `node --test test/*.test.mjs` (27): validation, cleaning (the shared table), a hostile 62 KB report checked
+  in under 100 ms, inert issue text, dedupe (exact fingerprint), refusals, rate limits (per sender and /64, junk not
+  spending the shared limit, the new-issue budget, a capped issue answering `added: false`), a real RS256 GitHub App token
+  verified with the public key, the token cached.
 
 ## Open
 

@@ -108,7 +108,6 @@ final class PrivacyNavigation {
     // Tests
     private(set) var upgradeAttempts = 0
     private(set) var fallbacks: [(authority: String, reason: FallbackReason)] = []
-    private(set) var cleanedNavigations = 0
     private(set) var rewriteLoopsBroken = 0
     /// What happened lately (newest last, at most 40 lines; tests print it when an assertion fails).
     private(set) var events: [String] = []
@@ -160,7 +159,6 @@ final class PrivacyNavigation {
             target = cleaned
         }
         if let cleaned = removeParam(target), cleaned != target { target = cleaned }
-        let wasCleaned = target != url
         var upgrade: PendingUpgrade?
         if target.scheme?.lowercased() == "http", Self.isEnabled(.httpsUpgrade, for: target, profile: tab.profile),
            let https = HTTPSUpgradePolicy.upgradeTarget(for: target), let authority = HTTPSUpgradePolicy.authority(of: target),
@@ -190,7 +188,6 @@ final class PrivacyNavigation {
         lastRewrite = target
         pendingUpgrade = upgrade
         note("rewrite \(url.absoluteString) -> \(target.absoluteString) type=\(type.rawValue)")
-        if wasCleaned { cleanedNavigations += 1 }
         var request = action.request
         request.url = target
         return .rewrite(request)

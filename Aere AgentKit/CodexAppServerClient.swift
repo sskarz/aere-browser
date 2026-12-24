@@ -445,7 +445,7 @@ public actor CodexAppServerClient: AgentChatClient {
                     let text = parts.joined(separator: "\n\n")
                     continuation.yield(.userMessageChunk(AgentChatAsked.readable(text) ?? text))
                 }
-            case "agentMessage":
+            case "agentMessage", "plan":  // (a plan made in Codex's Plan mode, in Terminal: its words are nowhere else)
                 if let text = item["text"] as? String, !text.isEmpty {
                     continuation.yield(.messageChunk(followsReply ? "\n\n" + text : text))
                     followsReply = true
@@ -1141,6 +1141,13 @@ public actor CodexAppServerClient: AgentChatClient {
                     continuation.yield(.messageChunk(text))
                 }
                 continuation.yield(.messageEnded)
+            } else if (item["type"] as? String) == "plan", let text = item["text"] as? String, !text.isEmpty {
+                // (Plan card) A chat left in Codex's Plan mode: the finished plan, whole. It comes before the end of the message
+                // that has it, and its heading isn't the end of a sentence.
+                reviewSaid = true
+                continuation.yield(.messageEnded)
+                continuation.yield(.messageChunk(text))
+                continuation.yield(.messageEnded)
             }
         case "thread/tokenUsage/updated":
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
@@ -1290,7 +1297,7 @@ public actor CodexAppServerClient: AgentChatClient {
             call.detail = AgentChatText.compactJSON(item["arguments"], limit: 4096)
             call.status = Self.status(item["status"] as? String)
         default:
-            return nil  // user / agent messages, reasoning, plan, … have their own events
+            return nil  // user / agent messages, reasoning, plans, … have their own events
         }
         if finished, call.status == .inProgress { call.status = .completed }
         if tools[id] == nil {

@@ -8,7 +8,7 @@ import XCTest
 /// (original class comment)
 /// (Round 3, #680-#689) Spaces wrap around at the ends like Zen's, and the switch is Zen's full-width push: the target's
 /// page crosses the whole card beside the page that leaves, following the swipe (1:1 with the fingers, and the sidebar's contents), or running the 0.18 s slide token for a click / command.
-/// `SPACE-PUSH-METRIC` lines carry the per-frame cost (docs/features/instant-space-switch.md).
+/// `SPACE-PUSH-METRIC` lines carry the per-frame cost (docs/features/zen-space-swipe.md).
 @MainActor
 extension SpaceSwitchE2ETests {
 
@@ -367,7 +367,7 @@ extension SpaceSwitchE2ETests {
             XCTAssertGreaterThan(p, p1 - 0.001, "still heading out")
             // The two have covered the same share of what was left to go.
             XCTAssertEqual((card - card1) / (1 - card1), (p - p1) / (1 - p1), accuracy: 0.02, "together at \(fraction)")
-            XCTAssertEqual(-sidebar.swipeOffset / sidebar.bounds.width, p, accuracy: 0.001)
+            XCTAssertEqual(-sidebar.swipeOffset, p * sidebar.bounds.width, accuracy: 0.5, "on the nearest pixel")
             XCTAssertEqual(c.spacePreviewOffset, (1 - card) * cardWidth(browser), accuracy: 1)
         }
         slide.advance(toFraction: 1)

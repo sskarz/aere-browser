@@ -53,7 +53,6 @@ final class TabTitleCenter {
     private(set) var filesWritten = 0
     private(set) var staleDiscards = 0
     private(set) var rejectedAnswers = 0
-    private(set) var automaticRuleApplications = 0
     private(set) var automaticModelSkips = 0
     /// How long the automatic mode waits for titles to settle before asking the model.
     var automaticDebounce: TimeInterval = 1.0
@@ -405,7 +404,7 @@ final class TabTitleCenter {
         let host = (tab.state.url ?? item.url)?.host()
         let afterRules = TabTitleTidier.rules(title: title, host: host)
         if afterRules != title, afterRules != tab.state.titleOverride?.title {
-            if set(id, to: TabTitleOverride(title: afterRules, source: title)) { automaticRuleApplications += 1 }
+            set(id, to: TabTitleOverride(title: afterRules, source: title))
         }
         if TabTitleTidier.needsModel(afterRules) {
             autoQueue[id] = title

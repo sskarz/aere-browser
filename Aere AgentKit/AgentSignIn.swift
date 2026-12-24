@@ -137,14 +137,6 @@ nonisolated public enum AgentACPSignIn {
         }
     }
 
-    /// `auth/logout` was dropped in favour of `logout` (ACP): asks the agent to sign out. Throws when it couldn't.
-    public static func signOut(launch: AgentChatLaunch) async throws {
-        try await withConnection(launch) { connection in
-            _ = try await connection.initialize()
-            _ = try await connection.call("logout", [:], timeout: requestTimeout)
-        }
-    }
-
     // MARK: Reading the answers
 
     /// The methods of an `initialize` answer. `launch` is the agent's own launch (a terminal method runs its program).

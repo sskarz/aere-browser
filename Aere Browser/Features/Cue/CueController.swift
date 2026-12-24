@@ -115,8 +115,6 @@ final class CueController {
     private var startTask: Task<Void, Never>?
     private var pageTask: Task<Void, Never>?
     private var turnID = 0
-    /// The last item Cue pressed (tests, the play-test log).
-    private(set) var lastPressed: CuePageItem?
     /// A press that could be final, waiting for the person's yes (`asking`).
     private(set) var pendingPress: (item: CuePageItem, list: CuePageList)?
     /// How long Cue waits for that yes before leaving the item alone.
@@ -437,7 +435,6 @@ final class CueController {
         let shown = Self.short(item.name)
         switch result {
         case .pressed:
-            lastPressed = item
             return .done("Pressed “\(shown)”")
         case .stopped:
             return nil

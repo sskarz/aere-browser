@@ -66,12 +66,8 @@ nonisolated enum BrowserImportFormats {
         Date(timeIntervalSince1970: Double(value - chromiumEpochOffset) / 1_000_000)
     }
 
-    /// Chromium `History` (`urls` table), visited since `since`, most recent first.
-    static func chromiumHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
-        try chromiumHistoryCounting(database, since: since, limit: limit).entries
-    }
-
-    /// `chromiumHistory`, plus how many web pages it left behind (older than `since` or past `limit`).
+    /// Chromium `History` (`urls` table), visited since `since`, most recent first, plus how many web pages it left
+    /// behind (older than `since` or past `limit`).
     static func chromiumHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
@@ -156,12 +152,8 @@ nonisolated enum BrowserImportFormats {
         return result
     }
 
-    /// Firefox `moz_places` visited since `since` (`last_visit_date` is microseconds since 1970).
-    static func firefoxHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
-        try firefoxHistoryCounting(database, since: since, limit: limit).entries
-    }
-
-    /// `firefoxHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    /// Firefox `moz_places` visited since `since` (`last_visit_date` is microseconds since 1970), plus how many visited
+    /// web pages it left behind (older than `since` or past `limit`).
     static func firefoxHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
@@ -759,12 +751,7 @@ nonisolated enum BrowserImportFormats {
     }
 
     /// Safari `History.db`: `history_items` with their latest `history_visits` row (`visit_time` is seconds
-    /// since 2001-01-01).
-    static func safariHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
-        try safariHistoryCounting(database, since: since, limit: limit).entries
-    }
-
-    /// `safariHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    /// since 2001-01-01), plus how many visited web pages it left behind (older than `since` or past `limit`).
     static func safariHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
@@ -815,10 +802,12 @@ nonisolated enum BrowserImportFormats {
                 if let id = item["id"] as? String { items[id] = item }
             }
         }
-        guard !spaces.isEmpty else { throw FormatError() }
+        guard !spaces.isEmpty || !favoriteContainers.isEmpty else { throw FormatError() }
 
+        /// Each item once in a list: in a damaged file a folder can be inside itself.
+        var listed = Set<String>()
         func bookmark(_ id: String, depth: Int) -> ImportedBookmark? {
-            guard depth < 32, let item = items[id] else { return nil }
+            guard depth < 32, let item = items[id], listed.insert(id).inserted else { return nil }
             let data = item["data"] as? [String: Any] ?? [:]
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             if let tab = data["tab"] as? [String: Any] {
@@ -841,6 +830,7 @@ nonisolated enum BrowserImportFormats {
             }
             let name = (space["title"] as? String).map { PageText.singleLine($0, limit: 60) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? "Arc Space \(result.count + 1)"
+            listed = []
             let pinned = pinnedID.flatMap { id in items[id] }.map { container in
                 (container["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } }
             } ?? []
@@ -856,8 +846,10 @@ nonisolated enum BrowserImportFormats {
             }
         }
         for id in favoriteContainers {
+            listed = []
             addLinks((items[id]?["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } })
         }
+        guard !result.isEmpty || !favorites.isEmpty else { throw FormatError() }
         return (result, favorites)
     }
 

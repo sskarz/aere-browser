@@ -72,13 +72,11 @@ protocol CueListening: AnyObject {
 final class CueScriptedListener: CueListening {
     var onHeard: ((CueHeard) -> Void)?
     private(set) var isListening = false
-    private(set) var startCount = 0
     private var latest = ""
     /// Set to make the next `start` fail.
     var nextStartFailure: CueListenFailure?
 
     func start() async throws {
-        startCount += 1
         if let failure = nextStartFailure {
             nextStartFailure = nil
             throw failure

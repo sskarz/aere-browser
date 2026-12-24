@@ -1,6 +1,6 @@
 # M14: Live Folders (RSS / Atom)
 
-A Live Folder is a pinned folder bound to a feed. Its children are ordinary unloaded tab rows, one per feed item, newest first, each with an unread dot until it is opened. Arc's Live Folders are the model; the look is Scribble (a folder glyph with a small wave, an inked dot). GitHub pull requests and other token-based sources are not done (they need a token; see M14 in `roadmap.md`).
+A Live Folder is a pinned folder bound to a feed. Its children are ordinary unloaded tab rows, one per feed item, newest first, each with an unread dot until it is opened. Arc's Live Folders are the model; the look is Scribble (a folder glyph with a small wave, an inked dot). GitHub pull requests came later: `system-2026-12-10.md`, section 3.
 
 ## Behaviour
 

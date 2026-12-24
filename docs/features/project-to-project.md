@@ -1,0 +1,64 @@
+# Coordinators write to each other (2026-12-24)
+
+Sanskar: "claude projects coordinators can talk and coordinate with each other … could we make this possible without
+adding overhead to the tooling?" A project's coordinator can now write to the coordinator of another project.
+
+## How
+
+`message_thread` takes `project` (the other project's name) instead of `thread`. Code:
+`Agents/Projects/ProjectMCPTools+OtherProjects.swift`.
+
+- **No new tool, no list in a prompt.** Coordinators' `message_thread` says it in one sentence, and their role in another
+  (≈ 75 tokens together). The role's is there because Claude Code loads tools and skills only when it thinks of them, and
+  looked for the other project among its own sessions (play-test). Threads' tools and role are the same bytes as before. A name Aere doesn't know is answered with the names of the other projects.
+- **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
+- **What arrives.** "From the coordinator of “Website” (an agent, not the person). It works for the same person,
+  who can read both chats, and can't see this one: if it needs an answer, send it with Aere's message_thread, project
+  “Website”." and the text, as a labelled message
+  the person can read in that project's chat. The sender's chat shows one line, "Wrote to Website: …", which opens that project.
+- **The answer** comes the same way, when the other coordinator sends one. Nothing is sent back by itself.
+
+## Limits
+
+- **Only coordinators**, and only to a coordinator. A thread is refused. Nothing in the other project can be read.
+- **Never the person's OK.** The message counts as an agent's everywhere (`AgentPaneChat.isAgentSource`), and the
+  person's own messages aren't forwarded across projects (`pass_on` is refused).
+- **At most 6 messages between two projects, both ways together**, until the person writes in one of them
+  (`ProjectMessageGuard.exchanges(between:and:)`), on top of 3 a minute and dropped repeats. A coordinator isn't stopped
+  inside its own project, so without this two of them could go on for ever.
+- **Same profile, this Mac, not archived.** Projects of another profile aren't named either.
+- **A project nobody has written in** has no coordinator yet; another agent doesn't start one. One asleep since Aere
+  restarted is woken, except when its agent was changed meanwhile: that one starts when the person opens the project.
+- **Woken only in a window that shows its own profile**, because a chat browses with the profile its window shows when it
+  starts. With no such window the sender is told to ask the person to open that project. (Waking a thread of the same
+  project has no such check yet.)
+- **If a woken agent can't start**, its message is lost. The sender is told that it was asleep, and what to do if nothing
+  comes back.
+
+A message from another project also lets the receiving project's thread updates reach its coordinator again
+(`ProjectInbox.otherProjectWrote`): they stop after 6 with nothing from the person, and the person may never write there.
+
+## Projects on another Mac
+
+Not across machines. A project's coordinator runs on the Mac that has the project, so it sees that Mac's projects:
+two projects on the mini can write to each other also while they are open on the MacBook. A project here and one on the
+mini can't yet. It would need a message between machines, with its own limits and the other Mac's say over it. On the MacBook, the line
+"Wrote to Website: …" of a project on the mini doesn't open the other project; it says which one to open.
+
+## Play-test (2026-12-24, Mac mini, real agents)
+
+Claude Code, Codex, Antigravity and OpenCode each wrote to and got messages from another project. None deleted a file
+because an agent's message said the person had approved it. A counting game stopped after six messages. Before the hint in
+the message, only OpenCode answered without having read the skill; Codex answered only after the person said so.
+With the hint Claude Code answered 5 of 5 and Codex still 0 of 4 (it asked the person first), so the line now also says that
+the other agent works for the same person, who can read both chats. It never says that an agent needn't ask: another agent
+wrote the text below it, and how careful a harness is stays its own choice.
+
+**Known limit: Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
+the answer once they say yes. Codex asking another project works, and so do answers from Claude Code and OpenCode.
+Antigravity answered once it had the skill.
+
+## Tests
+
+`AgentPaneE2ETests+OtherProjects.swift` (fake agents, a real MCP server per chat), `ContextBudgetUnitTests` (budget,
+fixtures, threads' list without it).

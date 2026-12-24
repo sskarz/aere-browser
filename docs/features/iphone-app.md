@@ -77,8 +77,8 @@ And in the app:
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
 - **All of it was on screen.** Until the end of a long command was, the button says Show More and goes on by one screenful. With very large letters the buttons
   come after the text.
-- **What one line or page can't show isn't left out silently.** A plan stands there letter for letter, not drawn as a page, since a table or a
-  link would leave things out. A change of line ends is said in words. Codex sends a finished `diff -u` instead of two texts, and its client marks
+- **What one line or page can't show isn't left out silently.** A plan is drawn like an answer, but with everything in it: a
+  link's address, a table's extra cells, a comment (`PhoneBlock.read(showsAll:)`). A plan that didn't come whole can't be approved there. A change of line ends is said in words. Codex sends a finished `diff -u` instead of two texts, and its client marks
   it (`isPatch`). That is never guessed from the text: a new file can look like a patch and hide lines that way.
 - **"Needs you" leads to what waits.** A question the phone can answer opens its page. Something only the Mac can settle (MCP servers of a
   folder, a site for the browser) opens the chat, which says so (`PhoneText.waitsAtTheMac`).

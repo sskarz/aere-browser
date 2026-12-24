@@ -185,12 +185,8 @@ nonisolated enum ScriptletCatalog {
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
     }
 
-    private static func scriptSource(payloadJSON: String) -> String {
-        """
-        (() => {
-          'use strict';
-          const entries = \(payloadJSON);
-          const currentHost = (location.hostname || '').toLowerCase();
+    /// JavaScript `hostMatches(d)`: whether a rule's domain (plain, `name.*` or `/regex/`) covers `currentHost`.
+    static let hostMatchesJS = """
           const hostMatches = (d) => {
             if (!d) return false;
             if (d.startsWith('/') && d.endsWith('/') && d.length > 2) {
@@ -202,6 +198,15 @@ nonisolated enum ScriptletCatalog {
             }
             return currentHost === d || currentHost.endsWith('.' + d);
           };
+        """
+
+    private static func scriptSource(payloadJSON: String) -> String {
+        """
+        (() => {
+          'use strict';
+          const entries = \(payloadJSON);
+          const currentHost = (location.hostname || '').toLowerCase();
+        \(hostMatchesJS)
           const matchesRule = (permitted, restricted) => {
             for (let i = 0; i < restricted.length; i++) {
               if (hostMatches(restricted[i])) return false;
@@ -275,21 +280,21 @@ nonisolated enum ScriptletCatalog {
               return true;
             };
           };
+          const hasPath = (obj, segs, i) => {
+            if (obj === null || typeof obj !== 'object') return false;
+            if (i >= segs.length) return true;
+            const seg = segs[i];
+            if (seg === '[]' || seg === '*') {
+              const vals = Array.isArray(obj) ? obj : Object.values(obj);
+              return vals.some((v) => i === segs.length - 1 || hasPath(v, segs, i + 1));
+            }
+            if (!(seg in obj)) return false;
+            return i === segs.length - 1 ? true : hasPath(obj[seg], segs, i + 1);
+          };
           const makePruner = (removeSpec, reqSpec) => {
             const split = (spec) => String(spec || '').trim().split(' ').filter(Boolean).map((p) => p.split('.'));
             const removePaths = split(removeSpec);
             const reqPaths = split(reqSpec);
-            const has = (obj, segs, i) => {
-              if (obj === null || typeof obj !== 'object') return false;
-              if (i >= segs.length) return true;
-              const seg = segs[i];
-              if (seg === '[]' || seg === '*') {
-                const vals = Array.isArray(obj) ? obj : Object.values(obj);
-                return vals.some((v) => i === segs.length - 1 || has(v, segs, i + 1));
-              }
-              if (!(seg in obj)) return false;
-              return i === segs.length - 1 ? true : has(obj[seg], segs, i + 1);
-            };
             const del = (obj, segs, i) => {
               if (obj === null || typeof obj !== 'object' || i >= segs.length) return false;
               const seg = segs[i];
@@ -308,7 +313,7 @@ nonisolated enum ScriptletCatalog {
             };
             return (val) => {
               if (val === null || typeof val !== 'object') return false;
-              for (const req of reqPaths) { if (!has(val, req, 0)) return false; }
+              for (const req of reqPaths) { if (!hasPath(val, req, 0)) return false; }
               let changed = false;
               for (const rm of removePaths) { if (del(val, rm, 0)) changed = true; }
               return changed;
@@ -409,19 +414,6 @@ nonisolated enum ScriptletCatalog {
               const reqPaths = reqSpec ? reqSpec.split(/\\s+/).filter(Boolean).map((p) => p.split('.')) : [];
               const stackSpec = String(args[2] || '').trim();
               const stackMatcher = stackSpec ? parseMatchExpr(stackSpec) : null;
-
-              const hasPath = (obj, segs, i) => {
-                if (obj === null || typeof obj !== 'object') return false;
-                if (i >= segs.length) return true;
-                const seg = segs[i];
-                if (seg === '[]' || seg === '*') {
-                  const vals = Array.isArray(obj) ? obj : Object.values(obj);
-                  return vals.some((v) => i === segs.length - 1 || hasPath(v, segs, i + 1));
-                }
-                if (!(seg in obj)) return false;
-                if (i === segs.length - 1) return true;
-                return hasPath(obj[seg], segs, i + 1);
-              };
 
               const deletePath = (obj, segs, i) => {
                 if (obj === null || typeof obj !== 'object' || i >= segs.length) return;
@@ -562,26 +554,7 @@ nonisolated enum ScriptletCatalog {
               }
             },
 
-            'no-setTimeout-if': (args) => {
-              const needle = args.length > 0 ? String(args[0] || '') : '';
-              const delaySpec = args.length > 1 ? String(args[1] || '').trim() : '';
-              const needleMatch = needle ? parseMatchExpr(needle) : () => true;
-              const delayNeg = delaySpec.startsWith('!');
-              const delayVal = delaySpec ? Number(delayNeg ? delaySpec.slice(1) : delaySpec) : NaN;
-              const origSetTimeout = window.setTimeout;
-              window.setTimeout = function(cb, delay) {
-                const cbStr = typeof cb === 'function' ? Function.prototype.toString.call(cb) : String(cb ?? '');
-                let delayHit = true;
-                if (delaySpec && !Number.isNaN(delayVal)) {
-                  const d = Number(delay || 0);
-                  delayHit = delayNeg ? (d !== delayVal) : (d === delayVal);
-                }
-                if (delayHit && needleMatch(cbStr)) {
-                  return 0;
-                }
-                return origSetTimeout.apply(this || window, arguments);
-              };
-            },
+            'no-setTimeout-if': (args) => { timerDefuser('setTimeout', args); },
 
             'trusted-replace-fetch-response': (args) => {
               const pattern = String(args[0] || '');

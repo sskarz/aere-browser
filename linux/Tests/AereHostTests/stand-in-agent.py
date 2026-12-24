@@ -4,6 +4,7 @@
 What it does depends on the last line of the message:
   say <words>          answers with them, in pieces
   ask <title>          asks for permission, then says what came of it
+  plan <count>         asks to approve a plan with so many steps, then says what came of it
   tool <name> <json>   calls one of the tools it was given over MCP, and says the answer
   run <command>        runs it in its folder, and says what it printed
   wait                 works until it is stopped
@@ -56,8 +57,11 @@ def prompt(id, params):
     reason = "end_turn"
     if word == "say":
         say(session, rest)
-    elif word == "ask":
+    elif word in ("ask", "plan"):
         call = {"toolCallId": f"call-{id}", "title": rest, "kind": "execute", "status": "pending", "rawInput": {"command": rest}}
+        if word == "plan":
+            plan = "# Add a page\n\n" + "".join(f"{step + 1}. One more step of it\n" for step in range(int(rest))) + "\nThe end."
+            call.update(title="Approve Plan", kind="switch_mode", rawInput={"plan": plan, "planFilePath": "/tmp/plan.md"})
         update(session, {"sessionUpdate": "tool_call", **call})
         done = threading.Event()
         answers[f"ask-{id}"] = [done, None]

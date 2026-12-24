@@ -1,6 +1,6 @@
 # M18 Phase 1: agent driver, perception (2026-12-10)
 
-This doc covers the agent driver's perception half: what a coding agent reads from an agent-controlled tab. That means snapshots in three modes, subtree reads, find, refs, revisions and diffs, frames, and screenshots. Actions (click, type, fill and the rest) are stubs in `AgentDriver+Actions.swift` that throw `unsupported` until the actions stream fills them in. The plan is in `docs/features/m18-agents-plan.md` and the shared types and hooks are in `m18-agents-groundwork.md`.
+This doc covers the agent driver's perception half: what a coding agent reads from an agent-controlled tab. That means snapshots in three modes, subtree reads, find, refs, revisions and diffs, frames, and screenshots. Actions (click, type, fill and the rest) are stubs in `AgentDriver+Actions.swift` that throw `unsupported` until the actions stream fills them in. The shared types and hooks are in `m18-agents-groundwork.md`.
 
 ## Files (`Aere Browser/Agents/Driver/`)
 
@@ -47,7 +47,7 @@ Rules:
 - **Clickables.** A generic element with `cursor:pointer` and a click target prints `e20 clickable "text"`.
 - **Hints for unnamed controls.** The hint is an icon taken from `data-icon`, an SVG `<use href>`, an SVG `<title>`, an image's file name, or icon class patterns (`fa-heart`, `icon-trash`…). Failing that, it is an `id:` / `name:` / `test:` attribute. Then comes `in:"…"`, the heading or name of the nearest list item, row, article or card: `b5 button hint=icon:trash in:"Blue mug"`.
 - **Long text.** Text over 280 characters is cut at 200 on a word boundary, followed by `… (more: x19)`. Reading `x19` gives the whole text.
-- **Folding.** A container folds when it has more than 15 children with the same item signature (≥ 60 % of them) and none of them holds a form field. It shows the first 8, then `120 items, showing 8 (more: L18)`. Reading `L18` gives every item.
+- **Folding.** A container folds when it has more than 15 children with the same item signature (≥ 60 % of them) and none of them holds a form field. It shows the first 8, then `120 items, showing 8 (more: L18)`. Reading `L18` gives every item. A page that fits in 8,000 characters with them (at most 100 hidden) isn't folded (2026-12-24).
 - **Modal scoping.** When a modal dialog (`showModal()`, or `aria-modal="true"` visible) is open, only it is shown, under `modal open, the rest of the page is hidden until it closes:`.
 - **Modes.**
   - `overview` (the default) is everything above.

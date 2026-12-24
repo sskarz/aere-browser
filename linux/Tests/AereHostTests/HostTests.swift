@@ -194,6 +194,32 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasSuffix("alive") == true && mac.isIdle(chat) })
     }
 
+    func testAPlanIsApprovedWhereAllOfItIs() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "tool names", git: true)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && !mac.texts(chat).isEmpty })
+        let task = #"tool start_thread {"agent":"opencode","title":"Plan it","pass_on":"none","task":"plan 900"}"#
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: task) })
+        XCTAssertTrue(mac.until { mac.first?.threads.first?.group == "needsYou" }, "\(String(describing: mac.first?.threads.first))")
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        XCTAssertTrue(mac.until { mac.chats[thread]?.state.ask != nil })
+        let ask = try XCTUnwrap(mac.chats[thread]?.state.ask)
+        XCTAssertGreaterThan(ask.tool.plan?.count ?? 0, 20_000)
+        XCTAssertEqual(ask.tool.plan?.hasSuffix("The end."), true)
+        XCTAssertNil(ask.tool.isCut)
+        // A Mac with beta 48 shows the input.
+        XCTAssertEqual(ask.tool.detail.flatMap(RemoteAskText.object)?["plan"] as? String, ask.tool.plan)
+        // The coordinator's chat says so, and can't approve it unread.
+        XCTAssertTrue(mac.until { mac.chats[chat]?.entries.contains { $0.card?.contains("\"toolKind\":\"plan\"") == true } == true })
+        let json = try XCTUnwrap(mac.chats[chat]?.entries.compactMap(\.card).first { $0.contains("\"toolKind\":\"plan\"") })
+        let id = try XCTUnwrap((RemoteAskText.object(json)?["id"] as? String).flatMap(UUID.init))
+        XCTAssertNotNil(mac.press { .card(id: $0, chat: chat, card: id, action: "allowOnce", words: nil) })
+        XCTAssertNil(mac.press { .answer(id: $0, chat: thread, request: ask.id, option: "yes", words: nil) })
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "allowed" })
+    }
+
     func testTheCoordinatorStartsAThreadInItsOwnCopyAndHearsItsReport() throws {
         machine = try Machine()
         let mac = try allowedMac()

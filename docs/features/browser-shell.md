@@ -195,7 +195,8 @@ This is how AppKit views bind to `@Observable` state without SwiftUI and without
     - A small `AereBrowserMarkView` loading indicator (`aere.loadingIndicator`). It uses `.working` mode while loading and `.still` when idle; value `loading` / `idle`.
     - The host, or "Search or enter address" when empty.
       - (M10) A long host loses whole labels from the front ("…mozilla.org", `URLDisplay.shortened`), never the registrable domain, and the tooltip has the whole host.
-      - The page tools laid over the pill's end (Clip to Easel, Boost, Reader, Site Settings) fade out when the host doesn't fit beside them, and come back while the pointer is on the pill. See `docs/bugs-and-lessons.md` #95, #97.
+      - The page tools laid over the pill's end fade out when the host doesn't fit beside them, and come back while the pointer is on the pill. See `docs/bugs-and-lessons.md` #95, #97.
+      - (2026-12-09, owner) Only the essentials sit there: Site Settings always, Reader only on a readable page (hidden, not greyed, #1086), Translate and AI only when offered; 25 pt each (`updateToolInsets`). Easel clips and Boosts are in the page's right-click menu (`aere.menu.pageAddToEasel`, `aere.menu.boostSite`, never in incognito), the tab row's (`aere.menu.addToEasel`, also on an unloaded tab, then without a picture) and the Command Bar. The engine does not know the shell: the page menu goes through `WebKitTab.pageMenuDecorator` (#1085). Tests call the decorator on an empty menu; WebKit's real menu was never driven.
     - A lock glyph (`aere.securityIndicator`; value `secure` / `not-secure` / `none`). An unsecured page shows an open lock in the warning colour.
     - A red progress line along the bottom edge.
     - Clicking the pill opens the Command Bar on the current tab (same as ⌘L).

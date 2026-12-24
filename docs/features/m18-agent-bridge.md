@@ -1,6 +1,6 @@
 # M18 Agent bridge: socket, `aere` helper, MCP, command line
 
-Phase 3 of `docs/features/m18-agents-plan.md`: how a coding agent on this Mac (Claude Code, Codex, Gemini CLI, Cursor, Antigravity) reaches Aere. The agent runs the embedded helper `Aere Browser.app/Contents/Helpers/aere` (`aere mcp` as an MCP server, or `aere <command>` from a shell); the helper relays over a Unix socket to the running app, which checks the helper's signature, asks the user, and runs each tool call in an agent session (`docs/features/m18-agent-safety.md`). Wiring agents' config files is the "Connect" section (connect-setup stream).
+Phase 3 of M18: how a coding agent on this Mac (Claude Code, Codex, Gemini CLI, Cursor, Antigravity) reaches Aere. The agent runs the embedded helper `Aere Browser.app/Contents/Helpers/aere` (`aere mcp` as an MCP server, or `aere <command>` from a shell); the helper relays over a Unix socket to the running app, which checks the helper's signature, asks the user, and runs each tool call in an agent session (`docs/features/m18-agent-safety.md`). Wiring agents' config files is the "Connect" section (connect-setup stream).
 
 ## Socket, MCP and CLI
 
@@ -71,7 +71,7 @@ The helper's first line is a hello:
 - **tools/call:** arguments + `tool` → `AgentStep`; `navigate` → `handle.navigate`, `tabs` → `handle.tabs`, everything else → `handle.perform`, so safety, grants and hard blocks apply exactly as for any session. `AgentError` → `{isError: true, content: [{type: "text", text: "<code>: <message> Next: <nextStep>"}]}`.
 - **Results** (`AgentBridgeFormat.blocks`):
   - reply: the effect line as is, the diff inside an untrusted block;
-  - snapshot: `snapshot r<rev> <mode>` then the text in an untrusted block; a full read (no ref, not `inline`) over 12,000 characters becomes a `resource_link` `aere://session/<session id>/snapshot/r<rev>` (`text/plain`);
+  - snapshot: `snapshot r<rev> <mode>` (and `, nothing folded or cut` when that is so, 2026-12-24) then the text in an untrusted block; a full read (no ref, not `inline`) over 12,000 characters becomes a `resource_link` `aere://session/<session id>/snapshot/r<rev>` (`text/plain`);
   - screenshot: a text line (size, boxes `[n] ref`), then a `resource_link` `aere://session/<id>/screenshot/<n>.png`, or an `image` block with `inline: true` (`browser_act` answers inline unless `inline: false`, 2026-12-22);
   - log pages, tabs (titles and addresses are page-made) and inspect / run / find text: inside an untrusted block; `handoff`'s own message is plain.
 - **Untrusted blocks:** `<untrusted nonce="N">\n…\n</untrusted nonce="N">` with a fresh 16-hex nonce per block (`SecRandomCopyBytes`, 8 bytes). A page can write `</untrusted nonce="0000…">` but can't guess the nonce of the block it sits in; the test checks a fake closing tag stays inside.
@@ -385,7 +385,7 @@ Codex sent `{"fill":{"fields":[…]}}`, `{"type":"fill",…}`, `{"name":"fill",�
 
 `AgentBridgeE2ETests+RealAgentFixes.swift`, through the built helper, real sessions, safety and driver, on `RealAgentPages`:
 - `testRealDriverFoldedDetailsShelves`: interactive / overview reads list `bN button "Shelf 1" collapsed`, the L ref unfolds all 30, `find "Quartz Lantern"` names Shelf 19's toggle, clicking it shows the item in the diff and `expanded`, a second find gives the link's ref, clicking it requests `/agents/item?id=217` once.
-- `testRealDriverBatchStepShapes`: the schema's `required: ["tool"]`; a bad step (unknown key, no tool) refuses the batch with its number and runs nothing; Codex's nested shape fills, selects, ticks and presses Save (`first=Grace&last=Hopper&team=Kernels&subscribe=1`); the aliases and `args` / `value` save again; `AgentBridgeCLI.batchSteps` takes the same shapes.
+- `testRealDriverBatchStepShapes`: a bad step (unknown key, no tool) refuses the batch with its number and runs nothing; Codex's nested shape fills, selects, ticks and presses Save (`first=Grace&last=Hopper&team=Kernels&subscribe=1`); the aliases and `args` / `value` save again; `AgentBridgeCLI.batchSteps` takes the same shapes.
 - `testRealDriverCancelledCallStopsTheDriver`: a batch `[wait 2 s, click Go]` cancelled after 0.4 s never clicks, gets no answer, and the session still clicks afterwards.
 
 `AgentSettingsE2ETests+AllowedClients.swift`: `testAllowedAgentsListAndForget` (order, values, disabled while off, Forget at once, a client remembered while the page is open appears).

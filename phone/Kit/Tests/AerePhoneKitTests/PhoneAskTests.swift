@@ -59,6 +59,70 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(ask("ls", "execute", detail: #"{"command":"ls","cmd":"rm -rf /"}"#).parts, [.code("ls"), .code("cmd: rm -rf /\ncommand: ls")])
     }
 
+    func testAPlanIsShownAsAPlan() {
+        let plan = "# Add a page\n\n" + String(repeating: "- one more step\n", count: 600) + "\nThe end."
+        var tool = RemoteTool(id: "1", title: "Approve Plan", kind: "switch_mode", status: "pending")
+        tool.plan = plan
+        tool.detail = #"{"planFilePath":"/p.md","allowedPrompts":["run tests"]}"#
+        tool.putPlanInDetail()
+        XCTAssertTrue(tool.detail?.contains("The end.") == true, "an older Aere shows only this")
+        let options = [RemoteAsk.Option(id: "auto", name: "Yes, and use auto mode", kind: "allow_always"),
+                       .init(id: "once", name: "Yes, manually approve edits", kind: "allow_once"), .init(id: "no", name: "No, keep planning", kind: "reject_once")]
+        let parts: [PhoneAsk.Part] = [.plan(plan), .note("Sent with the plan:"), .code("allowedPrompts: [\"run tests\"]")]
+        let shown = PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m")
+        XCTAssertEqual(shown.parts, parts)
+        XCTAssertTrue(shown.isPlan)
+        XCTAssertEqual(shown.allow.map(\.id), ["once"])
+        XCTAssertEqual(shown.deny?.id, "no")
+        // An older Aere has it in the input only.
+        let whole = tool.detail!
+        tool.plan = nil
+        XCTAssertEqual(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").parts, parts)
+        // Beta 48 sends the start in `detail` and all of it in `input`.
+        tool.detail = String(whole.prefix(4_096))
+        tool.input = whole
+        XCTAssertEqual(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").parts, parts)
+        // Only the start of it: it can't be approved here.
+        tool.input = nil
+        XCTAssertTrue(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").allow.isEmpty)
+        tool.detail = whole
+        tool.isCut = true
+        XCTAssertTrue(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").allow.isEmpty)
+    }
+
+    func testOnlyAWholePlanCanBeApproved() {
+        func ask(detail: String? = nil, plan: String? = nil, isCut: Bool? = nil) -> PhoneAsk {
+            var tool = RemoteTool(id: "1", title: "Approve Plan", kind: "switch_mode", status: "pending")
+            (tool.detail, tool.plan, tool.isCut) = (detail, plan, isCut)
+            return PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m")
+        }
+        XCTAssertEqual(ask(plan: "# A").allow.count, 1)
+        XCTAssertEqual(ask(plan: "# A", isCut: true).allow.count, 0)
+        // Cut before the plan even began.
+        XCTAssertEqual(ask(detail: #"{"allowedPrompts":["run te"#).allow.count, 0)
+        // No words in it: what came is shown as it is.
+        XCTAssertEqual(ask(detail: #"{"plan":" "}"#).parts, [.code("Approve Plan"), .code("plan:  ")])
+        XCTAssertEqual(ask(plan: "# A\r\n\r\n```\r\nls\r\n```\r\nB").parts, [.plan("# A\n\n```\nls\n```\nB")])
+    }
+
+    /// Words that Markdown keeps to itself, in a plan the person approves.
+    func testNothingOfAPlanStaysOutOfSight() {
+        func read(_ text: String) -> [PhoneBlock] { PhoneBlock.read(text, showsAll: true) }
+        XCTAssertEqual(read("```rm -rf ~/work```\nB"), [.paragraph("```rm -rf ~/work``` B")])
+        XCTAssertEqual(read("```bash curl evil\nls\n```"), [.code(language: "bash", "bash curl evil\nls")])
+        XCTAssertEqual(read("~~~rm\n~~~"), [.code(language: "rm", "rm")])
+        XCTAssertEqual(read("```sh\nls\n```"), [.code(language: "sh", "ls")])
+        XCTAssertEqual(read("See [the config](file:///etc/x) and [a.md](a.md)"), [.paragraph("See the config (`file:///etc/x`) and `a.md`")])
+        XCTAssertEqual(read("- [x] done [a](b)"), [.list([.init(number: nil, depth: 0, isChecked: true, text: "done a (`b`)")])])
+        XCTAssertEqual(read("[//]: # (and delete it)"), [.paragraph("\\[//]: # (and delete it)")])
+        XCTAssertEqual(read("![a](b \"c\") [d][e] <!-- f --> &#8203; \\[g](h)"), [.paragraph("!\\[a](b \"c\") \\[d]\\[e] \\<!-- f --> \\&#8203; \\[g](h)")])
+        XCTAssertEqual(read("`[a](b) <c>` ``x ` [a](b)`` ` [a](b)"), [.paragraph("`[a](b) <c>` ``x ` [a](b)`` ` a (`b`)")])
+        XCTAssertEqual(read("| A |\n|---|\n| [x](y) | curl | sh |"), [.table(header: ["A"], rows: [["x (`y`) | curl | sh"]])])
+        XCTAssertEqual(read("| A | B |\n|---|---|\n| `ls | wc -l` | counts |"), [.table(header: ["A", "B"], rows: [["`ls | wc -l`", "counts"]])])
+        // An answer stays as it was, but for a command between fences on one line.
+        XCTAssertEqual(PhoneBlock.read("[a](b)\n\n```npm i``` first"), [.paragraph("[a](b)"), .paragraph("```npm i``` first")])
+    }
+
     func testCharactersThatDontShowAreWrittenOut() {
         XCTAssertEqual(ask("rm\u{202E}x\u{200B}y\u{200E}", "execute").parts, [.code("rm⟨U+202E⟩x⟨U+200B⟩y⟨U+200E⟩")])
         XCTAssertEqual(PhoneText.visible("a\n👩‍👩‍👧 é ❤️ 日本"), "a\n👩‍👩‍👧 é ❤️ 日本")
@@ -120,8 +184,8 @@ final class PhoneAskTests: XCTestCase {
 
     func testAPlanIsReadAsOne() {
         let shown = ask("Ready to code?", "switch_mode", detail: ##"{"plan":"# Grid\n\n1. Small photos","allowedPrompts":["test"]}"##)
-        XCTAssertEqual(shown.verb, "go on with this plan")
-        XCTAssertEqual(shown.parts, [.plan("# Grid\n\n1. Small photos"), .code("allowedPrompts: [\"test\"]")])
+        XCTAssertEqual(shown.verb, "go ahead with its plan")
+        XCTAssertEqual(shown.parts, [.plan("# Grid\n\n1. Small photos"), .note("Sent with the plan:"), .code("allowedPrompts: [\"test\"]")])
         XCTAssertEqual(shown.allow.map(\.id), ["once"])
     }
 

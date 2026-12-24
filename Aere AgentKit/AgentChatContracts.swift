@@ -439,6 +439,11 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
         detail = String(reason.prefix(Self.maxDetailCharacters))
     }
 
+    /// (Plan card) The plan this call asks the person to approve, as Markdown, whole. `detail` is then the rest of the input.
+    public var plan: String?
+    /// Far above any real plan. A longer one says that it goes on.
+    public static let maxPlanCharacters = 200_000
+
     public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,
                 diffs: [AgentChatDiff] = [], paths: [String] = [], summary: String? = nil) {
         self.id = id

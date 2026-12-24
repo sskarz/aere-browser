@@ -389,6 +389,25 @@ final class FakePaneChatClient: AgentChatClient {
             if case .selected(let option) = answer { emit(.messageChunk("Answer: \(option)")) }
             return answer == .cancelled ? .cancelled : .endTurn
         }
+        if message.contains("[approve-plan]") {
+            // (Plan card) Claude Code's plan, above 4 KB, and its own answers.
+            var call = AgentChatToolCall(id: "e\(prompts.count)", title: "Approve Plan", kind: "switch_mode", status: .pending,
+                                         detail: #"{"planFilePath":"/tmp/plans/hello.md"}"#)
+            call.plan = AgentPaneUIFixtures.longPlan
+            emit(.toolCall(call))
+            emit(.permissionRequest(AgentChatPermissionRequest(id: "p\(prompts.count)", toolCall: call, options: [
+                .init(id: "default", name: "Yes, manually approve edits", kind: "allow_once"),
+                .init(id: "auto", name: "Yes, and use auto mode", kind: "allow_always"),
+                .init(id: "bypass", name: "Yes, and bypass permissions", kind: "allow_always"),
+                .init(id: "reject", name: "No, keep planning", kind: "reject_once")])))
+            let answer = await withCheckedContinuation { self.permissionWaiter = $0 }
+            answers.append(answer)
+            call.status = answer == .selected(optionID: "reject") || answer == .cancelled ? .failed : .completed
+            call.output = "Answered."
+            emit(.toolCallUpdate(call))
+            if case .selected(let option) = answer { emit(.messageChunk("Answer: \(option)")) }
+            return answer == .cancelled ? .cancelled : .endTurn
+        }
         if message.contains("[question]") {
             // (Decision cards) The agent's own question (as Claude Code's AskUserQuestion arrives).
             emit(.permissionRequest(.asking(AgentChatQuestion(header: "Library", text: "Which date library?",
@@ -724,6 +743,11 @@ struct PaneRig {
 }
 
 enum AgentPaneUIFixtures {
+    /// (Plan card) About 9 KB: far more than a card has room for.
+    nonisolated static let longPlan = "# Plan: Add a dark mode\n\nThe app follows the system. **Nothing** else changes.\n\n## Steps\n\n"
+        + (1...110).map { "\($0). Step number \($0), with enough words to fill about a line of the card." }.joined(separator: "\n")
+        + "\n\n```swift\nlet appearance = NSApp.effectiveAppearance\n```\n\nThe last line."
+
     nonisolated static let pageHTML = """
     <!doctype html><html><head><meta charset="utf-8"><title>Pane Fixture</title></head><body>
     <h1>Pane Fixture</h1><p id="para">The quick brown fox reads the agent pane fixture.</p>

@@ -45,6 +45,15 @@ nonisolated enum AgentBridgeFormat {
         return "<untrusted nonce=\"\(nonce)\">\n\(text)\n</untrusted nonce=\"\(nonce)\">"
     }
 
+    /// Whether a read shows its lists and texts whole: nothing folded or cut, no frame or row left out, no page behind a dialog.
+    /// Only what stands under the first line counts: that one has the address, shortened when it is long.
+    static func isWhole(_ snapshot: AgentSnapshot) -> Bool {
+        guard [.overview, .full].contains(snapshot.mode), let end = snapshot.text.firstIndex(of: "\n") else { return false }
+        let body = String(snapshot.text[end...])
+        return body.contains { !$0.isWhitespace } && !AgentDriver.isShortened(body)
+            && !["(not granted)", "(frame not loaded yet)", "(the page holds ", "the rest of the page is hidden"].contains { body.contains($0) }
+    }
+
     /// The blocks of one answer. `resourceURI(kind)` names a new resource (`snapshot/r<rev>` or `screenshot/<n>.png`).
     static func blocks(for result: AgentToolResult, tool: AgentTool, inline: Bool, allowsResources: Bool,
                        resourceURI: (_ path: String) -> String) -> [AgentBridgeBlock] {
@@ -72,6 +81,8 @@ nonisolated enum AgentBridgeFormat {
                               + "\(uri) (read it with resources/read), or call read with a ref or inline: true."),
                         .resource(resource)]
             }
+            // (2026-12-24) Said when it is so: agents looked at a list of 23 again to be sure that it was all of it.
+            if isFull, isWhole(snapshot) { header += ", nothing folded or cut" }
             return [.text(header + "\n" + untrusted(snapshot.text))]
         case .screenshot(let shot):
             var text = "screenshot \(shot.pixelWidth)x\(shot.pixelHeight) px, \(shot.png.count) bytes"

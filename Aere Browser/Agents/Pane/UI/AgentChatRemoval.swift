@@ -219,6 +219,7 @@ enum AgentChatRemoval {
                       in window: BrowserWindowController?) -> UUID? {
         if let sessionID, isPending(sessionID, kind: kind) { return nil }
         guard sessionID != nil || open != nil else { return nil }
+        if let sessionID { AgentPaneController.all.forEach { $0.forgetChatOnItsWay(sessionID) } }
         let live = openChats(sessionID: sessionID, kind: kind, open: open)
         var saved = AgentPaneRecentChats.load().first { $0.sessionID == sessionID && $0.kind == kind }
         if saved == nil, let sessionID, let chat = live.first(where: \.canBeReopened) {

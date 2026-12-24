@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  Arc's / Zen's two-finger swipe between Spaces, over the sidebar / outer edge only (over the page the same gesture
-//  stays WebKit's back / forward). Two layers (docs/features/zen-space-swipe.md):
+//  goes back / forward, `HistorySwipe`). Two layers (docs/features/zen-space-swipe.md):
 //
 //  • `SpaceSwipeModel` is the pure decision model: it is fed (dx, dy, phase, momentum, time) samples and says whether a
 //    sample is the swipe's, how far the contents have moved (progress) and, when the fingers lift, whether to switch.

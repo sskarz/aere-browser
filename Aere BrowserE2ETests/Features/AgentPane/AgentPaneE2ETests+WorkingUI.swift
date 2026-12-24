@@ -168,6 +168,49 @@ extension AgentPaneE2ETests {
         _ = chat
     }
 
+    /// A plan above 4 KB: all of it can be read before it is answered, and the answers always show.
+    func testAPlanStandsWholeOnItsCard() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        let pane = try paneView(controller)
+        try await paneSend("[approve-plan] go", controller: controller, window: window)
+        _ = await waitUntil(timeout: 5) { pane.permissionCard != nil }
+        window.layoutIfNeeded()
+        let card = try XCTUnwrap(pane.permissionCard)
+        card.layoutSubtreeIfNeeded()
+        let plan = try XCTUnwrap(card.planView)
+        XCTAssertEqual(card.accessibilityValue() as? String, "Claude Code made a plan. Go ahead with it?")
+        XCTAssertEqual(plan.markdown.plainText, AgentPaneUIFixtures.longPlan)
+        XCTAssertTrue(plan.markdown.renderedText.contains("The last line."))
+        XCTAssertGreaterThanOrEqual(card.frame.minY, 0, "never past the top of the chat")
+        XCTAssertTrue(plan.isCut)
+        for (option, button) in card.buttons {
+            XCTAssertTrue(card.sheetRect.contains(button.frame), option.name)
+            XCTAssertGreaterThanOrEqual(button.frame.minY, plan.frame.maxY, "\(option.name) is under the plan")
+        }
+        await paneSnapshot(window, "agent-pane-plan-card-light")
+        await paneSnapshot(window, "agent-pane-plan-card-dark")
+
+        // The end of it can be scrolled to.
+        plan.markdown.scroll(NSPoint(x: 0, y: plan.markdown.frame.height))
+        XCTAssertEqual(plan.scroll.contentView.documentVisibleRect.maxY, plan.markdown.frame.height, accuracy: 1)
+        await paneSnapshot(window, "agent-pane-plan-card-end-light")
+
+        // Answered with the agent's own words for it; the step keeps the plan.
+        let manual = try XCTUnwrap(card.buttons.first { $0.option.id == "default" }).button
+        manual.performClick(nil)
+        let ended = await paneWaitTurn(controller)
+        XCTAssertTrue(ended)
+        XCTAssertNil(pane.permissionCard)
+        XCTAssertEqual(try XCTUnwrap(rig.launcher.clients.last).answers.last, .selected(optionID: "default"))
+        let step = chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.tools.first } else { nil } }.last
+        XCTAssertEqual(step?.plan, AgentPaneUIFixtures.longPlan)
+    }
+
     func testAeresOwnToolsOnAPermissionCardReadAsWordsNotJSON() async throws {
         AgentPanePermissionCard.answerGuardDelay = 0
         addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }

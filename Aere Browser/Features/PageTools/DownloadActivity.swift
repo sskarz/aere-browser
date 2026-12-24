@@ -87,8 +87,6 @@ final class DownloadsActivityButton: ScribbleIconButton {
     /// (2026-12-13 footer redesign) The activity changed: the sidebar shows the button only while it isn't idle.
     var onActivityChange: (() -> Void)?
 
-    /// Times the button was drawn while animating (tests check the clock stops).
-    private(set) var tickCount = 0
     /// Landings (downloads all finished) seen, with or without motion (tests).
     private(set) var landingRequests = 0
     private var clockStart = CACurrentMediaTime()
@@ -221,7 +219,6 @@ final class DownloadsActivityButton: ScribbleIconButton {
     }
 
     private func tick() {
-        tickCount += 1
         needsDisplay = true
         if !motionAllowed {  // Reduce Motion switched on mid-download
             updateClock()

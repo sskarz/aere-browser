@@ -6,7 +6,7 @@ import QuartzCore
 import WebKit
 import XCTest
 
-/// (PiP build 2026-12-08, lessons #964–#969; docs/features/pip-zen-2026-12-08.md "Build") The production miniplayer:
+/// (PiP build 2026-12-08, lessons #964–#969; docs/features/miniplayer.md) The production miniplayer:
 /// WebKit's video-only presentation (technique A) in Aere's panel, every way out of it, the fallback (crop lens +
 /// scoped style sheet, technique B) when A is unavailable or times out, Arc's pointer hiding over the panel (counted
 /// by the test cursor sink, never the real cursor), and the event router's ownership rules.

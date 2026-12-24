@@ -278,7 +278,12 @@ final class RemoteTranscriptUnitTests: XCTestCase {
         tool.detail = String(repeating: "x", count: 50_000)
         one.state.ask = RemoteAsk(id: "q", tool: tool, options: [])
         XCTAssertEqual(one.fitted().state.ask?.tool.detail?.count, 50_000)
+        one.state.ask?.tool.plan = String(repeating: "x", count: 100_000)
+        XCTAssertEqual(one.fitted().state.ask?.tool.plan?.count, 100_000)
         // So long that the other Mac couldn't take the line: nothing half shown can be allowed.
+        one.state.ask?.tool.plan = String(repeating: "x", count: RemoteWire.maxAskBytes + 1)
+        XCTAssertNil(one.fitted().state.ask?.tool.plan)
+        one.state.ask?.tool.plan = nil
         one.state.ask?.options = [.init(id: "allow", name: "Allow", kind: "allow_once")]
         one.state.ask?.tool.detail = String(repeating: "x", count: RemoteWire.maxAskBytes + 1)
         XCTAssertEqual(one.fitted().state.ask?.options, [])

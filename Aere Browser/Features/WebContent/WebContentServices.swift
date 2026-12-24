@@ -306,15 +306,6 @@ final class WebContentServices: WebContentConfigurator {
         ruleListChanges += 1
     }
 
-    /// (M9) The rule that switches the filter lists off on a profile's sites with blocking off (shards are compiled
-    /// without it now that blocking is decided per navigation; tests still compile shards with one).
-    nonisolated static func filterTrailer(disabledOrigins: [String]) -> String? {
-        guard !disabledOrigins.isEmpty else { return nil }
-        let patterns = disabledOrigins.map(ContentRuleSource.topURLPattern(for:))
-        return "{\"trigger\":{\"url-filter\":\".*\",\"if-top-url\":\(FilterListConverter.json(patterns))},"
-            + "\"action\":{\"type\":\"ignore-previous-rules\"}}"
-    }
-
     func applyBlockingToOpenTabs() {
         for tab in engine.openTabs {
             guard let webView = tab.webView else { continue }
@@ -411,7 +402,7 @@ final class WebContentServices: WebContentConfigurator {
             for (index, rules) in plan.shards.enumerated() {
                 let hash = "f" + plan.hashes[index]
                 used.insert(hash)
-                shared.append(try await blocker.filterShard(rules: rules, trailer: nil, hash: hash))
+                shared.append(try await blocker.filterShard(rules: rules, hash: hash))
             }
         } catch {
             filterListsError = "WebKit couldn't compile the new filter lists; the previous rules stay active."

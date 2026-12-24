@@ -112,7 +112,6 @@ final class AereSettingsPaneView: SettingsFormView {
     var autoUpdateToggle: ScribbleToggle! { toggle("autoUpdateToggle") }
     var autoInstallToggle: ScribbleToggle! { toggle("autoInstallToggle") }
     var searchPicker: ScribbleMenuButton! { rowSet.menus["aere.settings.searchEngine"] }
-    var askProviderPicker: ScribbleMenuButton! { rowSet.menus["aere.settings.ai.askProvider"] }
     var manageExtensionsButton: ScribbleNSButton! { rowSet.buttons["aere.settings.manageExtensionsButton"] }
     var defaultBrowserButton: ScribbleNSButton! { rowSet.buttons["aere.settings.defaultBrowserButton"] }
     var buildLabel: NSTextField! { rowSet.notes["aere.settings.buildLabel"] }

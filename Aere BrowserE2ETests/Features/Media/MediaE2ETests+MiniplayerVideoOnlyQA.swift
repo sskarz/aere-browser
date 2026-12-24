@@ -5,7 +5,7 @@ import Foundation
 import WebKit
 import XCTest
 
-/// (PiP QA 2026-12-08, docs/features/pip-zen-2026-12-08.md "QA") Adversarial tests for the video-only miniplayer, its
+/// (PiP QA 2026-12-08, docs/features/miniplayer.md) Adversarial tests for the video-only miniplayer, its
 /// pointer hiding and its gesture router: every interleaving the build's own tests don't walk.
 ///
 /// Safety as in the build's tests: the test cursor sink only counts, no window other than the panel may appear for

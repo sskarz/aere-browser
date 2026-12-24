@@ -732,21 +732,23 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
                                    pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, favorites: favorites,
-                                   bookmarks: bookmarks, history: history, leftOut: Self.leftOut(payload))
+                                   bookmarks: bookmarks, history: history, leftOut: Self.leftOut(payload), unread: payload.problems)
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
         return summary
     }
 
+    /// "1 bookmark", "1,234 bookmarks": a summary phrase's count.
+    private static func count(_ n: Int, _ one: String, _ many: String) -> String {
+        "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
+    }
+
     /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
     static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
                         favorites: Workspace.ImportCounts, bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts,
-                        leftOut: [String] = []) -> String {
-        func count(_ n: Int, _ one: String, _ many: String) -> String {
-            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
-        }
+                        leftOut: [String] = [], unread: [String] = []) -> String {
         func list(_ parts: [String]) -> String {
             guard let last = parts.last else { return "" }
             return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
@@ -772,14 +774,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if !kept.isEmpty { line += " Already here: \(list(kept))." }
         // (Import test 2026-12-19) What stayed behind is said, never dropped silently.
         if !leftOut.isEmpty { line += " Left in \(source): \(list(leftOut))." }
+        if !unread.isEmpty { line += " Aere couldn\u{2019}t read \(list(unread))." }
         return line
     }
 
     /// The parts of `payload` the import left in the other browser, as summary phrases.
     static func leftOut(_ payload: BrowserImportPayload) -> [String] {
-        func count(_ n: Int, _ one: String, _ many: String) -> String {
-            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
-        }
         var parts: [String] = []
         if payload.historyLeftOut > 0 {
             parts.append(count(payload.historyLeftOut, "older history entry", "older history entries"))
@@ -787,6 +787,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if payload.bookmarksPastLimit > 0 {
             parts.append(count(payload.bookmarksPastLimit, "bookmark", "bookmarks")
                 + " past the first \(BrowserImporter.bookmarkLimit.formatted(.number.grouping(.automatic)))")
+        }
+        if payload.tabsLeftOut > 0 {
+            parts.append(count(payload.tabsLeftOut, "open tab", "open tabs")
+                + " past the first \(BrowserImportFormats.maxTabs.formatted(.number.grouping(.automatic)))")
         }
         if payload.nonWebBookmarksLeftOut > 0 {
             parts.append(count(payload.nonWebBookmarksLeftOut, "bookmark that isn't a web page", "bookmarks that aren't web pages"))

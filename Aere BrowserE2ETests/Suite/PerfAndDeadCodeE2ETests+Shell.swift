@@ -9,7 +9,7 @@ import XCTest
 /// (Overnight perf 2026-12-08, shell runtime) Main-thread cost and redraw probes of the window shell: what an idle
 /// window draws, what a tab switch / Space switch redraws and costs, what the sidebar costs with hundreds of rows, and
 /// what one Command Bar keystroke costs with hundreds of tabs. `PERF-SHELL` lines carry the numbers (medians of
-/// repeats) for docs/features/overnight-perf-shell.md; the assertions are generous budgets plus the "nothing draws
+/// repeats) for docs/features/m17-performance.md; the assertions are generous budgets plus the "nothing draws
 /// while idle" rule. Debug host, windows ordered back: compare builds, not absolute values.
 extension PerfAndDeadCodeE2ETests {
     // MARK: Draw counting

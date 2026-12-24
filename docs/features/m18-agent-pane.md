@@ -105,6 +105,7 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 | `Agents/Pane/UI/AgentPaneTranscript.swift` | Transcript rows (user, reply, notice, condensed activity), plan checklist. |
 | `Agents/Pane/UI/AgentPaneContext.swift` | Context chips: what is gathered, what is refused, audit row, history switch per agent. |
 | `Agents/Pane/UI/AgentPanePermissionCard.swift` | The agent's permission question as a guarded card. |
+| `Agents/Pane/UI/AgentPaneApprovalPlan.swift` | The plan on that card, and the words about it. |
 | `Agents/Pane/UI/AgentPaneQuestionCard.swift`, `AgentQuestionParts.swift`, `AgentPaneAnswersRow.swift` | The agent's own question in the message box's place, its rows, and "You answered" afterwards (`coordinator-inbox.md` §4). |
 | `Agents/Pane/UI/AgentPaneDivider.swift` | `AgentPaneWidth` (default 360, 280–720 pt), `aere.agentPane.width`, the divider. |
 | `Agents/Settings/AgentsPaneSection.swift` | Settings ▸ Agents ▸ "Agent pane". |
@@ -155,6 +156,27 @@ Private windows are never context (the pane is refused there). Passwords, addres
 ### Permission card
 
 `aere.agentPane.permissionCard`, one button per option `aere.agentPane.permission.<kind>` (e.g. `allow_once`, `reject_once`). Guarded like `AgentGrantCardView`: never first responder, no Return / Esc default, presses in the first 0.5 s after it appears or moves are ignored (`answerGuardDelay`, `ignoredEarlyPresses`). Esc cancels the turn and answers the question `.cancelled`.
+
+**A plan to approve (2026-12-24).** All of a plan can be read, drawn like an answer, before it is approved. How each agent presents one,
+checked live over the protocol with the versions named:
+
+| Agent | Where the plan is | How it is approved | What Aere does |
+|---|---|---|---|
+| Claude Code (`claude-agent-acp` 0.117.1) | In its question: a `switch_mode` call, `rawInput.plan` | `session/request_permission`: manually approve edits, auto mode, bypass permissions, keep planning | `AgentChatToolCall.plan` (at most 200,000 characters, apart from the 4 KB `detail`). The card shows it in `AgentPaneApprovalPlanView`, which scrolls; the card ends at the top of the chat and the answers always show |
+| Codex | An item of its own, `plan`, only in its experimental Plan mode, which Aere doesn't offer (read from the 0.180.0 schema; a plan made in Terminal, opened in Aere, checked live) | No request: the person writes back | Part of the answer, in a turn and when a chat from Terminal is opened |
+| Antigravity (`agy` 1.6.1) | A file of its own (`implementation_plan.md`, a write with `ArtifactMetadata.RequestFeedback`); the answer only links to it | No request: the person writes back | The file's text is part of the answer (`ACPClient.showWrittenPlan`). When it changes the file later (`edit_file`), the new text is in the call's diff and stands at the end of the answer |
+| OpenCode (2.6.6) | The answer | No request: the person writes back | Nothing to do |
+
+- A plan that the person sends back ("No, keep planning") isn't shown as a failed step, though the agent reports it as one.
+- What such a call sends besides its plan stands above it on the card. The step in the chat ("Plan: Add hello.txt") has the plan until
+  Aere quits, like every step's details.
+- A beta 46 to 48 on another Mac gets the plan in the call's input, as before. A plan that such an Aere cut can't be answered from here.
+- A thread's plan is approved in the thread. The coordinator chat's card names it and has one button, "Read the plan": its "Allow once"
+  would pick one of the agent's ways to go on without showing which.
+- Nothing of a plan stays out of sight (`AgentPaneMarkdownParser.parse`, `showsAll`): a link's target stands behind its words, HTML and
+  link definitions stand there as typed, and code wraps and has its whole height. A plan above 200,000 characters can only be refused.
+- The iPhone draws it too (`PhoneAsk.Part.plan`), with every character that wouldn't show written out, and gives the agent's own words
+  on its buttons: only "manually approve edits" and "keep planning", the rest is for the Mac. A Linux machine sends plans the same way.
 
 ### Watch mode
 
@@ -224,7 +246,7 @@ Each fix was proven by reverting it: the matching test failed at the expected as
 - **#1738 The transcript grew without bound.** 20 MiB of answer went into one `NSTextField`, 10,000 tools into one row, and thousands of rows into the stack. Each cap now says what it dropped: a note at the end of the answer, "… N earlier tool calls not shown" in the activity details, and one "… Earlier lines (N) aren't shown." notice at the top. Trimming rows sends `.reloaded`, so the transcript is rebuilt once and doesn't keep indexes that no longer match. Length is tracked as the text grows (O(1) per chunk), not recounted.
 - **#1739 A second permission question replaced the first.** The first was never answered, and the agent waited on it forever (the client allows 16 at once). Questions now queue first in, first out, and the card shows the head. An answer is tied to its request id, so a card replaced under the pointer can't answer the next question. Cancel / Esc / end of turn answer every waiting question "cancelled". Duplicates are ignored, and more than 32 are refused at once.
 - **#1740 Bidi overrides and control characters from the agent reached the label.** U+202E could make an answer read backwards next to the person's own text. `AgentPaneChat.displayText` drops Cc / Cf / Zl / Zp scalars except newline, tab and the ZWJ / ZWNJ that emoji and some scripts need. Line and paragraph separators become newlines.
-- **#1741 A hung page locked the composer for good.** Reading Page text or the selection called into the page with no timeout, so a page in an endless script never answered and the send never finished (`isSending` stayed true). Both reads now race a deadline (`AgentPaneContext.readDeadline`, 3 s, counted in `timedOutReads`), and the message goes without that block.
+- **#1741 A hung page locked the composer for good.** Reading Page text or the selection called into the page with no timeout, so a page in an endless script never answered and the send never finished (`isSending` stayed true). Both reads now race a deadline (`AgentUserContext.readDeadline`, 3 s, counted in `timedOutReads`), and the message goes without that block.
 - **#1742 The field check stopped at a shadow host.** `document.activeElement` stops at the shadow host, so the password / editable check saw a plain element (in practice WebKit's `getSelection()` hides a shadow selection anyway, so nothing was read; defensive). The script now walks `shadowRoot.activeElement` down to the real field.
 - **#1743 Two panes watching one tab lost the page's home.** When B borrowed from A, the lending record named A as the source, so B letting go put the web view into A's pane, or into nowhere once A was gone. Now a pane that starts watching makes every other pane stop watching that tab, and `TabPaneView.borrow` keeps the original source when the page is taken from another borrower.
 - **#1744 Closing the watched tab left an empty Watch tab and a stale lending record.** The controller now registers `WebKitTab.watchClose` while watching: the close ends Watch, drops the record and refreshes the sessions. The watcher is removed again when Watch ends.

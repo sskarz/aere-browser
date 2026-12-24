@@ -23,7 +23,7 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 - **A Space deleted elsewhere** goes, with a card that says so, what else was in it on this Mac (notes, Sketchbooks and Live Folders don't sync), and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
 - **No connection, iCloud full, signed out:** everything goes on working, the page says what waits, and it goes out later. Another Apple Account signed in: sync stops until the person chooses, and nothing of one account goes to the other.
 - **A restored backup** turns sync off on that Mac. Otherwise iCloud would undo the restore, or the restore would bring back what was deleted since.
-- **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. "Use what's in iCloud" replaces this Mac's. A backup is made first either way, and also when sync is turned on again later; without one, nothing starts. The first one stays for 30 days: later backups of the same day or week don't take its place.
+- **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. For what both have, iCloud's version counts, but a tab's name or a Space's icon that only this Mac has is kept. "Use what's in iCloud" replaces this Mac's. A backup is made first either way, and also when sync is turned on again later; without one, nothing starts. The first one stays for 30 days: later backups of the same day or week don't take its place.
 - **A new Mac:** after the welcome screens, when iCloud has something, a card offers to bring it in.
 
 ## How it is made (`Features/Sync/`)

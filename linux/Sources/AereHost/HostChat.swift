@@ -462,6 +462,7 @@ final class HostChat {
     private static func fill(_ tool: inout RemoteTool, _ call: AgentChatToolCall) {
         if let detail = call.detail { tool.detail = String(detail.prefix(16_000)) }
         if let output = call.output { tool.output = String(output.prefix(16_000)) }
+        if let plan = call.plan { tool.plan = plan }
         if let summary = call.summary { tool.summary = HostText.line(summary, limit: AgentChatToolCall.maxSummaryCharacters) }
         if !call.paths.isEmpty { tool.paths = call.paths }
         if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText, isPatch: $0.isPatch ? true : nil) } }

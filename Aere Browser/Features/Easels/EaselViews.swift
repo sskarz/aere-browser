@@ -140,6 +140,9 @@ final class EaselCanvasView: FlippedView, NSTextFieldDelegate {
         self.imageStore = imageStore
         titleLabel = ScribbleLabels.title(title, size: 17)
         super.init(frame: .zero)
+        // The board fills whatever AppKit asks it to draw, which can be more than itself: sliding in with its Space, its paper
+        // lay over the page that was leaving.
+        clipsToBounds = true
         ScribbleLabels.identify(self, "aere.easelCanvas", label: title)
         ScribbleLabels.identify(titleLabel, "aere.easelTitle", label: title)
         setAccessibilityElement(true)

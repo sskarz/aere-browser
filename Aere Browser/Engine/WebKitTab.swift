@@ -416,8 +416,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         checkCanHibernate(allowingSilentPlayback: true) { [weak self] allowed in
             guard allowed, let self, self.webView != nil else { return completion(false) }
             // Only a boolean comes back: the values typed are never read out of the page.
-            self.callInAereWorld(Self.dirtyFormScript) { value in
-                completion((value as? NSNumber)?.boolValue != true)
+            self.callInAereWorld(Self.dirtyFormScript) { [weak self] value in
+                guard (value as? NSNumber)?.boolValue != true else { return completion(false) }
+                guard let self, let web = self.webView as? AereWebView else { return completion(true) }
+                // What the card shows when the tab wakes, until its page is there.
+                SleepPictures.shared.take(of: web, for: self.id, url: self.state.url) { [weak self] in completion(self?.hasDownloadInProgress != true) }
             }
         }
     }
@@ -703,6 +706,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func wakeForNavigation(to url: URL) {
         guard webView == nil, let engine else { return }
         pendingScrollRestore = nil
+        SleepPictures.shared.drop(id)
         boundExtensionOrigin = Self.extensionOrigin(of: url)
         installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
         if let saved = savedInteractionState, boundExtensionOrigin == nil {
@@ -787,6 +791,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             load(failed)
         } else if let url = webView.url, PracticePage.isPractice(url, profileID: profile.id) {
             load(url)
+        } else if webView.url == nil, !webView.isLoading, let current = webView.backForwardList.currentItem,
+                  state.url == nil || state.url == current.url {
+            // A woken tab was stopped before its page arrived. It keeps its Back and Forward. (Another address typed meanwhile is loaded below.)
+            webView.go(to: current)
         } else if webView.url == nil, !webView.isLoading, let url = state.url ?? userInitiatedURL {
             // The tab's first page was stopped before it arrived: WebKit has nothing to reload.
             load(url)
@@ -871,6 +879,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // (M15b) Extensions hear tabs.onRemoved.
         Self.extensionEvents?.tabWillClose(self)
         tearDownWebView(closingPage: true)
+        SleepPictures.shared.drop(id)
         savedInteractionState = nil
         host = nil
         // (M18b) The agent monitor drops this tab's thumbnail picture.
@@ -2147,6 +2156,12 @@ extension WebKitTab: WKNavigationDelegate {
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
         (webView as? AereWebView)?.pageDidCommit()  // before the commit's waiters run
+        if let web = webView as? AereWebView, web.wakeCover == nil {
+            // Out of sight: a picture of it from before is old now. Not when the tab was left while it woke: nobody has seen
+            // the page since, and one that wasn't seen gives no picture of its own (at another address it is of no use).
+            if !web.waitsBehindCover || !SleepPictures.shared.has(id, at: webView.url) { SleepPictures.shared.drop(id) }
+            web.waitsBehindCover = false
+        }
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.
         abandonHTTPAuth()

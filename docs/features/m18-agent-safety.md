@@ -1,6 +1,6 @@
 # M18 Phase 2: agent sessions and safety
 
-Phase 2 of M18 (plan: `docs/features/m18-agents-plan.md`; hooks: `docs/features/m18-agents-groundwork.md`). Two streams meet in
+Phase 2 of M18 (hooks: `docs/features/m18-agents-groundwork.md`). Two streams meet in
 `Agents/Sessions/AgentSessionContracts.swift`. This file has one section per area; the merge combines them.
 
 ## Sessions, Agent profile, marking, take over
@@ -232,6 +232,13 @@ gate would wait for a card on every first load (14 of them timed out after 30 s 
 
 ### Gaps (not built)
 
+- **Known since the 2026-12-11 review, not fixed:** stored consent and grants have no integrity check, and a client allowed with
+  Always never expires (`AgentBridgeConsent.allowedClients`); the socket falls back to `/private/tmp` when the other paths are too
+  long (`AgentSocketPath.fallback`; the peer's signature is checked either way). The Connect key is briefly in `claude mcp add`'s
+  arguments. "Started by" can be faked by a parent that `exec`s a signed program: information only. Card fields labelled only by
+  CSS or a picture count as text. From the same list, not looked at since: strict mode by registrable domain, reuse of the
+  loopback receiver's port, idle MCP connections, a limit on calls at once per connection and on the audit's rows, keys pressed
+  into a child frame of another site that has no grant.
 - **Cross-origin iframe text: closed for read, find, batch and action diffs** (Lead integration, `m18-integration`). `read`,
   `find` and `batch` get the session's readable origins as `allowedFrameOrigins` (a batch: every origin the session holds plus
   each step's authorized origin); before `click` / `type` / `fill` / `select` / `key` / `scroll` / `wait` / `inspect` the

@@ -53,6 +53,25 @@ A private window lists Downloads only (its own): the rail has one item and the a
 
 The tabs put away appear in History because the owner asked whether archived tabs and history should be separate. Zen keeps them as separate Library sections; we merged them because both answer "where did that page go?".
 
+## Search, data and pictures
+
+- **Search** splits the text into words. An entry matches when every word is in its title, detail, host or Space name (case,
+  accents and character width ignored). For Notes that is the title and the first 400 characters of the text. One text filters
+  every section, so the counts on the rail say where "invoice" is; that is why there is no "All" section.
+- **Data** (`LibraryCommands.swift`, no tables of its own): the drawer opens at once with what is in memory, then one task reads
+  the stored lists together (`Workspace.archivedTabs`, `AereStore.noteSummaries`, `CaptureStore.list`, the last 400 visits). An
+  older answer is dropped by generation, and what the drawer already removed stays out (`removedIDs`).
+- **It follows the workspace while open** (`libraryWorkspaceDidChange`, #597): opening and deleting look at where the item is at
+  the press, not where it was when the drawer opened.
+- **Only the current Space's profile** is listed. The section is remembered (`aere.library.section`), not from a private window.
+- **Rows** are built only for what is in view (`LibraryListView`). Measured 2026-12-05 with 1,000 Sketchbooks, 1,000 Notes and 1,000
+  captures (Debug build, the old card): on screen in under 20 ms, at most 35 rows built.
+- **Pictures:** a Sketchbook is drawn from at most 150 strokes of 24 points and 60 boxes (`EaselPreview`), never a bitmap of the
+  canvas. Captures are decoded off the main actor at 220 px (440 px in the detail pane), 160 kept.
+
+Limits: at most 100,000 archived items are read; the capture store keeps 200 captures or 500 MB per profile. A drawing edited in
+another window keeps its old thumbnail until the list changes. A capture that can't be decoded shows an empty cell.
+
 ## New buttons
 
 - **New Note** and **New Sketchbook** close the drawer with its exit motion, make the item in the current Space and select it. A new note has the insertion point.

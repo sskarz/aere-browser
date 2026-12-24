@@ -15,7 +15,8 @@
 //  what the project itself remembers (muted projects, reports sent by threads, the hand-off privacy line).
 //
 //  Rules (owner): Aere provides only UI, skill and MCP; it never changes how a harness behaves, injects no prompts and
-//  hard-codes no model names. Threads only see what they're given; a thread never sees another project.
+//  hard-codes no model names. Threads only see what they're given; a thread never sees another project. (2026-12-24)
+//  A coordinator can write to another project's coordinator, no more (`ProjectMCPTools+OtherProjects.swift`).
 //
 
 import AereAgentKit
@@ -503,8 +504,10 @@ enum ProjectSpaces {
             guard profile == space.profileID else { continue }
             chats.append(chatRow(of: chat, isSelected: chat === shownChat))
         }
-        let openIDs = Set(allChats.compactMap(\.agentSessionID))
+        // (2026-12-24) Also one that is only starting on its session: it was listed twice until its agent had it.
+        let openIDs = Set(allChats.compactMap { $0.agentSessionID ?? $0.resume?.id })
         let closedIDs = Set(AgentPaneClosedChats.load())
+        let onItsWay = previewsPage || showsRemote || !browser.isAgentPaneOpen ? nil : browser.agentPaneController.chatOnItsWay?.sessionID
         // (PR 3 review) Only this profile's (records from before profiles were saved aren't listed).
         for saved in AgentPaneRecentChats.load() where saved.profileID == space.profileID
             && (saved.spaceID.map({ AereProjects.project($0) == nil }) ?? true) {
@@ -512,7 +515,7 @@ enum ProjectSpaces {
             guard !openIDs.contains(saved.sessionID), !closedIDs.contains(saved.sessionID), !ProjectDeletion.isHidden(saved)
             else { continue }
             chats.append(.init(id: .recent(saved), kind: saved.kind, title: recentTitle(saved), at: saved.savedAt ?? .distantPast,
-                               needsYou: false, isSelected: false))
+                               needsYou: false, isSelected: onItsWay == saved.sessionID))
             if chats.count >= 12 { break }
         }
         model.chats = chats

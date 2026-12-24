@@ -274,11 +274,16 @@ extension AgentSafetyE2ETests {
         var wrong = driveStep(.click, tab: newer)
         wrong.ref = "button \"Nowhere\""
         await expectAgentError(.staleRef) { _ = try await session.perform(wrong) }
-        _ = try await session.navigate(fixtureURL("/agents/page").absoluteString, tab: nil, newTab: false)
+        let same = try await session.navigate(fixtureURL("/agents/page").absoluteString, tab: nil, newTab: false)
+        XCTAssertFalse(same.effect.contains("new tab"), same.effect)
         XCTAssertEqual([older.state.url?.path(), newer.state.url?.path()], ["/agents/drive", "/agents/page"])
         _ = try await session.perform(driveStep(.read, tab: older))
-        _ = try await session.navigate(fixtureURL("/agents/drive").absoluteString, tab: nil, newTab: true)
+        let opened = try await session.navigate(fixtureURL("/agents/drive").absoluteString, tab: nil, newTab: true)
         let third = try XCTUnwrap(session.liveTabs.last)
+        // (2026-12-24) What opened a tab beside another says how to go back, before the page's own title.
+        XCTAssertTrue(opened.effect.contains(" in a new tab, \(AgentTabID(third.id)) (the tab before it: \(AgentTabID(older.id)))"), opened.effect)
+        let title = try XCTUnwrap(opened.effect.range(of: " → \"")), beside = try XCTUnwrap(opened.effect.range(of: " in a new tab"))
+        XCTAssertLessThan(beside.lowerBound, title.lowerBound, "Aere's own words, outside the page's")
         AereAppController.shared.openWorkspaces.first { $0.items[third.id] != nil }?.closeItem(third.id)
         let closed = await waitUntil { session.liveTabs.count == 2 }
         XCTAssertTrue(closed)
