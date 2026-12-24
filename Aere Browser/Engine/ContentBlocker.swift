@@ -135,8 +135,6 @@ final class ContentBlocker {
     /// (M15b QA) The session ended: its storage folder is about to go, so nothing more is compiled into it (a compile
     /// after the folder was deleted logged "Opening temporary file failed", lesson #348).
     private(set) var isShutDown = false
-    /// Compiles refused because the session had ended (tests).
-    private(set) var compilesSkippedAfterShutDown = 0
 
     func shutDown() { isShutDown = true }
 
@@ -149,17 +147,11 @@ final class ContentBlocker {
     func list(source: String, hash: String) async throws -> WKContentRuleList {
         if let cached = lists[hash] { return cached }
         guard let store else { throw CocoaError(.featureUnsupported) }
-        guard !isShutDown else {
-            compilesSkippedAfterShutDown += 1
-            throw CancellationError()
-        }
+        guard !isShutDown else { throw CancellationError() }
         let identifier = "aere-\(hash)"
         if let existing = await storedList(identifier, hash: hash, in: store) { return existing }
         // (#1008) The session may have ended while the store was being asked.
-        guard !isShutDown else {
-            compilesSkippedAfterShutDown += 1
-            throw CancellationError()
-        }
+        guard !isShutDown else { throw CancellationError() }
         compileCount += 1
         guard let compiled = try await store.compileContentRuleList(forIdentifier: identifier,
                                                                     encodedContentRuleList: source) else {
@@ -187,10 +179,10 @@ final class ContentBlocker {
     private(set) var compiledFilterShardHashes: [String] = []
     static let maxProbeCompiles = 400
 
-    /// Compiles one filter-list shard (`rules` + an optional trailing rule) under `hash`. WebKit fails a whole
+    /// Compiles one filter-list shard (`rules`) under `hash`. WebKit fails a whole
     /// list for one rule it doesn't accept; if that happens the shard is bisected with throwaway identifiers,
     /// the refused rules are dropped, and the rest is compiled under the same hash (so the next launch finds it).
-    func filterShard(rules: [String], trailer: String?, hash: String) async throws -> WKContentRuleList {
+    func filterShard(rules: [String], hash: String) async throws -> WKContentRuleList {
         if let cached = lists[hash] { return cached }
         guard let store else { throw CocoaError(.featureUnsupported) }
         guard !isShutDown else { throw CancellationError() }
@@ -200,13 +192,10 @@ final class ContentBlocker {
         // and FilterListManager falls back to the full conversion.
         guard !rules.isEmpty else { throw CocoaError(.fileNoSuchFile) }
         let source = await Task.detached(priority: .userInitiated) {
-            FilterListConverter.source(rules, trailer: trailer)
+            FilterListConverter.source(rules)
         }.value
         // (#1008) The session may have ended while the store was asked and the rules were turned into text.
-        guard !isShutDown else {
-            compilesSkippedAfterShutDown += 1
-            throw CancellationError()
-        }
+        guard !isShutDown else { throw CancellationError() }
         compileCount += 1
         filterShardCompileCount += 1
         compiledFilterShardHashes.append(hash)
@@ -222,7 +211,7 @@ final class ContentBlocker {
             budget -= 1
             probeCompiles += 1
             let probeID = "aere-probe-\(UUID().uuidString)"
-            let text = FilterListConverter.source(Array(slice), trailer: nil)
+            let text = FilterListConverter.source(Array(slice))
             let ok = (try? await store.compileContentRuleList(forIdentifier: probeID, encodedContentRuleList: text)) != nil
             if ok { try? await store.removeContentRuleList(forIdentifier: probeID) }
             return ok
@@ -242,7 +231,7 @@ final class ContentBlocker {
         try await isolate(rules[...])
         rejectedFilterRules += rejected
         let cleaned = await Task.detached(priority: .userInitiated) { [good] in
-            FilterListConverter.source(good, trailer: trailer)
+            FilterListConverter.source(good)
         }.value
         guard let compiled = try await store.compileContentRuleList(forIdentifier: identifier,
                                                                     encodedContentRuleList: cleaned) else {

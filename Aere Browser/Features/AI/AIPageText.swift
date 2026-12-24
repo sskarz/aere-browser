@@ -132,21 +132,6 @@ nonisolated enum AIPageTextExtraction {
         return result
     }
 
-    /// Text as the grounding check compares it: lower case, spaces collapsed, curly quotes and dashes straightened.
-    static func normalizedForMatching(_ text: String) -> String {
-        let straightened = text.unicodeScalars.map { scalar -> Character in
-            switch scalar {
-            case "\u{2018}", "\u{2019}", "\u{201B}": "'"
-            case "\u{201C}", "\u{201D}", "\u{201F}": "\""
-            case "\u{2013}", "\u{2014}", "\u{2212}": "-"
-            case "\u{00A0}", "\t", "\n", "\r": " "
-            default: Character(scalar)
-            }
-        }
-        let collapsed = String(straightened).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
-        return collapsed.lowercased()
-    }
-
     // MARK: Language and hash
 
     /// The text's dominant language as a BCP 47 code, when the recognizer is at least half sure.

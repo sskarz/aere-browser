@@ -37,6 +37,10 @@ nonisolated public struct RemoteHostCard: Encodable, Equatable, Sendable {
         }
     }
 
+    /// (Plan card) The `toolKind` of a card about a plan to approve. It is answered in its thread only: there the whole plan can be
+    /// read, and the agent's answers differ in what they allow next ("use auto mode", "manually approve edits").
+    public static let planKind = "plan"
+
     public var id: UUID
     public var kind: Kind
 

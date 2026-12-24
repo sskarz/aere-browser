@@ -98,7 +98,7 @@ The v8 and v9 migrations were appended. No shipped migration was edited.
    - Only types on the allow-list decode: PNG, ICO, JPEG, GIF, BMP, TIFF, WebP, HEIC. **No SVG.**
    - The source may be at most `maxSourcePixels` = 4096 per side. The test's decompression bomb is rejected as undecodable.
    - Images are downscaled to 32 and 64 px PNGs.
-5. **Cache.** Icons are stored per profile and origin on disk. Incognito keeps them in memory only. Icons refresh after 7 days, and failures retry after an hour. Icons reach open tabs directly from FaviconStore (disk lookups batched per main-actor turn), see `overnight-perf-core.md`.
+5. **Cache.** Icons are stored per profile and origin on disk. Incognito keeps them in memory only. Icons refresh after 7 days, and failures retry after an hour. Icons reach open tabs directly from FaviconStore (disk lookups batched per main-actor turn), see `m17-performance.md`.
 6. **Display.** Icons appear in:
    - sidebar tab rows;
    - Favorites tiles (`aere.favoriteTile.*`);
@@ -183,7 +183,7 @@ These drive the page through the isolated world (`WebKitTab.callInAereWorld`):
 | skipForward / skipBackward (2026-12-13) | `__aereMedia.skip(±10)` |
 | changePlaybackPosition (2026-12-13) | `__aereMedia.seekTo(positionTime)` |
 
-(2026-12-13, [media-controls-2026-12-13.md](media-controls-2026-12-13.md)) Next / previous are enabled only for a page
+(2026-12-13, [miniplayer.md](miniplayer.md)) Next / previous are enabled only for a page
 that set Media Session metadata (`MediaState.offersTrackChange`, lesson #1900); skips with a seekable medium, the
 position slider with a finite timeline (never a live stream, which is published with `IsLiveStream`). The elapsed time
 is extrapolated from the last report (#1903).

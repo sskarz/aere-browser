@@ -1474,7 +1474,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **Symptom:** on `/aq/traps`, choosing an address from a visible name field also wrote the street, e-mail and phone into fields in the same group that no person could see: `opacity: 0.01`, two nested `opacity: 0.2` wrappers (0.04 together), `filter: opacity(0)`, an ancestor with `clip-path: inset(50%)` or `circle(0)`, an absolutely positioned ancestor with `clip: rect(0 0 0 0)`, `color: transparent` / `-webkit-text-fill-color: transparent`, and `font-size: 0`. A page could then read those values without the person ever seeing them go in.
 - **Root cause:** the visibility check only rejected `display: none`, `visibility: hidden`, `opacity: 0` exactly, a zero-size box and a box off the viewport. Faint opacity, opacity multiplied up the tree, the `filter` form of opacity, ancestor clipping and unreadable text all passed.
 - **Fix:** `opaque()` multiplies `opacity` and `filter: opacity()` up the tree and treats anything under 0.1 as unseen; `readable()` needs a font size ≥ 4 px and a text-fill colour with alpha ≥ 0.1; `clipBox()` measures an ancestor's `clip-path` (inset, circle/ellipse radius 0, polygon by its bounding box) and its `clip: rect()` (absolute/fixed only), and a field left with less than 4 × 4 px is unseen. The fill skips every field `seen()` rejects (`AddressPageScript.swift`).
-- **Lesson:** "hidden" has many spellings in CSS. Check the effective result (multiplied opacity, the clipped box, the text colour) rather than one property at a time. An element painted *over* the field is still not detected; that needs hit-testing, which the script doesn't do (gap in `daily-driver-basics.md`).
+- **Lesson:** "hidden" has many spellings in CSS. Check the effective result (multiplied opacity, the clipped box, the text colour) rather than one property at a time. An element painted *over* the field is still not detected; that needs hit-testing, which the script doesn't do (a limit named in `addresses.md`).
 
 ### 173. Over-Long Values Typed Into the Addresses Card Kept Control Characters
 - **Area:** M12f `AddressManager.save`
@@ -1969,7 +1969,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **Fix.** `WebKitTabEngine.setMatchesDisplayRefreshRate`: find the `_WKFeature` by key in `WKPreferences._features` (class method) and call `_setEnabled:forFeature:` (a `Bool` argument, so through `method(for:)` + `@convention(c)`, not `perform`). Then rAF ran at 120 Hz. Behind a Settings switch, on by default.
 - **Gotcha 1: when it applies.** Setting it on a live page's preferences changes nothing until that page's display link is set up again (the web view is put back in a window). A reload kept the old rate in the test host; a tab switch picked up the new one. So: new web views at once, open tabs when next shown.
 - **Gotcha 2: testing a defaults switch through launch arguments.** `-key NO` in the argument domain is the *string* "NO", and `defaults.object(forKey:) as? Bool` is nil for it, so the default (on) won. Pass `-key "<false/>"` (a property-list boolean) when A/B testing a `Bool` setting from the command line.
-- **Cost.** Continuously animating pages cost ~1.6–1.8× CPU and energy at 120 Hz; idle and background pages don't change (docs/features/m17-performance.md, "Runtime performance, pass 2").
+- **Cost.** Continuously animating pages cost ~1.6–1.8× CPU and energy at 120 Hz; idle and background pages don't change (docs/features/m17-performance.md, "Pages and WebKit").
 
 ### 271. Unloading Tabs Under Memory Pressure: Eligibility Is Checked Twice
 
@@ -2245,7 +2245,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **What happened (M15b QA).** About four of these lines were logged per relaunch in the E2E logs. `WebContentServices.rebuildBlocking` prepares rule JSON off the main actor and then compiles into `WKContentRuleListStore(url: <storage root>/ContentRules)`. When a session was torn down mid-rebuild, the `/tmp/aere-uitest-<uuid>/` storage root was already deleted by the time the compile ran, and WebKit couldn't create its temporary file there.
 - **Fix.**
   - `ContentBlocker.shutDown()` (called first in `WebContentServices.shutDown()`) sets `isShutDown`.
-  - `list(source:hash:)` and `filterShard` throw `CancellationError` once it is set (counted in `compilesSkippedAfterShutDown`).
+  - `list(source:hash:)` and `filterShard` throw `CancellationError` once it is set.
   - The rebuild loop checks `isShutDown` after its detached prepare.
   - The AdversarialM15b runs now log 0 of these lines. The full suite logs 14 over 402 tests: 4 from `testReadOnlyFolderStillLaunches` (read-only storage, expected), and single lines in 9 other tests, most likely compiles already inside WebKit when teardown began (they can't be cancelled from outside).
 - **Lesson:** async work that writes under a folder must check that its owner is still alive after every suspension point, not only when it starts.
@@ -3112,10 +3112,10 @@ Splitting the path on "/" dropped empty parts, so an empty path became a profile
 ### 621. Commit rule is Zen's, plus the old distance
 Zen / Gecko: `travel/550 + 0.5 x (speed/550) >= 0.25`. 66 pt in 0.4 s used to cancel (26 % of the width, 20 pt in the last 0.12 s) and now switches. Speed is measured over the last 0.12 s divided by the time actually covered (>= 40 ms), not a fixed window, so a quick short flick is not under-estimated. Fingers resting before the lift measure 0.
 
-### 622. A switch by speed needs 20 pt of travel
+### 622. (Replaced: the floor is 5 pt now) A switch by speed needs 20 pt of travel
 Zen's formula has no floor, so 18 pt in four events (> 500 pt/s) switched Spaces; `AdversarialSpaceSwipeE2ETests.testReduceMotionStillFollowsTheFingers...` caught it (the Space changed under a "short drag"). `SpaceSwipeModel.minimumTravel = 20`.
 
-### 623. Averaging hid a pull-back at lift-off
+### 623. (Replaced: a pull-back no longer cancels, as in Zen) Averaging hid a pull-back at lift-off
 The retreat check used the 0.12 s speed: 120 pt forward then 45 pt back in 30 ms netted out as "still moving toward". It now uses the last 0.05 s (> 250 pt/s toward the start cancels). Test: `testPullingBackAtLiftOffCancels`.
 
 ### 624. Not `trackSwipeEvent`
@@ -3345,7 +3345,7 @@ With wrap, in three Spaces every other Space is a neighbour, so a test for "a fa
 
 ## Where a Space swipe may start, 1:1 card (round 3 follow-up, #690-#694)
 
-### 690. "Follows the fingers 1:1" has to be true of the card, not only of the sidebar
+### 690. (Replaced by Zen's damped follow) "Follows the fingers 1:1" has to be true of the card, not only of the sidebar
 24d0501 drove the card with p = finger travel / sidebar width, so on a 1000 pt card next to a 252 pt sidebar the page moved about 4x as far as the fingers (a 90 pt commit pull showed the page 36 % across). Now the card's contents move exactly the points the fingers moved (`SpaceSlideController.cardProgress(forSidebar:)`: travel / card width, clamped at 1), the same number of points as the sidebar's contents. On release the settle moves the sidebar's |p| from where it was to 1 (or 0) while the card goes linearly from where it was to 1 (or 0) (`cardMap`), so both land in the same frame; a click / command slide starts at p = 0 and 0 on both, so it is the old full push. The commit rules stayed in points.
 
 ### 691. A swipe start region is decided at `.began`, from the event's place, by "not over the page card"
@@ -3373,7 +3373,7 @@ A target Space woken by the push itself (a swipe within 1 s of a switch, before 
 An Easel's canvas and the start page are drawn on the paper colour (247, 245, 239 light; 20, 20, 19 dark), the card is 255, 253, 248 / 29, 29, 27. The blank face that came in was always the card, so landing on an Easel or an empty Space stepped 8 levels in Light and 9 in Dark at the moment the real view appeared (`PUSH-QA-LANDING`: before (255,253,247) after (247,245,239)). The face is now chosen per target (`beginSpacePush(face:)`): paper for an Easel and for a Space with nothing in it, card for a Note, a Split View and a tab that cannot be pushed. A Space's own colour (and its Light / Dark mode) never reaches the card, so it is not part of the face (`testASpacesOwnColourNeverTintsTheIncomingCardFace`).
 
 ### 698. Measure the landing frame against the frame after it
-Pushing only proves the middle of a transition. `testBlankFacesMatchTheCardInLightAndDarkAndThroughLanding` samples the card's corner at progress 0.999 and again after the switch, in both appearances, for Split View / Easel / Note / start page, and fails on a step above 5 levels (it found #697). The Split View target is the one exception it prints: its real panes' pages (green in the test) appear at landing over the paper face, because their web views are not pushed (see zen-space-swipe.md, "QA findings (round 3)").
+Pushing only proves the middle of a transition. `testBlankFacesMatchTheCardInLightAndDarkAndThroughLanding` samples the card's corner at progress 0.999 and again after the switch, in both appearances, for Split View / Easel / Note / start page, and fails on a step above 5 levels (it found #697). The Split View target is the one exception it prints: its real panes' pages (green in the test) appear at landing over the paper face, because their web views were not pushed then (they are since 2026-12-17, see zen-space-swipe.md, "The push").
 
 ## Round 3 merge (review, #699)
 
@@ -3579,7 +3579,7 @@ Most rows are `aere.commandBarResult.<n>`; the Ask row is `aere.commandBarAskAIR
 
 ## Performance and dead code, 2026-12-06 (#760–#779)
 
-From `docs/features/perf-and-dead-code-2026-12-06.md` (details and measurements there).
+How it works now and how to measure: `docs/features/m17-performance.md`.
 
 
 - **#760** `ri_pkg_idle_wkups` (what `procstat.c` and the bench call idle wakeups) read 0-4/s for a host with a ticking dashboard,
@@ -3607,7 +3607,7 @@ From `docs/features/perf-and-dead-code-2026-12-06.md` (details and measurements 
 
 ## Test-suite consolidation, 2026-12-06 (#780–#799)
 
-From `docs/features/test-consolidation.md` (method, coverage map and before/after numbers there).
+From `docs/features/test-consolidation.md` (method and rules there; the old map is in Git).
 
 
 - **#780** — **The Networking process now restarts every 30 tests inside a class, not just in class `setUp`.** One WebKit Networking process runs out of sandbox extensions after a few hundred data stores (#242). With 30–90 tests in one merged class, the restart in class `setUp` alone would come too late, and downloads would start failing part-way through the class. (`AereE2ETestCase.networkRestartInterval`)
@@ -3637,7 +3637,7 @@ From `docs/features/test-consolidation.md` (method, coverage map and before/afte
 
 ## Sidebar inserts and capture pruning, 2026-12-06 (#800–#809)
 
-From `docs/features/perf-and-dead-code-2026-12-06.md`, section "Sidebar inserts and capture pruning (round 3)".
+How it works now: `docs/features/m17-performance.md`, "Saving".
 
 - **#800** A re-numbering that saves every sibling is quadratic in the store queue, not on the main thread: `save` only enqueues, so the main-thread timer read 0 ms and the cost surfaced as a 31 s `store.close()`. Count rows written (`Workspace.itemRowsSaved`) and time the drain, not the call.
 - **#801** "Dense 0…n−1" was a convention, not a requirement: every reader orders by `(sortOrder, createdAt)`. A top insert at `lowest − 1` writes one row; the three tests that assert density only run drops, moves and a restore, so those paths (anything that places at an index) keep re-numbering the container they place into.
@@ -3711,7 +3711,7 @@ Details: `docs/features/m16-ai-extras.md`.
 
 ## Adblock, Miniplayer, Extensions Parity & Floating Sidebar Hide, 2026-12-08 (#860–#873)
 
-Details: `docs/features/adblock-miniplayer-extensions.md`.
+Details: `docs/features/fixround-2026-12-08-adblock.md`, `…-extensions.md`, `…-sidebar.md`, and `docs/features/miniplayer.md`.
 
 - **#860** `AdguardTeam/SafariConverterLib` ships a SwiftPM build tool plugin (`GenerateVersion`) that fails `xcodebuild` without `-skipPackagePluginValidation`, and `SafariCbBuilder` caps single-call output at 150,000 rules. Fix: pass `-skipPackagePluginValidation` in `tools/e2e.sh` and `tools/make-aere-browser-dmg.sh`, batch raw filter lines at 40k per pass while preserving cross-batch `#@#` and `$badfilter` exceptions, and shard under 50k rules per `WKContentRuleList`.
 - **#861** Naive string checks on injected CSS (`#$#` / `:style(...)`) are bypassed by CSS comments (`u/**/rl(...)`, `@im/**/port`), CSS hex escapes (`\75\72\6c(`), and closing-brace breakouts. Fix: `ExtendedCssEngine.isSafeStyleContent` scans raw bytes, quote-aware comment-stripped bytes, and quote-agnostic comment-stripped bytes with a full CSS hex/backslash unescaper before allowing any rule.
@@ -3731,7 +3731,7 @@ Details: `docs/features/adblock-miniplayer-extensions.md`.
 
 ## Fix round 2026-12-08: floating sidebar hide, ad block, miniplayer, extensions (#880–#949)
 
-The 2026-12-08 round (#860–#873) shipped broken in real use. Details per area: `docs/features/fixround-2026-12-08-sidebar.md`, `…-adblock.md`, `…-miniplayer.md`, `…-extensions.md`. **#867's root cause was wrong** (the hide did move; its curve put it off screen in ~2 frames, #880), and **#864 / #865 describe a design that was removed** (the miniplayer no longer restyles the page or resizes / transforms the web view, #910–#919).
+The 2026-12-08 round (#860–#873) shipped broken in real use. Details per area: `docs/features/fixround-2026-12-08-sidebar.md`, `…-adblock.md`, `…-extensions.md`, and `docs/features/miniplayer.md`. **#867's root cause was wrong** (the hide did move; its curve put it off screen in ~2 frames, #880), and **#864 / #865 describe a design that was removed** (the miniplayer no longer restyles the page or resizes / transforms the web view, #910–#919).
 
 - **#880** A slide-out must spend its visible time on screen. `fastStart` (0.2, 0.9, 0.25, 1) on a 272 pt hide put 44 %
   of the sidebar past the window's edge in the first 60 Hz frame and finished the motion off screen after ~75 ms of
@@ -3869,8 +3869,7 @@ The 2026-12-08 round (#860–#873) shipped broken in real use. Details per area:
 
 ## Overnight performance and size round (2026-12-08/09)
 
-Details: `docs/features/overnight-perf-core.md` (#1000–#1019), `overnight-perf-shell.md` (#1020–#1036),
-`overnight-perf-features.md` (#1040–#1043, #1050–#1052).
+How it works now: `docs/features/m17-performance.md`.
 
 ### Core (#1000–#1019)
 
@@ -3903,7 +3902,7 @@ Details: `docs/features/overnight-perf-core.md` (#1000–#1019), `overnight-perf
   is fetched and the file overwritten; an undecodable file seen by a lookup counts as a disk miss.
 - **#1008** `ContentBlocker.list()` and `filterShard()` checked `isShutDown` only before suspending, so a `shutDown()`
   landing in that suspension still compiled into a folder about to be deleted (the #348 symptom). Fix: check again after
-  those awaits (throws `CancellationError`, counted in `compilesSkippedAfterShutDown`). A shutdown flag checked only
+  those awaits (throws `CancellationError`). A shutdown flag checked only
   before an await doesn't cover the work after it.
 - **#1009** A pending prompt is answered exactly once with "no" on close, crash, commit and new address; the commit
   cancel list is permission, notification permission and form resubmission only (a JS dialog survives a commit), and a
@@ -4699,7 +4698,7 @@ Details: `docs/features/m18-agent-monitor.md`. Used: #1590–#1598.
 
 ### Back / forward cache, miniplayer away from the screen, corners and pinch (2026-12-11, #1600–#1608)
 
-Details: `docs/features/backforward-miniplayer-2026-12-11.md`.
+Details: `docs/features/history-swipe.md`, `docs/features/miniplayer.md`.
 
 - **#1600** Auto PiP fired only when a tab left the window's displayed set, so switching macOS Spaces, hiding the app or minimising the window never opened the miniplayer. `BrowserWindowController+ScreenPresence.swift` tracks `isOnActiveSpace` / hidden / minimised and passes an empty displayed set while away. Two traps found by the test: (1) the page sets `isInPictureInPicture` on the media state while WebKit's own PiP view is up, and the first version skipped such tabs, so the card kept the web view and the miniplayer's lens later took it out of the pane behind the pane's back; (2) on return `WebViewHostContainerView.show(tab:)` returned early because the same tab was still its `hostedTab`, so the web view the miniplayer gave back stayed detached (no superview, a blank card). Fix: ignore that flag when deciding what pops out while away, and on return `show(tab: nil)` before `refreshSelection()`.
 - **#1601** The miniplayer had no corner resize at all. The HUD now owns 14 pt corner zones (frame-resize cursor, L brackets) and resizes with the opposite corner fixed and the aspect ratio kept. A test drag must compute each event's window location from the panel's current frame: the panel moves under a fixed-corner resize, so locations taken from the starting frame drift.
@@ -4709,7 +4708,7 @@ Details: `docs/features/backforward-miniplayer-2026-12-11.md`.
 - **#1605** Betas 12 and 13 read the pinch from raw touches that never came: macOS sends an app raw trackpad touches (`.gesture`) only after the app has asked for them, and a global monitor for `.gesture` is that request (its callback is never called). Probe 3 on the owner's trackpad: three panels (Aere-like transparent with the pointer hidden, Aere-like, plain) got no touches without the monitor and both touches of every pinch with it; the hidden pointer and transparency made no difference. Probes 1–2 had worked only because they installed monitors for their logging. `MiniplayerEventRouter` now installs `addGlobalMonitorForEvents(matching: .gesture)` while the panel is shown (`asksForTouches`) and routes `.gesture` events addressed to a browser window under the card to the panel too. Antigravity (agy, plan mode), asked independently, named the same cause first. Lesson: a probe's own instrumentation can be what makes it work; strip it to the real app's setup before concluding.
 - **#1606** Code review of the 2026-12-11 round (independent reviewer agent): returning to the screen re-showed the page card every time (the web view left its pane and came back, losing the keyboard focus), not only after a pop-out — now only when `cardLetGoWhileAway`; ⌘H no longer counts as leaving (it hides the miniplayer too); a touch pinch could stay on when its last touches went to no window of ours (latched routing once a pinch starts + a 0.5 s silence end); a pan whose fingers drift apart was taken for a pinch (the spacing must change more than the midpoint moves); touches checked cheaply before the window-order lookup. One suggestion was tried and dropped: sharing AutoPictureInPicture's `pictureInPictureIsOurs` in the card's pop-out check made the card keep a page the miniplayer then took, so the return never showed it (the away test caught it). Lesson: a reviewer's "make these two checks the same" needs the test that covers the timing between them.
 - **#1607** Owner (build 612): pinch only grew the miniplayer and felt rigid. Three causes. (1) Raw touches (another app in front) used the ratio of spacings after an 8 % start: fingers pinching in start wide (the probe: 201 → 193 pt, −4 %), so the 16 pt start was rarely reached in the 0.1–0.3 s of touches macOS sends before it gives the pinch to the front app, and when it was, the ratio moved the size ~6× less per point of finger travel than a spread from close fingers (35 → 62 pt = +77 %). Now width = start × e^(Δspacing / 80 pt) after a 3 pt start: the same travel gives the same factor both ways. (2) `.magnify` multiplied the card's current width by each event's magnification, but AppKit keeps window frames on whole points: a slow pinch's 0.3 pt steps were rounded away every event (a test: 200 events of +0.1 % did nothing), and moderate ones drifted (20 × −1 % from 400 gave 340, not 327). Now width = start width × the product of the magnifications since `.began`. (3) Clamping: past a limit the fingers' extra travel had to be unwound before the size moved again; now the product (magnify) or the starting spacing (touches) is moved with the limit, so turning back resizes on the next event. Also from an independent read (agy): new touch identities within the silence start a new pinch (measured from the old fingers' spacing, wide new fingers flung the card to its maximum), a pan re-measures from where it is so a pinch after it without lifting still starts, the pan test is spacing change < 0.6 × midpoint travel, `touchPinchSilence` 0.5 → 0.25 s, frames set with implicit actions off and skipped when unchanged. Lesson: a gesture that reads its own output back (a rounded window frame) loses everything smaller than the rounding; accumulate from the gesture's start. And a threshold relative to a starting value is asymmetric when that value depends on the direction of the gesture.
-- **#1608** The owner asked for the rest of agy's #1607 ideas: a rubber band past the limits with a settle back, a coast when background touches stop mid-pinch, a latched anchor, a short pre-pinch pan given back, and raw touches ignored while Aere is active. What they needed: (1) the finger-driven width and the shown width have to be separate values (raw within two band lengths of a limit, shown = rubber-banded raw), or turning back inside the band either jumps or has to unwind; (2) a coast can't wait for the 0.25 s silence watchdog (a visible freeze first): touches come every 8–16 ms while the fingers move, so 0.05 s without one while moving fast is the cut-off, and the speed comes from the touches' own timestamps; (3) latching the anchor exposed a test-only hazard that is also real: an anchor outside the card (a pointer the card had moved away from) pulled the card toward it on the first step, so the latched anchor is clamped into the start frame; (4) a pan that rubber-banded past the screen edge is pulled back inside by the first pinch frame, so "a long pan stays" is only true up to that clamp. Interrupting: a settle lands at its limit (the motion rule), a coast stops where it is (no fixed end). Everything runs on the card's display link with `AereMotion.Timing` lengths, is off under Reduce Motion, and under the XCTest host only with `pinchMotionUnderTests` on a held clock. An independent review (agy) of the first version found nine problems (listed in the feature doc), the worst two: the coast's speed came from the raw width, 3–4× the card's speed inside the band, and a lift after the fingers held still coasted on a stale speed. Lesson: when a gesture gets physics, keep "where the fingers are" and "what is shown" as two numbers from the first commit, and measure speed on what is shown, with the samples' age checked at the moment it is used.
+- **#1608** The owner asked for the rest of agy's #1607 ideas: a rubber band past the limits with a settle back, a coast when background touches stop mid-pinch, a latched anchor, a short pre-pinch pan given back, and raw touches ignored while Aere is active. What they needed: (1) the finger-driven width and the shown width have to be separate values (raw within two band lengths of a limit, shown = rubber-banded raw), or turning back inside the band either jumps or has to unwind; (2) a coast can't wait for the 0.25 s silence watchdog (a visible freeze first): touches come every 8–16 ms while the fingers move, so 0.05 s without one while moving fast is the cut-off, and the speed comes from the touches' own timestamps; (3) latching the anchor exposed a test-only hazard that is also real: an anchor outside the card (a pointer the card had moved away from) pulled the card toward it on the first step, so the latched anchor is clamped into the start frame; (4) a pan that rubber-banded past the screen edge is pulled back inside by the first pinch frame, so "a long pan stays" is only true up to that clamp. Interrupting: a settle lands at its limit (the motion rule), a coast stops where it is (no fixed end). Everything runs on the card's display link with `AereMotion.Timing` lengths, is off under Reduce Motion, and under the XCTest host only with `pinchMotionUnderTests` on a held clock. An independent review (agy) of the first version found nine problems, the worst two: the coast's speed came from the raw width, 3–4× the card's speed inside the band, and a lift after the fingers held still coasted on a stale speed. Lesson: when a gesture gets physics, keep "where the fingers are" and "what is shown" as two numbers from the first commit, and measure speed on what is shown, with the samples' age checked at the moment it is used.
 - **#1760** Back / forward swipe slid in a blank page (owner's video on X): WebKit shows a swipe snapshot only when its size equals the web view's size, and it captures snapshots from the window on whole points. A trackpad-dragged sidebar width (280.33984375 pt) made the web view 801.66 pt wide, so no snapshot was ever used; 801.5 (whole pixels at 2×) fails too, 802 works. Page hosts (sidebar width in layout, Split View panes, Peek) are laid out in whole points (`NSView.swipeAligned`). Lessons: (1) a feature that works in tests and not for the owner may depend on the owner's own stored values: read their (non-secret) preferences before guessing at the environment; (2) a probe page of one solid colour can't tell a correct snapshot from a wrongly cropped one, use quarters of different colours; (3) whole pixels are not enough for WebKit's swipe snapshots, whole points are.
 
 ### M18b agent monitor: attention signals, end to end, real sites, finish (2026-12-11, #1610–#1644)
@@ -6473,7 +6472,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** New tab, a slow address, ⌘., then ⌘R: no request, a white page, though the address and the Reload button were there. Found by hand while testing #2381.
 - **Root Cause:** Nothing had arrived in that tab, so `WKWebView.reload()` has nothing to reload.
 - **Files / Symbols:** `WebKitTab.reload`.
-- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
+- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows. (2026-12-24) By going to the back/forward list's current entry when that is the same address: a new load would have thrown the pages ahead away.
 - **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
 
 ### 2383. A long text field was cut, whatever the agent asked for (2026-12-23)
@@ -6551,7 +6550,46 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** No limit there. `take` keeps at most 32 lines of machines that haven't said who they are, and for one more another goes, a silent one first. Each may ask eight things.
 - **Verification:** `RemoteConnectUnitTests.testItGoesOnListeningAfterManyConnections`, `AgentPaneE2ETests.testSilentLinesKeepNobodyOut`, `.testAStrangerMayAskOnlySoMuch`.
 
-### 2395. A small change in a long file couldn't be allowed from another device (2026-12-24)
+### 2395. A step of an agent's batch could press the button of another row (2026-12-24)
+- **Symptom:** None seen; found by reading. In a list that reuses its rows, "Delete Ann" twice in one batch would delete the person below as well.
+- **Root Cause:** Every name in a batch is looked up before the first step. The element found then stays the same one when the page draws another row into it.
+- **Files / Symbols:** `AgentSession+Naming.naming`, `AgentDriver+Naming`.
+- **Fix / Mitigation:** Before each later step the name must still fit the element that was found; if not, the batch stops there and says so. A second element of the same name stops nothing.
+- **Verification:** `AgentBridgeE2ETests.testABatchNeverActsOnARowThatChangedUnderIt`.
+
+### 2396. A name only one Mac had given was lost when that Mac joined sync (2026-12-24)
+- **Symptom:** None reported; found by reading. "Keep everything from both" dropped a tab's name or a Space's icon when iCloud had the same tab or Space without one.
+- **Root Cause:** For two matched things iCloud's version won as a whole, also where it had nothing to say.
+- **Files / Symbols:** `SyncLedger.match(_:with:addingOwn:)`, `SyncJoin.match`.
+- **Fix / Mitigation:** With "keep both", a name or icon iCloud doesn't have is taken from this Mac and sent. Not for a thing that is matched by its id: there it may have been taken away on the other Mac. (For one matched by its address that can't be told: the name comes back.)
+- **Verification:** `SyncMacsUnitTests.testNamesAndIconsOnlyThisMacGaveAreKeptWhenItJoins`.
+
+### 2397. An older chat clicked right after launch opened an empty new one (2026-12-24)
+- **Area:** Agents side, saved chats
+- **Symptom:** Aere just opened, a web page showing: a click on an older chat brought up "What should we work on?".
+- **Root Cause:** Aere still looked for the agents. `recentPicked` found none for the chat and returned without a word; the pane, open and without a chat, then started a new one.
+- **Files / Symbols:** `AgentPaneController.chatOnItsWay`, `openWhenAgentsAreKnown`, `recentPicked`.
+- **Fix / Mitigation:** The click waits for the agents, on the chat's own page. An agent that isn't set up is said.
+- **Verification:** `testAnOlderChatClickedRightAfterALaunchOpensOnceTheAgentsAreKnown`, `testAnOlderChatOnItsWayGivesWayToANewOneAndSaysWhenItsAgentIsGone`.
+
+### 2398. A Sketchbook sliding in hid the page that was leaving (2026-12-24)
+- **Area:** Space switch
+- **Symptom:** From a Space with a web page to one with a Sketchbook: the page was gone at once, only the Sketchbook slid.
+- **Root Cause:** The board fills the rectangle AppKit asks it to draw with paper. Since macOS 14 a view isn't clipped to its bounds unless it says so, and that rectangle can be larger.
+- **Files / Symbols:** `EaselCanvasView.init`, `WebViewHostContainerView.previewPane`.
+- **Fix / Mitigation:** The canvas and the push's pane set `clipsToBounds`.
+- **Verification:** `testSpaceSwitchShowsNothingPoppingIn` looks at the leaving page halfway.
+
+### 2399. A plan was approved without being shown (2026-12-24)
+- **Area:** Agent pane, permission card
+- **Symptom:** Claude Code's "Approve Plan" card had three lines of raw Markdown. The rest of the plan was nowhere: the tooltip ends at 4,000 characters. Antigravity's plan wasn't in the chat at all, only a link to its file, which does nothing in Aere.
+- **Root Cause:** A call's input was one short text for every kind of call: cut at 4 KB before anything looked at it, so a longer plan wasn't even whole JSON. And each agent presents a plan its own way (m18-agent-pane.md, "A plan to approve").
+- **Files / Symbols:** `AgentChatToolCall.plan`, `ACPClient.merged`, `ACPClient.showWrittenPlan`, `AgentPaneApprovalPlanView`, `RemoteTool.takePlanFromDetail`.
+- **Fix / Mitigation:** The plan has its own field from the protocol to the card, on another Mac, an iPhone and from a Linux machine too.
+- **Verification:** `testAPlanToApproveArrivesWhole`, `testAPlanWrittenIntoAFileIsPartOfTheAnswer`, `testCodexsFinishedPlanIsPartOfTheAnswer`, `AgentPanePlanCardUnitTests`, `testAPlanStandsWholeOnItsCard`, `testAThreadsPlanIsApprovedWhereItCanBeRead`, `PhoneAskTests.testAPlanIsShownAsAPlan`, `HostTests.testAPlanIsApprovedWhereAllOfItIs`.
+- **Lesson:** What a person answers must be there in full. A cap that is right for a log line is wrong for a question.
+
+### 2400. A small change in a long file couldn't be allowed from another device (2026-12-24)
 - **Area:** Agents' questions, iPhone app
 - **Symptom:** An agent wanted to change one line of a long file. The iPhone said that part of it is missing and offered no Allow.
 - **Root Cause:** ACP sends the whole file before and after. Aere kept the first 16 K characters of both, so a change further down wasn't in what it kept, in its own chat either.

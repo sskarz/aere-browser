@@ -22,7 +22,8 @@ final class RemoteAlertCloud: RemoteAlertCarrier {
 
     static var isAvailable: Bool { CloudKitSyncTransport.isAvailable }
 
-    private let container = CKContainer(identifier: RemoteAlertAccount.container)
+    /// Made when a phone first needs it: most Macs have none.
+    private lazy var container = CKContainer(identifier: RemoteAlertAccount.container)
     private var database: CKDatabase { container.privateCloudDatabase }
 
     func account() async -> Result<String, RemoteAlertProblem> {

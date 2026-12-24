@@ -641,10 +641,14 @@ final class SpaceSlideController: NSObject {
         let sidebar = root.sidebar
         let width = sidebar.bounds.width
         if !sidebar.clipsToBounds { sidebar.setSlideClipping(true) }
-        sidebar.swipeOffset = -progress * width
+        // (2026-12-24) On whole pixels, like the card's push: text first drawn between two kept that shift, and moved by it when
+        // the slide landed.
+        let scale = root.window?.backingScaleFactor ?? 2
+        func onPixel(_ x: CGFloat) -> CGFloat { (x * scale).rounded() / scale }
+        sidebar.swipeOffset = onPixel(-progress * width)
         if let preview, let clip = previewClip {
             clip.frame = sidebar.frame
-            let rest = CGFloat(direction) * width * (1 - min(1, abs(progress)))
+            let rest = onPixel(CGFloat(direction) * width * (1 - min(1, abs(progress))))
             preview.frame = NSRect(x: rest, y: 0, width: width, height: sidebar.bounds.height)
             let alpha = min(1, abs(progress))
             sidebarOverlay?.alphaValue = alpha

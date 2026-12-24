@@ -62,8 +62,6 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
 
     /// Keys the window swallowed with nothing to do (⌘T), for tests.
     private(set) var ignoredKeys = 0
-    /// Pages handed to the browser with ⌘L.
-    private(set) var openedInBrowser: [URL] = []
 
     static let defaultSize = NSSize(width: 980, height: 720)
 
@@ -197,7 +195,6 @@ final class WebAppWindowController: NSWindowController, NSWindowDelegate, TabHos
     /// ⌘L: the page shown, as a tab in the browser (the app window stays).
     func openPageInBrowser() {
         guard let url = Workspace.pageOnScreenURL(of: tab) ?? tab.state.url, WebAppManifestParser.isWeb(url) else { return }
-        openedInBrowser.append(url)
         WebAppCenter.shared.openInBrowser(url, from: app)
     }
 

@@ -197,6 +197,7 @@ final class RemoteHostAlerts {
         // An MCP server's question already says who asks in its title.
         if let question = request.question { return RemoteAskText.visible(question.source == nil ? "Asks: \(question.text)" : request.toolCall.title) }
         let call = request.toolCall
+        if call.plan != nil { return RemoteAskText.visible(AgentPanePlanText.asked(call)) }
         return AgentPanePermissionText.aereSummary(call) ?? RemoteAskText.line(kind: call.kind, title: call.title, input: call.input ?? call.detail)
     }
 

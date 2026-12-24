@@ -13,7 +13,7 @@ Owner's report (2026-12-05): some animations were a little too slow; they should
 | Sidebar collapse / expand | `sidebarCollapse` | 0.26 s, ease-out cubic | 0.19 s | fastStart | The biggest move on screen; 0.19 s still shows 3 clear in-between frames at 60 fps |
 | Collapse covers fading off | `sidebarCoverFade` | 0.12 s | 0.08 s | exit | A cover is the old page's picture; it should be gone as soon as the move lands |
 | Wait for the page picture before a collapse | `sidebarCoverCapture` | 0.15 s | 0.15 s (token only) | n/a | A timeout, not a transition; unchanged |
-| Floating sidebar in / out | `floatingReveal` / `floatingHide` | 0.18 s both, (0.3, 0, 0.2, 1) | 0.15 s / 0.12 s | fastStart / exit | Hover reveal must not lag the pointer; leaving can be quicker |
+| Floating sidebar in / out | `floatingReveal` / `floatingHide` | 0.18 s both, (0.3, 0, 0.2, 1) | 0.15 s both | fastStart / exit | Hover reveal must not lag the pointer; leaving can be quicker |
 | Sidebar rows moving | `sidebarRows` | 0.20 s | 0.15 s | fastStart | |
 | Page tools over the address pill | `pageTools` | 0.12 s | 0.10 s | fastStart | |
 | Space slide (dot click, Command Bar) | `spaceSlide` | 0.26 s ease-out cubic | 0.18 s | fastStart | |
@@ -29,7 +29,7 @@ Owner's report (2026-12-05): some animations were a little too slow; they should
 | "Copied" toast fade | `toastFade` | 0.3 s | 0.20 s | system default | The toast still stays 1.6 s (reading time, not motion) |
 | Safety timers | `safetyMargin` | 0.10–0.12 s added | 0.10 s added | n/a | Only lands a run that never ticks (occluded window) |
 
-Not changed on purpose: the Scribble boil / loading mark / onboarding tour (drawn motion, not UI transitions; ≤ 30 fps rule), the floating sidebar's hide delay (0.35 s, a hover grace period, not an animation), the toast's 1.6 s dwell, and the Space swipe's 1:1 follow.
+Not changed on purpose: the Scribble boil / loading mark / onboarding tour (drawn motion, not UI transitions; ≤ 30 fps rule), the floating sidebar's hide delay (0.35 s, a hover grace period, not an animation), the toast's 1.6 s dwell, and the Space swipe's follow (1:1 then, Zen's damped curve since 2026-12-07, [zen-space-swipe.md](zen-space-swipe.md)).
 
 ## Input never waits for a transition
 - Audited: ⌘S repeated (existing tests), ⌃Tab during a tab crossfade (the selection changes at once, the ghost is click-through), the Command Bar and cards take typing while fading in (existing tests), Return while the bar fades in, a second dot click mid-slide, a swipe over a collapse.

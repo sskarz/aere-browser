@@ -4,6 +4,21 @@ Owner's report (installed Release build 377): extensions are "untrusted": "I wou
 either, so investigate test and fix." Two streams: **audit-fix** (core parity, shims, native messaging; this section)
 and **real-store** (Chrome Web Store / AMO / updater against the real stores; its own section).
 
+## What was built around it
+
+- **The 2026-12-08 round** (lessons #868 to #873): extension pages in tabs, `commands`, `contextMenus`, `windows.create` and the full tab API;
+  installs and updates from the Chrome Web Store and Firefox Add-ons (`ExtensionUpdater` replaces the files in place and keeps the record,
+  its folder and `chrome.storage`); `ExtensionManifestNormalizer` adds `_aere_shim.js` only where an extension uses an API
+  WebKit lacks (`sidePanel`, `offscreen`, `identity`, `notifications`).
+- **Removing one** (2026-12-09, #1084): right-click its toolbar icon (Manage, Disable, Remove…; only Manage in incognito), Remove… in the
+  Extensions card, or Settings ▸ Websites & Extensions, whose Manage… opens that card. Each asks at the button. Settings has no list of its own.
+- **The store pages' button** (2026-12-09, #1087, #1088): `ExtensionStorePageScript` draws it in Aere's look, dark only when the page itself is
+  dark (Firefox Add-ons stays light in Dark Mode). It follows the install on the open page: Add to Aere, Adding…, Installed in Aere,
+  Try Again (the error is its tooltip). A dismissed card or a removal brings back Add to Aere. The states come through functions in
+  the script's isolated world, which the page cannot call.
+- Tests: `ExtensionsE2ETests.testToolbarMenuAndSettingsRemoveExtensions`, `testStoreButtonScribbleStyleAndLiveInstallStates`. The button's
+  look and live states were only checked on fixture pages, and the toolbar icon's real pop-up menu was never opened in a test.
+
 ## Audit findings
 
 ### How the audit was run

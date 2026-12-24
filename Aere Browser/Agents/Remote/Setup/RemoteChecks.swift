@@ -125,6 +125,4 @@ final class RemoteAwake {
             activity = nil
         }
     }
-
-    var isHolding: Bool { activity != nil }
 }

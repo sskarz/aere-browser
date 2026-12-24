@@ -261,8 +261,7 @@ Aere adds no prompts of its own: the instructions are the person's words, unchan
 - **`changeCoordinatorAgent`**, `showThingsThreadsMayDo`, the coordinator header line and the sheet's subtitle, stamp
   grid and coordinator menu.
 
-**One-time clean-up** (`AereProjects.migrateRemovedModes`, guarded by `aere.projects.migratedV32`): it removes
-`aere.projects.coordinatorMode` and `aere.projects.coordinatorHears`. `ProjectSkill.migrateInstalled` rewrites installed
+**One-time clean-up**: `ProjectSkill.migrateInstalled` rewrites installed
 `aere-projects/SKILL.md` files to the new text.
 
 ## Shortcuts

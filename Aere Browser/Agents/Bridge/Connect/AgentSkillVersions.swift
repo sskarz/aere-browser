@@ -23,6 +23,8 @@ nonisolated enum AgentSkillVersions {
             "48aac0adcfdd4f809a0d1803a402b5d831eccf77aa6f19553226bc56a2ca306a",  // The same (path with spaces)
             "d400407c8b72fa3131c3f8c235ffd17d602f2125dd790b08ab25b427780b4c40",  // rows, whole reads in scripts (plain path)
             "46473908eeabd7a8134a3776727f6968efa6b61e9cd77ebfaaae80ee5ecbfee6",  // The same (path with spaces)
+            "858c030c1680a0552d61d080cde8228b1fa22faefcbfacf4f065868d3b866a08",  // Names outlast a reload, drag in a script (plain path)
+            "3be9971280234e3a254d835fa93d63174159d471ab624f5cfaa41e7bb7cfc282",  // The same (path with spaces)
         ],
         "aere-projects": [
             "b3ae8134d7e18fdc93612165bf31f39f13f09fa5965946ec99346bb1e7f3c9eb",
@@ -46,6 +48,7 @@ nonisolated enum AgentSkillVersions {
             "2ebd5937c84446530291b535f8b7a514588803e6b7fe9961641b4c58cb74ddcc",  // SEC-G3: a memory rule is the quote itself
             "3a4497975b921394e9b8725933002f392e6c7af1c3f037f8d56696b12bfe244e",  // resolve_thread + SEC-G3
             "cb434120b2feeed32f6e681aec465a14efe4d6704097de957b23f58971d98c9b",  // Thread safety PR 1: own copy, shared folders, stash
+            "a75b814e4b570738d4d2d4804d1a1f0cde9b45f289e6308e2b07349e9b026900",  // Coordinators write to other projects' coordinators
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",

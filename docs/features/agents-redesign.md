@@ -23,6 +23,9 @@ its note, then four blocks. Developer tools and Cursor are gone.
    - An agent that isn't on this Mac says "Not on this Mac yet" and has a **Set it up** button, which runs the same
      one-press setup as the Agent pane. An agent that is here but not set up says "On this Mac · needs a one-time setup"
      or "On this Mac · not connected to Aere yet".
+   - **Connecting** has no preview card. A press is the go-ahead, and it also installs Aere's skill. In the Release app a
+     connected agent without the skill gets it by itself, once per launch (`installMissingSkills`). When Agents are turned
+     off or the connector is replaced while connecting, nothing is written ("Settings changed while connecting …").
 
    **Check again** (`aere.settings.agents.detectRefresh`) makes the launcher look for the agents again
    (`AgentPaneLaunching.forgetDetection()`). Presses while a load is running are ignored.
@@ -365,6 +368,22 @@ Clicking a project opens its page: the chat box (placeholder "…for <project>";
 the Context tab, not in the chat box). Clicking the open project again stays on its coordinator (2026-12-16: it used
 to go back to plain chats). The project a Space has open is remembered per Space (`aere.projects.openIn`).
 
+The two sides (`ProjectSides.swift`, `BrowserWindowController+ProjectSides.swift`; built 2026-12-13 for project Spaces so that
+agents' tabs don't clutter the person's own):
+
+- The side is remembered per Space (`aere.projects.side`). A Space with no entry shows Tabs, so an update never hides
+  anyone's tabs. A private window has no sides.
+- **Tabs side:** the tabs agents opened sit in one virtual "Agent tabs" folder at the top of Today, each listed once, unless
+  the person put one in Pinned, Favorites or a folder. Showing a tab of one's own (new tab, ⌘1…9, Command Bar) flips to Tabs.
+- **Agents side:** a chat fills the window (`ProjectDeskView`, `aere.project.desk`), with "Pages it opened" in a column beside it.
+  Leaving the side puts the view away; chats keep running.
+- **Something needs the person while Tabs shows:** a red count on the switch's Agents half, and a card
+  (`aere.project.answerCard`) that opens the thread. No other number is shown there.
+- In the Command Bar, `@claude fix the login test` outside a project also offers "Start a project for this task…".
+- A git folder with no commits yet has nothing to copy: its threads work right in it, and a notice says so.
+
+Tests: `AgentPaneE2ETests+ProjectFlipSide.swift`.
+
 ### New project
 
 From + by Projects, the Command Bar ("New Project"), File ▸ New Project…, the + menu by the Space dots, or folders
@@ -592,7 +611,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.
   - After 6 messages between threads with nothing from the person, threads may not message again until the person
-    writes. The coordinator itself isn't stopped.
+    writes. The coordinator itself isn't stopped. (2026-12-24) Two projects' coordinators are: after 6 messages between
+    them, both ways together ([project-to-project.md](project-to-project.md)).
   - A message to a busy thread waits until its turn ends (at most 5 wait).
   - Every attempt counts, including one to a thread that was asleep. If it can't be delivered (or the woken
     thread's agent can't start), that thread goes back to sleep; a message that didn't get through may be sent again.

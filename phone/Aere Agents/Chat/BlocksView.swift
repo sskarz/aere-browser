@@ -12,10 +12,12 @@ import SwiftUI
 struct BlocksView: View {
     let text: String
     var isStreaming = false
+    /// For what the person is asked to approve: nothing is left out, and nothing stands beside the screen.
+    var showsAll = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming).enumerated()), id: \.offset) { BlockView(block: $0.element) }
+            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { BlockView(block: $0.element, showsAll: showsAll) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
@@ -33,6 +35,7 @@ struct BlocksView: View {
 
 private struct BlockView: View {
     let block: PhoneBlock
+    let showsAll: Bool
 
     var body: some View {
         switch block {
@@ -58,7 +61,21 @@ private struct BlockView: View {
             Text(BlocksView.inline(text)).soft().padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
         case .code(_, let text):
-            CodeView(text: text, wraps: false)
+            CodeView(text: text, wraps: showsAll)
+        case .table(let header, let rows) where showsAll:
+            // Row by row, each cell behind its column's name: that has room on any screen.
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array((rows.isEmpty ? [header.map { _ in "" }] : rows).enumerated()), id: \.offset) { _, row in
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(zip(header, row).enumerated()), id: \.offset) { _, cell in
+                            Text("\(Text(BlocksView.inline(cell.0)).bold())  \(Text(BlocksView.inline(cell.1)))")
+                        }
+                    }
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
+                }
+            }
+            .font(.subheadline)
         case .table(let header, let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 7) {

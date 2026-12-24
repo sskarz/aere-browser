@@ -550,6 +550,25 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(current.contains { $0.id == AgentInkwell.updateAgentID })
         XCTAssertTrue(current.contains { $0.title == "Antigravity doesn't report plan limits, so none are shown." })
     }
+    /// (2026-12-20) "Update Antigravity" counts as running from the moment it's pressed (before its Task starts), so a
+    /// second press, or Settings' Update, is refused instead of starting it twice.
+    func testAgentUpdateCountsAsRunningOnceBegun() async {
+        AgentUpdates.end(.antigravity)
+        defer { AgentUpdates.end(.antigravity) }
+        XCTAssertTrue(AgentUpdates.begin(.antigravity))
+        XCTAssertTrue(AgentUpdates.running.contains(.antigravity))
+        XCTAssertFalse(AgentUpdates.begin(.antigravity), "a second press must not start it again")
+        do {
+            _ = try await AgentUpdates.run(.antigravity, name: "Antigravity")
+            XCTFail("an update already begun must refuse another")
+        } catch {
+            XCTAssertEqual(error as? AgentUpdater.Failure, .alreadyUpdating("Antigravity"))
+        }
+        XCTAssertTrue(AgentUpdates.running.contains(.antigravity), "the refused run must leave the first one running")
+        AgentUpdates.end(.antigravity)
+        XCTAssertFalse(AgentUpdates.running.contains(.antigravity))
+        XCTAssertTrue(AgentUpdates.begin(.antigravity))
+    }
     /// (2026-12-19) Every agent updates with its own updater (the person's copy), and says how it went in one line.
     func testAgentUpdaterRunsEachHarnessOwnUpdater() async throws {
         XCTAssertEqual(AgentUpdater.ownCommand(.claude), ["update"])

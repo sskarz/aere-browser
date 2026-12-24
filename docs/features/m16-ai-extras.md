@@ -1,6 +1,6 @@
 # M16 AI extras (2026-12-07)
 
-The AI pieces M16 left unbuilt (roadmap M16 row), minus the local MLX model (deferred by the owner, 2026-12-07):
+The AI pieces M16 left unbuilt, minus the local MLX model (deferred by the owner, 2026-12-07):
 Tidy Tab Titles, Tidy Downloads, Command Bar answers about the user's own tabs and History, a summary inside the
 Peek card, and AIQueue deadlines that are enforced for queued jobs too. Same rules as M16: on-device Apple model only,
 off by default, per-feature switches in Settings ▸ AI, user-started work always runs, automatic work follows the

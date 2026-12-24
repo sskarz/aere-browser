@@ -39,7 +39,7 @@ extension ContentBlockingE2ETests {
         let services = try services()
         let plan = FilterListConverter.plan(output)
         for (index, shard) in plan.shards.enumerated() {
-            _ = try await services.blocker.filterShard(rules: shard, trailer: nil, hash: "advtest\(index)")
+            _ = try await services.blocker.filterShard(rules: shard, hash: "advtest\(index)")
         }
         XCTAssertEqual(services.blocker.rejectedFilterRules, 0, "All converted rules compile in WebKit without bisection")
     }

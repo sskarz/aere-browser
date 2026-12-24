@@ -54,14 +54,11 @@ final class ProjectNoteFlightView: FlippedView {
     static let duration: TimeInterval = 0.75
     private static let dots = 9
     private static let trailLeaves: TimeInterval = 0.35
-    /// Flights so far (tests).
-    static var flown = 0
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// One note from `start` to `end` (in `host`), after `delay`. The view takes itself away.
     static func fly(in host: NSView, from start: CGPoint, to end: CGPoint, lift: CGFloat = 70, after delay: TimeInterval = 0) {
-        flown += 1
         let view = ProjectNoteFlightView(frame: host.bounds)
         view.autoresizingMask = [.width, .height]
         view.wantsLayer = true

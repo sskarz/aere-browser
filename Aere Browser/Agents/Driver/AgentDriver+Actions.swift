@@ -744,12 +744,13 @@ extension AgentDriver {
         guard tab.profile.guest == nil else { throw AgentUploadPolicy.notFromThere }
         var target = found
         let files = try AgentUploadPolicy.files(at: paths, folders: uploadFolders?(AgentTabID(tab.id)) ?? []).get()
-        var site: String?
+        // A shared folder's file too goes to the field's own site, not to another frame that asks at the same moment.
+        let site = frameOrigin(of: target.frame, tab: tab, state: ctx.state)
         var unshared: [URL] = []
         for file in files where !file.isShared && !unshared.contains(file.url) { unshared.append(file.url) }
         if let first = unshared.first {
             guard let ask = AgentDriveGuard.askUpload else { throw AgentUploadPolicy.notShared(first) }
-            guard let origin = frameOrigin(of: target.frame, tab: tab, state: ctx.state) else {
+            guard let origin = site else {
                 throw AgentError(code: .notAllowed, message: "Aere can't tell which site this file field belongs to.",
                                  nextStep: "Ask the user to add the file themselves.")
             }
@@ -770,7 +771,6 @@ extension AgentDriver {
                 throw AgentError(code: .pageError, message: "The page changed while the user was asked, so nothing was uploaded.",
                                  nextStep: "Read the page again.")
             }
-            site = origin
             ctx.navigationClock = Date()
         }
         let state = ctx.state.actions

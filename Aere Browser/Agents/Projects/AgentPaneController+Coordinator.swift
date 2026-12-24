@@ -21,6 +21,7 @@ extension AgentPaneController {
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
         coordinatorBlock = nil
+        forgetChatOnItsWay()
         if let live = ProjectSpaces.coordinator(in: project.id) {
             if chats.contains(where: { $0 === live }) {
                 show(live)
@@ -98,7 +99,7 @@ extension AgentPaneController {
         showCoordinator(of: project)
     }
 
-    private func choiceToReopen(_ kind: AgentPaneAgentKind) -> AgentPaneAgentChoice? {
+    func choiceToReopen(_ kind: AgentPaneAgentKind) -> AgentPaneAgentChoice? {
         readyChoices.first { $0.kind == kind } ?? knownChoices.first { $0.kind == kind && $0.isAvailable }
     }
 
@@ -162,6 +163,7 @@ extension AgentPaneController {
     /// general new chat box. When nothing is on its way, a saved history stays with a line that says why. Nil: no
     /// project's page, a thread is starting, the window is full, the coordinator is in a window, or there is nothing to show.
     var openingPage: AgentPaneView.Opening? {
+        if chat == nil, chatOnItsWay != nil { return .chat }
         guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !isStartPending,
               ProjectSpaces.coordinator(in: project.id) == nil,
               AereSettings.shared.agentsEnabled, chats.count < Self.maxChats else { return nil }
@@ -205,7 +207,7 @@ extension AgentPaneController {
             case _ where project.isArchived: pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
             case .history: pane.composer.placeholder = "Message the coordinator…"
             case .empty: pane.composer.placeholder = "What should we work on in \(project.name)?"
-            case nil: break
+            case .chat, nil: break
             }
             if let blocked = coordinatorBlock?.project, blocked.id == project.id,
                blocked.isArchived != project.isArchived || blocked.folders != project.folders || blocked.coordinator != project.coordinator {
@@ -309,13 +311,31 @@ extension AgentPaneController {
     func cardAction(_ card: AgentPaneCard, _ action: String) {
         cardActions += 1
         func openThread(_ key: UUID?) {
+            // (2026-12-24) "Wrote to <project>: …": another project's coordinator, so that project's page.
+            if let key, let project = ProjectCoordinator.projectCoordinated(by: key), project != chat?.projectSpaceID {
+                guard AereProjects.project(project) != nil else {
+                    browser?.rootView.pageNotice.show("That project isn't there any more.", kind: .info)
+                    return
+                }
+                browser?.openProjectPage(project)
+                return
+            }
             guard let key, let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) else {
                 // (2026-12-16) Asleep since a restart, or resolved: its row in the panel opens it, so does its name here.
                 if let key, let project = chat?.projectSpaceID, ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == key }) {
                     browser?.openThreadsPanelRow(.saved(key))
                     return
                 }
-                browser?.rootView.pageNotice.show("That thread has ended.", kind: .info)
+                // (2026-12-24) Another project's coordinator: its project was deleted, or got a new agent (another chat) since.
+                var ended = "That thread has ended."
+                if case .asked(_, let name, _) = card.kind, ProjectNoteLine.Thread(entry: 0, card: nil, named: name, words: "").label.isEmpty {
+                    let profile = chat?.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID
+                    let isThere = profile.map { id in
+                        [false, true].contains { AereProjects.list(profileID: id, archived: $0).contains { $0.name == name } }
+                    } ?? false
+                    ended = isThere ? "That chat has ended. Open “\(name)” to see its new one." : "The project “\(name)” isn't there any more."
+                }
+                browser?.rootView.pageNotice.show(ended, kind: .info)
                 return
             }
             browser?.openProjectThread(ObjectIdentifier(thread))

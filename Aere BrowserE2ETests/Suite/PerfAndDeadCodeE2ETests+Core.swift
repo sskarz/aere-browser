@@ -7,7 +7,7 @@ import XCTest
 
 // (Overnight perf round 2026-12-08, area "core") Probes and guards for the core paths: launch, tab lifecycle,
 // idle wakeups, store, content blocking.
-// See docs/features/overnight-perf-core.md for the before / after numbers.
+// See docs/features/m17-performance.md for what came of them.
 
 // MARK: - Runtime stream (launch, tab lifecycle, idle, memory, favicons, downloads)
 

@@ -281,7 +281,7 @@ nonisolated enum HelperScript {
       };
       const aere = {};
       for (const name of ['navigate', 'read', 'find', 'click', 'hover', 'drag', 'type', 'select', 'key', 'scroll', 'wait', 'tabs',
-                          'screenshot', 'console', 'network', 'inspect', 'handoff', 'browser', 'page', 'history', 'close']) {
+                          'screenshot', 'console', 'network', 'inspect', 'handoff', 'browser', 'page', 'history', 'close', 'help']) {
         aere[name] = command(name);
       }
       aere.goto = aere.navigate;

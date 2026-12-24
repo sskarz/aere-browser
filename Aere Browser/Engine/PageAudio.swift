@@ -7,7 +7,7 @@
 //  Audio, and the page can't see or undo it) and the KVO-observable `_isPlayingAudio`. Each is looked up with
 //  `class_getInstanceMethod` / `responds(to:)` first; without them the tab falls back to the page script's
 //  `<audio>` / `<video>` `muted` (main frame only) and its "playing" report. See
-//  docs/features/m13a-sidebar-and-layout.md.
+//  docs/features/pinned-tabs-and-mute.md.
 //
 
 import AppKit

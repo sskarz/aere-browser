@@ -128,12 +128,26 @@ final class BugReportCard: OverlayCardView {
 
     func setSent(_ filed: BugReportSender.Filed) {
         phase = .sent(filed)
-        statusLabel.stringValue = filed.repeat
-            ? "Thanks! Someone already reported this, so your report was added to issue #\(filed.number)."
-            : "Thanks! Your report is issue #\(filed.number) on GitHub."
+        statusLabel.stringValue = Self.sentMessage(filed, kind: report.kind)
         statusLabel.textColor = AereTheme.Swatch.ink.nsColor
         updateButtons()
         focus(doneButton)
+    }
+
+    /// What the card says once the relay took the report. When the issue had too many reports today, the relay only
+    /// counted it, and the card says so rather than "added".
+    static func sentMessage(_ filed: BugReportSender.Filed, kind: BugReport.Kind) -> String {
+        guard filed.repeat else { return "Thanks! Your report is issue #\(filed.number) on GitHub." }
+        guard filed.added else {
+            let what = switch kind {
+            case .crash: "crash"
+            case .problem: "problem"
+            case .manual: "bug"
+            }
+            return "This \(what) was already reported as issue #\(filed.number). "
+                + "Your note wasn't added because that issue got many reports today."
+        }
+        return "Thanks! Someone already reported this, so your report was added to issue #\(filed.number)."
     }
 
     func setFailed(_ message: String) {

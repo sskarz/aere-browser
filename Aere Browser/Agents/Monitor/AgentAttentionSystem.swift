@@ -37,6 +37,21 @@ final class SystemAgentAttentionSystem: AgentAttentionSystem {
     }
 
     func postNeedsYou(session: AgentSessionID, title: String, body: String) {
+        post(Self.identifier(session), title: title, body: body, thread: "aere.agentAttention", key: Self.userInfoKey, value: session.rawValue)
+    }
+
+    func removeNeedsYou(session: AgentSessionID) { remove(Self.identifier(session)) }
+
+    static func identifier(_ session: AgentSessionID) -> String { "aere.agentAttention.\(session.rawValue)" }
+
+    func postNote(identifier: String, title: String, body: String) {
+        post(identifier, title: title, body: body, thread: "aere.projects", key: Self.noteKey, value: identifier)
+    }
+
+    func removeNote(identifier: String) { remove(identifier) }
+
+    /// `key` / `value`: what a click on the notification reads from its `userInfo`.
+    private func post(_ identifier: String, title: String, body: String, thread: String, key: String, value: String) {
         if !requestedAuthorization {
             requestedAuthorization = true
             SystemNotificationSink.shared.requestAuthorizationIfNeeded()  // also makes it the center's delegate
@@ -44,35 +59,13 @@ final class SystemAgentAttentionSystem: AgentAttentionSystem {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.threadIdentifier = "aere.agentAttention"
-        content.userInfo = [Self.userInfoKey: session.rawValue]
-        let request = UNNotificationRequest(identifier: Self.identifier(session), content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request) { _ in }
-    }
-
-    func removeNeedsYou(session: AgentSessionID) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [Self.identifier(session)])
-        center.removeDeliveredNotifications(withIdentifiers: [Self.identifier(session)])
-    }
-
-    static func identifier(_ session: AgentSessionID) -> String { "aere.agentAttention.\(session.rawValue)" }
-
-    func postNote(identifier: String, title: String, body: String) {
-        if !requestedAuthorization {
-            requestedAuthorization = true
-            SystemNotificationSink.shared.requestAuthorizationIfNeeded()
-        }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.threadIdentifier = "aere.projects"
-        content.userInfo = [Self.noteKey: identifier]
+        content.threadIdentifier = thread
+        content.userInfo = [key: value]
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { _ in }
     }
 
-    func removeNote(identifier: String) {
+    private func remove(_ identifier: String) {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
         center.removeDeliveredNotifications(withIdentifiers: [identifier])

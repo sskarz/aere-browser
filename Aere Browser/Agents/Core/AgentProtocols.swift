@@ -86,6 +86,8 @@ protocol AgentDriving: AnyObject {
     /// Throws `.invalidArguments` saying what matches when it isn't exactly one, `.staleRef` when nothing does.
     /// `strict`: whole names only (a batch step looked up before the steps in front of it have run).
     func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?, strict: Bool) async throws -> AgentRef
+    /// Whether `ref` is still one of the elements called `name` (a batch step just before it runs).
+    func isStillNamed(_ name: String, _ ref: AgentRef, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> Bool
     /// Runs `js` in the `aere-agent` world (never the page world); the result as JSON text.
     func run(_ tab: AgentTabID, js: String) async throws -> String
     /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] =
@@ -164,6 +166,10 @@ extension AgentDriving {
 
     func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
         try await named(name, as: use, in: tab, allowedFrameOrigins: allowedFrameOrigins, strict: false)
+    }
+
+    func isStillNamed(_ name: String, _ ref: AgentRef, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> Bool {
+        true  // a driver that can't look names up judges it as it is
     }
 
     private static func unsupported(_ what: String) -> AgentError {

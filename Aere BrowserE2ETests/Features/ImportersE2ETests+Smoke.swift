@@ -113,7 +113,8 @@ extension ImportersE2ETests {
         settle(controller)
         press("aere.onboarding.importButton", in: try onboardingWindow(controller))
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 3 bookmarks and 2 history entries from Zen.")
+        // (2026-12-24) What couldn't be read is said.
+        XCTAssertEqual(status, "Imported 3 bookmarks and 2 history entries from Zen. Aere couldn\u{2019}t read Zen's workspaces.")
     }
 
     func partEveryBrowserTileHasAnIconInLightAndDark() async throws {

@@ -80,7 +80,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
     func testEveryAereToolArgumentIsKnown() {
         let expected: [String: Set<String>] = [
             "list_threads": [], "read_thread": ["thread", "last"], "start_thread": ["agent", "title", "task", "workplace", "pass_on"],
-            "message_thread": ["thread", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
+            "message_thread": ["thread", "project", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
             "resolve_thread": ["thread", "reopen", "stop"],
             "ask_coordinator": ["question"], "report": ["text", "done"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],

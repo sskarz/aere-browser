@@ -111,7 +111,7 @@ nonisolated enum PageSummaryFormat {
     }
 
     /// Whether any bullet names a web address (or a domain) that the page's own text doesn't contain: the card
-    /// says so (design §3.1, defence 4). `pageText` is compared lower-cased.
+    /// says so (`m16-ai-draft.md`, defence 4). `pageText` is compared lower-cased.
     static func namesForeignAddress(_ bullets: [String], pageText: String) -> Bool {
         let page = pageText.lowercased()
         let pattern = #"(?:https?://|www\.)[^\s)>\]]+|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|co|app|dev|info|biz|xyz|ru|cn|uk|de|fr|me|ly|gg|tv|ai)\b(?:/[^\s)>\]]*)?"#

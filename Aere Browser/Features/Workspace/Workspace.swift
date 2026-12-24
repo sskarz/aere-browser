@@ -2543,6 +2543,7 @@ final class Workspace {
 
     @discardableResult
     func deleteHistory(profileID: UUID, host: String) async -> Int {
+        SleepPictures.shared.dropAll()
         guard !isIncognito, let store else { return 0 }
         forgetTakenPages(of: profileID) { AereStore.host(of: $0.hit.url, isWithin: host) }
         return await store.deleteHistory(profileID: profileID, host: host)
@@ -2560,6 +2561,7 @@ final class Workspace {
     /// whose data store goes away with its window anyway.
     func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
         guard !isIncognito, let profile = profile(profileID) else { return }
+        SleepPictures.shared.dropAll()
         if history {
             // (Owner 2026-12-16) ⇧⌘T forgets the pages closed in that time, and so does an Undo still on screen.
             cleared.note(.history(since: since), profileID: profileID)
@@ -2824,6 +2826,11 @@ final class Workspace {
                 guard let self, let item, let tab = item.tab, tab.isLoaded,
                       !self.selectedItemIDs.contains(item.id), !self.previewedItemIDs.contains(item.id) else { return }
                 guard allowed else { return TabSleepLog.kept(item.id, .pageBusy, rule: "idle") }
+                // (The page took a moment to answer: sound, a prompt or an agent may have come since.)
+                if let reason = self.awakeReason(item, tab, loadingGrace: self.hibernationThreshold, now: now) {
+                    SleepPictures.shared.drop(item.id)
+                    return TabSleepLog.kept(item.id, reason, rule: "idle")
+                }
                 self.hibernate(item, tab)
                 TabSleepLog.slept(item.id, rule: "idle")
             }
@@ -2909,7 +2916,11 @@ final class Workspace {
                 TabSleepLog.kept(item.id, .pageBusy, rule: rule)
                 return completion(false)
             }
-            guard isWanted(), let tab = mayStillSleep(item) else { return completion(false) }
+            guard isWanted(), let tab = mayStillSleep(item) else {
+                // Taken for this sleep, and old by the next. (Asleep already, by another rule: it is that sleep's.)
+                if item.tab?.isLoaded == true { SleepPictures.shared.drop(item.id) }
+                return completion(false)
+            }
             self.hibernate(item, tab)
             if !self.isIncognito { AereMoveLog.note(.sleep) }
             TabSleepLog.slept(item.id, rule: rule)

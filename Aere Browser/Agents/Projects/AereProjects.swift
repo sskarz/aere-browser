@@ -356,7 +356,6 @@ enum AereProjects {
         all = [:]
         isLoaded = false
         self.store = store
-        migrateRemovedModes()
         Task { @MainActor in
             for record in await store.projects() where all[record.id] == nil {
                 all[record.id] = AereProject(record: record)
@@ -407,25 +406,6 @@ enum AereProjects {
             }
             store.setSpaceProjectFolder(spaceID: spaceID, path: nil)
         }
-    }
-
-    // MARK: One-time clean-up (Agent experience PR A, 2026-12-15)
-
-    /// Guards the clean-up below (one run per Mac; the keys are app-wide defaults, not per profile).
-    static let migratedV32Key = "aere.projects.migratedV32"
-    /// Keys of the coordinator modes removed in PR A ("Starts threads" / "Plans first", "Tell it when threads finish").
-    static let removedModeKeys = ["aere.projects.coordinatorMode", "aere.projects.coordinatorHears"]
-
-    /// The coordinator always has `start_thread` and always hears about its threads now: the per-project switches go.
-    /// A project that was "Plans first" gets `start_thread` back; nothing else about it changes.
-    @discardableResult
-    @MainActor static func migrateRemovedModes(_ given: UserDefaults? = nil) -> Bool {
-        let defaults = given ?? AereSettings.shared.defaults
-        guard !defaults.bool(forKey: migratedV32Key) else { return false }
-        for key in removedModeKeys { defaults.removeObject(forKey: key) }
-        defaults.set(true, forKey: migratedV32Key)
-        AgentPaneLog.notice("Removed the old coordinator mode settings")
-        return true
     }
 
     static func resetForTests() {

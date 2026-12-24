@@ -91,7 +91,7 @@ private func caption(_ text: String) -> NSTextField {
 // MARK: - Space editor
 
 /// New Space / Edit Space: name, theme, profile. `aere.spaceEditorPopover`.
-final class SpaceEditorCard: OverlayCardView {
+final class SpaceEditorCard: OverlayCardView, ErrorLabelCard {
     struct Result {
         var name: String
         var theme: SpaceTheme
@@ -196,12 +196,6 @@ final class SpaceEditorCard: OverlayCardView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func showError(_ message: String) {
-        errorLabel.stringValue = message
-        errorLabel.isHidden = false
-        needsLayout = true
-    }
 
     /// The icon the fields hold: a typed emoji wins over a chosen symbol; nil for none. `valid` is false for text that
     /// is not exactly one emoji.
@@ -363,7 +357,7 @@ final class ProfileSwitcherCard: OverlayCardView {
 
 /// Create, rename and delete profiles. `aere.profilesManagerSheet`. Deleting asks at the button, because it removes the
 /// profile's cookies and storage from disk.
-final class ProfilesManagerCard: OverlayCardView {
+final class ProfilesManagerCard: OverlayCardView, ErrorLabelCard {
     struct Row {
         let id: UUID
         let name: String
@@ -482,12 +476,6 @@ final class ProfilesManagerCard: OverlayCardView {
         }
     }
 
-    func showError(_ message: String?) {
-        errorLabel.stringValue = message ?? ""
-        errorLabel.isHidden = message == nil
-        needsLayout = true
-    }
-
     @objc private func addClicked() { onCreate?(nameBox.field.stringValue) }
 
     @objc private func saveClicked() {
@@ -585,7 +573,7 @@ final class ProfilesManagerCard: OverlayCardView {
 // MARK: - Rename
 
 /// One text field + Save (folders). `aere.renameCard`.
-final class RenameCard: OverlayCardView {
+final class RenameCard: OverlayCardView, ErrorLabelCard {
     let nameBox: ScribbleFieldBox
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
     private(set) var saveButton: ScribbleNSButton!
@@ -605,12 +593,6 @@ final class RenameCard: OverlayCardView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func showError(_ message: String) {
-        errorLabel.stringValue = message
-        errorLabel.isHidden = false
-        needsLayout = true
-    }
 
     @objc private func saveClicked() { onSave?(nameBox.field.stringValue) }
 
@@ -721,7 +703,7 @@ final class NewMenuCard: OverlayCardView {
 
 /// (Separate profiles) Names a new profile. It shares nothing with the others: its own cookies and website data,
 /// history, passwords, addresses, Easels, Notes, archive, extensions. `aere.newProfileCard`.
-final class NewProfileCard: OverlayCardView {
+final class NewProfileCard: OverlayCardView, ErrorLabelCard {
     let nameBox = ScribbleFieldBox(identifier: "aere.newProfileNameInput", placeholder: "Profile name")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
     private let note = ScribbleLabels.body("Its own passwords, history, cookies and tabs. Nothing is shared with your other profiles.",
@@ -747,12 +729,6 @@ final class NewProfileCard: OverlayCardView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func showError(_ message: String?) {
-        errorLabel.stringValue = message ?? ""
-        errorLabel.isHidden = message == nil
-        needsLayout = true
-    }
 
     @objc private func createClicked() { onCreate?(nameBox.field.stringValue) }
     @objc private func cancelClicked() { onCancel?() }

@@ -86,7 +86,6 @@ final class TidyThreadsView: NSView {
     // Counters (tests).
     private(set) var drawnCount = 0
     private(set) var inkedCount = 0
-    private(set) var beadCount = 0
     private(set) var untangleCount = 0
     private(set) var letGoCount = 0
     private(set) var typedFolders: [UUID] = []
@@ -212,7 +211,6 @@ final class TidyThreadsView: NSView {
     /// A red bead runs the thread once (its group was just named).
     private func bead(along thread: Strand, delay: TimeInterval) {
         guard let spine = thread.spine, let host = layer else { return }
-        beadCount += 1
         let dot = ToastMotion.dotLayer(center: .zero, radius: T.beadRadius, color: AereTheme.Swatch.accent.cgColor(dark: dark))
         dot.opacity = 0
         let run = CAKeyframeAnimation(keyPath: "position")

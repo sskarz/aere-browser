@@ -176,10 +176,15 @@ final class AgentRunSlots {
     /// by one), so an app can miss "normal" and believe memory is tight long after it eased. A friend's beta 42 sat
     /// on "waiting for memory" with plenty free. So a tight reading is checked again against the kernel's level: on
     /// each new message and every few seconds while one waits.
+    ///
+    /// (2026-12-20) A tight reading taken only from the flags (the kernel's level can't be read) arms no recheck: the
+    /// recheck reads that same level, so it could never end the wait. The next "normal" from macOS ends it instead.
     func kernelReported(_ event: DispatchSource.MemoryPressureEvent = []) {
-        let level = kernelLevel ?? (event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal)
-        pressureFromKernel = Self.isTight(level)
-        apply(tight: pressureFromKernel)
+        let known = kernelLevel
+        let level = known ?? (event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal)
+        let tight = Self.isTight(level)
+        pressureFromKernel = known != nil && tight
+        apply(tight: tight)
     }
 
     /// A tight reading from macOS is read again from the kernel (a missed "normal" ends here).

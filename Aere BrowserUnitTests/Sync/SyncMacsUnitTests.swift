@@ -40,6 +40,27 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual([b.backups, b.keptBackups], [1, 1])
     }
 
+    /// Bug class: iCloud's version of a tab both have won as a whole, so a name or icon given on the Mac that joined was gone.
+    func testNamesAndIconsOnlyThisMacGaveAreKeptWhenItJoins() async throws {
+        let a = try await mac("MacBook Pro"), b = try await mac("Mac mini")
+        ["news", "maps"].forEach { a.pin($0) }
+        ["news", "maps"].forEach { b.pin($0) }
+        TabTitleCenter.center(for: a.workspace).setName("Ways", of: try XCTUnwrap(a.item("maps")).id)
+        TabTitleCenter.center(for: b.workspace).setName("Routes", of: try XCTUnwrap(b.item("maps")).id)
+        TabTitleCenter.center(for: b.workspace).setName("Morning paper", of: try XCTUnwrap(b.item("news")).id)
+        b.workspace.updateSpaceIcon(b.home.id, icon: "sf:star")
+        try await a.turnOn()
+        try await b.turnOn(.keepBoth)
+        rounds()
+        assertSame()
+        for mac in [a, b] {
+            let titles = TabTitleCenter.center(for: mac.workspace)
+            XCTAssertEqual(titles.name(of: try XCTUnwrap(mac.item("news")).id), "Morning paper")
+            XCTAssertEqual(titles.name(of: try XCTUnwrap(mac.item("maps")).id), "Ways", "both gave it one: iCloud's")
+            XCTAssertEqual(mac.home.icon, "sf:star")
+        }
+    }
+
     func testUsingWhatIsInICloudReplacesThisMacsThingsAfterABackup() async throws {
         let a = try await mac("MacBook Pro"), b = try await mac("Mac mini")
         a.pin("bread")

@@ -130,14 +130,6 @@ nonisolated public enum AgentServiceCheckResult: Equatable, Sendable {
             self = .models(count)
         }
     }
-
-    /// Good enough to save the row.
-    public var isUsable: Bool {
-        switch self {
-        case .works, .models: true
-        case .refused, .notRunning, .problem: false
-        }
-    }
 }
 
 /// Where the checks go. `live` is the services' own addresses; tests point every one at a fixture server.

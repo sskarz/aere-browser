@@ -108,10 +108,34 @@ enum AgentUpdates {
     /// Agents being updated now.
     private(set) static var running: Set<AgentPaneAgentKind> = []
 
+    /// Updates `kind` and waits for it; throws `alreadyUpdating` when an update of it is running.
     static func run(_ kind: AgentPaneAgentKind, name: String, progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        guard !running.contains(kind) else { throw AgentUpdater.Failure.alreadyUpdating(name) }
-        running.insert(kind)
-        defer { running.remove(kind) }
+        guard begin(kind) else { throw AgentUpdater.Failure.alreadyUpdating(name) }
+        return try await perform(kind, name: name, progress: progress)
+    }
+
+    /// (2026-12-20) Starts updating `kind` without waiting: it counts as running at once (before the update's Task
+    /// starts, so a menu reopened meanwhile no longer offers it), and the returned Task clears that however it ends. Nil
+    /// when it is already updating.
+    static func start(_ kind: AgentPaneAgentKind, name: String, progress: @escaping @Sendable (String) -> Void = { _ in }) -> Task<String, any Error>? {
+        guard begin(kind) else { return nil }
+        return Task { @MainActor in try await perform(kind, name: name, progress: progress) }
+    }
+
+    /// (Tests; app code calls `run` or `start`, which pair it with the update and `end`.) Marks `kind` as updating;
+    /// false when it already is. A `true` not followed by `perform` would leave it "Updating…" for good.
+    static func begin(_ kind: AgentPaneAgentKind) -> Bool {
+        running.insert(kind).inserted
+    }
+
+    /// (Tests; `perform` does this when the update ends.) `kind` no longer counts as updating.
+    static func end(_ kind: AgentPaneAgentKind) {
+        running.remove(kind)
+    }
+
+    /// The update itself, after `begin(kind)` returned true; ends it however it goes.
+    private static func perform(_ kind: AgentPaneAgentKind, name: String, progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
+        defer { end(kind) }
         let program = await AgentToolsServices.program(for: kind)
         // Aere's own copy goes through the launcher's setup: one install per agent (a setup already running is joined)
         // and the login PATH it found.

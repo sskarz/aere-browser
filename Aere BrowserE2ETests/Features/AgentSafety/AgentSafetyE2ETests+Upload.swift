@@ -153,6 +153,9 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(safety.presenter.shownCount, 0)
         let shown = try await shownFiles(tab)
         XCTAssertEqual(shown, "scan.txt:4")
+        guard case .reply(let inFrame) = try await upload([scan], into: "Scan", session).value else { return XCTFail("no reply") }
+        XCTAssertTrue(inFrame.effect.contains("uploaded scan.txt"), inFrame.effect)
+        XCTAssertEqual(safety.presenter.shownCount, 0, "a frame of another site takes a shared folder's file without a card too")
 
         AgentSafety.revokeUploadFolders(for: session.id)
         let framed = upload([scan], into: "Scan", session)

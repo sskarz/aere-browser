@@ -12,28 +12,44 @@ const KIND_LABELS = { crash: 'crash', problem: 'problem', manual: 'from-app' };
 export const BASE_LABEL = 'bug-report';
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Cleaning: the same rules as the app's BugReportScrubber (keep the two in step).
+// Cleaning: the same rules as the app's BugReportScrubber (keep the two in step). The engines differ in places: \b and \w
+// are ASCII-only here but take any letter in the app (ICU), so a rule that must agree uses explicit classes (\p{L}, with
+// the u flag) instead; and the app cuts text by characters, this file by UTF-16 units.
 
+// Every repetition is bounded, or can only start at the beginning of a run, so no input makes a rule backtrack for long
+// (the relay also cuts each field to its size before cleaning it).
 const RULES = [
   // Links first: an address can hold an email, a token or a path.
   [/\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'<>()\]]+/gi, '<link>'],
-  [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '<email>'],
-  // A path in a home folder, on another disk or in a temp folder: the whole path (names can hold spaces), up to a quote,
-  // a bracket, the line's end or a ", ", "; " or ". " that ends the phrase.
-  [/(?:\/(?:Users|home|Volumes)\/|\/(?:private\/)?var\/folders\/)[^"'\n<>]*?(?=[,;.]\s|[.,;]?$|["'\n<>()[\]])/g, '<path>'],
+  [/\bmailto:[^\s"'<>()]+/gi, '<email>'],
+  // An email address. Any letter may be in it ("jürgen@bücher.de"); it starts where a run of letters, digits and "_"
+  // starts (a lookbehind, not \b, which ICU and JavaScript draw differently around non-ASCII letters). Its domain may
+  // already be "<host>" (the app cleaned it before sending).
+  [/(?<![\p{L}\p{M}\p{N}_])[\p{L}\p{M}\p{N}_.%+-]{1,64}[@＠](?:[\p{L}\p{M}\p{N}.-]{1,253}\.[\p{L}\p{M}]{2,24}(?![\p{L}\p{M}\p{N}_])|<host>)/giu, '<email>'],
+  // A file name in curly quotes, as Cocoa errors give it ("The file “Tax 2025.pdf” couldn’t be opened"): one that looks
+  // like a file, or anything quoted after "file", "folder", "document", "item" or "named".
+  [/“[^”\n]{1,255}\.[A-Za-z0-9]{1,8}”|(?<=\b(?:file|folder|document|item|named) )“[^”\n]{1,255}”/gi, '“<file>”'],
+  // A path in a home folder (also "~/" and URL-encoded), on another disk or in a temp folder: the whole path. Folder and
+  // file names can hold spaces, apostrophes and brackets, so a path ends only at the line's end, a double quote, a brace,
+  // a quote mark that closes, ", " or "; " (or ")" before a space) when no "/" follows later, or a final ".". Where it
+  // ends can't be told for sure, so too much goes rather than too little.
+  [/%2F(?:Users|Volumes|home|private)%2F[^\s"'<>]*/gi, '<path>'],
+  [/(?:~\/|\/(?:Users|home|Volumes|Network)\/|\/private\/(?:var|tmp)\/|\/var\/folders\/|\/tmp\/)(?:(?![,;)\]](?:\s|$)(?![^\n"”<>{}/]{0,256}\/)|'(?![A-Za-z])|[.,;:](?:\n|$))[^\n"”<>{}]){0,2048}/gi, '<path>'],
   // Well-known secret shapes.
-  [/\b(sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g, '<secret>'],
+  [/\b(?:sk-[A-Za-z0-9_-]{8,}|[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[0-9A-Za-z_-]{20,}|npm_[A-Za-z0-9]{36}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g, '<secret>'],
+  [/\b[Bb]earer\s{1,4}[A-Za-z0-9._~+\/=-]{8,}/g, '<secret>'],
+  [/(?<=\b(?:password|passwd|pwd|token|secret|api_?key|access_token|auth)=)[^\s&"'<>,;]+/gi, '<secret>'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
   // Long hex or base64 runs (hashes, keys, cookies). Swift's mangled names start with "$s" and are kept.
   [/(?<![$\w])[0-9a-f]{32,}\b/gi, '<secret>'],
-  [/(?<![$\w/])(?!_+Z)(?=[A-Za-z0-9+/_-]{40,})(?=[^\s]*[A-Z])(?=[^\s]*[a-z])(?=[^\s]*[0-9])[A-Za-z0-9+/_-]{40,}={0,2}/g, '<secret>'],
+  [/(?<![$\w/+-])(?!_+Z)(?=[A-Za-z0-9+/_-]{40,})(?=[A-Za-z0-9+/_=-]{0,512}[A-Z])(?=[A-Za-z0-9+/_=-]{0,512}[a-z])(?=[A-Za-z0-9+/_=-]{0,512}[0-9])[A-Za-z0-9+/_-]{40,}={0,2}/g, '<secret>'],
   // Network names.
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<ip>'],
   [/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/gi, '<ip>'],
-  [/\b[\w-]+\.(local|lan|home|internal)\b/gi, '<host>'],
-  [/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|co|edu|gov|me|ai|xyz|info|biz|us|uk|de|fr|ca|au|in|jp|cn|ru|br|nl|es|it|ch|se|no)\b(?![.\w-])/g, '<host>'],
+  [/\b[\w-]{1,63}\.(?:local|lan|home|internal)\b/gi, '<host>'],
+  [/\b(?:[a-z0-9-]{1,63}\.){1,10}(?:com|net|org|io|dev|app|co|edu|gov|me|ai|xyz|info|biz|us|uk|de|fr|ca|au|in|jp|cn|ru|br|nl|es|it|ch|se|no)\b(?![.\w-])/g, '<host>'],
   // Phone numbers (a + and at least 9 digits, or the US shape).
-  [/\+\d[\d ()-]{8,}\d/g, '<phone>'],
+  [/\+\d[\d ()-]{8,24}\d/g, '<phone>'],
   [/\(?\b\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/g, '<phone>'],
 ];
 
@@ -47,6 +63,7 @@ export function scrub(text) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Validation: everything is optional except kind and summary; unknown keys are dropped (a newer app may send more).
 
+const CLEAN_MARGIN = 256;
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function str(value, max, { required = false, field } = {}) {
@@ -55,10 +72,14 @@ function str(value, max, { required = false, field } = {}) {
     return undefined;
   }
   if (typeof value !== 'string') throw new ReportError(`${field} must be text`);
+  // Cut to the field's size (and a margin) first, so cleaning never scans more than that; then cleaned, then cut again.
+  // The margin goes again after cleaning: at its end may be half an address or key that no rule knows, and cleaning may
+  // have made the text in front of it much shorter.
+  const cut = value.length > max + CLEAN_MARGIN ? value.slice(0, max + CLEAN_MARGIN) : value;
   // Control characters other than newline and tab go.
-  const clean = value.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '');
-  // Cleaned first, then cut: an address or a key across the cut would slip past its pattern.
+  const clean = cut.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '');
   const scrubbed = scrub(clean);
+  if (cut !== value) return scrubbed.slice(0, Math.min(max, Math.max(0, scrubbed.length - CLEAN_MARGIN))) + '…';
   return scrubbed.length > max ? scrubbed.slice(0, max) + '…' : scrubbed;
 }
 

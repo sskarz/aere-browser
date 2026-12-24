@@ -520,9 +520,11 @@ final class AgentPaneView: ScribbleDrawnView {
     enum Opening: Equatable {
         case history(ProjectChatRecord?, why: String?)
         case empty
+        /// (2026-12-24) A saved chat of no project, picked before the agents are known: nothing to draw yet.
+        case chat
         static func == (a: Opening, b: Opening) -> Bool {
             switch (a, b) {
-            case (.empty, .empty): true
+            case (.empty, .empty), (.chat, .chat): true
             case (.history(let a, let whyA), .history(let b, let whyB)): a?.key == b?.key && a?.updatedAt == b?.updatedAt && whyA == whyB
             default: false
             }
@@ -884,12 +886,12 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         // (Agents redesign PR 2) The new chat box: the heading, the composer under it, Recent under that. (PR A) On a
         // project's page the coordinator's box is the project's empty state.
-        let opening = onPage && mode == .newChat ? opening : nil
-        let opensHistory = if case .history = opening { true } else { false }
+        let opening = (onPage || opening == .chat) && mode == .newChat ? opening : nil
+        let opensHistory = switch opening { case .history, .chat: true; case .empty, nil: false }
         let isBox = (mode == .newChat && !opensHistory) || (mode == .chat && showsEmpty)
         let isHero = onPage && isBox && page?.isCoordinator == true && (mode == .chat || opening == .empty)
         var bottom = bodyBottom
-        let canWrite = switch opening { case .history(_, let why): why == nil; case .empty: true; case nil: false }
+        let canWrite = switch opening { case .history(_, let why): why == nil; case .empty, .chat: true; case nil: false }
         let showsComposer = mode == .chat || canWrite
         settleQuestionBox()
         let boxIsTaken = questionTakesBox && !isBox

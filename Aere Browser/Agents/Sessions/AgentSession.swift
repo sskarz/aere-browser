@@ -617,15 +617,19 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             safety?.beginOpening(destination, id)
             defer { safety?.endOpening(destination, id) }
             let loading: WebKitTab
+            // (2026-12-24) A tab opened beside another says which one that was: agents listed their tabs each time to go back.
+            var beside = ""
             if let existing {
                 loading = existing
                 existing.load(destination)
             } else {
+                let before = quiet ? nil : liveTabs.first { $0.id == currentTabID && lentTabIDs.contains($0.id) } ?? lastUsedOwnTab
                 loading = try await manager.openAgentTab(url: destination, for: self, driver: driver)
                 if quiet {
                     quietTab = (loading.id, false)
                     safety?.quietTabs.insert(loading.id)
                 }
+                if let before { beside = " in a new tab, \(AgentTabID(loading.id)) (the tab before it: \(AgentTabID(before.id)))" }
             }
             target = loading
             call.tab(loading)
@@ -648,7 +652,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let shownURL = AgentUntrustedText.line((loading.state.currentItemURL ?? loading.state.url)?.absoluteString ?? url, limit: 300)
             let title = loading.state.title
             let ms = Int(Date().timeIntervalSince(started) * 1000)
-            let reply = AgentActionReply(effect: "ok navigate \(shownURL)\(title.isEmpty ? "" : " → \"\(title)\"") (\(ms) ms)",
+            let reply = AgentActionReply(effect: "ok navigate \(shownURL)\(beside)\(title.isEmpty ? "" : " → \"\(title)\"") (\(ms) ms)",
                                          diff: nil, revision: nil, elapsedMilliseconds: ms, navigated: true)
             checker.audit(step, on: loading, session: self, decision: "allowed", authorization: authorization)
             return reply
@@ -991,6 +995,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             // brings it up) stays: the driver looks for it when that step runs and asks `checkLate` before it acts on it.
             var waiting: [Int: AgentAuthorization] = [:]
             var covered: [Int: AgentAuthorization] = [:]
+            let called = steps
             for index in steps.indices {
                 let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true, isFirst: index == 0)
                 steps[index] = named.step
@@ -1031,10 +1036,13 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 let page = target.state.currentItemURL ?? target.webView?.url
                 let isOrdinary = page.flatMap { AgentHardBlocks.reason(for: $0) } == nil
                 (checker as? AgentSafety)?.addressDidChange(target)
-                guard late[index] != nil || !isOrdinary else { return }
-                let covered = late[index] ?? given[index]
-                try self.ensureNotPaused(target)
-                _ = try await checker.authorize(step.withoutNames, on: target, session: self, covered: covered)
+                if late[index] != nil || !isOrdinary {
+                    let covered = late[index] ?? given[index]
+                    try self.ensureNotPaused(target)
+                    _ = try await checker.authorize(step.withoutNames, on: target, session: self, covered: covered)
+                }
+                guard index > 0, late[index] == nil, called[index] != named[index] else { return }
+                try await self.ensureStillNamed(called[index], as: named[index], on: target, allowed: batchAllowed)
             }
             do {
                 let reply = try await guarded(tab: target.id) {

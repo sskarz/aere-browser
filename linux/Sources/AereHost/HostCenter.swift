@@ -274,8 +274,9 @@ public final class HostCenter {
         let card = if let question = ask.question {
             RemoteHostCard(.question(thread: chat.key, threadTitle: chat.spokenName, requestID: ask.id, question: question, answer: nil))
         } else {
-            RemoteHostCard(.permission(thread: chat.key, threadTitle: chat.spokenName, requestID: ask.id, tool: HostText.line(ask.toolCall.title, limit: 300),
-                                       toolKind: ask.toolCall.kind, offersAlways: false, answer: nil))
+            RemoteHostCard(.permission(thread: chat.key, threadTitle: chat.spokenName, requestID: ask.id,
+                                       tool: ask.toolCall.plan == nil ? HostText.line(ask.toolCall.title, limit: 300) : "Wants to show you its plan",
+                                       toolKind: ask.toolCall.plan == nil ? ask.toolCall.kind : RemoteHostCard.planKind, offersAlways: false, answer: nil))
         }
         cards[key] = card
         coordinator.append(card)
@@ -299,7 +300,8 @@ public final class HostCenter {
         switch card.kind {
         case .permission(let thread, _, let request, _, _, _, _):
             guard let chat = chats[thread], let ask = chat.asks.first, ask.id == request else { return .notWaiting }
-            let wanted = action == "allowOnce" ? ["allow_once"] : action == "deny" ? ["reject_once", "reject_always"] : []
+            // A plan is approved where all of it can be read.
+            let wanted = action == "allowOnce" && ask.toolCall.plan == nil ? ["allow_once"] : action == "deny" ? ["reject_once", "reject_always"] : []
             guard let option = wanted.lazy.compactMap({ kind in ask.options.first { $0.kind == kind } }).first else {
                 return .init("That question can't be answered that way from here. Open its thread and answer it there.")
             }
@@ -488,6 +490,12 @@ enum HostOut {
         var ask = RemoteAsk(id: request.id, tool: HostChat.tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                             question: request.question, form: request.form)
         if chat.isOwnQuestion(request) { ask.holdsTurn = false }
+        // What is asked goes whole, or says that it isn't (as `RemoteOut.ask` on a Mac).
+        let call = request.toolCall
+        ask.tool.detail = call.detail
+        ask.tool.input = call.input
+        if call.isInputCut || call.areChangesCut { ask.tool.isCut = true }
+        ask.tool.putPlanInDetail()
         return ask
     }
 }

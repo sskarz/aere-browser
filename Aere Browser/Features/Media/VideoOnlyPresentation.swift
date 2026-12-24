@@ -2,7 +2,7 @@
 //  VideoOnlyPresentation.swift
 //  Aere Browser
 //
-//  (PiP research 2026-12-08, lessons #950–#969; docs/features/pip-zen-2026-12-08.md) Two ways to show ONLY a page's
+//  (PiP research 2026-12-08, lessons #950–#969; docs/features/miniplayer.md) Two ways to show ONLY a page's
 //  video in Aere's own floating panel — never the page around it (YouTube's search suggestions, masthead, overlays).
 //
 //  A. `VideoOnlyPresentation` (chosen): WebKit's own video presentation. The page's video is put into picture in
@@ -108,7 +108,6 @@ final class VideoOnlyPresentation {
         fileprivate(set) var isEnded = false
         fileprivate(set) var endReason: EndReason?
         let requestedAt: TimeInterval
-        fileprivate(set) var presentedAt: TimeInterval?
         var onEnd: ((EndReason) -> Void)?
 
         fileprivate init(webView: WKWebView?, host: VideoOnlyHostView) {
@@ -116,9 +115,6 @@ final class VideoOnlyPresentation {
             self.host = host
             requestedAt = ProcessInfo.processInfo.systemUptime
         }
-
-        /// Seconds from the request to WebKit handing over the container.
-        var presentLatency: TimeInterval? { presentedAt.map { $0 - requestedAt } }
     }
 
     static let shared = VideoOnlyPresentation()
@@ -430,7 +426,6 @@ final class VideoOnlyPresentation {
                 session = claim.session
                 host = claimHost
                 claimedPresentations += 1
-                session.presentedAt = now
                 hostContainer(controller.view, pip: pip, in: host, session: session)
                 claim.completion?(.success(session))
                 return true
@@ -442,7 +437,6 @@ final class VideoOnlyPresentation {
         if now <= lateClaimDeadline {
             lateSwallowedPresentations += 1
             session = Session(webView: nil, host: swallowHolder)
-            session.presentedAt = now
             hostContainer(controller.view, pip: pip, in: swallowHolder, session: session)
             for webView in lateClaimWebViews.allObjects {
                 webView.closeAllMediaPresentations { }
@@ -456,7 +450,6 @@ final class VideoOnlyPresentation {
         swallowedPresentations += 1
         session = Session(webView: nil, host: swallowHolder)
         host = swallowHolder
-        session.presentedAt = now
         hostContainer(controller.view, pip: pip, in: host, session: session)
         return true
     }

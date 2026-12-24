@@ -259,7 +259,7 @@ public final class PhoneSync {
         if !keepsOwn { sidebar = old.startingOver(); entities = sidebar.syncEntities() }
         // It was here before: a Space that got another name since is still the same one.
         let gone = matchNames(&entities, in: &ledger)
-        let removals = SyncJoin.match(entities, in: &ledger, way: .keepBoth) + gone
+        let removals = SyncJoin.match(entities, in: &ledger, way: .keepBoth, addingOwn: now()) + gone
         ledger.settle(now: now())
         sidebar.apply(ledger.plan(Self.parts))
         // Its own untouched "Home" goes, once there is another Space.

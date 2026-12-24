@@ -354,7 +354,7 @@ final class KeepWorking {
             guard !isMuted else { continue }
             AgentAttentionSignals.system.postNote(
                 identifier: note, title: AgentAttentionCaption.singleLine("\u{201C}\(ProjectSpaces.title(of: chat))\u{201D} needs you", limit: 60),
-                body: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 100))
+                body: AgentAttentionCaption.singleLine(AgentPanePlanText.asked(request.toolCall), limit: 100))
         }
         for (note, isTold) in questions where !waiting.contains(where: { $0.note == note }) {
             questions[note] = nil

@@ -200,7 +200,7 @@ extension AgentPaneE2ETests {
 
         // A selection while the focus is in a field is not read.
         _ = try await evaluateJavaScript("document.getElementById('pw').focus(); document.getElementById('pw').select(); 0", in: webView)
-        let selected = await AgentPaneContext.selection(in: try XCTUnwrap(page as? WebKitTab))
+        let selected = await AgentUserContext.selection(in: try XCTUnwrap(page as? WebKitTab))
         XCTAssertNil(selected, "nothing is read from a focused field")
 
         // The second message carries only the message.

@@ -585,14 +585,21 @@ nonisolated struct SyncLedger: Sendable {
 
     // MARK: Joining
 
-    /// `entity` and the record in iCloud are the same thing. iCloud's version wins.
-    mutating func match(_ entity: SyncEntity, with name: String) {
+    /// `entity` and the record in iCloud are the same thing. iCloud's version wins. `addingOwn`: but a name or icon only this Mac
+    /// gave it is kept, on every Mac.
+    mutating func match(_ entity: SyncEntity, with name: String, addingOwn now: Date? = nil) {
         guard records[name] != nil else { return }
         free(entity.kind, entity.id, for: name)
         guard var record = records[name] else { return }
         record.localID = entity.id
         record.isHere = true
         record.applied = entity.fields.mapValues { .init(stamp: .zero, value: $0) }
+        let given: [String] = switch entity.kind { case .item: ["name"]; case .space: ["icon"]; default: [] }
+        for field in given where !record.payload.needsNewerAere {
+            guard let now, record.payload[field] == nil, let own = entity[field] else { continue }
+            record.payload.set(field, own, clock.stamp(after: record.payload, now: now))
+            record.needsUpload = true
+        }
         put(record)
     }
 

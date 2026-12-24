@@ -213,6 +213,27 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(try start(section.projectRows[0]).y, 2 * step, accuracy: 0.5)
             XCTAssertFalse(glides(section.projectRows[1]))
             XCTAssertEqual(try start(section.projectRows[2]).y, -2 * step, accuracy: 0.5)
+
+            // Something else about them changes meanwhile (a chat got ready): they are made anew, and go on from there.
+            let before = section.projectRows
+            model.projects[1].needsYou = 1
+            section.apply(model, settles: true)
+            XCTAssertFalse(section.projectRows[0] === before[0])
+            XCTAssertEqual(try start(section.projectRows[0]).y, 2 * step, accuracy: 0.5)
+            XCTAssertFalse(glides(section.projectRows[1]))
+            XCTAssertEqual(try start(section.projectRows[2]).y, -2 * step, accuracy: 0.5)
+            XCTAssertTrue(ghosts(in: section).isEmpty)
+            AereMotion.finishAll()
+
+            // The same while the picture of one that went still fades.
+            let gone = model.projects.removeFirst()
+            section.apply(model, settles: true)
+            let leaving = try XCTUnwrap(ghosts(in: section).first)
+            model.projects[0].needsYou = 2
+            section.apply(model, settles: true)
+            XCTAssertEqual(ghosts(in: section).count, 1, "\(gone.name) goes on fading")
+            XCTAssertTrue(ghosts(in: section).first === leaving)
+            for row in section.projectRows { XCTAssertEqual(try start(row).y, step, accuracy: 0.5) }
             AereMotion.finishAll()
             assertAtRest(window, "projects")
         }

@@ -318,23 +318,6 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(thread.title, "t3 · Fix export", "VoiceOver, the tooltip and a drag keep it")
     }
 
-    func testTheOldCoordinatorModeSettingsAreRemovedOnce() throws {
-        let suite = "aere.unit.migrationV32.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(["p1": true], forKey: "aere.projects.coordinatorMode")
-        defaults.set(["p1": false], forKey: "aere.projects.coordinatorHears")
-        defaults.set("kept", forKey: "aere.projects.openIn")
-        XCTAssertTrue(AereProjects.migrateRemovedModes(defaults))
-        XCTAssertNil(defaults.object(forKey: "aere.projects.coordinatorMode"))
-        XCTAssertNil(defaults.object(forKey: "aere.projects.coordinatorHears"))
-        XCTAssertEqual(defaults.string(forKey: "aere.projects.openIn"), "kept", "nothing else changes")
-        XCTAssertTrue(defaults.bool(forKey: AereProjects.migratedV32Key))
-        defaults.set(["p2": true], forKey: "aere.projects.coordinatorMode")
-        XCTAssertFalse(AereProjects.migrateRemovedModes(defaults), "once only")
-        XCTAssertNotNil(defaults.object(forKey: "aere.projects.coordinatorMode"))
-    }
-
     func testANewProjectNeedsANameWithALetter() {
         XCTAssertFalse(ProjectSheetView.nameIsGood(""))
         XCTAssertFalse(ProjectSheetView.nameIsGood("   "))

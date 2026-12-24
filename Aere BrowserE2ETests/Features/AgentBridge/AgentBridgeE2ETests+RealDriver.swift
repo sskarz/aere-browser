@@ -597,6 +597,52 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(placed, 1, done)
     }
 
+    /// A list that reuses its rows: once the first is deleted, the second's button belongs to the third.
+    func testABatchNeverActsOnARowThatChangedUnderIt() async throws {
+        fixtureServer.registerRoute("/bridge/rows") { _ in
+            .html("""
+            <!doctype html><html><head><title>Rows</title></head><body><ul><li><span></span><button>Delete</button></li>
+            <li><span></span><button>Delete</button></li><li><span></span><button>Delete</button></li></ul><button>Refresh</button><button>Pay</button><script>
+            window.left = ['Apples', 'Bananas', 'Cherries'];
+            var rows = document.querySelectorAll('li');
+            function draw() { rows.forEach(function (row, i) { row.hidden = i >= left.length; row.firstElementChild.textContent = left[i] || '' }) }
+            rows.forEach(function (row, i) { row.lastElementChild.onclick = function () { left.splice(i, 1); draw() } });
+            draw();
+            var pay = document.querySelectorAll('ul ~ button');
+            pay[0].onclick = function () { if (window.paid === undefined) { window.paid = 0; var b = document.createElement('button'); b.textContent = 'Pay'; b.onclick = function () { paid = 100 }; document.body.appendChild(b) } };
+            pay[1].onclick = function () { window.paid += 1 };
+            </script></body></html>
+            """)
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/rows").absoluteString]))
+        let tab = try await realAgentTab()
+        func click(_ names: String...) async throws -> String {
+            try required(await client.call("batch", ["steps": names.map { ["tool": "click", "ref": $0] }])).resultText
+        }
+        func left() async throws -> String? { try await pageValue(tab, "window.left.join()") as? String }
+        let refused = try await click("\"Delete\" in \"Apples\"", "\"Delete\" in \"Bananas\"")
+        XCTAssertTrue(refused.contains("batch step 2 of 2") && refused.contains("changed what"), refused)
+        var now = try await left()
+        XCTAssertEqual(now, "Bananas,Cherries")
+        // What an earlier step left alone is still pressed.
+        let fine = try await click("button \"Refresh\"", "\"Delete\" in \"Cherries\"")
+        XCTAssertTrue(fine.hasPrefix("ok batch"), fine)
+        now = try await left()
+        XCTAssertEqual(now, "Bananas")
+        // Nor does a second button of that name, which the first step brought, take the first one's place or stop it.
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/rows").absoluteString]))
+        let paid = try await click("button \"Refresh\"", "button \"Pay\"")
+        XCTAssertTrue(paid.hasPrefix("ok batch"), paid)
+        let sum = try await pageValue(tab, "window.paid") as? Int
+        XCTAssertEqual(sum, 1)
+    }
+
     /// (2026-12-22) A CSV export opened by the agent comes back line by line, and `find` searches its rows.
     func testNavigateReadsACSVExport() async throws {
         let rows = (1...300).map { "\($0),Person \($0),\($0 * 3)" }.joined(separator: "\n")
@@ -626,7 +672,7 @@ extension AgentBridgeE2ETests {
     /// fails says what it had already done.
     func testScriptsWorkWithTheWholePage() async throws {
         fixtureServer.registerRoute("/bridge/invoices") { _ in
-            let rows = (1...40).map { "<tr><td>INV-\($0)</td><td>\($0 % 4 == 0 ? "Late" : "Paid")</td></tr>" }.joined()
+            let rows = (1...400).map { "<tr><td>INV-\($0)</td><td>\($0 % 4 == 0 ? "Late" : "Paid")</td></tr>" }.joined()
             return .html("""
             <!doctype html><html><head><title>Invoices</title></head><body><main><h1>Invoices</h1>
             <table><tr><th>Number</th><th>Status</th></tr>\(rows)</table><button onclick="this.textContent = 'Sent'">Remind</button></main></body></html>
@@ -646,8 +692,8 @@ extension AgentBridgeE2ETests {
         print("Page: " + page);
         """])
         XCTAssertEqual(ran.code, 0, ran.stderr)
-        XCTAssertTrue(ran.stdout.contains("late in the page 10") && ran.stdout.contains("late rows 10 INV-40"), ran.stdout)
-        XCTAssertTrue(ran.stdout.contains("40 items, showing 8") || ran.stdout.contains("(more: L"), "printed as it is: short\n\(ran.stdout)")
+        XCTAssertTrue(ran.stdout.contains("late in the page 100") && ran.stdout.contains("late rows 100 INV-40"), ran.stdout)
+        XCTAssertTrue(ran.stdout.contains("401 items, showing 8 (more: L"), "printed as it is: short\n\(ran.stdout)")
         XCTAssertFalse(ran.stdout.contains("INV-39"), ran.stdout)
         XCTAssertEqual(ran.stdout.components(separatedBy: "<untrusted nonce=").count, 2, "one fence around all of it\n\(ran.stdout)")
 

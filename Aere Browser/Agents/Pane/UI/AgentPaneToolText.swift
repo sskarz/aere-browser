@@ -164,6 +164,9 @@ enum AgentPaneToolText {
             return title.isEmpty ? Phrase(verb: nil, rest: "Thought it over") : Phrase(verb: nil, rest: title)
         case "mcp":
             return mcp(title)
+        case "switch_mode" where call.plan != nil:
+            // (No verb: whether it was approved is the answer's business.)
+            return Phrase(verb: nil, rest: call.plan.flatMap { AgentPanePlanText.title($0) }.map { "Plan: \($0)" } ?? "Plan")
         case "switch_mode":
             return title.isEmpty ? Phrase(verb: verb("switch"), rest: "modes") : Phrase(verb: nil, rest: title)
         default:

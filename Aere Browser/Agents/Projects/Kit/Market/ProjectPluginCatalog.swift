@@ -35,9 +35,6 @@ nonisolated struct ProjectMarket: RawRepresentable, Codable, Hashable, Sendable 
         }
     }
 
-    /// The repository of one the person added to Aere.
-    var addedRepo: String? { rawValue.hasPrefix("github:") ? String(rawValue.dropFirst(7)) : nil }
-
     /// Whose files are taken when several offer the same plugin.
     var order: Int {
         switch self {

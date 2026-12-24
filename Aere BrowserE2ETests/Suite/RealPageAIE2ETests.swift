@@ -117,10 +117,25 @@ final class RealPageAIE2ETests: AereE2ETestCase {
         let session = try XCTUnwrap(controller.pageAI.ask)
         let page = try XCTUnwrap(session.lastPage)
         for quote in session.lastResult?.quotes ?? [] {
-            XCTAssertTrue(AIPageTextExtraction.normalizedForMatching(page.text).contains(AIPageTextExtraction.normalizedForMatching(quote)),
+            XCTAssertTrue(normalizedForMatching(page.text).contains(normalizedForMatching(quote)),
                           "Every shown quote is on the page: \(quote)")
         }
         print(String(format: "M16-METRIC page-ask totalSeconds=%.2f quotes=%d", Date().timeIntervalSince(started), quoteChips(in: window).count))
+    }
+
+    /// Text for comparing a quote with the page: lower case, spaces collapsed, curly quotes and dashes straightened.
+    private func normalizedForMatching(_ text: String) -> String {
+        let straightened = text.unicodeScalars.map { scalar -> Character in
+            switch scalar {
+            case "\u{2018}", "\u{2019}", "\u{201B}": "'"
+            case "\u{201C}", "\u{201D}", "\u{201F}": "\""
+            case "\u{2013}", "\u{2014}", "\u{2212}": "-"
+            case "\u{00A0}", "\t", "\n", "\r": " "
+            default: Character(scalar)
+            }
+        }
+        let collapsed = String(straightened).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        return collapsed.lowercased()
     }
 
     func testAskNotOnThePage() async throws {

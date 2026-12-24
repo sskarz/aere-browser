@@ -27,8 +27,9 @@ public enum PhoneBlock: Equatable, Sendable {
     case table(header: [String], rows: [[String]])
     case rule
 
-    public static func read(_ text: String, isStreaming: Bool = false) -> [PhoneBlock] {
-        AgentPaneMarkdownParser.parse(text, finished: !isStreaming).map { block in
+    /// `showsAll`: for what the person is asked to approve (`AgentPaneMarkdownParser.parse`).
+    public static func read(_ text: String, isStreaming: Bool = false, showsAll: Bool = false) -> [PhoneBlock] {
+        AgentPaneMarkdownParser.parse(text, finished: !isStreaming, showsAll: showsAll).map { block in
             switch block {
             case .heading(let level, let text): .heading(level: level, text)
             case .paragraph(let text): .paragraph(text)
@@ -85,6 +86,11 @@ public enum PhoneText {
         let count = activity.tools.count + max(0, activity.dropped)
         return count == 0 ? "Thought about it" : count == 1 ? "1 step" : "\(count) steps"
     }
+}
+
+extension RemoteTool {
+    /// It failed, for the person to see: a plan that they sent back only failed for the agent.
+    public var isFailure: Bool { status == "failed" && plan == nil }
 }
 
 extension RemoteNames {

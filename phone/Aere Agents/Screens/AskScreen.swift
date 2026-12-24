@@ -190,9 +190,8 @@ private struct PermissionView: View {
                         switch part {
                         case .code(let text): CodeView(text: text)
                         case .change(let path, let lines): DiffView(path: path, lines: lines)
+                        case .plan(let text): BlocksView(text: text, showsAll: true)
                         case .note(let text): Text(verbatim: text).font(.subheadline)
-                        // As it was written: drawn as a page, a table or a link would leave things out.
-                        case .plan(let text): CodeView(text: text)
                         }
                     }
                 }
@@ -223,12 +222,12 @@ private struct PermissionView: View {
             Button("Show More", action: showMore).buttonStyle(.inkPrimary)
         } else {
             ForEach(ask.allow, id: \.id) { option in
-                Button { allow(option) } label: { Label(ask.allow.count == 1 ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)
+                Button { allow(option) } label: { Label(ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)
             }
         }
-        if let option = ask.deny { Button("Don\u{2019}t Allow") { deny(option) }.buttonStyle(.ink) }
+        if let option = ask.deny { Button(ask.isPlan ? option.name : "Don\u{2019}t Allow") { deny(option) }.buttonStyle(.ink) }
         if ask.hasMoreOnTheMac, !ask.isCut {
-            Text("\u{201C}Always allow\u{201D} can only be set on the Mac.").font(.small).soft().fixedSize(horizontal: false, vertical: true)
+            Text(ask.isPlan ? "Its other answers can only be picked on the Mac." : "\u{201C}Always allow\u{201D} can only be set on the Mac.").font(.small).soft().fixedSize(horizontal: false, vertical: true)
         }
     }
 }

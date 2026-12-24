@@ -3,7 +3,7 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (2026-12-09, docs/features/miniplayer-extensions-pill-2026-12-09.md) Clip to Easel and Boost left the address pill:
+/// (2026-12-09, docs/features/browser-shell.md) Clip to Easel and Boost left the address pill:
 /// a page's own right-click menu has "Add Page to Easel ▸" and "Boost This Site…", a tab row's menu has "Add to
 /// Easel ▸", both list New Easel and this Space's Easels.
 extension EaselsE2ETests {

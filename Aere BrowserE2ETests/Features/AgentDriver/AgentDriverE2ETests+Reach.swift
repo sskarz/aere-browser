@@ -625,19 +625,19 @@ extension AgentDriverE2ETests {
     /// A script gets everything, never a part or a list of changes; the agent's own next read isn't told as changes from it.
     func testAReadForAScriptIsWhole() async throws {
         let path = "/agent/reach-whole"
-        fixtureServer.registerRoute(path) { _ in .html(Self.pricesPage(rows: 40, words: 2_000)) }
+        fixtureServer.registerRoute(path) { _ in .html(Self.pricesPage(rows: 140, words: 2_000)) }
         let tab = try await openAgentTab(path: path, title: "Prices")
         let first = try await agentDriver.readWhole(id(tab), mode: .overview, ref: nil, allowedFrameOrigins: nil)
         let everything = try XCTUnwrap(first.whole)
-        XCTAssertTrue(everything.contains("Plan 40") && everything.contains("END-OF-TEXT"), String(everything.suffix(300)))
+        XCTAssertTrue(everything.contains("Plan 140") && everything.contains("END-OF-TEXT"), String(everything.suffix(300)))
         XCTAssertFalse(everything.contains("(more: "))
-        XCTAssertFalse(first.text.contains("Plan 40") || first.text.contains("END-OF-TEXT"), "the short form is as before")
+        XCTAssertFalse(first.text.contains("Plan 140") || first.text.contains("END-OF-TEXT"), "the short form is as before")
 
         let webView = try XCTUnwrap(tab.webView)
         try await evaluateJavaScript("document.querySelector('h1').textContent = 'New prices'; 0", in: webView)
         let second = try await agentDriver.readWhole(id(tab), mode: .overview, ref: nil, allowedFrameOrigins: nil)
         XCTAssertNil(second.baseRevision, "never changes")
-        XCTAssertTrue(second.whole?.contains("New prices") == true && second.whole?.contains("Plan 40") == true)
+        XCTAssertTrue(second.whole?.contains("New prices") == true && second.whole?.contains("Plan 140") == true)
         XCTAssertTrue(second.text.hasPrefix("page r"), second.text)
 
         try await evaluateJavaScript("document.querySelector('h1').textContent = 'Newest prices'; 0", in: webView)
@@ -686,6 +686,87 @@ extension AgentDriverE2ETests {
         XCTAssertTrue(read.contains("END-OF-TEXT") && !read.contains("(more: "), read)
     }
 
+    /// (2026-12-24) A short page's lists are shown whole; a long list, or a page that gets long by it, still folds.
+    func testAShortPageDoesNotFold() async throws {
+        func page(_ items: Int, _ words: Int) -> String {
+            let text = String(repeating: "word ", count: words)
+            return "<!doctype html><html><head><title>Agenda</title></head><body><main><h1>Agenda</h1><ul>"
+                + (1...items).map { "<li><a href=\"/e/\($0)\">Event \($0).</a> \(text)</li>" }.joined() + "</ul><a href=\"/next\">Next</a></main></body></html>"
+        }
+        for (items, words, isWhole) in [(23, 0, true), (130, 0, false), (60, 35, false)] {
+            let path = "/agent/reach-agenda-\(items)"
+            let html = page(items, words)
+            fixtureServer.registerRoute(path) { _ in .html(html) }
+            let tab = try await openAgentTab(path: path, title: "Agenda")
+            for mode in [AgentSnapshotMode.overview, .interactive] where mode == .overview || words == 0 {
+                let read = try await agentDriver.read(id(tab), mode: mode, ref: nil).text
+                XCTAssertEqual(read.contains("Event \(items)."), isWhole, "\(items) items, \(mode): \(read.prefix(400))")
+                XCTAssertEqual(read.contains("\(items) items, showing 8 (more: L"), !isWhole, "\(items) items, \(mode)")
+                if isWhole {
+                    let numbers = refs(in: read.split(separator: "\n").dropFirst().joined(separator: "\n")).compactMap { Int($0.dropFirst()) }
+                    let first = numbers.first ?? 0
+                    XCTAssertEqual(numbers, Array(first..<(first + items + 2)), "no gap, as if an item were missing")
+                }
+            }
+        }
+    }
+
+    /// (2026-12-24) What a text shown whole needs comes first, and a page that is written twice loses nothing.
+    func testAListDoesNotCutTheTextBesideIt() async throws {
+        let folders = (1...60).map { "<li><a href=\"/f/\($0)\">Folder \($0).</a></li>" }.joined()
+        let mail = "<main><h1>Trip</h1><p>\(String(repeating: "word ", count: 1_350))END-OF-MAIL</p></main>"
+        fixtureServer.registerRoute("/agent/reach-mail") { _ in
+            .html("<!doctype html><html><head><title>Mail</title></head><body><nav><ul>\(folders)</ul></nav>\(mail)</body></html>")
+        }
+        let mailTab = try await openAgentTab(path: "/agent/reach-mail", title: "Mail")
+        let read = try await overview(mailTab)
+        XCTAssertTrue(read.contains("END-OF-MAIL") && read.contains("60 items, showing 8"), String(read.prefix(600)))
+
+        let cards = (1...20).map { "<li><a href=\"/c/\($0)\">Card \($0).</a></li>" }.joined()
+        fixtureServer.registerRoute("/agent/reach-board") { _ in
+            .html("""
+            <!doctype html><html><head><title>Board</title></head><body><section aria-label="In progress 3">
+            <div draggable="true"><p>In progress</p><p>3</p></div><ul>\(cards)</ul></section></body></html>
+            """)
+        }
+        let board = try await overview(try await openAgentTab(path: "/agent/reach-board", title: "Board"))
+        XCTAssertTrue(board.contains("Card 20.") && board.contains("item \"In progress 3\" draggable"), board)
+    }
+
+    /// (2026-12-24) A grid of buttons (a seat map) says what each is; in other tables a cell stays what it shows.
+    func testRowsNameTheButtonsOfAGrid() async throws {
+        func seat(_ row: Int, _ letter: String, _ taken: Bool) -> String {
+            "<td><button aria-label=\"Seat \(row)\(letter), exit row\(taken ? ", occupied" : "")\">\(taken ? "X" : letter)</button></td>"
+        }
+        let seats = (1...3).map { "<tr><th scope=\"row\">\($0)</th>\(seat($0, "A", $0 == 2))\(seat($0, "B", false))</tr>" }.joined()
+        let prices = (1...3).map { row in
+            "<tr><th scope=\"row\">\(row)</th><td><button aria-label=\"Seat \(row)A, \(row == 1 ? "occupied" : "available, 30 dollars")\">"
+                + "\(row == 1 ? "X" : "$30")</button></td><td><button aria-label=\"Seat \(row)B, available, 30 dollars\">$30</button></td></tr>"
+        }.joined()
+        let orders = (1...3).map { "<tr><td><a href=\"/o/\($0)\" aria-label=\"Open order \($0)\">\($0)</a></td><td><button aria-label=\"Change quantity, now \($0 * 2)\">\($0 * 2)</button></td><td>Paid</td></tr>" }.joined()
+        fixtureServer.registerRoute("/agent/rows-seats") { _ in
+            .html("""
+            <!doctype html><html><head><title>Seats</title></head><body>
+            <table aria-label="Seats"><tr><th>Row</th><th>A</th><th>B</th></tr>\(seats)</table>
+            <table aria-label="Prices"><tr><th>Row</th><th>A</th><th>B</th></tr>\(prices)</table>
+            <table aria-label="Orders"><tr><th>Order</th><th>Items</th><th>Status</th></tr>\(orders)</table></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: "/agent/rows-seats", title: "Seats")
+        func named(_ name: String) async throws -> [[String: String]] {
+            try await rows(tab, try await agentDriver.named(name, as: .area, in: id(tab), allowedFrameOrigins: nil)).rows
+        }
+        let map = try await named("table \"Seats\"")
+        XCTAssertEqual(map.count, 3)
+        XCTAssertEqual(map.first, ["Row": "1", "A": "A (Seat 1A, exit row)", "B": "B (Seat 1B, exit row)"])
+        XCTAssertEqual(map.dropFirst().first?["A"], "X (Seat 2A, exit row, occupied)", "the mark stays")
+        let priced = try await named("table \"Prices\"")
+        XCTAssertEqual(priced.first, ["Row": "1", "A": "X (Seat 1A, occupied)", "B": "$30"], "one taken seat among prices")
+        let list = try await named("table \"Orders\"")
+        XCTAssertEqual(list.map { $0["Order"] }, ["1", "2", "3"], "a number stays one")
+        XCTAssertEqual(list.last?["Items"], "6")
+    }
+
     /// Tables, lists and text files as rows; which one when there are several.
     func testRowsFromTablesListsAndFiles() async throws {
         fixtureServer.registerRoute("/agent/rows-table") { _ in .html(Self.pricesPage(rows: 40, words: 5)) }
@@ -713,6 +794,8 @@ extension AgentDriverE2ETests {
         let paid = try await rows(two, try await named("table \"Paid\""))
         XCTAssertEqual(paid.rows, [["Name": "Ann", "Name 2": "Lee"]])
         XCTAssertTrue(paid.note?.contains("900") == true, "it says that the page holds only some of them")
+        let read = try await agentDriver.read(id(two), mode: .full, ref: nil).text
+        XCTAssertTrue(read.contains("(the page holds 2 of 900 rows now)"), "a read says so too: \(read.prefix(600))")
         let files = try await rows(two, try await named("list \"Files\"")).rows
         XCTAssertEqual(files.count, 2)
         XCTAssertTrue(files[0]["text"]?.contains("One.pdf") == true && files[0]["url"]?.hasSuffix("/f/1") == true, "\(files)")

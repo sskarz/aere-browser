@@ -61,7 +61,7 @@ final class AgentSessionManager: AgentSessionProviding {
         AgentInputHooks.stopRequested = { [weak self] tab in self?.stopRequested(tab) ?? false }
         AgentInputHosting.install()
         // `AgentNavigationHooks.tabDidOpenChild` belongs to AgentSafety (strict mode, the audit); it hands the child to
-        // the session through `AgentSessionChildTabTracking`.
+        // the session (`AgentSession.sessionDidOpenChildTab`).
     }
 
     private func observeSettings() {
@@ -357,7 +357,7 @@ final class AgentSessionManager: AgentSessionProviding {
     }
 }
 
-extension AgentSession: AgentSessionChildTabTracking {
+extension AgentSession {
     /// A page of this session opened a pop-up / new tab (called by AgentSafety's `tabDidOpenChild`).
     func sessionDidOpenChildTab(_ child: WebKitTab, from parent: WebKitTab) {
         AgentSessionManager.shared.tabDidOpenChild(parent: parent, child: child)

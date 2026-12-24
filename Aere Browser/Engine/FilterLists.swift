@@ -519,7 +519,7 @@ nonisolated enum FilterListConverter {
     /// Why it matters (WebKit `ContentExtensionCompiler.cpp` / `ContentExtensionsBackend.cpp`): `.*` makes the rule
     /// "universal" in the URL automaton, and `if-domain` only filters it afterwards against the top URL, so every
     /// resource load of every page collects and tests every such rule of every attached list. Speedometer 3.1 lost ~2.7
-    /// points to these rules on a site none of them names (docs/features/m17-performance.md, 2026-12-09).
+    /// points to these rules on a site none of them names (docs/features/m17-performance.md, "Ad blocking and page speed").
     static func siteHidingDomains(of entry: String) -> [String]? {
         let head = "{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":["
         let tail = "]},\"action\":{\"type\":\"css-display-none\",\"selector\":\""
@@ -676,12 +676,11 @@ nonisolated enum FilterListConverter {
         )
     }
 
-    /// The JSON list for a shard plus an optional trailing rule.
-    static func source(_ rules: [String], trailer: String?) -> String {
+    /// The JSON list for a shard.
+    static func source(_ rules: [String]) -> String {
         var text = "["
-        text.reserveCapacity(rules.reduce(2) { $0 + $1.utf8.count + 1 } + (trailer?.utf8.count ?? 0))
+        text.reserveCapacity(rules.reduce(2) { $0 + $1.utf8.count + 1 })
         text += rules.joined(separator: ",")
-        if let trailer { text += (rules.isEmpty ? "" : ",") + trailer }
         text += "]"
         return text
     }
