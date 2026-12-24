@@ -30,6 +30,22 @@ extension AgentBridgeUnitTests {
         XCTAssertFalse(AgentDriver.isShortened("heading \"Learn more\""))
     }
 
+    /// (2026-12-24) A read says that it is complete only when nothing is folded, cut or left out.
+    func testAReadSaysWhenItIsComplete() {
+        func header(_ text: String, _ mode: AgentSnapshotMode = .overview, base: Int? = nil) -> String {
+            let read = AgentSnapshot(text: "page r2 a.test/\n" + text, revision: 2, mode: mode, baseRevision: base)
+            let answer = AgentBridgeFormat.plainText(AgentBridgeFormat.blocks(for: .snapshot(read), tool: .read, inline: true, allowsResources: false) { $0 })
+            return String(answer.prefix { $0 != "\n" })
+        }
+        XCTAssertEqual(header("- a3 link \"Event 23\""), "snapshot r2 overview, complete (nothing folded or cut)")
+        for part in ["130 items, showing 8 (more: L3)", "Dear Ann… (more: x4)", "s2 combobox options: A | +9 more", "frame f2 https://b.test (not granted)",
+                     "modal open, the rest of the page is hidden until it closes:"] {
+            XCTAssertEqual(header(part), "snapshot r2 overview", part)
+        }
+        XCTAssertEqual(header("b1 button \"Save\"", .interactive), "snapshot r2 interactive", "only the controls")
+        XCTAssertEqual(header("+ b1 button \"Save\"", base: 1), "snapshot r2 overview, changes since r1")
+    }
+
     func testNewerActionsAndOptions() throws {
         XCTAssertEqual(try step("click", "e4", "--double").double, true)
         XCTAssertNil(try step("click", "e4").double)

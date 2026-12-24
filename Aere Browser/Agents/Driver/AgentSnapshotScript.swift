@@ -493,6 +493,7 @@ let foldRefOf = new WeakMap();    // element -> L ref
 let moreRefOf = new WeakMap();    // element -> x ref
 let byRef = new Map();            // ref -> WeakRef(element)
 let descOf = new Map();           // ref -> { role, name } as last rendered (for stale-ref answers)
+let newRefs = null;               // while `unfoldedWhenShort` tries things out: the refs made
 let armed = true;
 let frameId = 0;
 let frameRevision = 0;
@@ -511,11 +512,31 @@ function newRef(letter, element, map) {
   counter += 1;
   globalThis.__aereAgentSeq = counter;
   const ref = letter + counter;
+  if (newRefs) newRefs.push({ ref, element, map, before: map.get(element) });
   map.set(element, ref);
   byRef.set(ref, new WeakRef(element));
   if (byRef.size > 20000 && counter % 1000 === 0)
     pruneRefs();
   return ref;
+}
+
+// Refs that nobody has been shown are taken back, and given again.
+function takeBack(refs, start) {
+  for (const made of refs.slice().reverse()) {
+    if (made.before) made.map.set(made.element, made.before); else made.map.delete(made.element);
+    made.words = descOf.get(made.ref);
+    descOf.delete(made.ref);
+    byRef.delete(made.ref);
+  }
+  counter = globalThis.__aereAgentSeq = start;
+}
+function giveAgain(refs, end) {
+  for (const { ref, element, map, words } of refs) {
+    map.set(element, ref);
+    byRef.set(ref, new WeakRef(element));
+    if (words) descOf.set(ref, words);
+  }
+  counter = globalThis.__aereAgentSeq = end;
 }
 
 function pruneRefs() {
@@ -880,15 +901,25 @@ function sizeOf(lines, uncut) {
 // another read. `render` makes the lines from a new tree each time (rendering changes it). A list never takes the room that lets a
 // text be shown whole: a mail beside 60 folders is what was opened.
 function unfoldedWhenShort(root, render, ctx) {
-  ctx.hiddenNodes = 0;
-  const lines = render(), hidden = lines.reduce((n, l) => n + (l.fold || 0), 0);
-  if (!hidden || hidden > UNFOLD_MOST || ctx.hiddenNodes > UNFOLD_NODES || sizeOf(lines) > WHOLE_PAGE || Element.prototype.querySelectorAll.call(root, '*').length > UNFOLD_PAGE) return lines;
-  const frames = ctx.frames;
-  Object.assign(ctx, { fold: false, frames: [] });
-  const whole = render();
-  if (whole.length && sizeOf(whole, sizeOf(lines, true) <= WHOLE_PAGE) <= WHOLE_PAGE) return whole;
-  Object.assign(ctx, { fold: true, frames });
-  return lines;
+  // The refs of lines that aren't used are taken back: a list went a9, a11, as if an item were missing.
+  const start = counter, made = [], unused = [];
+  try {
+    newRefs = made;
+    ctx.hiddenNodes = 0;
+    const lines = render(), hidden = lines.reduce((n, l) => n + (l.fold || 0), 0);
+    if (!hidden || hidden > UNFOLD_MOST || ctx.hiddenNodes > UNFOLD_NODES || sizeOf(lines) > WHOLE_PAGE
+        || Element.prototype.querySelectorAll.call(root, '*').length > UNFOLD_PAGE) return lines;
+    const frames = ctx.frames, end = counter;
+    Object.assign(ctx, { fold: false, frames: [] });
+    takeBack(made, start);
+    newRefs = unused;
+    const whole = render();
+    if (whole.length && sizeOf(whole, sizeOf(lines, true) <= WHOLE_PAGE) <= WHOLE_PAGE) return whole;
+    Object.assign(ctx, { fold: true, frames });
+    takeBack(unused, start);
+    giveAgain(made, end);
+    return lines;
+  } finally { newRefs = null; }
 }
 function countNodes(node, ctx) {
   if (++ctx.hiddenNodes > UNFOLD_NODES) return;

@@ -691,7 +691,7 @@ extension AgentDriverE2ETests {
         func page(_ items: Int, _ words: Int) -> String {
             let text = String(repeating: "word ", count: words)
             return "<!doctype html><html><head><title>Agenda</title></head><body><main><h1>Agenda</h1><ul>"
-                + (1...items).map { "<li><a href=\"/e/\($0)\">Event \($0).</a> \(text)</li>" }.joined() + "</ul></main></body></html>"
+                + (1...items).map { "<li><a href=\"/e/\($0)\">Event \($0).</a> \(text)</li>" }.joined() + "</ul><a href=\"/next\">Next</a></main></body></html>"
         }
         for (items, words, isWhole) in [(23, 0, true), (130, 0, false), (60, 35, false)] {
             let path = "/agent/reach-agenda-\(items)"
@@ -702,6 +702,10 @@ extension AgentDriverE2ETests {
                 let read = try await agentDriver.read(id(tab), mode: mode, ref: nil).text
                 XCTAssertEqual(read.contains("Event \(items)."), isWhole, "\(items) items, \(mode): \(read.prefix(400))")
                 XCTAssertEqual(read.contains("\(items) items, showing 8 (more: L"), !isWhole, "\(items) items, \(mode)")
+                if isWhole {
+                    let numbers = refs(in: read.split(separator: "\n").dropFirst().joined(separator: "\n")).compactMap { Int($0.dropFirst()) }
+                    XCTAssertEqual(numbers, Array(1...(items + 2)), "no gap, as if an item were missing")
+                }
             }
         }
     }
