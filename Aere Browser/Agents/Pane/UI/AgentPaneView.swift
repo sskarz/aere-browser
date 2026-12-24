@@ -701,7 +701,10 @@ final class AgentPaneView: ScribbleDrawnView {
             let below = bounds.height - composerCard.frame.maxY - 10
             if wanted > above, below > above {
                 let x = min(max(8, a.minX - 4), bounds.width - width - 10)
-                menu.frame = NSRect(x: x, y: composerCard.frame.maxY + 2, width: width, height: min(wanted, max(80, below)))
+                // A few rows too tall: it slides up over the box, as macOS menus do, so no row hides under its edge.
+                let short = wanted - below
+                let lift = short > 0 && short <= composerCard.frame.height ? short : 0
+                menu.frame = NSRect(x: x, y: composerCard.frame.maxY + 2 - lift, width: width, height: min(wanted, max(80, below + lift)))
                 menuShield.frame = bounds
                 return
             }
