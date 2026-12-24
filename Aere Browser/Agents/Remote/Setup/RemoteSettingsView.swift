@@ -22,6 +22,7 @@ import AppKit
 final class RemoteSettingsView: SettingsFormView {
     let rowSet = SettingsRowSet()
     private var thisMacGroup: SettingsGroupView!
+    private(set) var thisMacRow: SettingsRowView!
     private(set) var reachRow: SettingsRowView!
     private var pairingGroup: SettingsGroupView!
     let pairingView = RemotePairingView(frame: .zero)
@@ -132,8 +133,8 @@ final class RemoteSettingsView: SettingsFormView {
     // MARK: This Mac
 
     private func makeThisMac() {
-        let this = SettingsRowView(rowID: "aere.settings.machines.this", label: RemoteMac.name, notes: [SettingsText.note("This Mac. Your other machines can see it while this page is open.")],
-                                   tutorial: .yourMachines, leading: RemoteMachineIconView(RemoteMac.kind))
+        thisMacRow = SettingsRowView(rowID: "aere.settings.machines.this", label: RemoteMac.name, notes: [SettingsText.note("")],
+                                     tutorial: .yourMachines, leading: RemoteMachineIconView(RemoteMac.kind))
         reachRow = rowSet.row(SettingsRowSpec(
             label: "Stay reachable",
             control: .toggle(identifier: "aere.settings.machines.reach", isOn: { RemoteReach.isOn }, set: { RemoteReach.set($0) }),
@@ -143,7 +144,7 @@ final class RemoteSettingsView: SettingsFormView {
                     : "Agents keep working and your other machines get in, also when you close Aere.") + " Its mark stays in the menu bar meanwhile."
             }],
             isEnabled: { AereSettings.shared.agentsEnabled }))
-        thisMacGroup = SettingsGroupView("This Mac", [this, reachRow])
+        thisMacGroup = SettingsGroupView("This Mac", [thisMacRow, reachRow])
     }
 
     // MARK: State
@@ -151,6 +152,9 @@ final class RemoteSettingsView: SettingsFormView {
     override func refresh() {
         followWindow()
         rowSet.refresh()
+        thisMacRow.notes.first?.stringValue = AereSettings.shared.agentsEnabled ? "This Mac. Your other machines can see it while this page is open."
+            : "This Mac. Your other machines can\u{2019}t see it while AI agents are off. Turn them on below."
+        thisMacRow.needsLayout = true
         let wasAsking = !pairingGroup.isHidden
         refreshPairing()
         refreshMachines()

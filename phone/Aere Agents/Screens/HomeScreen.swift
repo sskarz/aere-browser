@@ -53,7 +53,7 @@ private struct HomeBar: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let canWrite = app.shown.links.contains { !$0.projects.isEmpty }, tipWaits = !canWrite || app.demo != nil || app.sheet != nil
+        let canWrite = app.shown.links.contains { !$0.projects.isEmpty }, tipWaits = !app.shown.links.contains { !$0.projects.isEmpty && $0.troubleText == nil } || app.demo != nil || app.sheet != nil
         VStack(spacing: 6) {
             TipLine(.message, waits: tipWaits, alignment: .center)
             bar(canWrite, tipWaits)

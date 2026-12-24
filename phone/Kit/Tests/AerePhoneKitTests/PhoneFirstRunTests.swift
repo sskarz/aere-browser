@@ -357,6 +357,8 @@ final class PhoneFirstRunTests: XCTestCase {
         run.inactive()
         stage.macs.sleep()
         await rest()
+        XCTAssertEqual(run.page, .mac, "the old ones aren't there any more when it comes back")
+        XCTAssertTrue(run.isBusy)
         stage.macs.wake()
         run.active()
         await wait("asked anew") { stage.mac.asked == 2 && run.page == .digits && run.digits == stage.mac.code }
