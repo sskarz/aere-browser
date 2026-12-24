@@ -9,6 +9,7 @@
 //  stops there, so memory stays bounded), cut back to the last whole item and parsed; the newest items of that part are
 //  kept and the folder says part of the feed was left out. A token request (`fetchRaw` without `cutsAtCap`) is still
 //  refused past the cap: a cut JSON answer can't be read.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

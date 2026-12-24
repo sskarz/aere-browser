@@ -3,7 +3,7 @@
 //  AereBrowserKit
 //
 //  (iPhone browser) The phone's sidebar as sync sees it, and a plan carried out: the phone's side of `Workspace+Sync` on the Mac. Never what is
-//  open in Today, and never which website data a profile uses.
+//  open in Today, a folder that fills itself, and never which website data a profile uses.
 //
 
 import Foundation
@@ -21,7 +21,8 @@ extension PhoneSidebar {
         let inside = Dictionary(grouping: items.filter { $0.section == .pinned }) { "\($0.space?.uuidString ?? "")|\($0.parent?.uuidString ?? "")" }
         func walk(_ space: UUID, _ parent: UUID?) {
             let place = "\(space.uuidString)|\(parent?.uuidString ?? "")"
-            for item in inside[place] ?? [] {
+            // A folder that fills itself stays on this phone, as it stays on a Mac.
+            for item in inside[place] ?? [] where item.feed == nil {
                 result.append(entity(item, list: "pinned|" + place))
                 if item.kind == .folder { walk(space, item.id) }
             }

@@ -13,8 +13,12 @@ extension PhoneBrowser {
     /// Keeps nothing and never touches the person's iCloud. It has joined the pretend Mac once `sync.look` and `sync.turnOn` were called.
     public static func demo() -> PhoneBrowser {
         PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: demoCloud()), phoneName: "iPhone", machine: "demo",
-                     defaults: UserDefaults(suiteName: "aere-browser-demo") ?? .standard)
+                     defaults: UserDefaults(suiteName: "aere-browser-demo") ?? .standard, feeds: PhoneFeeds { _, _, _ in .news(demoFeed, etag: nil, lastModified: nil) })
     }
+
+    static let demoFeed = ParsedFeed(items: [("Tide tables, explained", "Tide_table"), ("How paper is made", "Papermaking"), ("The first subways", "Rapid_transit"), ("Why the sky is blue", "Rayleigh_scattering")]
+        .enumerated().map { ParsedFeedItem(guid: "\($0)", title: $1.0, url: URL(string: "https://en.wikipedia.org/wiki/\($1.1)")!, published: Date(timeIntervalSinceNow: -3600 * Double($0 + 1))) },
+        title: "Daily Reading", skipped: 0)
 
     static func demoCloud() -> PracticeCloud {
         let profile = UUID().uuidString, home = UUID().uuidString, work = UUID().uuidString, weekend = UUID().uuidString, folder = UUID().uuidString

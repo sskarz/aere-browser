@@ -6,6 +6,7 @@
 //  little endian, 2 bytes per value; ≈ 1 KB per page at 512 dimensions). The conversion is done by hand rather than with
 //  `Float16` so the universal build also compiles for Intel. Cosine similarity of unit vectors is their dot product
 //  (Accelerate).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Accelerate

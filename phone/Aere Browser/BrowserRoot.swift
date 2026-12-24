@@ -50,7 +50,8 @@ private struct BrowserView: View {
                             titleVisibility: .visible, presenting: model.deleting) { item in
             Button(item.kind == .folder ? "Delete Folder" : "Delete", role: .destructive) { model.delete(item.id) }
         } message: { item in
-            Text([item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " "))
+            Text(item.feed != nil ? "What came from the feed goes with it. The feed stays on the web."
+                 : [item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " "))
         }
         .modifier(Renaming())
         .sheet(item: $model.file) { FileSheet(file: $0.url).fontDesign(.rounded).tint(.signal) }
@@ -60,6 +61,7 @@ private struct BrowserView: View {
                 case .settings: BrowserSettings()
                 case .history: HistoryScreen()
                 case .join: JoinScreen()
+                case .feed: FeedScreen()
                 }
             }
             .fontDesign(.rounded)

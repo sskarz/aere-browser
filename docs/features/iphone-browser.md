@@ -12,7 +12,8 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | Screen | What |
 |---|---|
 | A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's letter on its Space's color), the address, and "…" with Back, Forward, Reload, Share, Copy Address, Pin. Reading down leaves only the site's name, turning around brings the bar back |
-| Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Last row: the Space (a press has all Spaces, History and Settings), the other Spaces, New Tab |
+| Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Today can have folders. Last row: the Space (a press has all Spaces, Sort Tabs, New Feed Folder, History and Settings), the other Spaces, New Tab |
+| New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchScreen`) | Over the page: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
@@ -22,7 +23,10 @@ On an open iPhone Duo, and on a large iPhone on its side, the page has the whole
 **As little around the page as possible** (asked for on 2026-12-23): no frame, no margin, no word that says what is plain to see, nothing that stands there for what is needed once
 a day. What is new goes into "…" or the Space's menu first, not into the bar.
 
-Not there yet: the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
+**Three kinds of folders, as on the Mac:** in Pinned, which syncs; in Today, which holds tabs that are open and goes with its last one (made by hand, or by Sort Tabs);
+and a feed folder, which fills itself with what a site or a repository has new.
+
+Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
 "Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.
 On a real iPhone its App ID `com.sanskarthapa.Aere-Browser-iPhone` first has to get iCloud, with the Mac's container, and Push Notifications.
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
@@ -38,6 +42,12 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   changes of one tab meet: the Mac's own files, by link.
 - **Each profile has its own website data** (`WKWebsiteDataStore(forIdentifier:)`), and search offers only the tabs and History of the profile
   the person is in.
+- **Sorting is Apple's model on the phone** (`PhoneSorter`): the Mac's planner, prompts and checks (`TidyTabsPlanner`), fed with titles and hosts and nothing else. It starts only
+  with a press, isn't offered on an iPhone without Apple Intelligence, and what it says is applied only if nothing in Today moved meanwhile. It moves
+  tabs, never closes one, and Undo puts all of them back (`PhoneSort`). The new folders stay closed, except the one with the page on screen. The Mac's first step for long lists, sorting by meaning,
+  needs a second model that the phone app doesn't have.
+- **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's. What the person takes out of one is an ordinary tab that doesn't come
+  again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
 - **Another app opens only after a press and a question** (`PhonePageRules.answer`), and after one no that site doesn't ask again. A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
@@ -79,8 +89,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 | Everything else (builds on Linux) | `phone/BrowserKit/Sources/AereBrowserKit/` |
 | The Mac's own files | relative links in `phone/BrowserKit/Sources/AereBrowserKit/Mac/`, never copies |
 
-A shared Mac file says so in its header. It may import only Foundation (`CloudKitSyncTransport` and what asks a server: what both systems
-have), and nothing of the Mac app that isn't linked too.
+A shared Mac file says so in its header. It may import only what both systems have, and use nothing of the Mac app that isn't linked too. What
+the few names stand for that aren't linked (the Mac's `AIService`, for one) is at the end of `PhoneSorter.swift`. Files that need Apple's model or a server are left out on Linux
+(`onlyApple` in Package.swift).
 
 ## Tests
 
@@ -88,4 +99,5 @@ have), and nothing of the Mac app that isn't linked too.
     xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' build
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
-com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`.
+com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
+`folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.

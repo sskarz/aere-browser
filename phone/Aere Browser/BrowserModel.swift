@@ -18,7 +18,7 @@ final class BrowserModel {
 
     enum Screen: Equatable { case page, tabs, search }
     enum Sheet: String, Identifiable {
-        case settings, history, join
+        case settings, history, join, feed
         var id: Self { self }
     }
 
@@ -52,6 +52,10 @@ final class BrowserModel {
     var sidebar: PhoneSidebar { browser.sidebar }
     /// The page on screen. Nil: a new tab that is nowhere yet.
     var page: TabPage? { sidebar.space.selected.flatMap { pages[$0] } }
+
+    /// The Space whose tabs are being sorted.
+    private(set) var sorting: UUID?
+    @ObservationIgnored private var sorter: Task<Void, Never>?
 
     @ObservationIgnored let downloads = PageDownloads()
     @ObservationIgnored private(set) var firstRun: BrowserFirstRun?
@@ -251,19 +255,81 @@ final class BrowserModel {
         let wasShown = sidebar.space.selected == id
         let item = sidebar[id]
         forget(id)
-        browser.change { $0.close(id) }
+        let gone = browser.change { $0.close(id) }
         if wasShown {
             showSelected()
             if sidebar.selected == nil, screen == .page { screen = .tabs }
         }
-        if let item, item.section == .today { say("Closed \(item.shownTitle)", button: "Undo") { [weak self] in self?.putBack([item]) } }
+        if let item, item.section == .today { say("Closed \(item.shownTitle)", button: "Undo") { [weak self] in self?.putBack(gone) } }
     }
 
-    func clearToday() {
-        let gone = browser.change { $0.clearToday(in: $0.current) }
+    func clearToday() { closed(browser.change { $0.clearToday(in: $0.current) }) }
+
+    /// A folder in Today, with its tabs.
+    func closeFolder(_ id: UUID) {
+        closed(browser.change { $0.closeFolder(id) })
+        if sidebar.selected == nil, screen == .page { screen = .tabs }
+    }
+
+    private func closed(_ gone: [PhoneItem]) {
         gone.forEach { forget($0.id) }
-        guard !gone.isEmpty else { return }
-        say(gone.count == 1 ? "Closed 1 tab" : "Closed \(gone.count) tabs", button: "Undo") { [weak self] in self?.putBack(gone) }
+        let count = gone.count { $0.kind == .tab }
+        guard count > 0 else { return }
+        say(count == 1 ? "Closed 1 tab" : "Closed \(count) tabs", button: "Undo") { [weak self] in self?.putBack(gone) }
+    }
+
+    // MARK: Sorting
+
+    /// The tabs in Today into folders by topic, by Apple's model on this iPhone. Not offered where it can't run.
+    var canSort: Bool { sorting == nil && sidebar.sortable(in: sidebar.current).count >= 3 && (isDemo || PhoneSorter.isOffered) }
+
+    func sortTabs() {
+        guard canSort else { return }
+        let space = sidebar.current, places = sidebar.places(in: space), tabs = sidebar.sortable(in: space)
+        sorting = space
+        dismissNote()
+        sorter = Task { [weak self] in
+            guard let answer = await self?.sorted(tabs), let self, !Task.isCancelled, sorting == space else { return }
+            stopSorting()
+            switch answer {
+            case .cancelled: break
+            case .trouble(let words): say(words)
+            case .groups(let groups):
+                // Something was opened, closed or moved meanwhile: the answer is for a list that is gone.
+                guard sidebar.places(in: space) == places else { return say("Your tabs changed meanwhile, nothing was sorted") }
+                guard let sort = browser.change({ $0.sort(groups, in: space) }) else { return say("These tabs have no topic in common") }
+                say("Sorted \(sort.tabs) tabs into \(sort.folders == 1 ? "a folder" : "\(sort.folders) folders")", button: "Undo") { [weak self] in
+                    guard let self else { return }
+                    if browser.change({ $0.unsort(sort) }) { dismissNote() } else { say("Your tabs changed since, so they stay as they are") }
+                }
+            }
+        }
+    }
+
+    func stopSorting() {
+        sorter?.cancel()
+        sorter = nil
+        sorting = nil
+    }
+
+    private func sorted(_ tabs: [PhoneItem]) async -> PhoneSorter.Answer {
+        #if DEBUG
+        if isDemo, !UserDefaults.standard.bool(forKey: "model") {
+            try? await Task.sleep(for: .seconds(1))
+            return .groups([.init(name: "Paper & Maps", tabs: tabs.prefix(2).map(\.id)), .init(name: "Kitchen", tabs: tabs.dropFirst(2).prefix(2).map(\.id))])
+        }
+        #endif
+        let sidebar = sidebar
+        return await PhoneSorter.sort(tabs) { item in item.parent.flatMap { sidebar[$0]?.shownTitle } }
+    }
+
+    // MARK: Folders that fill themselves
+
+    /// What the page on screen offers for one.
+    func feedOfPage() async -> String? {
+        guard let page else { return nil }
+        let found = try? await page.web.callAsyncJavaScript(PhoneFeeds.findScript, arguments: [:], in: nil, contentWorld: .corner)
+        return PhoneFeeds.offer(found as? [String] ?? [], page: page.url)
     }
 
     private func putBack(_ items: [PhoneItem]) {
@@ -392,10 +458,16 @@ final class BrowserModel {
                 $0.open(URL(string: address), title: title)
             }
         }
+        if name == "folders" || name == "sorted" {
+            for (title, address) in [("Sourdough", "https://en.wikipedia.org/wiki/Sourdough"), ("Teapot", "https://en.wikipedia.org/wiki/Teapot")] { browser.change { _ = $0.open(URL(string: address), title: title) } }
+            _ = await browser.feeds.add("https://news.example/feed.xml", in: sidebar.current)
+            if name == "sorted" { sortTabs() }
+        }
         if name == "work" { go(to: sidebar.spaces[1].id) }
         showSelected()
         switch name {
-        case "tabs", "work": screen = .tabs
+        case "tabs", "work", "folders", "sorted": screen = .tabs
+        case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings
         case "history": screen = .tabs; sheet = .history

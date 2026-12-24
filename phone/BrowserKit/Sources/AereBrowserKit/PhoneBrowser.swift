@@ -12,22 +12,26 @@ import Observation
 public final class PhoneBrowser {
     public private(set) var sidebar: PhoneSidebar
     public let sync: PhoneSync
+    public let feeds: PhoneFeeds
     @ObservationIgnored public let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing.
-    init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: String, defaults: UserDefaults = .standard) {
+    init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: String, defaults: UserDefaults = .standard,
+         feeds: PhoneFeeds? = nil) {
         store = PhoneStore(folder: folder)
         self.defaults = defaults
         let kept = store.kept()
         sidebar = kept?.sidebar ?? PhoneSidebar()
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
+        self.feeds = feeds ?? PhoneFeeds()
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
         sync.sidebar = { [unowned self] in sidebar }
         sync.setSidebar = { [unowned self] in sidebar = $0 }
         sync.resume(kept)
+        self.feeds.browser = self
     }
 
     /// `machine`: tells this phone from one its backup was put on.
@@ -44,7 +48,7 @@ public final class PhoneBrowser {
             let kept = store.kept()
             if let kept {
                 // What was opened meanwhile comes along.
-                let meanwhile = sidebar.today(in: sidebar.current)
+                let meanwhile = sidebar.allOfToday(in: sidebar.current)
                 sidebar = kept.sidebar
                 sidebar.putBack(meanwhile)
             }
@@ -52,6 +56,7 @@ public final class PhoneBrowser {
             sync.resume(kept)
         }
         sync.wake()
+        feeds.wake()
     }
 
     /// Before the app is stopped.

@@ -11,6 +11,7 @@
 //    • `AIFailure` / `AIUnavailableReason` / `AIAvailability`: what features see instead of Apple's two error
 //      families.
 //  Everything here is `nonisolated` and `Sendable`: model calls, token counting and parsing run off the main actor.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

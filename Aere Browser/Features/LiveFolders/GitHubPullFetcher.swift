@@ -10,6 +10,7 @@
 //  (never sent to another host, even by a redirect), ≤ 5 MiB, 20 s. The answer is untrusted JSON: strict shapes,
 //  every title one sanitized line, every link must be `https://github.com/…/pull/N`. Rate limits are honoured:
 //  403 / 429 with `Retry-After` or `X-RateLimit-Reset` become a back-off the model obeys (no retry before then).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

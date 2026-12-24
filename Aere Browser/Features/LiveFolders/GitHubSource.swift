@@ -7,6 +7,7 @@
 //  file as anything but a validated value: owner and repo are checked character by character, because they end up in
 //  an API address. Also the API base address (overridable ONLY under the XCTest host, for the loopback fixture) and
 //  the per-profile token store (Keychain in the app, in memory under tests; the token is never logged or mirrored).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

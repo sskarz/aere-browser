@@ -12,6 +12,7 @@
 //    • CJK (Han, kana, Hangul): 1 token per character
 //    • other non-Latin scripts (Cyrillic, Arabic, Thai, …): 1 token per 1.5 characters
 //    • Latin, digits, punctuation, emoji: 1 token per 3.5 characters (Apple says 3–4 for Latin; real text measured 4.8)
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

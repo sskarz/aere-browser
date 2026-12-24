@@ -57,6 +57,9 @@ public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable 
     public internal(set) var used: Date
     /// A folder that shows what is in it, on this phone.
     public internal(set) var isExpanded = false
+    /// A folder that fills itself (`PhoneFeed`), and what came from it. Only on this phone, as on the Mac.
+    public internal(set) var feed: PhoneFeed?
+    public internal(set) var entry: PhoneFeed.Entry?
 
     public var shownTitle: String {
         if let name { return name }
@@ -84,6 +87,8 @@ extension PhoneItem {
                   parent: try box.decodeIfPresent(UUID.self, forKey: .parent), url: url(.url), title: try box.decode(String.self, forKey: .title),
                   name: try box.decodeIfPresent(String.self, forKey: .name), page: url(.page), pageTitle: try box.decodeIfPresent(String.self, forKey: .pageTitle),
                   pageStart: url(.pageStart), used: try box.decode(Date.self, forKey: .used), isExpanded: try box.decode(Bool.self, forKey: .isExpanded))
+        feed = try? box.decodeIfPresent(PhoneFeed.self, forKey: .feed)
+        entry = try? box.decodeIfPresent(PhoneFeed.Entry.self, forKey: .entry)
     }
 }
 
@@ -92,7 +97,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     public private(set) var profiles: [PhoneProfile]
     public private(set) var spaces: [PhoneSpace]
     /// Those of a list are in its order.
-    public private(set) var items: [PhoneItem] = []
+    public internal(set) var items: [PhoneItem] = []
     public private(set) var current: UUID
 
     /// As a new Mac starts: one Space, "Home".
@@ -119,7 +124,14 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     public func favorites(of profile: UUID) -> [PhoneItem] { items.filter { $0.section == .favorite && $0.profile == profile } }
     public func pinned(in space: UUID, folder: UUID? = nil) -> [PhoneItem] { items.filter { $0.section == .pinned && $0.space == space && $0.parent == folder } }
-    public func today(in space: UUID) -> [PhoneItem] { items.filter { $0.section == .today && $0.space == space } }
+    /// What stands in Today, or in one of its folders.
+    public func today(in space: UUID, folder: UUID?) -> [PhoneItem] { items.filter { $0.section == .today && $0.space == space && $0.parent == folder } }
+    /// The tabs in Today as they are shown, those in a folder where the folder is.
+    public func today(in space: UUID) -> [PhoneItem] {
+        today(in: space, folder: nil).flatMap { $0.kind == .folder ? today(in: space, folder: $0.id) : [$0] }
+    }
+    /// The same with the folders.
+    func allOfToday(in space: UUID) -> [PhoneItem] { items.filter { $0.section == .today && $0.space == space } }
 
     /// Whose sign-ins a tab's pages use.
     public func profile(of item: PhoneItem) -> PhoneProfile? {
@@ -159,7 +171,9 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         guard let item = self[id], item.kind == .tab, let space = home(of: item) else { return }
         current = space.id
         select(id, in: space.id)
-        change(id) { $0.used = now }
+        change(id) { $0.used = now; $0.entry?.isNew = false }
+        // Its folder in Today opens: what is on screen is in the list too.
+        if item.section == .today, let folder = item.parent { expand(folder, true) }
     }
 
     public mutating func go(to space: UUID) { if self.space(space) != nil { current = space } }
@@ -185,11 +199,22 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     private static func canBeKept(_ url: URL) -> Bool { URL(string: url.absoluteString) != nil }
 
     /// Closes a tab: one in Today goes, a pinned one or Favorite stays and starts at its own address again next time.
-    public mutating func close(_ id: UUID) {
-        guard let item = self[id], item.kind == .tab else { return }
-        let next = self.next(after: item)
+    /// Returns what is gone, for Undo.
+    @discardableResult
+    public mutating func close(_ id: UUID) -> [PhoneItem] {
+        guard let item = self[id], item.kind == .tab else { return [] }
+        let next = self.next(after: item), folder = self[item.parent]
         if item.section == .today { items.removeAll { $0.id == id } } else { goHome(id) }
         for index in spaces.indices where spaces[index].selected == id { spaces[index].selected = spaces[index].id == item.space ?? current ? next : nil }
+        guard item.section == .today else { return [] }
+        removeEmptyFolders()
+        return (folder.map { self[$0.id] == nil ? [$0] : [] } ?? []) + [item]
+    }
+
+    /// A folder in Today is there for its tabs: it goes with the last one.
+    private nonisolated mutating func removeEmptyFolders() {
+        let used = Set(items.compactMap(\.parent))
+        items.removeAll { $0.kind == .folder && $0.section == .today && !used.contains($0.id) }
     }
 
     /// What is shown when a tab goes: its neighbour in Today.
@@ -213,7 +238,17 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     /// Closes everything in Today of one Space. Returns what it was, for Undo.
     @discardableResult
     public mutating func clearToday(in space: UUID) -> [PhoneItem] {
-        let gone = today(in: space)
+        close(all: allOfToday(in: space))
+    }
+
+    /// Closes a folder in Today with its tabs. Returns what it was, for Undo.
+    @discardableResult
+    public mutating func closeFolder(_ id: UUID) -> [PhoneItem] {
+        guard let folder = self[id], folder.kind == .folder, folder.section == .today, let space = folder.space else { return [] }
+        return close(all: [folder] + today(in: space, folder: id))
+    }
+
+    private mutating func close(all gone: [PhoneItem]) -> [PhoneItem] {
         let ids = Set(gone.map(\.id))
         items.removeAll { ids.contains($0.id) }
         for index in spaces.indices where spaces[index].selected.map(ids.contains) == true { spaces[index].selected = nil }
@@ -227,17 +262,24 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
             if item.space.flatMap(space(_:)) == nil { item.space = current }
             items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == item.space } ?? items.count)
         }
+        let ids = Set(gone.map(\.id))
+        // The folder may be gone meanwhile, or have come back somewhere else.
+        for index in items.indices where ids.contains(items[index].id) && items[index].section == .today {
+            if !isFolder(items[index].parent, in: items[index].space, .today) { items[index].parent = nil }
+        }
+        removeEmptyFolders()
     }
 
     // MARK: Pinning (the Macs see this)
 
     /// Pins a tab at the end of its Space's pinned tabs, in the folder when one is given. It is pinned with where it is now.
     public mutating func pin(_ id: UUID, folder: UUID? = nil) {
-        guard var item = self[id], item.kind == .tab, let space = home(of: item), folder == nil || isFolder(folder, in: space.id),
+        guard var item = self[id], item.kind == .tab, let space = home(of: item), folder == nil || isFolder(folder, in: space.id) && self[folder]?.feed == nil,
               let url = (item.section == .today ? item.url : item.url ?? item.page).flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
         item.section = .pinned
         item.space = space.id
         item.profile = nil
+        leaveFeed(&item)
         item.parent = folder
         item.url = url
         put(item)
@@ -248,6 +290,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         item.section = .favorite
         item.profile = profile.id
         item.space = nil
+        leaveFeed(&item)
         item.parent = nil
         item.url = url
         put(item)
@@ -260,6 +303,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         item.section = .today
         item.space = space.id
         item.profile = nil
+        leaveFeed(&item)
         item.parent = nil
         item.url = wasShown.address
         item.title = wasShown.pageTitle ?? wasShown.title
@@ -279,15 +323,21 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         if item.section == .favorite, item.profile.flatMap(profile(_:)) == nil { return }
         if let parent = item.parent, let space = item.space, !isFolder(parent, in: space) { item.parent = nil }
         (item.page, item.pageTitle, item.pageStart) = (now.url, now.title, nil)
+        if let parent = item.parent, let entry = item.entry, self[parent]?.feed != nil { change(parent) { $0.feed?.gone.removeAll { $0 == entry.key } } } else { item.entry = nil }
         items.removeAll { $0.id == old.id }
+        removeEmptyFolders()
         items.insert(item, at: items.firstIndex { $0.id == neighbor }.map { $0 + 1 } ?? 0)
         keepShown(item)
     }
 
-    /// Deletes a tab for good, or a folder: what is in it moves up to where the folder was.
+    /// Deletes a tab for good, or a folder: what is in it moves up to where the folder was, except what a feed put there.
     public mutating func delete(_ id: UUID) {
+        guard var item = self[id] else { return }
+        leaveFeed(&item)
+        let fed = item.feed == nil ? [] : Set(items.filter { $0.parent == id && $0.entry != nil }.map(\.id))
+        items.removeAll { fed.contains($0.id) }
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        let item = items.remove(at: index)
+        items.remove(at: index)
         if item.kind == .folder {
             let inside = items.filter { $0.parent == id }.map { child in
                 var child = child
@@ -297,14 +347,15 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
             items.removeAll { $0.parent == id }
             items.insert(contentsOf: inside, at: min(index, items.count))
         }
-        for index in spaces.indices where spaces[index].selected == id { spaces[index].selected = nil }
+        for index in spaces.indices where spaces[index].selected.map({ $0 == id || fed.contains($0) }) == true { spaces[index].selected = nil }
+        removeEmptyFolders()
     }
 
     /// Nil or nothing: its own title again.
     public mutating func rename(_ id: UUID, to name: String?) {
         let name = name.map { SharedSpaceText.line($0) }.flatMap { $0.isEmpty ? nil : $0 }
         change(id) { item in
-            if item.kind == .tab { item.name = name } else if let name { item.title = name }
+            if item.kind == .tab { item.name = name } else if let name { item.title = name; item.feed?.isNamed = true }
         }
     }
 
@@ -313,18 +364,57 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func makeFolder(_ name: String, in space: UUID) -> UUID? {
         guard self.space(space) != nil else { return nil }
-        let title = SharedSpaceText.line(name)
-        var folder = PhoneItem(id: UUID(), kind: .folder, section: .pinned, space: space, title: title.isEmpty ? "Folder" : title, used: Date())
-        folder.isExpanded = true
+        let folder = Self.folder(name, .pinned, in: space)
         items.append(folder)
         return folder.id
     }
 
-    private func isFolder(_ id: UUID?, in space: UUID) -> Bool { self[id].map { $0.kind == .folder && $0.section == .pinned && $0.space == space } ?? false }
+    static func folder(_ name: String, _ section: PhoneItem.Section, in space: UUID) -> PhoneItem {
+        let title = SharedSpaceText.line(name)
+        var folder = PhoneItem(id: UUID(), kind: .folder, section: section, space: space, title: title.isEmpty ? "Folder" : title, used: Date())
+        folder.isExpanded = true
+        return folder
+    }
+
+    /// The folders a tab can be moved to: of its own part of its Space, and none that fills itself.
+    public func folders(for item: PhoneItem) -> [PhoneItem] {
+        items.filter { $0.kind == .folder && $0.section == item.section && $0.space == item.space && $0.id != item.parent && $0.feed == nil }
+    }
+
+    /// Into a folder of its own part of the Space, or out of the one it is in.
+    public mutating func move(_ id: UUID, to folder: UUID?) {
+        guard let item = self[id], item.kind == .tab, let space = item.space else { return }
+        if item.section == .pinned { return pin(id, folder: folder) }
+        guard item.section == .today, folder == nil || isFolder(folder, in: space, .today) else { return }
+        change(id) { $0.parent = folder }
+        removeEmptyFolders()
+    }
+
+    /// A new folder with this tab in it, where the tab is.
+    @discardableResult
+    public mutating func moveToNewFolder(_ id: UUID, _ name: String = "Folder") -> UUID? {
+        guard let item = self[id], item.kind == .tab, item.section != .favorite, let space = item.space, let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        let folder = Self.folder(name, item.section, in: space)
+        items.insert(folder, at: item.section == .today ? index : items.count)
+        move(id, to: folder.id)
+        return folder.id
+    }
+
+    nonisolated func isFolder(_ id: UUID?, in space: UUID?, _ section: PhoneItem.Section = .pinned) -> Bool {
+        self[id].map { $0.kind == .folder && $0.section == section && $0.space == space } ?? false
+    }
+
+    /// A tab the person took out of a feed's folder is theirs, and doesn't come again.
+    private mutating func leaveFeed(_ item: inout PhoneItem) {
+        guard let entry = item.entry else { return }
+        item.entry = nil
+        if let folder = item.parent { change(folder) { $0.feed?.leave(out: entry) } }
+    }
 
     /// At the end of its new list.
     private mutating func put(_ item: PhoneItem) {
         items.removeAll { $0.id == item.id }
+        removeEmptyFolders()
         items.append(item)
         keepShown(item)
     }
@@ -404,6 +494,7 @@ extension PhoneSidebar {
         // What is in a folder is in the folder's Space.
         if old.kind == .folder, old.space != new.space { moveContents(of: old.id, to: new.space) }
         items[index] = item
+        removeEmptyFolders()
         keepShown(item)
     }
 

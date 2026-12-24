@@ -50,7 +50,7 @@ private struct TabsList: View {
 
     var body: some View {
         let sidebar = model.sidebar, space = sidebar.space
-        let favorites = sidebar.favorites(of: space.profile), pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id)
+        let favorites = sidebar.favorites(of: space.profile), pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
         VStack(spacing: 0) {
             AsHighAsNeeded {
                 ScrollView {
@@ -60,7 +60,7 @@ private struct TabsList: View {
                         PinnedList(items: pinned, space: space.id)
                         if !today.isEmpty {
                             TodayLine()
-                            ForEach(today) { TabRow(item: $0) }
+                            TodayList(items: today, space: space.id)
                         } else if favorites.isEmpty, pinned.isEmpty {
                             Text("Nothing is open.").soft().padding(.horizontal, 10).frame(minHeight: 44)
                         }
@@ -81,16 +81,22 @@ private struct TabsList: View {
     }
 }
 
-/// Between what stays and what is only open. No word above it: the line and what can be done with it say enough.
+/// Between what stays and what is only open. No word above it: the line and what can be done with it say enough. While the tabs are sorted it
+/// says so, in the same place.
 private struct TodayLine: View {
     @Environment(BrowserModel.self) private var model
     var body: some View {
+        let isSorting = model.sorting == model.sidebar.current
         HStack(spacing: 10) {
-            Rectangle().fill(Color.ink.opacity(0.25)).frame(height: 1.5).accessibilityElement().accessibilityLabel("Today").accessibilityAddTraits(.isHeader)
-            Button("Clear") { model.clearToday() }.buttonStyle(.word).font(.footnote)
+            if isSorting {
+                Text("Sorting").font(.footnote.bold())
+                ProgressView().controlSize(.mini)
+            }
+            Rectangle().fill(isSorting ? Color.signal : Color.ink.opacity(0.25)).frame(height: 1.5).accessibilityElement().accessibilityLabel("Today").accessibilityAddTraits(.isHeader)
+            Button(isSorting ? "Stop" : "Clear") { if isSorting { model.stopSorting() } else { model.clearToday() } }.buttonStyle(.word).font(.footnote)
                 // The line takes no more room than a line.
                 .padding(.vertical, -5)
-                .accessibilityLabel("Clear Today")
+                .accessibilityLabel(isSorting ? "Stop Sorting" : "Clear Today")
         }
         .padding(.leading, 10)
         .padding(.trailing, 2)
@@ -169,6 +175,23 @@ private struct PinnedList: View {
     private var inset: CGFloat { CGFloat(min(depth, 4)) * 14 }
 }
 
+private struct TodayList: View {
+    let items: [PhoneItem]
+    let space: UUID
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ForEach(items) { item in
+            if item.kind == .folder {
+                FolderRow(item: item)
+                if item.isExpanded { ForEach(model.sidebar.today(in: space, folder: item.id)) { TabRow(item: $0).padding(.leading, 14) } }
+            } else {
+                TabRow(item: item)
+            }
+        }
+    }
+}
+
 private struct FolderRow: View {
     let item: PhoneItem
     /// As wide as a tab's mark, at every text size.
@@ -176,21 +199,45 @@ private struct FolderRow: View {
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
+        let count = count
         Button { model.browser.change { $0.expand(item.id, !item.isExpanded) } } label: {
             HStack(spacing: 11) {
-                Image(systemName: item.isExpanded ? "folder" : "folder.fill").font(.body.weight(.semibold)).frame(width: side)
+                Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: side)
                 Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if model.browser.feeds.reading.contains(item.id) { ProgressView().controlSize(.small) } else if item.feed?.trouble != nil {
+                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal)
+                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().foregroundStyle(item.feed == nil ? Color.inkSoft : .signal) }
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityValue(item.isExpanded ? "Open" : "Closed")
+        .accessibilityLabel(item.shownTitle)
+        .accessibilityValue([item.isExpanded ? "Open" : "Closed", count == 0 ? nil : item.feed == nil ? "\(count) tabs" : "\(count) new", item.feed?.trouble].compactMap { $0 }.joined(separator: ", "))
         .contextMenu {
+            if let feed = item.feed {
+                Section(feed.trouble ?? feed.readAt.map { "Read \($0.formatted(.relative(presentation: .named)))" } ?? "Not read yet") {
+                    Button("Read Again", systemImage: "arrow.clockwise") { Task { await model.browser.feeds.read(item.id) } }
+                    Button("Mark All as Read", systemImage: "checkmark") { model.browser.feeds.markAllRead(item.id) }.disabled(model.sidebar.newCount(in: item.id) == 0)
+                }
+            }
             Button("Rename", systemImage: "pencil") { model.renaming = item }
-            Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
+            if item.section == .today {
+                Button("Ungroup", systemImage: "folder.badge.minus") { model.browser.change { $0.delete(item.id) } }
+                Button("Close Folder and Tabs", systemImage: "xmark") { model.closeFolder(item.id) }
+            } else {
+                Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
+            }
         }
+    }
+
+    private var symbol: String { item.feed != nil ? "dot.radiowaves.up.forward" : item.isExpanded ? "folder" : "folder.fill" }
+
+    /// Of a feed: what is new. Of a closed folder in Today: what is in it, since those tabs are open.
+    private var count: Int {
+        if item.feed != nil { return model.sidebar.newCount(in: item.id) }
+        return item.section == .today && !item.isExpanded ? item.space.map { model.sidebar.today(in: $0, folder: item.id).count } ?? 0 : 0
     }
 }
 
@@ -205,6 +252,7 @@ private struct TabRow: View {
                 HStack(spacing: 11) {
                     SiteMark(url: item.address, title: item.shownTitle, paper: isShown ? .line : .card)
                     Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(.trailing, 14) }
                 }
                 .padding(.leading, 10)
                 .frame(minHeight: 44)
@@ -212,6 +260,7 @@ private struct TabRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isShown ? .isSelected : [])
+            .accessibilityValue(item.entry?.isNew == true ? "New" : "")
             if item.isAway { small("arrow.uturn.backward", "Back to its pinned page") { model.goHome(item.id) } }
             // A pinned tab has one only while its page is open: closing it puts it back to its own address.
             if item.section == .today || model.pages[item.id] != nil {
@@ -237,21 +286,21 @@ struct TabActions: View {
         if item.section != .pinned { Button("Pin", systemImage: "pin") { model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
         if item.section != .favorite { Button("Add to Favorites", systemImage: "star") { model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
         if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { model.unpin(item.id) } }
-        if item.section == .pinned || item.parent != nil {
-            let folders = item.space.map { space in model.sidebar.items.filter { $0.kind == .folder && $0.space == space && $0.id != item.parent } } ?? []
+        if item.section != .favorite {
             Menu("Move to Folder", systemImage: "folder") {
-                if item.parent != nil { Button("No Folder") { model.browser.change { $0.pin(item.id) } } }
-                ForEach(folders) { folder in Button(folder.shownTitle) { model.browser.change { $0.pin(item.id, folder: folder.id) } } }
+                if item.parent != nil { Button("No Folder") { model.browser.change { $0.move(item.id, to: nil) } } }
+                ForEach(model.sidebar.folders(for: item)) { folder in Button(folder.shownTitle) { model.browser.change { $0.move(item.id, to: folder.id) } } }
                 Button("New Folder", systemImage: "folder.badge.plus") {
-                    model.browser.change { sidebar in
-                        guard let space = item.space, let folder = sidebar.makeFolder("Folder", in: space) else { return }
-                        sidebar.pin(item.id, folder: folder)
-                    }
+                    // It gets its name at once.
+                    model.renaming = model.sidebar[model.browser.change { $0.moveToNewFolder(item.id) }]
                 }
             }
         }
         Button("Rename", systemImage: "pencil") { model.renaming = item }
-        if item.section == .today { Button("Close Tab", systemImage: "xmark") { model.close(item.id) } } else {
+        if item.section == .today { Button("Close Tab", systemImage: "xmark") { model.close(item.id) } } else if item.entry != nil {
+            // Only on this phone, and still on the site.
+            Button("Take Out of the Folder", systemImage: "minus.circle") { model.delete(item.id) }
+        } else {
             Button("Delete", systemImage: "trash", role: .destructive) { model.deleting = item }
         }
     }
@@ -266,6 +315,8 @@ private struct SpaceRow: View {
         HStack(spacing: 0) {
             Menu {
                 Picker("Space", selection: Binding { sidebar.current } set: { model.go(to: $0) }) { ForEach(sidebar.spaces) { Text($0.name).tag($0.id) } }.pickerStyle(.inline)
+                if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
+                Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed }
                 Button("History", systemImage: "clock") { model.sheet = .history }
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
             } label: {
@@ -279,7 +330,7 @@ private struct SpaceRow: View {
                 .contentShape(.rect)
             }
             .accessibilityLabel("\(sidebar.space.name), Space")
-            .accessibilityHint("Other Spaces, History and Settings")
+            .accessibilityHint("Other Spaces, sorting, History and Settings")
             .layoutPriority(1)
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
