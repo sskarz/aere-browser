@@ -43,7 +43,6 @@ SpaceSwipeE2ETests/testGesturesThatMustNotStartASwipe | 2026-12-14 | 2027-01-15 
 MediaE2ETests/testMiniplayerQAGesturesAcrossPanelCloseMomentumAndWheel | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
 MediaE2ETests/testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
 # From the first full run with retries (PR 92, 2026-12-14, --workers 2):
-HTTPSAndLinksQAE2ETests/testRapidRepeatsCloseAndStopDuringAnUpgrade | 2026-12-14 | 2027-01-15 | failed in the parallel pass (the stopped tab's host was remembered), passed alone
 PerfAndDeadCodeE2ETests/testShellQAParkedRowsWithDeletionsAndASecondWindow | 2026-12-14 | 2027-01-15 | failed in the suite and its retry, then passed 14 times in a row alone and under load
 ContentBlockingE2ETests/testRealScaleStalePlanCacheFallsBackToFullConversion | 2026-12-14 | 2027-01-15 | cached plan counters 0 vs 1 in a 2-worker full run; passes alone
 AgentBridgeE2ETests/testConcurrentCallsAndCancellation | 2026-12-14 | 2027-01-15 | cancelledCalls 0 vs 1 in 2- and 3-worker full runs, also on main at 1974a76; passes alone
