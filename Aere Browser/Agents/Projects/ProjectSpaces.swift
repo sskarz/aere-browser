@@ -504,7 +504,8 @@ enum ProjectSpaces {
             guard profile == space.profileID else { continue }
             chats.append(chatRow(of: chat, isSelected: chat === shownChat))
         }
-        let openIDs = Set(allChats.compactMap(\.agentSessionID))
+        // (2026-12-24) Also one that is only starting on its session: it was listed twice until its agent had it.
+        let openIDs = Set(allChats.compactMap { $0.agentSessionID ?? $0.resume?.id })
         let closedIDs = Set(AgentPaneClosedChats.load())
         let onItsWay = previewsPage || showsRemote || !browser.isAgentPaneOpen ? nil : browser.agentPaneController.chatOnItsWay?.sessionID
         // (PR 3 review) Only this profile's (records from before profiles were saved aren't listed).

@@ -535,6 +535,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(pane.empty.isHidden, "not the new chat box")
         XCTAssertTrue(pane.recentList.isHidden)
         XCTAssertFalse(pane.composerCard.isHidden, "the message box is where it stays")
+        XCTAssertTrue(window.firstResponder === pane.composer, "typing goes to it at once")
         XCTAssertTrue(try chatRow(controller, "Plan my trip").isSelected, "its row is lit")
         let box = pane.composerCard.frame
         pane.composer.insertText("and the hotel", replacementRange: NSRange(location: 0, length: 0))
@@ -608,6 +609,9 @@ extension AgentPaneE2ETests {
         rig.launcher.answerChoices()
         _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
         controller.openSidebarChat(row)
+        XCTAssertNil(panes.chat?.agentSessionID, "it only starts")
+        let listed = ProjectSpaces.sectionModel(for: controller.currentSpace, in: controller)?.chats.filter { $0.title == "Plan my trip" }
+        XCTAssertEqual(listed?.count, 1, "its row is there once, also while it starts")
         _ = await waitUntil(timeout: 8) { panes.chat?.agentSessionID == sessionID && panes.chat?.phase == .ready }
         XCTAssertEqual(panes.chat?.agentSessionID, sessionID)
         XCTAssertEqual(try paneView(controller).composer.string, "and the hotel")
