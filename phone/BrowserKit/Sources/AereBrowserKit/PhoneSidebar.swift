@@ -257,12 +257,18 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         return gone
     }
 
-    /// Undo: they come back to the top of Today of the Space they were in, or the one that is there now.
-    public mutating func putBack(_ gone: [PhoneItem]) {
+    /// Undo: they come back to Today of the Space they were in, or the one that is there now. `was`: the list before, for the spot each one had.
+    /// Without a neighbor of then it is the top.
+    public mutating func putBack(_ gone: [PhoneItem], was: [PhoneItem] = []) {
         let known = Set(items.map(\.id))
         for var item in gone.reversed() where item.section == .today && !known.contains(item.id) {
             if item.space.flatMap(space(_:)) == nil { item.space = current }
-            items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == item.space } ?? items.count)
+            let here = items.indices.filter { items[$0].section == .today && items[$0].space == item.space }
+            let spots = Dictionary(uniqueKeysWithValues: here.map { (items[$0].id, $0) })
+            let old = was.firstIndex { $0.id == item.id } ?? was.endIndex
+            let after = was[old...].compactMap { spots[$0.id] }.first
+            let before = was[..<old].compactMap { spots[$0.id] }.last
+            items.insert(item, at: after ?? before.map { $0 + 1 } ?? here.first ?? items.count)
         }
         let ids = Set(gone.map(\.id))
         // The folder may be gone meanwhile, or have come back somewhere else.
@@ -565,7 +571,11 @@ extension PhoneSidebar {
         spaces.removeAll { $0.id == id }
         let heir = spaces.first { $0.profile == space.profile } ?? spaces[0]
         for index in items.indices where items[index].space == id { items[index].space = heir.id }
-        if current == id { current = heir.id }
+        guard current == id else { return }
+        current = heir.id
+        // What the person was reading stays on the screen, unless it would be loaded with other sign-ins.
+        if heir.profile == space.profile, let shown = self[space.selected], shown.space == heir.id || shown.section == .favorite,
+           let index = spaces.firstIndex(where: { $0.id == heir.id }) { spaces[index].selected = shown.id }
     }
 
     /// Puts these in this order, each followed by what followed it before and isn't among them.

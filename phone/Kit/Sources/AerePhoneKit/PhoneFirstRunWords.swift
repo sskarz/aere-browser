@@ -68,7 +68,7 @@ extension PhoneFirstRun {
         case .gone: say("\(name) went away", "It may be asleep. Wake it, and this page goes on by itself.", "Try Again")
         case .old: say("\(name) needs a newer Aere", "On your Mac: Aere, Check for Updates. Then try again.", "Try Again")
         case .other(let text): say(text.title, text.detail, "Try Again")
-        case .code(let text): say(text.title, text.detail, "Scan Again")
+        case .code(let text): say(text.title, text.detail, "Try Again")
         }
     }
 }

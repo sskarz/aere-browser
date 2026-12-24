@@ -116,7 +116,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Each one works for 10 minutes. Make a new one on your Mac."
         case .newer:
             title = "This app is too old for that Mac"
-            detail = "Update \(PhoneFirstRun.app) on this iPhone, then scan it again."
+            detail = "Update \(PhoneFirstRun.app) on this iPhone, then try again."
         }
     }
 }
