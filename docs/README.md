@@ -122,6 +122,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [several chats, in real folders](features/agent-chats-and-folders.md) ·
 [the project page](features/agent-experience-page.md) ·
 [coordinator inbox and decision cards](features/coordinator-inbox.md) ·
+[coordinators of two projects writing to each other](features/project-to-project.md) ·
 [the person's own message in threads](features/forwarded-messages.md) ·
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
 [artifacts](features/artifacts.md) ·
