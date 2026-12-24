@@ -812,8 +812,17 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         guard let webView else { return }
         stopRequestedAt = webView.isLoading ? Date() : nil
         privacyNavigation.userStopped()   // (Privacy QA #1163) ⌘. ends an HTTPS-First attempt: no fallback load afterwards
-        // `didStartProvisionalNavigation` stops it then. After 5 s it isn't coming any more.
-        if webView.isLoading, let allowed = allowedLoadWaitsSince, Date().timeIntervalSince(allowed) < 5 { return }
+        if let requested = stopRequestedAt, let allowed = allowedLoadWaitsSince, requested.timeIntervalSince(allowed) < 5 {
+            // `didStartProvisionalNavigation` stops it. Not every allowed load starts ("Stay" on "Leave this page?", a page that
+            // takes the navigation over), and then the stop is meant for what is still loading.
+            Task { [weak self, weak webView] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, let webView, self.webView === webView, self.stopRequestedAt == requested else { return }
+                self.allowedLoadWaitsSince = nil
+                webView.stopLoading()
+            }
+            return
+        }
         webView.stopLoading()
     }
 
@@ -1490,7 +1499,9 @@ extension WebKitTab: WKNavigationDelegate {
         restoreContinuesAfterCancel = false
         let restoreAware = restoreAwareDecisionHandler(navigationAction, originalHandler)
         let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
-        if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
+        // The page on screen, not `webView.url`: that is already the new address while a load of Aere's own is on its way.
+        if navigationAction.targetFrame?.isMainFrame == true,
+           Self.loadsNewDocument(navigationAction, current: webView.backForwardList.currentItem?.url) {
             decisionHandler = { [weak self] policy in
                 // A redirect belongs to a load that has started, and no other start follows.
                 self?.allowedLoadWaitsSince = policy == .allow && !AgentNavigationHooks.isRedirect(navigationAction) ? Date() : nil
@@ -2080,7 +2091,6 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        allowedLoadWaitsSince = nil
         // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
         firstLoadHeaderNames = []
         grantedOrigins = [:]
