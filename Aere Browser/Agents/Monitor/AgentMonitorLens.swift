@@ -114,7 +114,7 @@ final class AgentMonitorLender {
     /// The web view is in a window a person looks at: a user's (non-agent) window that is visible, or an agent window
     /// that is key / main or was just expanded.
     static func isShownToUser(_ view: WKWebView, expanded: Bool) -> Bool {
-        guard view.superview != nil, let window = view.window, window.isVisible else { return false }
+        guard view.superview != nil, let window = view.shownWindow, window.isVisible else { return false }
         if window is AgentMonitorPanel { return false }
         // (Review round, #1650) The driver's off-screen input host: nobody looks at it, the lens may take the view.
         if window === AgentOffscreenHost.shared.window { return false }

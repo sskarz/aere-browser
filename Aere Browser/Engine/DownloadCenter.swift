@@ -1435,7 +1435,7 @@ extension DownloadCenter: WKDownloadDelegate {
                                    completionHandler: @escaping @MainActor (URL?) -> Void) {
         let request = SavePanelRequest(purpose: .download, suggestedFilename: Self.sanitizedFilename(suggestedFilename),
                                        allowedContentTypes: [], directory: directory, title: "Save Download")
-        let window = download.webView?.window ?? NSApp.keyWindow
+        let window = download.webView?.shownWindow ?? NSApp.keyWindow
         presenter(request, window) { [weak self] chosen in
             guard let self else { return completionHandler(nil) }
             let item = self.itemsByDownload[ObjectIdentifier(download)]

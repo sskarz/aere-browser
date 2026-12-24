@@ -1,5 +1,7 @@
 # Speed and power: what the 22 December benchmark showed, and what to measure
 
+> Several numbers here were corrected the day after: see `../speed-and-power-2026-12-23/README.md`, "Corrections".
+
 The clean run of 2026-12-22 (beta 44 against eight browsers; raw data on PR 195, `round3/`) left a few places where Aere
 is behind Chrome. This is what the code and the recorded data say about each. "Measured" is from that run; "likely" has
 not been tested.
