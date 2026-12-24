@@ -52,27 +52,31 @@ private struct TabsList: View {
         let sidebar = model.sidebar, space = sidebar.space
         let favorites = sidebar.favorites(of: space.profile), pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
         VStack(spacing: 0) {
-            AsHighAsNeeded {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SyncNote()
-                        if !favorites.isEmpty { FavoritesRow(items: favorites, shown: space.selected) }
-                        PinnedList(items: pinned, space: space.id)
-                        if !today.isEmpty {
-                            TodayLine()
-                            TodayList(items: today, space: space.id)
-                        } else if favorites.isEmpty, pinned.isEmpty {
-                            Text("Nothing is open.").soft().padding(.horizontal, 10).frame(minHeight: 44)
+            ScrollViewReader { reader in
+                AsHighAsNeeded {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            SyncNote()
+                            if !favorites.isEmpty { FavoritesRow(items: favorites, shown: space.selected) }
+                            PinnedList(items: pinned, space: space.id)
+                            if !today.isEmpty {
+                                TodayLine()
+                                TodayList(items: today, space: space.id)
+                            } else if favorites.isEmpty, pinned.isEmpty {
+                                Text("Nothing is open.").soft().padding(.horizontal, 10).frame(minHeight: 44)
+                            }
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 12)
+                    .softTop()
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
                 }
-                .softTop()
-                .scrollBounceBehavior(.basedOnSize)
-                .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
+                .frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
+                // Where the person is, in a long list.
+                .task(id: space.id) { if let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
             }
-            .frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
             // Beside a page, the page has it.
             if model.isOnTabs, let note = model.note { NoteView(note: note).padding(.top, 6).transition(.opacity) }
             SpaceRow().padding(.bottom, Floating.below(room) - room)

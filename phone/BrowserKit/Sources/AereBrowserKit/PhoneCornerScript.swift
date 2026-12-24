@@ -13,9 +13,10 @@ public enum PhoneCornerScript {
     /// The name it calls the app by.
     public static let name = "aereCorner"
 
-    /// What it takes for a corner, all in points. `page`: how wide the page is.
-    public static func corner(width: Double, height: Double, isLeft: Bool, page: Double, isKnown: Bool = false) -> [String: Any] {
-        ["width": width, "height": height, "isLeft": isLeft, "page": page, "isKnown": isKnown]
+    /// What it takes for a corner, all in points. `page`: how wide the page is. `isKnown`: it was tried, and the page can't. `isRow`: the clock has the whole
+    /// row above the page, as on most iPhones, so nothing has to make room. Of both only the color the page starts with is asked for.
+    public static func corner(width: Double, height: Double, isLeft: Bool, page: Double, isKnown: Bool = false, isRow: Bool = false) -> [String: Any] {
+        ["width": width, "height": height, "isLeft": isLeft, "page": page, "isKnown": isKnown || isRow, "isRow": isRow]
     }
 
     /// Asks the app for the corner, then tells it `{ isFree, color, depth }` whenever one of them changed. `color`: red, green and blue behind the corner, or null.
@@ -426,6 +427,16 @@ public enum PhoneCornerScript {
         }
         return left < 0.5 ? mixed.map(part => Math.min(255, part / (1 - left))) : null;
       }
+      /** What the page starts with, from side to side: a logo in the middle says nothing. */
+      function edges(area) {
+        for (const x of [area.slack * 2, area.page - area.slack * 2, area.page / 2]) {
+          const found = color(x, area.slack);
+          if (found) return found;
+        }
+        // A picture or something that fades: what the page itself says for the browser around it.
+        const said = [...document.querySelectorAll("meta[name=theme-color]")].find(each => !each.media || matchMedia(each.media).matches)?.content;
+        return said && CSS.supports("color", said) ? rgb(said) : null;
+      }
       /** Down to where the color behind the clock is another one: a header can be lower than the corner. */
       function depth(area, shade) {
         const x = (area.left + area.right) / 2;
@@ -470,7 +481,7 @@ public enum PhoneCornerScript {
             isFree = false;
           }
           if (isAtTop) stood = places();
-        } else if (tries > 0 && performance.now() < 8000 && isAtTop) {
+        } else if (!corner.isRow && tries > 0 && performance.now() < 8000 && isAtTop) {
           // It couldn't, but a page that is still being put together gets another row on top, and then it can.
           tries--;
           // (An empty corner says nothing: the header may only be on its way.)
@@ -479,7 +490,7 @@ public enum PhoneCornerScript {
         wake();
         const middle = (here.left + here.right) / 2;
         // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
-        if (isFree) shade = color(middle, here.bottom / 2); else if (isAtTop) shade = color(middle, here.slack);
+        if (isFree) shade = color(middle, here.bottom / 2); else if (isAtTop) shade = corner.isRow ? edges(here) : color(middle, here.slack);
         const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
         if (text !== told) { told = text; tell(news); }
       }

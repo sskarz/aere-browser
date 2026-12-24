@@ -76,13 +76,15 @@ private struct Renaming: ViewModifier {
     @Environment(BrowserModel.self) private var model
 
     func body(content: Content) -> some View {
-        content
-            .alert("Rename", isPresented: Binding { model.renaming != nil } set: { if !$0 { model.renaming = nil } }, presenting: model.renaming) { item in
+        content.background {
+            Color.clear.alert("Rename", isPresented: Binding { model.renaming != nil } set: { if !$0 { model.renaming = nil } }, presenting: model.renaming) { item in
                 TextField("Name", text: $name)
                 Button("Save") { model.browser.change { $0.rename(item.id, to: name) } }
                 Button("Cancel", role: .cancel) {}
             }
-            .onChange(of: model.renaming?.id) { if let item = model.renaming { name = item.shownTitle } }
+            .inkButtons()
+        }
+        .onChange(of: model.renaming?.id) { if let item = model.renaming { name = item.shownTitle } }
     }
 }
 

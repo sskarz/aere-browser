@@ -19,10 +19,18 @@ struct PageShade: View {
 extension View {
     /// From the bottom, in a paper that goes on under the keyboard and the edge of the screen. Some of the page stays free to press.
     func rising(on paper: some View) -> some View {
-        background { paper.clipShape(.rect(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)).ignoresSafeArea(edges: [.bottom, .horizontal]) }
+        background { paper.clipShape(RisingEdge.shape).overlay { RisingEdge() }.ignoresSafeArea(edges: [.bottom, .horizontal]) }
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
+}
+
+/// Dark paper over a dark page needs a line to be seen.
+private struct RisingEdge: View {
+    static let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
+    @Environment(\.colorScheme) private var scheme
+    // (Its other sides are outside the screen.)
+    var body: some View { if scheme == .dark { Self.shape.stroke(Color.ink.opacity(0.22), lineWidth: 1).padding([.horizontal, .bottom], -1) } }
 }
 
 extension View {

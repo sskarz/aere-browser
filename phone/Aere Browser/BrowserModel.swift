@@ -314,8 +314,14 @@ final class BrowserModel {
 
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
     private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
-        let read = sidebar.space.selected, place = page?.place, website = page?.website, opener = read.flatMap { openers[$0] }
+        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }
         let gone = browser.change(work)
+        // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
+        let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
+            guard item.kind == .tab, let website = pages[item.id]?.website ?? sidebar.profile(of: item)?.website else { return nil }
+            let state = if let page = pages[item.id] { page.place } else { browser.store.place(of: item.id, at: item.address, website: website) }
+            return state.map { (item.id, $0, item.address, website) }
+        }
         gone.forEach { forget($0.id) }
         if sidebar.space.selected != read { showSelected() }
         if sidebar.selected == nil, screen == .page { screen = .tabs }
@@ -324,9 +330,9 @@ final class BrowserModel {
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
             guard let self else { return }
             browser.change { $0.putBack(gone) }
-            guard let read, let back = sidebar[read], gone.contains(where: { $0.id == read }) else { return }
+            for place in places where sidebar[place.id] != nil { browser.store.keepPlace(of: place.id, place.state, at: place.address, website: place.website) }
+            guard let read, sidebar[read] != nil, gone.contains(where: { $0.id == read }) else { return }
             openers[read] = opener
-            if let place, let website { browser.store.keepPlace(of: read, place, at: back.address, website: website) }
             show(read)
         }
     }

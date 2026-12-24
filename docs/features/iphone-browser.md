@@ -27,7 +27,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
-"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.
+"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, extensions, an iPad layout.
 On a real iPhone its App ID `com.sanskarthapa.Aere-Browser-iPhone` first has to get iCloud, with the Mac's container, and Push Notifications.
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -65,6 +65,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **The clock follows the page.** iOS draws it for a light or dark phone. When the page is the other way round, an empty window over the app asks for the other
   one (`ClockWindow.swift`), because SwiftUI has no say in it.
 - **Only what Apple documents.** The Mac app uses WebKit calls the App Store doesn't take; nothing here may.
+- **On an iPhone whose clock has the whole top row** the page starts below it, and its first color goes on up behind the clock. The same script says which one, and changes nothing.
+- **A box for a name and password** (routers, office pages) comes only for the site that is open, names it, and says when the way there isn't private. Aere doesn't write the answer down; WebKit has it until the app is closed.
+- **Another app opens only after the person's press and a question**, also when a hidden frame asks for it, as many "Join" buttons do.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 
 ## How it works

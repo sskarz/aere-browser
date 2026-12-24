@@ -65,7 +65,7 @@ final class TabPage: NSObject {
     }
 
     struct Question: Identifiable {
-        enum Kind { case alert, confirm, prompt(String), leave(URL) }
+        enum Kind { case alert, confirm, prompt(String), leave(URL), login(name: String) }
         let id = UUID()
         let kind: Kind
         let title: String
@@ -117,6 +117,9 @@ final class TabPage: NSObject {
     @ObservationIgnored private let tap = UITapGestureRecognizer()
     @ObservationIgnored private var tapped = Date.distantPast
     @ObservationIgnored private var committedHost: String?
+    /// In the box for a name and password, until the site has it.
+    @ObservationIgnored private var typed: (name: String, password: String)?
+    @ObservationIgnored private var lastName = ""
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
 
@@ -277,9 +280,11 @@ final class TabPage: NSObject {
 
     /// What was found out about this page before: it starts below the corner, with that color. Nil: nothing, so its script is asked.
     private var known: Ground?? {
-        guard corner != nil else { return nil }
+        guard let corner else { return nil }
         let url = web.backForwardList.currentItem?.url
-        return Self.files.contains(pageName(of: url)) ? .some(nil) : Self.crowded[crowdedName(of: url)]
+        if Self.files.contains(pageName(of: url)) { return .some(nil) }
+        if let found = Self.crowded[crowdedName(of: url)] { return .some(found) }
+        return corner.isRow ? .some(nil) : nil
     }
 
     /// The new page is there without having said anything. (`isLate`. Otherwise its script has only asked, and says more once the page has drawn something.)
@@ -307,7 +312,7 @@ final class TabPage: NSObject {
 
     fileprivate var cornerForScript: [String: Any]? {
         guard let corner else { return nil }
-        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil)
+        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil, isRow: corner.isRow)
     }
 
     fileprivate func heard(isFree: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
@@ -456,6 +461,11 @@ final class TabPage: NSObject {
         Task { if question?.id == gone { answer(nil) } }
     }
 
+    func logIn(_ name: String, _ password: String) {
+        typed = (name, password)
+        answer("")
+    }
+
     func silence() {
         isSilenced = true
         answer(nil)
@@ -498,6 +508,8 @@ struct PageCorner: Equatable {
     let width: CGFloat
     let height: CGFloat
     let isLeft: Bool
+    /// The clock has the whole row above the page: only the color the page starts with is of interest.
+    var isRow = false
     /// How wide the page is.
     var page: CGFloat = 0
 }
@@ -564,7 +576,7 @@ extension TabPage: WKNavigationDelegate {
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }
         // (No target: a new window. `createWebViewWith` decides about that one.)
-        switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: isTouched(action)) {
+        switch PhonePageRules.answer(for: action.request.url, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
@@ -586,8 +598,12 @@ extension TabPage: WKNavigationDelegate {
         }
     }
 
-    /// The person's own press, or what a script does right after it. (VoiceOver's press is no touch. One "Stay Here" ends the questions there too.)
-    private func isTouched(_ action: WKNavigationAction) -> Bool { action.navigationType == .linkActivated || Date().timeIntervalSince(tapped) < 3 || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+    /// The person's own press, or what a script does right after it, often in a hidden frame. (VoiceOver's press is no touch. One "Stay Here" ends the
+    /// questions there too, but an ad's frame has to wait for a real one.)
+    private func isTouched(_ action: WKNavigationAction) -> Bool {
+        if action.navigationType == .linkActivated || Date().timeIntervalSince(tapped) < 3 { return true }
+        return action.targetFrame?.isMainFrame != false && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
+    }
 
     private func leave(to url: URL) async {
         let words = PhonePageRules.question(for: url, from: web.url)
@@ -607,6 +623,24 @@ extension TabPage: WKNavigationDelegate {
         // A PDF or a picture has no header, and no script runs in it.
         if response.isForMainFrame { isDocument = ["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "text/html") }
         return .allow
+    }
+
+    /// A box for a name and password. "Cancel" shows what the site says then.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard [NSURLAuthenticationMethodDefault, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(space.authenticationMethod), !space.isProxy() else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        let hasFailed = challenge.previousFailureCount > 0
+        guard challenge.previousFailureCount < 3,
+              let words = PhonePageRules.login(scheme: space.protocol, host: space.host, port: space.port, page: web.url, hasFailed: hasFailed) else { return completionHandler(.useCredential, nil) }
+        Task {
+            guard await ask(.login(name: hasFailed ? lastName : ""), title: words.title, text: words.detail) != nil, let typed else { return completionHandler(.useCredential, nil) }
+            self.typed = nil
+            lastName = typed.name
+            // Until the app is closed. Aere doesn't write it down.
+            completionHandler(.useCredential, URLCredential(user: typed.name, password: typed.password, persistence: .forSession))
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -687,7 +721,7 @@ extension TabPage {
 
 extension TabPage: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isMainFrame: true, isTouched: isTouched(action)) {
+        switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isTouched: isTouched(action)) {
         case .load: return model?.makePage(for: configuration, from: self)?.web
         case .refuse: return nil
         case .ask(let url):
@@ -717,7 +751,7 @@ extension TabPage: WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor @Sendable (UIContextMenuConfiguration?) -> Void) {
-        guard let url = element.linkURL, PhonePageRules.answer(for: url, isMainFrame: true, isTouched: false) == .load else { return completionHandler(nil) }
+        guard let url = element.linkURL, PhonePageRules.answer(for: url, isTouched: false) == .load else { return completionHandler(nil) }
         completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggested in
             let open = UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in self?.model?.open(url, behind: true) }
             return UIMenu(children: [open] + suggested)

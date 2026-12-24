@@ -71,8 +71,8 @@ private struct OpenPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
 
-    /// What is behind it, where it has only a corner.
-    private var shade: TabPage.Ground? { room.row == nil ? nil : page.isCornerFree ? page.cornerGround : page.isAtTop ? page.topGround : nil }
+    /// What is behind it.
+    private var shade: TabPage.Ground? { room.row != nil && page.isCornerFree ? page.cornerGround : page.isAtTop ? page.topGround : nil }
 
     /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {
@@ -81,11 +81,17 @@ private struct OpenPage: View {
         return isDark ? .lightContent : .darkContent
     }
 
+    /// Nil: there is no clock over the page.
+    private func corner(isMirrored: Bool) -> PageCorner? {
+        guard let row = room.row else { return room.safe.top > 0 ? PageCorner(width: 0, height: room.safe.top, isLeft: false, isRow: true) : nil }
+        return row.taken > 0 ? PageCorner(width: row.taken, height: row.height, isLeft: row.isLeading != isMirrored) : nil
+    }
+
     var body: some View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
-                  corner: room.row.flatMap { $0.taken > 0 ? PageCorner(width: $0.taken, height: $0.height, isLeft: $0.isLeading != isMirrored) : nil })
+                  corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
@@ -184,10 +190,11 @@ private struct ProblemView: View {
 private struct Questions: ViewModifier {
     let page: TabPage
     @State private var text = ""
+    @State private var password = ""
 
     func body(content: Content) -> some View {
-        content
-            .alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
+        content.background {
+            Color.clear.alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
                 if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence() } }
                 switch question.kind {
                 case .alert: Button("OK") { page.answer("") }
@@ -201,10 +208,28 @@ private struct Questions: ViewModifier {
                 case .leave:
                     Button("Open") { page.answer("") }
                     Button("Stay Here", role: .cancel) { page.answer(nil) }
+                case .login:
+                    TextField("Name", text: $text).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Password", text: $password).textContentType(.password)
+                    Button("Log In") { page.logIn(text, password) }
+                    Button("Cancel", role: .cancel) { page.answer(nil) }
                 }
             } message: { Text($0.text) }
-            .onChange(of: page.question?.id) { if case .prompt(let given) = page.question?.kind { text = given } }
+            .inkButtons()
+        }
+        .onChange(of: page.question?.id) {
+            password = ""
+            switch page.question?.kind {
+            case .prompt(let given), .login(let given): text = given
+            default: break
+            }
+        }
     }
+}
+
+extension View {
+    /// For what has a box on it: red letters are hard to read on its glass.
+    func inkButtons() -> some View { tint(.ink) }
 }
 
 struct FileSheet: View {
