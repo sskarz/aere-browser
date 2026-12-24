@@ -113,13 +113,4 @@ public nonisolated enum PhonePageRules {
         default: return Problem(title: "\(host) didn\u{2019}t open", detail: "Something went wrong on the way.")
         }
     }
-
-    // MARK: A page for an agent
-
-    /// What goes to the Mac: the person's words, then the address. Never the page's title or text, which the page wrote and an agent might follow.
-    public static func handOff(_ words: String, page: URL?) -> String? {
-        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty, let page, let address = SharedSpaceText.address(page.absoluteString) else { return nil }
-        return "\(words)\n\nThe page: \(address.absoluteString)"
-    }
 }

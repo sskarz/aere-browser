@@ -1,6 +1,6 @@
 //
 //  Panes.swift
-//  Aere Agents
+//  Aere Browser and Aere Agents (iPhone)
 //
 //  (iPhone Duo, 2026-12-23) An open iPhone Duo has room for the list and what was picked from it (docs/features/iphone-app.md, "iPhone Duo").
 //

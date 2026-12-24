@@ -1,8 +1,8 @@
 //
 //  TabPage.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) One tab's web page: WebKit, and what it asks of the app. Only what Apple documents, so that the App Store takes it.
+//  One tab's web page: WebKit, and what it asks of the app. Only what Apple documents, so that the App Store takes it.
 //
 
 import AereBrowserKit

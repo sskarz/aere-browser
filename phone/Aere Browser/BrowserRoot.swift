@@ -1,39 +1,34 @@
 //
 //  BrowserRoot.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) The browser, and the agents in its place when the person goes there. Both stay as they were left.
+//  Everything the browser shows, and what the app does when it comes and goes.
 //
 
 import AereBrowserKit
-import AerePhoneKit
 import Foundation
 import SwiftUI
 
-struct BrowserRoot<Agents: View>: View {
-    @ViewBuilder let agents: Agents
+struct BrowserRoot: View {
     @State private var model = BrowserModel.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        ZStack {
-            if model.isShowingAgents { agents.transition(.opacity) } else { BrowserView().transition(.opacity) }
-        }
-        .environment(model)
-        .withoutSideBar()
-        .findsHomeRoom()
-        .findsClockCorner()
-        .motion(value: model.isShowingAgents)
-        // A Mac changed something, or the person did. Also while the agents are on screen.
-        .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
-        .onChange(of: model.sidebar.spaces) { model.tidyPages() }
-        .onChange(of: phase, initial: true) { _, phase in
-            switch phase {
-            case .active: model.wake()
-            case .background: model.leave()
-            default: break
+        BrowserView()
+            .environment(model)
+            .withoutSideBar()
+            .findsHomeRoom()
+            .findsClockCorner()
+            // A Mac changed something, or the person did.
+            .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
+            .onChange(of: model.sidebar.spaces) { model.tidyPages() }
+            .onChange(of: phase, initial: true) { _, phase in
+                switch phase {
+                case .active: model.wake()
+                case .background: model.leave()
+                default: break
+                }
             }
-        }
     }
 }
 
@@ -56,10 +51,9 @@ private struct BrowserView: View {
         }
         .modifier(Renaming())
         .sheet(item: $model.file) { FileSheet(file: $0.url).fontDesign(.rounded).tint(.signal) }
-        .sheet(item: $model.sheet, onDismiss: { model.afterSheet?(); model.afterSheet = nil }) { sheet in
+        .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
-                case .hand: HandScreen()
                 case .settings: BrowserSettings()
                 case .history: HistoryScreen()
                 case .join: JoinScreen()
@@ -154,15 +148,4 @@ struct SiteMark: View {
             .frame(width: side, height: side).background(paper, in: .rect(cornerRadius: side * 0.32, style: .continuous))
             .accessibilityHidden(true)
     }
-}
-
-extension View {
-    /// Screens fade over quickly, and not at all for people who asked for less motion.
-    func motion(value: some Equatable) -> some View { modifier(Motion(value: value)) }
-}
-
-private struct Motion<Value: Equatable>: ViewModifier {
-    let value: Value
-    @Environment(\.accessibilityReduceMotion) private var isReduced
-    func body(content: Content) -> some View { content.animation(isReduced ? nil : .snappy(duration: 0.2), value: value) }
 }

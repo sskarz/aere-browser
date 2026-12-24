@@ -1,12 +1,11 @@
 //
 //  SearchScreen.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) Where to? Over the page, with the best answer right above the field and the keyboard.
+//  Where to? Over the page, with the best answer right above the field and the keyboard.
 //
 
 import AereBrowserKit
-import AerePhoneKit
 import Foundation
 import SwiftUI
 

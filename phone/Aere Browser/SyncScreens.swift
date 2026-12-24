@@ -1,12 +1,11 @@
 //
 //  SyncScreens.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) The Mac's Spaces on the phone: found in the person's iCloud, joined by a press.
+//  The Mac's Spaces on the phone: found in the person's iCloud, joined by a press.
 //
 
 import AereBrowserKit
-import AerePhoneKit
 import Foundation
 import SwiftUI
 

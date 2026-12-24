@@ -1,8 +1,8 @@
 //
 //  ClockWindow.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) A page runs on behind the clock, and a light page on a dark phone needs a dark clock. iOS asks the topmost window how to
+//  A page runs on behind the clock, and a light page on a dark phone needs a dark clock. iOS asks the topmost window how to
 //  draw it, and SwiftUI's own always answers "as the phone is". So this one lies over it, empty, only while the page is the other way round.
 //
 

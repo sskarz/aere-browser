@@ -1,13 +1,12 @@
 //
 //  TabsScreen.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) The Mac's sidebar, coming up over the page or beside it on an open iPhone Duo: Favorites, pinned tabs, Today, and at the
-//  bottom the Space, the other Spaces, the agents and a new tab.
+//  The Mac's sidebar, coming up over the page or beside it on an open iPhone Duo: Favorites, pinned tabs, Today, and at the
+//  bottom the Space, the other Spaces and a new tab.
 //
 
 import AereBrowserKit
-import AerePhoneKit
 import Foundation
 import SwiftUI
 
@@ -258,13 +257,12 @@ struct TabActions: View {
     }
 }
 
-/// The Space, the other Spaces, the agents and a new tab. The Space's name has the few things that are needed once a month.
+/// The Space, the other Spaces and a new tab. The Space's name has the few things that are needed once a month.
 private struct SpaceRow: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(AppModel.self) private var agents
 
     var body: some View {
-        let sidebar = model.sidebar, needs = agents.shown.needs.count, others = sidebar.spaces.filter { $0.id != sidebar.current }
+        let sidebar = model.sidebar, others = sidebar.spaces.filter { $0.id != sidebar.current }
         HStack(spacing: 0) {
             Menu {
                 Picker("Space", selection: Binding { sidebar.current } set: { model.go(to: $0) }) { ForEach(sidebar.spaces) { Text($0.name).tag($0.id) } }.pickerStyle(.inline)
@@ -294,10 +292,6 @@ private struct SpaceRow: View {
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             // A long name leaves one of them to see: beside the page there is no room for more.
             .frame(minWidth: CGFloat(min(others.count, 1)) * 36)
-            Button { model.isShowingAgents = true } label: { BarMark(symbol: "cursorarrow").overlay(alignment: .topTrailing) { if needs > 0 { NeedDot().padding(9) } } }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Agents")
-                .accessibilityValue(needs == 0 ? "" : needs == 1 ? "1 needs you" : "\(needs) need you")
             Button { model.newTab() } label: {
                 Image(systemName: "plus").font(.body.bold()).foregroundStyle(Color.card).frame(width: 44, height: 44).background(Color.ink, in: .circle).contentShape(.circle)
             }

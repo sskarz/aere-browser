@@ -405,7 +405,7 @@ final class RemoteGuideLinkBox: FlippedDrawnView, SettingsMeasured {
 
 /// (iPhone) The setup link as a picture for the phone's camera. Black on white in dark mode too: cameras want that.
 final class RemoteGuideQR: FlippedDrawnView, SettingsMeasured {
-    private let note = SettingsText.note("Or scan this with Aere on your iPhone.")
+    private let note = SettingsText.note("Or scan this with Aere Agents on your iPhone.")
     private var modules: CGImage?
     private var link: String?
     private static let side: CGFloat = 190

@@ -1,13 +1,12 @@
 //
 //  PageScreen.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) A web page on the whole screen: behind the clock, behind the bar, from edge to edge. While the person reads down, only
+//  A web page on the whole screen: behind the clock, behind the bar, from edge to edge. While the person reads down, only
 //  the site's name is left of the bar (`PhoneReading`).
 //
 
 import AereBrowserKit
-import AerePhoneKit
 import Foundation
 import SwiftUI
 import UIKit
@@ -255,7 +254,6 @@ struct NoteView: View {
 private struct PageBar: View {
     let page: TabPage
     @Environment(BrowserModel.self) private var model
-    @Environment(AppModel.self) private var agents
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -266,10 +264,9 @@ private struct PageBar: View {
                     .transition(.opacity)
             } else {
                 HStack(spacing: 0) {
-                    Button { model.pressTabs() } label: { TabsMark(url: page.url, needsYou: !agents.shown.needs.isEmpty) }
+                    Button { model.pressTabs() } label: { TabsMark(url: page.url) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(model.tabsName)
-                        .accessibilityValue(agents.shown.needs.isEmpty ? "" : "An agent needs you")
                     Button { model.search() } label: {
                         PageAddress(page: page).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: Floating.height).contentShape(.rect)
                     }
@@ -335,7 +332,6 @@ private struct LoadingLine: View {
 /// The site's letter on the Space's color: what is open, and the way to the rest.
 struct TabsMark: View {
     let url: URL?
-    var needsYou = false
     @Environment(BrowserModel.self) private var model
     @Environment(\.colorScheme) private var scheme
 
@@ -345,7 +341,6 @@ struct TabsMark: View {
             .frame(width: 26, height: 26)
             .background { SpacePaper(look: look).clipShape(.rect(cornerRadius: 8, style: .continuous)) }
             .environment(\.colorScheme, isDark ? .dark : .light)
-            .overlay(alignment: .topTrailing) { if needsYou { NeedDot().offset(x: 3, y: -3) } }
             .frame(width: 48, height: Floating.height)
             .contentShape(.rect)
     }
@@ -363,7 +358,6 @@ struct PageActions: View {
             if let url = page.url { ShareLink(item: url) }
         }
         .controlGroupStyle(.compactMenu)
-        Button("Hand to an Agent", systemImage: "cursorarrow") { model.sheet = .hand }
         if let url = page.url { Button("Copy Address", systemImage: "link") { UIPasteboard.general.url = url; model.say("Address copied") } }
         if let item = model.sidebar[page.id] {
             if item.section == .today { Button("Pin", systemImage: "pin") { model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
