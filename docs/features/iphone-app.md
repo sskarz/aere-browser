@@ -1,7 +1,9 @@
-# Aere Agents: the iPhone app (2026-12-23)
+# The iPhone app (2026-12-23)
 
-The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. Only the agents: no
-browser, no tabs. The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
+Its name on the Home Screen is **Aere Browser** (Sanskar, 2026-12-23: the keyboard app is called Aere already). In the code it is still `Aere Agents`.
+
+The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. (The app has a
+[browser](iphone-browser.md) too, which is what opens first.) The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
 
 **State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`
@@ -19,6 +21,29 @@ until the app is on TestFlight. Alerts are written, but have never reached a rea
 | Set up (`SetUpScreen`) | Scan the code on the Mac, or paste its setup link; six digits; Allow on the Mac |
 
 "Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
+
+## iPhone Duo
+
+An iPhone Duo shows one page at a time while it is closed. Open, the list of Macs stands beside the project or chat, and the browser's tabs
+beside the web page when the person asks for them (`Panes`). The rules, for every new page too:
+
+- **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
+  side gets the same two panes.
+- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
+  list for both. A view that exists only in one of the two forgets what was written in it.
+- **No strip of buttons beside the page.** Closed, and open on its side, iOS would put an app's buttons one below the other there, which costs the page a sixth of its width.
+  `withoutSideBar` turns that off for the browser and the agents, on each page of a `NavigationStack` too, since iOS asks the topmost. Everything to press is in a `FloatingBar` (Look.swift).
+  Sheets keep iOS's own way.
+- **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
+  menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
+- **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.
+- A page without a bar at the top loses iOS's swipe back. `SwipeBack` (Panes.swift) on every page of the stack turns it on again.
+- The app turns with the phone: locked to portrait, iOS only scales it up on the inner display.
+
+What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. Apple's own pages:
+[design](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo),
+[code](https://developer.apple.com/documentation/technologyoverviews/preparing-your-app-for-iphone-duo),
+[bars](https://developer.apple.com/documentation/technologyoverviews/adjusting-bar-behavior-on-iphone-duo).
 
 ## What a phone may do
 

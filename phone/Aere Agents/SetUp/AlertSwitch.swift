@@ -79,7 +79,7 @@ struct AlertOffer: View {
             }
             .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .paperCard(.line)
+            .paperCard()
         }
     }
 }

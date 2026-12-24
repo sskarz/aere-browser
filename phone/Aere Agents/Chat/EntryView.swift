@@ -49,8 +49,7 @@ struct Bubble: View {
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
-        .background(Color.card, in: shape)
-        .overlay { shape.strokeBorder(Color.ink, lineWidth: 1.8) }
+        .background(Color.line.opacity(0.7), in: shape)
         .padding(.leading, 50)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -75,12 +74,14 @@ private struct ActivityView: View {
 
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
     private var isRunning: Bool { entry.activity?.isRunning ?? false }
+    /// Nothing of it worked, or the person said no: no check mark then.
+    private var isFailed: Bool { !tools.isEmpty && tools.allSatisfy { $0.status == "failed" } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.snappy) { isOpen.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if isRunning { ProgressView().controlSize(.mini) } else { Image(systemName: "checkmark").font(.caption.bold()).accessibilityHidden(true) }
+                    if isRunning { ProgressView().controlSize(.mini).alignmentGuide(.firstTextBaseline) { $0[.bottom] } } else { Image(systemName: isFailed ? "xmark" : "checkmark").font(.caption.bold()).accessibilityHidden(true) }
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2)
                     if !tools.isEmpty { Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(isOpen ? 90 : 0)).accessibilityHidden(true) }
                 }

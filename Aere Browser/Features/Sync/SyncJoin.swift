@@ -39,7 +39,7 @@ nonisolated enum SyncJoin {
             return record.syncID
         }
         func text(_ value: String?) -> String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        func address(_ value: String?) -> String? { value.flatMap(URL.init(string:)).map(Workspace.importKey) }
+        func address(_ value: String?) -> String? { value.flatMap(URL.init(string:)).map(PinnedHome.key) }
 
         // The same id: this Mac was here before, or it is a setting.
         for entity in entities {

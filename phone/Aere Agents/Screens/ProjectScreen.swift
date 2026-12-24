@@ -22,40 +22,22 @@ struct ProjectScreen: View {
             Group {
                 switch tab {
                 case .chat: ChatView(link: link, project: project, chat: found.coordinator?.id, placeholder: "Message the coordinator")
-                case .threads: ThreadsList(link: link, project: found)
+                case .threads: ThreadsList(link: link, project: found) { tab = .chat }
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("Show", selection: $tab) {
-                    Text("Chat").tag(Tab.chat)
-                    Text(found.threads.isEmpty ? "Threads" : "Threads, \(found.threads.count)").tag(Tab.threads)
+                TitleLine(title: found.name, place: tab == .threads ? "threads" : link.name) {
+                    if tab == .chat, let lead = found.coordinator?.id { StopButton(link: link, chat: lead) }
+                    if tab == .threads { Button("Chat") { tab = .chat } } else if !found.threads.isEmpty {
+                        Button(found.threads.count == 1 ? "1 Thread" : "\(found.threads.count) Threads") { tab = .threads }
+                    }
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(Color.paper)
             }
-            .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(found.name)
-            .toolbar {
-                ToolbarItem(placement: .principal) { PageTitle(title: found.name, line: "On \(link.name)") }
-                if tab == .chat, let lead = found.coordinator?.id { ToolbarItem(placement: .topBarTrailing) { StopButton(link: link, chat: lead) } }
-            }
+            .toolbar(.hidden, for: .navigationBar)
         } else {
             GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
         }
-    }
-}
-
-struct PageTitle: View {
-    let title: String
-    let line: String
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(title).font(.system(.headline, design: .serif, weight: .bold)).italic().lineLimit(1)
-            Text(line).font(.caption.weight(.semibold)).soft().lineLimit(1)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -88,6 +70,7 @@ struct StopButton: View {
 private struct ThreadsList: View {
     let link: PhoneLink
     let project: RemoteProject
+    let toChat: () -> Void
     @State private var showsResolved = false
 
     private static let groups = [("needsYou", "Needs you"), ("review", "Ready for review"), ("working", "Working"), ("idle", "Idle")]
@@ -103,8 +86,11 @@ private struct ThreadsList: View {
                     DisclosureGroup(isExpanded: $showsResolved) { ForEach(resolved) { row($0) } } label: { Text("Resolved, \(resolved.count)").font(.small).soft() }.padding(.top, 14)
                 }
             }
-            .padding(18)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
         }
+        // The bar's Back leads out of the project: from here that is one page too far.
+        .safeAreaInset(edge: .bottom, spacing: 0) { FloatingBar { Button { toChat() } label: { BarMark(symbol: "chevron.left") }.buttonStyle(.plain).accessibilityLabel("Back to the chat"); Spacer() } }
         .onPaper()
     }
 
