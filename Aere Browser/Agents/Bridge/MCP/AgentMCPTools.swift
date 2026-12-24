@@ -54,10 +54,11 @@ nonisolated enum AgentMCPTools {
         [
             [
                 "name": scriptTool,
-                "description": "Run JavaScript whose aere.* calls are Aere's commands, in order, in your browser session: "
+                "description": "Run JavaScript whose aere.* calls are Aere's commands, in order: "
                     + "aere.navigate(url), aere.read() (the whole page), aere.read(\"main\"), aere.rows() (a table or CSV as objects), "
                     + "aere.click(ref), aere.type(ref, text, {submit: true}), aere.fill({ref: value}) (lists and checkboxes too), "
-                    + "aere.find(words), aere.wait(\"text\", \"Done\"), … A ref or a name: "
+                    + "aere.find(words), aere.wait(\"text\", \"Done\"), aere.drag(ref, onto, {after: true}), … A ref, or "
+                    + "a name, which outlasts a reload or redraw: "
                     + "aere.click('button \"Edit\" in \"Order 7\"'). Calls return text and throw on failure. Only what you "
                     + "print() or return comes back.",
                 "inputSchema": ["type": "object",

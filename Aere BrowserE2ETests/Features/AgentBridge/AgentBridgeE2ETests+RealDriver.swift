@@ -626,7 +626,7 @@ extension AgentBridgeE2ETests {
     /// fails says what it had already done.
     func testScriptsWorkWithTheWholePage() async throws {
         fixtureServer.registerRoute("/bridge/invoices") { _ in
-            let rows = (1...40).map { "<tr><td>INV-\($0)</td><td>\($0 % 4 == 0 ? "Late" : "Paid")</td></tr>" }.joined()
+            let rows = (1...400).map { "<tr><td>INV-\($0)</td><td>\($0 % 4 == 0 ? "Late" : "Paid")</td></tr>" }.joined()
             return .html("""
             <!doctype html><html><head><title>Invoices</title></head><body><main><h1>Invoices</h1>
             <table><tr><th>Number</th><th>Status</th></tr>\(rows)</table><button onclick="this.textContent = 'Sent'">Remind</button></main></body></html>
@@ -646,8 +646,8 @@ extension AgentBridgeE2ETests {
         print("Page: " + page);
         """])
         XCTAssertEqual(ran.code, 0, ran.stderr)
-        XCTAssertTrue(ran.stdout.contains("late in the page 10") && ran.stdout.contains("late rows 10 INV-40"), ran.stdout)
-        XCTAssertTrue(ran.stdout.contains("40 items, showing 8") || ran.stdout.contains("(more: L"), "printed as it is: short\n\(ran.stdout)")
+        XCTAssertTrue(ran.stdout.contains("late in the page 100") && ran.stdout.contains("late rows 100 INV-40"), ran.stdout)
+        XCTAssertTrue(ran.stdout.contains("401 items, showing 8 (more: L"), "printed as it is: short\n\(ran.stdout)")
         XCTAssertFalse(ran.stdout.contains("INV-39"), ran.stdout)
         XCTAssertEqual(ran.stdout.components(separatedBy: "<untrusted nonce=").count, 2, "one fence around all of it\n\(ran.stdout)")
 
