@@ -91,6 +91,11 @@ final class TabPage: NSObject {
     @ObservationIgnored private var isOnItsWay = false
     @ObservationIgnored private var failed: URL?
     @ObservationIgnored private var hasCrashed = false
+    /// It comes back as it was left, and isn't there yet.
+    @ObservationIgnored private var isRestoring = false
+    /// The page on its way has no place of its own to begin at: no `#section`, not Back or Reload.
+    @ObservationIgnored private var startsAtTop = false
+    @ObservationIgnored private var holdsTopUntil = Date.distantPast
     @ObservationIgnored private var lastCrash = Date.distantPast
     @ObservationIgnored private var visited: URL?
     /// How often this page asked, since a page of another site was here.
@@ -197,6 +202,7 @@ final class TabPage: NSObject {
         scroll.verticalScrollIndicatorInsets = insets
         if isAtTop, old.top != insets.top {
             scroll.contentOffset.y = -insets.top
+            if startsAtTop { holdsTopUntil = Date(timeIntervalSinceNow: 4) }
             // A page that is still loading can put itself in between once more.
             for delay in [0.05, 0.4] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak scroll] in
@@ -324,12 +330,14 @@ final class TabPage: NSObject {
     /// As it was left, with what is behind Back.
     func restore(_ state: Any, at address: URL?) {
         url = address
+        isRestoring = true
         web.interactionState = state
     }
 
     private func go(to url: URL) {
         problem = nil
         failed = nil
+        isRestoring = false
         isOnItsWay = true
         self.url = url
         web.load(URLRequest(url: url))
@@ -461,6 +469,13 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
 
 extension TabPage: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scroll: UIScrollView) {
+        // When the room above a page goes while it is still growing, WebKit scrolls it on once, by hundreds of points (Amazon on an open iPhone Duo, iOS 27.3).
+        if scroll.isTracking || scroll.isDecelerating { holdsTopUntil = .distantPast }
+        if scroll.contentOffset.y > -scroll.contentInset.top + 1, Date() < holdsTopUntil {
+            holdsTopUntil = .distantPast
+            scroll.contentOffset.y = -scroll.contentInset.top
+            return
+        }
         let isUp = scroll.contentOffset.y < -scroll.contentInset.top / 2 + 1
         if isAtTop != isUp { isAtTop = isUp }
         // Who can't see the page finds the bar where it always is.
@@ -476,6 +491,9 @@ extension TabPage: UIScrollViewDelegate {
 extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.shouldPerformDownload { return (.download, preferences) }
+        if action.targetFrame?.isMainFrame == true {
+            startsAtTop = !isRestoring && ![.backForward, .reload].contains(action.navigationType) && action.request.url?.fragment() == nil
+        }
         // (No target: a new window. `createWebViewWith` decides about that one.)
         switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: action.navigationType == .linkActivated) {
         case .load:
@@ -519,6 +537,8 @@ extension TabPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         isOnItsWay = false
+        isRestoring = false
+        holdsTopUntil = .distantPast
         failed = nil
         problem = nil
         let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
