@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.48)</title>
+            <pubDate>Thu, 24 Dec 2026 15:07:39 +0000</pubDate>
+            <sparkle:version>1187</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.48</link>
+            <description sparkle:format="markdown"><![CDATA[Connect your Macs with one press, keep your Spaces the same on all of them with Sync, and see Aere move smoothly instead of popping.
+
+Every agent chat gets the project page's calmer look, and Arc's Spaces and Favorites come over even without the Arc app.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.48/Aere-Browser-1.0.0-1187.dmg" length="38277755" type="application/octet-stream" sparkle:edSignature="UD4wnsCQZVQzPf6/NVhu8KiO3oKyZ+vdf3s8oM8359vU/v9O2ecks0ueK220QFvovui+L4e3AyPz8UTyxcLtCQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.47)</title>
             <pubDate>Thu, 24 Dec 2026 04:12:49 +0000</pubDate>
             <sparkle:version>1182</sparkle:version>
@@ -104,17 +117,6 @@ With Your Machines, agents can keep working while Aere is closed, and another Ma
             <description sparkle:format="markdown"><![CDATA[Cue, experimental voice control (Settings ▸ AI ▸ Experimental); Group Tabs ties your tabs with ink threads as it works; let an agent use one of your tabs from the sidebar's right-click menu; agent chats scroll over long tables again; a cleaner floating sidebar.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.39/Aere-Browser-1.0.0-984.dmg" length="29013772" type="application/octet-stream" sparkle:edSignature="uWXs3PSzPu9CjTfSKdeGbrvrzfQRjDZHOPUITtnehcx4vHhrUfphQrNVdDe6C26OaH/30tsuHJsIJA96FXNCBg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.38)</title>
-            <pubDate>Fri, 18 Dec 2026 19:22:06 +0000</pubDate>
-            <sparkle:version>978</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.38</link>
-            <description sparkle:format="markdown"><![CDATA[Tabs you aren't using now sleep sooner, with a new choice in Settings ▸ Browsing ("Put unused tabs to sleep"); silent videos no longer keep hidden tabs awake; Antigravity plan limits in the usage meter; a tidier agent card; the project coordinator can resolve and reopen threads.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.38/Aere-Browser-1.0.0-978.dmg" length="28620011" type="application/octet-stream" sparkle:edSignature="hZaVrMzumv0EpkF+QEr4hHfmptpDFfoKGeTXvfeiPBu1gLTgXJspqL0MK1MOLhgkbKS0oipatf4oHnndmxr7Bw=="/>
         </item>
     </channel>
 </rss>
