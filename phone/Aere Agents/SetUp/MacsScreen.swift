@@ -45,8 +45,9 @@ struct MacsScreen: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             // (Behind it, so that only the question's button is in ink.)
             .background {
-                Color.clear.confirmationDialog("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { link in
+                Color.clear.alert("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { link in
                     Button("Remove") { app.path = []; Alerts.shared.forget(link); app.macs.remove(link) }
+                    Button("Cancel", role: .cancel) {}
                 } message: { _ in Text("Nothing on the Mac is deleted. It still lists this iPhone under Your Machines until you take it off there. To use it from here again, connect it again.") }
                     .inkQuestion()
             }
