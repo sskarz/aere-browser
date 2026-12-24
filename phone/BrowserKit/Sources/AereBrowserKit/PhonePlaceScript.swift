@@ -9,7 +9,7 @@
 import Foundation
 
 public enum PhonePlaceScript {
-    /// The app calls `aerePlace.turned()` when the page got another width, also for pages made for one width, which are only drawn larger then.
+    /// The app calls `aerePlace.turned()` when the page got another width, also for pages made for one width, which are only drawn larger then. `aerePlace.stop()`: the person went elsewhere without touching the page.
     public static let source = #"""
     (() => {
       if (typeof window.aerePlace?.turned === "function") return;
@@ -17,7 +17,7 @@ public enum PhonePlaceScript {
       let kept = null;
       /** It is from before the page got another width. So it stays until the person goes on: folded back, the page is exactly where it was. */
       let isOld = false;
-      let width = 0, turnedAt = -Infinity, isTouched = false, timer = 0, puts = [];
+      let width = 0, turnedAt = -Infinity, isTouched = false, timer = 0, puts = [], left = 0;
 
       const pageWidth = () => document.documentElement?.clientWidth ?? 0;
 
@@ -63,10 +63,10 @@ public enum PhonePlaceScript {
       function put() {
         if (isTouched) return;
         const now = place();
-        if (now === null) return;
         // (A screen that got lower has it higher up.)
-        const way = now - Math.min(kept.top, innerHeight * 0.6);
+        const way = now === null ? 0 : now - Math.min(kept.top, innerHeight * 0.6);
         if (Math.abs(way) > 1) window.scrollBy({ top: way, behavior: "instant" });
+        left = window.scrollY;
       }
       function turned() {
         width = pageWidth();
@@ -74,17 +74,26 @@ public enum PhonePlaceScript {
         isTouched = false;
         isOld = true;
         clearTimeout(timer);
+        timer = 0;
         puts.forEach(clearTimeout);
         put();
         // Pictures and headers find their new size a little later.
         puts = [50, 200, 500, 1000].map(delay => setTimeout(put, delay));
+        // Something else than the finger moved the page meanwhile (VoiceOver, a press on the clock): that is the place now.
+        puts.push(setTimeout(() => { if (!isTouched && Math.abs(window.scrollY - left) > 2) keepSoon(); }, 1500));
       }
       function keepSoon() {
-        clearTimeout(timer);
-        timer = setTimeout(() => { kept = find(); isOld = false; }, 150);
+        // (Also while the page still rolls: folded then, it is a moment behind, not back where the finger began.)
+        if (!timer) timer = setTimeout(() => {
+          timer = 0;
+          // (Folded in between, and nobody has said so yet: what is near the top now is already another line.)
+          if (pageWidth() !== width) return turned();
+          kept = find();
+          isOld = false;
+        }, 100);
       }
 
-      window.aerePlace = { turned };
+      window.aerePlace = { turned, stop: () => { isTouched = true; } };
       addEventListener("resize", () => {
         // (Not when only the bar or the keyboard came: the width is the same.)
         if (pageWidth() !== width) turned();
@@ -93,7 +102,7 @@ public enum PhonePlaceScript {
         // Right after it was folded, the page moves by itself.
         if (isTouched || performance.now() - turnedAt > 1500) keepSoon();
       }, { passive: true });
-      for (const name of ["touchstart", "wheel", "keydown"]) addEventListener(name, event => { if (event.isTrusted) isTouched = true; }, { capture: true, passive: true });
+      for (const name of ["touchstart", "touchmove", "wheel", "keydown"]) addEventListener(name, event => { if (event.isTrusted) isTouched = true; }, { capture: true, passive: true });
       // Back to a page that was only put aside: the phone may have been folded since.
       addEventListener("pageshow", event => { if (event.persisted && pageWidth() !== width) turned(); });
       function begin() {

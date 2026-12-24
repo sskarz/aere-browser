@@ -234,7 +234,7 @@ final class BrowserModel {
     func address(of item: PhoneItem) -> URL? { failedAddress(of: item) ?? item.address }
     /// (Without a connection its own address doesn't open either: that one keeps its name.)
     private func failedAddress(of item: PhoneItem) -> URL? {
-        guard item.name == nil, let page = pages[item.id], page.problem != nil, let url = page.url, url != item.address, !PhonePageRules.shownHost(url).isEmpty else { return nil }
+        guard item.name == nil, let page = pages[item.id], page.problem != nil, let url = page.url, !PhonePageRules.isSamePage(url, item.address), !PhonePageRules.shownHost(url).isEmpty else { return nil }
         return url
     }
 

@@ -557,6 +557,12 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
 // MARK: - Reading
 
 extension TabPage: UIScrollViewDelegate {
+    /// The clock was pressed.
+    func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
+        web.callAsyncJavaScript("window.aerePlace?.stop()", in: nil, in: .corner)
+        return true
+    }
+
     func scrollViewDidScroll(_ scroll: UIScrollView) {
         // When the room above a page goes while it is still growing, WebKit scrolls it on once, by hundreds of points (Amazon on an open iPhone Duo, iOS 27.3).
         if scroll.isTracking || scroll.isDecelerating { holdsTopUntil = .distantPast; nudgedUntil = .distantPast }

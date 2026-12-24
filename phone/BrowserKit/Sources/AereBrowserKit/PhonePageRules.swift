@@ -87,6 +87,14 @@ public nonisolated enum PhonePageRules {
         let all: Double = 0.2126 * light(red) + 0.7152 * light(green) + 0.0722 * light(blue)
         return all < 0.179
     }
+    /// (WebKit writes an address with a slash at its end that was kept without one.)
+    public static func isSamePage(_ one: URL?, _ other: URL?) -> Bool {
+        func plain(_ url: URL?) -> String {
+            let text = (url?.absoluteString ?? "").prefix { $0 != "#" }
+            return String(text.hasSuffix("/") ? text.dropLast() : text)
+        }
+        return plain(one) == plain(other)
+    }
     public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
     public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }
