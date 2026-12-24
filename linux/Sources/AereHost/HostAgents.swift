@@ -54,6 +54,7 @@ final class HostAgents {
     private(set) var ready: [Ready] = []
     private var looking: Task<Void, Never>?
     private var lookedAt = Date.distantPast
+    private(set) var hasLooked = false
     private var installing: Task<String?, Never>?
 
     /// (Tests) The agents instead of the machine's own.
@@ -66,12 +67,14 @@ final class HostAgents {
         let task = Task {
             if let override { ready = override; return }
             environment = await Self.loginEnvironment() ?? environment
+            HostGit.environment = environment
             ready = Self.found(in: environment)
         }
         looking = task
         await task.value
         looking = nil
         lookedAt = Date()
+        hasLooked = true
     }
 
     /// `$SHELL -l -i -c`, as the person's terminal has it, without the shell's own bookkeeping.

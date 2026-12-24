@@ -25,6 +25,13 @@ final class Machine {
         if keepsSessions { environment["STAND_IN_STORE"] = "yes" }
     }
 
+    /// The program ends and is there again.
+    func restart(now: Bool = false) {
+        _ = run(["stop"] + (now ? ["--now"] : []))
+        usleep(500_000)
+        _ = run(["start"])
+    }
+
     func end() {
         _ = run(["stop", "--now"])
         sleep(1)

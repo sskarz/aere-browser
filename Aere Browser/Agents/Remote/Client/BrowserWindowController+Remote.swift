@@ -187,7 +187,7 @@ extension BrowserWindowController {
             case .on: ""
             case .connecting(let isAgain): isAgain ? "connecting again\u{2026}" : "connecting\u{2026}"
             // The number first: it is what the person compares, and a narrow row cuts the end off.
-            case .waiting(let code): "\(code) \u{00B7} press Allow there"
+            case .waiting(let code): "\(code) \u{00B7} " + (machine.isLinux == true ? "aere devices allow" : "press Allow there")
             case .trouble(let trouble) where trouble.triesAgain: "not reachable"
             case .trouble: "needs a look"
             case .off, nil: "not connected"
@@ -216,8 +216,12 @@ extension BrowserWindowController {
     func newRemoteProject(on id: UUID, folder: String = "", agent: String? = nil, problem: String? = nil) {
         guard let window, let link = RemoteMachines.shared.link(id), let agents = link.agents else { return }
         guard !agents.isEmpty else {
-            rootView.pageNotice.show("Aere found no agent on \(link.name) yet. Install one there and sign in to it, then try again.", kind: .problem)
-            return
+            // The person may have installed one since: that machine looks again.
+            return link.press({ .project(id: $0, .lookForAgents) }, done: { [weak self] failed in
+                guard let self, !self.isClosingWindow else { return }
+                if link.agents?.isEmpty == false { return self.newRemoteProject(on: id, folder: folder, agent: agent, problem: problem) }
+                self.rootView.pageNotice.show(failed ?? "Aere found no agent on \(link.name) yet. Install one there and sign in to it, then try again.", kind: .problem)
+            })
         }
         let form = RemoteProjectForm(agents: agents, folder: folder, agent: agent)
         let alert = NSAlert()
@@ -262,7 +266,7 @@ extension BrowserWindowController {
     private func removeRemoteProject(_ project: UUID, on id: UUID) {
         guard let link = RemoteMachines.shared.link(id), let name = link.project(project)?.name else { return }
         let section = rootView.sidebar.projectSection
-        ItemDeleteConfirm.ask("Remove \(name)? Its chats and its threads\u{2019} own copies go from \(link.name). The folder and its branches stay.",
+        ItemDeleteConfirm.ask("Remove \(name)? Its chats go from \(link.name). The folder, its branches and copies with unsaved work stay.",
                               identifier: "aere.remote.removeConfirm", deleteTitle: "Remove", at: section.remoteProjectRow(project, on: id) ?? section) { [weak self] in
             self?.changeRemoteProject(.remove(project: project), on: link)
         }

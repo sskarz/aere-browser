@@ -61,8 +61,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(RemoteWire.read(RemoteDeviceQuestion.self, from: Data(asked.utf8)), RemoteDeviceQuestion(name: "Laptop", code: shown))
         // Known now, also by the program after a restart.
         mac.close()
-        XCTAssertEqual(machine.run(["stop"]).status, 0)
-        usleep(500_000)
+        machine.restart()
         let again = try connect(identity)
         // Taken off the list it is out at once, and has to ask.
         XCTAssertEqual(machine.run(["devices", "remove", "laptop"]).status, 0)
@@ -81,6 +80,7 @@ final class HostTests: XCTestCase {
         let identity = RemoteIdentity()
         let list = "[{\"id\":\"\(identity.id)\",\"name\":\"Laptop\",\"allowedAt\":0,\"voucher\":\"\(RemoteIdentity().voucher(for: identity.id))\"}]"
         try list.write(toFile: machine.environment["AERE_HOME"]! + "/devices.json", atomically: true, encoding: .utf8)
+        machine.run(["start"])
         let mac = try Mac(machine, identity: identity)
         macs.append(mac)
         guard case .showCode = mac.greet() else { return XCTFail("it came in") }
@@ -141,8 +141,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.wholes, 0)
         // The program is started anew: the chat is there, and goes on in its session without showing it twice.
         mac.close()
-        machine.run(["stop", "--now"])
-        usleep(500_000)
+        machine.restart(now: true)
         mac = try connect(identity)
         XCTAssertEqual(mac.watch(chat)?.state.status, "resting")
         XCTAssertEqual(mac.texts(chat).last, "more")
@@ -159,8 +158,7 @@ final class HostTests: XCTestCase {
         let (project, chat) = try start(mac, "say the word is plum")
         XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 1 })
         mac.close()
-        machine.run(["stop"])
-        usleep(500_000)
+        machine.restart()
         mac = try connect(identity)
         _ = mac.watch(chat)
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "what did I say?") })

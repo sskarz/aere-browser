@@ -93,7 +93,7 @@ nonisolated public enum RemoteLinux {
             + "\"$t\" version > /dev/null 2>&1 || { rm -f \"$t\"; exit \(InstallProblem.doesNotRun.rawValue); }; "
             + "mv -f \"$t\" \"$d/aere\" || exit \(InstallProblem.notWritten.rawValue); "
             // So that `aere` works in a terminal there; one that is something else stays.
-            + "b=\"$HOME/.local/bin\"; if mkdir -p \"$b\" 2> /dev/null && { [ -L \"$b/aere\" ] || [ ! -e \"$b/aere\" ]; }; then ln -sf \"$d/aere\" \"$b/aere\"; fi; "
+            + "b=\"$HOME/.local/bin\"; if mkdir -p \"$b\" 2> /dev/null && { [ \"$(readlink \"$b/aere\")\" = \"$d/aere\" ] || { [ ! -L \"$b/aere\" ] && [ ! -e \"$b/aere\" ]; }; }; then ln -sf \"$d/aere\" \"$b/aere\"; fi; "
             + "\"$d/aere\" devices add \"\(device)\" \"\(plain.isEmpty ? "Mac" : plain)\" || exit \(InstallProblem.notStarted.rawValue)"
         return RemoteSSH.arguments(for: target, running: "/bin/sh -c '\(script)'")
     }

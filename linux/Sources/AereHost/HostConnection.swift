@@ -114,6 +114,9 @@ final class HostConnection {
                 return nil
             case .rename(let id, let name): return center.rename(id, to: name)
             case .remove(let id): return await center.remove(id)
+            case .lookForAgents:
+                await center.lookForAgents()
+                return nil
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")

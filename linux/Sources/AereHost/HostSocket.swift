@@ -22,6 +22,8 @@ final class HostSocket {
     var onBytes: ((Data) -> Void)?
     /// The other side is done writing, or the socket broke.
     var onEnd: (() -> Void)?
+    /// It is closed, whoever did that: said once, and always.
+    var onClose: (() -> Void)?
     /// So many bytes of what was sent are through.
     var onSent: ((Int) -> Void)?
 
@@ -102,8 +104,9 @@ final class HostSocket {
                 if errno == EAGAIN { return }
                 waiting = []
                 // The reader finds out too; one that is paused wouldn't.
+                let end = onEnd
                 close()
-                onEnd?()
+                end?()
                 return
             }
             waitingBytes -= count
@@ -137,6 +140,10 @@ final class HostSocket {
         // A source that is suspended never gets to its cancel handler.
         if !isReading { reader.resume() }
         if !isWriting { writer.resume() }
+        let closed = onClose
+        onClose = nil
+        onEnd = nil
+        closed?()
     }
 }
 

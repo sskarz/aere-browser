@@ -41,6 +41,8 @@ nonisolated struct HostRecord: Codable, Sendable {
     var entries: [RemoteEntry] = []
     var nextEntry = 0
     var hasDropped = false
+    /// A turn runs. Still so after a restart: it was cut off.
+    var isInTurn: Bool?
 }
 
 @MainActor
@@ -48,7 +50,11 @@ final class HostChat {
     static let maxEntries = 400
     static let maxText = 200_000
     static let maxTools = 200
+    /// The person's messages that wait. Other agents' have places of their own, so they never lock the person out.
     static let maxWaiting = 20
+    static let maxAgentsWaiting = 40
+    /// So much of them in one turn.
+    static let maxTaken = 60_000
     static let maxAsks = 20
     /// How long an agent's program stays with nothing to do.
     static var napAfter: TimeInterval = 15 * 60
@@ -82,6 +88,8 @@ final class HostChat {
     /// The turn that runs was started by the coordinator, which then hears how it ended.
     private var coordinatorWaits = false
     var resolvesWhenTurnEnds = false
+    /// Its copy is being taken away, after it was resolved.
+    var removing: Task<Void, Never>?
     /// The person's own message started the turn that runs.
     private(set) var isThePersonsTurn = false
 
@@ -103,9 +111,13 @@ final class HostChat {
 
     /// Nil: taken. Otherwise why not.
     @discardableResult
-    func write(_ message: HostMessage) -> String? {
-        guard record.waiting.count < Self.maxWaiting else { return "Too many messages wait for this agent already." }
-        if message.from == nil, !message.isHidden { turnsAlone = 0 }
+    func write(_ message: HostMessage, always: Bool = false) -> String? {
+        let isThePersons = message.from == nil && !message.isHidden
+        let alike = record.waiting.filter { ($0.from == nil && !$0.isHidden) == isThePersons }.count
+        guard always || alike < (isThePersons ? Self.maxWaiting : Self.maxAgentsWaiting) else {
+            return "Too many messages wait for this agent already."
+        }
+        if isThePersons { turnsAlone = 0 }
         if record.isResolved {
             record.isResolved = false
             record.resolvedNote = nil
@@ -118,7 +130,7 @@ final class HostChat {
     }
 
     private var mayGoOn: Bool {
-        guard let next = record.waiting.first else { return false }
+        guard !center.isClosing, let next = record.waiting.first else { return false }
         return turnsAlone < Self.maxTurnsAlone || (next.from == nil && !next.isHidden)
     }
 
@@ -135,7 +147,11 @@ final class HostChat {
     private func take() -> [HostMessage] {
         guard let first = record.waiting.first else { return [] }
         guard first.isHidden else { return [record.waiting.removeFirst()] }
-        let many = Array(record.waiting.prefix { $0.isHidden })
+        var room = Self.maxTaken
+        let many = Array(record.waiting.prefix { message in
+            defer { room -= message.text.count }
+            return message.isHidden && room > 0
+        })
         record.waiting.removeFirst(many.count)
         return many
     }
@@ -149,6 +165,7 @@ final class HostChat {
         hasReportedThisTurn = false
         stopAsked = false
         turnStartedAt = Date()
+        record.isInTurn = true
         record.isUnseen = false
         for message in messages where !message.isHidden {
             var entry = RemoteEntry(id: 0, kind: "user", text: message.text)
@@ -172,7 +189,11 @@ final class HostChat {
             case .maxTokens, .maxTurnRequests: outcome = "Hit its limit"
             case .refusal: outcome = "Refused"
             }
+        } catch where stopAsked {
+            outcome = "Stopped"
+            if client != nil, case AgentChatError.agentError = error {} else { letGo() }
         } catch {
+            guard !center.isClosing else { return }
             outcome = "Failed"
             say(problem: words(for: error))
             if client != nil, case AgentChatError.agentError = error {} else { letGo() }
@@ -199,13 +220,15 @@ final class HostChat {
     }
 
     private func endTurn(_ outcome: String) {
+        guard !center.isClosing else { return }
+        record.isInTurn = nil
         closeRunningRow(failed: outcome != "Finished")
         dropAsks()
         turnStartedAt = nil
         idleSince = Date()
         failure = outcome == "Failed" ? lastProblem : nil
         if !center.isWatched(key) { record.isUnseen = true }
-        if !record.isCoordinator {
+        if !record.isCoordinator, !record.isResolved {
             if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty {
                 center.resolve(self, note: "Marked done")
             } else if coordinatorWaits, !hasReportedThisTurn {
@@ -236,7 +259,10 @@ final class HostChat {
         changed()
         defer { isStarting = false }
         let folder = try await workplace(of: project)
+        // Stopped or resolved before there was a program to stop.
+        guard !stopAsked else { throw AgentChatError.closed }
         let client = try await center.agents.client(for: kind, in: folder)
+        guard !stopAsked, !center.isClosing else { throw AgentChatError.closed }
         self.client = client
         listening = Task { [weak self] in
             for await event in client.events {
@@ -246,6 +272,7 @@ final class HostChat {
         }
         do {
             let info = try await client.start()
+            guard self.client === client else { throw AgentChatError.closed }
             var server = AgentChatMCPServer(command: HostSelf.program, environment: ["AERE_CLIENT_TOKEN": token])
             server.environment["AERE_HOME"] = HostFiles.root.path
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: URL(fileURLWithPath: folder, isDirectory: true))
@@ -266,10 +293,11 @@ final class HostChat {
                 told = record.sessionID == nil ? nil : history
                 record.sessionID = try await client.newSession(options)
             }
+            guard self.client === client else { throw AgentChatError.closed }
             center.save(self)
             return told
         } catch {
-            letGo()
+            if self.client === client { letGo() } else { await client.close() }
             throw error
         }
     }
@@ -280,6 +308,8 @@ final class HostChat {
             throw HostAgents.Failure.because("The project's folder isn't there: \(HostFiles.short(project.folder))")
         }
         guard record.wantsCopy, let number = record.number else { return project.folder }
+        await removing?.value
+        removing = nil
         let place = try await HostGit.copy(of: project, number: number, title: record.title, existing: record.branch)
         record.copy = place.top
         record.branch = place.branch
@@ -583,7 +613,7 @@ final class HostChat {
                 if form.at < form.questions.count {
                     showQuestion(of: id)
                 } else if let reply = form.reply(form.answers) {
-                    write(HostMessage(text: reply, isHidden: true))
+                    write(HostMessage(text: reply, isHidden: true), always: true)
                     turnsAlone = 0
                     go()
                 }
@@ -650,12 +680,19 @@ final class HostChat {
     }
 
     func resolved(_ note: String?) {
+        // Also a turn that is only starting.
+        stopAsked = true
+        let open = asks
+        forms = [:]
+        asks = []
+        for request in open { center.answered(self, request, "No longer asked (the thread was resolved)") }
         letGo()
+        for message in record.waiting where message.from == nil && !message.isHidden {
+            append(notice("Not sent, because the thread was resolved first: \(message.text.prefix(4_000))", isProblem: true))
+        }
         record.isResolved = true
         record.resolvedNote = note
         record.waiting = []
-        forms = [:]
-        asks = []
         failure = nil
         changed()
     }
@@ -680,8 +717,18 @@ final class HostChat {
             // Its question went with the program that asked it.
             record.entries[index] = notice(record.entries[index].text + " · No longer asked").numbered(record.entries[index].id)
         }
-        for message in record.waiting where !message.isHidden { say("Not sent, because Aere on this machine stopped first: \(HostText.line(message.text, limit: 200))") }
-        record.waiting = []
+        let persons = record.waiting.filter { $0.from == nil && !$0.isHidden }
+        for message in persons { say("Not sent, because Aere on this machine stopped first: \(message.text.prefix(4_000))") }
+        // What other agents said waits for the next message: nothing starts to work by itself after a restart.
+        record.waiting.removeAll { $0.from == nil && !$0.isHidden }
+        guard record.isInTurn == true else { return }
+        record.isInTurn = nil
+        append(notice("Cut off here, because Aere on this machine stopped. Write to let it go on.", isProblem: true))
+        if !record.isCoordinator, !record.isResolved {
+            // (Not `write`: that would start the coordinator.)
+            center.coordinator(of: record.project)?.record.waiting.append(center.aboutThread("(its turn was cut off: Aere on this machine stopped)", self))
+        }
+        changed()
     }
 
     private func changed() { center.changed(self) }

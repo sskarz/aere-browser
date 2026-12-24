@@ -53,9 +53,13 @@ final class HostDevices {
         return HostFiles.write(made.secret, to: HostFiles.identity) ? made : nil
     }()
 
-    func load() { list = HostFiles.read([HostDevice].self, HostFiles.devices) ?? [] }
+    func load() { list = HostFiles.readList(HostDevice.self, HostFiles.devices) }
 
-    private func save() { if !HostFiles.save(list, HostFiles.devices) { HostFiles.note("the devices couldn't be saved") } }
+    private func save() -> Bool {
+        if HostFiles.save(list, HostFiles.devices) { return true }
+        HostFiles.note("the devices couldn't be saved")
+        return false
+    }
 
     func isAllowed(_ device: String) -> Bool { list.contains { $0.id == device } }
 
@@ -70,7 +74,7 @@ final class HostDevices {
         if let index = list.firstIndex(where: { $0.id == device }), identity?.vouched(for: device, list[index].voucher) == true {
             list[index].lastSeen = Date()
             list[index].name = name
-            save()
+            _ = save()
             return connection.welcome(device)
         }
         guard asking == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
@@ -93,20 +97,24 @@ final class HostDevices {
             return nil
         }
         refusals = 0
-        guard add(asking.device, name: asking.name) else {
+        if let problem = add(asking.device, name: asking.name) {
             connection.refuse(.tryLater)
-            return .init("It couldn't be written down on this machine.")
+            return problem
         }
         connection.welcome(asking.device)
         return nil
     }
 
-    /// False: not a key, or it couldn't be written.
-    func add(_ device: String, name: String) -> Bool {
-        guard Data(base64Encoded: device)?.count == 32, let identity else { return false }
+    /// Nil: it may open this machine's projects now.
+    func add(_ device: String, name: String) -> HostRefusal? {
+        guard Data(base64Encoded: device)?.count == 32 else { return .init("That isn't a device's key.") }
+        guard let identity else { return .init("This machine's own key can't be read: \(HostFiles.identity.path)") }
+        let before = list
         list.removeAll { $0.id == device }
         list.append(HostDevice(id: device, name: RemoteNames.cleaned(name), allowedAt: Date(), voucher: identity.voucher(for: device)))
-        return HostFiles.save(list, HostFiles.devices)
+        if save() { return nil }
+        list = before
+        return .init("It couldn't be written down on this machine. Is its disk full?")
     }
 
     /// By its name, or a part of its key. It is disconnected at once and has to ask again.
@@ -116,9 +124,9 @@ final class HostDevices {
         guard found.count == 1 else { return .init("\(found.count) devices are called \(named). Use the letters after the name.") }
         list.removeAll { $0.id == device.id }
         presses[device.id] = nil
-        save()
+        // Off now in any case.
         for connection in center.connections where connection.device == device.id { connection.end(.removed) }
-        return nil
+        return save() ? nil : .init("\(device.name) is off for now, but that couldn't be written down on this machine: after a restart it is allowed again. Is the disk full?")
     }
 
     func connectionClosed(_ connection: HostConnection) { if asking?.connection === connection { asking = nil } }

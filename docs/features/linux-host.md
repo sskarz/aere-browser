@@ -19,20 +19,27 @@ Before: the first connection to a machine SSH doesn't know has to be made once i
 agent has to be installed and signed in on the machine; without one the guide says so, and what to do.
 
 In a terminal there, `aere` does the same and more: `aere projects [add|remove]`, `aere devices [allow|remove]`, `aere agents`,
-`aere status`, `aere stop`.
+`aere status`, `aere stop`, `aere start`.
+
+A second Mac picks the machine the same way. It finds Aere there and shows six digits; `aere devices allow` in a terminal there shows
+the same and lets it in. Someone who installs an agent afterwards presses **Look Again**, or New Project.
 
 ## What it does there, and doesn't yet
 
 - **There:** the coordinator and up to 6 open threads for each project, each thread in its own copy (a git worktree in
   `~/.local/share/aere/copies`, branch `aere/t3-short-title`) when the folder is a repository; reports, questions, permission cards,
-  stop, the mode and model menus, a machine's localhost sites on the Mac.
+  stop, a machine's localhost sites on the Mac. Agents start in the mode in which they work on their own and ask when something is risky.
 - **Not yet:** project memory, artifacts, a project's own tools, skills and instructions, plan cards, the Mac's browser for its
-  agents (`on:`), setup links, pictures. The role texts don't speak of them (`HostTools`).
+  agents (`on:`), setup links, pictures, choosing a chat's mode or model. The role texts don't speak of them (`HostTools`).
 - **Agents:** Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot, found on the login shell's PATH and started with the
   person's whole login environment, each with its own sign-in (`HostAgents`). Claude Code is talked to through its adapter: where it
   is missing it goes into Aere's own folder with the machine's npm (Node.js 22 or newer).
 - **Limits:** an agent sleeps after 15 minutes without work and picks its session up again; at most 40 turns of a chat start without
-  the person; 10 messages a minute from each agent to others; the last 400 entries of a chat are kept.
+  the person; 10 messages a minute from each agent to others; the last 400 entries of a chat are kept; 20 messages of the person's wait
+  for one agent, and other agents' never take their place.
+- **A copy goes when its thread is resolved**, but only if nothing is only in it, as on the Mac: a change that isn't committed, a file git
+  ignores (`.env`), a commit on no branch, a merge under way, a repository inside keep it (`HostGit.isSafeToRemove`). Its branch
+  stays. A thread that is written to again gets its copy back from the branch, or from the project when the branch was deleted.
 
 ## How it works
 
@@ -47,10 +54,16 @@ In a terminal there, `aere` does the same and more: `aere projects [add|remove]`
   `RemoteProjects.agents` and `linuxProgram`.
 - **Everything is in `~/.local/share/aere`** (0700): the program, `projects.json`, `devices.json`, `identity`, `chats/`, `copies/`, `agents/`,
   `host.log`. `XDG_DATA_HOME` is not followed: a terminal may have it and an SSH command doesn't, and there would be two Aeres.
-- **It ends** with `aere stop` or a restart of the machine, and starts again when a Mac connects. A machine that ends a person's programs
+- **It ends** with a restart of the machine, and starts again when a Mac connects. `aere stop` lasts until `aere start` or a new install: a
+  Mac tries again by itself, and would start it at once (the file `stopped`). A turn that was cut off says so in its chat, and nothing
+  starts to work by itself. A machine that ends a person's programs
   at logout (`KillUserProcesses=yes` in systemd's logind.conf) ends it with the connection; `loginctl enable-linger` keeps it.
 - **An update.** The Mac knows which version it brings (`RemoteLinux.version`); Settings then offers Update Aere There…. The new program asks
-  the old one to go (`retire`); chats are on disk and go on.
+  the old one to go (`retire`), which it does when no agent works; until then the guide says so. Chats are on disk and go on.
+- **Starting programs.** Everything is started with `aere_spawn` (C): Foundation's `Process` waits until all who got a copy of its files are
+  gone, so an `ssh-agent` in a start-up file or an agent started meanwhile held it for ever. `aere_spawn` also closes every
+  other file and unblocks the signals that a Dispatch thread has blocked. What reads the login environment is ended after 15 seconds.
+- **Files that can't be read** (another version wrote them) are left out and kept beside the new one as `projects.json.unread-…`; the log says it.
 
 ## Who may do what
 
@@ -69,7 +82,8 @@ In a terminal there, `aere` does the same and more: `aere projects [add|remove]`
     tools/linux-host.sh ~/linux-programs        # on a Mac: both processors, one file each without any library beside it
 
 `tools/linux-host.sh` needs a swift.org toolchain with its Static Linux SDK. It prints the entry for `RemoteLinuxInstaller.released`; the
-files belong to the release `linux-<version>`, uploaded before an app with that entry goes out. A change to the program that is given out
+files belong to the GitHub release `linux-<version>`, uploaded before an app with that entry goes out. Mark that release as a pre-release:
+otherwise GitHub calls it the latest Aere (the announcement on Discord leaves out `linux-` tags). A change to the program that is given out
 gets a new `RemoteLinux.version`. To try a build first, point the Dev app at the folder:
 `defaults write com.sanskarthapa.Aere-Browser.dev aere.machines.linuxPrograms ~/linux-programs`.
 
@@ -82,6 +96,10 @@ gets a new `RemoteLinux.version`. To try a build first, point the Dev app at the
 | Download and install on the Mac | `Aere Browser/Agents/Remote/Setup/RemoteLinuxInstaller.swift` |
 | Guide, sidebar, the sheet for a new project | `RemoteJoinGuide`, `ProjectSectionView`, `BrowserWindowController+Remote` |
 
-Tests: `linux/Tests` runs the built program with a stand-in agent, and once installs and connects through a real `sshd`
+Tests: `linux/Tests` runs the built program with a stand-in agent (`HostTests`, and `HostSafetyTests` for what goes wrong), and once installs and connects through a real `sshd`
 (`AERE_TEST_PROGRAM` names a finished program to test instead). On the Mac `RemoteLinuxUnitTests` and
 `AgentPaneE2ETests+LinuxMachine` (a stand-in for the machine, no `ssh`).
+
+| Verified on the real thing | With stand-ins only | Not at all |
+|---|---|---|
+| Installing and connecting through OpenSSH's `sshd` (x86_64, glibc); the login shell bash; git worktrees; that a Claude Code that isn't signed in is reported | Chats, threads, cards, questions (a stand-in agent); the guide and the sidebar | A signed-in agent; the static build; aarch64; a machine other than the test's own; systemd ending it at logout |

@@ -45,7 +45,7 @@ public final class HostServer {
     /// False: the socket can't be made.
     public func listen() -> Bool {
         let path = HostFiles.socket
-        guard (try? HostFiles.prepare(URL(fileURLWithPath: path).deletingLastPathComponent())) != nil else { return false }
+        guard (try? HostFiles.prepare(URL(fileURLWithPath: path).deletingLastPathComponent())) != nil, HostFiles.socketFolderIsOurs else { return false }
         // Only one program is here (`HostSelf.lock`): what is left of an earlier one can go.
         unlink(path)
         let fd = HostAddress.stream(AF_UNIX)
@@ -58,7 +58,11 @@ public final class HostServer {
         source.setEventHandler { [weak self] in
             while true {
                 let one = aere_accept(fd)
-                guard one >= 0 else { return }
+                guard one >= 0 else {
+                    // No room for another file: it would ask again at once, all the time.
+                    if [EMFILE, ENFILE, ENOMEM].contains(errno) { MainActor.assumeIsolated { self?.rest() } }
+                    return
+                }
                 MainActor.assumeIsolated { self?.take(one) }
             }
         }
@@ -68,9 +72,22 @@ public final class HostServer {
         return true
     }
 
-    public func close() {
-        center.close()
+    private func rest() {
+        guard let listener else { return }
+        HostFiles.note("too many files are open")
+        listener.suspend()
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            listener.resume()
+        }
+    }
+
+    /// Returns when the last words are out, or after a second.
+    public func close() async {
         unlink(HostFiles.socket)
+        center.close()
+        for _ in 0..<50 where !open.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        center.endAgents()
     }
 
     private func take(_ fd: Int32) {
@@ -151,12 +168,12 @@ public final class HostServer {
             return done(center.devices.answer(allow: arguments[3] == "yes", code: arguments[2]), arguments[3] == "yes" ? "Allowed. Take it back with: aere devices remove <name>" : "Not allowed.")
         case ("devices", "add"):
             guard arguments.count == 4 else { return no("usage: aere devices add <key> <name>") }
-            return center.devices.add(arguments[2], name: arguments[3]) ? HostAnswer(text: "Added \(RemoteNames.cleaned(arguments[3])).") : no("That isn't a device's key.")
+            return done(center.devices.add(arguments[2], name: arguments[3]), "Added \(RemoteNames.cleaned(arguments[3])).")
         case ("devices", "remove"):
             guard arguments.count >= 3 else { return no("usage: aere devices remove <name>") }
             return done(center.devices.remove(arguments[2...].joined(separator: " "), center: center), "Removed. It has to ask again.")
         case ("agents", _):
-            await center.agents.look(now: true)
+            await center.lookForAgents()
             guard !center.agents.ready.isEmpty else { return HostAnswer(text: "No agent is installed here.") }
             return HostAnswer(text: center.agents.ready.map(\.kind.name).joined(separator: "\n"))
         case ("status", _):
@@ -164,8 +181,9 @@ public final class HostServer {
             return HostAnswer(text: "Aere is running (version \(HostFiles.version)). \(working) agent\(working == 1 ? "" : "s") at work, \(center.connections.filter { $0.device != nil }.count) device(s) connected.")
         case ("stop", _):
             guard !center.isWorking || arguments.contains("--now") else { return no("An agent is working. Stop it from your Mac first, or use: aere stop --now") }
+            HostFiles.write(Data(), to: HostFiles.stopped)
             quit()
-            return HostAnswer(text: "Stopped. It starts again when your Mac connects.")
+            return HostAnswer(text: "Stopped. Your Mac can't open this machine's projects until you start it again: aere start")
         case ("retire", _):
             // Said by a newer `aere`. An agent that works is left to finish.
             guard center.isWorking else { quit(); return HostAnswer(text: "quitting") }
@@ -205,6 +223,13 @@ private final class Line {
     func start() {
         socket.onBytes = { [weak self] in self?.hear($0) }
         socket.onEnd = { [weak self] in self?.end() }
+        // Every way it can end comes by here: the other side's, `closeWhenSent`, a socket that broke.
+        socket.onClose = { [weak self] in
+            let done = self?.onEnd
+            self?.onLine = nil
+            self?.onEnd = nil
+            done?()
+        }
         socket.resume()
     }
 
@@ -226,19 +251,10 @@ private final class Line {
     /// The last word on this connection.
     func answer(_ answer: HostAnswer) {
         say(answer)
+        onLine = nil
         socket.closeWhenSent()
-        let done = onEnd
-        onLine = nil
-        onEnd = nil
-        done?()
     }
-    func end() {
-        socket.close()
-        let done = onEnd
-        onLine = nil
-        onEnd = nil
-        done?()
-    }
+    func end() { socket.close() }
 }
 
 nonisolated private func Glibc_listen(_ fd: Int32, _ backlog: Int32) -> Int32 { listen(fd, backlog) }

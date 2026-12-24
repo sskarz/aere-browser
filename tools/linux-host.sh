@@ -7,6 +7,8 @@
 # It needs a toolchain from swift.org with its Static Linux SDK of the same version: Xcode's own can't build with that SDK.
 # https://www.swift.org/documentation/articles/static-linux-getting-started.html. SWIFT names its `swift`.
 #
+# Upload them to a GitHub release `linux-<version>` marked as a pre-release, or GitHub calls it the latest Aere.
+#
 # To try a build without a release, in the Dev app:
 #   defaults write com.sanskarthapa.Aere-Browser.dev aere.machines.linuxPrograms <folder>
 set -euo pipefail

@@ -16,6 +16,17 @@ nonisolated struct HostProject: Codable, Equatable, Identifiable, Sendable {
     var agent: HostAgentKind?
     var threadsMade = 0
 }
+extension HostProject {
+    nonisolated init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        folder = try values.decode(String.self, forKey: .folder)
+        // One that another version knows and this one doesn't.
+        agent = try? values.decodeIfPresent(HostAgentKind.self, forKey: .agent)
+        threadsMade = try values.decodeIfPresent(Int.self, forKey: .threadsMade) ?? 0
+    }
+}
 
 @MainActor
 public final class HostCenter {
@@ -36,13 +47,13 @@ public final class HostCenter {
     // MARK: Kept on disk
 
     public func load() {
-        projects = HostFiles.read([HostProject].self, HostFiles.projects) ?? []
+        projects = HostFiles.readList(HostProject.self, HostFiles.projects)
         for file in (try? FileManager.default.contentsOfDirectory(at: HostFiles.chats, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
             guard let record = HostFiles.read(HostRecord.self, file) else { continue }
-            let chat = HostChat(record, center: self)
-            chat.settleAfterRestart()
-            chats[record.key] = chat
+            chats[record.key] = HostChat(record, center: self)
         }
+        // Once all are there: a thread whose work was cut off tells its coordinator.
+        for chat in Array(chats.values) { chat.settleAfterRestart() }
         naps = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
@@ -52,10 +63,13 @@ public final class HostCenter {
         }
     }
 
-    func save(_ chat: HostChat) {
+    func save(_ chat: HostChat, lasts: Bool = true) {
         unsaved.remove(chat.key)
-        guard chats[chat.key] != nil else { return }
-        if !HostFiles.save(chat.record, HostFiles.chats.appendingPathComponent(chat.key.uuidString + ".json")) { HostFiles.note("a chat couldn't be saved") }
+        guard chats[chat.key] != nil, !isClosing else { return }
+        write(chat, lasts: lasts)
+    }
+    private func write(_ chat: HostChat, lasts: Bool) {
+        if !HostFiles.save(chat.record, HostFiles.chats.appendingPathComponent(chat.key.uuidString + ".json"), lasts: lasts) { HostFiles.note("a chat couldn't be saved") }
     }
     private var unsaved: Set<UUID> = []
 
@@ -65,13 +79,22 @@ public final class HostCenter {
     }
 
     /// The program ends: what is on its way is written down, and no agent stays behind.
-    public func close() {
-        for chat in chats.values {
-            chat.letGo()
-            save(chat)
-        }
+    func close() {
+        guard !isClosing else { return }
+        // First as they are: a turn that is cut off now is one that was cut off, not one that failed.
+        for chat in chats.values { write(chat, lasts: true) }
+        isClosing = true
         for connection in connections { connection.end(.quitting) }
-        AgentChatProcess.endAllNow()
+        for chat in chats.values { chat.letGo() }
+    }
+    /// Nothing is started or written down any more.
+    private(set) var isClosing = false
+    func endAgents() { AgentChatProcess.endAllNow() }
+
+    func lookForAgents() async {
+        await agents.look(now: true)
+        let projects = HostOut.projects(self)
+        for connection in connections where connection.device != nil { connection.show(projects) }
     }
 
     var isWorking: Bool { chats.values.contains { $0.isBusy } }
@@ -208,9 +231,9 @@ public final class HostCenter {
         chat.resolved(note)
         save(chat)
         guard let copy = chat.record.copy, let folder = project(chat.record.project)?.folder else { return }
-        Task {
-            // Written to again meanwhile: it needs its copy.
-            guard chat.record.isResolved, await HostGit.remove(copy, branch: nil, of: folder) else { return }
+        chat.removing = Task {
+            // Written to again meanwhile: it needs its copy (and waits until this is through, `HostChat.workplace`).
+            guard await HostGit.remove(copy, branch: nil, of: folder, unless: { !chat.record.isResolved }) else { return }
             chat.copyIsGone()
             save(chat)
         }
@@ -218,21 +241,25 @@ public final class HostCenter {
 
     // MARK: What the coordinator hears
 
-    func tellCoordinator(_ text: String, about thread: HostChat) {
-        coordinator(of: thread.record.project)?.write(HostMessage(text: text, from: "thread \(thread.label ?? "")", isHidden: true))
+    /// Nil: it will hear it. Otherwise why not.
+    @discardableResult
+    func tellCoordinator(_ text: String, about thread: HostChat, always: Bool = false) -> String? {
+        coordinator(of: thread.record.project)?.write(aboutThread(text, thread), always: always)
     }
+    func aboutThread(_ text: String, _ thread: HostChat) -> HostMessage { HostMessage(text: text, from: "thread \(thread.label ?? "")", isHidden: true) }
 
-    func report(_ text: String, from thread: HostChat, isDone: Bool) {
+    func report(_ text: String, from thread: HostChat, isDone: Bool) -> String? {
+        if let problem = tellCoordinator((isDone ? "(report, done) " : "(report) ") + text, about: thread) { return problem }
         thread.reported(text)
         coordinator(of: thread.record.project)?.append(RemoteHostCard(.report(thread: thread.key, from: thread.spokenName, text: text)))
-        tellCoordinator((isDone ? "(report, done) " : "(report) ") + text, about: thread)
+        return nil
     }
 
     /// A turn the coordinator started ended without a report.
     func threadEnded(_ thread: HostChat, _ how: String, _ words: String) {
         let text = words.isEmpty ? thread.failure ?? "It said nothing." : String(words.prefix(4_000))
         coordinator(of: thread.record.project)?.append(RemoteHostCard(.ended(thread: thread.key, from: thread.spokenName, text: HostText.line(text, limit: 600), how: how)))
-        tellCoordinator("(its turn ended without a report: \(how)) \(text)", about: thread)
+        tellCoordinator("(its turn ended without a report: \(how)) \(text)", about: thread, always: true)
     }
 
     /// A thread's question shows in the coordinator's chat too, and can be answered there.
@@ -322,7 +349,7 @@ public final class HostCenter {
             // An answer that is being written changes many times a second.
             try? await Task.sleep(for: .seconds(3))
             saveScheduled = false
-            for key in unsaved { if let chat = chats[key] { save(chat) } }
+            for key in unsaved { if let chat = chats[key] { save(chat, lasts: false) } }
             unsaved = []
         }
     }
@@ -409,7 +436,8 @@ enum HostOut {
             return RemoteProject(id: project.id, name: project.name, folderLine: HostFiles.short(project.folder),
                                  needsYou: (shown + [coordinator].compactMap { $0 }).filter { group($0) == "needsYou" }.count,
                                  coordinator: coordinator.map(thread), threads: shown.map(thread))
-        }, opensPorts: true, agents: center.agents.ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.kind.name) }, linuxProgram: HostFiles.version)
+        }, opensPorts: true, agents: center.agents.ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.kind.name) }, linuxProgram: HostFiles.version,
+           looksForAgents: center.agents.hasLooked ? nil : true)
     }
 
     static func group(_ chat: HostChat) -> String {

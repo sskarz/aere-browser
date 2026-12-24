@@ -13,6 +13,11 @@ extension AgentPaneE2ETests {
         final class Machine {
             let identity = RemoteIdentity()
             var isInstalled = false
+            /// It doesn't know this Mac: both show digits until `letIn`.
+            var asks = false
+            var agents: [RemoteAgent] = [.init(kind: "claude", name: "Claude Code"), .init(kind: "codex", name: "Codex")]
+            /// What it finds when it is asked to look again.
+            var installedSince: [RemoteAgent] = []
             var version = RemoteLinux.version
             var projects: [RemoteProject] = []
             var changes: [RemoteProjectChange] = []
@@ -45,18 +50,22 @@ extension AgentPaneE2ETests {
             switch handshake.receive(greeting) {
             case .send(let next): onLine?(RemoteWire.line(next))
             case .refuse(let why): onLine?(RemoteWire.line(RemoteGreeting.refused(why)))
-            case .proved:
-                isIn = true
-                onLine?(RemoteWire.line(RemoteGreeting.welcome(app: there.version)))
-                sayProjects()
+            case .proved(_, _, let code):
+                guard !there.asks else { onLine?(RemoteWire.line(RemoteGreeting.waiting(code: code))); return }
+                letIn()
             }
+        }
+        func letIn() {
+            isIn = true
+            onLine?(RemoteWire.line(RemoteGreeting.welcome(app: there.version)))
+            sayProjects()
         }
         private func say(_ event: RemoteEvent) {
             number += 1
             onLine?(RemoteWire.line(RemoteNumbered(n: number, event: event)))
         }
         func sayProjects() {
-            say(.projects(RemoteProjects(there.projects, opensPorts: true, agents: [.init(kind: "claude", name: "Claude Code"), .init(kind: "codex", name: "Codex")], linuxProgram: there.version)))
+            say(.projects(RemoteProjects(there.projects, opensPorts: true, agents: there.agents, linuxProgram: there.version)))
         }
         private func take(_ line: Data) {
             guard case .project(let id, let change)? = RemoteWire.read(RemoteRequest.self, from: line) else { return }
@@ -66,6 +75,9 @@ extension AgentPaneE2ETests {
             case .add(let folder, _, _): there.projects.append(RemoteProject(id: UUID(), name: String(folder.split(separator: "/").last ?? "")))
             case .rename(let project, let name): there.projects = there.projects.map { old in var new = old; if old.id == project { new.name = name }; return new }
             case .remove(let project): there.projects.removeAll { $0.id == project }
+            case .lookForAgents:
+                there.agents += there.installedSince
+                sayProjects()
             }
             say(.done(id: id, problem: nil))
             sayProjects()
@@ -78,6 +90,8 @@ extension AgentPaneE2ETests {
         let (_, controller, window, _, _, _) = try await machinesRig()
         let there = LinuxPipe.Machine()
         RemoteMachines.pipeOverride = { _ in LinuxPipe(there) }
+        // (Otherwise the guide lists the real Tailscale machines of this Mac.)
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: nil, tailscale: .missing)
         var problem: String? = "The download didn\u{2019}t work. Check this Mac\u{2019}s internet connection and try again."
         RemoteLinuxInstaller.override = { machine in
             XCTAssertEqual(machine.address, "me@workbox")
@@ -145,6 +159,83 @@ extension AgentPaneE2ETests {
         there.pipe?.sayProjects()
         _ = await waitUntil(timeout: 5) { RemoteSettingsView.status(machine).contains("newer Aere") }
         XCTAssertTrue(RemoteSettingsView.status(machine).contains("Update Aere There"))
-        XCTAssertNil(driver.findView(identifier: "aere.settings.machines.browser.0", in: window))
+        let settings = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
+        XCTAssertEqual(settings.machineRows.map(\.name), ["workbox"])
+        XCTAssertNil(settings.machineSet.menus["aere.settings.machines.browser.0"])
+    }
+
+    /// (Review) A Linux machine that another Mac set up, and that has no agent yet. It can't say what it is before it let this Mac
+    /// in: "press Allow there" would send the person to a screen that isn't there. And an agent they install meanwhile is found.
+    func testASecondMacIsToldWhatToTypeOnALinuxMachine() async throws {
+        let (_, controller, window, _, _, _) = try await machinesRig()
+        let there = LinuxPipe.Machine()
+        there.isInstalled = true
+        there.asks = true
+        there.agents = []
+        RemoteMachines.pipeOverride = { _ in LinuxPipe(there) }
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: nil, tailscale: .missing)
+        RemoteLinuxInstaller.runsLinuxOverride = { $0.address == "me@workbox" }
+        addTeardownBlock { MainActor.assumeIsolated { RemoteLinuxInstaller.runsLinuxOverride = nil } }
+        RemoteJoinGuide.show(in: window)
+        let guide = try XCTUnwrap(RemoteJoinGuide.shown)
+        guide.pick(.ssh)
+        let sheet = try XCTUnwrap(guide.view.window)
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.address", in: sheet) as? NSTextField).stringValue = "me@workbox"
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.connect", in: sheet) as? NSButton).performClick(nil)
+        func says(_ words: String) -> Bool { Self.texts(in: guide.view).contains { $0.contains(words) } }
+        _ = await waitUntil(timeout: 5) { says("aere devices allow") }
+        XCTAssertTrue(says("aere devices allow"))
+        XCTAssertFalse(says("Press Allow there"))
+
+        there.pipe?.letIn()
+        _ = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.guide.join.lookAgain", in: sheet) != nil }
+        XCTAssertNil(driver.findView(identifier: "aere.guide.join.newProject", in: sheet), "without an agent there is nothing to make one with")
+        there.installedSince = [.init(kind: "codex", name: "Codex")]
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.lookAgain", in: sheet) as? NSButton).performClick(nil)
+        _ = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.guide.join.newProject", in: sheet) != nil }
+        XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.newProject", in: sheet))
+        guide.view.onClose?()
+
+        // The same from the sidebar, for someone who closed the guide at that point.
+        there.agents = []
+        there.pipe?.sayProjects()
+        let id = try XCTUnwrap(RemoteMachines.shared.list.first).id
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(id)?.agents == [] }
+        controller.newRemoteProject(on: id)
+        _ = await waitUntil(timeout: 5) { window.attachedSheet.flatMap { self.driver.findView(identifier: "aere.remote.new.folder", in: $0) } != nil }
+        let form = try XCTUnwrap(window.attachedSheet, "it looked again and found one")
+        window.endSheet(form, returnCode: .alertSecondButtonReturn)
+    }
+
+    /// (Review) Closing the guide while the program is on its way ends that.
+    func testClosingTheGuideStopsPuttingAereThere() async throws {
+        let (_, _, window, _, _, _) = try await machinesRig()
+        let there = LinuxPipe.Machine()
+        RemoteMachines.pipeOverride = { _ in LinuxPipe(there) }
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: nil, tailscale: .missing)
+        var began = false, wasEnded = false
+        RemoteLinuxInstaller.override = { _ in
+            began = true
+            do { try await Task.sleep(for: .seconds(20)) } catch { wasEnded = true }
+            return nil
+        }
+        addTeardownBlock { MainActor.assumeIsolated { RemoteLinuxInstaller.override = nil } }
+        RemoteJoinGuide.show(in: window)
+        let guide = try XCTUnwrap(RemoteJoinGuide.shown)
+        guide.pick(.ssh)
+        let sheet = try XCTUnwrap(guide.view.window)
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.address", in: sheet) as? NSTextField).stringValue = "me@workbox"
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.connect", in: sheet) as? NSButton).performClick(nil)
+        _ = await waitUntil(timeout: 5) { guide.page == .linux }
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.install", in: sheet) as? NSButton).performClick(nil)
+        _ = await waitUntil(timeout: 5) { began }
+        guide.view.onClose?()
+        _ = await waitUntil(timeout: 5) { wasEnded }
+        XCTAssertTrue(wasEnded)
+        XCTAssertEqual(RemoteMachines.shared.list, [])
+    }
+
+    private static func texts(in view: NSView) -> [String] {
+        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { texts(in: $0) }
     }
 }

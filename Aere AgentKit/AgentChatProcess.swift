@@ -115,10 +115,6 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
-        #else
-        var actions = posix_spawn_file_actions_t()
-        var attributes = posix_spawnattr_t()
-        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_adddup2(&actions, inPipe[0], 0)
@@ -128,11 +124,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             posix_spawn_file_actions_addclose(&actions, fd)
         }
         if let directory = launch.workingDirectory {
-            #if canImport(Darwin)
             posix_spawn_file_actions_addchdir(&actions, directory.path)
-            #else
-            posix_spawn_file_actions_addchdir_np(&actions, directory.path)
-            #endif
         }
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -141,17 +133,13 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         // inherited by the agent and everything it starts: the bridge's listening socket (a child could `accept` helper
         // connections and read their hellos, pane keys included), live helper connections and other chats' pipes.
         // `POSIX_SPAWN_SETSIGDEF` for SIGPIPE: Aere ignores SIGPIPE (native messaging), which a child would inherit.
-        // (Linux) There is no such flag: every descriptor of the program there is made close-on-exec instead (`makePipe`).
-        #if canImport(Darwin)
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
-        #else
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_SETSIGDEF))
-        #endif
         posix_spawnattr_setpgroup(&attributes, 0)
         var defaultSignals = sigset_t()
         sigemptyset(&defaultSignals)
         sigaddset(&defaultSignals, SIGPIPE)
         posix_spawnattr_setsigdefault(&attributes, &defaultSignals)
+        #endif
 
         let argv = ([launch.executable.path] + launch.arguments).map { strdup($0) } + [nil]
         let envp = launch.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -160,7 +148,13 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             envp.forEach { free($0) }
         }
         var child: pid_t = 0
+        #if canImport(Darwin)
         let status = posix_spawn(&child, launch.executable.path, &actions, &attributes, argv, envp)
+        #else
+        // (Linux) The same there, by hand: `posix_spawn` has no such flag, and a Dispatch thread's blocked signals would go along.
+        var status: Int32 = 0
+        child = aere_spawn(launch.executable.path, argv, envp, launch.workingDirectory?.path, [inPipe[0], outPipe[1], errPipe[1]], &status)
+        #endif
         Self.closeFile(inPipe[0]); Self.closeFile(outPipe[1]); Self.closeFile(errPipe[1])
         guard status == 0 else {
             Self.closeFile(inPipe[1]); Self.closeFile(outPipe[0]); Self.closeFile(errPipe[0])

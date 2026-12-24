@@ -15,7 +15,7 @@
 //    done
 //
 //  ids: `aere.guide.join` and `.home/.away/.ssh`, `.tailscale`, `.paste`, `.machine.<n>`, `.address`, `.connect`, `.code`,
-//  `.problem`, `.again`, `.other`, `.install`, `.newProject`, `.close`.
+//  `.problem`, `.again`, `.other`, `.install`, `.newProject`, `.lookAgain`, `.close`.
 //
 
 import AereAgentKit
@@ -57,11 +57,19 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         guard let machine else { return open(.ask) }
         guard machine.isLinux == true, let address = machine.address else { return open(.other) }
         way = .ssh
+        // Connecting turns them on: not without saying so.
+        guard AereSettings.shared.agentsEnabled else {
+            startsAtPick = true
+            field.box.field.stringValue = address
+            return open(.pick)
+        }
         let link = RemoteMachines.shared.link(machine.id)
-        switch link?.state {
-        case .trouble(.aereMissing), .trouble(.aereMissingOnLinux), .trouble(.hostNeedsUpdate): break
-        case .on where RemoteLinuxInstaller.isOld(link?.linuxProgram): break
-        default: return connect(address: address, isLinux: true)
+        // Also while it isn't connected: "Update Aere There…" means that.
+        if !RemoteLinuxInstaller.isOld(link?.linuxProgram) {
+            switch link?.state {
+            case .trouble(.aereMissing), .trouble(.aereMissingOnLinux), .trouble(.hostNeedsUpdate): break
+            default: return connect(address: address, isLinux: true)
+            }
         }
         linux = RemoteMachine(name: machine.name, address: address, isLinux: true)
         open(.linux)
@@ -74,6 +82,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
 
     private func ended() {
         poll?.cancel()
+        installing?.cancel()
         letLinkGo()
         Self.current = nil
     }
@@ -215,6 +224,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
             RemoteGuideText(RemoteLinuxInstaller.isOffered ? "Pick your other machine" : "Pick your other Mac", .title),
             RemoteGuideText("From your SSH settings and Tailscale. " + (RemoteLinuxInstaller.isOffered ? "On a Mac, Aere has to be open. On Linux, Aere sets itself up." : "Aere has to be open there too.")),
         ]
+        if startsAtPick { parts += agentsAreOff }
         // A long list would leave the screen: the rest can be typed.
         for (index, machine) in (found ?? []).prefix(6).enumerated() {
             parts.append(RemoteGuideChoice(machine.title, machine.note, identifier: "aere.guide.join.machine.\(index)") { [weak self] in self?.connect(address: machine.address) })
@@ -232,6 +242,8 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         }
     }
     private var known: [Found] = []
+    /// The page with the first question, which says that agents are off, was left out.
+    private var startsAtPick = false
 
     @objc private func connectPressed() {
         let typed = field.box.field.stringValue
@@ -257,6 +269,9 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
 
     /// The one that gets Aere's program.
     private var linux: RemoteMachine?
+    private var installing: Task<Void, Never>?
+    /// The new program is there. An old one that has agents at work goes on until they are done.
+    private var hasInstalled = false
 
     private func showLinux(problem: String?) {
         guard let linux else { return open(.ask) }
@@ -280,11 +295,14 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         guard let linux, page == .linux else { return }
         letLinkGo()
         open(.installing)
-        Task { [weak self] in
+        // Closing the guide ends it.
+        installing = Task { [weak self] in
             let problem = await RemoteLinuxInstaller.install(on: linux)
-            // The person closed the guide or went back: the program may be there now, and nothing uses it.
-            guard let self, self.page == .installing, Self.current === self else { return }
-            guard let problem else { return self.connect(linux, setupKey: nil) }
+            guard let self, !Task.isCancelled, self.page == .installing, Self.current === self else { return }
+            guard let problem else {
+                self.hasInstalled = true
+                return self.connect(linux, setupKey: nil)
+            }
             self.page = .linux
             self.showLinux(problem: problem)
         }
@@ -320,7 +338,10 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         guard let link, !isAdded else { return }
         switch link.state {
         case .off: break
-        case .connecting, .waiting: if page == .connect { showConnect() } else { open(.connect) }
+        case .connecting: if page == .connect { showConnect() } else { open(.connect) }
+        case .waiting:
+            if page == .connect { showConnect() } else { open(.connect) }
+            askWhatItRuns(link)
         case .trouble(.keyRefused) where spareKey != nil:
             // That Mac never got the lasting key: the link's own still works.
             link.setupKey = spareKey
@@ -328,15 +349,31 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
             spareKey = nil
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { if self?.link === link { link.connect() } } }
         case .trouble(let trouble):
+            if hasInstalled, trouble == .hostNeedsUpdate { return open(.trouble(.other(Self.takesOver))) }
             // Aere can help itself there.
             if RemoteLinuxInstaller.isOffered, trouble.isForLinux(link.machine) {
                 linux = RemoteMachine(name: link.name, address: link.machine.address, isLinux: true)
                 return open(.linux)
             }
             open(.trouble(trouble))
+            if [.hostNeedsUpdate, .aereNotOpen].contains(trouble) { askWhatItRuns(link) }
         case .on: Task { await self.keep(link) }
         }
     }
+    private static let takesOver = "The new Aere is there. It takes over when the agents that work there now are done."
+
+    /// A machine says what it runs only after it let this Mac in. Until then the words would be those for a Mac: "Press Allow
+    /// there", on a machine that has nothing to press.
+    private func askWhatItRuns(_ link: RemoteMachineLink) {
+        guard way == .ssh, link.machine.isLinux == nil, asked !== link else { return }
+        asked = link
+        Task { [weak self] in
+            guard await RemoteLinuxInstaller.runsLinux(link.machine), let self, self.link === link, !self.isAdded else { return }
+            link.noteLinux()
+            self.linkChanged()
+        }
+    }
+    private weak var asked: RemoteMachineLink?
 
     private func showConnect() {
         guard let link else { return }
@@ -466,19 +503,30 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
     private func showDoneOnLinux(_ name: String) {
         // Which agents are there comes a moment after the connection.
         link?.onChange = { [weak self] in if let self, self.page == .done { self.showDoneOnLinux(name) } }
-        let hasAgent = link?.agents.map { !$0.isEmpty } ?? true
-        view.show([
-            RemoteGuideText("\(name) is ready", .title, identifier: "aere.guide.join.done"),
+        let hasAgent = link?.looksForAgents == true || link?.agents.map { !$0.isEmpty } ?? true
+        let isWaiting = hasInstalled && RemoteLinuxInstaller.isOld(link?.linuxProgram)
+        view.show([RemoteGuideText("\(name) is ready", .title, identifier: "aere.guide.join.done")] + (isWaiting ? [RemoteGuideText(Self.takesOver)] : []) + [
             hasAgent ? RemoteGuideText("Make a project of a folder there. It shows in your sidebar, on the Agents side.")
                 : RemoteGuideText("Aere sees no agent there yet. Install Claude Code, Codex or another one on \(name) and sign in to it there.", .problem, identifier: "aere.guide.join.noAgent"),
             RemoteGuideText("Close this laptop whenever you like. \(name) keeps working."),
-        ], buttons: hasAgent ? [button("New Project\u{2026}", "newProject", #selector(newProjectPressed))] : [], close: "Done")
+        ], buttons: [hasAgent ? button("New Project\u{2026}", "newProject", #selector(newProjectPressed)) : button("Look Again", "lookAgain", #selector(lookAgainPressed))], close: "Done")
     }
+
+    /// The page follows what it finds.
+    @objc private func lookAgainPressed() { link?.press({ .project(id: $0, .lookForAgents) }, done: { _ in }) }
 
     @objc private func newProjectPressed() {
         guard let id = link?.id else { return }
         view.onClose?()
-        DispatchQueue.main.async { MainActor.assumeIsolated { AereAppController.shared.currentBrowser?.newRemoteProject(on: id) } }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let app = AereAppController.shared
+                guard let browser = app.currentBrowser.flatMap({ $0.isIncognito ? nil : $0 }) ?? app.openBrowserWindow() else { return }
+                // The guide was over Settings, say: under that the question would go unseen.
+                if !AereLaunchOptions.current.isUITesting { browser.window?.makeKeyAndOrderFront(nil) }
+                browser.newRemoteProject(on: id)
+            }
+        }
     }
 }
 

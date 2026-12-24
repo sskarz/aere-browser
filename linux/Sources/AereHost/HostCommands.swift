@@ -23,7 +23,13 @@ public nonisolated enum HostSelf {
     static func lock() -> Bool {
         guard (try? HostFiles.prepare(HostFiles.root)) != nil else { return false }
         let fd = open(HostFiles.lock.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0
+        guard fd >= 0 else { return false }
+        // One that is just ending has it a moment longer.
+        for _ in 0..<30 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return true }
+            usleep(100_000)
+        }
+        return false
     }
 }
 
@@ -39,7 +45,8 @@ public nonisolated enum HostCommands {
           aere devices remove <name>            takes that back
           aere agents                           the agents Aere found here
           aere status
-          aere stop                             ends Aere here; it starts again when your Mac connects
+          aere stop                             ends Aere here until you start it again
+          aere start
         """
 
     public static func main(_ arguments: [String]) -> Never {
@@ -49,6 +56,7 @@ public nonisolated enum HostCommands {
         case "mcp": mcp()
         case "host": host(detaches: arguments.contains("--detach"))
         case "devices" where arguments.count == 2 && arguments[1] == "allow": allow()
+        case "start": command(["status"], starts: true)
         case "projects", "devices", "agents", "status", "stop": command(arguments)
         case "version", "--version": say(HostFiles.version); exit(0)
         case nil, "help", "--help", "-h": say(usage); exit(0)
@@ -70,19 +78,25 @@ public nonisolated enum HostCommands {
             for fd in [null, log] where fd > 2 { _ = systemClose(fd) }
         }
         _ = chdir(HostFiles.home.path)
+        aere_big_stacks()
         MainActor.assumeIsolated {
             let center = HostCenter()
             center.devices.load()
             center.load()
             let server = HostServer(center: center)
             server.onQuit = {
-                server.close()
-                exit(0)
+                // Asked twice while it is on its way out.
+                server.onQuit = {}
+                Task {
+                    await server.close()
+                    exit(0)
+                }
             }
             guard server.listen() else {
                 HostFiles.note("the socket couldn't be made: \(HostFiles.socket)")
                 exit(1)
             }
+            unlink(HostFiles.stopped.path)
             HostFiles.note("started, version \(HostFiles.version)")
             for number in [SIGTERM, SIGINT, SIGHUP] {
                 signal(number, SIG_IGN)
@@ -120,6 +134,7 @@ public nonisolated enum HostCommands {
     }
 
     private static func connect() -> Int32? {
+        guard HostFiles.socketFolderIsOurs else { return nil }
         let fd = HostAddress.stream(AF_UNIX)
         guard fd >= 0 else { return nil }
         if HostAddress.unix(HostFiles.socket, { systemConnect(fd, $0, $1) }) == 0 { return fd }
@@ -184,7 +199,9 @@ public nonisolated enum HostCommands {
             exit(3)
         }
         makeWay()
-        guard let (reader, answer) = reach(HostHello(mode: "attach"), starts: true) else { refuse(.notOpen) }
+        // The person stopped it here: a Mac that tries again by itself doesn't start it.
+        let mayStart = !FileManager.default.fileExists(atPath: HostFiles.stopped.path)
+        guard let (reader, answer) = reach(HostHello(mode: "attach"), starts: mayStart) else { refuse(.notOpen) }
         guard answer.isOK else { refuse(RemoteRefusal(rawValue: answer.text) ?? .notOpen) }
         let fd = reader.fd
         _ = pour(1, reader.rest)
@@ -225,10 +242,15 @@ public nonisolated enum HostCommands {
 
     // MARK: For a person
 
-    private static func command(_ arguments: [String]) -> Never {
-        let isQuestion = ["status", "stop"].contains(arguments[0])
+    private static func command(_ arguments: [String], starts: Bool = false) -> Never {
+        var arguments = arguments
+        // The program that stays has a folder of its own: "." means the one this was typed in.
+        if arguments.starts(with: ["projects", "add"]), arguments.count > 2, !arguments[2].hasPrefix("/"), arguments[2] != "~", !arguments[2].hasPrefix("~/") {
+            arguments[2] = FileManager.default.currentDirectoryPath + "/" + arguments[2]
+        }
+        let isQuestion = !starts && ["status", "stop"].contains(arguments[0])
         guard let (_, answer) = reach(HostHello(mode: "command", arguments: arguments), starts: !isQuestion) else {
-            if isQuestion { say("Aere isn't running here. It starts when your Mac connects."); exit(0) }
+            if isQuestion { say(FileManager.default.fileExists(atPath: HostFiles.stopped.path) ? "Aere is stopped here. Start it with: aere start" : "Aere isn't running here. It starts when your Mac connects."); exit(0) }
             fail("Aere couldn't start on this machine. Its log: \(HostFiles.log.path)", 3)
         }
         guard answer.isOK else { fail(answer.text, 1) }

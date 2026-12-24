@@ -115,6 +115,8 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case rename(project: UUID, name: String)
     /// The project and its chats. Its folder stays.
     case remove(project: UUID)
+    /// Looks again which agents are there: the person has installed one. `RemoteProjects.agents` is up to date when it is done.
+    case lookForAgents
 }
 
 /// An agent that is ready on a machine whose projects are made from here.
@@ -191,11 +193,14 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var agents: [RemoteAgent]?
     /// The version of the program on a Linux machine (`RemoteLinux.version`). Nil: a Mac.
     public var linuxProgram: String?
-    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil) {
+    /// It just started there and doesn't know its agents yet: `agents` is empty for now.
+    public var looksForAgents: Bool?
+    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil) {
         self.projects = projects
         self.opensPorts = opensPorts
         self.agents = agents
         self.linuxProgram = linuxProgram
+        self.looksForAgents = looksForAgents
     }
 }
 

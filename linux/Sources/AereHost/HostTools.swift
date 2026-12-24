@@ -209,7 +209,7 @@ enum HostTools {
             let question = text("question")
             guard !question.isEmpty, question.count <= maxMessageCharacters else { return ("ask_coordinator needs a question.", true) }
             guard maySend(chat) else { return tooOften }
-            center.tellCoordinator("(a question) \(question)", about: chat)
+            if let problem = center.tellCoordinator("(a question) \(question)", about: chat) { return ("Not asked: \(problem)", true) }
             return ("Asked. The answer comes to you as a message: end your turn if you can't go on without it.", false)
         case askTool:
             let choices = (arguments["options"] as? [String] ?? []).map { HostText.line($0, limit: 120) }.filter { !$0.isEmpty }
@@ -223,11 +223,12 @@ enum HostTools {
             guard !words.isEmpty, words.count <= maxMessageCharacters else { return ("report needs text.", true) }
             guard maySend(chat) else { return tooOften }
             let isDone = arguments["done"] as? Bool == true
+            let turn = chat.turnStartedAt
             if isDone, let copy = chat.record.copy, await HostGit.hasUncommittedWork(copy) {
                 return ("Not reported yet: your copy has changes that aren't committed. Commit them (or undo what isn't wanted), then report again.", true)
             }
-            center.report(words, from: chat, isDone: isDone)
-            guard isDone else { return ("Reported. The person and the coordinator see it.", false) }
+            if let problem = center.report(words, from: chat, isDone: isDone) { return ("Not reported: \(problem)", true) }
+            guard isDone, turn == chat.turnStartedAt else { return ("Reported. The person and the coordinator see it.", false) }
             chat.resolvesWhenTurnEnds = true
             return ("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends; end it now.", false)
         }

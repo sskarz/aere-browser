@@ -117,7 +117,7 @@ struct RemoteTroubleText: Equatable {
         case .firstConnection: ("Connect once in Terminal first", "This Mac never connected to \(name) before. Run ssh once in Terminal and check its fingerprint.", .tryAgain)
         case .hostKeyChanged: ("\(name) isn\u{2019}t the machine it was", "It shows another SSH key: it was set up again, or another machine answers in its place. If you know why, remove its old line from ~/.ssh/known_hosts.", .tryAgain)
         case .aereMissing: ("Aere isn\u{2019}t on \(name)", "Its program was removed there. The guide puts it back.", .guide)
-        case .aereNotOpen: ("Aere doesn\u{2019}t start on \(name)", "Look at ~/.local/share/aere/host.log there.", .tryAgain)
+        case .aereNotOpen: ("Aere isn\u{2019}t running on \(name)", "Run this in a terminal there: aere start. If it doesn\u{2019}t start, ~/.local/share/aere/host.log there says why.", .tryAgain)
         case .hostNeedsUpdate: ("\(name) needs a newer Aere", "The guide puts it there. Agents that work now finish first.", .guide)
         case .denied: ("\(name) said no", "Nobody allowed this Mac there.", .tryAgain)
         case .removed: ("\(name) removed this Mac", "Somebody took it off the list there. If that was a mistake, ask again.", .tryAgain)

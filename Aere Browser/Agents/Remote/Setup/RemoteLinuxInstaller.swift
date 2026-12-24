@@ -22,6 +22,8 @@ enum RemoteLinuxInstaller {
     static let folderKey = "aere.machines.linuxPrograms"
     /// (Tests) Instead of all of it: what went wrong, or nil.
     static var override: ((RemoteMachine) async -> String?)?
+    /// (Tests) Instead of asking the machine.
+    static var runsLinuxOverride: ((RemoteMachine) -> Bool)?
 
     private static var folder: URL? {
         guard AereBuildIdentity.current.isDev, let path = AereSettings.shared.defaults.string(forKey: folderKey), path.hasPrefix("/") else { return nil }
@@ -36,7 +38,14 @@ enum RemoteLinuxInstaller {
         return there < here
     }
 
-    /// Nil: it is there, and lets this Mac in. Otherwise why not, in words.
+    /// Asks a machine that hasn't said what it is.
+    static func runsLinux(_ machine: RemoteMachine) async -> Bool {
+        if let runsLinuxOverride { return runsLinuxOverride(machine) }
+        guard isOffered, override == nil, RemoteMachines.pipeOverride == nil, let target = machine.address.flatMap({ RemoteTarget($0) }) else { return false }
+        return await RemoteLinux.processor(inAnswer: run(RemoteLinux.askArguments(for: target), input: nil, seconds: 40).output) != nil
+    }
+
+    /// Nil: it is there, and lets this Mac in. Otherwise why not, in words. A cancelled task ends what runs, and leaves nothing half there.
     static func install(on machine: RemoteMachine) async -> String? {
         if let override { return await override(machine) }
         let name = machine.name
@@ -60,6 +69,7 @@ enum RemoteLinuxInstaller {
             isOurs = true
         }
         defer { if isOurs { try? FileManager.default.removeItem(at: packed) } }
+        guard !Task.isCancelled else { return "Stopped." }
         let done = await run(install, input: packed, seconds: 600)
         guard done.status != 0 else { return nil }
         switch RemoteLinux.InstallProblem(rawValue: done.status) {
@@ -73,7 +83,8 @@ enum RemoteLinuxInstaller {
     }
 
     private static func words(for answer: Answer, name: String) -> String {
-        RemoteTroubleText(RemoteTrouble(exitCode: answer.status, errorText: answer.errors, wasConnected: false), name: name, usesOwnKey: false, isLinux: true, isInGuide: true).detail
+        if answer.isLate { return "\(name) took too long to answer. The connection may be very slow. Try again." }
+        return RemoteTroubleText(RemoteTrouble(exitCode: answer.status, errorText: answer.errors, wasConnected: false), name: name, usesOwnKey: false, isLinux: true, isInGuide: true).detail
     }
 
     /// A file of Aere's own to be removed after use. Nil: it didn't come, or isn't what it should be.
@@ -103,16 +114,52 @@ enum RemoteLinuxInstaller {
         var status: Int32
         var output = ""
         var errors = ""
+        /// It was ended because it took too long.
+        var isLate = false
+    }
+
+    /// The `ssh` that runs, for whoever wants it ended.
+    private final class Running: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var isOver = false
+        private(set) var isLate = false
+
+        /// False: it was ended before it started.
+        func start(_ process: Process) -> Bool {
+            lock.withLock {
+                guard !isOver, (try? process.run()) != nil else { return false }
+                self.process = process
+                return true
+            }
+        }
+        func end(isLate: Bool) {
+            lock.withLock {
+                guard !isOver else { return }
+                isOver = true
+                self.isLate = isLate
+                process?.terminate()
+            }
+        }
+        /// It ended by itself.
+        func done() { lock.withLock { isOver = true } }
     }
 
     private static func run(_ arguments: [String], input: URL?, seconds: TimeInterval) async -> Answer {
         let environment = RemoteSSHPipe.environment()
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: runNow(arguments, input: input, environment: environment, seconds: seconds)) }
+        let running = Running()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: runNow(arguments, input: input, environment: environment, seconds: seconds, running))
+                }
+            }
+        } onCancel: {
+            running.end(isLate: false)
         }
     }
 
-    nonisolated private static func runNow(_ arguments: [String], input: URL?, environment: [String: String], seconds: TimeInterval) -> Answer {
+    nonisolated private static func runNow(_ arguments: [String], input: URL?, environment: [String: String], seconds: TimeInterval, _ running: Running) -> Answer {
         let process = Process(), output = Pipe(), errors = Pipe()
         process.executableURL = URL(fileURLWithPath: RemoteSSH.program)
         process.arguments = arguments
@@ -125,8 +172,8 @@ enum RemoteLinuxInstaller {
         } else {
             process.standardInput = FileHandle.nullDevice
         }
-        guard (try? process.run()) != nil else { return Answer(status: 255, errors: "ssh didn\u{2019}t start") }
-        let late = DispatchWorkItem { process.terminate() }
+        guard running.start(process) else { return Answer(status: 255, errors: "ssh didn\u{2019}t start") }
+        let late = DispatchWorkItem { running.end(isLate: true) }
         DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: late)
         let said = OSAllocatedUnfairLock(initialState: Data())
         let reading = DispatchGroup()
@@ -139,8 +186,10 @@ enum RemoteLinuxInstaller {
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         reading.wait()
         process.waitUntilExit()
+        running.done()
         late.cancel()
-        return Answer(status: process.terminationReason == .exit ? process.terminationStatus : 255, output: text, errors: String(decoding: said.withLock { $0 }, as: UTF8.self))
+        return Answer(status: process.terminationReason == .exit ? process.terminationStatus : 255, output: text, errors: String(decoding: said.withLock { $0 }, as: UTF8.self),
+                      isLate: running.isLate)
     }
 }
 

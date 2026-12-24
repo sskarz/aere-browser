@@ -43,6 +43,8 @@ final class RemoteMachineLink {
     private(set) var opensPorts = false
     /// (Linux host) Projects there are made from here, with one of these agents. Nil: a Mac.
     private(set) var agents: [RemoteAgent]?
+    /// It just started and doesn't know its agents yet: `agents` is empty for now.
+    private(set) var looksForAgents = false
     /// The version of Aere's program there. Nil: a Mac.
     private(set) var linuxProgram: String?
     /// When what is on screen was last true. Nil while it is connected.
@@ -87,6 +89,9 @@ final class RemoteMachineLink {
         id = machine.id
         self.machine = machine
     }
+
+    /// It runs Linux, which it says itself only once it let this Mac in.
+    func noteLinux() { machine.isLinux = true }
 
     var isOn: Bool { state == .on }
     var name: String { RemoteMachines.shared.machine(id)?.name ?? machine.name }
@@ -384,6 +389,7 @@ final class RemoteMachineLink {
             projects = new.projects
             opensPorts = new.opensPorts ?? false
             agents = new.agents
+            looksForAgents = new.looksForAgents ?? false
             linuxProgram = new.linuxProgram
             machine.isLinux = new.linuxProgram == nil ? nil : true
             let known = new.projects.map { RemoteMachine.KnownProject(id: $0.id, name: $0.name, icon: $0.icon.flatMap { $0.utf8.count > 4_000 ? nil : $0 }) }
