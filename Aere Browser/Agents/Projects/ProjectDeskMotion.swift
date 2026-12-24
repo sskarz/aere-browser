@@ -56,6 +56,7 @@ private struct ProjectDeskBefore {
     let panelButton: NSRect?
     let column: Place?
     let panelParts: [(view: NSView, place: Place)]
+    let panelText: CGFloat
     let picture: InkPicture?
 
     init(_ desk: ProjectDeskView, with run: InkSettle) {
@@ -75,6 +76,7 @@ private struct ProjectDeskBefore {
         panelButton = header.isHidden || header.panelButton.isHidden ? nil : desk.convert(header.panelButton.bounds, from: header.panelButton)
         column = desk.column.isHidden ? nil : InkSettle.place(of: desk.column)
         panelParts = desk.threadsPanel.isHidden ? [] : places(desk.threadsPanel.subviews)
+        panelText = Self.textEdge(of: desk.threadsPanel)
         // The ghosts of an earlier change go before the picture is taken.
         run.take(over: desk.motion)
         picture = InkPicture(of: desk)
@@ -84,6 +86,12 @@ private struct ProjectDeskBefore {
     private static func column(of chat: NSView?) -> CGFloat {
         guard let chat else { return 0 }
         return (chat as? AgentPaneView).map { $0.pageColumn.width(in: $0.bounds.width) } ?? chat.bounds.width
+    }
+
+    /// Where the text in the panel starts: its list's column, or its thread's.
+    private static func textEdge(of panel: ProjectThreadsPanel) -> CGFloat {
+        guard panel.showsThread, let thread = panel.threadView else { return panel.listEdge }
+        return thread.frame.minX + (thread.frame.width - column(of: thread)) / 2
     }
 
     func settle(_ desk: ProjectDeskView, with run: InkSettle) {
@@ -110,15 +118,16 @@ private struct ProjectDeskBefore {
         }
         // The archived line came or went over it.
         run.glide(view, by: CGVector(dx: 0, dy: chat.shown.minY - view.frame.minY), speed: CGVector(dx: 0, dy: chat.speed.dy))
-        // The chat is as wide as its room at once; its text column goes to the new middle.
+        // The chat is as wide as its room at once; its text column goes to the new middle, by the text's left edge.
+        let column = Self.column(of: view)
+        let moved = (chat.frame.width - chatColumn) / 2 - (view.frame.width - column) / 2
         for part in chatParts where !part.view.isHidden && part.view.superview === view {
-            run.glide(part.view, by: CGVector(dx: part.place.start(for: part.view.frame, keeping: .center).dx, dy: 0),
-                      speed: CGVector(dx: part.place.speed.dx, dy: 0))
+            run.glide(part.view, by: CGVector(dx: part.place.shift.dx + moved, dy: 0), speed: CGVector(dx: part.place.speed.dx, dy: 0))
         }
         // Its lines wrap anew: the old ones fade over the new ones, both on their way.
-        guard abs(chatColumn - Self.column(of: view)) > 1, let ghost = picture?.ghost(chat.frame) else { return }
+        guard abs(chatColumn - column) > 1, let ghost = picture?.ghost(chat.frame) else { return }
         desk.addSubview(ghost, positioned: .above, relativeTo: view)
-        run.leave(ghost, by: CGVector(dx: view.frame.midX - chat.frame.midX, dy: 0), fade: InkSettle.T.fadeIn)
+        run.leave(ghost, by: CGVector(dx: -moved, dy: 0), fade: InkSettle.T.fadeIn)
     }
 
     private func settleHeader(_ desk: ProjectDeskView, with run: InkSettle) {
@@ -170,26 +179,41 @@ private struct ProjectDeskBefore {
             if desk.leavingViewer == nil { run.slideIn(view, from: edge - view.frame.minX) }
             return
         }
-        let shift = panel.start(for: view.frame)
-        run.glide(view, by: CGVector(dx: shift.dx, dy: 0), speed: panel.speed, stretches: true)
-        guard !run.reduced, !panelParts.isEmpty, abs(panel.frame.width - view.frame.width) > 1 else { return }
-        settleInside(view, was: panel, shift: shift.dx, on: desk, with: run)
+        let shift = panel.start(for: view.frame).dx
+        let resizes = !run.reduced && !panelParts.isEmpty && abs(panel.frame.width - view.frame.width) > 1
+        // (Nothing else moves with it: the chat is covered, or was.)
+        if resizes { run.feel = .page }
+        run.glide(view, by: CGVector(dx: shift, dy: 0), speed: panel.speed, stretches: !resizes)
+        if resizes { settleInside(view, was: panel, shift: shift, on: desk, with: run) }
     }
 
-    /// The panel fills the page, or goes back: its buttons stay where they are, and what it shows goes to the new middle.
+    /// The panel fills the page, or goes back: its buttons stay where they are, and what it shows goes to its new column.
     private func settleInside(_ view: ProjectThreadsPanel, was panel: Place, shift: CGFloat, on desk: ProjectDeskView, with run: InkSettle) {
         let buttons: [NSView] = [view.newThreadButton, view.expandButton, view.panelButton]
         let anchored: [NSView] = buttons + view.leadingParts
         for button in buttons { run.glide(button, by: CGVector(dx: -shift, dy: 0), speed: CGVector(dx: -panel.speed.dx, dy: 0)) }
+        // How far the text's left edge goes in the panel: everything the panel shows goes with it.
+        let moved = Self.textEdge(of: view) - panelText
+        let ahead = panelParts.first { !$0.view.isHidden && !anchored.contains($0.view) }?.place
+        let held = ahead?.shift.dx ?? 0, speed = CGVector(dx: ahead?.speed.dx ?? 0, dy: 0)
         for part in panelParts where !part.view.isHidden && !anchored.contains(part.view) {
-            run.glide(part.view, by: CGVector(dx: part.place.start(for: part.view.frame, keeping: .center).dx, dy: 0),
-                      speed: CGVector(dx: part.place.speed.dx, dy: 0))
+            run.glide(part.view, by: CGVector(dx: held - moved, dy: 0), speed: speed)
+        }
+        if shift > 0 {
+            // (A thread's chat is as wide as the page at once: its left side isn't seen before the panel gets there.)
+            view.clipsToBounds = true
+            run.then { [weak view] in view?.clipsToBounds = false }
         }
         let band = ProjectThreadsPanel.tabRowHeight
         let was = panel.frame, now = view.frame
-        if let ghost = picture?.ghost(NSRect(x: was.minX + 1, y: band, width: was.width - 1, height: was.height - band)) {
-            desk.addSubview(ghost, positioned: .above, relativeTo: view)
-            run.leave(ghost, by: CGVector(dx: now.midX - was.midX, dy: 0), fade: InkSettle.T.fadeIn)
+        if let list = picture?.ghost(NSRect(x: was.minX + 1, y: band, width: was.width - 1, height: was.height - band)) {
+            // The old list fades over the new one, never over the chat.
+            let opening = InkGhostView(opening: NSRect(x: panel.shown.minX + 1, y: band, width: max(was.width, now.width) - 1, height: list.frame.height))
+            list.frame.origin = NSPoint(x: held, y: 0)
+            opening.addSubview(list)
+            desk.addSubview(opening, positioned: .above, relativeTo: view)
+            run.leave(opening, by: CGVector(dx: -shift, dy: 0), speed: panel.speed, fade: InkSettle.T.fadeIn)
+            run.leave(list, by: CGVector(dx: moved - held, dy: 0), speed: speed, fade: nil)
         }
         // Going back it is narrow at once, and starts at the page's left edge: its paper reaches on to the right.
         guard shift < 0, let edge = ToastMotion.snapshot(view, rect: NSRect(x: view.bounds.width - 1, y: 0, width: 1, height: view.bounds.height)) else { return }

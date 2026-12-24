@@ -117,7 +117,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     let expandButton = ScribbleIconButton(glyph: .expand, identifier: "aere.threads.expand", label: "Fill the page")
     let panelButton = ProjectPanelToggleButton(identifier: "aere.threads.panel")
     /// What stays at the panel's left edge whatever its width (the rest is centred, or at its right edge).
-    var leadingParts: [NSView] { [threadsTab, contextTab, resizeHandle] }
+    var leadingParts: [NSView] { [threadsTab, contextTab, resizeHandle, threadBar] }
+    /// Where the list's column starts.
+    var listEdge: CGFloat { scroll.frame.minX }
     var onExpand: (() -> Void)?
     var onPanel: (() -> Void)?
     /// The bar over the thread open here, and its chat (nil: the list shows).
@@ -631,6 +633,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             run.keep(opening)
             run.leave(ghost, by: CGVector(dx: -step, dy: 0))
         }
+        // Nor does what comes in from the left.
+        clipsToBounds = true
+        run.then { [weak self] in self?.clipsToBounds = false }
         if tab != oldTab { (tab == .threads ? threadsTab : contextTab).writeUnderline(with: run) }
         swapMotion = run
         run.start()

@@ -106,7 +106,8 @@ extension MotionE2ETests {
         browser.closeTab(id: a.id)
         XCTAssertFalse(container.hasTabBlend, "nothing is left to fade over: the new page lands at once")
         XCTAssertEqual(opacity(container.incomingPageLayer), 1)
-        XCTAssertEqual(AereMotion.activeCount, 0)
+        // (Smooth transitions) The closed tab's row fades in the sidebar meanwhile; the page's blend is over.
+        XCTAssertEqual(AereMotion.active.count, 0)
         XCTAssertEqual(browser.selectedTab?.id, b.id)
         let released = await waitUntil(timeout: 5) { weakWeb == nil }
         XCTAssertTrue(released, "the closed tab's web view is not kept alive by the ghost")

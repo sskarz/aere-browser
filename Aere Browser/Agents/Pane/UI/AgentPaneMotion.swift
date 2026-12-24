@@ -88,6 +88,11 @@ extension AgentPaneTranscriptView {
                 // (From out of sight to out of sight: nothing to see.)
                 guard view.frame.intersects(scroll) || NSRect(x: scroll.minX, y: start, width: scroll.width, height: view.frame.height).intersects(scroll)
                 else { continue }
+                // The line under the newest message would run through what came in above it: it comes in under that instead.
+                if view === working, view.frame.minY - start > view.frame.height * 1.5 {
+                    run.arrive(view, from: CGVector(dx: 0, dy: InkSettle.T.rise))
+                    continue
+                }
                 run.glide(view, by: CGVector(dx: 0, dy: start - view.frame.minY), speed: CGVector(dx: 0, dy: place.speed.dy))
             } else if view.frame.intersects(scroll) {
                 run.arrive(view, from: CGVector(dx: 0, dy: InkSettle.T.rise))

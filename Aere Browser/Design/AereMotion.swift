@@ -288,6 +288,8 @@ enum AereMotion {
         nonisolated enum InkSettle {
             /// A panel's run (its spring is `SplitSpring`'s).
             static let panelLength: TimeInterval = 0.55
+            /// A panel filling the page: the same spring, damped so that it stops at its mark.
+            static let pageDamping = 0.98
             /// Rows, cards, buttons: about 0.5 % past their mark.
             static let quietDamping = 0.86
             static let quietOmega = 24.0

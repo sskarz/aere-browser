@@ -24,15 +24,17 @@ final class InkSettle: AereMotion.Choreography {
     typealias T = AereMotion.Timing.InkSettle
     typealias Edge = SplitSpringMath.Edge
 
-    /// `panel`: something as tall as the page (Split View's spring). `quiet`: rows, cards, buttons.
+    /// `panel`: something as tall as the page (Split View's spring). `page`: a panel that fills the page or goes back: it
+    /// doesn't go past its mark, what is at its edges would leave the card. `quiet`: rows, cards, buttons.
     nonisolated enum Feel {
-        case panel, quiet
+        case panel, page, quiet
 
-        var length: TimeInterval { self == .panel ? T.panelLength : T.quietLength }
+        var length: TimeInterval { self == .quiet ? T.quietLength : T.panelLength }
 
         func edge(from: CGFloat, to: CGFloat = 0, velocity: CGFloat = 0) -> Edge {
             switch self {
             case .panel: Edge(from: from, to: to, velocity: velocity)
+            case .page: Edge(from: from, to: to, velocity: velocity, damping: T.pageDamping)
             case .quiet: Edge(from: from, to: to, velocity: velocity, damping: T.quietDamping, omega: T.quietOmega)
             }
         }
@@ -91,7 +93,8 @@ final class InkSettle: AereMotion.Choreography {
     /// Runs started (tests).
     private(set) static var startedCount = 0
 
-    let feel: Feel
+    /// (A change's own settling may ask for another before anything glides.)
+    var feel: Feel
     /// Reduce Motion: things fade, nothing moves.
     let reduced: Bool
     private var glides: [Glide] = []
