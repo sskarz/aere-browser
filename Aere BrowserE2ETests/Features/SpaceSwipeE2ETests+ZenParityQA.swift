@@ -975,14 +975,16 @@ extension SpaceSwipeE2ETests {
         XCTAssertEqual(slide.mode, .settling)
         XCTAssertGreaterThanOrEqual(slide.lastAnimationDuration, 0.10 - 1e-6)
         XCTAssertLessThanOrEqual(slide.lastAnimationDuration, 0.25 + 1e-6)
-        var prevCancelSide = abs(sidebar.swipeOffset)
+        // (The slide's progress: the sidebar itself moves on whole pixels, and is home once less than half of one is left.)
+        var prevCancelSide = abs(slide.progress)
         var prevCancelCard = container.spacePushProgress
         for frac in [0.25, 0.5, 0.75] as [CGFloat] {
             slide.advance(toFraction: frac)
-            let curSide = abs(sidebar.swipeOffset)
+            let curSide = abs(slide.progress)
+            XCTAssertEqual(abs(sidebar.swipeOffset), curSide * sidebar.bounds.width, accuracy: 0.5)
             let curCard = container.spacePushProgress
             XCTAssertLessThan(curSide, prevCancelSide, "Cancel sidebar decreasing at \(frac)")
-            XCTAssertGreaterThan(abs(slide.progress), 0)  // (the sidebar can be under half a pixel away)
+            XCTAssertGreaterThan(curSide, 0)
             XCTAssertLessThan(curCard, prevCancelCard, "Cancel card decreasing at \(frac)")
             prevCancelSide = curSide
             prevCancelCard = curCard
