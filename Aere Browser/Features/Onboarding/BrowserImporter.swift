@@ -271,8 +271,8 @@ nonisolated enum BrowserImporter {
     }
     /// At most this many bookmarks per import, and folders at most this deep (deeper ones are flattened).
     static let bookmarkLimit = 5_000
-    /// At most this many Favorites come as tiles (Arc allows 12 in a profile): the tiles don't scroll, so more of them
-    /// would leave a small window no room for its tabs.
+    /// At most this many Favorites come as tiles in one import (Arc allows 12 in a profile): the tiles don't scroll, so
+    /// many more would leave a small window no room for its tabs. Favorites the person already has aren't counted.
     static let favoriteLimit = 24
     static let maxFolderDepth = 8
     /// Files larger than this are refused (a bookmarks JSON or plist this big is not a real one).

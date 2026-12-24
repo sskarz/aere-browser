@@ -53,7 +53,7 @@ Now:
 - Only plain reads of the browsers' files (profiles, Bookmarks / Preferences / History, `StorableSidebar.json`, `places.sqlite`, `zen-sessions.jsonlz4`, Safari plist / History.db, plus `-wal` / `-shm` / `-journal`) into `/tmp/aere-real-import-<uuid>/home/`. Nothing is opened with SQLite, written, moved, deleted, locked or chmod-ed under a browser's folder; no browser is launched; the copy is deleted at teardown.
 - The importers run against the copy, then the whole onboarding path imports into the test session's ephemeral `--ui-testing` storage.
 - A folder macOS will not list (Safari, and in practice Chrome / Brave / Edge) is skipped as "needs Full Disk Access"; no prompt, no System Settings.
-- Output is only `REAL-IMPORT <browser> found=… bookmarks=… folders=… history=… spaces=… pinned=… ms=… problems=…`. No titles, URLs, profile or folder names anywhere; no snapshots.
+- Output is only `REAL-IMPORT <browser> found=… bookmarks=… folders=… history=… spaces=… pinned=… favorites=… ms=… problems=…`. No titles, URLs, profile or folder names anywhere; no snapshots.
 - Sanity asserts: caps respected, folder depth bounded, no folder explosion, history dates within 1995..tomorrow, http(s) only, import < 60 s.
 
 ### Results on the owner's Mac (2026-12-05, counts only)

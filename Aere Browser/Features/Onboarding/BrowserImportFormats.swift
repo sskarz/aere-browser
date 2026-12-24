@@ -847,10 +847,10 @@ nonisolated enum BrowserImportFormats {
         }
 
         var favorites: [ImportedBookmark] = []
-        var seen = Set<URL>()
+        var seen = Set<String>()  // The form `importFavorites` compares, so one site can't take two of the tiles.
         func addLinks(_ nodes: [ImportedBookmark]) {
             for node in nodes {
-                if let url = node.url, seen.insert(url).inserted { favorites.append(node) }
+                if let url = node.url, seen.insert(Workspace.importKey(url)).inserted { favorites.append(node) }
                 addLinks(node.children)
             }
         }

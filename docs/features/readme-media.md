@@ -1,6 +1,6 @@
 # README media (2026-12-09)
 
-The README's banner and two stills are made from the real app, by an opt-in test against invented local pages. Nothing is hand-edited.
+The README's two stills are made from the real app, by an opt-in test against invented local pages; the banner is drawn by a script. Nothing is hand-edited.
 
 **No recordings in the README** (the owner's call, 2026-12-23): its seven GIFs were removed because the interface changes too often for them to stay true. The test class can still make the clips below for other uses, as MP4s in `dist/readme-media/`; `docs/features/history-swipe.md` uses one.
 
@@ -43,6 +43,7 @@ Transitions are driven through the existing held-clock hooks, one frame at a tim
 | `split-view` | Adding panes, a divider drag, stacked and 2 × 2 grid layouts |
 | `peek` | A Peek card over Field Notes |
 | `sidebar` | Collapse, a floating reveal from the edge and hide, expand |
+| `history-swipe` | The back and forward swipe, a short swipe let go, and the back swipe at quarter speed |
 | `easel` | Clipping Tidewater to a new Easel ("Ferry trip", selected by the test, #1092), circling the clip, an arrow, a note |
 
 ## Banner
