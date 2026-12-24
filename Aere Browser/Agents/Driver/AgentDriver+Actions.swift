@@ -237,9 +237,9 @@ extension AgentDriver {
     /// by `AgentDriverHooks.hostForInput` (Agents/Sessions: selected in the agent window, else an off-screen window;
     /// never a user's window, never activating Aere), then the page is given one presentation update at its size.
     func hostForInput(_ tab: WebKitTab) async {
-        guard let webView = tab.webView, webView.window == nil, let host = AgentDriverHooks.hostForInput else { return }
+        guard let webView = tab.webView, webView.shownWindow == nil, let host = AgentDriverHooks.hostForInput else { return }
         await host(tab)
-        if tab.webView === webView, webView.window != nil {
+        if tab.webView === webView, webView.shownWindow != nil {
             hostedForInput += 1
             await presented(tab, timeout: 0.3)
         }
@@ -355,15 +355,15 @@ extension AgentDriver {
     /// so without this the action reported a click or key that never happened. The hosted size is the one the probe saw
     /// (same agent window page, or the web view's own frame off screen).
     func webViewForInput(_ tab: WebKitTab) throws -> WKWebView {
-        if let webView = tab.webView, webView.window == nil, let host = AgentDriverHooks.hostForInputNow {
+        if let webView = tab.webView, webView.shownWindow == nil, let host = AgentDriverHooks.hostForInputNow {
             host(tab)
-            if tab.webView?.window != nil { hostedForInput += 1 }
+            if tab.webView?.shownWindow != nil { hostedForInput += 1 }
         }
         return try shownWebView(tab)
     }
 
     private func shownWebView(_ tab: WebKitTab) throws -> WKWebView {
-        guard let webView = tab.webView, webView.window != nil else {
+        guard let webView = tab.webView, webView.shownWindow != nil else {
             throw AgentError(code: .pageError, message: "The tab couldn't be put in a window, so real input can't be delivered.",
                              nextStep: "Try again; if it keeps failing, open a new tab with `navigate` (newTab).")
         }
@@ -740,6 +740,8 @@ extension AgentDriver {
     /// Files in a folder the user shared go right in. For any other the user is asked, file by file (Sanskar, 2026-12-23).
     private func upload(_ ctx: AgentActionContext, target found: AgentTarget, paths: [String]) async throws -> String {
         let tab = ctx.tab
+        // (Your Machines, step 4b) The path is one of the agent's own Mac. Said before looking, so nothing is told about the files here.
+        guard tab.profile.guest == nil else { throw AgentUploadPolicy.notFromThere }
         var target = found
         let files = try AgentUploadPolicy.files(at: paths, folders: uploadFolders?(AgentTabID(tab.id)) ?? []).get()
         var site: String?

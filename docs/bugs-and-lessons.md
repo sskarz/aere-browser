@@ -6369,6 +6369,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
 - **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.
 
+### 2369. What Aere left behind after "Keep agents working" and the setup guide (2026-12-23)
+- **Area:** Keep agents working, Your Machines guide
+- **Symptom:** "Your agents are done" stayed in Notification Center after Aere was open again. A script that asked Aere to quit was refused while the guide's last page was up. In a new Aere "Add a Machine…" was grey, with a hint to another page of Settings.
+- **Root Cause:** The notification was only ever posted. An `NSPanel` shown as a sheet refuses `terminate` unless it says otherwise. The guide needs agents on, and left finding that switch to the person.
+- **Files / Symbols:** `KeepWorking.takeDoneNoteBack`, `RemoteGuideSheet.begin`, `RemoteJoinGuide.connect`.
+- **Fix / Mitigation:** The first window after a launch or a return takes the notification back; the sheet lets Aere quit; the guide turns agents on when it connects and says so before.
+- **Verification:** `AgentPaneE2ETests.testQuittingStaysForTheAgentsAndThenQuits` and `.testConnectingToAnotherMacTurnsAgentsOn`; found by hand in a virtual Mac.
+
 ### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
 - **Area:** Agent driver, settle
 - **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.
@@ -6408,6 +6416,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `CloudKitSyncTransport.handleEvent`, `.fetchedDatabaseChanges`.
 - **Fix / Mitigation:** The event only makes Aere read the zone from its start. That read says whether it is gone.
 - **Verification:** By hand against real iCloud.
+
+### 2376. Every other switch back to a tab took twice as long (2026-12-23)
+- **Area:** Tab switch, WebKit
+- **Symptom:** Going back and forth between two tabs, 24 of 60 switches took 100 to 165 ms; Chrome's took 52 to 78.
+- **Root Cause:** The page that is left was taken out of the window. When such a page returns, WebKit blocks the app until the page's process, slowed down while hidden, has drawn it. That wait depends on "in a window", not on "visible".
+- **Files / Symbols:** `WebViewHostContainerView.keepReady`, `AereWebView.isKeptReady`, `WKWebView.shownWindow`.
+- **Fix / Mitigation:** The page left last stays in the window in a hidden view until something else needs the place, or a minute has passed. Everything that read `webView.window` as "on screen" or "free" reads `shownWindow`. A page with an open date picker, suggestion list, colour or validation bubble isn't kept: WebKit closes those only when the page leaves the window (found by hand, the tests don't open real pickers). Known and accepted: for that minute WebKit doesn't yet hold back a video or sound element the page adds after it was left.
+- **Verification:** `MotionE2ETests.testTabSwitchGhostCrossfadesLandsAndNeverPilesUp` (the page left last stays ready); `round2.sh`, `PARTS=switch`.
 
 ### 2390. A late answer could have met another question of the same agent (2026-12-23)
 - **Area:** Agents' questions, Your Machines

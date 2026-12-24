@@ -98,6 +98,12 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case tryAlert(id: String)
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
+    /// Whether the agents there may use this Mac's browser (`RemoteEvent.browse`). Said after every welcome and when it changed.
+    case offersBrowser(Bool)
+    /// The person here is being asked something (true), or answered it, before `RemoteEvent.browse` with this id can go on.
+    case browseWaits(id: String, Bool)
+    /// What came of it: the app's own result or error, as JSON. `mayRead`: the page it left may be read without asking again.
+    case browsed(id: String, result: String?, error: String?, mayRead: Bool)
     case ping
 
     /// The press this is, for the ones that do something.
@@ -105,7 +111,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .alerts(let id, _, _), .tryAlert(let id): id
-        case .watch, .unwatch, .seen, .port, .ping: nil
+        case .watch, .unwatch, .seen, .port, .offersBrowser, .browseWaits, .browsed, .ping: nil
         }
     }
 }
@@ -139,6 +145,15 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case done(id: String, problem: String?)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
+    /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
+    /// `RemoteRequest.offersBrowser(true)`, which asks its own person first.
+    case browse(id: String, chat: UUID, agent: String, step: String)
+    /// Nobody waits for that one any more.
+    case stopBrowsing(id: String)
+    /// `chat` ended there: what it had open in the client's browser is over.
+    case browsingDone(chat: UUID)
+    /// Said when the client offers its browser again after a break: the only chats that still have something open there.
+    case browsingOpen(chats: [UUID])
     case pong
     /// The host ends the connection and says why; the client doesn't connect again by itself for these.
     case ended(RemoteEnding)

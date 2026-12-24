@@ -411,7 +411,8 @@ public final class PhoneLink: Identifiable {
             gone.insert(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
-        case .port, .pong: break
+        // For Macs only.
+        case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): stop(.init(why))
         }
     }

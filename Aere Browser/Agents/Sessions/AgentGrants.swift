@@ -113,7 +113,8 @@ final class AgentGrants {
         if let lentTab {
             return Self.covering(lentEntries[session.id]?[lentTab]?[origin], needed: needed, taskID: session.taskID)
         }
-        if let grant = folderGrant(origin: origin, profileID: session.profileID), grant.level.covers(needed) {
+        // (Your Machines, step 4b) What the person always allows is for this Mac's own agents.
+        if session.guestOf == nil, let grant = folderGrant(origin: origin, profileID: session.profileID), grant.level.covers(needed) {
             return AgentCoverage(level: grant.level, scope: .folder)
         }
         #if AERE_DEV
@@ -176,13 +177,13 @@ final class AgentGrants {
                 Self.adding(level: level, scope: lentScope, taskID: session.taskID, to: entries)
             return
         }
-        switch scope {
+        switch session.guestOf != nil && scope == .folder ? .session : scope {
         case .folder:
             var level = level
             if let existing = folderGrant(origin: origin, profileID: session.profileID, now: now), existing.level == .act { level = .act }
             setFolderGrant(AgentStoredGrant(profileID: session.profileID, origin: origin, level: level, createdAt: now,
                                                   expiresAt: lifetime.map { now.addingTimeInterval($0) }))
-        case .once, .task, .session:
+        case let scope:
             sessionEntries[session.id, default: [:]][origin] =
                 Self.adding(level: level, scope: scope, taskID: session.taskID, to: sessionEntries[session.id]?[origin] ?? [:])
         }
@@ -216,7 +217,7 @@ final class AgentGrants {
         if let lentTab {
             collect(lentEntries[session.id]?[lentTab])
         } else {
-            origins.formUnion(folderGrants(profileID: session.profileID).map(\.origin))
+            if session.guestOf == nil { origins.formUnion(folderGrants(profileID: session.profileID).map(\.origin)) }
             collect(sessionEntries[session.id])
             #if AERE_DEV
             origins.formUnion(AgentLaunchGrants.origins(for: session.agent))   // never on a lent tab
@@ -272,6 +273,13 @@ final class AgentGrants {
             }
             lentEntries[session.id] = forgotten.isEmpty ? nil : forgotten
         }
+    }
+
+    /// (Your Machines) `origin` is a port of this Mac's that meant one site of another Mac and may mean another one from now on.
+    func forget(origin: String) async {
+        await ensureFolderLoaded()
+        for profile in folder.keys where folder[profile]?[origin] != nil { removeFolderGrant(origin: origin, profileID: profile) }
+        for session in sessionEntries.keys { sessionEntries[session]?[origin] = nil }
     }
 
     func taskDidEnd(_ session: AgentSessionID) {

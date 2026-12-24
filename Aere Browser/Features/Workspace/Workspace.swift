@@ -101,6 +101,9 @@ final class SidebarItem {
     /// zoom it uses instead of `profileID`'s. Never saved: such a row isn't written to the store, so it doesn't come
     /// back after a relaunch with the person's cookies. Cleared when the person moves the tab to a profile.
     var dataProfileID: UUID?
+    /// (Your Machines, step 4b) A page of another Mac's agent: not even that profile's cookies (`TabProfile.guest`). Always
+    /// with `dataProfileID`.
+    var guestData: UUID?
     /// (2026-12-15) A coming save of where the page moved within itself (`Workspace.tabDidMoveWithinPage`): the tab handle
     /// it is for, when the last one ran and how long it had waited.
     var placeSave: (pendingFor: ObjectIdentifier?, savedAt: Date, delay: TimeInterval) = (nil, .distantPast, 0)
@@ -822,13 +825,20 @@ final class Workspace {
         item.section == .favorite ? item.profileID == space.profileID : item.spaceID == space.id
     }
 
+    /// Whose website data a tab of `item` uses.
+    private func webProfile(of item: SidebarItem) -> TabProfile? {
+        var profile = profile(item.webDataProfileID)?.tabProfile
+        profile?.guest = item.guestData
+        return profile
+    }
+
     /// The tab handle for a tab item, created (unloaded) on first use.
     @discardableResult
     func tab(for item: SidebarItem) -> BrowserTabHandle? {
         guard item.kind == .tab else { return nil }
         if let tab = item.tab { return tab }
-        guard let profile = profile(item.webDataProfileID) else { return nil }
-        let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: item.spaceID, url: item.url,
+        guard let profile = webProfile(of: item) else { return nil }
+        let tab = engine.makeTab(id: item.id, profile: profile, spaceID: item.spaceID, url: item.url,
                                  title: item.title,
                                  interactionState: item.interactionState, load: false)
         tab.host = self
@@ -882,11 +892,15 @@ final class Workspace {
     /// (M15a) `interactionState` restores a back/forward list (a page reopened in another profile).
     /// (2026-12-12) `dataProfile`: the profile whose website data the tab uses instead of its Space's (an agent's tab in
     /// a Space of the person's keeps the Agent profile's separate cookies and storage). The row is the Space's.
+    /// `guestData`: with cookies of its own instead (`SidebarItem.guestData`).
     func openTab(url: URL?, in space: Space, after openerID: UUID? = nil, load: Bool = true,
-                 interactionState: Data? = nil, dataProfile: Profile? = nil) -> SidebarItem {
+                 interactionState: Data? = nil, dataProfile: Profile? = nil, guestData: UUID? = nil) -> SidebarItem {
         let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab, url: url)
         item.interactionState = interactionState
-        if let dataProfile, dataProfile.id != space.profileID { item.dataProfileID = dataProfile.id }
+        if let dataProfile, dataProfile.id != space.profileID || guestData != nil {
+            item.dataProfileID = dataProfile.id
+            item.guestData = guestData
+        }
         items[item.id] = item
         placeToday(item, after: openerID, in: space, isNew: true)
         return attachNewTab(to: item, url: url, in: space, load: load, interactionState: interactionState)
@@ -895,8 +909,8 @@ final class Workspace {
     /// Gives a new tab item its tab handle.
     private func attachNewTab(to item: SidebarItem, url: URL?, in space: Space, load: Bool = true,
                               interactionState: Data? = nil) -> SidebarItem {
-        guard let profile = profile(item.webDataProfileID) else { return item }
-        let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: space.id, url: url, title: "",
+        guard let profile = webProfile(of: item) else { return item }
+        let tab = engine.makeTab(id: item.id, profile: profile, spaceID: space.id, url: url, title: "",
                                  interactionState: interactionState,
                                  load: load)
         tab.host = self
@@ -2032,6 +2046,7 @@ final class Workspace {
         if item.kind == .easel { easelImages?.moveEasel(item.id, from: item.profileID, to: profileID) }  // (#657)
         item.profileID = profileID
         item.dataProfileID = nil  // (2026-12-12) Moved by the person: now an ordinary tab of that profile.
+        item.guestData = nil
         if item.kind == .tab { store?.saveInteractionState(item.interactionState, for: item.id) }
         if item.kind == .note {
             // (M14) The note's text follows its row to the other profile.
@@ -3598,6 +3613,7 @@ extension Workspace: TabHost {
         // (Review) A pop-up from an agent tab runs on the same (Agent profile) data: it is an agent tab too, never saved,
         // closed with the chat and kept off ⇧⌘T.
         item.dataProfileID = opener.dataProfileID
+        item.guestData = opener.guestData
         items[item.id] = item
         placeToday(item, after: opener.section == .today ? opener.id : nil, in: space, isNew: true)
         newTab.host = self

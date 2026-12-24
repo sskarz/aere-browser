@@ -359,8 +359,9 @@ final class AgentAttentionModel {
     }
 
     /// Note text for a grant card: "Needs you: allow github.com?" (≤ 60 characters).
-    nonisolated static func note(for question: AgentGrantQuestion) -> AgentNeedsYou {
-        let host = AgentAttentionCaption.singleLine(AgentOrigin.display(question.origin))
+    static func note(for question: AgentGrantQuestion) -> AgentNeedsYou {
+        // (Your Machines) A site of another Mac by the address the person knows, not the port it has here.
+        let host = AgentAttentionCaption.singleLine(RemotePages.shared.shownHost(of: URL(string: question.origin)) ?? AgentOrigin.display(question.origin))
         switch question {
         case .open, .act:
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow \(host)?"))
@@ -372,6 +373,8 @@ final class AgentAttentionModel {
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: let it read your page?"))
         case .checkout:
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an order on \(host)?"))
+        case .machine(_, let name):
+            return AgentNeedsYou(kind: .grant, note: limited("Needs you: let \(AgentAttentionCaption.singleLine(name, limit: 30)) use this browser?"))
         case .upload:
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow an upload to \(host)?"))
         }

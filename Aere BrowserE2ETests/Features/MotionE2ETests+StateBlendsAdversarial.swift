@@ -70,7 +70,7 @@ extension MotionE2ETests {
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         assertFills(webA, "A back in the card")
-        assertFills(webB.window == nil ? webA : webB, "any attached page")
+        assertFills(webB.shownWindow == nil ? webA : webB, "any attached page")
         window.setContentSize(NSSize(width: 1250, height: 800))
         assertFills(webA, "after a resize")
         browser.rootView.setSidebarCollapsed(true, animated: false)
@@ -262,7 +262,7 @@ extension MotionE2ETests {
         let container = browser.rootView.container
         let (a, b, c) = try await twoPages()
         let webs = [try webView(of: a), try webView(of: b), try webView(of: c)]
-        func inWindow() -> Int { webs.filter { $0.window === window }.count }
+        func inWindow() -> Int { webs.filter { $0.shownWindow === window }.count }
         for tab in [a, b, c, a, c, b] {
             browser.selectTab(id: tab.id)
             XCTAssertLessThanOrEqual(inWindow(), 2, "the selected page and at most one ghost")

@@ -441,7 +441,7 @@ enum CuePageInput {
     /// A real click (move, press, release) at `point` in the web view's own (flipped) coordinates: the person's own
     /// click, so it counts as theirs (it is: they asked for it).
     static func click(at point: CGPoint, in webView: WKWebView) {
-        guard let window = webView.window else { return }
+        guard let window = webView.shownWindow else { return }
         let location = webView.convert(point, to: nil)
         let uptime = ProcessInfo.processInfo.systemUptime
         if let moved = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [], timestamp: uptime,

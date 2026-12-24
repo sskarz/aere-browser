@@ -22,6 +22,10 @@ final class RemoteHostConnection {
     /// The chats a device may look at together (a window shows two).
     static let maxWatched = 8
 
+    /// The agents here may use its browser (`RemoteHostBrowsers`), as far as its person lets them.
+    private(set) var offersBrowser = false
+    private(set) var lastHeard = Date()
+
     private weak var host: RemoteHost?
     private let sendLine: (Data) -> Void
     private let close: () -> Void
@@ -63,6 +67,7 @@ final class RemoteHostConnection {
 
     func receive(_ line: Data) {
         guard !isEnded else { return }
+        lastHeard = Date()
         if device != nil {
             if let request = RemoteWire.read(RemoteRequest.self, from: line) { take(request) }
             return
@@ -99,6 +104,14 @@ final class RemoteHostConnection {
             // A phone has no use for them (`projects` doesn't offer it).
             guard !isPhone, let device, let host, host.isStillAllowed(device) else { return }
             ports.hear(message, on: stream)
+        case .offersBrowser(let offers):
+            // The app on a phone has no browser for the agents here.
+            guard !isPhone else { return }
+            offersBrowser = offers
+            if offers { RemoteHostBrowsers.shared.sayOpen(to: self) } else { RemoteHostBrowsers.shared.ended(self) }
+        case .browseWaits, .browsed:
+            guard !isPhone, let device else { return }
+            RemoteHostBrowsers.shared.hear(request, from: device)
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
@@ -164,6 +177,8 @@ final class RemoteHostConnection {
         send(.ended(why))
         isEnded = true
         ports.endAll()
+        offersBrowser = false
+        RemoteHostBrowsers.shared.ended(self)
         close()
     }
 
@@ -171,6 +186,8 @@ final class RemoteHostConnection {
     func closed() {
         isEnded = true
         ports.endAll()
+        offersBrowser = false
+        RemoteHostBrowsers.shared.ended(self)
         host?.closed(self)
     }
 

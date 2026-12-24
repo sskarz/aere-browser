@@ -135,7 +135,7 @@ extension AgentDriver {
             AgentInput.drag(.move, at: end, in: webView, number: number)
         } catch {
             // Without a window the page wouldn't hear of it and would think the button is still down.
-            if webView.window == nil { await hostForInput(tab) }
+            if webView.shownWindow == nil { await hostForInput(tab) }
             AgentInput.drag(.release, at: at, in: tab.webView ?? webView, number: number)
             throw error is CancellationError ? AgentDriveGuard.cancelled : error
         }

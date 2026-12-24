@@ -214,7 +214,7 @@ final class FavoritePreviewController {
         shownCount += 1
         observeResign(of: window)
         // The tab in front has a live picture to take now; any other tab keeps the last one it left.
-        if let webTab = tab as? WebKitTab, loaded, webTab.webView?.window != nil {
+        if let webTab = tab as? WebKitTab, loaded, webTab.webView?.shownWindow != nil {
             capture(webTab) { [weak card] image in
                 guard let card, card.itemID == webTab.id, !card.isHidden else { return }
                 card.setImage(image)
@@ -226,7 +226,7 @@ final class FavoritePreviewController {
 
     /// Takes a picture of `tab`'s page (a loaded tab whose web view is in a window) and keeps it.
     func capture(_ tab: WebKitTab, then done: ((NSImage) -> Void)? = nil) {
-        guard tab.isLoaded, tab.webView?.window != nil else { return }
+        guard tab.isLoaded, tab.webView?.shownWindow != nil else { return }
         snapshotRequests += 1
         tab.snapshot(width: Self.snapshotWidth) { [weak self] data in
             guard let self, let data, let image = NSImage(data: data), image.size.width > 1, image.size.height > 1 else { return }
