@@ -20,6 +20,9 @@ struct WriteScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
+    private var projects: [ProjectID] { app.shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } } }
+    private var name: String? { app.message.to.flatMap { to in app.shown[to.mac]?.project(to.project)?.name } }
+
     var body: some View {
         @Bindable var app = app
         NavigationStack {
@@ -63,13 +66,17 @@ struct WriteScreen: View {
         .onAppear {
             app.bringMessageBack()
             if let to { app.message.to = to }
-            let all = app.shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } }
+            let all = projects
             if let picked = app.message.to, !all.contains(picked) { app.message.to = nil }
             // The only one there is needs no choice. What is written already may have been for one that is gone: that one isn't swapped.
             if app.message.to == nil, app.message.isEmpty, all.count == 1 { app.message.to = all.first }
             // Picked first: where there is little room the box and the keyboard would push the projects out of sight.
             isWriting = app.message.to != nil
         }
+        // Deleted on the Mac meanwhile.
+        .onChange(of: projects) { if let picked = app.message.to, !projects.contains(picked) { app.message.to = nil } }
+        // Only what was written is kept: a project alone would still be picked the next time, unasked.
+        .onDisappear { if app.message.isEmpty { app.message = NewMessage() } }
     }
 
     @ViewBuilder private var sendButton: some View {
@@ -77,7 +84,7 @@ struct WriteScreen: View {
         if app.message.to == nil, !app.message.isEmpty {
             Button("Pick a Project") { isWriting = false; toProjects += 1 }.buttonStyle(.inkPrimary)
         } else {
-            Button("Send", action: send).buttonStyle(.inkPrimary).disabled(app.message.isEmpty || app.message.to == nil)
+            Button(name.map { "Send to \($0)" } ?? "Send", action: send).buttonStyle(.inkPrimary).disabled(app.message.isEmpty || app.message.to == nil)
         }
     }
 
