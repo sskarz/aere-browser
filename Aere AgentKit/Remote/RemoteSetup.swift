@@ -79,12 +79,6 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
     /// How long its key works.
     public static let lifetime: TimeInterval = 10 * 60
     public static let maxAddresses = 8
-    /// A name or number of a Tailscale network (100.64.0.0/10).
-    public static func isTailscale(_ address: String) -> Bool {
-        if address.hasSuffix(".ts.net") { return true }
-        let parts = address.split(separator: ".").compactMap { Int($0) }
-        return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
-    }
 
     public var version: Int
     /// The host's name for people, its id (`RemoteIdentity.id`), and the account there.
