@@ -16,6 +16,7 @@ struct Panes<Side: View, Main: View>: View {
     @ViewBuilder let side: Side
     @ViewBuilder let main: Main
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.clockCorner) private var corner
 
     var body: some View {
         GeometryReader { space in
@@ -27,9 +28,11 @@ struct Panes<Side: View, Main: View>: View {
                         .padding(.trailing, fold?.width ?? 0)
                         // What is written is on the other side.
                         .ignoresSafeArea(.keyboard, edges: .bottom)
+                        .environment(\.topRow, corner.map { TopRow(corner: $0, isInPane: $0.isLeading) })
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 main.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.bend, showsSide ? nil : space.upright)
+                    .environment(\.topRow, corner.map { TopRow(corner: $0, isInPane: !showsSide || !$0.isLeading) })
             }
         }
     }
@@ -43,12 +46,62 @@ private extension GeometryProxy {
     }
 }
 
+/// An iPhone Duo has the clock, the battery and its camera in one corner, not in a row from side to side.
+struct ClockCorner: Equatable {
+    /// From the corner of the screen.
+    let size: CGSize
+    let isLeading: Bool
+}
+
+/// The row beside that corner, which is free for a page or a list. `taken`: how much of its width the corner has, none in a pane that is beside it.
+struct TopRow: Equatable {
+    let height: CGFloat
+    let taken: CGFloat
+    let isLeading: Bool
+
+    init(corner: ClockCorner, isInPane: Bool) {
+        height = corner.size.height
+        taken = isInPane ? corner.size.width : 0
+        isLeading = corner.isLeading
+    }
+}
+
+private extension GeometryProxy {
+    /// For a view as large as the screen.
+    var clockCorner: ClockCorner? {
+        guard #available(iOS 27.1, *) else { return nil }
+        // (The camera is a second one inside the first.)
+        let frames = reservedRegions(kind: .occlusion).map(\.frame).filter { $0.minY < 4 }
+        guard let first = frames.first else { return nil }
+        let all = frames.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
+        // In the middle, as on other iPhones: that is no corner.
+        guard isLeading || all.maxX > size.width - 4, all.width < size.width / 2 else { return nil }
+        return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading)
+    }
+}
+
+private struct FindsClockCorner: ViewModifier {
+    @State private var corner: ClockCorner?
+    func body(content: Content) -> some View {
+        content.environment(\.clockCorner, corner)
+            .background { Color.clear.ignoresSafeArea().onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.accessibilityHidden(true) }
+    }
+}
+
 extension EnvironmentValues {
+    /// Nil on every phone that has no such corner, or has it at the bottom.
+    @Entry var clockCorner: ClockCorner?
+    @Entry var topRow: TopRow?
     /// The bend, where one page runs across it.
     @Entry var bend: CGRect?
 }
 
 extension View {
+    func findsClockCorner() -> some View { modifier(FindsClockCorner()) }
+
+    /// Up into the row beside the clock, for what scrolls. In a pane that has the clock, only as far as the clock.
+    func startsAtTop(_ row: TopRow?) -> some View { ignoresSafeArea(.container, edges: row?.taken == 0 ? .top : []) }
+
     /// No strip of buttons beside the page, as iOS has it on a closed iPhone Duo: the width is the page's. Everything to press is in a `FloatingBar`.
     @ViewBuilder func withoutSideBar() -> some View {
         if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }

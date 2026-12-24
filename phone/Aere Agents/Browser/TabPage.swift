@@ -31,12 +31,30 @@ final class TabPage: NSObject {
     private(set) var canGoForward = false
     private(set) var problem: PhonePageRules.Problem?
     /// What is behind the page, in its own color.
-    private(set) var ground = Color.card
-    private(set) var isDark = false
+    private(set) var ground = Ground(color: .card, isDark: false)
+    /// The same behind the clock, where it stands in a corner of the page. Nil: a picture, or nobody knows yet.
+    private(set) var cornerGround: Ground?
+    /// The page's header makes room for that corner. Or it can't, and the page starts below it.
+    private(set) var isCornerFree = true
     /// The person reads down: the bar gives way.
     private(set) var isReading = false
     /// What the page asks with a box of its own.
     private(set) var question: Question?
+
+    struct Ground: Equatable {
+        let color: Color
+        let isDark: Bool
+
+        init(color: Color, isDark: Bool) {
+            self.color = color
+            self.isDark = isDark
+        }
+
+        init(red: Double, green: Double, blue: Double) {
+            color = Color(.sRGB, red: red, green: green, blue: blue)
+            isDark = PhonePageRules.isDark(red: red, green: green, blue: blue)
+        }
+    }
 
     struct Question: Identifiable {
         enum Kind { case alert, confirm, prompt(String), leave(URL) }
@@ -50,6 +68,7 @@ final class TabPage: NSObject {
         let answer: (String?) -> Void
     }
 
+    @ObservationIgnored private var corner: PageCorner?
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
     /// Below the page's end with only the site's name there. The same while the whole bar is there: an end that moved with the bar would move the
@@ -84,8 +103,13 @@ final class TabPage: NSObject {
             configuration.allowsInlineMediaPlayback = true
             configuration.defaultWebpagePreferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
         }
+        // Its own, also in a window that a page opened: that one comes with its opener's.
+        let scripts = WKUserContentController()
+        scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
+        configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -169,10 +193,44 @@ final class TabPage: NSObject {
         let color = web.underPageBackgroundColor ?? .systemBackground
         var red: CGFloat = 1, green: CGFloat = 1, blue: CGFloat = 1
         color.resolvedColor(with: web.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: nil)
-        let new = Color(.sRGB, red: red, green: green, blue: blue)
-        guard new != ground else { return }
-        ground = new
-        isDark = PhonePageRules.isDark(red: red, green: green, blue: blue)
+        let new = Ground(red: red, green: green, blue: blue)
+        if new != ground { ground = new }
+    }
+
+    // MARK: The corner
+
+    /// Pages whose header couldn't make room, for as long as the app runs: they start below the corner at once.
+    private static var crowded: Set<String> = []
+
+    private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(url?.host() ?? "")\(url?.path() ?? "")" }
+
+    /// The phone was opened, closed or turned, or this is the first time.
+    func makeRoom(for new: PageCorner?) {
+        var new = new
+        new?.page = web.bounds.width
+        guard corner != new, web.bounds.width > 0 else { return }
+        corner = new
+        startCorner()
+        let value: Any = cornerForScript ?? NSNull()
+        web.callAsyncJavaScript("window.aereCorner?.start(corner)", arguments: ["corner": value], in: nil, in: .corner)
+    }
+
+    private func startCorner() {
+        cornerGround = nil
+        isCornerFree = !Self.crowded.contains(crowdedName(of: web.backForwardList.currentItem?.url))
+    }
+
+    /// Nil also where the page starts below it: there is nothing to do then.
+    fileprivate var cornerForScript: [String: Any]? {
+        guard let corner, isCornerFree else { return nil }
+        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page)
+    }
+
+    fileprivate func heard(isFree: Bool, color: [Double]?) {
+        guard corner != nil, isCornerFree else { return }
+        if !isFree { Self.crowded.insert(crowdedName(of: web.backForwardList.currentItem?.url)) }
+        isCornerFree = isFree
+        cornerGround = color.flatMap { $0.count == 3 ? Ground(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil }
     }
 
     @objc private func swiped() {
@@ -290,6 +348,37 @@ final class TabPage: NSObject {
     }
 }
 
+// MARK: - The corner
+
+/// Where the clock of an iPhone Duo is, in the page's upper left or right.
+struct PageCorner: Equatable {
+    let width: CGFloat
+    let height: CGFloat
+    let isLeft: Bool
+    /// How wide the page is.
+    var page: CGFloat = 0
+}
+
+extension WKContentWorld {
+    /// The page can't see or call what is in it.
+    static let corner = WKContentWorld.world(name: PhoneCornerScript.name)
+}
+
+/// WebKit keeps whoever it tells, and a page keeps WebKit: so not the page itself.
+private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
+    private weak var page: TabPage?
+    init(page: TabPage) { self.page = page }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard let page, message.frameInfo.isMainFrame else { return (nil, nil) }
+        if let news = message.body as? [String: Any] {
+            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double])
+            return (nil, nil)
+        }
+        return (page.cornerForScript, nil)
+    }
+}
+
 // MARK: - Reading
 
 extension TabPage: UIScrollViewDelegate {
@@ -349,6 +438,7 @@ extension TabPage: WKNavigationDelegate {
         isOnItsWay = false
         failed = nil
         problem = nil
+        startCorner()
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()

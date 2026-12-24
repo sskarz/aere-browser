@@ -22,6 +22,7 @@ struct BrowserRoot<Agents: View>: View {
         .environment(model)
         .withoutSideBar()
         .findsHomeRoom()
+        .findsClockCorner()
         .motion(value: model.isShowingAgents)
         // A Mac changed something, or the person did. Also while the agents are on screen.
         .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }

@@ -12,6 +12,7 @@ import SwiftUI
 
 struct HomeScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.topRow) private var row
 
     var body: some View {
         Group { if app.shown.links.isEmpty { WelcomeView() } else { list } }
@@ -31,10 +32,12 @@ struct HomeScreen: View {
                 ForEach(macs.links) { MacSection(link: $0) }
             }
             .padding(.horizontal, 8)
+            .padding(.top, row?.taken == 0 ? 10 : 0)
             .padding(.bottom, 12)
         }
+        .startsAtTop(row)
         .refreshable { macs.wake(); try? await Task.sleep(for: .seconds(1)) }
-        .overlay(alignment: .top) { ClockFade() }
+        .overlay(alignment: .top) { if row?.taken != 0 { ClockFade() } }
         .safeAreaInset(edge: .bottom, spacing: 0) { HomeBar() }
         .onPaper()
     }

@@ -27,14 +27,17 @@ struct TabsPanel: View {
     }
 }
 
-/// Beside the page. The last tabs are where the thumb is, as in the panel.
+/// Beside the page, from the top of the screen down. What is pressed most is at the bottom, as in the panel.
 struct TabsScreen: View {
     @Environment(BrowserModel.self) private var model
     @State private var scrolls = false
+    @Environment(\.topRow) private var row
 
     var body: some View {
-        TabsList(scrolls: $scrolls)
-            .frame(maxHeight: .infinity, alignment: .bottom)
+        TabsList(scrolls: $scrolls, isBeside: true)
+            // Clear of the screen's round corner.
+            .padding(.top, row?.taken == 0 ? 10 : 0)
+            .startsAtTop(row)
             .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
             .modifier(SpaceInk(look: model.sidebar.space.look))
     }
@@ -42,6 +45,7 @@ struct TabsScreen: View {
 
 private struct TabsList: View {
     @Binding var scrolls: Bool
+    var isBeside = false
     @Environment(BrowserModel.self) private var model
     @Environment(\.homeRoom) private var room
 
@@ -69,6 +73,7 @@ private struct TabsList: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
             }
+            .frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
             // Beside a page, the page has it.
             if model.isOnTabs, let note = model.note { NoteView(note: note).padding(.top, 6).transition(.opacity) }
             SpaceRow().padding(.bottom, Floating.below(room) - room)

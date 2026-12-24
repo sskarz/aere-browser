@@ -16,10 +16,11 @@ import WebKit
 struct PageScreen: View {
     @Environment(BrowserModel.self) private var model
     @Environment(\.bend) private var bend
+    @Environment(\.topRow) private var row
 
     var body: some View {
         GeometryReader { space in
-            let room = PageRoom(safe: space.safeAreaInsets)
+            let room = PageRoom(safe: space.safeAreaInsets, row: row)
             ZStack(alignment: .bottom) {
                 if let page = model.page { OpenPage(page: page, room: room).id(page.id) } else if model.isWide { NothingOpen() } else { Color.clear }
                 VStack(spacing: 10) {
@@ -43,10 +44,12 @@ struct PageScreen: View {
 /// What of the page is under something else: the clock, a camera, the bar. It runs on behind them, and stops scrolling clear of them.
 private struct PageRoom {
     let safe: EdgeInsets
+    let row: TopRow?
     var belowBar: CGFloat { Floating.belowBar(safe.bottom) }
 
-    func insets(isReading: Bool, isMirrored: Bool) -> UIEdgeInsets {
-        UIEdgeInsets(top: safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: belowBar + (isReading ? PageName.height + 4 : Floating.height + 8),
+    /// `isCornerFree`: the page starts at the top of the screen, and what its header had under the clock is beside it.
+    func insets(isReading: Bool, isCornerFree: Bool, isMirrored: Bool) -> UIEdgeInsets {
+        UIEdgeInsets(top: row != nil && isCornerFree ? 0 : safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: belowBar + (isReading ? PageName.height + 4 : Floating.height + 8),
                      right: isMirrored ? safe.leading : safe.trailing)
     }
 }
@@ -68,23 +71,31 @@ private struct OpenPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
 
+    /// What is behind it, where it has only a corner.
+    private var shade: TabPage.Ground? { room.row != nil && page.isCornerFree ? page.cornerGround : nil }
+
     /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {
-        guard page.problem == nil, model.sheet == nil, page.isDark != (scheme == .dark) else { return nil }
-        return page.isDark ? .lightContent : .darkContent
+        let isDark = (shade ?? page.ground).isDark
+        guard page.problem == nil, model.sheet == nil, isDark != (scheme == .dark) else { return nil }
+        return isDark ? .lightContent : .darkContent
     }
 
     var body: some View {
         let isMirrored = direction == .rightToLeft
-        WebHolder(page: page, insets: room.insets(isReading: page.isReading, isMirrored: isMirrored),
-                  least: room.insets(isReading: true, isMirrored: isMirrored), most: room.insets(isReading: false, isMirrored: isMirrored))
-            .background(page.ground)
+        let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
+        WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
+                  corner: room.row.flatMap { $0.taken > 0 ? PageCorner(width: $0.taken, height: $0.height, isLeft: $0.isLeading != isMirrored) : nil })
+            .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
             .ignoresSafeArea()
             .overlay { if let problem = page.problem { ProblemView(problem: problem, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil) } }
             .overlay(alignment: .top) {
-                if page.problem == nil { ClockFade(color: page.ground, strength: 0.55) }
+                if page.problem == nil, room.row == nil || !page.isCornerFree { ClockFade(color: page.ground.color, strength: 0.55) }
+            }
+            .overlay {
+                if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
             }
             .background { ClockInk(style: clock).accessibilityHidden(true) }
             .modifier(Questions(page: page))
@@ -97,6 +108,7 @@ private struct WebHolder: UIViewRepresentable {
     let insets: UIEdgeInsets
     let least: UIEdgeInsets
     let most: UIEdgeInsets
+    let corner: PageCorner?
 
     func makeUIView(context: Context) -> WebRoom { WebRoom() }
 
@@ -106,10 +118,11 @@ private struct WebHolder: UIViewRepresentable {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.addSubview(web)
         }
-        room.arrange = { [page, insets, least, most] in
+        room.arrange = { [page, insets, least, most, corner] in
             guard page.web.superview === $0 else { return }
             page.web.frame = $0.bounds
             page.keepClear($0.withoutFreeEnd(insets), least: $0.withoutFreeEnd(least), most: $0.withoutFreeEnd(most))
+            page.makeRoom(for: corner)
         }
         room.setNeedsLayout()
     }

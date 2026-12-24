@@ -156,6 +156,20 @@ struct ClockFade: View {
     }
 }
 
+/// The same where the clock has only a corner of the page.
+struct CornerFade: View {
+    let row: TopRow
+    let color: Color
+    var strength = 0.85
+    var body: some View {
+        RoundedRectangle(cornerRadius: 24).fill(color.opacity(strength)).frame(width: row.taken, height: row.height).blur(radius: 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: row.isLeading ? .topLeading : .topTrailing)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Where the person is, in one small line. `place`: what it is part of.
 struct TitleLine<Trailing: View>: View {
     let title: String
@@ -165,8 +179,12 @@ struct TitleLine<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     @Environment(\.hidesBack) private var hidesBack
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.topRow) private var row
+    private static var height: CGFloat { 44 }
 
     var body: some View {
+        // Beside the clock, where there is room: as high as that, and the page starts right below it.
+        let up = row.map { ($0.height + Self.height) / 2 } ?? 0
         HStack(spacing: 10) {
             if hasBack, !hidesBack { Button { dismiss() } label: { BarMark(symbol: "chevron.left").frame(width: 30) }.buttonStyle(.plain).accessibilityLabel("Back") }
             HStack(spacing: 0) {
@@ -181,8 +199,12 @@ struct TitleLine<Trailing: View>: View {
         }
         .font(.subheadline)
         .padding(.horizontal, 20)
-        .frame(minHeight: 44)
-        .background(Color.paper.ignoresSafeArea(edges: [.top, .horizontal]))
+        .padding(row?.isLeading == true ? .leading : .trailing, max(0, (row?.taken ?? 0) - 12))
+        .frame(minHeight: Self.height)
+        .background(Color.paper.padding(.bottom, row == nil ? 0 : -(up - Self.height)).ignoresSafeArea(edges: [.top, .horizontal]))
+        // (A view can't give away more height than it has.)
+        .padding(.top, -min(up, Self.height))
+        .offset(y: -max(0, up - Self.height))
     }
 }
 
