@@ -108,6 +108,8 @@ final class AgentGrantCardView: ScribbleDrawnView {
         }
         var host = elsewhere ?? AgentOrigin.display(question.origin)
         if case .userPage(let origin) = question { host = AgentOrigin.display(origin) }
+        // "Claude Code on Mac mini wants to open localhost:3000": the Mac's name once.
+        if elsewhere != nil, let on = host.range(of: " on "), agentName.hasSuffix(host[on.lowerBound...]) { host.removeSubrange(on.lowerBound...) }
         let title: String
         let message: String
         switch question {
