@@ -862,6 +862,7 @@ nonisolated enum BrowserImportFormats {
             listed = []
             addLinks((items[id]?["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } })
         }
+        guard !result.isEmpty || !favorites.isEmpty else { throw FormatError() }
         return (result, favorites)
     }
 

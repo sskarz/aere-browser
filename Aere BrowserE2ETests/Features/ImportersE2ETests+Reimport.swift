@@ -200,6 +200,8 @@ extension ImportersE2ETests {
         // Favorites come without any Space too.
         let alone: [String: Any] = ["items": container("top", ["emu"]) + tab("emu"), "topAppsContainerIDs": [["default": true], "top"] as [Any]]
         XCTAssertEqual(try read(alone).favorites.map(\.title), ["emu"])
+        let nothing: [String: Any] = ["items": [Any](), "topAppsContainerIDs": [["default": true], "gone"] as [Any]]
+        XCTAssertThrowsError(try read(nothing), "a file nothing could be made of is said to be unreadable")
     }
 
     func partArcTwiceReusesItsSpacesEvenRenamed() async throws {

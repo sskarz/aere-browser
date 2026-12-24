@@ -602,12 +602,15 @@ extension AgentBridgeE2ETests {
         fixtureServer.registerRoute("/bridge/rows") { _ in
             .html("""
             <!doctype html><html><head><title>Rows</title></head><body><ul><li><span></span><button>Delete</button></li>
-            <li><span></span><button>Delete</button></li><li><span></span><button>Delete</button></li></ul><button id="other">Refresh</button><script>
+            <li><span></span><button>Delete</button></li><li><span></span><button>Delete</button></li></ul><button>Refresh</button><button>Pay</button><script>
             window.left = ['Apples', 'Bananas', 'Cherries'];
             var rows = document.querySelectorAll('li');
             function draw() { rows.forEach(function (row, i) { row.hidden = i >= left.length; row.firstElementChild.textContent = left[i] || '' }) }
             rows.forEach(function (row, i) { row.lastElementChild.onclick = function () { left.splice(i, 1); draw() } });
             draw();
+            var pay = document.querySelectorAll('ul ~ button');
+            pay[0].onclick = function () { if (window.paid === undefined) { window.paid = 0; var b = document.createElement('button'); b.textContent = 'Pay'; b.onclick = function () { paid = 100 }; document.body.appendChild(b) } };
+            pay[1].onclick = function () { window.paid += 1 };
             </script></body></html>
             """)
         }
@@ -632,6 +635,12 @@ extension AgentBridgeE2ETests {
         XCTAssertTrue(fine.hasPrefix("ok batch"), fine)
         now = try await left()
         XCTAssertEqual(now, "Bananas")
+        // Nor does a second button of that name, which the first step brought, take the first one's place or stop it.
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/rows").absoluteString]))
+        let paid = try await click("button \"Refresh\"", "button \"Pay\"")
+        XCTAssertTrue(paid.hasPrefix("ok batch"), paid)
+        let sum = try await pageValue(tab, "window.paid") as? Int
+        XCTAssertEqual(sum, 1)
     }
 
     /// (2026-12-22) A CSV export opened by the agent comes back line by line, and `find` searches its rows.

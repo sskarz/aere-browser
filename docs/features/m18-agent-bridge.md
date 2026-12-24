@@ -385,7 +385,7 @@ Codex sent `{"fill":{"fields":[…]}}`, `{"type":"fill",…}`, `{"name":"fill",�
 
 `AgentBridgeE2ETests+RealAgentFixes.swift`, through the built helper, real sessions, safety and driver, on `RealAgentPages`:
 - `testRealDriverFoldedDetailsShelves`: interactive / overview reads list `bN button "Shelf 1" collapsed`, the L ref unfolds all 30, `find "Quartz Lantern"` names Shelf 19's toggle, clicking it shows the item in the diff and `expanded`, a second find gives the link's ref, clicking it requests `/agents/item?id=217` once.
-- `testRealDriverBatchStepShapes`: the schema's `required: ["tool"]`; a bad step (unknown key, no tool) refuses the batch with its number and runs nothing; Codex's nested shape fills, selects, ticks and presses Save (`first=Grace&last=Hopper&team=Kernels&subscribe=1`); the aliases and `args` / `value` save again; `AgentBridgeCLI.batchSteps` takes the same shapes.
+- `testRealDriverBatchStepShapes`: a bad step (unknown key, no tool) refuses the batch with its number and runs nothing; Codex's nested shape fills, selects, ticks and presses Save (`first=Grace&last=Hopper&team=Kernels&subscribe=1`); the aliases and `args` / `value` save again; `AgentBridgeCLI.batchSteps` takes the same shapes.
 - `testRealDriverCancelledCallStopsTheDriver`: a batch `[wait 2 s, click Go]` cancelled after 0.4 s never clicks, gets no answer, and the session still clicks afterwards.
 
 `AgentSettingsE2ETests+AllowedClients.swift`: `testAllowedAgentsListAndForget` (order, values, disabled while off, Forget at once, a client remembered while the page is open appears).

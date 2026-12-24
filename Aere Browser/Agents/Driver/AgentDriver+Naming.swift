@@ -28,6 +28,18 @@ extension AgentDriver {
         }
     }
 
+    func isStillNamed(_ name: String, _ ref: AgentRef, as use: AgentNameUse, in id: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> Bool {
+        let (tab, state) = try await attachedTab(id)
+        return try await untilTabCloses(tab) {
+            do {
+                return try await self.namedNow(name, as: use, tab: tab, state: state, allowed: allowedFrameOrigins, mainFrameOnly: false,
+                                               strict: true, known: ref) == ref
+            } catch let error as AgentError where [.staleRef, .invalidArguments].contains(error.code) {
+                return false
+            }
+        }
+    }
+
     /// A batch step just before it runs, with what it still names looked up now, in the page's own frame. `check` (the
     /// session's safety) answers for the page every step finds, before it is searched, and for elements that were looked up.
     func lateNamed(_ step: AgentStep, index: Int, ctx: AgentActionContext, check: AgentLateStepCheck?) async throws -> AgentStep {
@@ -53,8 +65,9 @@ extension AgentDriver {
         return step
     }
 
+    /// `known`: the element that had the name before. It is enough that it still has it, also when another one has it too by now.
     private func namedNow(_ name: String, as use: AgentNameUse, tab: WebKitTab, state: AgentDriverTabState, allowed: Set<String>?,
-                          mainFrameOnly: Bool, strict: Bool = false) async throws -> AgentRef {
+                          mainFrameOnly: Bool, strict: Bool = false, known: AgentRef? = nil) async throws -> AgentRef {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = AgentUntrustedText.line(trimmed, limit: 80)
         guard !trimmed.isEmpty, trimmed.count <= 300 else {
@@ -96,6 +109,7 @@ extension AgentDriver {
             near += lines((answer?["near"] as? [String]) ?? [])
         }
         if count == 1, let ref = found.first { return ref }
+        if let known, found.contains(known) { return known }
         if count > 1 {
             throw AgentError(code: .invalidArguments,
                              message: "\(shown) matches \(count) things: \(matching.prefix(8).joined(separator: "; "))\(count > min(8, matching.count) ? "; …" : "").",

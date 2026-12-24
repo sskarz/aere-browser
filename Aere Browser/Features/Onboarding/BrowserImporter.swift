@@ -510,16 +510,17 @@ nonisolated enum BrowserImporter {
             do {
                 let sidebar = try BrowserImportFormats.arcSidebar(try readFile(sidebarURL))
                 payload.spaces = sidebar.spaces.map { ImportedSpace(name: $0.name, pinned: capped($0.pinned)) }
-                // A folder keeps the Favorites past the limit, in the first Space.
+                // A folder keeps the Favorites past the limit, in the first Space (made for it when Arc's couldn't be read).
                 let favorites = capped(sidebar.favorites)
                 payload.favorites = Array(favorites.prefix(favoriteLimit))
-                if favorites.count > favoriteLimit, !payload.spaces.isEmpty {
+                if favorites.count > favoriteLimit {
+                    if payload.spaces.isEmpty { payload.spaces = [ImportedSpace(name: "Arc", pinned: [])] }
                     payload.spaces[0].pinned.append(.folder("More Favorites", Array(favorites.dropFirst(favoriteLimit))))
                 }
             } catch BrowserImportError.permissionDenied(let kind) {
                 throw BrowserImportError.permissionDenied(kind)
             } catch {
-                // The history can still come.
+                // The history can still come. The summary says what didn't.
                 payload.problems.append("the Arc sidebar")
             }
         }

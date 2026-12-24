@@ -732,7 +732,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
                                    pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, favorites: favorites,
-                                   bookmarks: bookmarks, history: history, leftOut: Self.leftOut(payload))
+                                   bookmarks: bookmarks, history: history, leftOut: Self.leftOut(payload), unread: payload.problems)
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
@@ -743,7 +743,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
     static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
                         favorites: Workspace.ImportCounts, bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts,
-                        leftOut: [String] = []) -> String {
+                        leftOut: [String] = [], unread: [String] = []) -> String {
         func count(_ n: Int, _ one: String, _ many: String) -> String {
             "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
         }
@@ -772,6 +772,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if !kept.isEmpty { line += " Already here: \(list(kept))." }
         // (Import test 2026-12-19) What stayed behind is said, never dropped silently.
         if !leftOut.isEmpty { line += " Left in \(source): \(list(leftOut))." }
+        if !unread.isEmpty { line += " Aere couldn\u{2019}t read \(list(unread))." }
         return line
     }
 
