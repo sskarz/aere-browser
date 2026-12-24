@@ -1529,6 +1529,7 @@ final class AgentPaneController {
         chat.onForked = { [weak self, weak chat] session in
             guard let self, let chat else { return }
             let title = chat.title.map { "Fork of " + $0 }
+            AgentChatModes.set(chat.permissionOption?.currentValue, of: session, kind: chat.choice.kind)
             self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title))
         }
     }

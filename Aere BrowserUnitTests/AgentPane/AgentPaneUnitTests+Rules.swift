@@ -27,6 +27,44 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentPanePermissionDefault.plan.match(codex), "nothing fits: the agent's default stays")
     }
 
+    /// A chat that only planned comes back planning; one that never asked comes back as a new chat does.
+    func testAReopenedChatsMode() {
+        func option(_ values: [String], now: String) -> AgentChatConfigOption {
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: now, choices: values.map { .init(value: $0, name: $0) })
+        }
+        let claude = option(["default", "acceptEdits", "plan", "auto", "bypassPermissions"], now: "default")
+        for mode in ["default", "acceptEdits", "plan", "auto"] { XCTAssertEqual(AgentPanePermissionDefault.reopened(mode, in: claude), mode) }
+        XCTAssertNil(AgentPanePermissionDefault.reopened("bypassPermissions", in: claude))
+        XCTAssertNil(AgentPanePermissionDefault.reopened("bypassPermissions", in: option(["default", "plan", "auto", "bypassPermissions"], now: "bypassPermissions")),
+                     "also when the agent went back to it by itself")
+        XCTAssertNil(AgentPanePermissionDefault.reopened("gone", in: claude))
+        XCTAssertNil(AgentPanePermissionDefault.reopened(nil, in: claude), "never seen, and the agent says it isn't planning")
+        XCTAssertEqual(AgentPanePermissionDefault.reopened(nil, in: option(["default", "plan"], now: "plan")), "plan", "the agent says so")
+        let codex = option(["read-only", "auto", "full-access"], now: "auto")
+        XCTAssertEqual(AgentPanePermissionDefault.reopened("read-only", in: codex), "read-only")
+        XCTAssertNil(AgentPanePermissionDefault.reopened("full-access", in: codex))
+        XCTAssertEqual(AgentPanePermissionDefault.reopened("docs", in: option(["build", "plan", "docs"], now: "build")), "docs", "OpenCode's agents")
+
+        XCTAssertEqual(AgentPanePermissionDefault.reopened("config", in: option(["config", "read-only", "auto"], now: "config")), "config", "the agent's own")
+
+        AgentChatModes.clear()
+        AgentChatModes.set("plan", of: "s1", kind: .claude)
+        for number in 0..<AgentChatModes.maxKept {
+            AgentChatModes.set("auto", of: "other\(number)", kind: .claude)
+            AgentChatModes.set("plan", of: "s1", kind: .claude)
+        }
+        XCTAssertNil(AgentChatModes.mode(of: "other0", kind: .claude))
+        AgentChatModes.set("read-only", of: "s1", kind: .codex)
+        XCTAssertEqual(AgentChatModes.mode(of: "s1", kind: .claude), "plan")
+        AgentChatModes.set("auto", of: "s1", kind: .claude)
+        XCTAssertEqual(AgentChatModes.mode(of: "s1", kind: .claude), "auto")
+        XCTAssertEqual(AgentChatModes.mode(of: "s1", kind: .codex), "read-only")
+        AgentChatModes.set(nil, of: "s1", kind: .claude)
+        XCTAssertNil(AgentChatModes.mode(of: "s1", kind: .claude))
+        AgentChatModes.clear()
+        UnitTestDefaults.remove([AgentChatModes.defaultsKey])
+    }
+
     func testTheCommandBarOffersProjectRows() {
         let rows = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [], history: [],
                                                     searchTemplate: "https://duckduckgo.com/?q=%s",

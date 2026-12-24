@@ -167,6 +167,88 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(turns?.count, 3)
     }
 
+    /// The agent starts a reopened session in its own default: the chat still goes on as it was. Returns the chat's session.
+    private func reopensInItsMode(codex: Bool, mode: String, settings: String, scratch: AgentPaneScratch) async throws -> String {
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: codex, ["--sessions", store] + (codex ? [] : ["--config"]), scratch: scratch)
+        let first = try await startHistoryChat(codex: codex)
+        func taken(_ chat: AgentPaneChat, _ value: String) async -> Bool {
+            await waitUntil { AgentPanePermissionDefault.option(in: chat.configOptions)?.currentValue == value }
+        }
+        let started = await taken(first, settings)
+        XCTAssertTrue(started)
+        await historySend(first, "stream", expect: "Hello, world")
+        let id = try XCTUnwrap(first.agentSessionID)
+        XCTAssertEqual(AgentChatModes.mode(of: id, kind: first.choice.kind), settings)
+        first.setOption(try XCTUnwrap(first.permissionOption).id, value: mode)
+        let kept = await waitUntil { AgentChatModes.mode(of: id, kind: first.choice.kind) == mode }
+        XCTAssertTrue(kept)
+        first.close()
+
+        let again = try await startHistoryChat(codex: codex, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
+        XCTAssertEqual(again.permissionOption?.currentValue, mode, "shown at once")
+        let back = await taken(again, mode)
+        XCTAssertTrue(back, "and the agent has it")
+        XCTAssertEqual(AgentChatModes.mode(of: id, kind: first.choice.kind), mode, "its own default was never taken for the chat's mode")
+        again.close()
+        // Another chat still starts as Settings says.
+        let new = try await startHistoryChat(codex: codex)
+        let asSettings = await taken(new, settings)
+        XCTAssertTrue(asSettings)
+        new.close()
+        return id
+    }
+
+    func testAReopenedChatIsInTheModeItWasIn() async throws {
+        AgentPanePermissionDefault.current = .auto
+        let scratch = try makeScratch()
+        let id = try await reopensInItsMode(codex: false, mode: "plan", settings: "acceptEdits", scratch: scratch)
+
+        // The agent doesn't go back to it: nothing is sent in another mode, until the person picks one.
+        AgentPaneServices.testLaunchOverride = { [weak self] _ in
+            try? self?.fakeLaunch(codex: false, ["--sessions", scratch.path("sessions.json"), "--config", "--stuck-mode"], scratch: scratch)
+        }
+        let stuck = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
+        let rows = historyRows(stuck).count
+        XCTAssertTrue(stuck.send("stream", context: [], contextNames: nil))
+        let told = await waitUntil(timeout: 10) { stuck.phase == .ready && self.historyRows(stuck).last?.contains("didn't go back to the mode") == true }
+        XCTAssertTrue(told, "\(historyRows(stuck))")
+        XCTAssertEqual(historyRows(stuck).count, rows + 2, "the message and the line, no answer")
+        XCTAssertEqual(AgentChatModes.mode(of: id, kind: .claude), "plan")
+        let option = try XCTUnwrap(stuck.permissionOption)
+        XCTAssertEqual(option.currentValue, "default", "what it is really in")
+        stuck.setOption(option.id, value: "default")
+        XCTAssertTrue(stuck.send("think", context: [], contextNames: nil))
+        let went = await waitUntil(timeout: 10) { stuck.phase == .ready && AgentChatModes.mode(of: id, kind: .claude) == "default" }
+        XCTAssertTrue(went, "\(historyRows(stuck))")
+    }
+
+    /// The agent goes back to a mode that never asks by itself: the chat still starts as Settings says.
+    func testAReopenedChatNeverComesBackInBypass() async throws {
+        AgentPanePermissionDefault.current = .auto
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--config", "--restores-bypass"], scratch: scratch)
+        let first = try await startHistoryChat(codex: false)
+        await historySend(first, "stream", expect: "Hello, world")
+        let id = try XCTUnwrap(first.agentSessionID)
+        first.setOption(try XCTUnwrap(first.permissionOption).id, value: "bypassPermissions")
+        let kept = await waitUntil { AgentChatModes.mode(of: id, kind: .claude) == "bypassPermissions" }
+        XCTAssertTrue(kept)
+        first.close()
+
+        let again = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
+        let asks = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == "acceptEdits" }
+        XCTAssertTrue(asks, "\(String(describing: again.permissionOption?.currentValue))")
+        XCTAssertEqual(again.permissionOption?.currentValue, "acceptEdits")
+        again.close()
+    }
+
+    func testAReopenedCodexChatIsInTheModeItWasIn() async throws {
+        AgentPanePermissionDefault.current = .ask
+        _ = try await reopensInItsMode(codex: true, mode: "auto", settings: "read-only", scratch: try makeScratch())
+    }
+
     func testACPReopenMakesAnAereChatFolderAgainOrFallsBack() async throws {
         let scratch = try makeScratch()
         let gone = FileManager.default.temporaryDirectory
