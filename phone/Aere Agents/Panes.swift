@@ -55,7 +55,7 @@ extension View {
     }
 }
 
-/// iOS turns the swipe from the edge off where a page has no bar at the top. This turns it on again. It belongs on the first page of a `NavigationStack`.
+/// iOS turns the swipe from the edge off where a page has no bar at the top. This turns it on again. It belongs on every page of a `NavigationStack`: the one that appears takes over.
 struct SwipeBack: UIViewControllerRepresentable {
     /// Whether there is something to go back to.
     let isOn: Bool

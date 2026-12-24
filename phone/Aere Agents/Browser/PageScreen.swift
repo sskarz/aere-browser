@@ -68,9 +68,9 @@ private struct OpenPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
 
-    /// It is drawn on the page. A sheet over it is as light or dark as the phone.
+    /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {
-        guard page.problem == nil, model.sheet == nil, model.file == nil, page.isDark != (scheme == .dark) else { return nil }
+        guard page.problem == nil, model.sheet == nil, page.isDark != (scheme == .dark) else { return nil }
         return page.isDark ? .lightContent : .darkContent
     }
 

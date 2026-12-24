@@ -44,8 +44,9 @@ struct RootView: View {
         @Bindable var app = app
         // Beside the page only where there is something to pick: the first pages of all explain the app.
         let hasList = width == .regular && !app.shown.links.isEmpty
+        let swipeBack = SwipeBack(isOn: app.path.count > (hasList ? 1 : 0)).accessibilityHidden(true)
         Panes(showsSide: hasList) {
-            HomeScreen().overlay(alignment: .trailing) { Rectangle().fill(Color.line).frame(width: 1).ignoresSafeArea() }
+            HomeScreen().environment(\.isInList, true).overlay(alignment: .trailing) { Rectangle().fill(Color.line).frame(width: 1).ignoresSafeArea() }
         } main: {
             NavigationStack(path: $app.path) {
                 Group {
@@ -53,7 +54,7 @@ struct RootView: View {
                 }
                 .withoutSideBar()
                 // Beside its list the first page picked has nothing behind it.
-                .background { SwipeBack(isOn: app.path.count > (hasList ? 1 : 0)).accessibilityHidden(true) }
+                .background { swipeBack }
                 .navigationDestination(for: Page.self) { page in
                     Group {
                         if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
@@ -63,6 +64,8 @@ struct RootView: View {
                     // Back would lead to the empty page: what was picked is beside it.
                     .environment(\.hidesBack, hasList && app.path.first == page)
                     .withoutSideBar()
+                    // Here too: opened from an alert, the first page is never on screen.
+                    .background { swipeBack }
                 }
             }
         }

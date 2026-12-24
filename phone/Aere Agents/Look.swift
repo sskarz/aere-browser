@@ -94,6 +94,7 @@ struct FloatingBar<Content: View>: View {
     /// The keyboard is up: right above it.
     var isWriting = false
     @ViewBuilder var content: Content
+    @Environment(\.isInList) private var isInList
     @Environment(\.homeRoom) private var room
 
     var body: some View {
@@ -103,7 +104,7 @@ struct FloatingBar<Content: View>: View {
             .frame(maxWidth: Floating.widest)
             .padding(.horizontal, 14)
             .padding(.top, 6)
-            .padding(.bottom, isWriting ? 8 : Floating.belowBar(room) - room)
+            .padding(.bottom, isWriting ? 8 : (isInList ? Floating.below(room) : Floating.belowBar(room)) - room)
             .frame(maxWidth: .infinity)
     }
 }
@@ -125,6 +126,8 @@ struct NeedDot: View {
 extension EnvironmentValues {
     /// What iOS keeps free at the bottom of the screen, without the keyboard.
     @Entry var homeRoom: CGFloat = 0
+    /// In the list beside a page: its bar goes into the corner of the screen, where a camera can be.
+    @Entry var isInList = false
     /// What was picked stands beside its list: there is nowhere to go back to.
     @Entry var hidesBack = false
 }
