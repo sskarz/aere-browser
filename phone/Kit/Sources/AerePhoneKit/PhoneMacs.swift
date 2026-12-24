@@ -107,7 +107,7 @@ public final class PhoneMacs {
     /// Starts connecting with what was scanned or pasted. The Mac joins `links` once it took this phone's key.
     public func setUp(_ text: String) -> Result<PhoneLink, RemoteSetupLink.Problem> {
         RemoteSetupLink.read(text).map { setup in
-            let link = PhoneLink(setUp: setup, world: world)
+            let link = PhoneLink(setUp: setup, known: links.first { $0.mac.host == setup.host }?.id, world: world)
             link.onAdded = { [weak self, weak link] in if let link { self?.add(link) } }
             newcomer = link
             link.wake()

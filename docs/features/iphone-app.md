@@ -109,7 +109,8 @@ Before a release:
 3. Look whether the pushes also show up on the person's Macs under Aere's name, "An agent needs you": an app that uses the same container
    [is reported](https://developer.apple.com/forums/thread/853420) to get them too. If so, alerts get a container of their own (`RemoteAlertAccount.container`,
    the Mac's Sync entitlements and both of the phone's), before the next step.
-4. Deploy the schema. It can't be taken back.
+4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
+   adds what is new in Development. Until step 3 is settled `AereAlert` stays out of Production.
 
 Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
