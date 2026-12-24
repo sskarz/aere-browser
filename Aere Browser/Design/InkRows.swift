@@ -48,7 +48,9 @@ struct InkRows {
         table.layoutSubtreeIfNeeded()
         let seen = table.visibleRect
         let visible = table.rows(in: seen)
-        for index in visible.location..<min(ids.count, visible.location + visible.length) {
+        // (A list that got shorter: AppKit can still name rows past its end.)
+        let last = min(ids.count, visible.location + visible.length)
+        for index in min(visible.location, last)..<last {
             guard let view = table.rowView(atRow: index, makeIfNecessary: false) else { continue }
             if let place = places[ids[index]] {
                 // A row from far outside what shows comes in from just outside it.
