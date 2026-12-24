@@ -94,6 +94,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
     }
 
     @objc private func morePressed() {
+        unfolding { fold() }
+    }
+
+    private func fold() {
         let open = isFolded
         if open { memory?.openMessages.insert(entry.id) } else { memory?.openMessages.remove(entry.id) }
         openedHere = open
@@ -784,9 +788,11 @@ final class AgentPaneToolStepView: FlippedDrawnView {
 
     @objc private func toggled() {
         guard hasDetails else { return }
-        setExpanded(!isExpanded)
-        onToggle?(isExpanded)
-        onHeightChange?()
+        unfolding(body) {
+            setExpanded(!isExpanded)
+            onToggle?(isExpanded)
+            onHeightChange?()
+        }
     }
 
     /// Opens or folds the step without telling anyone (a remade row restoring the person's choice).
@@ -1056,7 +1062,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         return lines.joined(separator: "\n")
     }
 
-    @objc private func toggled() { setOpen(!isExpanded) }
+    @objc private func toggled() { unfolding(details) { setOpen(!isExpanded) } }
 
     private let trailX: CGFloat = 7
     private var trailInset: CGFloat { style.kind == .side ? 22 : 28 }
@@ -1281,7 +1287,11 @@ final class AgentPaneTranscriptView: NSScrollView {
     private var heights: [CGFloat] = []
     /// Trails and steps the person opened or folded (kept when rows are made again for the same chat).
     let expansion = AgentPaneExpansionMemory()
-    private var shownChat: ObjectIdentifier?
+    private(set) var shownChat: ObjectIdentifier?
+    /// (AgentPaneMotion.swift)
+    var isSettling = false
+    var rowMotion: InkSettle?
+    private var beforeResize: AgentPaneRowsBefore?
     private var laidOutWidth: CGFloat = 0
     /// Row relayouts (tests: a streamed chunk relays out one row, not all).
     private(set) var measuredRows = 0
@@ -1365,6 +1375,8 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// Replaces every row (a different chat, or the same one trimmed / shown again: then opened trails stay open).
     func reload(_ entries: [AgentPaneEntry], chat: ObjectIdentifier? = nil) {
+        let leaving = chat == shownChat ? nil : chatLeaving()
+        defer { if let leaving { fade(leaving) } }
         if chat != shownChat { expansion.clear() }
         shownChat = chat
         rows.forEach { $0.removeFromSuperview() }
@@ -1378,6 +1390,10 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// Updates the rows at `changed` (appending new ones) and moves the rest.
     func apply(_ entries: [AgentPaneEntry], changed: IndexSet) {
+        if !isReloading, gains(entries, changed: changed) { settling { update(entries, changed: changed) } } else { update(entries, changed: changed) }
+    }
+
+    private func update(_ entries: [AgentPaneEntry], changed: IndexSet) {
         // (Demo feedback 2026-12-12) A message the person just sent always brings the view down to it, even when an
         // opened tool step above had scrolled the bottom out of view.
         let sentNow = changed.contains { index in
@@ -1630,6 +1646,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     override func setFrameSize(_ newSize: NSSize) {
         let heightChanges = newSize.height != frame.height
+        if heightChanges, beforeResize == nil { beforeResize = rowsBeforeResize() }
         if heightChanges, followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
         super.setFrameSize(newSize)
         if heightChanges { needsLayout = true }
@@ -1640,6 +1657,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         let pending = followAfterResize
         followAfterResize = nil
+        let before = beforeResize
+        beforeResize = nil
         let size = contentSize
         // The same column somewhere else (the panel was dragged): the rows only move.
         let moved = abs(size.height - laidOutSize.height) > 0.5 || abs(size.width - laidOutSize.width) > 0.5 || rowX != laidOutX
@@ -1654,6 +1673,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         } else if moved {
             place()
             if pending ?? false { scrollToBottom() }
+            if let before { settle(from: before) }
         }
     }
 
@@ -1664,9 +1684,11 @@ final class AgentPaneTranscriptView: NSScrollView {
         working.isWaiting = waiting
         if let phrase { working.show(phrase: phrase, seconds: waiting ? nil : seconds) }
         guard working.isHidden != hide else { return }
-        working.isHidden = hide
-        place()
-        if follow { scrollToBottom() }
+        settling(hide ? working : nil) {
+            working.isHidden = hide
+            place()
+            if follow { scrollToBottom() }
+        }
     }
 
     /// (Question card) The "You answered" cards (tests).

@@ -557,6 +557,10 @@ final class AgentPaneView: ScribbleDrawnView {
     /// The chat has nothing in it yet: the empty state shows instead of the transcript.
     var showsEmpty = false { didSet { if showsEmpty != oldValue { needsLayout = true } } }
     private var cardRect: NSRect = .zero
+    /// (AgentPaneMotion.swift)
+    var laid = Laid()
+    var leavingParts: [(part: NSView, ghost: InkGhostView)] = []
+    var partMotion: InkSettle?
 
     /// The header in a tab (as high as a project page's), and beside a page, where the folder and state have a second line.
     static let tabHeaderHeight = ProjectPageHeaderView.height
@@ -619,10 +623,14 @@ final class AgentPaneView: ScribbleDrawnView {
     // MARK: Content
 
     func setPermissionCard(_ card: AgentPanePermissionCard?) {
-        permissionCard?.removeFromSuperview()
+        if let old = permissionCard, card !== old {
+            willRemove(old)
+            old.removeFromSuperview()
+        }
         permissionCard = card
         // (`ask_person` holds no turn up: the person may write on, so the box stays.)
         questionTakesBox = questionCard?.holdsTurn == true && !composerCard.hasContent
+        if questionTakesBox { willRemove(composerCard) }
         if let card {
             // Under an open menu.
             if popUpMenu != nil { addSubview(card, positioned: .below, relativeTo: menuShield) } else { addSubview(card) }
@@ -678,6 +686,7 @@ final class AgentPaneView: ScribbleDrawnView {
     func closeMenu() {
         guard let open = popUpMenu else { return }
         (menuAnchor as? AgentPanePillButton)?.isOpen = false
+        fadeMenu(open)
         open.removeFromSuperview()
         menuShield.removeFromSuperview()
         popUpMenu = nil
@@ -833,6 +842,8 @@ final class AgentPaneView: ScribbleDrawnView {
 
     override func layout() {
         super.layout()
+        let pictures = partsBeforeLayout()
+        defer { settleParts(pictures) }
         let off = AereTheme.shadowOffset
         let page = projectPage
         if isInTab {

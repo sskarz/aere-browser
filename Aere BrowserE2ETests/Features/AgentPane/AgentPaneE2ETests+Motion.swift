@@ -1,0 +1,166 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import QuartzCore
+import XCTest
+
+/// (docs/features/smooth-transitions.md) The project page and a chat in motion: the model is final at once, layers move, a
+/// change in the middle of another goes on from there, and when it is over nothing is left behind.
+extension AgentPaneE2ETests {
+    private func withHeldMotion(_ body: () async throws -> Void) async throws {
+        AereMotion.finishAll()
+        AereMotion.durationOverride = 0.4
+        AereMotion.holdsClock = true
+        defer {
+            AereMotion.finishAll()
+            AereMotion.durationOverride = nil
+            AereMotion.holdsClock = false
+        }
+        try await body()
+    }
+
+    private func glides(_ view: NSView) -> Bool { view.layer?.animation(forKey: InkSettle.glideKey) != nil }
+    private func fades(_ view: NSView) -> Bool { view.layer?.animation(forKey: InkSettle.fadeKey) != nil }
+
+    /// How far from its place the first frame draws `view`.
+    private func start(_ view: NSView) throws -> CGPoint {
+        let animation = try XCTUnwrap(view.layer?.animation(forKey: InkSettle.glideKey) as? CAKeyframeAnimation)
+        let transform = try XCTUnwrap(animation.values?.first as? NSValue).caTransform3DValue
+        return CGPoint(x: transform.m41, y: transform.m42)
+    }
+
+    private func ghosts(in view: NSView) -> [InkGhostView] {
+        view.subviews.flatMap { ($0 as? InkGhostView).map { [$0] } ?? ghosts(in: $0) }
+    }
+
+    private func assertAtRest(_ window: NSWindow, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let root = window.contentView!
+        XCTAssertEqual(ghosts(in: root).count, 0, "\(what): no ghost stays", file: file, line: line)
+        func check(_ view: NSView) {
+            if glides(view) || fades(view) { XCTFail("\(what): \(view) still moves", file: file, line: line) }
+            view.subviews.forEach(check)
+        }
+        check(root)
+    }
+
+    private func projectPage(_ name: String) async throws -> (BrowserWindowController, NSWindow) {
+        let defaults = AereSettings.shared.defaults
+        defaults.removeObject(forKey: BrowserWindowController.panelWidthKey)
+        defaults.removeObject(forKey: BrowserWindowController.panelShownKey)
+        let (controller, window, space, _) = try coordinatorProject(name)
+        var frame = window.frame
+        frame.size = NSSize(width: 1_440, height: 900)
+        window.setFrame(frame, display: true)
+        _ = try await paneCoordinator(controller, space.id, message: "Plan it")
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        return (controller, window)
+    }
+
+    func testTheRightPanelSlidesInAndOut() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-panel")
+        let desk = controller.projectDesk, panel = desk.threadsPanel
+        let pane = try XCTUnwrap(controller.agentPaneController.view)
+        XCTAssertFalse(panel.isHidden)
+        let shown = panel.frame, box = pane.composerCard.frame
+        try await withHeldMotion {
+            // Out: the page has its room at once, a picture of the panel leaves over the card's edge.
+            controller.toggleProjectPanel()
+            XCTAssertTrue(panel.isHidden)
+            XCTAssertNotEqual(pane.composerCard.frame.midX, box.midX)
+            let ghost = try XCTUnwrap(desk.leavingPanel)
+            XCTAssertEqual(ghost.frame.minX, desk.bounds.width, accuracy: 1, "it goes to the edge")
+            XCTAssertEqual(try start(ghost).x, shown.minX - desk.bounds.width, accuracy: 1, "from where it was")
+            XCTAssertNil(ghost.hitTest(NSPoint(x: 5, y: 5)))
+            XCTAssertTrue(glides(pane.composerCard), "the message box goes along")
+
+            // In again in the middle of it: from where it is.
+            controller.toggleProjectPanel()
+            XCTAssertFalse(panel.isHidden)
+            XCTAssertEqual(panel.frame, shown)
+            XCTAssertTrue(glides(panel))
+            XCTAssertNil(ghost.superview, "the old picture is gone")
+            AereMotion.finishAll()
+            assertAtRest(window, "in again")
+            XCTAssertEqual(pane.composerCard.frame, box)
+
+            // The whole page, and back.
+            controller.setProjectPanelExpanded(true)
+            XCTAssertTrue(desk.showsOnlyPanel)
+            XCTAssertTrue(glides(panel))
+            controller.setProjectPanelExpanded(false)
+            XCTAssertEqual(panel.frame, shown)
+            AereMotion.finishAll()
+            assertAtRest(window, "full page and back")
+
+            // The window changes size in the middle: everything is where it belongs.
+            controller.toggleProjectPanel()
+            window.setFrame(window.frame.insetBy(dx: 30, dy: 20), display: true)
+            AereMotion.finishAll()
+            assertAtRest(window, "resized")
+        }
+    }
+
+    func testTheRightPanelLandsByItself() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-clock")
+        let desk = controller.projectDesk
+        AereMotion.durationOverride = 0.4
+        defer { AereMotion.finishAll(); AereMotion.durationOverride = nil }
+        controller.toggleProjectPanel()
+        XCTAssertNotNil(desk.leavingPanel)
+        let landed = await waitUntil(timeout: 2) { desk.leavingPanel?.superview == nil && AereMotion.activeCount == 0 }
+        XCTAssertTrue(landed)
+        assertAtRest(window, "landed")
+    }
+
+    func testAChatsNewRowsPushTheOthersUp() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-chat")
+        let pane = try XCTUnwrap(controller.agentPaneController.view), transcript = pane.transcript
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await withHeldMotion {
+            let rows = transcript.rows.count
+            _ = chat.send("One more thing", context: [], contextNames: nil)
+            let grew = await waitUntil(timeout: 5) { transcript.rows.count > rows }
+            XCTAssertTrue(grew)
+            let row = transcript.rows[rows]
+            XCTAssertTrue(fades(row), "it comes in")
+            XCTAssertEqual(row.alphaValue, 1, "and is there")
+            _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+            AereMotion.finishAll()
+            window.layoutIfNeeded()
+            AereMotion.finishAll()
+            assertAtRest(window, "answered")
+
+            // A menu fades when it closes; it is gone for clicks at once.
+            pane.composerCard.addButton.performClick(nil)
+            let menu = try XCTUnwrap(pane.popUpMenu)
+            pane.closeMenu()
+            XCTAssertNil(menu.superview)
+            XCTAssertNil(pane.popUpMenu)
+            XCTAssertEqual(ghosts(in: pane).count, 1)
+            AereMotion.finishAll()
+            assertAtRest(window, "menu closed")
+        }
+    }
+
+    func testTheSidebarsSidesAndTheCardsSwitchSmoothly() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-sides")
+        let sidebar = controller.rootView.sidebar
+        try await withHeldMotion {
+            controller.setProjectSide(.tabs)
+            window.layoutIfNeeded()
+            XCTAssertNotNil(sidebar.sideMotion, "the list goes the way the switch does")
+            XCTAssertFalse(ghosts(in: sidebar).isEmpty)
+            XCTAssertNotNil(controller.rootView.container.cardFade, "and the page card fades")
+            controller.setProjectSide(.agents)
+            window.layoutIfNeeded()
+            AereMotion.finishAll()
+            assertAtRest(window, "there and back")
+            XCTAssertTrue(controller.projectDesk.superview != nil)
+        }
+    }
+}

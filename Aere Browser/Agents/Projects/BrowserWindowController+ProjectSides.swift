@@ -41,6 +41,11 @@ extension BrowserWindowController {
     /// threads under its row.
     func openProjectPage(_ id: UUID?) {
         guard projectSide != nil else { return }
+        // One project's page fades over the next one's.
+        if id == openProjectID { showProjectPage(id) } else { rootView.container.fading { showProjectPage(id) } }
+    }
+
+    private func showProjectPage(_ id: UUID?) {
         leaveRemoteProject()
         AereProjects.setOpenProject(id, in: currentSpace.id)
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }

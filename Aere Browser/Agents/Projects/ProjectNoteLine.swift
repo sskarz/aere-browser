@@ -341,7 +341,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
 
     @objc private func stepsPressed() {
         let open = !showsSteps
-        steps.forEach { $0.setOpen(open) }
+        unfolding { steps.forEach { $0.setOpen(open) } }
         stepsButton.setAccessibilityValue(open ? "expanded" : "collapsed")
     }
 

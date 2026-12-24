@@ -22,6 +22,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [settings tabs](features/settings-tabs.md) ·
 [Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
 [Tips from Cue](features/tips.md) ·
+[smooth transitions (Ink spring)](features/smooth-transitions.md) ·
 [outline corners](features/outline-corners.md)
 
 **Spaces, profiles and the sidebar**
