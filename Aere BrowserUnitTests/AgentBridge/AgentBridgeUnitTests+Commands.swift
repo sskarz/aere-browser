@@ -50,12 +50,32 @@ extension AgentBridgeUnitTests {
         XCTAssertEqual(try step("read", "\"full\"").ref, "\"full\"")
         XCTAssertEqual(try step("read", "Full").ref, "Full")
         XCTAssertEqual(try step("read", "full", "report").ref, "full report")
+        // Behind a ref or a part of the page too, never behind another name.
+        for (place, mode) in [("t61", "full"), ("main", "text"), ("region \"Results\"", "interactive"), ("L3", "rows")] {
+            let read = try step("read", place, mode)
+            XCTAssertEqual(read.ref?.rawValue, place)
+            XCTAssertEqual(read.mode?.rawValue, mode)
+        }
+        XCTAssertEqual(try step("read", "Sales", "overview").ref, "Sales overview")
+        XCTAssertEqual(try step("read", "Main menu", "text").ref, "Main menu text")
         let both = try step("read", "text", "--mode", "full")
         XCTAssertEqual(both.ref, "text")
         XCTAssertEqual(both.mode, .full)
         XCTAssertEqual(try step("type", "t2", "x").textEdit, .replaceAll)
         XCTAssertEqual(try step("type", "t2", "x", "--append").textEdit, .append)
         XCTAssertEqual(try step("type", "t2", "x", "--replace", "old words").textEdit, .replacing("old words"))
+    }
+
+    /// (2026-12-23) `tabs new <url>`, as agents write it, opens a tab; other words are an error, not a list without a word.
+    func testTabsWithAnAddressOpensOne() throws {
+        let opened = try step("tabs", "new", "https://example.com/a")
+        XCTAssertEqual(opened.tool, .navigate)
+        XCTAssertEqual(opened.url, "https://example.com/a")
+        XCTAssertEqual(opened.newTab, true)
+        XCTAssertEqual(try step("tabs").tool, .tabs)
+        for wrong in [["tabs", "new"], ["tabs", "close", "A"], ["tabs", "https://example.com"]] {
+            XCTAssertThrowsError(try AgentBridgeCLI.parse(wrong, files: [:]), wrong.joined(separator: " "))
+        }
     }
 
     /// The log of what agents did keeps refs, never what an element is called (page text).

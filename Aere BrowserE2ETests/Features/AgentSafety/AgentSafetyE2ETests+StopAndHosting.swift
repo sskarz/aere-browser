@@ -249,6 +249,28 @@ extension AgentSafetyE2ETests {
         _ = try await session.perform(tabKey)
     }
 
+    /// (2026-12-23) A call without a tab goes to the tab used or opened last, not always to the newest one.
+    func testACallWithoutATabGoesWhereTheAgentWorksNow() async throws {
+        realDriverRig()
+        let session = try await openAgentSession("Claude Code")
+        let older = try await driveTab(session)
+        let newer = try await navigateAgent(session, "/agents/drive", newTab: true)
+        _ = await waitUntil(timeout: 8) { newer.state.title == "Drive" }
+        func change() async throws {
+            var click = AgentStep(tool: .click)
+            click.ref = "button \"Change\""
+            _ = try await session.perform(click)
+        }
+        try await change()
+        var said = [try await outText(older), try await outText(newer)]
+        XCTAssertFalse(said[0].hasPrefix("changed"), "the tab opened last")
+        XCTAssertTrue(said[1].hasPrefix("changed"), said[1])
+        _ = try await session.perform(driveStep(.read, tab: older))
+        try await change()
+        said = [try await outText(older), try await outText(newer)]
+        XCTAssertTrue(said[0].hasPrefix("changed"), "the tab used last: \(said[0])")
+    }
+
     /// A signed-in session's tab (the user's profile, never selected in the user's window) acts with the monitor off:
     /// it is hosted off screen and the user's window keeps its selection.
     func testSignedInTabActsWithTheMonitorOff() async throws {

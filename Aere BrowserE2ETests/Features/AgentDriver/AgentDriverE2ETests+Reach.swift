@@ -410,6 +410,110 @@ extension AgentDriverE2ETests {
         }
     }
 
+    /// (2026-12-23) What only goes with a name can be left out, a pattern can be given, and a part of the page after `in`; each
+    /// only when one thing is meant.
+    func testShorterNamesAndPartsOfThePage() async throws {
+        let path = "/agent/reach-short"
+        func radio(_ name: String, _ more: String) -> String {
+            "<label><input type=\"radio\" name=\"room\"><span>\(name)</span> <small>\(more)</small></label>"
+        }
+        let rooms = radio("Mission", "Floor 4") + radio("Harbor", "Floor 1") + radio("Harbor", "Floor 2")
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Short</title></head><body>
+            <div id="prep">Board prep · 09:00</div><div>Offsite · 3 days</div><label><input type="checkbox">Board</label>
+            <button>Webhooks ›</button><button>Delete (3)</button><button>Pay $12</button><button>Zoom -</button>
+            <button>Stop · 09:00</button><button>Stop all</button><button>Load more (10 remaining)</button>
+            <div role="tablist"><button role="tab">Conversation 4</button></div>
+            <div role="radiogroup">\(rooms)
+            <label><input type="radio" name="room">Standard Plus</label></div>
+            <button id="outside">Close</button>
+            <div role="dialog" aria-label="New meeting"><button id="inside">Close</button><button>Save</button></div>
+            <form aria-label="Address"><button id="address">Save</button></form>
+            </body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Short")
+        let text = try await overview(tab)
+        func named(_ name: String) async throws -> AgentRef {
+            try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil)
+        }
+        func elementID(_ name: String) async throws -> String? {
+            let ref = try await named(name)
+            return try await agentWorld("return __aereAgent.element('\(ref.rawValue)').id;", in: tab) as? String
+        }
+        let prep = try await elementID("Board prep")
+        XCTAssertEqual(prep, "prep")
+        for (short, whole) in [("Webhooks", "Webhooks ›"), ("tab \"Conversation\"", "Conversation 4"), ("radio \"Mission\"", "Mission Floor 4"),
+                               ("button /load more/", "Load more (10"), ("button /^delete/", "Delete (3)")] {
+            let found = try await named(short)
+            XCTAssertEqual(found, try actRef(whole, in: text), short)
+        }
+        for other in ["Offsite", "Delete", "Pay", "Zoom", "Stop", "radio \"Harbor\"", "radio \"Standard\"", "Save in form \"Other\"", "/nothing/", "/(/"] {
+            let missing = try await failure { try await named(other) }
+            XCTAssertEqual(missing.code, .staleRef, "\(other): \(missing.message)")
+        }
+        let inside = try await elementID("button \"Close\" in dialog"), address = try await elementID("Save in form \"Address\"")
+        XCTAssertEqual([inside, address], ["inside", "address"])
+        for several in ["button \"Close\"", "button \"Close\" in main", "/Harbor/"] {
+            let error = try await failure { try await named(several) }
+            XCTAssertEqual(error.code, .invalidArguments, several)
+        }
+    }
+
+    /// (2026-12-23) A long text is there in full when its field is read by itself, and `find` looks in all of it.
+    func testALongFieldIsReadInFull() async throws {
+        let path = "/agent/reach-long"
+        let brief = "Launch brief. " + String(repeating: "The budget is pending review. ", count: 100) + "Owner: Dana."
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Long</title></head><body><main>
+            <div contenteditable role="textbox" aria-label="Brief">\(brief)</div><textarea aria-label="Notes">\(brief)</textarea>
+            <input aria-label="Line" value="\(brief)"><input type="password" aria-label="Key" value="\(brief)"></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Long")
+        let text = try await overview(tab)
+        XCTAssertLessThan(text.count, 1_800, text)
+        for name in ["Brief", "Notes", "Line"] {
+            let field = try actRef("textbox \"\(name)\"", in: text)
+            let read = try await agentDriver.read(id(tab), mode: .overview, ref: field).text
+            XCTAssertTrue(read.contains("Owner: Dana."), "\(name): \(read.suffix(80))")
+            let inspected = try await agentDriver.inspect(id(tab), ref: field)
+            XCTAssertGreaterThan(inspected.count, 1_900, name)
+        }
+        let key = try actRef("textbox \"Key\"", in: text)
+        let secret = try await agentDriver.read(id(tab), mode: .full, ref: key).text + agentDriver.inspect(id(tab), ref: key)
+        XCTAssertFalse(secret.contains("budget"), secret)
+        let found = try await agentDriver.find(id(tab), query: "Owner: Dana").text
+        XCTAssertTrue(found.contains("3 matches") && found.contains("Owner: Dana") && found.count < 1_600, found)
+    }
+
+    /// (2026-12-23) Two tabs of one session never give out the same ref; one used on the wrong tab is told apart, and a name
+    /// that isn't there says where it looked.
+    func testRefsBelongToTheirTab() async throws {
+        let first = try await openReachPage()
+        let old = try actRef("button \"Order settings\"", in: try await overview(first))
+        let second = try await openReachPage()
+        let there = try actRef("button \"Order settings\"", in: try await overview(second))
+        XCTAssertNotEqual(old, there)
+        do {
+            _ = try await agentDriver.click(id(second), ref: old)
+            XCTFail("a ref from the first tab was clicked in the second")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .staleRef)
+            XCTAssertTrue(error.message.contains(id(first).rawValue), error.message)
+        }
+        let missing = try await failure {
+            try await agentDriver.named("tab \"Kanban\"", as: .element, in: id(second), allowedFrameOrigins: nil)
+        }
+        let next = try XCTUnwrap(missing.nextStep)
+        XCTAssertTrue(next.contains("This was tab \(id(second).rawValue)") && next.contains(id(first).rawValue) && next.contains(Self.reachPath), next)
+        _ = try await agentDriver.click(id(first), ref: old)
+        let clicked = try await said(first)
+        XCTAssertEqual(clicked, "settings", "it still works where it belongs")
+    }
+
     /// (2026-12-23) Suggestions follow a pause in the typing: the reply to `type` has them, not what the list held before.
     func testTypingWaitsForSuggestions() async throws {
         let path = "/agent/reach-suggest"

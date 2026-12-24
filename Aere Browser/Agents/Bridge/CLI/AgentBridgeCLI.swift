@@ -98,6 +98,10 @@ final class AgentBridgeCLI {
                                                     "--replace"]
     private static let flagOptions: Set<String> = ["--json", "--new-tab", "--submit", "--boxes", "--double", "--append", "--before", "--after", "--full"]
 
+    /// The parts of a page a read can be of (`PART_ROLES` in AgentSnapshotScript).
+    private static let partKinds: Set<String> = ["main", "navigation", "banner", "contentinfo", "complementary", "search", "form", "region",
+                                                 "article", "group", "table", "grid", "list", "tabpanel", "dialog", "alertdialog"]
+
     static func parse(_ argv: [String], files: [String: String]) throws -> ParsedCommand {
         var positional: [String] = []
         var values: [String: String] = [:]
@@ -155,6 +159,12 @@ final class AgentBridgeCLI {
             return AgentDriver.isRef(first) ? first : AgentRef(rawValue: words.joined(separator: " "))
         }
 
+        /// A ref, or a part of the page as a read names it: main, dialog "New meeting".
+        func isPlace(_ word: String) -> Bool {
+            if AgentDriver.isRef(AgentRef(rawValue: word)) { return true }
+            return partKinds.contains(word.prefix { $0.isLetter }.lowercased()) && (word.allSatisfy(\.isLetter) || word.hasSuffix("\""))
+        }
+
         var step = AgentStep(tool: tool)
         step.tab = values["--tab"].map { AgentTabID(rawValue: $0) }
         switch tool {
@@ -164,8 +174,11 @@ final class AgentBridgeCLI {
             step.newTab = flags.contains("--new-tab") ? true : nil
         case .read:
             // (2026-12-23) `read full` means the mode: agents write it that way. An element called that is `read '"full"'`.
-            let bareMode = command == "read" && rest.count == 1 && values["--mode"] == nil ? AgentSnapshotMode(rawValue: rest[0]) : nil
-            step.ref = rest.isEmpty || bareMode != nil ? nil : target(rest)
+            // Behind a ref or a part of the page too: read t61 full, read main text.
+            let bareMode = command == "read" && values["--mode"] == nil && (rest.count == 1 || (rest.count == 2 && isPlace(rest[0])))
+                ? rest.last.flatMap { AgentSnapshotMode(rawValue: $0) } : nil
+            let place = bareMode == nil ? rest : Array(rest.dropLast())
+            step.ref = place.isEmpty ? nil : target(place)
             if command == "rows" {
                 step.mode = .rows
             } else if let bareMode {
@@ -229,7 +242,16 @@ final class AgentBridgeCLI {
             }
             step.wait = AgentWaitCondition(kind: kind, value: rest.count > 1 ? rest.dropFirst().joined(separator: " ") : nil)
             step.timeout = try number("--timeout")
-        case .tabs, .handoff:
+        case .tabs:
+            guard let first = rest.first?.lowercased() else { break }
+            // (2026-12-23) tabs new <url>: agents write it that way, and only got the list.
+            guard ["new", "open"].contains(first), rest.count == 2 else {
+                throw UsageError(message: "tabs only lists your tabs. navigate <url> --new-tab opens one; --tab <id> uses one.")
+            }
+            step = AgentStep(tool: .navigate)
+            step.url = rest[1]
+            step.newTab = true
+        case .handoff:
             break
         case .screenshot:
             step.ref = rest.isEmpty ? nil : target(rest)

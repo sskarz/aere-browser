@@ -6459,3 +6459,30 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A `<br>` is a space in the words around it.
 - **Verification:** `testRowsKeepTheirHeadersAndWordsApart`, `testTextModeKeepsTheLinesOfCode`.
 - **Lesson:** Compare what a page says with what a person sees between the words too, not only with the words.
+
+### 2381. A long text field was cut, whatever the agent asked for (2026-12-23)
+- **Area:** Agent driver, command line
+- **Symptom:** A brief of 200 characters came back with 120. `read t61 full` and `inspect` cut it too, and `read main text` was answered with "Nothing on the page is called main text". Three calls for one field, in both benchmark tries of that task.
+- **Root Cause:** One length for every value in every read, and the mode word was only understood without anything before it: behind a ref it was dropped without a word.
+- **Files / Symbols:** `valueCap` in `AgentSnapshotScript.swift`, `AgentBridgeCLI.parse`.
+- **Fix / Mitigation:** A field read by itself has all of its text, a full read and `inspect` up to 2,000 characters, editors 400 elsewhere. The mode word works behind a ref or a part of the page. `find` looks in the whole text.
+- **Verification:** `testALongFieldIsReadInFull`, `testNewerActionsAndOptions`.
+- **Lesson:** An argument that isn't used has to be an error or do what it says.
+
+### 2382. A script ran in the tab the agent had left (2026-12-23)
+- **Area:** Agent sessions
+- **Symptom:** An agent opened a CSV in a second tab, went back to the first by its id, and its next script, without an id, ran on the CSV: "Nothing on the page is called tab Kanban". A ref from the first tab could also have hit another control that had the same number in the second.
+- **Root Cause:** A call without a tab went to the newest tab. Every tab counted its refs from 1.
+- **Files / Symbols:** `AgentSession.defaultTab`, `AgentDriver.refFloor(of:)`, `AgentDriver+Naming.swift`.
+- **Fix / Mitigation:** It goes to the tab used or opened last. A session's tabs share one count, a ref used on the wrong tab says which one it is from, and a name that isn't found says where it was looked for.
+- **Verification:** `testACallWithoutATabGoesWhereTheAgentWorksNow`, `testRefsBelongToTheirTab`.
+- **Lesson:** A default has to be what the caller did last, and an error has to say what it looked at.
+
+### 2383. A tab kept the last page's title when a file has none (2026-12-23)
+- **Area:** Web engine, tab titles
+- **Symptom:** After a page, a JSON or CSV address in the same tab was still called like the page, in the sidebar and in what agents read.
+- **Root Cause:** WebKit gives the next address before the page is there, so when the untitled page arrived the address hadn't changed, and the title was kept as for a reload.
+- **Files / Symbols:** `syncState` in `WebKitTab.swift`.
+- **Fix / Mitigation:** The tab remembers which page its title is from; once another page has loaded without one, it has none. While it loads the old title stays, so nothing flickers.
+- **Verification:** `testAPageWithoutATitleDoesNotKeepTheLastOne`.
+- **Lesson:** Keep a value together with what it is about, not with the state it was seen in.

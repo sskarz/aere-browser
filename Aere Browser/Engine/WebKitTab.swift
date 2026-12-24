@@ -1401,6 +1401,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     /// The address changed and the host hasn't heard of it.
     private var hasUnreportedMove = false
+    /// (2026-12-23) The page whose own title `state.title` is; nil while it is a restored one.
+    private var titledURL: URL?
 
     private func syncState() {
         guard !isClosed, let webView else { return }
@@ -1410,7 +1412,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         let sameDocument = webView.url == nil || webView.url == state.url
         // Page titles are untrusted: one line, no bidi overrides, bounded length (PageText).
         let pageTitle = webView.title.map { PageText.singleLine($0) }
-        let title = pageTitle.flatMap { $0.isEmpty ? nil : $0 } ?? (sameDocument ? state.title : "")
+        // (2026-12-23) `url` is the next page's address before that page is there, so a page without a title (a CSV or JSON
+        // address) looked like the same document and kept the last page's. Once it has loaded it has none.
+        let isTitled = pageTitle?.isEmpty == false
+        if isTitled { titledURL = webView.backForwardList.currentItem?.url ?? webView.url }
+        let lastsOn = webView.isLoading || titledURL == nil || webView.url == nil || titledURL == webView.url
+        let title = isTitled ? pageTitle ?? "" : sameDocument && lastsOn ? state.title : ""
         let newURL = webView.url ?? state.url
         // (M15b) What extensions hear through tabs.onUpdated.
         var changed: WKWebExtension.TabChangedProperties = []

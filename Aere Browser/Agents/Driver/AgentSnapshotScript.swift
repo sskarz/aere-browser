@@ -464,7 +464,7 @@ const FOLD_SHOW = 8;         // items kept before the fold line
 const TEXT_CUT = 280;        // longer text is cut ...
 const TEXT_KEEP = 200;       // ... to this many characters plus a "more" ref
 const NAME_CAP = 150;
-const VALUE_CAP = 120;
+const VALUE_CAP = 120, EDITOR_CAP = 400, FULL_VALUE_CAP = 2000, FIELD_CAP = 20000;
 const FIND_CAP = 40;
 const WHOLE_PAGE = 8000;     // a page this short (characters) isn't cut anywhere
 
@@ -761,12 +761,20 @@ function stateText(node) {
   return out.join(' ');
 }
 
+// (2026-12-23) How much of a field's text a read shows: all of it when the field is read by itself, more of it in a full read and
+// where people write paragraphs. Cut at a line's length, a text that was to be edited took three more calls to see.
+function valueCap(el, ctx) {
+  if (ctx.searched || (el && el === ctx.only)) return FIELD_CAP;
+  if (!ctx.cut) return FULL_VALUE_CAP;
+  return el && (el.localName === 'textarea' || el.isContentEditable) ? EDITOR_CAP : VALUE_CAP;
+}
+
 function valueText(node, ctx) {
   const el = node.el;
   if (node.value && typeof node.value === 'object')
     return '= (hidden, ' + node.value.secret + ' chars)';
   if (typeof node.value === 'string' && node.value !== '')
-    return '= ' + quote(node.value, ctx.uncapped ? 0 : VALUE_CAP);
+    return '= ' + quote(node.value, ctx.uncapped ? 0 : valueCap(el, ctx));
   return '';
 }
 
@@ -1219,6 +1227,8 @@ function makeContext(options) {
     plain: options.plain === true,  // text mode
     uncapped: options.uncapped === true,  // a script's read: names, values and addresses in full too
     bare: options.bare === true,  // rows: values without the marks of headings and list items
+    only: null,  // the one element this read is of
+    searched: options.searched === true,  // find: it looks in the whole text of a field and shows a part
     leftOut: null,  // text mode: what stands around the main part, by role and name
     frames: [],
     path: framePath(),
@@ -1335,6 +1345,7 @@ function snapshot(options) {
       return { text: cleanLine(words.slice(0, cap)) + (words.length > cap ? '\n(text cut at ' + cap + ' characters)' : ''), counter, path: ctx.path, frames: [] };
     }
     if (el.localName === 'select') ctx.wholeLists = true;
+    ctx.only = el;
     lines = renderRoot(el, ctx, false);
   } else {
     const modal = openModal(doc);
@@ -1726,7 +1737,7 @@ function find(query, options) {
     if (!needle) return { error: 'empty query', counter };
     test = s => s.toLowerCase().includes(needle);
   }
-  const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false });
+  const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false, searched: true });
   const root = D.body(document) || D.documentElement(document);
   const file = filePre();
   const lines = file ? fileLines(file, FILE_CAP).map(s => ({ d: 0, s, el: file, text: true })) : root ? renderRoot(root, ctx, false) : [];
@@ -1748,8 +1759,15 @@ function find(query, options) {
       const ref = line.el ? moreRef(line.el) : null;
       const context = line.el ? contextHint(line.el) : '';
       s = (ref ? ctx.prefix + ref + ' text ' : 'text ') + quote(s) + (context ? ' in:' + quote(context, 40) : '');
-    } else if (line.s.startsWith('- ')) {
-      s = line.s.slice(2);
+    } else {
+      // (2026-12-23) Words deep in a long field are found too, and shown with what stands around them.
+      if (s.length > 320) {
+        let at = 0;
+        try { at = m ? s.search(new RegExp(m[1], m[2].replace(/[^imsu]/g, '') || 'i')) : s.toLowerCase().indexOf(normalizeWhiteSpace(String(query)).toLowerCase()); } catch {}
+        const start = Math.max(120, at - 60);
+        s = s.slice(0, 120) + '…' + (at + 20 > 120 ? s.slice(start, start + 160) + (start + 160 < s.length ? '…' : '') : '');
+      }
+      if (s.startsWith('- ')) s = s.slice(2);
     }
     hits.push(s);
   }
@@ -1801,6 +1819,7 @@ function find(query, options) {
         total++;
         if (hits.length >= 12) continue;
         let text = line.s.startsWith('- ') ? line.s.slice(2) : line.s;
+        if (!line.text && text.length > 320) text = text.slice(0, 319) + '…';
         if (line.text) text = (line.el ? ctx.prefix + moreRef(line.el) + ' ' : '') + 'text ' + quote(text, 160);
         hits.push(text + (context && !own.includes(context.toLowerCase()) && !/ in:"/.test(text) ? ' in:' + quote(context, 40) : ''));
       }
@@ -1841,6 +1860,11 @@ function parseNaming(query) {
     return Object.prototype.hasOwnProperty.call(ROLE_WORDS, w) || LETTERS[w] || CONTROL_ROLES.has(w) || w === 'listitem' ||
       w === 'article' || w === 'editable' || w === 'row';
   };
+  // (2026-12-23) button /load more/: a pattern, as find takes it.
+  const pattern = /^(?:([a-z]+)\s*)?\/(.+)\/i?$/i.exec(text);
+  if (pattern && (!pattern[1] || known(pattern[1]))) {
+    try { return { within, options: [{ role: null, name: text }], pattern: { role: pattern[1] ? pattern[1].toLowerCase() : null, re: new RegExp(pattern[2], 'i') } }; } catch {}
+  }
   const quoted = /^(?:([a-z]+)\s*)?["“](.+)["”]$/i.exec(text);
   if (quoted && (!quoted[1] || known(quoted[1])))
     return { within, options: [{ role: quoted[1] ? quoted[1].toLowerCase() : null, name: quoted[2].replace(/\\(["\\])/g, '$1') }] };
@@ -1851,12 +1875,21 @@ function parseNaming(query) {
   return { within, options };
 }
 
+// "in" that belongs to the word before it: Log in, Sign in.
+const VERB_IN = /(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i;
+
 function locate(query, options) {
   const answer = locateOnce(String(query), options || {});
   if (answer.matches.length) return answer;
+  // (2026-12-23) button "Close" in dialog, Save in form "Address": a part of the page by its kind, as a read names it.
+  const part = /^(.+?)\s+in:?\s+([a-z]+)(?:\s+["“]([^"”]+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
+  if (part && PART_ROLES.has(part[2].toLowerCase()) && (/["”]$/.test(part[1]) || !VERB_IN.test(part[1]))) {
+    const there = locateOnce(part[1], Object.assign({}, options, { area: false, part: { role: part[2].toLowerCase(), name: part[3] || '' } }));
+    if (there.matches.length) return there;
+  }
   // A shell or a command line takes the quotes off: button Edit in Order 1042. Not the "in" of Log in, Sign in, Check in.
   const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
-  const again = bare && !/(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
+  const again = bare && !VERB_IN.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
   return again && again.matches.length ? again : answer;
 }
 
@@ -1954,6 +1987,20 @@ function homeFor(el, words, root, textOf) {
   return null;
 }
 
+// A name that goes on after these words (not in the middle of one).
+function beginsWith(name, words) { return name.length > words.length && name.startsWith(words) && !/^[\p{L}\p{N}]/u.test(name.slice(words.length)); }
+// What follows a name without changing what it names: a time or an arrow. Never a count, a price, a sign or another word.
+function isAside(rest) {
+  return /^[\s·•|,(–—-]*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s*[–—-]\s*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?)?\)?$/i.test(rest) || /^\s*[›»→▸▶▾▼⌄]$/.test(rest);
+}
+// Picking one of these does nothing but pick it.
+const CHOICE_ROLES = new Set(['option', 'radio', 'treeitem']);
+// Whether the choice shows exactly these words as a line of their own, before anything else.
+function hasOwnLine(el, words, textOf) {
+  return [el, ...Array.from(el.labels || [])].some(box => textOf(box)[0].startsWith(words) &&
+    within(box, '*').some(part => textOf(part).includes(words)));
+}
+
 function locateOnce(query, options) {
   bump(options.floor);
   const root = openModal(document) || D.body(document);
@@ -1981,7 +2028,22 @@ function locateOnce(query, options) {
     }
   };
   const tree = treeFor(root);
-  collect(tree.root);
+  if (options.part) {
+    // Only what is in the parts of that kind (and that name), outermost first so nothing is taken twice.
+    const wantedPart = options.part, parts = [];
+    const seek = (node) => {
+      for (const child of node.children) {
+        if (typeof child === 'string') continue;
+        const fits = child.role === wantedPart.role || (wantedPart.role === 'dialog' && child.role === 'alertdialog');
+        if (fits && (!wantedPart.name || fold(child.name || '') === fold(wantedPart.name))) parts.push(child); else seek(child);
+      }
+    };
+    seek(tree.root);
+    // main is the whole page where it has none.
+    if (!parts.length && wantedPart.role === 'main' && !wantedPart.name) parts.push(tree.root);
+    if (!parts.length) return { matches: [], total: 0, counter };
+    parts.forEach(collect);
+  } else collect(tree.root);
 
   const roleFits = (c, role) => {
     if (!role) return true;
@@ -2053,10 +2115,28 @@ function locateOnce(query, options) {
       c.names.some(n => isCut(option.name) ? n.startsWith(name) : n !== name && uncounted(n) === name)));
     if (found.length === 1) return answer(found);
   }
+  // (2026-12-23) A pattern: what the agent itself says is only a part of the name. Several are listed, as always.
+  if (wanted.pattern) {
+    const found = narrow(all.filter(c => roleFits(c, wanted.pattern.role) && c.names.some(n => wanted.pattern.re.test(n.slice(0, 300)))));
+    if (found.length) return answer(found);
+  }
+  // (2026-12-23) What a thing is called, without what only goes with it: a time (Board prep · 09:00), an arrow (Webhooks ›), a
+  // tab's count, the lines under the name of a choice (Priya Raman, then an address). Only when nothing else begins like that.
+  let begins = false;
+  for (const option of wanted.options) {
+    const name = fold(option.name);
+    if (name.length < 3) continue;
+    const list = narrow(all.filter(c => roleFits(c, option.role) && c.names.some(n => beginsWith(n, name))));
+    begins = begins || list.length > 0;
+    if (list.length !== 1) continue;
+    const c = list[0], rests = c.names.filter(n => beginsWith(n, name)).map(n => n.slice(name.length));
+    if (rests.every(isAside) || (c.role === 'tab' && rests.every(t => /^\s*\(?\d{1,5}\)?$/.test(t))) ||
+        (CHOICE_ROLES.has(c.role) && hasOwnLine(c.el, name, textOf))) return answer(list);
+  }
   // main is the whole page where it has none.
   if (area === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
   // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
-  if (!options.field) {
+  if (!options.field && !options.part && !wanted.pattern) {
     const name = fold(wanted.options[0].name);
     const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
     const texts = [];
@@ -2075,6 +2155,16 @@ function locateOnce(query, options) {
     }
     const found = isText ? narrow(texts) : [];
     if (found.length) return answer(found);
+    if (isText && !begins && name.length >= 3) {
+      const longer = [];
+      const again = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
+      for (let n = again.nextNode(); n && longer.length < 2; n = again.nextNode()) {
+        const own = fold(n.nodeValue || ''), el = n.parentElement;
+        if (el && beginsWith(own, name) && isElementVisible(el) && !longer.some(t => t.el === el)) longer.push({ el, role: 'text', names: [own] });
+      }
+      const one = narrow(longer);
+      if (longer.length === 1 && one.length === 1 && isAside(longer[0].names[0].slice(name.length))) return answer(one);
+    }
   }
   // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
   const names = wanted.options.map(o => fold(o.name)).filter(Boolean);
@@ -2258,9 +2348,9 @@ function inspect(ref) {
   if (el === D.activeElement(document)) states.push('focused');
   lines.push('cursor=' + style.cursor + ' display=' + style.display + ' visibility=' + style.visibility + (states.length ? ' ' + states.join(' ') : ''));
   const secret = isSecretField(el);
-  if ('value' in el && typeof el.value === 'string') lines.push(secret ? 'value=(hidden, ' + el.value.length + ' chars)' : 'value=' + quote(el.value, 200));
+  if ('value' in el && typeof el.value === 'string') lines.push(secret ? 'value=(hidden, ' + el.value.length + ' chars)' : 'value=' + quote(el.value, FULL_VALUE_CAP));
   const text = normalizeWhiteSpace(el.innerText || '');
-  if (text) lines.push(secret ? 'text=(hidden, ' + text.length + ' chars)' : 'text=' + quote(text, 200));
+  if (text) lines.push(secret ? 'text=(hidden, ' + text.length + ' chars)' : 'text=' + quote(text, el.isContentEditable ? FULL_VALUE_CAP : 200));
   return lines.join('\n');
 }
 

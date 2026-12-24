@@ -120,6 +120,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         hasHadTab = true
         if !tabIDs.contains(tab.id) {
             tabIDs.append(tab.id)
+            lastTabID = tab.id
             ProjectSpaces.changed()  // (Project Spaces, step 2) the tab moves under its thread in a project's sidebar
         }
         if tab.state.agentAwakeUntil == nil { refreshAwake(tab.id) }
@@ -192,10 +193,13 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// other tab of the session is held for `AgentSleepRules.untouchedSeconds` after its last use and then sleeps like
     /// any background tab; the driver wakes it when the agent uses it again.
     private(set) var currentTabID: UUID?
+    /// (2026-12-23) The tab used or opened last, whichever came later: where a call without a tab goes.
+    private var lastTabID: UUID?
 
     private func markCurrent(_ tab: WebKitTab) {
         let previous = currentTabID
         currentTabID = tab.id
+        lastTabID = tab.id
         if let previous, previous != tab.id { refreshAwake(previous) }
         refreshAwake(tab.id)
         // (2026-12-12) The Agent pane's Watch chip follows the agent to the tab it works in now.
@@ -239,11 +243,13 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         }
     }
 
-    /// (Lend a tab, review) The tab a call with no tab uses: the session's newest own tab; a tab the person lent only when
-    /// the session has no tab of its own (it is theirs: the agent names it to use it).
+    /// (Lend a tab, review) The tab a call with no tab uses: the own tab used or opened last (2026-12-23; it was the newest one,
+    /// which an agent that had gone back to an older tab didn't expect); a tab the person lent only when the session has no
+    /// tab of its own (it is theirs: the agent names it to use it).
     private var defaultTab: WebKitTab? {
         let live = liveTabs
-        return live.last(where: { !lentTabIDs.contains($0.id) }) ?? live.last
+        let own = live.filter { !lentTabIDs.contains($0.id) }
+        return own.first { $0.id == lastTabID } ?? own.last ?? live.last
     }
 
     private func resolveTab(_ requested: AgentTabID?) throws -> WebKitTab {
