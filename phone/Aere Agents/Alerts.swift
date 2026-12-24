@@ -139,7 +139,7 @@ final class Alerts: NSObject {
         }
         let new = CKSubscription.NotificationInfo()
         new.title = "An agent needs you"
-        new.alertBody = "Open Aere Agents to see what it asks."
+        new.alertBody = "Open Aere Browser to see what it asks."
         new.soundName = "default"
         new.category = PhoneAlertNote.plain
         // The extension puts the words in.

@@ -1,4 +1,6 @@
-# Aere Agents: the iPhone app (2026-12-23)
+# The iPhone app (2026-12-23)
+
+Its name on the Home Screen is **Aere Browser** (Sanskar, 2026-12-23: the keyboard app is called Aere already). In the code it is still `Aere Agents`.
 
 The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. (The app has a
 [browser](iphone-browser.md) too, which is what opens first.) The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same

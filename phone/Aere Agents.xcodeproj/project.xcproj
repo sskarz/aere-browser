@@ -99,7 +99,7 @@
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "Aere Agents/Info.plist",
-        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Agents",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Browser",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
         "INFOPLIST_KEY_NSCameraUsageDescription": "To scan the setup code that Aere shows on your Mac, and for sites you allow to use it.",
         "INFOPLIST_KEY_NSFaceIDUsageDescription": "To make sure it is you who allows something on your Mac.",
@@ -152,7 +152,7 @@
         "DEVELOPMENT_TEAM": "UK7W47N4TX",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "Aere Alert/Info.plist",
-        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Agents",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Browser",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/Frameworks",
