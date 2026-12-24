@@ -232,12 +232,15 @@ extension SpaceSwitchE2ETests {
         browser.warmNeighboursNow()
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "easel") {
             // (2026-12-24) Halfway, the page that leaves is still there beside it: the Sketchbook's paper lay over all of it.
+            // (Half of the time is most of the way: the page has a strip at the card's left edge.)
             guard let content = window.contentView, let picture = try? await self.composedWindow(window) else { return XCTFail("no picture") }
             let c = browser.rootView.container
             let card = c.convert(c.cardRect, to: content)
             let scale = CGFloat(picture.pixelsWide) / content.bounds.width
-            for x in [0.1, 0.25, 0.4] {
-                let point = NSPoint(x: card.minX + card.width * x, y: card.minY + card.height * 0.6)
+            let strip = c.previewPane.frame.minX
+            XCTAssertGreaterThan(strip, 20, "the page that leaves still has room")
+            for x in [0.3, 0.5, 0.8] {
+                let point = NSPoint(x: card.minX + strip * x, y: card.minY + card.height * 0.6)
                 let y = content.isFlipped ? point.y : content.bounds.height - point.y
                 let color = self.driver.srgbColor(in: picture, x: Int(point.x * scale), y: Int(y * scale))
                 XCTAssertGreaterThan(color?.redComponent ?? 0, 0.7, "the red page at \(x)")
