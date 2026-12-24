@@ -35,8 +35,8 @@ final class BrowserModel {
     let browser: PhoneBrowser
     let isDemo: Bool
     var screen: Screen
-    /// During a search only the list beside it opens one: the search is over then.
-    var sheet: Sheet? { didSet { if sheet != nil, screen == .search { leaveSearch() } } }
+    /// During a search only the list beside it opens Settings: the search is over then.
+    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search { leaveSearch() } } }
     /// Done once the sheet is gone: two can't be there at once.
     @ObservationIgnored var afterSheet: (() -> Void)?
     /// A file that arrived, to be kept or sent on.
