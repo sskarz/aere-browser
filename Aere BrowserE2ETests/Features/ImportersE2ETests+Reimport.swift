@@ -105,6 +105,47 @@ extension ImportersE2ETests {
         XCTAssertEqual(pinnedTitles(in: space, parent: marsupials.id), ["Quokka facts", "Wombat burrows"])
     }
 
+    /// (Arc import 2026-12-24) Only Chrome is installed: Arc is offered from what it left behind. Its Favorites go after
+    /// the person's own, an address once, a folder's links one by one; importing again adds only a removed one.
+    func partDeletedArcBringsItsFavoritesOnce() async throws {
+        let home = try makeHome {
+            try $0.addChrome()
+            try $0.addArc(favorites: true)
+            try self.makeFolder("Applications/com.google.Chrome.app", in: $0)
+        }
+        let controller = try launchOnboarding(scene: "import", extraArguments: [
+            home.launchArgument, "--import-installed-apps=com.google.Chrome"])
+        let window = try onboardingWindow(controller)
+        let found = await waitForDetection(controller)
+        XCTAssertEqual(found.map(\.kind), [.chrome, .arc])
+        XCTAssertNil(found.last?.appURL)
+        settle(controller)
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let profileID = controller.targetSpace.profileID
+        func favorites() -> [String] { workspace.favorites(for: profileID).map(\.title) }
+        let own = ImportedBookmark(title: "Mine", url: URL(string: "https://BILBY.example/week/"))
+        XCTAssertEqual(workspace.importFavorites([own], profileID: profileID).added, 1)
+
+        let first = await importOnce(controller, browser: .arc, in: window)
+        XCTAssertEqual(first, "Imported 2 Spaces with 4 pinned tabs, 3 favorites and 2 history entries from Arc. Already here: 1 favorite.")
+        XCTAssertEqual(favorites(), ["Mine", "Wallaby Mail", "Lyrebird", "Numbat"])
+        XCTAssertTrue(workspace.favorites(for: profileID).allSatisfy { $0.tab?.isLoaded != true }, "nothing loads")
+
+        workspace.remove(workspace.favorites(for: profileID).filter { $0.title == "Lyrebird" })
+        let second = await importOnce(controller, browser: .arc, in: window)
+        XCTAssertEqual(second, "Imported 1 favorite from Arc. Already here: 2 Spaces, 4 pinned tabs, 3 favorites and 2 history entries.")
+        XCTAssertEqual(favorites(), ["Mine", "Wallaby Mail", "Numbat", "Lyrebird"])
+        assertStatusRowsFit(controller, window: window, expectWrapped: true, snapshot: "importers-arc-favorites")
+
+        // They are tiles above every Space once the browser opens.
+        controller.skip()
+        let browser = try await completeExit(controller)
+        let browserWindow = try XCTUnwrap(browser.window)
+        browserWindow.layoutIfNeeded()
+        XCTAssertEqual(browser.rootView.sidebar.favoritesGrid.tiles.count, 4)
+        saveSnapshot(window: browserWindow, "importers-arc-favorites-sidebar")
+    }
+
     func partArcTwiceReusesItsSpacesEvenRenamed() async throws {
         let home = try makeHome { try $0.addArc() }
         let controller = try launchOnboarding(scene: "import", extraArguments: [home.launchArgument])

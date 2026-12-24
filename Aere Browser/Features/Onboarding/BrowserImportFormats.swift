@@ -796,13 +796,19 @@ nonisolated enum BrowserImportFormats {
     /// Arc's `StorableSidebar.json`: `sidebar.containers[*]` hold `spaces` and `items` arrays (ids and objects
     /// interleaved). Each Space's `containerIDs` alternates a kind and an id ("pinned", "<id>", "unpinned",
     /// "<id>"); the pinned container's `childrenIds` are tabs (`data.tab.savedURL`) and folders (`data.list`).
-    static func arcSpaces(_ data: Data) throws -> [ImportedSpace] {
+    ///
+    /// (Arc import 2026-12-24) Favorites belong to an Arc profile, not to a Space: `topAppsContainerIDs` alternates a
+    /// profile (`{"default": true}` or `{"custom": {"_0": {"directoryBasename": "Profile 1"}}}`) and a container id. Every
+    /// profile's are returned, as every profile's Spaces are, in one flat list with each address once.
+    static func arcSidebar(_ data: Data) throws -> (spaces: [ImportedSpace], favorites: [ImportedBookmark]) {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw FormatError() }
         let sidebar = json["sidebar"] as? [String: Any] ?? json
         let containers = sidebar["containers"] as? [Any] ?? []
         var spaces: [[String: Any]] = []
         var items: [String: [String: Any]] = [:]
+        var favoriteContainers: [String] = []
         for case let container as [String: Any] in containers {
+            favoriteContainers += (container["topAppsContainerIDs"] as? [Any] ?? []).compactMap { $0 as? String }
             for case let space as [String: Any] in container["spaces"] as? [Any] ?? [] { spaces.append(space) }
             for case let item as [String: Any] in container["items"] as? [Any] ?? [] {
                 if let id = item["id"] as? String { items[id] = item }
@@ -836,7 +842,19 @@ nonisolated enum BrowserImportFormats {
             } ?? []
             result.append(ImportedSpace(name: name, pinned: pinned))
         }
-        return result
+
+        var favorites: [ImportedBookmark] = []
+        var seen = Set<URL>()
+        func addLinks(_ nodes: [ImportedBookmark]) {
+            for node in nodes {
+                if let url = node.url, seen.insert(url).inserted { favorites.append(node) }
+                addLinks(node.children)
+            }
+        }
+        for id in favoriteContainers {
+            addLinks((items[id]?["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } })
+        }
+        return (result, favorites)
     }
 
     // MARK: Dia

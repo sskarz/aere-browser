@@ -15,7 +15,7 @@
 //    • Zen (Firefox-based): the same, plus `<profile>/zen-sessions.jsonlz4` (mozLz4 JSON) for its workspaces
 //      (Spaces) and pinned tabs / pinned folders / essentials.
 //    • Safari: `Library/Safari/Bookmarks.plist`, `Library/Safari/History.db` (Full Disk Access required).
-//    • Arc: `Library/Application Support/Arc/StorableSidebar.json` (Spaces + pinned tabs) and its Chromium
+//    • Arc: `Library/Application Support/Arc/StorableSidebar.json` (Spaces, pinned tabs, Favorites) and its Chromium
 //      history.
 //  Never read: passwords, cookies, credit cards, autofill, sessions. Those files are not opened at all.
 //
@@ -27,7 +27,8 @@ import Foundation
 /// Where the importer looks. Tests point `home` at a temporary folder of generated browser profiles; the app
 /// uses the real home folder. `appLocator` finds an installed app (NSWorkspace in the app).
 /// `requiresInstalledApp`: only offer a browser whose app is on this Mac. On in the app, so a data folder left
-/// behind by an uninstalled browser (or written by some other app) never shows a browser the user doesn't have.
+/// behind by an uninstalled browser (or written by some other app) never shows a browser the user doesn't have. Arc is the
+/// exception while its sidebar file is there (`BrowserKind.offeredWithoutApp`).
 /// Off by default so fixture homes in tests can list every browser without simulating installs.
 nonisolated struct ImportSources: Sendable {
     var home: URL
@@ -101,6 +102,11 @@ nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
         default: .chromium
         }
     }
+
+    /// (Arc import 2026-12-24) A file in the data folder that gets the browser offered even when its app is gone. Arc shut
+    /// down on 2026-12-22: people delete the app and still want their Spaces from what it left behind. Only Arc itself
+    /// writes this file, so a folder another app made (a password manager's helper) doesn't count.
+    var offeredWithoutApp: String? { self == .arc ? "StorableSidebar.json" : nil }
 
     /// The browser's data folder, relative to the home folder.
     var dataPath: String {
@@ -199,6 +205,8 @@ nonisolated struct BrowserImportPayload: Sendable {
     var bookmarks: [ImportedBookmark] = []
     var history: [ImportedHistoryEntry] = []
     var spaces: [ImportedSpace] = []
+    /// (Arc import 2026-12-24) Arc's Favorites, links only: they become Aere Favorites.
+    var favorites: [ImportedBookmark] = []
     var searchEngine: SearchEngine?
     /// Parts that could not be read (shown in the summary, never fatal).
     var problems: [String] = []
@@ -219,7 +227,7 @@ nonisolated struct BrowserImportPayload: Sendable {
 
     var bookmarkCount: Int { bookmarks.reduce(0) { $0 + $1.linkCount } }
     var pinnedCount: Int { spaces.reduce(0) { $0 + $1.pinned.reduce(0) { $0 + $1.linkCount } } }
-    var isEmpty: Bool { bookmarks.isEmpty && history.isEmpty && spaces.isEmpty }
+    var isEmpty: Bool { bookmarks.isEmpty && history.isEmpty && spaces.isEmpty && favorites.isEmpty }
 
     /// Sets the (capped) bookmarks and counts what the cap left out.
     mutating func setBookmarks(_ tree: [ImportedBookmark]) {
@@ -272,7 +280,8 @@ nonisolated enum BrowserImporter {
     /// Browsers with data under `sources.home`, in `BrowserKind` order. A browser counts as found when its data
     /// folder exists (an installed browser that was never used has nothing to import) and, when
     /// `sources.requiresInstalledApp`, its app is installed under any of its bundle identifiers (a data folder alone
-    /// is often a leftover from an uninstalled browser, and showing it offers a browser the user doesn't have).
+    /// is often a leftover from an uninstalled browser, and showing it offers a browser the user doesn't have) or its
+    /// `offeredWithoutApp` file is there.
     static func detect(_ sources: ImportSources) -> [DetectedBrowser] {
         let fm = FileManager.default
         return BrowserKind.allCases.compactMap { kind in
@@ -280,7 +289,9 @@ nonisolated enum BrowserImporter {
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: data.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
             let app = locateApp(kind, sources.appLocator)
-            if sources.requiresInstalledApp, app == nil { return nil }
+            if sources.requiresInstalledApp, app == nil {
+                guard let file = kind.offeredWithoutApp, isRegularFile(data.appendingPathComponent(file)) else { return nil }
+            }
             return DetectedBrowser(kind: kind, dataURL: data, appURL: app, profiles: profiles(of: kind, at: data))
         }
     }
@@ -492,9 +503,9 @@ nonisolated enum BrowserImporter {
         let sidebarURL = browser.dataURL.appendingPathComponent("StorableSidebar.json")
         if FileManager.default.fileExists(atPath: sidebarURL.path) {
             do {
-                payload.spaces = try BrowserImportFormats.arcSpaces(try readFile(sidebarURL)).map { space in
-                    ImportedSpace(name: space.name, pinned: capped(space.pinned))
-                }
+                let sidebar = try BrowserImportFormats.arcSidebar(try readFile(sidebarURL))
+                payload.spaces = sidebar.spaces.map { ImportedSpace(name: $0.name, pinned: capped($0.pinned)) }
+                payload.favorites = capped(sidebar.favorites)
             } catch let error as BrowserImportError {
                 throw error
             } catch {

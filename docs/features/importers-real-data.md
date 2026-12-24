@@ -43,7 +43,7 @@ Now:
 | Chromium | `org.chromium.Chromium` |
 
 - No installed app: `BrowserFallbackIcon` (Design-system tokens only): the browser's initial in New York italic inside a rough box with a checker shadow, seeded per browser. Never another company's logo. `OnboardingBrowserTile.iconSource` is `.app` or `.fallback`; every tile also draws its name.
-- (2026-12-14, Sanskar) Browsers whose app isn't installed are no longer offered at all, so in the app every tile shows the real app icon and the fallback is only a safety net.
+- (2026-12-14, Sanskar) Browsers whose app isn't installed are no longer offered at all, so in the app every tile shows the real app icon and the fallback is only a safety net. (2026-12-24) Except Arc, which shut down: it is offered from its `StorableSidebar.json` after the app is deleted, with the fallback icon.
 - Tests install nothing: `--import-installed-apps=<id>,<id>` (with `--import-home`) makes `<import home>/Applications/<id>.app` count as installed and turns on the installed-app requirement (only those browsers show); without it no browser is "installed" and every browser with data shows with the fallback icon.
 
 ## 3. Real-data verification (opt-in)

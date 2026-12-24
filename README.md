@@ -79,14 +79,16 @@ A canvas for each project: clip a live page onto it, draw around it, leave yours
 | **Daily basics** | History with Clear Browsing Data and Forget This Site, passwords in the Keychain, address autofill, translation, notifications, print and PDF. |
 | **Media** | A floating miniplayer with trackpad gestures, Picture in Picture that pops out on its own, tab mute, Now Playing and media keys. |
 | **On-device AI (off by default)** | Group Tabs, Summarise Page, Ask the page, link previews and meaning search in History, run only on Apple's on-device model. Nothing leaves your Mac. |
-| **Import** | Bookmarks, history and Spaces from Arc, Zen, Safari, Chrome, Brave, Edge, Firefox and more. Passwords and cookies are never imported. |
+| **Import** | Bookmarks, history and Spaces (and Arc's Favorites) from Arc, Zen, Safari, Chrome, Brave, Edge, Firefox and more. Passwords and cookies are never imported. |
 | **Fast and light** | Hidden tabs sleep on a budget, pages render at 120 Hz on ProMotion, and the app starts in about half a second. Benchmarks against Safari, Chrome and Zen are in [`docs/features/m17-performance.md`](docs/features/m17-performance.md). |
 
 ---
 
 ## Get it
 
-Signed and notarized beta builds will be on the [Releases](https://github.com/sskarz/aere-browser/releases) page. Until then, build it yourself:
+Download the newest beta from the [Releases](https://github.com/sskarz/aere-browser/releases) page: open the `.dmg` and drag Aere to Applications. Betas are signed and notarized by Apple, need **macOS 26 or later**, and update themselves.
+
+Or build it yourself:
 
 ```bash
 git clone https://github.com/sskarz/aere-browser.git

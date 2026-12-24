@@ -3182,6 +3182,34 @@ final class Workspace {
         return result
     }
 
+    /// (Arc import 2026-12-24) Imported links as Favorites of `profileID`, unloaded, after the ones already there. A tile
+    /// is one site, so an address (`importKey`) that is a Favorite already, or comes twice, is kept once.
+    func importFavorites(_ links: [ImportedBookmark], profileID: UUID) -> ImportCounts {
+        var counts = ImportCounts()
+        guard !links.isEmpty, profile(profileID) != nil else { return counts }
+        let existing = favorites(for: profileID)
+        let before = Set(existing.compactMap { $0.url.map(Self.importKey) })
+        var added = Set<String>()
+        var order = (existing.map(\.sortOrder).max() ?? -1) + 1
+        var created: [SidebarItem] = []
+        for link in links {
+            guard let url = link.url else { continue }
+            let key = Self.importKey(url)
+            guard !before.contains(key) else { counts.existing += 1; continue }
+            guard added.insert(key).inserted else { continue }
+            let item = SidebarItem(profileID: profileID, spaceID: nil, section: .favorite, kind: .tab, url: url,
+                                   title: link.title.isEmpty ? (url.host() ?? "Untitled") : link.title)
+            item.sortOrder = order
+            order += 1
+            items[item.id] = item
+            created.append(item)
+            counts.added += 1
+        }
+        save(created)
+        if !created.isEmpty { notify() }
+        return counts
+    }
+
     /// (K4) Where an imported Space came from: the browser and the Space's name there.
     nonisolated struct ImportOrigin: Codable, Equatable, Sendable {
         var source: String

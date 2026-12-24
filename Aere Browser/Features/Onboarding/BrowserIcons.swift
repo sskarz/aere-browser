@@ -7,8 +7,9 @@
 //  then Beta / Dev / Canary / Nightly / Developer Edition / GX). Otherwise (the browser's data is still on
 //  disk but the app is gone, or never was) a neutral Scribble icon is drawn: the browser's initial in New York
 //  italic inside a hand-drawn box with a checker shadow. Aere never bundles or draws another company's logo.
-//  Only browsers whose app is installed are offered (`ImportSources.requiresInstalledApp`), so in the app the
-//  fallback is a safety net for an icon that cannot be read; tests use it for fixture homes.
+//  Only browsers whose app is installed are offered (`ImportSources.requiresInstalledApp`), and Arc after its app was
+//  deleted (`BrowserKind.offeredWithoutApp`), so in the app the fallback is Arc's then, or a safety net for an icon that
+//  cannot be read; tests use it for fixture homes.
 //
 
 import AppKit

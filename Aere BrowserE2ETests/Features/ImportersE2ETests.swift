@@ -184,7 +184,7 @@ final class ImportersE2ETests: AereE2ETestCase {
         try await scenario("AdversarialImportersQAE2ETests.testFullDiskAccessCardForAnUnreadableChromeFileAndRecordedPrivacyPress") { try await self.partFullDiskAccessCardForAnUnreadableChromeFileAndRecordedPrivacyPress() }
     }
 
-    /// Tiles: only installed browsers are offered, each with its app icon in Light and Dark, with no app installed every tile uses the drawn fallback, tiles are unique, fit their card and work under Reduce Motion, a replayed import list shows every icon, bundle identifiers are complete.
+    /// Tiles: only installed browsers (and a deleted Arc) are offered, each with its app icon in Light and Dark, with no app installed every tile uses the drawn fallback, tiles are unique, fit their card and work under Reduce Motion, a replayed import list shows every icon, bundle identifiers are complete.
     ///
     /// Merged from: ImportersSmokeE2ETests.testEveryBrowserTileHasAnIconInLightAndDark, ImportersSmokeE2ETests.testNoAppInstalledEveryTileUsesTheDrawnFallback, ImportersSmokeE2ETests.testBundleIdentifiersAreComplete, AdversarialImportersQAE2ETests.testTilesAreUniqueFitTheirCardAndWorkUnderReduceMotion, AdversarialImportersQAE2ETests.testReplayedImportListFromTheRunningBrowserShowsEveryIcon.
     func testEveryBrowserTileHasAnIconAndFallbackAndTheBundleIdentifiersAreComplete() async throws {
@@ -208,10 +208,12 @@ final class ImportersE2ETests: AereE2ETestCase {
 
     /// Importing again (K4, the owner's call: dedupe): Chrome twice adds nothing, reuses "From Chrome" and its folders,
     /// never doubles visit counts and puts back only a removed bookmark; Arc twice reuses its Spaces (even renamed),
-    /// leaves a same-named Space of the person's own alone, restores a removed pinned tab and remakes a deleted Space.
+    /// leaves a same-named Space of the person's own alone, restores a removed pinned tab and remakes a deleted Space. Arc's
+    /// Favorites become Aere's, once each, also when Arc itself was deleted.
     func testImportingAgainSkipsWhatIsAlreadyHere() async throws {
         try await scenario("Chrome twice") { try await self.partChromeTwiceAddsNothingAndKeepsTheSameFolder() }
         try await scenario("Arc twice") { try await self.partArcTwiceReusesItsSpacesEvenRenamed() }
+        try await scenario("Arc's Favorites, with Arc deleted") { try await self.partDeletedArcBringsItsFavoritesOnce() }
     }
 
     /// (Beta 26 review) Imports never drop a real bookmark or merge folders they didn't make: fragments count
