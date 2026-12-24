@@ -110,6 +110,8 @@ final class MemoryPressureUnloader {
     let source: MemoryPressureSource
     /// The workspaces whose tabs may be unloaded (set by the app controller).
     var workspaces: () -> [Workspace] = { [] }
+    /// Called at every report of pressure, before any tab is unloaded.
+    var pressureBegan: () -> Void = {}
     /// Seconds between follow-up batches while the pressure lasts.
     var repeatInterval: (warning: TimeInterval, critical: TimeInterval) = (30, 10)
 
@@ -155,6 +157,7 @@ final class MemoryPressureUnloader {
         timer = nil
         guard newLevel != .normal else { return }
         Self.log.info("memory pressure \(newLevel.description, privacy: .public)")
+        pressureBegan()
         unloadBatch()
         let interval = newLevel == .critical ? repeatInterval.critical : repeatInterval.warning
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in

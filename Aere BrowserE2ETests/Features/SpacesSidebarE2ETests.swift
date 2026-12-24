@@ -656,7 +656,7 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         let displayed = Set(browser.displayedItemIDs)
         for tab in homeTabs + workTabs {
             guard let web = (tab as? WebKitTab)?.webView else { continue }
-            let inWindow = web.window === window
+            let inWindow = web.shownWindow === window
             XCTAssertEqual(inWindow, displayed.contains(tab.id), "Tab \(tab.state.title) hosted iff displayed")
         }
         XCTAssertNil(browser.peek, "No Fold left behind")
