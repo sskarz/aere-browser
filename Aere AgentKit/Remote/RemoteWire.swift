@@ -86,6 +86,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case move(id: String, chat: UUID, request: String, back: Bool)
     /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
     case register(id: String, key: String)
+    /// The projects there, changed from here. Only where `RemoteProjects.agents` is said: a Mac's are made on that Mac.
+    case project(id: String, RemoteProjectChange)
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
     /// Whether the agents there may use this Mac's browser (`RemoteEvent.browse`). Said after every welcome and when it changed.
@@ -100,9 +102,30 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _): id
+             .register(let id, _), .project(let id, _): id
         case .watch, .unwatch, .seen, .port, .offersBrowser, .browseWaits, .browsed, .ping: nil
         }
+    }
+}
+
+/// (Linux host, 2026-12-23) A machine without a screen has nobody at it to make a project (docs/features/linux-host.md).
+nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
+    /// `folder`: on that machine, "~/code/app". `agent`: for its coordinator (`RemoteAgent.kind`); nil: the first that is ready.
+    case add(folder: String, name: String?, agent: String?)
+    case rename(project: UUID, name: String)
+    /// The project and its chats. Its folder stays.
+    case remove(project: UUID)
+}
+
+/// An agent that is ready on a machine whose projects are made from here.
+nonisolated public struct RemoteAgent: Codable, Equatable, Sendable, Identifiable {
+    /// As `RemoteThread.agent`.
+    public var kind: String
+    public var name: String
+    public var id: String { kind }
+    public init(kind: String, name: String) {
+        self.kind = kind
+        self.name = name
     }
 }
 
@@ -163,9 +186,16 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
     /// Sites that run there can be opened from here (`RemoteRequest.port`). Nil: an Aere from before that.
     public var opensPorts: Bool?
-    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil) {
+    /// (Linux host) Projects there are made, renamed and removed from here (`RemoteRequest.project`), with one of these agents. Nil:
+    /// a Mac, where that is done at the Mac.
+    public var agents: [RemoteAgent]?
+    /// The version of the program on a Linux machine (`RemoteLinux.version`). Nil: a Mac.
+    public var linuxProgram: String?
+    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil) {
         self.projects = projects
         self.opensPorts = opensPorts
+        self.agents = agents
+        self.linuxProgram = linuxProgram
     }
 }
 

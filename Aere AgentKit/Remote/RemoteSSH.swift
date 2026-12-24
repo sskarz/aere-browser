@@ -90,7 +90,11 @@ nonisolated public enum RemoteSSH {
     /// `helperPath`: that machine's `aere`, when it isn't in one of the usual places (a Dev build). Nil: a path that can't be
     /// written into the command safely.
     public static func arguments(for target: RemoteTarget, helperPath: String? = nil) -> [String]? {
-        guard let command = remoteCommand(helperPath: helperPath) else { return nil }
+        remoteCommand(helperPath: helperPath).map { arguments(for: target, running: $0) }
+    }
+
+    /// `command`: run by the person's login shell there, whichever it is.
+    static func arguments(for target: RemoteTarget, running command: String) -> [String] {
         var arguments = ["-T"]
         for option in sharedOptions { arguments += ["-o", option] }
         if let port = target.port { arguments += ["-p", String(port)] }
@@ -99,13 +103,13 @@ nonisolated public enum RemoteSSH {
 
     /// Run by the person's login shell there, whichever it is: one word for it, plain `sh` inside.
     static func remoteCommand(helperPath: String?) -> String? {
-        var places = ["/Applications/Aere Browser.app/Contents/Helpers/aere", "$HOME/Applications/Aere Browser.app/Contents/Helpers/aere"]
+        var places = ["/Applications/Aere Browser.app/Contents/Helpers/aere", "$HOME/Applications/Aere Browser.app/Contents/Helpers/aere", RemoteLinux.place]
         if let helperPath {
             guard isPlainPath(helperPath) else { return nil }
             places = [helperPath]
         }
         let list = places.map { "\"\($0)\"" }.joined(separator: " ")
-        return "/bin/sh -c 'for a in \(list); do if [ -x \"$a\" ]; then exec \"$a\" attach; fi; done; exit \(missingExitCode)'"
+        return "/bin/sh -c 'for a in \(list); do if [ -x \"$a\" ]; then exec \"$a\" attach; fi; done; echo \"\(RemoteLinux.noneHere) $(uname -s -m)\" >&2; exit \(missingExitCode)'"
     }
 
     /// An absolute path with nothing a shell reads.
@@ -160,8 +164,8 @@ nonisolated public enum RemoteSSH {
         return found.isEmpty ? nil : found
     }
 
-    /// The Macs in `tailscale status --json`, without this one, those that are on first.
-    public static func tailscaleMachines(inStatus data: Data) -> [TailscaleMachine] {
+    /// The Macs in `tailscale status --json`, without this one, those that are on first. `linux`: machines with Linux too.
+    public static func tailscaleMachines(inStatus data: Data, linux: Bool = false) -> [TailscaleMachine] {
         struct Status: Decodable {
             struct Peer: Decodable {
                 var HostName: String?
@@ -174,7 +178,7 @@ nonisolated public enum RemoteSSH {
         }
         guard let status = try? JSONDecoder().decode(Status.self, from: data) else { return [] }
         let machines = (status.Peer ?? [:]).values.compactMap { peer -> TailscaleMachine? in
-            guard peer.OS == "macOS" else { return nil }
+            guard peer.OS == "macOS" || linux && peer.OS == "linux" else { return nil }
             var dns = peer.DNSName ?? ""
             while dns.hasSuffix(".") { dns.removeLast() }
             guard let address = [dns, peer.TailscaleIPs?.first ?? ""].first(where: { !$0.isEmpty }), RemoteTarget(address) != nil else { return nil }
@@ -204,6 +208,8 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
     case tailscaleCheck(URL)
     /// No Aere app in /Applications or ~/Applications there.
     case aereMissing
+    /// The same on a machine with Linux: Aere can put its program there itself. `processor`: "x86_64", "aarch64".
+    case aereMissingOnLinux(processor: String)
     /// Aere isn't open there, or its agents are off.
     case aereNotOpen
     /// One of the two is too old for the other.
@@ -257,7 +263,7 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
         if wasConnected { self = .lost; return }
         if exitCode != 255 {
             switch exitCode {
-            case RemoteSSH.missingExitCode: self = .aereMissing
+            case RemoteSSH.missingExitCode: self = RemoteLinux.processor(inErrorText: errorText).map { .aereMissingOnLinux(processor: $0) } ?? .aereMissing
             // An `aere` from before this existed: it doesn't know "attach".
             case 64: self = .hostNeedsUpdate
             case 3: self = .aereNotOpen

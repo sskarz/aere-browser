@@ -1,0 +1,180 @@
+//
+//  HostConnection.swift
+//
+//  (Linux host, 2026-12-23) One device's connection to this machine: first the handshake, then numbered events out and requests
+//  in, as on a Mac (RemoteHostConnection.swift, RemoteHostActions.swift).
+//
+
+import AereAgentKit
+import Foundation
+
+@MainActor
+final class HostConnection {
+    private(set) var device: String?
+    private(set) var watched: Set<UUID> = []
+    static let maxWatched = 8
+
+    private unowned let center: HostCenter
+    private let sendLine: (Data) -> Void
+    private let close: () -> Void
+    private var handshake: RemoteHostHandshake?
+    private var isWaiting = false
+    private var isEnded = false
+    private var number = 0
+    private var lastProjects: RemoteProjects?
+    private lazy var ports = HostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
+
+    init(center: HostCenter, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
+        self.center = center
+        sendLine = send
+        self.close = close
+        handshake = center.devices.identity.map { RemoteHostHandshake(identity: $0, name: HostDevices.machineName) }
+        // One that never finishes the handshake doesn't hold a place.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, self.device == nil, !self.isWaiting else { return }
+            self.refuse(.wrongProof)
+        }
+    }
+
+    // MARK: In
+
+    func receive(_ line: Data) {
+        guard !isEnded else { return }
+        if device != nil {
+            if let request = RemoteWire.read(RemoteRequest.self, from: line) { take(request) }
+            return
+        }
+        guard handshake != nil else {
+            HostFiles.note("this machine's key can't be read: \(HostFiles.identity.path)")
+            return refuse(.tryLater)
+        }
+        guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line), let step = handshake?.receive(greeting) else { return }
+        switch step {
+        case .send(let greeting): sendLine(RemoteWire.line(greeting))
+        case .refuse(let why): refuse(why)
+        case .proved(let device, let name, let code): center.devices.proved(self, device: device, name: name, code: code)
+        }
+    }
+
+    private func take(_ request: RemoteRequest) {
+        switch request {
+        case .ping: send(.pong)
+        case .watch(let key, let have):
+            guard watched.contains(key) || watched.count < Self.maxWatched else { return }
+            // Also when it is watched already: the device missed something and wants all of it.
+            watched.remove(key)
+            center.watch(key, from: have, on: self)
+        case .unwatch(let key):
+            watched.remove(key)
+            center.followStreams()
+        case .seen(let key): if watched.contains(key) { center.chats[key]?.seen() }
+        case .port(let stream, let message): ports.hear(message, on: stream)
+        // An agent here can't use the browser there yet.
+        case .offersBrowser, .browseWaits, .browsed: break
+        case .stop(let id, let chat):
+            // Not behind a message that is still waking an agent.
+            center.chats[chat]?.stop()
+            send(.done(id: id, problem: nil))
+        case .send, .answer, .card, .move, .register, .project:
+            guard let id = request.pressID, id.count <= 100, let device else { return }
+            let devices = center.devices, center = center
+            // Outer nil: not done yet.
+            if let done = devices.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            let earlier = devices.work[device]
+            devices.work[device] = Task { [weak self] in
+                await earlier?.value
+                guard devices.isAllowed(device) else { return }
+                // Sent twice while the first was still on its way.
+                if let done = devices.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
+                let problem = await Self.perform(request, center: center)?.words
+                devices.presses[device, default: RemotePresses()].note(id, problem: problem)
+                // The connection may have been made again meanwhile.
+                for connection in center.connections where connection.device == device { connection.send(.done(id: id, problem: problem)) }
+            }
+        }
+    }
+
+    /// Nil: done.
+    private static func perform(_ request: RemoteRequest, center: HostCenter) async -> HostRefusal? {
+        switch request {
+        case .send(_, let project, let chat, let text): return await center.send(text, to: chat, in: project)
+        case .answer(_, let key, let request, let option, let words):
+            guard let chat = center.chats[key] else { return .goneChat }
+            guard words?.allSatisfy({ $0.count <= RemoteWire.maxMessageCharacters }) ?? true else { return .init("That answer is too long.") }
+            return chat.answer(request, option: option, words: words) ? nil : .notWaiting
+        case .move(_, let key, let request, let back):
+            guard let chat = center.chats[key] else { return .goneChat }
+            return chat.move(request, back: back) ? nil : .notWaiting
+        case .card(_, _, let card, let action, let words): return center.press(card: card, action: action, words: words)
+        case .project(_, let change):
+            switch change {
+            case .add(let folder, let name, let agent):
+                if case .failure(let why) = center.addProject(folder: folder, name: name, agent: agent.flatMap(HostAgentKind.init)) { return why }
+                return nil
+            case .rename(let id, let name): return center.rename(id, to: name)
+            case .remove(let id): return await center.remove(id)
+            }
+        // The person's own SSH let them in: there is no key to write down.
+        case .register: return .init("A setup link can't be used for a Linux machine.")
+        case .watch, .unwatch, .seen, .stop, .port, .offersBrowser, .browseWaits, .browsed, .ping: return nil
+        }
+    }
+
+    // MARK: Out
+
+    func wait(_ code: String) {
+        isWaiting = true
+        sendLine(RemoteWire.line(RemoteGreeting.waiting(code: code)))
+    }
+
+    func welcome(_ device: String) {
+        guard !isEnded else { return }
+        isWaiting = false
+        self.device = device
+        sendLine(RemoteWire.line(RemoteGreeting.welcome(app: HostFiles.version)))
+        show(HostOut.projects(center))
+        // Which agents are here is on its way: `show` says it again when it is known.
+        Task {
+            await center.agents.look()
+            show(HostOut.projects(center))
+        }
+    }
+
+    func refuse(_ why: RemoteRefusal) {
+        guard !isEnded else { return }
+        sendLine(RemoteWire.line(RemoteGreeting.refused(why)))
+        isEnded = true
+        close()
+    }
+
+    func end(_ why: RemoteEnding) {
+        guard !isEnded else { return }
+        guard device != nil else { return refuse(.notOpen) }
+        send(.ended(why))
+        isEnded = true
+        ports.endAll()
+        close()
+    }
+
+    /// The socket is gone.
+    func closed() {
+        isEnded = true
+        ports.endAll()
+        center.closed(self)
+    }
+
+    func send(_ event: RemoteEvent) {
+        guard !isEnded, device != nil else { return }
+        number += 1
+        sendLine(RemoteWire.line(RemoteNumbered(n: number, event: event)))
+    }
+
+    func startWatching(_ key: UUID) { watched.insert(key) }
+
+    func show(_ projects: RemoteProjects) {
+        guard projects != lastProjects else { return }
+        lastProjects = projects
+        send(.projects(projects))
+    }
+}

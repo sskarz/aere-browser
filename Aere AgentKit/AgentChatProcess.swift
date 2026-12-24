@@ -15,8 +15,16 @@
 //  - a process that is deallocated while running is killed (SIGKILL to its group).
 //
 
+#if canImport(Darwin)
 import Darwin
 import os
+#elseif canImport(Musl)
+import CAereLinux
+import Musl
+#else
+import CAereLinux
+import Glibc
+#endif
 import Foundation
 
 /// What the process produced, in order.
@@ -43,7 +51,9 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
     private var stdinFD: Int32 = -1
     private var stdoutSource: DispatchSourceRead?
     private var stderrSource: DispatchSourceRead?
+    #if canImport(Darwin)
     private var exitSource: DispatchSourceProcess?
+    #endif
     private var started = false
     private var finished = false
     private var closing = false
@@ -76,7 +86,9 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         }
         stdoutSource?.cancel()
         stderrSource?.cancel()
+        #if canImport(Darwin)
         exitSource?.cancel()
+        #endif
         continuation.finish()
     }
 
@@ -97,10 +109,16 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             throw AgentChatError.launchFailed("\(launch.executable.lastPathComponent) can't be started.")
         }
         var inPipe: [Int32] = [0, 0], outPipe: [Int32] = [0, 0], errPipe: [Int32] = [0, 0]
-        guard pipe(&inPipe) == 0, pipe(&outPipe) == 0, pipe(&errPipe) == 0 else {
+        guard Self.makePipe(&inPipe), Self.makePipe(&outPipe), Self.makePipe(&errPipe) else {
             throw AgentChatError.launchFailed("No pipes.")
         }
+        #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        #else
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_adddup2(&actions, inPipe[0], 0)
@@ -110,9 +128,12 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             posix_spawn_file_actions_addclose(&actions, fd)
         }
         if let directory = launch.workingDirectory {
+            #if canImport(Darwin)
             posix_spawn_file_actions_addchdir(&actions, directory.path)
+            #else
+            posix_spawn_file_actions_addchdir_np(&actions, directory.path)
+            #endif
         }
-        var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         // (Security audit 2026-12-12, BR-1) `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child gets ONLY the three pipes dup'ed above
@@ -120,7 +141,12 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         // inherited by the agent and everything it starts: the bridge's listening socket (a child could `accept` helper
         // connections and read their hellos, pane keys included), live helper connections and other chats' pipes.
         // `POSIX_SPAWN_SETSIGDEF` for SIGPIPE: Aere ignores SIGPIPE (native messaging), which a child would inherit.
+        // (Linux) There is no such flag: every descriptor of the program there is made close-on-exec instead (`makePipe`).
+        #if canImport(Darwin)
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
+        #else
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_SETSIGDEF))
+        #endif
         posix_spawnattr_setpgroup(&attributes, 0)
         var defaultSignals = sigset_t()
         sigemptyset(&defaultSignals)
@@ -135,12 +161,14 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         }
         var child: pid_t = 0
         let status = posix_spawn(&child, launch.executable.path, &actions, &attributes, argv, envp)
-        Darwin.close(inPipe[0]); Darwin.close(outPipe[1]); Darwin.close(errPipe[1])
+        Self.closeFile(inPipe[0]); Self.closeFile(outPipe[1]); Self.closeFile(errPipe[1])
         guard status == 0 else {
-            Darwin.close(inPipe[1]); Darwin.close(outPipe[0]); Darwin.close(errPipe[0])
+            Self.closeFile(inPipe[1]); Self.closeFile(outPipe[0]); Self.closeFile(errPipe[0])
             throw AgentChatError.launchFailed("\(launch.executable.lastPathComponent) didn't start (\(String(cString: strerror(status)))).")
         }
+        #if canImport(Darwin)
         _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
+        #endif
         _ = fcntl(outPipe[0], F_SETFL, fcntl(outPipe[0], F_GETFL) | O_NONBLOCK)
         _ = fcntl(errPipe[0], F_SETFL, fcntl(errPipe[0], F_GETFL) | O_NONBLOCK)
         _ = fcntl(inPipe[1], F_SETFD, FD_CLOEXEC)
@@ -154,16 +182,48 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
 
         let out = DispatchSource.makeReadSource(fileDescriptor: outPipe[0], queue: queue)
         out.setEventHandler { [weak self] in self?.drainStdout(fd: outPipe[0]) }
-        out.setCancelHandler { Darwin.close(outPipe[0]) }
+        out.setCancelHandler { Self.closeFile(outPipe[0]) }
         let err = DispatchSource.makeReadSource(fileDescriptor: errPipe[0], queue: queue)
         err.setEventHandler { [weak self] in self?.drainStderr(fd: errPipe[0]) }
-        err.setCancelHandler { Darwin.close(errPipe[0]) }
-        let exit = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: queue)
-        exit.setEventHandler { [weak self] in self?.childExited(outFD: outPipe[0], errFD: errPipe[0]) }
+        err.setCancelHandler { Self.closeFile(errPipe[0]) }
         stdoutSource = out
         stderrSource = err
+        out.resume(); err.resume()
+        #if canImport(Darwin)
+        let exit = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: queue)
+        exit.setEventHandler { [weak self] in self?.childExited(outFD: outPipe[0], errFD: errPipe[0]) }
         exitSource = exit
-        out.resume(); err.resume(); exit.resume()
+        exit.resume()
+        #else
+        // Dispatch has no process source on Linux: a thread waits, and leaves the reaping to `childExited`.
+        let outFD = outPipe[0], errFD = errPipe[0], program = child
+        let watcher = Thread { [weak self, queue] in
+            var info = siginfo_t()
+            while waitid(P_PID, id_t(program), &info, WEXITED | WNOWAIT) != 0, errno == EINTR {}
+            queue.async { [weak self] in self?.childExited(outFD: outFD, errFD: errFD) }
+        }
+        watcher.stackSize = 128 * 1024
+        watcher.start()
+        #endif
+    }
+
+    private static func closeFile(_ fd: Int32) {
+        #if canImport(Darwin)
+        Darwin.close(fd)
+        #elseif canImport(Musl)
+        _ = Musl.close(fd)
+        #else
+        _ = Glibc.close(fd)
+        #endif
+    }
+
+    /// (Linux) Close-on-exec from the start, so that no other program started meanwhile gets it.
+    private static func makePipe(_ ends: inout [Int32]) -> Bool {
+        #if canImport(Darwin)
+        pipe(&ends) == 0
+        #else
+        aere_pipe(&ends) == 0
+        #endif
     }
 
     // MARK: Output (on `queue`)
@@ -277,7 +337,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             exitWaiters = []
             let fd = stdinFD
             stdinFD = -1
-            if fd >= 0 { Darwin.close(fd) }
+            if fd >= 0 { Self.closeFile(fd) }
             return list
         }
         // Anything the program left running in its group goes too.
@@ -286,8 +346,12 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             let group = pid
             Self.liveGroups.withLock { _ = $0.remove(group) }
         }
-        stdoutSource?.cancel(); stderrSource?.cancel(); exitSource?.cancel()
-        stdoutSource = nil; stderrSource = nil; exitSource = nil
+        stdoutSource?.cancel(); stderrSource?.cancel()
+        stdoutSource = nil; stderrSource = nil
+        #if canImport(Darwin)
+        exitSource?.cancel()
+        exitSource = nil
+        #endif
         continuation.yield(.exited(code))
         continuation.finish()
         for waiter in waiters { waiter.resume() }
@@ -302,8 +366,10 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         // `close()` or the child's exit closes `stdinFD`, and the number could then be reused by another file.
         let fd = lock.withLock { stdinFD >= 0 ? fcntl(stdinFD, F_DUPFD_CLOEXEC, 0) : -1 }   // close-on-exec: a child started meanwhile never inherits the pipe
         guard fd >= 0 else { return false }
-        defer { Darwin.close(fd) }
+        defer { Self.closeFile(fd) }
+        #if canImport(Darwin)
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+        #endif
         var data = line
         data.append(10)
         return queueWrite(fd: fd, data: data)
@@ -362,7 +428,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             let first = !closing
             closing = true
             // The program's stdin closes first: most agents end on EOF.
-            if first, stdinFD >= 0 { Darwin.close(stdinFD); stdinFD = -1 }
+            if first, stdinFD >= 0 { Self.closeFile(stdinFD); stdinFD = -1 }
             return (false, pid)
         }
         if state.alreadyDone { return }

@@ -211,16 +211,22 @@ nonisolated public enum AgentOpenCodeFollow {
         let reading = output.fileHandleForReading
         let fd = reading.fileDescriptor
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: readQueue)
-        source.setEventHandler { [weak source] in
+        let readSome: @Sendable (() -> Void) -> Void = { stop in
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-            let count = Darwin.read(fd, &buffer, buffer.count)
+            let count = systemRead(fd, &buffer, buffer.count)
             if count > 0 {
                 if collected.append(Data(buffer[0..<count])) > 32 * 1024 * 1024 { read.finish(nil) }  // not a page of messages
             } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
-                source?.cancel()
+                stop()
                 collected.ended(read: read)
             }
         }
+        #if canImport(Darwin)
+        source.setEventHandler { [weak source] in readSome { source?.cancel() } }
+        #else
+        // A source can't be held weakly here; it lets go of its handler once it is cancelled, as it always is at the end.
+        source.setEventHandler { readSome { source.cancel() } }
+        #endif
         source.setCancelHandler { try? reading.close() }
         let data: Data? = await withCheckedContinuation { done in
             guard read.begin(process, source, done) else {
@@ -246,6 +252,9 @@ nonisolated public enum AgentOpenCodeFollow {
         return object["data"] as? [[String: Any]]
     }
 }
+
+/// `read(2)`, whose name is taken above.
+nonisolated private func systemRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int { read(fd, buffer, count) }
 
 /// (Review) A read's output and how it ended: the answer counts once the pipe ended and the process exited with 0.
 private final class Collected: @unchecked Sendable {
