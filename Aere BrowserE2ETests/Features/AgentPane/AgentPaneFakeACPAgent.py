@@ -33,7 +33,7 @@
 # CodexAppServerClient. Behaviour comes from keywords in the prompt text (first matching keyword wins):
 #
 #   stream  three message chunks          think   thought chunks then a message     tool    a tool call + updates
-#   approveplan  (ACP) a plan to approve as claude-agent-acp 0.117.1 sends it, reports the outcome; "approveplan long": 9 KB
+#   approveplan  (ACP) a plan to approve as claude-agent-acp 0.117.1 sends it, reports the outcome; "approveplan long": 9 KB, "huge": 270 KB
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
@@ -634,7 +634,7 @@ def acp_answer(msg, text, blocks):
                     "content": [{"type": "content", "content": {"type": "text", "text": "file text"}}]})
         acp_message("tool done")
     elif "approveplan" in text:
-        steps = "".join("%d. Step number %d, with enough words to fill about a line of the card.\n" % (i, i) for i in range(1, 121)) if "long" in text else "1. Create it\n"
+        steps = "".join("%d. Step number %d, with enough words to fill about a line of the card.\n" % (i, i) for i in range(1, 4001 if "huge" in text else 121)) if "long" in text or "huge" in text else "1. Create it\n"
         plan = "# Plan: Add hello.txt\n\n" + steps + "\nThe last line.\n"
         call = {"toolCallId": "e1", "title": "Approve Plan", "kind": "switch_mode"}
         shown = [{"type": "content", "content": {"type": "text", "text": plan}}]
@@ -986,12 +986,13 @@ def cx_prompt(msg):
         delta("counted")
     elif "finalplan" in text:
         delta("Here it is.")
-        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 1,
-                                     "item": {"type": "agentMessage", "id": "m1", "text": "Here it is."}})
         item = {"type": "plan", "id": "pl1", "text": ""}
         cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 2})
         cx_notify("item/plan/delta", {"threadId": thread, "turnId": turn_id, "itemId": "pl1", "delta": "# Add"})
         cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(item, text="# Add hello.txt\n\n1. Create it"), "completedAtMs": 3})
+        # (Codex ends the message that has the plan after the plan.)
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 4,
+                                     "item": {"type": "agentMessage", "id": "m1", "text": "Here it is."}})
     elif "plan" in text:
         cx_notify("turn/plan/updated", {"threadId": thread, "turnId": turn_id, "plan": [
             {"step": "Look", "status": "completed"}, {"step": "Click", "status": "inProgress"}, {"step": "Report", "status": "pending"}]})

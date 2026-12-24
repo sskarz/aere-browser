@@ -50,7 +50,8 @@ extension AgentPaneUnitTests {
         try await ask(client, "finalplan")
         _ = await waitUntil { log.turnEnds.count == 1 }
         XCTAssertEqual(log.chunks, ["Here it is.", "# Add hello.txt\n\n1. Create it"])
-        XCTAssertEqual(log.events.filter { $0 == .messageEnded }.count, 2, "two messages")
+        let plan = try XCTUnwrap(log.events.firstIndex(of: .messageChunk("# Add hello.txt\n\n1. Create it")))
+        XCTAssertEqual([log.events[plan - 1], log.events[plan + 1]], [.messageEnded, .messageEnded], "a message of its own")
         await client.close()
     }
 

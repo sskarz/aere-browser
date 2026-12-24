@@ -652,6 +652,9 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
     private var codeSize: NSSize = .zero
     /// The code's size (set before `show`).
     var style = AgentPaneStyle.side
+    /// (Plan card) Set before `show`: long lines wrap, and all of it stands there without scrolling.
+    var wraps = false
+    private var wrapWidth: CGFloat = -1
     static let headerHeight: CGFloat = 30
     private static let pad: CGFloat = 14
     static let maxHeight: CGFloat = 360
@@ -700,17 +703,29 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
             let text = AgentPaneSyntax.highlight(code, language: language, font: style.codeFont)
             codeView.show(text)
         }
-        if let container = codeView.textContainer, let layout = codeView.layoutManager {
-            layout.ensureLayout(for: container)
-            let used = layout.usedRect(for: container)
-            codeSize = NSSize(width: ceil(used.width) + 4, height: ceil(used.height))
-        }
+        measure()
         setAccessibilityValue(code)
         needsLayout = true
     }
 
+    private func measure() {
+        guard let container = codeView.textContainer, let layout = codeView.layoutManager else { return }
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+        codeSize = NSSize(width: wraps ? 0 : ceil(used.width) + 4, height: ceil(used.height))
+    }
+
+    private func wrap(to width: CGFloat) {
+        guard wraps, width != wrapWidth else { return }
+        wrapWidth = width
+        codeView.textContainer?.size = NSSize(width: max(20, width), height: .greatestFiniteMagnitude)
+        measure()
+    }
+
     func height(forWidth width: CGFloat) -> CGFloat {
-        min(Self.maxHeight, Self.headerHeight + codeSize.height + 16)
+        wrap(to: width - 2 * Self.pad)
+        let whole = Self.headerHeight + codeSize.height + 16
+        return wraps ? whole : min(Self.maxHeight, whole)
     }
 
     override func layout() {
@@ -719,6 +734,7 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
         copyButton.frame = NSRect(x: bounds.width - 62, y: 6, width: 54, height: 20)
         let body = NSRect(x: Self.pad, y: Self.headerHeight + 2, width: bounds.width - 2 * Self.pad, height: bounds.height - Self.headerHeight - 10)
         scroll.frame = body
+        wrap(to: body.width)
         codeView.frame = NSRect(x: 0, y: 0, width: max(body.width, codeSize.width), height: max(body.height, codeSize.height))
         needsDisplay = true
     }
@@ -1039,6 +1055,9 @@ final class AgentPaneMarkdownView: FlippedView {
     /// (Perf, n6) Keeps the blocks of the text before the last change (`show(_:)`).
     private(set) var parser = AgentPaneMarkdownParser.Incremental()
     var onOpenLink: ((URL) -> Void)?
+    /// (Plan card) Set before `show`: nothing of the text stays out of sight (`AgentPaneMarkdownParser.parse`, `showsAll`), and code
+    /// wraps and has its whole height.
+    var showsAll = false
     /// (2026-12-16) Where the answer was written: its threads and pull requests are drawn as live links. Nil: as written.
     var linkContext: AgentPaneLinkContext? {
         didSet {
@@ -1093,7 +1112,7 @@ final class AgentPaneMarkdownView: FlippedView {
         source = markdown
         drawnUnfinished = isStreaming
         // (Perf, n6) A streaming answer grows by a few words a frame: only its end is parsed again.
-        let blocks = isStreaming ? parser.parse(markdown) : AgentPaneMarkdownParser.parse(markdown)
+        let blocks = isStreaming ? parser.parse(markdown) : AgentPaneMarkdownParser.parse(markdown, showsAll: showsAll)
         var next: [Segment] = []
         var run: [AgentPaneMarkdownBlock] = []
         for block in blocks {
@@ -1157,6 +1176,7 @@ final class AgentPaneMarkdownView: FlippedView {
         case .code:
             let view = AgentPaneCodeBlockView(index: index)
             view.style = style
+            view.wraps = showsAll
             return view
         case .table:
             let view = AgentPaneTableBlockView(frame: .zero)

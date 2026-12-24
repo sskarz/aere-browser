@@ -22,6 +22,7 @@ final class AgentPaneApprovalPlanView: FlippedDrawnView {
     init(plan: String, rest: String) {
         super.init(frame: .zero)
         let also = rest.isEmpty ? "" : "Sent with the plan:\n\n~~~~~~~~\n\(rest)\n~~~~~~~~\n\n"
+        markdown.showsAll = true
         markdown.show(AgentPaneChat.displayText(also + plan))
         scroll.drawsBackground = false
         scroll.borderType = .noBorder

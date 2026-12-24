@@ -1142,8 +1142,10 @@ public actor CodexAppServerClient: AgentChatClient {
                 }
                 continuation.yield(.messageEnded)
             } else if (item["type"] as? String) == "plan", let text = item["text"] as? String, !text.isEmpty {
-                // (Plan card) A chat left in Codex's Plan mode: the finished plan, whole.
+                // (Plan card) A chat left in Codex's Plan mode: the finished plan, whole. It comes before the end of the message
+                // that has it, and its heading isn't the end of a sentence.
                 reviewSaid = true
+                continuation.yield(.messageEnded)
                 continuation.yield(.messageChunk(text))
                 continuation.yield(.messageEnded)
             }

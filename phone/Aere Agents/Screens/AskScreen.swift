@@ -170,7 +170,7 @@ private struct PermissionView: View {
                         switch part {
                         case .code(let text): CodeView(text: text)
                         case .change(let path, let lines): DiffView(path: path, lines: lines)
-                        case .plan(let text): BlocksView(text: text)
+                        case .plan(let text): BlocksView(text: text, showsAll: true)
                         case .note(let text): Text(verbatim: text).font(.subheadline)
                         }
                     }

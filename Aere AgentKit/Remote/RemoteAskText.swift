@@ -76,17 +76,19 @@ extension RemoteTool {
     }
 
     /// (Plan card) For what arrives: the plan in `plan` and the rest in `detail`, also from an older Aere. False: only a part of
-    /// the plan is here, so it can't be approved here.
+    /// what it sends is here, so it can't be approved here.
     nonisolated public mutating func takePlanFromDetail() -> Bool {
         guard kind == "switch_mode", let whole = input ?? detail else { return true }
-        if var fields = RemoteAskText.object(whole), let inside = fields["plan"] as? String {
+        if var fields = RemoteAskText.object(whole), let inside = fields["plan"] as? String,
+           plan != nil || inside.contains(where: { !$0.isWhitespace }) {
             fields["plan"] = nil
             plan = plan ?? inside
             detail = fields.isEmpty ? nil : Self.json(fields)
             input = nil
             return isCut != true
         }
-        return plan != nil ? isCut != true : !whole.contains(#""plan":"#)
+        // An older Aere cuts the input without a word: what can't be read as a whole isn't one.
+        return isCut != true && (plan != nil || !whole.hasPrefix("{") || RemoteAskText.object(whole) != nil)
     }
 
     private nonisolated static func json(_ fields: [String: Any]) -> String? {

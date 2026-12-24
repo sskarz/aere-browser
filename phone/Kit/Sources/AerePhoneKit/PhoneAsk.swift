@@ -74,7 +74,7 @@ public struct PhoneAsk: Equatable, Sendable {
             input?["description"] = nil
             if !Self.folded(command).hasPrefix(Self.folded(title)), !title.isEmpty { parts.append(.note("It calls this: " + PhoneText.visible(title))) }
         } else if let plan = tool.plan {
-            parts.append(.plan(PhoneText.visible(plan)))
+            parts.append(.plan(PhoneText.visible(plan.replacingOccurrences(of: "\r\n", with: "\n"))))
             // Where the agent keeps it.
             input?["planFilePath"] = nil
         } else {

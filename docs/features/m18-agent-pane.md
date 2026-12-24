@@ -172,6 +172,8 @@ checked live over the protocol with the versions named:
 - A beta 46 to 48 on another Mac gets the plan in the call's input, as before. A plan that such an Aere cut can't be answered from here.
 - A thread's plan is approved in the thread. The coordinator chat's card names it and has one button, "Read the plan": its "Allow once"
   would pick one of the agent's ways to go on without showing which.
+- Nothing of a plan stays out of sight (`AgentPaneMarkdownParser.parse`, `showsAll`): a link's target stands behind its words, HTML and
+  link definitions stand there as typed, and code wraps and has its whole height. A plan above 200,000 characters can only be refused.
 - The iPhone draws it too (`PhoneAsk.Part.plan`), with every character that wouldn't show written out, and gives the agent's own words
   on its buttons: only "manually approve edits" and "keep planning", the rest is for the Mac. A Linux machine sends plans the same way.
 

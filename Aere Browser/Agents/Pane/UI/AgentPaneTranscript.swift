@@ -766,6 +766,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
             return
         }
         let view = planView ?? AgentPaneMarkdownView(frame: .zero)
+        view.showsAll = true
         if planView == nil {
             planView = view
             view.onOpenLink = { [weak self] url in self?.body.onOpenLink?(url) }

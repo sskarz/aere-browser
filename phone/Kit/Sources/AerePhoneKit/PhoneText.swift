@@ -27,8 +27,9 @@ public enum PhoneBlock: Equatable, Sendable {
     case table(header: [String], rows: [[String]])
     case rule
 
-    public static func read(_ text: String, isStreaming: Bool = false) -> [PhoneBlock] {
-        AgentPaneMarkdownParser.parse(text, finished: !isStreaming).map { block in
+    /// `showsAll`: for what the person is asked to approve (`AgentPaneMarkdownParser.parse`).
+    public static func read(_ text: String, isStreaming: Bool = false, showsAll: Bool = false) -> [PhoneBlock] {
+        AgentPaneMarkdownParser.parse(text, finished: !isStreaming, showsAll: showsAll).map { block in
             switch block {
             case .heading(let level, let text): .heading(level: level, text)
             case .paragraph(let text): .paragraph(text)

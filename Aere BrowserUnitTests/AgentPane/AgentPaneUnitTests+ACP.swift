@@ -90,6 +90,20 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    func testAPlanTooLongToShowCanOnlyBeRefused() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        let turn = Task { try await client.prompt([.text("approveplan huge")]) }
+        let asked = await waitUntil { !log.permissions.isEmpty }
+        XCTAssertTrue(asked)
+        let request = try XCTUnwrap(log.permissions.last)
+        XCTAssertTrue(request.toolCall.plan?.hasSuffix("Ask for a shorter plan.**") == true)
+        XCTAssertEqual(request.options.map(\.kind), ["reject_once"])
+        await client.respond(to: request.id, with: .selected(optionID: "reject"))
+        _ = try await turn.value
+        await client.close()
+    }
+
     /// Antigravity asks for no permission: it writes the plan into a file and its answer only links there.
     func testAPlanWrittenIntoAFileIsPartOfTheAnswer() async throws {
         let scratch = try makeScratch()

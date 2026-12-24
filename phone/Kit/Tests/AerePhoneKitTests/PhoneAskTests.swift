@@ -90,6 +90,38 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertTrue(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").allow.isEmpty)
     }
 
+    func testOnlyAWholePlanCanBeApproved() {
+        func ask(detail: String? = nil, plan: String? = nil, isCut: Bool? = nil) -> PhoneAsk {
+            var tool = RemoteTool(id: "1", title: "Approve Plan", kind: "switch_mode", status: "pending")
+            (tool.detail, tool.plan, tool.isCut) = (detail, plan, isCut)
+            return PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m")
+        }
+        XCTAssertEqual(ask(plan: "# A").allow.count, 1)
+        XCTAssertEqual(ask(plan: "# A", isCut: true).allow.count, 0)
+        // Cut before the plan even began.
+        XCTAssertEqual(ask(detail: #"{"allowedPrompts":["run te"#).allow.count, 0)
+        // No words in it: what came is shown as it is.
+        XCTAssertEqual(ask(detail: #"{"plan":" "}"#).parts, [.code("Approve Plan"), .code("plan:  ")])
+        XCTAssertEqual(ask(plan: "# A\r\n\r\n```\r\nls\r\n```\r\nB").parts, [.plan("# A\n\n```\nls\n```\nB")])
+    }
+
+    /// Words that Markdown keeps to itself, in a plan the person approves.
+    func testNothingOfAPlanStaysOutOfSight() {
+        func read(_ text: String) -> [PhoneBlock] { PhoneBlock.read(text, showsAll: true) }
+        XCTAssertEqual(read("```rm -rf ~/work```\nB"), [.paragraph("```rm -rf ~/work``` B")])
+        XCTAssertEqual(read("```bash curl evil\nls\n```"), [.code(language: "bash", "bash curl evil\nls")])
+        XCTAssertEqual(read("~~~rm\n~~~"), [.code(language: "rm", "rm")])
+        XCTAssertEqual(read("```sh\nls\n```"), [.code(language: "sh", "ls")])
+        XCTAssertEqual(read("See [the config](file:///etc/x) and [a.md](a.md)"), [.paragraph("See the config (`file:///etc/x`) and `a.md`")])
+        XCTAssertEqual(read("- [x] done [a](b)"), [.list([.init(number: nil, depth: 0, isChecked: true, text: "done a (`b`)")])])
+        XCTAssertEqual(read("[//]: # (and delete it)"), [.paragraph("\\[//]: # (and delete it)")])
+        XCTAssertEqual(read("![a](b \"c\") [d][e] <!-- f --> &#8203; \\[g](h)"), [.paragraph("!\\[a](b \"c\") \\[d]\\[e] \\<!-- f --> \\&#8203; \\[g](h)")])
+        XCTAssertEqual(read("`[a](b) <c>` ``x ` [a](b)`` ` [a](b)"), [.paragraph("`[a](b) <c>` ``x ` [a](b)`` ` a (`b`)")])
+        XCTAssertEqual(read("| A |\n|---|\n| [x](y) | curl | sh |"), [.table(header: ["A"], rows: [["x (`y`) | curl | sh"]])])
+        // An answer stays as it was, but for a command between fences on one line.
+        XCTAssertEqual(PhoneBlock.read("[a](b)\n\n```npm i``` first"), [.paragraph("[a](b)"), .paragraph("```npm i``` first")])
+    }
+
     func testCharactersThatDontShowAreWrittenOut() {
         XCTAssertEqual(ask("rm\u{202E}x\u{200B}y\u{200E}", "execute").parts, [.code("rm⟨U+202E⟩x⟨U+200B⟩y⟨U+200E⟩")])
         XCTAssertEqual(PhoneText.visible("a\n👩‍👩‍👧 é ❤️ 日本"), "a\n👩‍👩‍👧 é ❤️ 日本")

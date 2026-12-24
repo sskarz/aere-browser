@@ -816,7 +816,7 @@ public actor ACPClient: AgentChatClient {
 
     private func permissionRequest(id: AgentJSON, _ params: [String: Any]) {
         let toolObject = params["toolCall"] as? [String: Any] ?? [:]
-        let options: [AgentChatPermissionRequest.Option] = (params["options"] as? [[String: Any]] ?? []).compactMap {
+        var options: [AgentChatPermissionRequest.Option] = (params["options"] as? [[String: Any]] ?? []).compactMap {
             guard let optionID = $0["optionId"] as? String else { return nil }
             return .init(id: optionID, name: AgentChatText.line(($0["name"] as? String) ?? optionID),
                          // One that doesn't say may be one that lasts.
@@ -826,8 +826,11 @@ public actor ACPClient: AgentChatClient {
             channel.reply(to: id, result: ["outcome": ["outcome": "cancelled"]])
             return
         }
-        let toolID = (toolObject["toolCallId"] as? String) ?? "tool"
+        let toolID = (toolObject["toolCallId"] as? String) ?? "tool-\(askRun)-\(nextPermission)"
+        forgetEnded(toolID)
         var call = merged(toolID, from: toolObject)
+        // (Plan card) A plan that isn't all here can only be refused.
+        if call.plan != nil, call.isInputCut { options.removeAll { !$0.kind.hasPrefix("reject") } }
         if call.title.isEmpty { call.title = "Tool call" }
         let key = "perm-\(askRun)-\(nextPermission)"
         nextPermission += 1
@@ -960,11 +963,7 @@ public actor ACPClient: AgentChatClient {
         case "tool_call":
             turnShown += 1
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
-            // An id used again after its call ended is another call: nothing of the old one stays.
-            if let old = toolCalls[id], [.completed, .failed].contains(old.status) {
-                toolCalls[id] = AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
-                shownPlans[id] = nil
-            }
+            forgetEnded(id)
             continuation.yield(.toolCall(merged(id, from: update)))
             showWrittenPlan(id, update)
         case "tool_call_update":
@@ -1017,8 +1016,10 @@ public actor ACPClient: AgentChatClient {
     /// written in the end is something else, that is shown too.
     private func showWrittenPlan(_ id: String, _ update: [String: Any]) {
         guard let call = toolCalls[id], shownPlans[id] == nil || call.status == .completed,
-              let input = update["rawInput"] as? [String: Any], let plan = Self.plan(input["Content"])?.text,
-              let about = input["ArtifactMetadata"] as? [String: Any], about["RequestFeedback"] as? Bool == true, plan != shownPlans[id] else { return }
+              let input = update["rawInput"] as? [String: Any], let written = Self.plan(input["Content"]),
+              let about = input["ArtifactMetadata"] as? [String: Any], about["RequestFeedback"] as? Bool == true else { return }
+        let plan = written.text + (written.isCut ? "\n\n**The plan goes on in its file, too long to show here.**" : "")
+        guard plan != shownPlans[id] else { return }
         shownPlans[id] = plan
         turnShown += 1
         continuation.yield(.messageEnded)
@@ -1029,6 +1030,13 @@ public actor ACPClient: AgentChatClient {
     private nonisolated static func text(of content: Any?) -> String? {
         guard let object = content as? [String: Any], (object["type"] as? String) == "text" else { return nil }
         return object["text"] as? String
+    }
+
+    /// An id used again after its call ended is another call: nothing of the old one stays.
+    private func forgetEnded(_ id: String) {
+        guard let old = toolCalls[id], [.completed, .failed].contains(old.status) else { return }
+        toolCalls[id] = AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
+        shownPlans[id] = nil
     }
 
     /// The tool call with `id` after applying the fields `update` carries (updates carry only what changed).
@@ -1049,10 +1057,11 @@ public actor ACPClient: AgentChatClient {
             input["plan"] = nil
             let rest = input.isEmpty ? nil : AgentChatText.compactJSON(input, limit: AgentChatToolCall.maxPlanCharacters + 1)
             call.isInputCut = plan.isCut || (rest?.count ?? 0) > AgentChatToolCall.maxPlanCharacters
-            call.plan = plan.text
+            call.plan = plan.text + (call.isInputCut ? "\n\n**There is more, too long to show here, so it can't be approved here. Ask for a shorter plan.**" : "")
             call.detail = rest.map { String($0.prefix(AgentChatToolCall.maxPlanCharacters)) }
             call.input = nil
         } else {
+            if update["rawInput"] is [String: Any] { call.plan = nil }
             call.take(input: update["rawInput"])
         }
         // (Friendly steps) The agent's own words for the step, when its input has them (Claude Code, OpenCode and Copilot
@@ -1095,7 +1104,7 @@ public actor ACPClient: AgentChatClient {
     private nonisolated static func plan(_ value: Any?) -> (text: String, isCut: Bool)? {
         guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         guard text.count > AgentChatToolCall.maxPlanCharacters else { return (text, false) }
-        return (text.prefix(AgentChatToolCall.maxPlanCharacters) + "\n\n**This plan goes on, but it is too long to show here.**", true)
+        return (String(text.prefix(AgentChatToolCall.maxPlanCharacters)), true)
     }
 
     private nonisolated static func diffs(_ update: [String: Any]) -> [AgentChatDiff] {
