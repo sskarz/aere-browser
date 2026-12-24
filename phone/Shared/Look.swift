@@ -118,7 +118,9 @@ struct BarMark: View {
     var height = Floating.height
     @Environment(\.isEnabled) private var isEnabled
     var body: some View {
-        Image(systemName: symbol).font(.body.weight(.bold)).foregroundStyle(Color.ink).opacity(isEnabled ? 1 : 0.35).frame(width: 48, height: height).contentShape(.rect)
+        // Not larger than the bar it stands in.
+        Image(systemName: symbol).font(.body.weight(.bold)).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .foregroundStyle(Color.ink).opacity(isEnabled ? 1 : 0.35).frame(width: 48, height: height).contentShape(.rect)
     }
 }
 
