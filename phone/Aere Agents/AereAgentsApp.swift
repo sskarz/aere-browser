@@ -56,7 +56,7 @@ struct RootView: View {
                     // What was written for one project never ends up in another.
                     .id(page)
                     // Back would lead to the empty page: what was picked is beside it.
-                    .navigationBarBackButtonHidden(hasList && app.path.count < 2)
+                    .navigationBarBackButtonHidden(hasList && app.path.first == page)
                 }
             }
         }

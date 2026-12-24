@@ -56,8 +56,8 @@ struct TabsScreen: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                // Beside a page, the page has it.
-                if let note = model.note, model.isOnTabs { NoteView(note: note).padding(.horizontal, 10).transition(.opacity) }
+                // Beside a page, the page has it. A search has none.
+                if let note = model.note, model.isOnTabs || model.screen == .search { NoteView(note: note).padding(.horizontal, 10).transition(.opacity) }
                 SpacesBar(hasNewTab: !hasSideBar)
             }
             .motion(value: model.note)
@@ -179,7 +179,6 @@ private struct FolderRow: View {
     let item: PhoneItem
     /// As wide as a tab's mark, at every text size.
     @ScaledMetric private var side = 26.0
-    @State private var isRenaming = false
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -196,16 +195,14 @@ private struct FolderRow: View {
         .buttonStyle(.plain)
         .accessibilityValue(item.isExpanded ? "Open" : "Closed")
         .contextMenu {
-            Button("Rename", systemImage: "pencil") { isRenaming = true }
+            Button("Rename", systemImage: "pencil") { model.renaming = item }
             Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
         }
-        .modifier(Renaming(item: item, isShown: $isRenaming))
     }
 }
 
 private struct TabRow: View {
     let item: PhoneItem
-    @State private var isRenaming = false
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -235,15 +232,13 @@ private struct TabRow: View {
         }
         .background { if isShown { UnevenRoundedRectangle.drawn(14).fill(Color.card).shadow(color: .black.opacity(0.35), radius: 0, x: 4, y: 4) } }
         .overlay { if isShown { UnevenRoundedRectangle.drawn(14).strokeBorder(Color.ink, lineWidth: 2) } }
-        .contextMenu { TabActions(item: item, rename: { isRenaming = true }) }
-        .modifier(Renaming(item: item, isShown: $isRenaming))
+        .contextMenu { TabActions(item: item) }
     }
 }
 
 /// What can be done with a tab, wherever it is pressed.
 struct TabActions: View {
     let item: PhoneItem
-    var rename: (() -> Void)?
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -264,33 +259,17 @@ struct TabActions: View {
                 }
             }
         }
-        if let rename { Button("Rename", systemImage: "pencil", action: rename) }
+        Button("Rename", systemImage: "pencil") { model.renaming = item }
         if item.section == .today { Button("Close Tab", systemImage: "xmark") { model.close(item.id) } } else {
             Button("Delete", systemImage: "trash", role: .destructive) { model.deleting = item }
         }
     }
 }
 
-private struct Renaming: ViewModifier {
-    let item: PhoneItem
-    @Binding var isShown: Bool
-    @State private var name = ""
-    @Environment(BrowserModel.self) private var model
-
-    func body(content: Content) -> some View {
-        content
-            .alert("Rename", isPresented: $isShown) {
-                TextField("Name", text: $name)
-                Button("Save") { model.browser.change { $0.rename(item.id, to: name) } }
-                Button("Cancel", role: .cancel) {}
-            }
-            .onChange(of: isShown) { if isShown { name = item.shownTitle } }
-    }
-}
-
 private struct SpacesBar: View {
     let hasNewTab: Bool
     @Environment(BrowserModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 6) {
@@ -310,7 +289,10 @@ private struct SpacesBar: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            if hasNewTab { Button { model.newTab() } label: { Label("New Tab", systemImage: "plus").fixedSize() }.buttonStyle(InkButton(isPrimary: true, isWide: false)) }
+            if hasNewTab { Button { model.newTab() } label: {
+                    // Beside a page the largest letters would leave no room for the Spaces.
+                    if model.isWide, textSize.isAccessibilitySize { Image(systemName: "plus").accessibilityLabel("New Tab") } else { Label("New Tab", systemImage: "plus").fixedSize() }
+                }.buttonStyle(InkButton(isPrimary: true, isWide: false)) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

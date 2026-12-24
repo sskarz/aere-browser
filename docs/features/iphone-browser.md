@@ -18,7 +18,7 @@ has used it by hand yet, and real iCloud and a real iPhone are untried.
 | Your Spaces are already here (`JoinScreen`) | What is in the person's iCloud, before anything changes. Comes by itself the first time there is something |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
 
-On an open iPhone Duo the tabs stand beside the page, and their button hides and shows them. Closed, or open on its side, Back, the agent, the
+On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page, and their button hides and shows them. On a Duo that is closed, or open on its side, Back, the agent, the
 tabs and "…" are beside the page where iOS puts them, and only the address is below it ([the rules](iphone-app.md#iphone-duo)).
 
 Not there yet: the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,

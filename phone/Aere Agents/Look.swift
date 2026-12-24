@@ -67,8 +67,12 @@ extension ButtonStyle where Self == InkButton {
 struct BottomBar<Content: View>: View {
     var color: Color = .paper
     @ViewBuilder var content: Content
+    @Environment(\.verticalSizeClass) private var height
+
     var body: some View {
-        VStack(spacing: 10) { content }
+        // On its side a phone has no room for buttons on top of each other, least of all above a keyboard.
+        let layout = height == .compact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
+        layout { content }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)

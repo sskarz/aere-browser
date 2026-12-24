@@ -84,12 +84,16 @@ private struct MacSection: View {
                 }
             }
             ForEach(link.projects) { project in
-                Button { app.path = [.project(mac: link.id, project.id)] } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.plain)
+                Button { app.path = [.project(mac: link.id, project.id)] } label: { ProjectRow(project: project, isFresh: link.isFresh, isShown: isShown(project)) }.buttonStyle(.plain)
+                    .accessibilityAddTraits(isShown(project) ? .isSelected : [])
             }
             .opacity(link.isFresh ? 1 : 0.75)
             if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name).").font(.subheadline) }
         }
     }
+
+    /// Its page is beside this list, on an open iPhone Duo.
+    private func isShown(_ project: RemoteProject) -> Bool { app.path.first.map { $0.mac == link.id && $0.project == project.id } ?? false }
 
     private var status: String {
         if link.isFresh { return "" }
@@ -100,6 +104,7 @@ private struct MacSection: View {
 private struct ProjectRow: View {
     let project: RemoteProject
     let isFresh: Bool
+    let isShown: Bool
 
     var body: some View {
         HStack(spacing: 11) {
@@ -109,7 +114,7 @@ private struct ProjectRow: View {
         }
         .padding(.horizontal, 13)
         .frame(minHeight: 54)
-        .paperCard(width: 1.7, corner: 14)
+        .paperCard(isShown ? .signal : .ink, width: 1.7, corner: 14)
         .contentShape(.rect)
     }
 }

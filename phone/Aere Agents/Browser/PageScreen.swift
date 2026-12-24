@@ -31,15 +31,16 @@ struct PageScreen: View {
     }
 }
 
-/// Beside the tabs, where a page would be.
+/// Beside the tabs, where a page would be. At the top: in the middle it would stand in the bend of a half open phone.
 private struct NothingOpen: View {
     @Environment(BrowserModel.self) private var model
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("Nothing is open.").soft()
             Button("New Tab") { model.newTab() }.buttonStyle(.inkSmall)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

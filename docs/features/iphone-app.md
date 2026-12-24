@@ -27,13 +27,14 @@ beside the web page (`Panes`). The rules, for every new page too:
 
 - **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
   side gets the same two panes.
-- **Opening, closing and folding lose nothing.** `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
+- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
   list for both. A view that exists only in one of the two forgets what was written in it.
 - **Closed, and open on its side, iOS puts an app's buttons one below the other beside the page** (`barEdge`, from `toolbarVerticalEdge`).
-  Only `.toolbar` items with a title and a symbol go there; words stay above the page. A bar of our own has to make room for them: `SideBar`
-  and `PageBar` do. Left and right margins differ then, so never double one of them.
-- **Half open like a book, nothing stands in the bend** (`reservedRegions(kind: .division)`): each pane gets one half. Sheets, alerts and
-  menus move by themselves.
+  Only `.toolbar` items with a title and a symbol go there; words stay above the page. A bar of our own has to make room for them, as `PageBar`
+  and `TabsScreen` do for `SideBar`. Left and right margins differ then, so never double one of them.
+- **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
+  menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
+- **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.
 - The app turns with the phone: locked to portrait, iOS only scales it up on the inner display.
 
 What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. Apple's own pages:

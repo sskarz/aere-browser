@@ -56,6 +56,7 @@ private struct BrowserView: View {
         } message: { item in
             Text([item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " "))
         }
+        .modifier(Renaming())
         .sheet(item: $model.file) { FileSheet(file: $0.url).fontDesign(.rounded).tint(.signal) }
         .sheet(item: $model.sheet, onDismiss: { model.afterSheet?(); model.afterSheet = nil }) { sheet in
             Group {
@@ -69,6 +70,21 @@ private struct BrowserView: View {
             .fontDesign(.rounded)
             .tint(.signal)
         }
+    }
+}
+
+private struct Renaming: ViewModifier {
+    @State private var name = ""
+    @Environment(BrowserModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename", isPresented: Binding { model.renaming != nil } set: { if !$0 { model.renaming = nil } }, presenting: model.renaming) { item in
+                TextField("Name", text: $name)
+                Button("Save") { model.browser.change { $0.rename(item.id, to: name) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .onChange(of: model.renaming?.id) { if let item = model.renaming { name = item.shownTitle } }
     }
 }
 

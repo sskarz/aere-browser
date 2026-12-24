@@ -99,13 +99,14 @@ private struct WriteBox: View {
     let placeholder: String
     let send: (String) -> Void
     @State private var draft = ""
+    @Environment(\.verticalSizeClass) private var height
 
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         BottomBar {
             HStack(alignment: .bottom, spacing: 8) {
-                TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...8).padding(.vertical, 11).padding(.leading, 14)
+                TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).padding(.vertical, 11).padding(.leading, 14)
                 Button {
                     send(draft)
                     draft = ""

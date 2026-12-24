@@ -18,6 +18,7 @@ struct AskScreen: View {
     let project: UUID
     let chat: UUID
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @State private var shown: RemoteAsk?
     @State private var phase = Phase.asking
     @State private var said = ""
@@ -49,6 +50,8 @@ struct AskScreen: View {
             let isNext = shown?.form != nil && shown?.form == new.form && phase != .asking
             if shown == nil || isNext { show(new) }
         }
+        // Its card was pressed in the list beside this page.
+        .onChange(of: app.opened) { if phase != .sending, isOver, let current { show(current) } }
         .task(id: shown?.id) {
             isReady = false
             try? await Task.sleep(for: .milliseconds(500))

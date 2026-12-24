@@ -22,6 +22,12 @@ enum Page: Hashable {
         case .project(let mac, _), .chat(let mac, _, _), .ask(let mac, _, _): mac
         }
     }
+
+    var project: UUID {
+        switch self {
+        case .project(_, let project), .chat(_, let project, _), .ask(_, let project, _): project
+        }
+    }
 }
 
 enum Sheet: Identifiable, Hashable {
@@ -47,6 +53,8 @@ final class AppModel {
     private(set) var demo: PhoneMacs?
     var path: [Page] = []
     var sheet: Sheet?
+    /// Counts the presses on what needs the person. The page they lead to may be on screen already, with the question before this one.
+    private(set) var opened = 0
 
     var shown: PhoneMacs { demo ?? macs }
 
@@ -146,6 +154,7 @@ final class AppModel {
         BrowserModel.shared.isShowingAgents = true
         sheet = nil
         guard let alert, let place = macs.place(of: alert) else { path = []; return }
+        opened += 1
         path = [.ask(mac: place.link.id, project: place.project, place.chat)]
     }
 
@@ -157,5 +166,8 @@ final class AppModel {
     }
 
     /// From the list of Macs, which on an open iPhone Duo stands beside the page this replaces.
-    func open(_ need: PhoneNeed) { path = [.ask(mac: need.mac, project: need.project.id, need.thread.id)] }
+    func open(_ need: PhoneNeed) {
+        opened += 1
+        path = [.ask(mac: need.mac, project: need.project.id, need.thread.id)]
+    }
 }

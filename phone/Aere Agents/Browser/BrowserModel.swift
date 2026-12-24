@@ -35,7 +35,8 @@ final class BrowserModel {
     let browser: PhoneBrowser
     let isDemo: Bool
     var screen: Screen
-    var sheet: Sheet?
+    /// During a search only the list beside it opens one: the search is over then.
+    var sheet: Sheet? { didSet { if sheet != nil, screen == .search { leaveSearch() } } }
     /// Done once the sheet is gone: two can't be there at once.
     @ObservationIgnored var afterSheet: (() -> Void)?
     /// A file that arrived, to be kept or sent on.
@@ -44,6 +45,8 @@ final class BrowserModel {
     var isShowingAgents: Bool { didSet { if !isDemo { UserDefaults.standard.set(isShowingAgents, forKey: Self.agentsKey) } } }
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
+    /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
+    var renaming: PhoneItem?
     private(set) var note: Note?
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
@@ -56,7 +59,7 @@ final class BrowserModel {
 
     @ObservationIgnored let downloads = PageDownloads()
     /// A page's own box would be seen: it is on screen with nothing before it.
-    var canAsk: Bool { screen != .search && !isOnTabs && sheet == nil && file == nil && deleting == nil && !isShowingAgents }
+    var canAsk: Bool { screen != .search && !isOnTabs && sheet == nil && file == nil && deleting == nil && renaming == nil && !isShowingAgents }
 
     /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
     private(set) var isWide = false
@@ -160,7 +163,7 @@ final class BrowserModel {
 
     // MARK: Going somewhere
 
-    /// The phone was opened, closed or turned. What was on screen still is.
+    /// The phone was opened, closed or turned. The page that was beside the tabs stays when it is closed: that one is being read.
     func resize(isWide: Bool) {
         guard isWide != self.isWide else { return }
         self.isWide = isWide
