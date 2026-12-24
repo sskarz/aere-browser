@@ -27,7 +27,7 @@ struct AlertSwitch: View {
                     .disabled(isBusy || !link.isFresh)
                 switch outcome {
                 case .notAllowed:
-                    Text("Notifications are off for Aere Agents on this iPhone.").font(.subheadline)
+                    Text("Notifications are off for Aere Browser on this iPhone.").font(.subheadline)
                     Button("Open Settings") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) } }.buttonStyle(.inkSmall)
                 case .problem(let words): Text(words).font(.subheadline)
                 case .done, nil:
