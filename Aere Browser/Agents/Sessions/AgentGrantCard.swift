@@ -92,6 +92,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
     private var cardRect: NSRect = .zero
 
     static let cardWidth: CGFloat = 400
+    static let alwaysNote = "Always allow is for every agent on this Mac."
 
     /// (Lend a tab) `offersAlways` false: no "Always allow" (a card about a tab the person lent, whose answers last for the
     /// session at most).
@@ -111,7 +112,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         // "Claude Code on Mac mini wants to open localhost:3000": the Mac's name once.
         if elsewhere != nil, let on = host.range(of: " on "), agentName.hasSuffix(host[on.lowerBound...]) { host.removeSubrange(on.lowerBound...) }
         let title: String
-        let message: String
+        var message: String
         switch question {
         case .open:
             title = "\(agentName) wants to open \(host)"
@@ -138,6 +139,11 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .checkout:
             title = "\(agentName) wants to check out on \(host)"
             message = "Allow covers this one order: it can fill in the checkout and place the order. It never types into password, card or code fields."
+        }
+        // (2026-12-23) It is kept for the site, not for the agent the title names.
+        switch question {
+        case .open, .act, .history, .userPage: if offersAlways { message += " " + Self.alwaysNote }
+        case .download, .upload, .checkout, .machine: break
         }
         ScribbleLabels.identify(self, "aere.agentGrantCard", label: title)
         setAccessibilityValue(title)

@@ -97,6 +97,7 @@ One session per Connect key (#1662: client id `agent:<sha256>`, display name the
 |---|---|
 | `navigate <url> [--new-tab]` | navigate |
 | `read [ref] [--mode overview\|interactive\|text\|full]` | read |
+| `rows [ref]` | read, mode `rows`: a table, a list or a CSV page as JSON |
 | `find <query…>` | find |
 | `click <ref>` | click |
 | `hover <ref>`, `drag <ref> <onto ref> [--before\|--after]`, `click --double`, `type --append` / `--replace <old>` (2026-12-22, [agent-reach.md](agent-reach.md)) | hover, drag, click, type |

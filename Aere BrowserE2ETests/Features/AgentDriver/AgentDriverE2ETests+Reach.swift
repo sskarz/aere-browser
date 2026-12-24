@@ -436,4 +436,296 @@ extension AgentDriverE2ETests {
             XCTAssertTrue(reply.diff?.contains("\(name) found") == true, "\(reply)")
         }
     }
+
+    // MARK: What a script reads (2026-12-23)
+
+    nonisolated private static func pricesPage(rows: Int, words: Int) -> String {
+        """
+        <!doctype html><html><head><title>Prices</title></head><body><header><nav aria-label="Site"><a href="/">Home</a></nav></header>
+        <main><h1>Prices</h1><p>Read <a href="/terms">the terms</a> first. \(String(repeating: "word ", count: words))END-OF-TEXT</p>
+        <h2>Limits by plan</h2><table aria-label="Limits"><tr><th>Plan</th><th>Seats</th></tr>
+        \((1...rows).map { "<tr><td><a href=\"/plan/\($0)\">Plan \($0)</a></td><td>\($0 * 10)</td></tr>" }.joined(separator: "\n"))
+        <tr style="display:none"><td>Secret plan</td><td>1</td></tr></table>
+        <label>Email <input value="ann@example.com"></label><label>Password <input type="password" value="hunter2-value"></label></main>
+        <footer><a href="/jobs">Jobs</a></footer></body></html>
+        """
+    }
+
+    private func rows(_ tab: WebKitTab, _ ref: AgentRef? = nil) async throws -> (rows: [[String: String]], note: String?) {
+        let read = try await agentDriver.read(id(tab), mode: .rows, ref: ref)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(read.text.utf8)) as? [String: Any], read.text)
+        return (try XCTUnwrap(object["rows"] as? [[String: String]], read.text), object["note"] as? String)
+    }
+
+    /// A script gets everything, never a part or a list of changes; the agent's own next read isn't told as changes from it.
+    func testAReadForAScriptIsWhole() async throws {
+        let path = "/agent/reach-whole"
+        fixtureServer.registerRoute(path) { _ in .html(Self.pricesPage(rows: 40, words: 2_000)) }
+        let tab = try await openAgentTab(path: path, title: "Prices")
+        let first = try await agentDriver.readWhole(id(tab), mode: .overview, ref: nil, allowedFrameOrigins: nil)
+        let everything = try XCTUnwrap(first.whole)
+        XCTAssertTrue(everything.contains("Plan 40") && everything.contains("END-OF-TEXT"), String(everything.suffix(300)))
+        XCTAssertFalse(everything.contains("(more: "))
+        XCTAssertFalse(first.text.contains("Plan 40") || first.text.contains("END-OF-TEXT"), "the short form is as before")
+
+        let webView = try XCTUnwrap(tab.webView)
+        try await evaluateJavaScript("document.querySelector('h1').textContent = 'New prices'; 0", in: webView)
+        let second = try await agentDriver.readWhole(id(tab), mode: .overview, ref: nil, allowedFrameOrigins: nil)
+        XCTAssertNil(second.baseRevision, "never changes")
+        XCTAssertTrue(second.whole?.contains("New prices") == true && second.whole?.contains("Plan 40") == true)
+        XCTAssertTrue(second.text.hasPrefix("page r"), second.text)
+
+        try await evaluateJavaScript("document.querySelector('h1').textContent = 'Newest prices'; 0", in: webView)
+        let own = try await agentDriver.read(id(tab), mode: .overview, ref: nil)
+        XCTAssertNil(own.baseRevision, "the agent may never have seen what the script read")
+        XCTAssertNil(own.whole)
+        try await evaluateJavaScript("document.querySelector('h1').textContent = 'Last prices'; 0", in: webView)
+        let next = try await agentDriver.read(id(tab), mode: .overview, ref: nil)
+        XCTAssertEqual(next.baseRevision, own.revision, next.text)
+    }
+
+    /// Text mode says what the page says, tables included, without refs, hidden rows or a password.
+    func testTextModeKeepsTables() async throws {
+        let path = "/agent/reach-text"
+        fixtureServer.registerRoute(path) { _ in .html(Self.pricesPage(rows: 40, words: 2_000)) }
+        let tab = try await openAgentTab(path: path, title: "Prices")
+        let text = try await agentDriver.read(id(tab), mode: .text, ref: nil).text
+        for line in ["# Prices", "## Limits by plan", "| Plan | Seats |", "| Plan 1 | 10 |", "| Plan 40 | 400 |", "Email: ann@example.com"] {
+            XCTAssertTrue(text.contains("\n\(line)\n"), "no line \(line): \(text.suffix(900))")
+        }
+        XCTAssertTrue(text.contains("Read the terms first. word"), "a link stays in its sentence")
+        XCTAssertTrue(text.contains("END-OF-TEXT"))
+        XCTAssertFalse(text.contains("Secret plan") || text.contains("hunter2") || text.contains("Jobs"), text)
+        XCTAssertTrue(text.contains("(left out: banner, contentinfo"), String(text.suffix(300)))
+        XCTAssertTrue(refs(in: text.split(separator: "\n").dropFirst().joined(separator: "\n")).isEmpty)
+        let table = try await agentDriver.read(id(tab), mode: .text, ref: try await agentDriver.named("table \"Limits\"", as: .area, in: id(tab), allowedFrameOrigins: nil)).text
+        XCTAssertTrue(table.contains("| Plan 40 | 400 |") && !table.contains("END-OF-TEXT"), table)
+    }
+
+    /// Code keeps its lines and their indents.
+    func testTextModeKeepsTheLinesOfCode() async throws {
+        fixtureServer.registerRoute("/agent/reach-code") { _ in
+            .html("<!doctype html><title>Code</title><h1>Install</h1><p>Run<br>this:</p><pre>def f(x):\n    if x:\n        return 1\n</pre>")
+        }
+        let tab = try await openAgentTab(path: "/agent/reach-code", title: "Code")
+        let text = try await agentDriver.read(id(tab), mode: .text, ref: nil).text
+        XCTAssertTrue(text.contains("Run this:\ndef f(x):\n    if x:\n        return 1"), text)
+    }
+
+    /// Long text is cut only where the page is long.
+    func testAShortPageIsNotCut() async throws {
+        let path = "/agent/reach-short"
+        fixtureServer.registerRoute(path) { _ in .html(Self.pricesPage(rows: 5, words: 200)) }
+        let tab = try await openAgentTab(path: path, title: "Prices")
+        let read = try await overview(tab)
+        XCTAssertTrue(read.contains("END-OF-TEXT") && !read.contains("(more: "), read)
+    }
+
+    /// Tables, lists and text files as rows; which one when there are several.
+    func testRowsFromTablesListsAndFiles() async throws {
+        fixtureServer.registerRoute("/agent/rows-table") { _ in .html(Self.pricesPage(rows: 40, words: 5)) }
+        let table = try await openAgentTab(path: "/agent/rows-table", title: "Prices")
+        let plans = try await rows(table).rows
+        XCTAssertEqual(plans.count, 40, "every row, but no hidden one")
+        XCTAssertEqual(plans.last?["Plan"], "Plan 40")
+        XCTAssertEqual(plans.last?["Seats"], "400")
+        XCTAssertEqual(plans.last?["url"]?.hasSuffix("/plan/40"), true, "\(plans.last ?? [:])")
+
+        fixtureServer.registerRoute("/agent/rows-two") { _ in
+            .html("""
+            <!doctype html><html><head><title>Two</title></head><body><nav><ul><li>Home</li><li>Help</li></ul></nav>
+            <table aria-label="Paid" aria-rowcount="900"><tr><th>Name</th><th>Name</th></tr><tr><td>Ann</td><td>Lee</td></tr></table>
+            <table aria-label="Open"><tr><th>Name</th></tr><tr><td>Bo</td></tr></table>
+            <ul aria-label="Files"><li><a href="/f/1">One.pdf</a> <span>2 MB</span></li><li><a href="/f/2">Two.pdf</a></li></ul></body></html>
+            """)
+        }
+        let two = try await openAgentTab(path: "/agent/rows-two", title: "Two")
+        let several = await agentErrorOf("two tables") { _ = try await self.rows(two) }
+        XCTAssertTrue(several?.nextStep?.contains("table \"Paid\"") == true && several?.nextStep?.contains("table \"Open\"") == true, "\(String(describing: several))")
+        func named(_ name: String) async throws -> AgentRef {
+            try await agentDriver.named(name, as: .area, in: id(two), allowedFrameOrigins: nil)
+        }
+        let paid = try await rows(two, try await named("table \"Paid\""))
+        XCTAssertEqual(paid.rows, [["Name": "Ann", "Name 2": "Lee"]])
+        XCTAssertTrue(paid.note?.contains("900") == true, "it says that the page holds only some of them")
+        let files = try await rows(two, try await named("list \"Files\"")).rows
+        XCTAssertEqual(files.count, 2)
+        XCTAssertTrue(files[0]["text"]?.contains("One.pdf") == true && files[0]["url"]?.hasSuffix("/f/1") == true, "\(files)")
+
+        fixtureServer.registerRoute("/agent/rows.csv") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "text/plain", body: Data("Vendor;Amount;Note\r\n\"Nim;bus\";12,50;\"said \"\"hi\"\"\"\r\nBo;2;\r\n".utf8))
+        }
+        let csv = try await openAgentTab(path: "/agent/rows.csv", title: nil)
+        let vendors = try await rows(csv).rows
+        XCTAssertEqual(vendors, [["Vendor": "Nim;bus", "Amount": "12,50", "Note": "said \"hi\""], ["Vendor": "Bo", "Amount": "2", "Note": ""]])
+
+        fixtureServer.registerRoute("/agent/rows.json") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "text/plain", body: Data(#"{"total":2,"items":[{"id":12345678901234567890},{"id":7}]}"#.utf8))
+        }
+        let json = try await openAgentTab(path: "/agent/rows.json", title: nil)
+        let items = try await agentDriver.read(id(json), mode: .rows, ref: nil).text
+        XCTAssertTrue(items.contains(#""rows":[{"id":"12345678901234567890"},{"id":7}]"#), "a long id keeps its digits: \(items)")
+
+        fixtureServer.registerRoute("/agent/rows-none") { _ in .html("<!doctype html><title>None</title><p>Only words</p>") }
+        let none = try await openAgentTab(path: "/agent/rows-none", title: "None")
+        let nothing = await agentErrorOf("no table") { _ = try await self.rows(none) }
+        XCTAssertEqual(nothing?.code, .invalidArguments)
+    }
+
+    /// Merged cells, headers in two rows, a hidden cell and a total: every value under its own column.
+    func testRowsOfTablesWithMergedCells() async throws {
+        fixtureServer.registerRoute("/agent/rows-merged") { _ in
+            .html("""
+            <!doctype html><html><head><title>Merged</title></head><body><table>
+            <thead><tr><th rowspan="2">Region</th><th rowspan="2">City</th><th colspan="2">2024</th></tr><tr><th>Q1</th><th>Q2</th></tr></thead>
+            <tbody><tr><td rowspan="2">North</td><td>Oslo</td><td>5</td><td>6</td></tr><tr><td>Bergen</td><td>7</td><td>8</td></tr>
+            <tr><td>South</td><td style="visibility:hidden">secret city</td><td>9</td><td>10</td></tr></tbody>
+            <tfoot><tr><td colspan="2">Total</td><td>21</td><td>24</td></tr></tfoot></table></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: "/agent/rows-merged", title: "Merged")
+        let merged = try await rows(tab)
+        XCTAssertEqual(merged.rows, [["Region": "North", "City": "Oslo", "2024 Q1": "5", "2024 Q2": "6"],
+                                     ["Region": "North", "City": "Bergen", "2024 Q1": "7", "2024 Q2": "8"],
+                                     ["Region": "South", "City": "", "2024 Q1": "9", "2024 Q2": "10"]])
+        XCTAssertTrue(merged.note?.contains("Total | 21 | 24") == true, "a total is told, never one of the rows")
+    }
+
+    /// A row's own header names no column, a line break keeps words apart, a cell with only a field in it is that field's value,
+    /// and a header that is a table of its own names the columns of the one below.
+    func testRowsKeepTheirHeadersAndWordsApart() async throws {
+        fixtureServer.registerRoute("/agent/rows-side") { _ in
+            .html("""
+            <!doctype html><html><head><title>Side</title></head><body><table>
+            <tr></tr><tr><th>Time</th><th>Ship<br>to</th><th>Seats</th></tr>
+            <tr><th scope="row">9:00</th><td></td><td></td></tr>
+            <tr><th scope="row">10:00</th><td>1 Main St<br>Oslo</td><td><input aria-label="Seats" value="3"></td></tr></table></body></html>
+            """)
+        }
+        let side = try await openAgentTab(path: "/agent/rows-side", title: "Side")
+        let times = try await rows(side).rows
+        XCTAssertEqual(times, [["Time": "9:00", "Ship to": "", "Seats": ""], ["Time": "10:00", "Ship to": "1 Main St Oslo", "Seats": "3"]])
+        fixtureServer.registerRoute("/agent/rows-sticky") { _ in
+            .html("""
+            <!doctype html><html><head><title>Sticky</title></head><body><table style="width:300px"><thead><tr><th>Name</th><th>Amount</th></tr></thead></table>
+            <table style="width:300px"><tbody><tr><td>Ann</td><td>5</td></tr><tr><td>Bo</td><td>6</td></tr></tbody></table></body></html>
+            """)
+        }
+        let sticky = try await openAgentTab(path: "/agent/rows-sticky", title: "Sticky")
+        let people = try await rows(sticky).rows
+        XCTAssertEqual(people, [["Name": "Ann", "Amount": "5"], ["Name": "Bo", "Amount": "6"]])
+    }
+
+    /// Titles over a table, a column without a name, trailing commas in a file; and a table that is empty now is never answered
+    /// with something else on the page.
+    func testRowsKeepTheirNames() async throws {
+        fixtureServer.registerRoute("/agent/rows-names") { _ in
+            .html("""
+            <!doctype html><html><head><title>Names</title></head><body><table>
+            <tr><td colspan="2">Files</td></tr><tr><td colspan="2">As of May</td></tr><tr><th>File</th><th></th></tr>
+            <tr><td>a.txt</td><td>Delete</td></tr></table></body></html>
+            """)
+        }
+        let files = try await rows(try await openAgentTab(path: "/agent/rows-names", title: "Names"))
+        XCTAssertEqual(files.rows, [["File": "a.txt", "col2": "Delete"]])
+        XCTAssertTrue(files.note?.contains("Files") == true && files.note?.contains("As of May") == true, files.note ?? "no note")
+        fixtureServer.registerRoute("/agent/rows-empty") { _ in
+            .html("""
+            <!doctype html><html><head><title>Empty</title></head><body>
+            <table style="width:300px"><thead><tr><th>Order</th><th>Total</th></tr></thead><tbody></tbody></table>
+            <table style="width:300px"><tr><td>Need help?</td><td>Call 555 0100</td></tr></table><ul><li>Archive</li><li>Help</li></ul></body></html>
+            """)
+        }
+        let orders = try await rows(try await openAgentTab(path: "/agent/rows-empty", title: "Empty")).rows
+        XCTAssertEqual(orders, [])
+        fixtureServer.registerRoute("/agent/rows-commas.csv") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "text/plain", body: Data("Name,Amount\nAnn,5,\nBo,6,\nCy,7,\n".utf8))
+        }
+        let commas = try await rows(try await openAgentTab(path: "/agent/rows-commas.csv", title: nil)).rows
+        XCTAssertEqual(commas.map { $0["Name"] }, ["Ann", "Bo", "Cy"])
+        XCTAssertEqual(commas.first?["Amount"], "5")
+    }
+
+    /// A grid that reuses its rows has them in any order in the page; a second part that counts from 1 again has rows of its own.
+    func testRowsOfAGridComeInItsOrder() async throws {
+        let row = { (at: Int, name: String) in
+            "<div role=\"row\" aria-rowindex=\"\(at)\"><div role=\"gridcell\">\(name)</div><div role=\"gridcell\">\(at)</div></div>"
+        }
+        fixtureServer.registerRoute("/agent/rows-grid") { _ in
+            .html("""
+            <!doctype html><html><head><title>Grid</title></head><body><div role="grid" aria-label="People">
+            <div role="rowgroup"><div role="row" aria-rowindex="1"><div role="columnheader">Name</div><div role="columnheader">Place</div></div></div>
+            <div role="rowgroup">\(row(3, "Cy"))\(row(1, "Ann"))\(row(2, "Bo"))</div></div></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: "/agent/rows-grid", title: "Grid")
+        let people = try await rows(tab).rows
+        XCTAssertEqual(people, [["Name": "Ann", "Place": "1"], ["Name": "Bo", "Place": "2"], ["Name": "Cy", "Place": "3"]])
+    }
+
+    /// A table inside a frame counts when the page's own part has none; one in a frame the user hasn't allowed is named.
+    func testRowsInAFrame() async throws {
+        fixtureServer.registerRoute("/agent/rows-inner") { _ in .html(Self.pricesPage(rows: 3, words: 5)) }
+        fixtureServer.registerRoute("/agent/rows-outer") { _ in
+            .html("<!doctype html><title>Outer</title><h1>Report</h1><iframe src=\"/agent/rows-inner\" width=\"600\" height=\"400\"></iframe>")
+        }
+        let tab = try await openAgentTab(path: "/agent/rows-outer", title: "Outer", frames: 1)
+        let plans = try await rows(tab).rows
+        XCTAssertEqual(plans.count, 3)
+        XCTAssertEqual(plans.first?["Plan"], "Plan 1")
+    }
+
+    /// What a password or card field holds is in nothing a read says, also when it stands in another control's label.
+    func testASecretFieldInsideALabelIsNotInItsName() async throws {
+        let path = "/agent/reach-label"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Label</title></head><body><main><h1>Keys</h1>
+            <table><caption>Key <input type="password" value="hunter2-value"></caption><tr><th>Use</th></tr>
+            <tr><td><label><input type="checkbox"> Use key <input type="password" value="hunter2-value"></label></td></tr></table>
+            <label><input type="radio"> Card <input autocomplete="cc-number" value="4111111111111111"></label></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Label")
+        for mode in AgentSnapshotMode.allCases {
+            let read = try await agentDriver.readWhole(id(tab), mode: mode, ref: nil, allowedFrameOrigins: nil)
+            for text in [read.text, read.whole ?? ""] {
+                XCTAssertFalse(text.contains("hunter2") || text.contains("4111"), "\(mode): \(text)")
+            }
+            XCTAssertTrue(read.text.contains("Use"), "\(mode): \(read.text)")
+        }
+    }
+
+    /// The rest of a long text leaves out what a code or password editor in it holds.
+    func testTheRestOfATextLeavesOutASecretEditor() async throws {
+        let path = "/agent/reach-editor"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Editor</title></head><body><main>
+            <div>Row key \(String(repeating: "word ", count: 80))<span contenteditable autocomplete="one-time-code">998877</span></div>
+            <p>\(String(repeating: "pad ", count: 2_500))</p></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Editor")
+        let read = try await overview(tab)
+        let more = try XCTUnwrap(read.firstMatch(of: #/more: (x\d+)/#)?.1, read)
+        let rest = try await agentDriver.read(id(tab), mode: .overview, ref: AgentRef(rawValue: String(more))).text
+        XCTAssertTrue(rest.contains("Row key word") && rest.contains("(hidden)"), rest)
+        XCTAssertFalse(read.contains("998877") || rest.contains("998877"), rest)
+    }
+
+    /// Long names, values and addresses are whole too in what a script gets.
+    func testAScriptGetsLongAddresses() async throws {
+        let path = "/agent/reach-long", tail = String(repeating: "q", count: 200) + "-end"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Long</title></head><body><main><a href="/file/\(tail)">Report</a>
+            <label>Note <input value="\(String(repeating: "v", count: 300))-value-end"></label></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Long")
+        let read = try await agentDriver.readWhole(id(tab), mode: .overview, ref: nil, allowedFrameOrigins: nil)
+        XCTAssertTrue(read.whole?.contains(tail) == true && read.whole?.contains("-value-end") == true, read.whole ?? "nil")
+        XCTAssertFalse(read.text.contains(tail), read.text)
+    }
 }

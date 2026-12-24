@@ -250,7 +250,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         guard let requested else {
             pruneClosedTabs()
             guard let current = defaultTab else {
-                throw AgentError.make(.noSuchTab, "This session has no tab yet.", "Call navigate with a url first.")
+                throw AgentError.make(.noSuchTab, "This session has no tab yet.", "Call navigate with a url first, or page for the one the user has in front.")
             }
             return current
         }
@@ -858,7 +858,10 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         switch tool {
         case .read:
             return { driver, tab, allowed in
-                .snapshot(try await driver.read(tab, mode: step.mode ?? .overview, ref: step.ref, allowedFrameOrigins: allowed))
+                let mode = step.mode ?? .overview
+                return .snapshot(step.whole == true
+                    ? try await driver.readWhole(tab, mode: mode, ref: step.ref, allowedFrameOrigins: allowed)
+                    : try await driver.read(tab, mode: mode, ref: step.ref, allowedFrameOrigins: allowed))
             }
         case .find:
             let query = try need(step.query, "a query", tool)

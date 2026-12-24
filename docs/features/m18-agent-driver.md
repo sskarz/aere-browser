@@ -52,7 +52,7 @@ Rules:
 - **Modes.**
   - `overview` (the default) is everything above.
   - `interactive` keeps controls, headings and dialogs, with their container lines.
-  - `text` is the page's readable text from `AIPageText` (rendered, visible text, ≤ 200,000 characters, nothing cut by the 280 rule).
+  - `text` is what the page says, from the same tree as `overview`, without refs (2026-12-23; it was `AIPageText`, which left tables out): ≤ 200,000 characters a frame, nothing folded or cut by the 280 rule. See "What a script reads" in agent-reach.md.
 
   A ref read in `text` mode gives that element's text.
 - **Subtree read.** `read(ref:)` answers `ref <ref> r<revision>` followed by that element's subtree, with nothing folded or cut at the top level.

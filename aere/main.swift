@@ -41,6 +41,7 @@ let usage = """
 usage: aere mcp                           run the MCP server on stdin/stdout (for coding agents)
        aere <command> [args] [--tab <id>] [--json]
   navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text|full]
+  rows [ref] (a table, a list or a CSV page as JSON)
   find <query>                        click <ref> [--double]
   hover <ref>                         drag <ref> <onto ref> [--before|--after]
   type <ref> <text> [--submit] [--append | --replace <old words>]

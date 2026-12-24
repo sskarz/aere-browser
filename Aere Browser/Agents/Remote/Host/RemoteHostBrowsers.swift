@@ -236,5 +236,5 @@ final class RemoteBrowserHandle: AgentSessionHandle {
     func mayReadWithoutAsking(_ tab: AgentTabID?) -> Bool { mayRead }
 
     /// What the person has in front over there isn't told.
-    func openUsersAddress() async throws -> AgentActionReply? { nil }
+    func openUsersAddress(for tool: AgentTool) async throws -> AgentActionReply? { nil }
 }

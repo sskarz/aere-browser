@@ -91,7 +91,7 @@ extension AgentBridgeE2ETests {
         // (Review) The selection only once the user let the agent read their page on that site.
         let ungranted = try required(await client.call("browser"))
         XCTAssertFalse(ungranted.resultText.contains("Picked sentence about the copper kettle."), ungranted.resultText)
-        XCTAssertTrue(ungranted.resultText.contains("Call page to ask"), ungranted.resultText)
+        XCTAssertTrue(ungranted.resultText.contains("Call page to read it"), ungranted.resultText)
         let frontOrigin = try XCTUnwrap(AgentOrigin.string(of: fixtureURL("/ctx/front")))
         try XCTUnwrap(AgentSafety.shared).grants.add(origin: AgentOrigin.pageKey(frontOrigin, profileID: try browser.currentSpace.profileID), level: .read, scope: .session, session: session)
         let first = try required(await client.call("browser"))
