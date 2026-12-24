@@ -27,6 +27,8 @@ A field found only by words counts in a group of at least three, so a lone "Name
 - If a field could get both, the password card wins. The address banner waits for the password banner.
 - `autocomplete="off"` is ignored for suggestions, as in Safari and Chrome, but respected for the save prompt.
 
+- Settings ▸ Passwords & Addresses ▸ "Offer to save and fill addresses" (on by default) turns the suggestions and the save prompt off. The card still works.
+
 ### Filling
 
 - A choice belongs to one document, one origin and one focus. After a reload or a navigation the script refuses (`stale-document`, `stale-field`, `origin-mismatch`, #174).

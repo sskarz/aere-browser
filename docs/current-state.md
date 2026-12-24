@@ -10,7 +10,7 @@ New here? Read [`start-here.md`](start-here.md) first. This page keeps only what
 | Built, but hidden | Sync between Macs, until a build is signed for iCloud ([sync-design.md](features/sync-design.md)). The iPhone app, until it is on TestFlight ([iphone-app.md](features/iphone-app.md)) |
 | Database | Schema v33; the next migration is v34 (`migrations` in `AereStore.swift`) |
 | Lessons | Up to #2391, with gaps. Take a number above the highest one in `bugs-and-lessons.md` and in the open branches |
-| Speed | [speed-and-power-2026-12-23](features/speed-and-power-2026-12-23/README.md) (newest), [the December benchmark against eight browsers](features/benchmark-2026-12-18-results/README.md) |
+| Speed | [speed-and-power-2026-12-23](features/speed-and-power-2026-12-23/README.md) (newest), [the December benchmark against other browsers](features/benchmark-2026-12-18-results/README.md) |
 
 ## Decisions the owner has made (don't ask again)
 

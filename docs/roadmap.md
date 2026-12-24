@@ -102,7 +102,7 @@ Done, three areas (`docs/features/shell-2026-12-10.md`, `privacy-2026-12-10.md`,
 Done, items 2–11 of the gap list in three areas (`docs/features/security-2026-12-10.md`, `reading-2026-12-10.md`, `apps-2026-12-10.md`; lessons #1250–#1399; schema v24–v28; architecture section 37):
 - **Security:** pop-ups per site (Block and Notify / Block / Allow, in-page notice, Site Settings row); Privacy Report (30 days, third-party trackers only); compromised / reused / weak password checks with Change Password (Have I Been Pwned range API, k-anonymity); import passwords from a CSV file.
 - **Reading:** Listen to Page; Reading List with offline web-archive copies and a Library section; Highlights (CSS Custom Highlight API, text-quote anchors, notes, Send to Note / Add to Easel).
-- **Apps:** web apps / Add to Dock (launcher app in `~/Applications/Aere Web Apps/`, own window, `aere-webapp://` scheme); opt-in search suggestions as you type (off by default); Touch ID lock for private windows (on by default).
+- **Apps:** web apps / Add to Dock (launcher app in `~/Applications/Aere Web Apps/`, own window, `aere-webapp://` scheme); search suggestions as you type (on by default since); Touch ID lock for private windows (on by default).
 - **Built later by the Lead's wiring:** Command Bar commands, File / View / Window / Tools menu items, Settings rows and launch hooks for all of the above.
 - **Left open (optional hooks):** a sidebar speaker indicator for Listen to Page, Pause / Resume in the View menu item, Listen in the never-sleep set, an Engine tab-closed callback; a Settings switch for the highlight button. The defaults are in the three pages above.
 - **Still not built:** sync between Macs (design only).

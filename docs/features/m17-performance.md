@@ -682,7 +682,7 @@ browserbench, display at 60 Hz, Safari in a private window with every extension 
 | Speedometer 3.1 | 48.9 (48.8–49.1) [n=5] ±1.9 | 56.4 (56.2–56.6) [n=5] ±4.9 | 56.5 (56.4–56.9) [n=5] ±3.9 | 46.6 (46.3–46.8) [n=5] ±3.5 |
 | MotionMark 1.3.2 (60 fps) | 9620.69 (9599.44–9641.94) [n=2]; n/a (5 valid) | 11281.32 (11265.85–11495.28) [n=3] | n/a (6/6/6 valid) | 2309.48 (2308.38–2331.53) [n=3] |
 
-The round changed none of this: an interleaved A/B of both Aere builds gave Speedometer 48.6–48.7 (before) vs 48.5–48.6 (after) and MotionMark 9,342 vs 9,617. Aere scored Speedometer 57.2 / MotionMark 11,498 on 2026-12-07, so about 15 % was lost in the 2026-12-08 rounds; see docs/current-state.md 4a (open).
+The round changed none of this: an interleaved A/B of both Aere builds gave Speedometer 48.6–48.7 (before) vs 48.5–48.6 (after) and MotionMark 9,342 vs 9,617. Aere scored Speedometer 57.2 / MotionMark 11,498 on 2026-12-07, so about 15 % was lost in the 2026-12-08 rounds. (Newer numbers: `speed-and-power-2026-12-23/README.md`.)
 
 ## 2026-12-09: the Speedometer drop (ad-block hiding rules) and its fix
 

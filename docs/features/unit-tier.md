@@ -33,7 +33,7 @@ A test that needs a session, `AgentServices.shared`, the agents' socket, Agents 
 ## Running
 
 ```bash
-tools/unit.sh --quick                                                # after every change: all but the five slow classes
+tools/unit.sh --quick                                                # after every change: all but the slow classes
 tools/unit.sh                                                        # the whole unit target
 tools/unit.sh -only-testing:"Aere BrowserUnitTests/AgentPaneUnitTests"
 tools/unit.sh -test-iterations 3 -run-tests-until-failure            # extra xcodebuild arguments go through as they are
@@ -41,7 +41,7 @@ tools/unit.sh --verbose ...                                          # the whole
 AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own derived data (default /tmp/aere-dd-unit)
 ```
 
-**`--quick`** leaves out `AgentPaneUnitTests`, `AgentBridgeUnitTests`, `ArtifactCommentsUnitTests`, `ArtifactRenderUnitTests` and `ArtifactToolsUnitTests` (real child processes, drawing, huge inputs). Measured 2026-12-15 on the Mac mini: 8.6 to 10.1 s from starting the app to the last test; the command itself takes about 16 s with nothing to build, because `xcodebuild` checks the build first. With the whole target and with `--quick`, the property tests in `tools/props` run at the same time and count in the exit status.
+**`--quick`** leaves out `slow_classes` in `tools/unit.sh` (real child processes, drawing, huge inputs, time limits). Measured 2026-12-15 on the Mac mini: 8.6 to 10.1 s from starting the app to the last test; the command itself takes about 16 s with nothing to build, because `xcodebuild` checks the build first. With the whole target and with `--quick`, the property tests in `tools/props` run at the same time and count in the exit status.
 
 `tools/unit.sh` runs `xcodebuild test -scheme "Aere Browser Unit" -only-testing:"Aere BrowserUnitTests…" -parallel-testing-enabled YES AERE_BUNDLE_SUFFIX=.unit`.
 
@@ -61,7 +61,7 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 | File | |
 |---|---|
 | `FakeTabEngine.swift` | `TabEngine` and tabs without WebKit: pages "load" when the test says so, the back/forward list is the saved state. `FakeWindow` is a window without views: the real `WindowTabs`, and what `BrowserWindowController` passes on to it. |
-| `WorkspaceActions.swift` | The 57 actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
+| `WorkspaceActions.swift` | The actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
 | `WorkspaceState.swift` | A copy of everything that must be right, to compare before and after. |
 | `WorkspaceRunner.swift` | Does each action, says what it may change, and checks. |
 | `WorkspaceFoundBugsUnitTests.swift` | Each bug it found, as a small test of its own. |

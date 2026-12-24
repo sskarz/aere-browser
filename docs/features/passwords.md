@@ -1,6 +1,6 @@
 # Passwords: save, fill, manage
 
-Aere offers to save a login after it is submitted, suggests saved logins under a login field of the same origin, and fills one only when the person picks it. The Passwords card lists, searches, copies, adds, edits and deletes them.
+Aere offers to save a login after it is submitted, suggests saved logins under a login field of the same origin, and fills one in a page only when the person picks it. The Passwords card lists, searches, copies, adds, edits and deletes them.
 
 Other pages: Check Passwords (compromised, reused, weak), and CSV import, in [security-2026-12-10.md](security-2026-12-10.md); Use Strong Password in [privacy-2026-12-10.md](privacy-2026-12-10.md). Passkeys don't work yet ([roadmap.md](../roadmap.md)).
 
@@ -23,7 +23,7 @@ Other pages: Check Passwords (compromised, reused, weak), and CSV import, in [se
 
 `PasswordPageScript` runs in the isolated `"aere"` world, in the main frame only.
 
-- A normal submit is reported at once. A submit that the page cancelled, Return in a field, or a click on a button starts a 10 s watch: the login counts when the password field goes away or the address changes.
+- A normal submit is reported at once. A submit that the page cancelled, Return in a field, or a click on a button starts a 10 s watch: the login counts when the password field goes away or the address changes, also when the page is left within 3 s.
 - A wrong password that leaves the form in place reports nothing, and typing in the field again forgets the attempt (#127).
 - With several password fields: `autocomplete="new-password"` wins; two equal ones are a sign-up; of three, where the last two agree, the new one counts. Anything else offers nothing, rather than the wrong one.
 - `autocomplete="off"` is ignored, as in Safari and Chrome.
@@ -37,9 +37,13 @@ Other pages: Check Passwords (compromised, reused, weak), and CSV import, in [se
 
 - They show only for a field the person can see (`onScreen`: size, opacity, inside the view, #134), in a page with keyboard focus (#133), on the saved origin.
 - The card shows at most 6 user names, never a password. ↓ ↑ and Return choose; the window sees these keys before the page. Clicks in the first 0.5 s after the card appears or moves are ignored (`SuggestionsLayer.clickDelay`, #132).
-- Nothing is filled without a choice. The origin is checked again in the app and in the page script; values go as call arguments, never into script text.
+- Nothing is filled into a page without a choice. The origin is checked again in the app and in the page script; values go as call arguments, never into script text.
 - `input` and `change` events are sent, so framework forms notice.
 - Esc, a click elsewhere, losing focus, scrolling away and a new page close the card.
+
+### A site's HTTP sign-in sheet
+
+The one exception: Aere's own sheet for HTTP sign-in opens with the login used last for that exact origin already typed in (`PasswordManager.httpLogin`; never in private windows or agent tabs). The person still presses Log In. With "Remember", the login waits up to a minute until the sign-in worked, then it is saved. More: [pages-2026-12-13.md](pages-2026-12-13.md).
 
 ### The Passwords card
 
@@ -56,7 +60,7 @@ Private windows never save, suggest or open the card. Tabs that an agent control
 
 ## Security rules for a review
 
-- A password may exist only in the Keychain, in the page script's message, in an open offer, in the arguments of a fill, in the editor's secure field, in an Undo, and on the clipboard after a confirmed copy.
+- A password may exist only in the Keychain, in the page script's message, in an open offer, in the arguments of a fill, in the editor's secure field, in the HTTP sign-in sheet and its waiting save, in a CSV import while it runs, in a Use Strong Password offer, in an Undo, and on the clipboard after a confirmed copy.
 - It never goes to SQLite, logs, accessibility values, labels, tooltips or descriptions. `PasswordSaveOffer` hides it from `dump` and `Mirror` too (#135). The event log holds origins and outcomes only.
 - The page can't call `__aerePasswords`, can't send Aere's messages, and its own changes to DOM functions are never called.
 
