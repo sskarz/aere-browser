@@ -67,6 +67,12 @@ private struct OpenPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
 
+    /// It is drawn on the page. A sheet over it is as light or dark as the phone.
+    private var clock: UIStatusBarStyle? {
+        guard page.problem == nil, model.sheet == nil, model.file == nil, page.isDark != (scheme == .dark) else { return nil }
+        return page.isDark ? .lightContent : .darkContent
+    }
+
     var body: some View {
         let isMirrored = direction == .rightToLeft
         WebHolder(page: page, insets: room.insets(isReading: page.isReading, isMirrored: isMirrored),
@@ -77,12 +83,9 @@ private struct OpenPage: View {
             .ignoresSafeArea()
             .overlay { if let problem = page.problem { ProblemView(problem: problem, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil) } }
             .overlay(alignment: .top) {
-                // iOS draws the clock for a light or a dark phone, whatever the page is: a dark page on a light phone gets more paper behind it.
-                if page.problem == nil {
-                    let suits = page.isDark == (scheme == .dark)
-                    ClockFade(color: suits ? page.ground : .paper, strength: suits ? 0.55 : 0.9)
-                }
+                if page.problem == nil { ClockFade(color: page.ground, strength: 0.55) }
             }
+            .background { ClockInk(style: clock).accessibilityHidden(true) }
             .modifier(Questions(page: page))
     }
 }
@@ -105,7 +108,7 @@ private struct WebHolder: UIViewRepresentable {
         room.arrange = { [page, insets, least, most] in
             guard page.web.superview === $0 else { return }
             page.web.frame = $0.bounds
-            page.keepClear(insets, least: least, most: most)
+            page.keepClear($0.withoutFreeEnd(insets), least: $0.withoutFreeEnd(least), most: $0.withoutFreeEnd(most))
         }
         room.setNeedsLayout()
     }
@@ -114,9 +117,29 @@ private struct WebHolder: UIViewRepresentable {
 /// Only once it has its size: WebKit ends the app when more is kept clear than there is.
 private final class WebRoom: UIView {
     var arrange: (WebRoom) -> Void = { _ in }
+    private var turning: NSKeyValueObservation?
+
     override func layoutSubviews() {
         super.layoutSubviews()
         arrange(self)
+    }
+
+    /// Turned from one side to the other, nothing changes its size, but the camera is at the other end.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        turning = window?.windowScene?.observe(\.effectiveGeometry) { [weak self] _, _ in MainActor.assumeIsolated { self?.setNeedsLayout() } }
+    }
+
+    /// On its side an iPhone keeps both ends free, though only one has the camera. The page takes the other one.
+    func withoutFreeEnd(_ insets: UIEdgeInsets) -> UIEdgeInsets {
+        var insets = insets
+        switch window?.windowScene?.effectiveGeometry.interfaceOrientation {
+        // (Named after the side the Home button was on: the camera is at the left.)
+        case .landscapeRight: insets.right = 0
+        case .landscapeLeft: insets.left = 0
+        default: break
+        }
+        return insets
     }
 }
 

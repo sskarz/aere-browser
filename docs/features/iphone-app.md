@@ -35,6 +35,7 @@ beside the web page when the person asks for them (`Panes`). The rules, for ever
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
   menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
 - **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.
+- A page without a bar at the top loses iOS's swipe back. `SwipeBack` (Panes.swift) on the first page of the stack turns it on again.
 - The app turns with the phone: locked to portrait, iOS only scales it up on the inner display.
 
 What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. Apple's own pages:

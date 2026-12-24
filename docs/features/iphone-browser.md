@@ -45,6 +45,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
 - **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
+- **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
+- **The clock follows the page.** iOS draws it for a light or dark phone. When the page is the other way round, an empty window over the app asks for the other
+  one (`ClockWindow.swift`), because SwiftUI has no say in it.
 - **Only what Apple documents.** The Mac app uses WebKit calls the App Store doesn't take; nothing here may.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 

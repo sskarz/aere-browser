@@ -38,8 +38,9 @@ struct SearchScreen: View {
             }
             .accessibilityElement(children: .contain)
             .padding(.horizontal, 10)
-            .padding(.top, 10)
+            .padding(.top, 12)
         }
+        .softTop()
         .defaultScrollAnchor(.bottom)
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.never)

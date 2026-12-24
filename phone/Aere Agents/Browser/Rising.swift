@@ -25,6 +25,13 @@ extension View {
     }
 }
 
+extension View {
+    /// A list that doesn't fit ends softly at the top, not in the middle of a letter. (What fits has nothing there: `padding(.top, 12)`.)
+    func softTop() -> some View {
+        mask { VStack(spacing: 0) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12); Color.black } }
+    }
+}
+
 /// A scroll view as high as what is in it, or as there is room for.
 struct AsHighAsNeeded: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

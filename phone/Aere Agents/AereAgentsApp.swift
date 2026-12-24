@@ -52,6 +52,8 @@ struct RootView: View {
                     if hasList { GoneView(text: "Pick a project to read and write to its agents.").environment(\.hidesBack, true) } else { HomeScreen() }
                 }
                 .withoutSideBar()
+                // Beside its list the first page picked has nothing behind it.
+                .background { SwipeBack(isOn: app.path.count > (hasList ? 1 : 0)).accessibilityHidden(true) }
                 .navigationDestination(for: Page.self) { page in
                     Group {
                         if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }

@@ -65,6 +65,7 @@ private struct TabsList: View {
                     .padding(.horizontal, 10)
                     .padding(.top, 12)
                 }
+                .softTop()
                 .scrollBounceBehavior(.basedOnSize)
                 .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
             }

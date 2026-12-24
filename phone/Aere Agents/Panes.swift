@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import UIKit
 
 /// The list beside what was picked from it. `main` is the same view with and without the list, so what is written or scrolled there stays
 /// while the phone is opened, closed or folded.
@@ -51,5 +52,40 @@ extension View {
     /// No strip of buttons beside the page, as iOS has it on a closed iPhone Duo: the width is the page's. Everything to press is in a `FloatingBar`.
     @ViewBuilder func withoutSideBar() -> some View {
         if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
+    }
+}
+
+/// iOS turns the swipe from the edge off where a page has no bar at the top. This turns it on again. It belongs on the first page of a `NavigationStack`.
+struct SwipeBack: UIViewControllerRepresentable {
+    /// Whether there is something to go back to.
+    let isOn: Bool
+
+    func makeUIViewController(context: Context) -> SwipeBackController { SwipeBackController() }
+    func updateUIViewController(_ controller: SwipeBackController, context: Context) { controller.isOn = isOn }
+}
+
+final class SwipeBackController: UIViewController, UIGestureRecognizerDelegate {
+    var isOn = false
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        takeOver()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        takeOver()
+    }
+
+    private func takeOver() {
+        guard let swipe = navigationController?.interactivePopGestureRecognizer else { return }
+        swipe.delegate = self
+        swipe.isEnabled = true
+    }
+
+    /// Never on the first page, and never while another page still comes or goes: UIKit would stop answering.
+    func gestureRecognizerShouldBegin(_ swipe: UIGestureRecognizer) -> Bool {
+        guard isOn, let navigationController else { return false }
+        return navigationController.viewControllers.count > 1 && navigationController.transitionCoordinator == nil
     }
 }
