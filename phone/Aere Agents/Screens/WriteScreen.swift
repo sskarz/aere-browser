@@ -14,16 +14,16 @@ struct WriteScreen: View {
     /// Nil: the person picks it, or picked it before.
     var to: ProjectID?
     @State private var isLeaving = false
+    /// How often the person was led back to the projects.
+    @State private var toProjects = 0
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         @Bindable var app = app
         NavigationStack {
-            WritingPage {
+            WritingPage(toTop: toProjects) {
                 VStack(alignment: .leading, spacing: 15) {
                     ForEach(app.shown.links.filter { !$0.projects.isEmpty }) { link in
                         Text(app.shown.links.count > 1 ? "On \(link.name)" : "Which project?").font(.small).soft()
@@ -44,7 +44,7 @@ struct WriteScreen: View {
                 }
                 .padding(18)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { Button("Send", action: send).buttonStyle(.inkPrimary).disabled(app.message.to == nil || app.message.isEmpty) } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { sendButton } }
             .onPaper()
             .navigationTitle("New Message")
             .navigationBarTitleDisplayMode(.inline)
@@ -67,8 +67,17 @@ struct WriteScreen: View {
             if let picked = app.message.to, !all.contains(picked) { app.message.to = nil }
             // The only one there is needs no choice. What is written already may have been for one that is gone: that one isn't swapped.
             if app.message.to == nil, app.message.isEmpty, all.count == 1 { app.message.to = all.first }
-            // With little room the box would push the projects out of sight, one of which has to be picked first.
-            isWriting = app.message.to != nil || !(textSize.isAccessibilitySize || height == .compact)
+            // Picked first: where there is little room the box and the keyboard would push the projects out of sight.
+            isWriting = app.message.to != nil
+        }
+    }
+
+    @ViewBuilder private var sendButton: some View {
+        // Written first, and the projects are out of sight: a grey Send wouldn't say what is missing.
+        if app.message.to == nil, !app.message.isEmpty {
+            Button("Pick a Project") { isWriting = false; toProjects += 1 }.buttonStyle(.inkPrimary)
+        } else {
+            Button("Send", action: send).buttonStyle(.inkPrimary).disabled(app.message.isEmpty || app.message.to == nil)
         }
     }
 

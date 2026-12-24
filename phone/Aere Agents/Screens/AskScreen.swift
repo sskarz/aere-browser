@@ -274,7 +274,7 @@ private struct QuestionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if !question.options.isEmpty { Text("Or say it your way").font(.subheadline).soft() }
                         WritingBox(hint: "Your answer", text: typed, lines: (textSize.isAccessibilitySize ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting)
-                            .opacity(wordsCount ? 1 : 0.7)
+                            .opacity(wordsCount || ownWords.isEmpty ? 1 : 0.7)
                     }
                     .padding(.top, 4)
                 }

@@ -57,22 +57,25 @@ struct ProjectMark: View {
 
 /// A page with one box to write in (`WritingBox`), above buttons that stay.
 struct WritingPage<Content: View>: View {
+    /// Counts up when its start has to be seen.
+    var toTop = 0
     @ViewBuilder var content: Content
     @State private var frame = CGRect.zero
 
     var body: some View {
         ScrollViewReader { page in
-            ScrollView { content }
+            ScrollView { content.id(WritingPlace.top) }
                 .scrollDismissesKeyboard(.interactively)
                 .environment(\.writingPage, WritingPlace(frame: frame, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
                 // Without what the keyboard and the buttons take: they are safe area, which this ends at.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                .onChange(of: toTop) { withAnimation { page.scrollTo(WritingPlace.top, anchor: .top) } }
         }
     }
 }
 
 struct WritingPlace {
-    static let box = "box"
+    static let box = "box", top = "top"
     /// The page's, on the screen.
     var frame = CGRect.zero
     var show: () -> Void = {}
@@ -110,9 +113,10 @@ struct WritingBox: View {
             if isSecret { SecureField(hint, text: $text, prompt: prompt) } else { TextField(hint, text: $text, prompt: prompt, axis: .vertical).lineLimit(fitting) }
         }
         // On its side, above a keyboard, the largest letters would leave no line of it to see.
-        .dynamicTypeSize(...(room == .compact ? DynamicTypeSize.accessibility2 : .accessibility5))
+        .dynamicTypeSize(...(room == .compact ? DynamicTypeSize.accessibility1 : .accessibility5))
         .focused(isWriting)
-        .padding(Self.padding)
+        .padding(.horizontal, Self.padding)
+        .padding(.vertical, room == .compact ? 8 : Self.padding)
         .paperCard(corner: 14)
         .id(WritingPlace.box)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
