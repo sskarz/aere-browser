@@ -53,7 +53,7 @@ final class RemoteHost {
 
         /// What an Allow lets it do.
         var powers: String {
-            isPhone ? "It can then read chats, send messages, stop agents and answer their questions. What always holds is still only allowed here."
+            isPhone ? "It can then read chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
                 : "It can then read chats, send messages, answer questions from agents and open sites and servers that run here."
         }
         var itself: String { isPhone ? "iPhone" : "other Mac" }
