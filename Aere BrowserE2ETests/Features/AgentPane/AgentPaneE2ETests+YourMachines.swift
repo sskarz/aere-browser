@@ -1402,6 +1402,7 @@ extension AgentPaneE2ETests {
             default: break
             }
         }
+        func leave() { connection?.closed() }
         func ask(_ request: RemoteRequest) { connection?.receive(RemoteWire.line(request)) }
         func answer(to id: String) -> String?? { events.lazy.compactMap { if case .done(id, let problem) = $0 { problem as String?? } else { nil } }.first }
         var chat: RemoteChat? { events.lazy.compactMap { if case .chat(let chat) = $0 { chat } else { nil } }.last }
@@ -1492,10 +1493,12 @@ extension AgentPaneE2ETests {
     private func crashAndCarryOn(_ chat: AgentPaneChat, _ phone: Phone, in project: UUID, round: String, typed: () -> Void = {}) async throws -> AgentPaneChat {
         let key = chat.projectKey, text = "Carry on \(round)"
         phone.ask(.watch(chat: key, have: nil, most: nil))
+        let before = Date()
         XCTAssertTrue(chat.send("[exit]", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { chat.hasFailed && phone.chatNow?.id == key && phone.chatNow?.state.status == "failed" }
         XCTAssertEqual(phone.chatNow?.state.status, "failed")
         XCTAssertNil(phone.chatNow?.state.closed, "it can be written to")
+        XCTAssertGreaterThan(try XCTUnwrap(chat.lastTurnEndedAt), before, "the lists say when it crashed, not when it last answered")
         typed()
 
         phone.ask(.send(id: round, project: project, chat: key, text: text))
@@ -1529,7 +1532,24 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectChatStore.records(in: space).filter { $0.role == .coordinator }.count, 1)
     }
 
-    /// The same for a thread, out of sight and in the panel, and for a chat outside projects: what the person wrote here and didn't go is
+    /// (iPhone, 2026-12-24) Settings said "Last here" with the time it came, however long it had stayed.
+    func testLastHereIsWhenAPhoneLeft() async throws {
+        _ = try await machinesRig()
+        let phone = try await allowedPhone()
+        func row() -> RemoteAllowedDevice? { RemoteHost.shared.devices.first { $0.name == "Sam\u{2019}s iPhone" } }
+        let came = try XCTUnwrap(row()?.lastSeen)
+        try await Task.sleep(for: .milliseconds(20))
+        phone.leave()
+        XCTAssertGreaterThan(try XCTUnwrap(row()?.lastSeen), came)
+
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { phone.isIn }
+        RemoteHost.shared.remove(try XCTUnwrap(row()?.id))
+        phone.leave()
+        XCTAssertNil(row(), "one that was removed doesn't come back by leaving")
+    }
+
+    /// A crashed agent, for a thread, out of sight and in the panel, and for a chat outside projects: what the person wrote here and didn't go is
     /// still there.
     func testWhatWaitedInACrashedChatIsKeptWhenAPhoneStartsItAgain() async throws {
         let (_, controller, window, space, _, _) = try await machinesRig()

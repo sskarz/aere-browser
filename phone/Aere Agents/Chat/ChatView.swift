@@ -165,6 +165,7 @@ private struct WriteBox: View {
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.hidesBack) private var hidesBack
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
@@ -176,6 +177,8 @@ private struct WriteBox: View {
         FloatingBar(isWriting: isWriting) {
             BackMark(height: tall)
             TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
+                // Made anew for another size of letters: it kept the height it had for larger ones.
+                .id(textSize)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
                 // Above and below the line too.
                 .contentShape(.rect).onTapGesture { isWriting = true }
