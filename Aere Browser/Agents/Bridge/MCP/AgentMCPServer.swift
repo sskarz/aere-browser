@@ -320,9 +320,9 @@ final class AgentMCPServer {
     /// `browser_act`'s help: the command line's commands, as browser_act arguments.
     static let actHelp = """
     browser_act {"command": "<command>", "args": [...], "tab": "<id>"?}. Commands and their args:
-      navigate <url> [--new-tab] (returns the page, or a text file such as a CSV) · read [ref] [overview|interactive|text|full] · find <words…>
+      navigate <url> [--new-tab] (returns the page, or a text file such as a CSV) · read [ref] [overview|interactive|text|full] · rows [ref] (a table, a list or a CSV page as JSON) · find <words…>
       click <ref> [--double] · hover <ref> · drag <ref> <onto ref> [--before|--after] · key <key>
-      type <ref> <text> [--submit] [--append | --replace "old words"] · fill <ref>=<value>… · select <ref> <value>…
+      type <ref> <text> [--submit] [--append | --replace "old words"] · fill <ref>=<value>… (lists and checkboxes too) · select <ref> <value>…
       scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S] (time in seconds)
       tabs · screenshot [ref] [--boxes] · console [--since N] · network [--since N] · inspect <ref> · handoff
       browser (what the user has open) · page (the user's page) · history [words…] [--limit N]
@@ -403,6 +403,7 @@ final class AgentMCPServer {
             let handle = try await sessionHandle(on: machine)
             opened = handle
             try Task.checkCancellation()
+            if showsPage, step.tool == .page, let answer = try await openedAddress(for: step, handle) { return ["content": answer] }
             let result: AgentToolResult
             switch step.tool {
             case .navigate: result = .reply(try await handle.navigate(step.url ?? "", tab: step.tab, newTab: step.newTab ?? false))
@@ -426,10 +427,8 @@ final class AgentMCPServer {
             let agentError = AgentBridgeFormat.agentError(error)
             // (2026-12-23) The first read of a session, before it has a tab: the page the user has in front, in a tab of its own.
             if showsPage, agentError.code == .noSuchTab, step.tool == .read, step.tab == nil, step.ref == nil, let opened, !Task.isCancelled,
-               let reply = try? await opened.openUsersAddress() {
-                let opening = AgentBridgeFormat.blocks(for: .reply(reply), tool: .navigate, inline: false, allowsResources: false) { $0 }
-                let page = await pageAfterOpening(step, opened)
-                return ["content": [["type": "text", "text": Self.openedUsersAddress]] + opening.map(content) + page]
+               let answer = try? await openedAddress(for: step, opened) {
+                return ["content": answer]
             }
             var text = AgentBridgeFormat.errorText(agentError)
             if showsPage, agentError.code == .noSuchTab, step.tab == nil, let opened, !Task.isCancelled,
@@ -440,6 +439,27 @@ final class AgentMCPServer {
         }
     }
 
+    /// The address in front, opened for a first `read` or `page` without a question (`AgentSession.openUsersAddress`), and its page.
+    /// Nil when it couldn't be opened that way; a person who pressed Stop or took the tab meanwhile ends the call.
+    private func openedAddress(for step: AgentStep, _ handle: any AgentSessionHandle) async throws -> [[String: Any]]? {
+        let opened: AgentActionReply?
+        do {
+            opened = try await handle.openUsersAddress(for: step.tool)
+        } catch let error as AgentError where [.paused, .cancelled, .noSession].contains(error.code) {
+            throw error
+        } catch {
+            opened = nil
+        }
+        try Task.checkCancellation()
+        guard let reply = opened else { return nil }
+        let opening = AgentBridgeFormat.blocks(for: .reply(reply), tool: .navigate, inline: false, allowsResources: false) { $0 }
+        let read = step.tool == .read ? step : AgentStep(tool: .read)
+        return [["type": "text", "text": step.tool == .page ? Self.openedInsteadOfPage : Self.openedUsersAddress]]
+            + opening.map(content) + (await pageAfterOpening(read, handle))
+    }
+
+    static let openedInsteadOfPage = "The address the user has in front is open in a tab of your own now, so nobody had to be asked. "
+        + "What they typed or did in their tab isn't in it, and you may not be signed in there as they are. For their tab as they see it, call page again: Aere asks them then."
     static let openedUsersAddress = "You had no tab, so the address the user has in front is open in a tab of your own now "
         + "(without what they typed or did in theirs, or anything after a # in the address)."
 

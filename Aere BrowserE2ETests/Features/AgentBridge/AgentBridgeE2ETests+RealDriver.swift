@@ -316,6 +316,7 @@ extension AgentBridgeE2ETests {
         let early = try await act("read")
         XCTAssertTrue(early.isToolError, early.resultText)
         XCTAssertTrue(early.resultText.hasPrefix("noSuchTab:"), early.resultText)
+        XCTAssertTrue(early.resultText.contains("or page for the one the user has in front"), early.resultText)
         XCTAssertGreaterThan(early.resultText.split(separator: "\n").count, 1, "what is open comes along: \(early.resultText)")
 
         let navigate = try await act("navigate", [fixtureURL(BridgeRealPages.page).absoluteString])
@@ -379,6 +380,62 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(front.isAgentControlled, "the user's own tab stays theirs")
         let second = try await read()
         XCTAssertFalse(second.isToolError || second.resultText.contains(AgentMCPServer.openedUsersAddress), second.resultText)
+    }
+
+    /// A first `page` on a site the agent may open does the same instead of a card nobody may be there to answer. The second one
+    /// asks for the person's own tab, and so does the first where the address isn't all of it (something after a #).
+    func testTheFirstPageOpensTheUsersAddress() async throws {
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Claude Code", always: true)
+        let page = fixtureURL(BridgeRealPages.page).absoluteString
+        for (address, asks) in [(page, false), (page + "#part", true)] {
+            let opened = try await openTabAndWait(URL(string: address)!)
+            let front = try XCTUnwrap(opened as? WebKitTab)
+            let client = try mcpClient()
+            _ = await client.initialize()
+            if !asks {
+                let first = try required(await client.call(AgentMCPTools.actTool, ["command": "page", "args": [String]()]))
+                XCTAssertTrue(first.resultText.hasPrefix(AgentMCPServer.openedInsteadOfPage), first.resultText)
+                let body = try XCTUnwrap(untrustedBlocks(first.resultText).last?.body, first.resultText)
+                XCTAssertNotNil(realRef("button", "Go", in: body), "the page comes with the answer: \(first.resultText)")
+                XCTAssertFalse(front.isAgentControlled, "the user's own tab stays theirs")
+                XCTAssertNil(AgentSafety.shared?.presenter.shownCard, "nobody is asked")
+            }
+            let id = client.send("tools/call", ["name": AgentMCPTools.actTool, "arguments": ["command": "page", "args": [String]()]])
+            let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+            _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
+            XCTAssertEqual(presenter.shownCard?.question, .userPage(origin: originA), address)
+            try await pressGrantCard("aere.agentGrant.deny")
+            let refused = try required(await client.response(id, timeout: 15)?["result"] as? [String: Any])
+            XCTAssertTrue(refused.isToolError && refused.resultText.hasPrefix("notGranted:"), "\(address): \(refused.resultText)")
+        }
+    }
+
+    /// (Review) Stop while that address still opens ends the call; it doesn't bring up the question about the person's tab.
+    func testStoppingTheFirstPageAsksNothing() async throws {
+        let path = "/bridge/slow"
+        fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>Slow</title><p>Hello</p>") }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Claude Code", always: true)
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try await openTabAndWait(fixtureURL(path))
+        fixtureServer.registerRoute(path) { _ in
+            LocalHTTPFixtureServer.HTTPResponse(body: Data("<!doctype html><title>Slow</title><p>Hello</p>".utf8), delay: 20)
+        }
+        let shown = AgentSafety.shared?.presenter.shownCount
+        let id = client.send("tools/call", ["name": AgentMCPTools.actTool, "arguments": ["command": "page", "args": [String]()]])
+        let asked = await waitUntil(timeout: 10) { self.fixtureServer.requestCount(matchingPath: path) == 2 }
+        XCTAssertTrue(asked, "the agent's tab is loading")
+        let sessionID = try XCTUnwrap(AgentMCPServer.liveServers.first?.session?.id)
+        try XCTUnwrap(AgentSessionManager.shared.sessions[sessionID]).stop()
+        let reply = try required(await client.response(id, timeout: 15)?["result"] as? [String: Any])
+        XCTAssertTrue(reply.isToolError && reply.resultText.hasPrefix("paused:"), reply.resultText)
+        XCTAssertEqual(AgentSafety.shared?.presenter.shownCount, shown, "nobody is asked")
     }
 
     /// (Review) The person is signed in, the agent's tab isn't, and the site sends it to a sign-in elsewhere: nobody asked to go
@@ -563,5 +620,56 @@ extension AgentBridgeE2ETests {
         XCTAssertTrue(whole.contains("\n300,Person 300,900"), String(whole.suffix(200)))
         let found = try await act("find", "Person 250")
         XCTAssertTrue(found.contains("250,Person 250,750"), found)
+    }
+
+    /// (2026-12-23) A script works with the whole page and with rows; what it prints as it is stays short, and a script that
+    /// fails says what it had already done.
+    func testScriptsWorkWithTheWholePage() async throws {
+        fixtureServer.registerRoute("/bridge/invoices") { _ in
+            let rows = (1...40).map { "<tr><td>INV-\($0)</td><td>\($0 % 4 == 0 ? "Late" : "Paid")</td></tr>" }.joined()
+            return .html("""
+            <!doctype html><html><head><title>Invoices</title></head><body><main><h1>Invoices</h1>
+            <table><tr><th>Number</th><th>Status</th></tr>\(rows)</table><button onclick="this.textContent = 'Sent'">Remind</button></main></body></html>
+            """)
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        useAgentKey(name: "Aere Browser Dev (aere command line)", always: true, via: "cli")
+        let open = "aere.navigate(\(String(reflecting: fixtureURL("/bridge/invoices").absoluteString)));"
+        let ran = try await runCLI(["script", "-e", """
+        \(open)
+        const page = aere.read();
+        print("late in the page", page.split("\\n").filter((l) => l.includes("Late")).length);
+        const late = aere.rows().filter((r) => r.Status === "Late");
+        print("late rows", late.length, late[9].Number);
+        print("Page: " + page);
+        """])
+        XCTAssertEqual(ran.code, 0, ran.stderr)
+        XCTAssertTrue(ran.stdout.contains("late in the page 10") && ran.stdout.contains("late rows 10 INV-40"), ran.stdout)
+        XCTAssertTrue(ran.stdout.contains("40 items, showing 8") || ran.stdout.contains("(more: L"), "printed as it is: short\n\(ran.stdout)")
+        XCTAssertFalse(ran.stdout.contains("INV-39"), ran.stdout)
+        XCTAssertEqual(ran.stdout.components(separatedBy: "<untrusted nonce=").count, 2, "one fence around all of it\n\(ran.stdout)")
+
+        // It ends on what navigate said: the page comes along.
+        let opened = try await runCLI(["script", "-e", "return " + open])
+        XCTAssertTrue(opened.stdout.contains("ok navigate") && opened.stdout.contains("button \"Remind\""), opened.stdout)
+
+        let failed = try await runCLI(["script", "-e", """
+        \(open)
+        aere.click('button "Remind"');
+        aere.read();
+        aere.click('button "Not there"');
+        """])
+        XCTAssertEqual(failed.code, 1)
+        XCTAssertTrue(failed.stderr.hasPrefix("Script failed at line 4: staleRef"), failed.stderr)
+        XCTAssertTrue(failed.stderr.contains("Already done before that: navigate, click."), failed.stderr)
+
+        // An error of Aere's that the script put page text into is fenced like the script's own.
+        let rethrown = try await runCLI(["script", "-e", #"try { aere.click("Nowhere") } catch (e) { e.message += "\nPage: " + aere.read(); throw e }"#])
+        XCTAssertEqual(rethrown.code, 1)
+        let fence = try XCTUnwrap(rethrown.stderr.range(of: "<untrusted nonce="), rethrown.stderr)
+        XCTAssertTrue(rethrown.stderr[fence.upperBound...].contains("Invoices"), rethrown.stderr)
+        XCTAssertFalse(rethrown.stderr[..<fence.lowerBound].contains("Invoices"), rethrown.stderr)
     }
 }

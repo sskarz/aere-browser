@@ -116,6 +116,17 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(safety.presenter.shownCount, 0)
     }
 
+    /// "Always allow" is kept for the site, so the card says that it isn't only for the agent it names; not where there is none.
+    func testACardWithAlwaysAllowSaysItIsForEveryAgent() {
+        func says(_ question: AgentGrantQuestion, offersAlways: Bool = true) -> Bool {
+            AgentGrantCardView(question: question, agentName: "Claude Code", offersAlways: offersAlways).subviews
+                .contains { ($0 as? NSTextField)?.stringValue.contains(AgentGrantCardView.alwaysNote) == true }
+        }
+        XCTAssertTrue(says(.open(origin: originA)) && says(.act(origin: originA)) && says(.userPage(origin: originA)))
+        XCTAssertFalse(says(.open(origin: originA), offersAlways: false), "a tab the person lent")
+        XCTAssertFalse(says(.upload(origin: originA, file: "/tmp/a.csv")))
+    }
+
     /// Act on an origin with no grant opens the "open" card first; a read-only answer then asks the "act" card, which
     /// has no Read button.
     func testActCardOnlyAfterRead() async throws {

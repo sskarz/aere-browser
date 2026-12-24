@@ -8,7 +8,7 @@
 //  the caller's files itself.
 //
 //  Grammar (also the skill file's; docs/features/m18-agent-bridge.md):
-//    navigate <url> [--new-tab] · read [ref] [--mode overview|interactive|text|full] · find <query> · click <ref> [--double]
+//    navigate <url> [--new-tab] · read [ref] [--mode overview|interactive|text|full|rows] · rows [ref] (= read --mode rows) · find <query> · click <ref> [--double]
 //    hover <ref> · drag <ref> <onto ref> [--before|--after] · type <ref> <text> [--submit] [--append|--replace <old>] · fill <ref>=<value>… · select <ref> <value>… · key <key>
 //    scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S]
 //    tabs · screenshot [ref] [--boxes] [--out file] · batch <file.json|-> · console [--since N] · network [--since N]
@@ -33,6 +33,8 @@ final class AgentBridgeCLI {
         var output: String
         var exitCode: Int
         var png: Data?
+        /// (2026-12-23) A script's read, whole and without a fence: the script works with this, `output` is what it prints.
+        var whole: String?
     }
 
     static let shared = AgentBridgeCLI()
@@ -42,6 +44,7 @@ final class AgentBridgeCLI {
     static let usage = """
     usage: aere <command> [args] [--tab <id>] [--json]
       navigate <url> [--new-tab]          read [ref] [--mode overview|interactive|text|full]
+      rows [ref] (a table, a list or a CSV page as JSON)
       find <query>                        click <ref> [--double]
       hover <ref>                         drag <ref> <onto ref> [--before|--after]
       type <ref> <text> [--submit] [--append | --replace <old words>]
@@ -130,7 +133,8 @@ final class AgentBridgeCLI {
         let rest = Array(positional.dropFirst())
         if command == "help" { parsed.isHelp = true; return parsed }
         if command == "close" { parsed.isClose = true; return parsed }
-        guard let tool = AgentTool(rawValue: command) else { throw UsageError(message: "Unknown command \"\(command)\".") }
+        // (2026-12-23) `rows` is a read of its own kind.
+        guard let tool = command == "rows" ? .read : AgentTool(rawValue: command) else { throw UsageError(message: "Unknown command \"\(command)\".") }
 
         func need(_ count: Int, _ what: String) throws {
             guard rest.count >= count else { throw UsageError(message: "\(command) needs \(what).") }
@@ -160,12 +164,14 @@ final class AgentBridgeCLI {
             step.newTab = flags.contains("--new-tab") ? true : nil
         case .read:
             // (2026-12-23) `read full` means the mode: agents write it that way. An element called that is `read '"full"'`.
-            let bareMode = rest.count == 1 && values["--mode"] == nil ? AgentSnapshotMode(rawValue: rest[0]) : nil
+            let bareMode = command == "read" && rest.count == 1 && values["--mode"] == nil ? AgentSnapshotMode(rawValue: rest[0]) : nil
             step.ref = rest.isEmpty || bareMode != nil ? nil : target(rest)
-            if let bareMode {
+            if command == "rows" {
+                step.mode = .rows
+            } else if let bareMode {
                 step.mode = bareMode
             } else if let mode = values["--mode"] {
-                guard let parsedMode = AgentSnapshotMode(rawValue: mode) else { throw UsageError(message: "--mode is overview, interactive, text or full.") }
+                guard let parsedMode = AgentSnapshotMode(rawValue: mode) else { throw UsageError(message: "--mode is overview, interactive, text, full or rows.") }
                 step.mode = parsedMode
             } else if flags.contains("--full") {
                 step.mode = .full
@@ -277,10 +283,12 @@ final class AgentBridgeCLI {
     /// session, which the connection closes with `closeSessions`); ignored when a key is known.
     /// `fixedSession` (2026-12-17, MCP's `browser_script`; the command line under an Aere chat's agent): that session,
     /// used as it is (no consent, never closed here; `close` is refused). `savesPictures` false (`browser_script`): a
-    /// screenshot isn't handed back to be saved.
+    /// screenshot isn't handed back to be saved. `forScript`: a read answers with everything too (`Answer.whole`).
+    /// `quiet`: a read the person would be asked about isn't made ("").
     func run(argv: [String], files: [String: String], parent: String, client: AgentClientTokens.Entry? = nil,
              caller: AgentBridgeCaller? = nil, scriptSession: String? = nil,
-             fixedSession: (any AgentSessionHandle)? = nil, savesPictures: Bool = true) async -> Answer {
+             fixedSession: (any AgentSessionHandle)? = nil, savesPictures: Bool = true, forScript: Bool = false,
+             quiet: Bool = false) async -> Answer {
         let parsed: ParsedCommand
         do {
             parsed = try Self.parse(argv, files: files)
@@ -301,7 +309,8 @@ final class AgentBridgeCLI {
             AgentServices.shared.sessions?.closeSession(session.handle.id)
             return Answer(output: "Closed the session.", exitCode: 0)
         }
-        guard let step = parsed.step else { return Answer(output: Self.usage, exitCode: 64) }
+        guard var step = parsed.step else { return Answer(output: Self.usage, exitCode: 64) }
+        if forScript, step.tool == .read { step.whole = true }
         defer {
             if oneShot, let session = sessions.removeValue(forKey: clientID) {
                 AgentServices.shared.sessions?.closeSession(session.handle.id)
@@ -321,13 +330,21 @@ final class AgentBridgeCLI {
             }
             sessions[clientID]?.lastCallAt = Date()
             scheduleIdleCheck()
-            let result: AgentToolResult
+            if quiet, !handle.mayReadWithoutAsking(step.tab) { return Answer(output: "", exitCode: 0) }
+            var result: AgentToolResult
             switch step.tool {
             case .navigate: result = .reply(try await handle.navigate(step.url ?? "", tab: step.tab, newTab: step.newTab ?? false))
             case .tabs: result = .tabs(try await handle.tabs())
             default: result = try await handle.perform(step)
             }
             sessions[clientID]?.lastCallAt = Date()
+            var whole: String?
+            if case .snapshot(var snapshot) = result, step.whole == true {
+                whole = snapshot.whole ?? snapshot.text
+                snapshot.whole = nil
+                if parsed.json, let whole { snapshot.text = whole }
+                result = .snapshot(snapshot)
+            }
             let blocks = AgentBridgeFormat.blocks(for: result, tool: step.tool, inline: true, allowsResources: false) { $0 }
             var png: Data?
             for case .image(let data) in blocks { png = data }
@@ -346,7 +363,7 @@ final class AgentBridgeCLI {
                 let text = (try? encoder.encode(fenced)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                 return Answer(output: text, exitCode: 0, png: png)
             }
-            return Answer(output: AgentBridgeFormat.plainText(blocks), exitCode: 0, png: png)
+            return Answer(output: AgentBridgeFormat.plainText(blocks), exitCode: 0, png: png, whole: whole)
         } catch {
             let agentError = AgentBridgeFormat.agentError(error)
             let code = [.notAllowed, .agentsOff].contains(agentError.code) ? 2 : 1
