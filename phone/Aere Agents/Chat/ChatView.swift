@@ -62,6 +62,8 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                        // While it only scrolls nothing came, or it isn't laid out yet.
+                        if seen.first != nil, new.height == old.height { return }
                         // Asked here: `onChange` of the messages comes only after this.
                         let first = entries.first?.id, was = seen.first
                         seen.first = first
