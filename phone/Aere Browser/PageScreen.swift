@@ -219,6 +219,7 @@ struct FileSheet: View {
             Button("Done") { dismiss() }.buttonStyle(.ink)
         }
         .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .presentationDetents([.medium])
         .onPaper()
         .onDisappear { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }

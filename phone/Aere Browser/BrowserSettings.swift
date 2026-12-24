@@ -77,7 +77,7 @@ struct HistoryList: View {
                     }
                     .onDelete { places in
                         let urls = places.map { day.visits[$0].url }
-                        model.browser.store.forgetHistory(profile: profile, urls)
+                        model.forgetHistory(urls)
                         visits?.removeAll { urls.contains($0.url) }
                     }
                 }
@@ -92,7 +92,7 @@ struct HistoryList: View {
         .toolbar { ToolbarItem(placement: .bottomBar) { Button("Clear All", role: .destructive) { isClearing = true }.disabled(visits?.isEmpty != false) } }
         .confirmationDialog("Clear all of History?", isPresented: $isClearing, titleVisibility: .visible) {
             Button("Clear All", role: .destructive) {
-                model.browser.store.forgetHistory(profile: profile)
+                model.forgetHistory()
                 visits = []
             }
         } message: { Text("Only on this iPhone. Your Macs keep theirs.") }

@@ -17,6 +17,7 @@
 //
 //  Calls are capped (`maxCalls`), share one deadline, and run at the `userBatch` priority. Titles, hosts and ids are
 //  untrusted data in a labelled block (`AIPrompt`); nothing else about a tab is ever sent.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

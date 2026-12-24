@@ -31,7 +31,10 @@ final class BrowserFirstRun {
     }
 
     static func world(_ model: BrowserModel, keep: @escaping (String) -> Void = { _ in }) -> PhoneSpacesRun.World {
-        PhoneSpacesRun.World(look: { await model.browser.sync.look() }, bringIn: { await model.browser.sync.turnOn() }, keep: keep)
+        PhoneSpacesRun.World(look: { await model.browser.sync.look() }, own: {
+            let own = model.browser.sync.own
+            return own.isEmpty ? nil : own.words
+        }, bringIn: { await model.browser.sync.turnOn(keepsOwn: $0) }, keep: keep)
     }
 
     func finish() {
@@ -95,9 +98,24 @@ private struct SpacesPage: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        FirstRunPage(run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, press: run.press, pressOther: run.pressOther)
+        FirstRunPage(content: run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, press: run.press, pressOther: run.pressOther) { below } instead: { EmptyView() }
             .onChange(of: phase, initial: true) { _, phase in if phase == .active { run.active() } }
             .onChange(of: run.page) { _, page in if page == .done { done() } }
+    }
+
+    /// What only this phone has goes to the Macs as well, or makes room.
+    @ViewBuilder private var below: some View {
+        if let words = run.ownWords {
+            @Bindable var run = run
+            Toggle(isOn: $run.keepsOwn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep what\u{2019}s here").fontWeight(.semibold)
+                    Text(words).font(.subheadline).soft().contentTransition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: run.keepsOwn)
+            .disabled(run.isBusy)
+        }
     }
 
     private var content: FirstRunContent {

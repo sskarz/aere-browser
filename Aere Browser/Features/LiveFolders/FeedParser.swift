@@ -5,9 +5,13 @@
 //  (M14 Live Folders) RSS 2.0 / Atom parsing, off the main actor. A feed is untrusted input: the parser never
 //  loads a DTD or an external entity, refuses any entity declaration (so no entity can expand), caps the element
 //  depth, the number of items parsed and the text read, and every field that reaches the sidebar is sanitized.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML  // (the iPhone app's package is tested on Linux too)
+#endif
 
 /// The numbers every feed is held to (tests read them; nothing else changes them).
 nonisolated enum LiveFeedLimits {

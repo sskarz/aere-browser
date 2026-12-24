@@ -29,15 +29,19 @@ public final class PhoneSpacesRun {
     public struct World {
         /// What the person's Macs put into their iCloud.
         public var look: () async -> PhoneSync.Look
-        /// False: something changed meanwhile, so it has to be shown anew.
-        public var bringIn: () async -> Bool
+        /// What only this phone has pinned, in words, once `look` found something. Nil: nothing.
+        public var own: () -> String?
+        /// With what only this phone has, or without. False: something changed meanwhile, so it has to be shown anew.
+        public var bringIn: (_ keepsOwn: Bool) async -> Bool
         /// The page, over a restart.
         public var keep: (String) -> Void
         /// How long a second of waiting takes.
         public var second: Double
 
-        public init(look: @escaping () async -> PhoneSync.Look, bringIn: @escaping () async -> Bool, keep: @escaping (String) -> Void = { _ in }, second: Double = 1) {
+        public init(look: @escaping () async -> PhoneSync.Look, own: @escaping () -> String? = { nil }, bringIn: @escaping (_ keepsOwn: Bool) async -> Bool,
+                    keep: @escaping (String) -> Void = { _ in }, second: Double = 1) {
             self.look = look
+            self.own = own
             self.bringIn = bringIn
             self.keep = keep
             self.second = second
@@ -60,6 +64,10 @@ public final class PhoneSpacesRun {
     /// A button was pressed, and it isn't done yet.
     public private(set) var isBusy = false
     public private(set) var broughtIn = false
+    /// What only this phone has: the person says whether it goes to their Macs too.
+    public private(set) var own: String?
+    /// Nothing is lost unless they say so.
+    public var keepsOwn = true
     /// iCloud takes its time with them. The person can go on, and they come by themselves.
     public private(set) var takesLong = false
     /// They saw them and went on without: nobody offers them again by itself.
@@ -150,6 +158,8 @@ public final class PhoneSpacesRun {
                 if !isBusy, answer != spaces {
                     if page == .spaces, spaces != .looking { changed = Date() }
                     spaces = answer
+                    own = isFound ? world.own() : nil
+                    keepsOwn = true
                 }
                 // Sync may be turned on at the Mac while this page is open: then it changes by itself.
                 guard !isFound, page == .spaces, await wait(5) else { break }
@@ -182,7 +192,7 @@ public final class PhoneSpacesRun {
             takesLong = true
         }
         Task {
-            let isIn = await world.bringIn()
+            let isIn = await world.bringIn(keepsOwn)
             guard page == .spaces else { return }
             patience?.cancel()
             takesLong = false
@@ -193,6 +203,7 @@ public final class PhoneSpacesRun {
                 // Changed meanwhile, or another account: what is there now.
                 isBusy = false
                 spaces = .looking
+                own = nil
                 pageChanged()
             }
         }
@@ -202,6 +213,12 @@ public final class PhoneSpacesRun {
 
     /// The app is called that on the Home Screen.
     public static let app = "Aere Browser"
+
+    /// Under the switch for what only this phone has.
+    public var ownWords: String? {
+        guard let own, isFound, !takesLong else { return nil }
+        return keepsOwn ? "Your Macs get \(own) from this iPhone." : "This iPhone loses \(own). Open tabs stay."
+    }
 
     public var words: Words {
         let empty = "A Mac, and empty outlines where the Spaces will be", end = part == .whole ? "Start Browsing" : "Done"

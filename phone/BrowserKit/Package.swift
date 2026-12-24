@@ -16,8 +16,10 @@ let macSettings: [SwiftSetting] = [
 ]
 
 #if os(Linux)
-/// What talks to a server or to iCloud.
-let onlyApple = ["Mac/CloudKitSyncTransport.swift", "Mac/SearchSuggestionRequest.swift", "Mac/StatelessSession.swift"]
+/// What talks to a server or to iCloud, or needs Apple's model.
+let onlyApple = ["Mac/CloudKitSyncTransport.swift", "Mac/SearchSuggestionRequest.swift", "Mac/StatelessSession.swift", "Mac/FeedFetcher.swift", "Mac/GitHubSource.swift", "Mac/GitHubPullFetcher.swift",
+                 "Mac/AIEngine.swift", "Mac/AITypes.swift", "Mac/AITokenBudget.swift", "Mac/AppleFoundationEngine.swift", "Mac/TidyTabsPlanner.swift", "Mac/TidyTabsModel.swift",
+                 "Mac/TidyClustering.swift", "Mac/VectorMath.swift"]
 #else
 let onlyApple: [String] = []
 #endif

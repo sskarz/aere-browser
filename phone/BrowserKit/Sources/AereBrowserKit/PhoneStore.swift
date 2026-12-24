@@ -193,6 +193,50 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         }
     }
 
+    // MARK: Where pages were
+
+    private struct Place: Codable {
+        var address: String
+        /// Whose sign-ins it was loaded with.
+        var website: UUID
+        var state: Data
+    }
+
+    /// Files of their own, and in no backup: WebKit puts what was typed into forms there too.
+    private var places: URL { file.deletingLastPathComponent().appending(path: "Places", directoryHint: .isDirectory) }
+    private func placeFile(_ tab: UUID) -> URL { places.appending(path: tab.uuidString, directoryHint: .notDirectory) }
+
+    /// How far a tab was scrolled and what is behind Back, as WebKit says it. Nil forgets it.
+    public func keepPlace(of tab: UUID, _ state: Data?, at address: URL?, website: UUID) {
+        guard let state, let address, let data = try? PropertyListEncoder().encode(Place(address: address.absoluteString, website: website, state: state)) else { return forgetPlace(of: tab) }
+        queue.async { [self] in
+            if !FileManager.default.fileExists(atPath: places.path) {
+                var folder = places, values = URLResourceValues()
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                values.isExcludedFromBackup = true
+                try? folder.setResourceValues(values)
+            }
+            try? data.write(to: placeFile(tab), options: .atomic)
+        }
+    }
+
+    /// Only if the tab is still at that address, with the same sign-ins.
+    public func place(of tab: UUID, at address: URL?, website: UUID) -> Data? {
+        let data = queue.sync { try? Data(contentsOf: placeFile(tab)) }
+        guard let place = data.flatMap({ try? PropertyListDecoder().decode(Place.self, from: $0) }), place.address == address?.absoluteString, place.website == website else { return nil }
+        return place.state
+    }
+
+    public func forgetPlace(of tab: UUID) { queue.async { [self] in try? FileManager.default.removeItem(at: placeFile(tab)) } }
+
+    /// Those of tabs that are gone.
+    public func forgetPlaces(but tabs: Set<UUID>) {
+        let kept = Set(tabs.map(\.uuidString))
+        queue.async { [self] in
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: places.path)) ?? [] where !kept.contains(name) { try? FileManager.default.removeItem(at: places.appending(path: name)) }
+        }
+    }
+
     // MARK: History
 
     /// As it reads after a round through the file, so that what is shown can be deleted.
@@ -255,7 +299,9 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     /// `urls`: nil is all of it.
     public func forgetHistory(profile: UUID, _ urls: [URL]? = nil) {
         write { db in
-            guard let urls else { return try db.run("DELETE FROM history WHERE profile_id = ?", [.uuid(profile)]) }
+            guard let urls else {
+                return try db.run("DELETE FROM history WHERE profile_id = ?", [.uuid(profile)])
+            }
             try db.transaction { for url in urls { try db.run("DELETE FROM history WHERE profile_id = ? AND url = ?", [.uuid(profile), .text(Self.key(url))]) } }
         }
     }

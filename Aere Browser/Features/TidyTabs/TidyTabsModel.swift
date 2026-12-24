@@ -13,6 +13,7 @@
 //    • a plan is validated before use: exact shape, no unknown or duplicate id, every id present, names 1–24 characters
 //      and unique (case-insensitive), groups of at least two, and a response that would dissolve every existing group
 //      is refused.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation

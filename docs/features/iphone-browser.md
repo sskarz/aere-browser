@@ -12,7 +12,8 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | Screen | What |
 |---|---|
 | A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's letter on its Space's color), the address, and "…" with Back, Forward, Reload, Share, Copy Address, Pin. Reading down leaves only the site's name, turning around brings the bar back |
-| Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Last row: the Space (a press has all Spaces, History and Settings), the other Spaces, New Tab |
+| Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Today can have folders. Last row: the Space (a press has all Spaces, Sort Tabs, New Feed Folder, History and Settings), the other Spaces, New Tab |
+| New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchScreen`) | Over the page: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
@@ -22,7 +23,10 @@ On an open iPhone Duo, and on a large iPhone on its side, the page has the whole
 **As little around the page as possible** (asked for on 2026-12-23): no frame, no margin, no word that says what is plain to see, nothing that stands there for what is needed once
 a day. What is new goes into "…" or the Space's menu first, not into the bar.
 
-Not there yet: the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
+**Three kinds of folders, as on the Mac:** in Pinned, which syncs; in Today, which holds tabs that are open and goes with its last one (made by hand, or by Sort Tabs);
+and a feed folder, which fills itself with what a site or a repository has new.
+
+Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
 "Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.
 On a real iPhone its App ID `com.sanskarthapa.Aere-Browser-iPhone` first has to get iCloud, with the Mac's container, and Push Notifications.
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
@@ -30,7 +34,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 ## Rules
 
 - **A phone never starts the copy in iCloud.** A Mac does (`PhoneSync.look`), the phone joins it and keeps what it had beside it (`SyncJoin`,
-  `keepBoth`). Its own untouched "Home" goes.
+  `keepBoth`). Its own untouched "Home" goes. Who has pins, folders or Spaces only on the phone is told which ones go to the Macs, and can leave them out (`turnOn(keepsOwn:)`): the Apple Account may be another one now.
 - **Something lost on the phone is never a deletion on a Mac.** The sidebar and sync's records are written together, in one transaction
   (`PhoneStore.keep`). If either can't be read, both are forgotten on the disk too, and the phone joins again.
 - **Today, History and sign-ins stay on the phone.** What a Mac deletes while it is open here goes on in Today.
@@ -38,7 +42,13 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   changes of one tab meet: the Mac's own files, by link.
 - **Each profile has its own website data** (`WKWebsiteDataStore(forIdentifier:)`), and search offers only the tabs and History of the profile
   the person is in.
-- **Another app opens only after a press and a question** (`PhonePageRules.answer`), and after one no that site doesn't ask again. A link to
+- **Sorting is Apple's model on the phone** (`PhoneSorter`): the Mac's planner, prompts and checks (`TidyTabsPlanner`), fed with titles, hosts and the names of their folders and nothing else. It starts only
+  with a press, isn't offered on an iPhone without Apple Intelligence, and what it says is applied only if nothing in Today moved meanwhile. It moves
+  tabs, never closes one, and Undo puts all of them back (`PhoneSort`). The new folders stay closed, except the one with the page on screen. The Mac's first step for long lists, sorting by meaning,
+  needs a second model that the phone app doesn't have.
+- **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
+  again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
+- **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), and after one no that site doesn't ask again. A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
@@ -67,7 +77,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
          └─ PhoneSync ─ SyncLedger, SyncJoin (the Mac's) ─ CloudKitSyncTransport (the Mac's)
 
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
-- Six pages are kept ready. One that isn't keeps its place (`interactionState`).
+- Six pages are kept ready, and with them the ones that opened them: a window to sign in with has to find its opener. Every other one keeps its place, how far
+  it was scrolled and what is behind Back (`interactionState`), in files of their own (`Places`, in no backup: what was typed into forms is in there too), so also when iOS ends the app. Deleting History deletes these too. What a form led to is loaded again, never sent again.
+- A file that arrived stays in `Arrived` in the app's own folder until its sheet was closed. Files show one after the other, when nothing else is in front.
 - Sync asks when the app comes to the front and every five minutes; a push only makes it sooner.
 
 ## Code
@@ -79,8 +91,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 | Everything else (builds on Linux) | `phone/BrowserKit/Sources/AereBrowserKit/` |
 | The Mac's own files | relative links in `phone/BrowserKit/Sources/AereBrowserKit/Mac/`, never copies |
 
-A shared Mac file says so in its header. It may import only Foundation (`CloudKitSyncTransport` and what asks a server: what both systems
-have), and nothing of the Mac app that isn't linked too.
+A shared Mac file says so in its header. It may import only what both systems have, and use nothing of the Mac app that isn't linked too. What
+the few names stand for that aren't linked (the Mac's `AIService`, for one) is at the end of `PhoneSorter.swift`. Files that need Apple's model or a server are left out on Linux
+(`onlyApple` in Package.swift).
 
 ## Tests
 
@@ -88,4 +101,8 @@ have), and nothing of the Mac app that isn't linked too.
     xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' build
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
-com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`.
+com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
+`folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.
+
+Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
+simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. What is practiced with has a folder of its own on the phone.

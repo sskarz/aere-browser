@@ -156,7 +156,7 @@ struct SidebarTests {
 @MainActor struct SearchTests {
     private func browser() -> PhoneBrowser {
         let defaults = UserDefaults(suiteName: "aere-search-tests-\(UUID().uuidString)")!
-        return PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "iPhone", machine: "m", defaults: defaults)
+        return PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "iPhone", machine: { "m" }, defaults: defaults)
     }
 
     @Test func aSearchIsFirst() async {
@@ -186,6 +186,13 @@ struct SidebarTests {
         #expect(await browser.rows(for: "docs.example.com").first?.action == .show(id))
         // The one on screen isn't offered.
         #expect(await browser.rows(for: "other").contains { $0.kind == .tab } == false)
+    }
+
+    @Test func aSectionOfAnOpenPageIsStillGoneTo() async {
+        let browser = browser()
+        let id = browser.change { $0.open(url("https://a.example.com/long"), behind: true) }
+        #expect(await browser.rows(for: "a.example.com/long").first?.action == .show(id))
+        #expect(await browser.rows(for: "a.example.com/long#end").first?.action == .open(url("https://a.example.com/long#end")))
     }
 
     @Test func anotherProfilesPagesStayThere() async {
@@ -232,7 +239,7 @@ struct SidebarTests {
 
     @Test func theEngineIsKept() {
         let defaults = UserDefaults(suiteName: "aere-search-tests-\(UUID().uuidString)")!
-        func make() -> PhoneBrowser { PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "", machine: "", defaults: defaults) }
+        func make() -> PhoneBrowser { PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "", machine: { "" }, defaults: defaults) }
         let browser = make()
         browser.engineID = "duckDuckGo"
         browser.suggests = false
@@ -278,6 +285,33 @@ struct PageRulesTests {
         #expect(PhonePageRules.letter(for: url("http://localhost:3000/")) == "L")
         #expect(PhonePageRules.letter(for: nil, title: "music") == "M")
         #expect(PhonePageRules.letter(for: nil) == "\u{2022}")
+    }
+
+    /// WebKit names a bare address with a slash in its errors.
+    @Test func plainHttpAlsoWithWebKitsSlash() {
+        SchemelessAddresses.note(url("https://plain.example"))
+        SchemelessAddresses.note(url("https://plain.example?q=1"))
+        for asked in ["https://plain.example", "https://plain.example/", "https://plain.example/?q=1"] {
+            #expect(PhonePageRules.plainAddress(for: url(asked), code: NSURLErrorCannotConnectToHost)?.scheme == "http")
+        }
+        let typed = PhonePageRules.typed("Loud.Example.com")
+        #expect(typed == url("https://loud.example.com"))
+        #expect(PhonePageRules.plainAddress(for: url("https://loud.example.com/"), code: NSURLErrorCannotConnectToHost) == url("http://loud.example.com/"))
+        #expect(PhonePageRules.plainAddress(for: url("https://plain.example/other"), code: NSURLErrorCannotConnectToHost) == nil)
+    }
+
+    @Test func placesOfTabs() async {
+        let store = PhoneStore(folder: nil), one = UUID(), two = UUID(), page = url("https://a.example/b"), website = UUID()
+        store.keepPlace(of: one, Data("one".utf8), at: page, website: website)
+        store.keepPlace(of: two, Data("two".utf8), at: page, website: website)
+        #expect(store.place(of: one, at: page, website: website) == Data("one".utf8))
+        #expect(store.place(of: one, at: url("https://a.example/c"), website: website) == nil, "it went somewhere else since")
+        #expect(store.place(of: one, at: page, website: UUID()) == nil, "another profile's sign-ins")
+        store.forgetPlaces(but: [two])
+        #expect(store.place(of: one, at: page, website: website) == nil)
+        #expect(store.place(of: two, at: page, website: website) != nil)
+        store.keepPlace(of: two, nil, at: page, website: website)
+        #expect(store.place(of: two, at: page, website: website) == nil)
     }
 
     @Test func problemsInWords() {

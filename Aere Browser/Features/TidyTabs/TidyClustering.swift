@@ -6,6 +6,7 @@
 //  over cosine similarity of mean-centred vectors (centring removes what every title has in common, which the mean-pooled
 //  contextual vectors are dominated by). Pure and nonisolated; cost is O(n^2) similarities and O(n^3) merges worst case,
 //  fine for the 400-tab cap (a few ms).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation
