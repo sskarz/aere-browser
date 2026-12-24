@@ -54,7 +54,7 @@ extension AgentPaneE2ETests {
     final class Pipes { var all: [PairedPipe] = [] }
 
     /// A project with its coordinator on "the other Mac", sharing switched on.
-    private func machinesRig() async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
+    func machinesRig() async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
         let rig = paneRig()
         rig.launcher.claudeKeepsSessions()
         paneUseProjectChatFolder()
@@ -598,7 +598,14 @@ extension AgentPaneE2ETests {
 
     private var authorizedKeys: String { (try? String(contentsOf: RemoteSetupHost.file, encoding: .utf8)) ?? "" }
 
-    /// Both halves, from "Set Up This Mac" to the projects in the sidebar.
+    /// Types `text` where an address goes, and presses Connect.
+    private func join(_ guide: RemoteJoinGuide, with text: String) throws {
+        let sheet = try XCTUnwrap(guide.view.window)
+        try XCTUnwrap(driver.findView(identifier: "aere.guide.join.address", in: sheet) as? NSTextField).stringValue = text
+        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.connect", in: sheet))
+    }
+
+    /// Both halves of a setup link, as Macs with an older Aere and the iPhone use it.
     func testTheGuideConnectsTwoMacs() async throws {
         let (_, controller, window, _, _, _) = try await machinesRig()
         RemoteHost.shared.setSharing(false)
@@ -630,13 +637,11 @@ extension AgentPaneE2ETests {
         RemoteJoinGuide.show(in: window)
         let guide = try XCTUnwrap(RemoteJoinGuide.shown)
         let guideWindow = try XCTUnwrap(guide.view.window)
-        saveSnapshot(window: guideWindow, "machines-guide-join-ask")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.home", in: guideWindow))
-        XCTAssertEqual(guide.page, .other)
-        guide.take("hello")
+        XCTAssertEqual(guide.page, .pick)
+        try join(guide, with: "two words")
         XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.problem", in: guideWindow), "it says what is wrong and stays")
-        saveSnapshot(window: guideWindow, "machines-guide-join-other")
-        guide.take("Here it is:\n" + link.text)
+        saveSnapshot(window: guideWindow, "machines-guide-join-pick")
+        try join(guide, with: "Here it is: " + link.text)
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && guide.link?.state == .waiting(code: RemoteHost.shared.asking?.code ?? "") }
         let asking = try XCTUnwrap(RemoteHost.shared.asking)
         XCTAssertTrue(asking.usedSetupLink)
@@ -669,20 +674,19 @@ extension AgentPaneE2ETests {
         // Asking again can't work without a key: the guide is offered at once.
         _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(machine.id)?.state == .trouble(.removed) }
         XCTAssertEqual(RemoteMachines.shared.link(machine.id)?.state, .trouble(.removed))
-        XCTAssertEqual(RemoteTroubleText(.removed, name: "Mac mini", usesOwnKey: machine.ownKey != nil).help, .guide)
+        XCTAssertEqual(RemoteTroubleText(.removed, name: "Mac mini", usesOwnKey: machine.ownKey != nil).help, .connect)
 
         // The same link once more: that Mac has thrown its key away.
         RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "me@mini: Permission denied (publickey).") }
         RemoteJoinGuide.show(in: window)
         let again = try XCTUnwrap(RemoteJoinGuide.shown), againWindow = try XCTUnwrap(again.view.window)
-        again.pick(.home)
-        again.take(link.text)
+        try join(again, with: link.text)
         _ = await waitUntil(timeout: 5) { again.page == .trouble(.keyRefused) }
         XCTAssertEqual(again.page, .trouble(.keyRefused))
         XCTAssertEqual((driver.findView(identifier: "aere.guide.join.problem", in: againWindow) as? NSTextField)?.stringValue, "This link doesn\u{2019}t work any more")
         saveSnapshot(window: againWindow, "machines-guide-join-used")
         XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.other", in: againWindow))
-        XCTAssertEqual(again.page, .other, "ready for the new one")
+        XCTAssertEqual(again.page, .pick, "ready for the new one")
     }
 
     func testLeavingTheGuideLeavesNothingBehind() async throws {
@@ -690,15 +694,9 @@ extension AgentPaneE2ETests {
         guard case .success(let link) = await RemoteSetupHost.shared.makeLink(tailscale: []) else { return XCTFail("no link") }
         RemoteJoinGuide.show(in: window)
         let guide = try XCTUnwrap(RemoteJoinGuide.shown)
-        // For anywhere, a link that only works at home is said before it is used.
-        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: nil, tailscale: .on(["book.tail1.ts.net"]))
-        guide.pick(.away)
-        _ = await waitUntil(timeout: 5) { guide.page == .other }
-        guide.take(link.text)
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: nil, tailscale: .missing)
         let guideWindow = try XCTUnwrap(guide.view.window)
-        XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.homeOnly", in: guideWindow))
-        XCTAssertNil(guide.link)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.homeOnly", in: guideWindow))
+        try join(guide, with: link.text)
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
         XCTAssertNotNil(RemoteHost.shared.asking)
         XCTAssertTrue(driver.pressElement(identifier: "aere.guide.join.close", in: guideWindow))
@@ -729,8 +727,7 @@ extension AgentPaneE2ETests {
         guard case .success(let link) = await RemoteSetupHost.shared.makeLink(tailscale: []) else { return XCTFail("no link") }
         RemoteJoinGuide.show(in: window)
         let guide = try XCTUnwrap(RemoteJoinGuide.shown)
-        guide.pick(.home)
-        guide.take(link.text)
+        try join(guide, with: link.text)
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
         let asking = try XCTUnwrap(RemoteHost.shared.asking)
         RemoteSetupHost.shared.withdrawLink()
@@ -746,19 +743,23 @@ extension AgentPaneE2ETests {
         let (machine, link) = try await addMachine()
         let page = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
         XCTAssertEqual(page.machineRows.map(\.name), ["Mac mini"])
-        XCTAssertEqual(page.machineRows.first?.notes.first?.stringValue, "Connected. mini")
-        XCTAssertEqual(page.deviceRows.count, 1)
-        page.rowSet.toggles["aere.settings.machines.keepWorking"]?.performClick(nil)
+        XCTAssertEqual(page.machineRows.first?.notes.first?.stringValue, "Connected. 1 project")
+        XCTAssertEqual(page.deviceRows.count, 0, "one connected both ways is there once")
+        page.rowSet.toggles["aere.settings.machines.reach"]?.performClick(nil)
         XCTAssertTrue(KeepWorking.shared.isOn)
-        page.rowSet.toggles["aere.settings.machines.keepWorking"]?.performClick(nil)
+        page.rowSet.toggles["aere.settings.machines.reach"]?.performClick(nil)
         XCTAssertFalse(KeepWorking.shared.isOn)
+        func press(_ id: String) throws {
+            let menu = try XCTUnwrap(page.menu(machine.id, at: nil)), item = try XCTUnwrap(menu.items.first { $0.identifier?.rawValue == id }, id)
+            menu.performActionForItem(at: menu.index(of: item))
+        }
         XCTAssertTrue(RemotePages.shared.isOn, "on until it is switched off")
-        page.rowSet.toggles["aere.settings.machines.pages"]?.performClick(nil)
+        try press("aere.menu.machine.pages")
         XCTAssertFalse(RemotePages.shared.isOn)
-        page.rowSet.toggles["aere.settings.machines.pages"]?.performClick(nil)
+        try press("aere.menu.machine.pages")
         XCTAssertTrue(RemotePages.shared.isOn)
-        page.rowSet.toggles["aere.settings.machines.shares"]?.performClick(nil)
-        XCTAssertFalse(RemoteHost.shared.isSharing)
+        XCTAssertEqual(ItemMenuRule.problems(in: try XCTUnwrap(page.menu(machine.id, at: nil)), needs: [.rename, .delete]), [])
+        RemoteHost.shared.setSharing(false)
         _ = await waitUntil(timeout: 5) { link.state == .trouble(.sharingOff) }
         XCTAssertTrue(page.machineRows.first?.notes.first?.stringValue.contains("doesn\u{2019}t open its projects") ?? false)
         RemoteSettings.testName = "Studio"
@@ -768,11 +769,12 @@ extension AgentPaneE2ETests {
         RemoteMachines.shared.remove(machine.id)
         XCTAssertEqual(page.machineRows.count, 0)
         XCTAssertNil(RemoteMachines.shared.link(machine.id))
-        // The guide is there with agents off too.
-        XCTAssertEqual(page.addRow.notes.first?.stringValue, "A guide shows what you need. No Aere account.")
+        // With agents off the page says so and turns them on.
         AereSettings.shared.setAgentsEnabled(false)
         page.refresh()
-        XCTAssertEqual(page.rowSet.buttons["aere.settings.machines.add"]?.isEnabled, true)
+        XCTAssertEqual(page.lookingRow.name, "AI agents are off")
+        (page.lookingRow.controls.first as? NSButton)?.performClick(nil)
+        XCTAssertTrue(AereSettings.shared.agentsEnabled)
     }
 
     /// A new Aere has agents off: the guide says that connecting turns them on, and only connecting does.
@@ -791,9 +793,8 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(guideWindow.preventsApplicationTerminationWhenModal, "Aere can quit with the guide open")
         XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.agentsOff", in: guideWindow))
         saveSnapshot(window: guideWindow, "machines-guide-join-agents-off")
-        guide.pick(.home)
         XCTAssertFalse(AereSettings.shared.agentsEnabled, "looking changes nothing")
-        guide.take(link.text)
+        try join(guide, with: link.text)
         _ = await waitUntil(timeout: 5) { AereSettings.shared.agentsEnabled }
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
     }
@@ -913,9 +914,9 @@ extension AgentPaneE2ETests {
         AgentGrantPresenter.answerTimeout = timeout
 
         let settings = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
-        let menu = try XCTUnwrap(settings.machineSet.menus["aere.settings.machines.browser.0"])
         func choose(_ use: RemoteGuests.Use) throws {
-            let items = menu.menuProvider?().items ?? []
+            let uses = settings.menu(machine.id, at: nil)?.items.first { $0.identifier?.rawValue == "aere.menu.machine.browser" }?.submenu
+            let items = uses?.items ?? []
             let item = try XCTUnwrap(items.first { $0.title == use.title }, "\(items.map(\.title))")
             _ = (item.target as? NSObject)?.perform(try XCTUnwrap(item.action), with: item)
             XCTAssertEqual(RemoteGuests.shared.use(of: machine.id), use)

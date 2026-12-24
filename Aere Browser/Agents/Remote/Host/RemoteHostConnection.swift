@@ -26,6 +26,12 @@ final class RemoteHostConnection {
     private(set) var offersBrowser = false
     private(set) var lastHeard = Date()
 
+    /// The direct line it came on (`RemoteDirectCenter`). Nil: over SSH.
+    private(set) weak var line: RemoteDirectLine?
+    let isDirect: Bool
+    /// Its handshake was counted (`RemoteHost.mayTry`), so the person may be asked about it.
+    var isCounted = false
+
     private weak var host: RemoteHost?
     private let sendLine: (Data) -> Void
     private let close: () -> Void
@@ -40,8 +46,11 @@ final class RemoteHostConnection {
     /// The sites of this Mac that are open there.
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
-    init(host: RemoteHost, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
+    init(host: RemoteHost, line: RemoteDirectLine? = nil, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
         self.host = host
+        self.line = line
+        isDirect = line != nil
+        let binding = line?.binding
         sendLine = send
         self.close = close
         Task { @MainActor [weak self] in
@@ -49,7 +58,7 @@ final class RemoteHostConnection {
             guard let self, !self.isEnded else { return }
             guard let identity else { return self.refuse(.tryLater) }
             self.identity = identity
-            self.handshake = RemoteHostHandshake(identity: identity, name: RemoteMac.name)
+            self.handshake = RemoteHostHandshake(identity: identity, name: RemoteMac.name, binding: binding)
             let lines = self.early
             self.early = []
             lines.forEach(self.receive)
@@ -76,7 +85,13 @@ final class RemoteHostConnection {
             if early.count < 4 { early.append(line) }
             return
         }
-        guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line), let step = handshake?.receive(greeting) else { return }
+        guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
+        // Before this Mac says its name: nobody it doesn't know gets that far while its page isn't open.
+        if isDirect, case .hello(_, _, let id, _, _, _) = greeting, let host {
+            guard host.mayAsk(id, on: self.line) else { return refuse(.notLooking) }
+            guard host.mayTry(id, on: self) else { return refuse(.tryLater) }
+        }
+        guard let step = handshake?.receive(greeting) else { return }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)
@@ -87,6 +102,23 @@ final class RemoteHostConnection {
     private func take(_ request: RemoteRequest) {
         switch request {
         case .ping: send(.pong)
+        case .mutual(let about):
+            guard isDirect, !isPhone, let device else { return }
+            host?.isMutual(device, about: about)
+        case .forgetMe:
+            // One that is connected directly may have come over SSH this time.
+            guard let device, let host, isDirect || host.devices.contains(where: { $0.id == device && $0.isDirect == true }) else { return }
+            if host.unconfirmed?.connection === self { host.leaves(self, isSaid: true) } else { host.remove(device) }
+        case .askAgain:
+            guard isDirect, !isPhone, let device else { return }
+            host?.askAgain(device, on: self)
+        case .folders(let id, let path):
+            // A phone makes no projects.
+            guard !isPhone, id.count <= 100 else { return }
+            Task { @MainActor [weak self] in
+                let folders = await RemoteHostProjects.folders(path)
+                self?.send(.folders(id: id, folders))
+            }
         case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
@@ -122,14 +154,17 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
-        case .send, .answer, .card, .move, .register, .alerts, .tryAlert:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .alerts, .tryAlert:
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
             let earlier = host.work[device], isPhone = isPhone
             host.work[device] = Task { @MainActor [weak self] in
                 await earlier?.value
-                guard host.isStillAllowed(device) else { return }
+                guard host.isStillAllowed(device) else {
+                    self?.send(.done(id: id, problem: "That Mac doesn\u{2019}t let this one in any more."))
+                    return
+                }
                 // Sent twice while the first was still on its way.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
                 let problem = await RemoteHostActions.perform(request, device: device, isPhone: isPhone)
@@ -152,9 +187,10 @@ final class RemoteHostConnection {
         isWaiting = false
         self.device = device
         self.isPhone = isPhone
+        if let line { RemoteDirectCenter.shared.isKnown(line, as: device) }
         sendLine(RemoteWire.line(RemoteGreeting.welcome(app: RemoteMac.appVersion)))
         show(RemoteHostChats.projects())
-        if isPhone { offerAlerts() }
+        if isPhone { offerAlerts() } else { Task { await RemoteHostProjects.lookForAgents() } }
         host?.followPullStates()
     }
 
@@ -210,11 +246,14 @@ final class RemoteHostConnection {
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
         var light = projects
         light.opensPorts = nil
+        light.agents = nil
+        light.chats = nil
+        light.about = nil
         for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }
         send(.projects(light))
     }
 }
 
 extension RemoteHost {
-    func isStillAllowed(_ device: String) -> Bool { isSharing && devices.contains { $0.id == device } }
+    func isStillAllowed(_ device: String) -> Bool { (isSharing || unconfirmed?.device == device) && devices.contains { $0.id == device } }
 }

@@ -2,8 +2,8 @@
 //  RemoteHostChats.swift
 //  Aere Browser
 //
-//  (Your Machines, step 1, 2026-12-22) What a device sees of this Mac: its projects with their threads, and one chat. Only
-//  projects: chats outside them, archived projects and anything being deleted stay here.
+//  (Your Machines, step 1, 2026-12-22) What a device sees of this Mac: its projects with their threads, its chats outside
+//  projects, and one chat. Archived projects, private windows and anything being deleted stay here.
 //
 
 import AereAgentKit
@@ -27,7 +27,48 @@ enum RemoteHostChats {
                                  profile: profiles.count > 1 ? profiles.first { $0.id == project.profileID }?.name : nil,
                                  needsYou: ProjectSpaces.inboxCount(in: project.id), coordinator: coordinator(of: project),
                                  threads: rows.map(RemoteOut.thread))
-        }, opensPorts: true)
+        }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
+           about: RemoteDirectCenter.shared.about, chats: plain())
+    }
+
+    static let maxChats = 20
+
+    /// The chats outside projects: those that are open here, then those that were lately.
+    private static func plain() -> [RemoteThread] {
+        let live = ProjectSpaces.allChats.filter(isShownPlain)
+        let open = live.map { chat in
+            let status = ProjectSpaces.status(of: chat)
+            var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
+                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
+                                   question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
+            if chat.hasUnseenFinish { row.isUnseen = true }
+            return row
+        }
+        let rest = asleep().map { saved in
+            let name = AereAgent(kind: saved.kind).displayName
+            return RemoteThread(id: saved.wireKey, title: saved.title ?? name, agent: saved.kind.rawValue, agentName: name, since: saved.savedAt)
+        }
+        return Array((open.sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) } + rest).prefix(maxChats))
+    }
+
+    private static func isShownPlain(_ chat: AgentPaneChat) -> Bool {
+        chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed && ProjectSpaces.controller(of: chat)?.browser?.isIncognito != true
+    }
+
+    private static func asleep() -> [AgentPaneLastChat] {
+        let open = Set(ProjectSpaces.allChats.compactMap { $0.agentSessionID ?? $0.resume?.id }), closed = Set(AgentPaneClosedChats.load())
+        return AgentPaneRecentChats.load().filter { saved in
+            saved.spaceID == nil && !open.contains(saved.sessionID) && !closed.contains(saved.sessionID) && !ProjectDeletion.isHidden(saved)
+                && !AgentChatRemoval.isGone(saved.sessionID, kind: saved.kind)
+        }
+    }
+
+    private static func group(_ kind: AgentPaneChatStatus.Kind) -> String {
+        switch kind {
+        case .needsYou, .failed: "needsYou"
+        case .working, .starting, .waiting: "working"
+        default: "idle"
+        }
     }
 
     /// The rows another Mac gets, in the order of the panel's groups.
@@ -43,13 +84,8 @@ enum RemoteHostChats {
             // The box nobody wrote in yet is this Mac's own.
             guard !chat.isNewCoordinatorBox else { return nil }
             let status = ProjectSpaces.status(of: chat)
-            let group = switch status.kind {
-            case .needsYou, .failed: "needsYou"
-            case .working, .starting, .waiting: "working"
-            default: "idle"
-            }
             return RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue,
-                                agentName: chat.choice.displayName, group: group, line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
+                                agentName: chat.choice.displayName, group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
                                 question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
         }
         return ProjectChatStore.coordinatorRecord(in: project.id).map { record in
@@ -62,15 +98,19 @@ enum RemoteHostChats {
     enum Found {
         case live(AgentPaneChat)
         case saved(ProjectChatRecord)
+        /// Outside projects, and not open here now. Its messages are with its agent.
+        case asleep(AgentPaneLastChat)
     }
 
     static func find(_ key: UUID) -> Found? {
         guard !ProjectDeletion.isHidden(thread: key) else { return nil }
         if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) {
-            guard let project = chat.projectSpaceID, isOpen(project), !chat.isNewCoordinatorBox else { return nil }
+            guard let project = chat.projectSpaceID else { return isShownPlain(chat) ? .live(chat) : nil }
+            guard isOpen(project), !chat.isNewCoordinatorBox else { return nil }
             return .live(chat)
         }
-        guard let record = ProjectChatStore.record(key), isOpen(record.projectID) else { return nil }
+        guard let record = ProjectChatStore.record(key) else { return asleep().first { $0.wireKey == key }.map(Found.asleep) }
+        guard isOpen(record.projectID) else { return nil }
         return .saved(record)
     }
 
@@ -80,8 +120,7 @@ enum RemoteHostChats {
     static func chat(_ key: UUID) -> RemoteChat? {
         switch find(key) {
         case .live(let chat):
-            guard let project = chat.projectSpaceID else { return nil }
-            return RemoteChat(id: key, project: project, revision: 1, state: state(of: chat), entries: chat.entries.map(RemoteOut.entry),
+            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: chat.entries.map(RemoteOut.entry),
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
             let entries = ProjectChatStore.kinds(record.entries).enumerated().map { index, saved in
@@ -95,6 +134,12 @@ enum RemoteHostChats {
                                         line: record.resolved ? ProjectThreadsModel.resolvedLine(record.resolvedNote) : "Asleep · a message wakes it")
             if record.isUnseen == true { state.isUnseen = true }
             return RemoteChat(id: key, project: record.projectID, revision: 1, state: state, entries: entries).fitted()
+        case .asleep(let saved):
+            let agentName = AereAgent(kind: saved.kind).displayName
+            let state = RemoteChatState(title: saved.title ?? agentName, agent: saved.kind.rawValue, agentName: agentName, status: RemoteOut.status(.resting),
+                                        line: "Asleep \u{00B7} a message wakes it")
+            return RemoteChat(id: key, project: RemoteWire.noProject, revision: 1, state: state,
+                              entries: [RemoteEntry(id: 0, kind: "notice", text: "What was said here comes back when you write to it.")])
         case nil: return nil
         }
     }

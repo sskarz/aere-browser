@@ -1580,6 +1580,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let card = mediaCard(displayed: Set(displayedItemIDs)) else {
             mediaItemID = nil
             if !controls.isHidden {
+                rootView.sidebar.willHide(controls)
                 controls.isHidden = true
                 rootView.sidebar.needsLayout = true
             }

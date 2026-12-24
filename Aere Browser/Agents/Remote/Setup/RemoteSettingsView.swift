@@ -2,15 +2,18 @@
 //  RemoteSettingsView.swift
 //  Aere Browser
 //
-//  (Your Machines, step 1, 2026-12-22) Settings ▸ Your Machines (`aere.settings.page.machines`).
-//    `aere.settings.machines.machine.<n>`, `.options.<n>`     a Mac whose projects open here, and its menu
-//    `aere.settings.machines.browser.<n>`                     whether its agents may use this Mac's browser
-//    `aere.settings.machines.add`                             "Add a Machine…": the setup guide
-//    `aere.settings.machines.pages`                           "Open their pages here", once there is a machine
-//    `aere.settings.machines.setUp`                           "Set Up This Mac…": the guide's other half
-//    `aere.settings.machines.keepWorking`, `.shares`, `.awake`  the switches of this Mac
-//    `aere.settings.machines.asking`, `.allow`, `.deny`       a Mac that is asking now
-//    `aere.settings.machines.device.<n>`, `.remove.<n>`       the devices that were allowed
+//  (Your Machines, step 1, 2026-12-22; one simple way since 2026-12-23) Settings ▸ Your Machines (`aere.settings.page.machines`). The
+//  same page on both Macs is the whole setup: while it is open they see each other (`RemoteNearbyFinder`), Connect on one and Allow on
+//  both connects them both ways (`RemotePairing`). There is nothing to choose and nothing to look up.
+//    `aere.settings.machines.this`                            this Mac, and the moving picture's row
+//    `aere.settings.machines.reach`                           "Stay reachable"
+//    `aere.settings.machines.pairing` …                       the question with the digits (RemotePairingView.swift)
+//    `aere.settings.machines.problem`, `.help`                why the last try didn't work, and what helps
+//    `aere.settings.machines.machine.<n>`, `.options.<n>`     a machine that is connected, and its menu
+//    `aere.settings.machines.found.<n>`, `.connect.<n>`       one that was found
+//    `aere.settings.machines.looking`                         nothing found yet, or why nothing can be
+//    `aere.settings.machines.notThere`                        "It Doesn't Show Up…": what to check; `.tailscale`, `.address`, `.phone`
+//    `aere.settings.machines.device.<n>`, `.remove.<n>`       a device that only opens this Mac: an iPhone, or one connected over SSH
 //
 
 import AereAgentKit
@@ -18,76 +21,50 @@ import AppKit
 
 final class RemoteSettingsView: SettingsFormView {
     let rowSet = SettingsRowSet()
-    private var machinesGroup: SettingsGroupView!
-    private let devicesGroup = SettingsGroupView("Allowed on this Mac", [])
-    private var askingGroup: SettingsGroupView!
-    private var askingRow: SettingsRowView!
-    private(set) var addRow: SettingsRowView!
-    private var pagesRow: SettingsRowView!
+    private var thisMacGroup: SettingsGroupView!
+    private(set) var reachRow: SettingsRowView!
+    private var pairingGroup: SettingsGroupView!
+    let pairingView = RemotePairingView(frame: .zero)
+    private(set) var problemRow: SettingsRowView?
+    private let problemGroup = SettingsGroupView([])
+    private var problem: RemoteTroubleText?
+    private let machinesGroup = SettingsGroupView("Connected", [])
     private(set) var machineRows: [SettingsRowView] = []
-    /// The rows that come and go with the machines.
-    private(set) var machineSet = SettingsRowSet()
+    private let foundGroup: SettingsGroupView
+    private(set) var foundRows: [SettingsRowView] = []
+    private(set) var lookingRow: SettingsRowView!
+    private let lookingSpinner = RemoteLookingMark()
+    let notThereButton: ScribbleNSButton
+    private(set) var helpGroup: SettingsGroupView!
+    private let devicesGroup = SettingsGroupView("Can open this Mac", [])
     private(set) var deviceRows: [SettingsRowView] = []
-    private var machines: [UUID] = []
+    private var machines: [String] = []
+    private var found: [RemoteNearbyFinder.Found] = []
     private var devices: [String] = []
     private var observers: [NSObjectProtocol] = []
+    private var windowObservers: [NSObjectProtocol] = []
 
     override init(frame frameRect: NSRect) {
+        notThereButton = .flat("It Doesn\u{2019}t Show Up\u{2026}", identifier: "aere.settings.machines.notThere", target: nil, action: #selector(notTherePressed))
+        foundGroup = SettingsGroupView("Your other machines", accessory: notThereButton, [])
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.settings.page.machines", label: "Your Machines")
-        addRow = rowSet.row(SettingsRowSpec(
-            label: "Another Mac",
-            control: .buttons([SettingsButtonSpec(identifier: "aere.settings.machines.add", title: "Add a Machine\u{2026}") { [weak self] in
-                RemoteJoinGuide.show(in: self?.window)
-            }]),
-            notes: [SettingsNote { "A guide shows what you need. No Aere account." }]))
-        pagesRow = rowSet.row(SettingsRowSpec(
-            label: "Open their pages here",
-            control: .toggle(identifier: "aere.settings.machines.pages", isOn: { RemotePages.shared.isOn }, set: { RemotePages.shared.set($0) }),
-            notes: [SettingsNote { "For links like localhost:3000 in their chats. The address then says which Mac it is." }],
-            isEnabled: { AereSettings.shared.agentsEnabled }))
-        machinesGroup = SettingsGroupView("Machines you can open from here", [addRow])
-
-        askingRow = rowSet.row(SettingsRowSpec(
-            label: "Another device asks",
-            control: .buttons([
-                SettingsButtonSpec(identifier: "aere.settings.machines.deny", title: "Don\u{2019}t Allow") { Self.answer(false) },
-                SettingsButtonSpec(identifier: "aere.settings.machines.allow", title: "Allow") { Self.answer(true) },
-            ]),
-            notes: [SettingsNote("aere.settings.machines.asking") {
-                RemoteHost.shared.asking.map { "It should show \($0.code). \($0.powers)" } ?? ""
-            }]))
-        askingGroup = SettingsGroupView([askingRow])
-
-        let thisMac = SettingsGroupView("This Mac", [
-            rowSet.row(SettingsRowSpec(
-                label: "Keep agents working when Aere is closed",
-                control: .toggle(identifier: "aere.settings.machines.keepWorking", isOn: { KeepWorking.shared.isOn }, set: { KeepWorking.shared.set($0) }),
-                notes: [SettingsNote { Self.unlessAgentsAreOff("They finish what they started. Aere\u{2019}s mark stays in the menu bar until they are done.") }],
-                isEnabled: { AereSettings.shared.agentsEnabled })),
-            rowSet.row(SettingsRowSpec(
-                label: "Open this Mac\u{2019}s projects on your other devices",
-                control: .buttons([SettingsButtonSpec(identifier: "aere.settings.machines.setUp", title: "Set Up This Mac\u{2026}") { [weak self] in
-                    RemoteShareGuide.show(in: self?.window)
-                }]),
-                notes: [SettingsNote { "A guide checks what\u{2019}s needed and makes the setup link." }])),
-            rowSet.row(SettingsRowSpec(
-                label: "Let my other devices open this Mac\u{2019}s projects",
-                control: .toggle(identifier: "aere.settings.machines.shares", isOn: { RemoteHost.shared.isSharing }, set: { RemoteHost.shared.setSharing($0) }),
-                notes: [SettingsNote {
-                    Self.unlessAgentsAreOff("Only devices you allow, over SSH. " + (KeepWorking.shared.isOn
-                        ? "It works with Aere closed too. After a restart, open Aere once." : "Aere has to be open here."))
-                }],
-                isEnabled: { AereSettings.shared.agentsEnabled })),
-            rowSet.row(SettingsRowSpec(
-                label: "Keep this Mac awake for them",
-                control: .toggle(identifier: "aere.settings.machines.awake", isOn: { RemoteAwake.shared.isOn }, set: { RemoteAwake.shared.set($0) }),
-                notes: [SettingsNote { "The screen can still go dark. A laptop sleeps when you close it." }],
-                isIndented: true, isEnabled: { RemoteHost.shared.isSharing && AereSettings.shared.agentsEnabled })),
-        ])
-        setGroups([askingGroup, machinesGroup, thisMac, devicesGroup])
+        notThereButton.target = self
+        makeThisMac()
+        pairingGroup = SettingsGroupView("Connecting", [pairingView])
+        pairingView.onAllow = { Self.allow($0) }
+        pairingView.onDeny = { Self.deny($0) }
+        pairingView.onCancel = { Self.cancel() }
+        lookingRow = SettingsRowView(rowID: "aere.settings.machines.looking", label: "", notes: [SettingsText.note("")], controls: [
+            .flat("Turn On", identifier: "aere.settings.machines.looking.help", target: self, action: #selector(lookingPressed)) as ScribbleNSButton,
+        ], leading: lookingSpinner)
+        ScribbleLabels.identify(lookingRow, "aere.settings.machines.looking")
+        helpGroup = SettingsGroupView("If your other Mac doesn\u{2019}t show up", helpRows())
+        helpGroup.isHidden = true
+        problemGroup.isHidden = true
+        setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup])
         let center = NotificationCenter.default
-        for name in [RemoteMachines.didChange, RemoteHost.didChange, AereSettings.agentsEnabledDidChange] {
+        for name in [RemoteMachines.didChange, RemoteHost.didChange, RemotePairing.didChange, RemoteNearbyFinder.didChange, AereSettings.agentsEnabledDidChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
             })
@@ -98,94 +75,374 @@ final class RemoteSettingsView: SettingsFormView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-
-    /// What a greyed-out row says instead of its usual words.
-    private static func unlessAgentsAreOff(_ words: String) -> String {
-        AereSettings.shared.agentsEnabled ? words : "Turn on agents first, in the AI Agents section."
+    isolated deinit {
+        (observers + windowObservers).forEach(NotificationCenter.default.removeObserver)
+        isLooking = false
+        lookingChanged()
     }
 
-    private static var askedAt: TimeInterval = 0
-    private static func answer(_ allow: Bool) {
-        // The row came up by itself and moved the others down: a press meant for one of those doesn't count.
-        guard let code = RemoteHost.shared.asking?.code, ProcessInfo.processInfo.systemUptime - askedAt >= RemoteAllowCardView.answerGuardDelay else { return }
-        RemoteHost.shared.answer(allow: allow, code: code)
+    // MARK: Looking
+
+    /// Whether this page looks for other machines now, and lets them see this one. Only while it is on screen.
+    private(set) var isLooking = false
+
+    private func lookingChanged() {
+        if isLooking {
+            RemoteDirectCenter.shared.startLooking()
+            Self.pages += 1
+            RemoteNearbyFinder.shared.start()
+        } else {
+            RemoteDirectCenter.shared.stopLooking()
+            Self.pages -= 1
+            guard Self.pages == 0 else { return }
+            RemoteNearbyFinder.shared.stop()
+            RemotePairing.shared.dismiss()
+        }
+    }
+    private static var pages = 0
+
+    /// Another window over this one changes nothing: the person may be looking at the other Mac's screen.
+    private func followWindow(isClosing: Bool = false) {
+        // While agents are off there is nothing to find, and macOS shouldn't ask about the local network yet.
+        let now = !isClosing && AereSettings.shared.agentsEnabled && window.map { $0.isVisible && !$0.isMiniaturized } == true && !isHiddenOrHasHiddenAncestor
+        guard now != isLooking else { return }
+        isLooking = now
+        lookingChanged()
+        if now { refresh() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
+        if let window {
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification, NSWindow.didMiniaturizeNotification,
+                         NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification] {
+                let isClosing = name == NSWindow.willCloseNotification
+                windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.followWindow(isClosing: isClosing) }
+                })
+            }
+        }
+        followWindow()
+    }
+    override func viewDidHide() { super.viewDidHide(); followWindow() }
+    override func viewDidUnhide() { super.viewDidUnhide(); followWindow() }
+
+    // MARK: This Mac
+
+    private func makeThisMac() {
+        let this = SettingsRowView(rowID: "aere.settings.machines.this", label: RemoteMac.name, notes: [SettingsText.note("This Mac. Your other machines can see it while this page is open.")],
+                                   tutorial: .yourMachines, leading: RemoteMachineIconView(RemoteMac.kind))
+        reachRow = rowSet.row(SettingsRowSpec(
+            label: "Stay reachable",
+            control: .toggle(identifier: "aere.settings.machines.reach", isOn: { RemoteReach.isOn }, set: { RemoteReach.set($0) }),
+            notes: [SettingsNote {
+                guard AereSettings.shared.agentsEnabled else { return "Turn on agents first, in the AI Agents section." }
+                return (RemoteMachines.shared.list.isEmpty && RemoteHost.shared.devices.isEmpty ? "Agents keep working when you close Aere."
+                    : "Agents keep working and your other machines get in, also when you close Aere.") + " Its mark stays in the menu bar meanwhile."
+            }],
+            isEnabled: { AereSettings.shared.agentsEnabled }))
+        thisMacGroup = SettingsGroupView("This Mac", [this, reachRow])
     }
 
     // MARK: State
 
     override func refresh() {
+        followWindow()
         rowSet.refresh()
-        let asking = RemoteHost.shared.asking
-        if askingRow.isHidden, asking != nil { Self.askedAt = ProcessInfo.processInfo.systemUptime }
-        askingRow.isHidden = asking == nil
-        askingGroup.isHidden = asking == nil
-        if let asking { askingRow.label.stringValue = "Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?" }
+        let wasAsking = !pairingGroup.isHidden
+        refreshPairing()
         refreshMachines()
+        refreshFound()
         refreshDevices()
         settingsHeightChanged()
+        // The question comes up softly, and in sight.
+        if !wasAsking, !pairingGroup.isHidden, window != nil {
+            fadeIn(pairingGroup)
+            DispatchQueue.main.async { [weak self] in self.map { _ = $0.pairingGroup.scrollToVisible($0.pairingGroup.bounds) } }
+        }
     }
+
+    private func fadeIn(_ view: NSView) {
+        guard !AereTheme.reduceMotion else { return }
+        view.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            view.animator().alphaValue = 1
+        }
+    }
+
+    // MARK: Connecting
+
+    private static func allow(_ code: String) {
+        if RemoteHost.shared.asking?.code == code { RemoteHost.shared.answer(allow: true, code: code) } else { RemotePairing.shared.allow(code: code) }
+    }
+
+    private static func deny(_ code: String) {
+        if RemoteHost.shared.asking?.code == code { RemoteHost.shared.answer(allow: false, code: code) } else { RemotePairing.shared.cancel() }
+    }
+
+    /// While it is the other Mac's turn, whichever began.
+    private static func cancel() {
+        if RemoteHost.shared.unconfirmed != nil { RemoteHost.shared.cancelUnconfirmed() } else { RemotePairing.shared.cancel() }
+    }
+
+    private func refreshPairing() {
+        let host = RemoteHost.shared
+        var shown: RemotePairingView.Shown?
+        var heading = "Connecting"
+        problem = nil
+        var problemKind = RemoteMachineKind.mac
+        if let asking = host.asking {
+            shown = .asks(name: asking.name, code: asking.code, isPhone: asking.isPhone)
+            heading = "\(asking.name) wants to connect"
+        } else if let waiting = host.unconfirmed {
+            shown = .waits(name: waiting.name, code: nil)
+            heading = "Connecting to \(waiting.name)"
+        } else {
+            switch RemotePairing.shared.state {
+            case .idle, .done: break
+            case .reaching(let name): shown = .reaching(name: name); heading = "Connecting to \(name)"
+            case .asks(let name, let code, let iSaidYes):
+                shown = iSaidYes ? .waits(name: name, code: code) : .asks(name: name, code: code, isPhone: false)
+                heading = "Connecting to \(name)"
+            case .failed(let name, let trouble):
+                let target = RemotePairing.shared.target
+                problemKind = target?.kind ?? .mac
+                problem = RemoteTroubleText(trouble, machine: RemoteMachine(name: name, direct: target?.route ?? RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound)), isPairing: true)
+            case .left(let name):
+                problem = RemoteTroubleText(title: "\(name) stopped connecting", detail: "Nothing was shared. Press Connect to try again.", help: nil)
+            }
+        }
+        pairingGroup.isHidden = shown == nil
+        if let shown {
+            pairingGroup.heading = heading
+            pairingView.show(shown)
+        }
+        showProblem(kind: problemKind)
+    }
+
+    private var shownProblem: RemoteTroubleText?
+
+    private func showProblem(kind: RemoteMachineKind) {
+        problemGroup.isHidden = problem == nil
+        guard problem != shownProblem else { return }
+        shownProblem = problem
+        guard let problem else { problemRow = nil; return problemGroup.setBlocks([]) }
+        let button = problem.help.map { ScribbleNSButton.flat($0.title, identifier: "aere.settings.machines.help", target: self, action: #selector(problemPressed)) }
+        let row = SettingsRowView(rowID: "aere.settings.machines.problem", label: problem.title, notes: [SettingsText.note(problem.detail)],
+                                  controls: button.map { [$0] } ?? [], leading: RemoteMachineIconView(kind))
+        ScribbleLabels.identify(row, "aere.settings.machines.problem")
+        problemRow = row
+        problemGroup.setBlocks([row])
+        if window != nil { fadeIn(problemGroup) }
+        NSAccessibility.post(element: row, notification: .layoutChanged)
+    }
+
+    @objc private func problemPressed() {
+        switch shownProblem?.help {
+        case .tryAgain, .askAgain, .connect: RemotePairing.shared.tryAgain()
+        case let help?: RemoteSettings.help(help, in: window)
+        case nil: break
+        }
+    }
+
+    // MARK: Machines that are connected
 
     static func status(_ machine: RemoteMachine) -> String {
         guard AereSettings.shared.agentsEnabled else { return "Agents are off on this Mac." }
-        let place = machine.shownAddress
-        switch RemoteMachines.shared.link(machine.id)?.state {
-        case .on: return "Connected. \(place)"
+        let link = RemoteMachines.shared.link(machine.id)
+        switch link?.state {
+        case .on:
+            if RemoteLinuxInstaller.isOld(link?.linuxProgram) { return "Connected. A newer Aere is ready for it: Options, Update Aere There." }
+            guard let projects = link?.projects else { return "Connected." }
+            // It opens, but nothing can work there yet.
+            if link?.agents?.isEmpty == true, link?.looksForAgents == false { return "Connected. No agent is signed in there yet: do that in Aere on \(machine.name)." }
+            let working = projects.flatMap { $0.threads + ($0.coordinator.map { [$0] } ?? []) }.filter { $0.group == "working" }.count
+            return "Connected. " + (projects.isEmpty ? "No projects yet" : projects.count == 1 ? "1 project" : "\(projects.count) projects")
+                + (working == 0 ? "" : working == 1 ? ", 1 agent working" : ", \(working) agents working")
         case .connecting: return "Connecting\u{2026}"
+        case .waiting(let code) where machine.isLinux == true: return "Run \u{201C}aere devices allow\u{201D} in a terminal there. It shows \(code)."
         case .waiting(let code): return "Press Allow there. It shows \(code)."
         case .trouble(let trouble):
-            let words = RemoteTroubleText(trouble, name: machine.name, usesOwnKey: machine.ownKey != nil)
+            let words = RemoteTroubleText(trouble, machine: machine)
             return words.title + ". " + words.detail
-        case .off, nil: return "Not connected. \(place)"
+        case .off, nil: return "Not connected."
         }
     }
 
     private func refreshMachines() {
         let list = RemoteMachines.shared.list
-        if list.map(\.id) != machines {
-            machines = list.map(\.id)
+        machinesGroup.isHidden = list.isEmpty
+        // Its kind is known once it is connected.
+        let shown = list.map { "\($0.id) \($0.shownKind)" }
+        if shown != machines {
+            machines = shown
             machineRows = list.enumerated().map { index, machine in
                 let options = ScribbleMenuButton.flat(identifier: "aere.settings.machines.options.\(index)", title: "Options")
                 let id = machine.id
                 options.menuProvider = { [weak self, weak options] in self?.menu(id, at: options) ?? NSMenu() }
-                return SettingsRowView(rowID: "aere.settings.machines.machine.\(index)", label: machine.name, notes: [SettingsText.note("")], controls: [options])
+                return SettingsRowView(rowID: "aere.settings.machines.machine.\(index)", label: machine.name, notes: [SettingsText.note("")], controls: [options],
+                                       leading: RemoteMachineIconView(machine.shownKind))
             }
-            machineSet = SettingsRowSet()
-            machineSet.onChange = { [weak self] in self?.refresh() }
-            let blocks = zip(machineRows, list.enumerated()).flatMap { row, machine in [row, browserRow(machine.element, machine.offset)] }
-            machinesGroup.setBlocks(blocks + [addRow] + (list.isEmpty ? [] : [pagesRow]))
+            machinesGroup.setBlocks(machineRows)
         }
-        machineSet.refresh()
         for (row, machine) in zip(machineRows, list) {
             row.label.stringValue = machine.name
             row.notes.first?.stringValue = Self.status(machine)
+            (row.leading as? RemoteMachineIconView)?.isOn = RemoteMachines.shared.link(machine.id)?.isOn ?? false
             row.needsLayout = true
         }
     }
 
-    private func browserRow(_ machine: RemoteMachine, _ index: Int) -> SettingsRowView {
-        let id = machine.id
-        return machineSet.row(SettingsRowSpec(
-            label: "Let its agents use this browser",
-            control: .menu(identifier: "aere.settings.machines.browser.\(index)", choices: RemoteGuests.Use.allCases.map { ($0.rawValue, $0.title) },
-                           selected: { RemoteGuests.shared.use(of: id).rawValue },
-                           set: { if let use = RemoteGuests.Use(rawValue: $0) { RemoteGuests.shared.set(use, for: id) } }),
-            notes: [SettingsNote { "To show you a page here. In tabs of their own, without any of your sign-ins." }],
-            isIndented: true, isEnabled: { AereSettings.shared.agentsEnabled }))
-    }
-
-    private func menu(_ id: UUID, at anchor: NSView?) -> NSMenu? {
+    func menu(_ id: UUID, at anchor: NSView?) -> NSMenu? {
         guard let machine = RemoteMachines.shared.machine(id) else { return nil }
-        let isOn = RemoteMachines.shared.link(id)?.isOn ?? false
+        let link = RemoteMachines.shared.link(id), isOn = link?.isOn ?? false
+        var own: [ItemMenu.Entry] = []
+        if machine.isLinux == true {
+            own.append(.action(.init(RemoteLinuxInstaller.isOld(link?.linuxProgram) ? "Update Aere There\u{2026}" : "Set Up Again\u{2026}", "aere.menu.machine.setUp") { [weak self] in
+                RemoteJoinGuide.show(in: self?.window, again: machine)
+            }))
+        } else {
+            // An agent on a Linux machine can't ask for this Mac's browser yet.
+            let uses = NSMenu()
+            uses.autoenablesItems = false
+            for use in RemoteGuests.Use.allCases {
+                uses.addAction(use.title, "aere.menu.machine.browser.\(use.rawValue)") { RemoteGuests.shared.set(use, for: id) }.state = RemoteGuests.shared.use(of: id) == use ? .on : .off
+            }
+            own.append(.submenu(title: "Its Agents May Use This Browser", identifier: "aere.menu.machine.browser", uses))
+        }
+        own.append(.action(.init("Its Local Sites Work Here", "aere.menu.machine.pages", isOn: RemotePages.shared.isOn) { RemotePages.shared.set(!RemotePages.shared.isOn) }))
         return ItemMenu(
-            open: [.init("Try Again", "aere.menu.machine.connect", isEnabled: !isOn && AereSettings.shared.agentsEnabled) { RemoteMachines.shared.link(id)?.connect() }],
-            own: [.action(.init("Set Up Again\u{2026}", "aere.menu.machine.setUp") { [weak self] in RemoteJoinGuide.show(in: self?.window, again: machine) })],
+            open: isOn ? [] : [.init("Try Again", "aere.menu.machine.connect", isEnabled: AereSettings.shared.agentsEnabled) { RemoteMachines.shared.link(id)?.connect() }],
+            own: own,
             rename: .init("Rename\u{2026}", "aere.menu.machine.rename") { [weak self] in RemoteSettings.rename(machine, in: self?.window) },
             delete: [.init("Remove\u{2026}", "aere.menu.machine.remove") { [weak self] in
                 guard let self else { return }
                 RemoteSettings.remove(machine, at: anchor ?? self)
             }]).build()
     }
+
+    // MARK: Machines that were found
+
+    /// Those that could be connected, and those that could be if Aere were open there.
+    static func connectable(_ found: [RemoteNearbyFinder.Found], machines: [RemoteMachine]) -> [RemoteNearbyFinder.Found] {
+        let connected = machines.filter { $0.direct != nil }, signs = Set(connected.compactMap { $0.host.map(RemoteDirect.sign) })
+        let others = found.filter { one in
+            if let sign = one.sign { return !signs.contains(sign) }
+            return !machines.contains { $0.name.caseInsensitiveCompare(one.name) == .orderedSame || $0.direct?.addresses.contains { one.route.addresses.contains($0) } == true }
+        }
+        return Array(others.prefix(8))
+    }
+
+    /// It is in the list, and only connecting it again helps: that Mac removed this one, or was set up anew.
+    static func hasToBeConnectedAgain(_ machine: RemoteMachine) -> Bool {
+        switch RemoteMachines.shared.link(machine.id)?.state {
+        case .trouble(.removed), .trouble(.notLooking), .trouble(.otherMachine): true
+        default: false
+        }
+    }
+
+    private static func note(_ one: RemoteNearbyFinder.Found) -> String {
+        guard let sign = one.sign else { return "On your Tailscale. Open Aere there, then Settings, Your Machines." }
+        let hosts = RemoteMachines.shared.list.compactMap(\.host) + RemoteHost.shared.devices.map(\.id)
+        let pairing = RemotePairing.shared, host = RemoteHost.shared
+        if pairing.isRunning && pairing.target?.sign == sign || [host.asking?.device, host.unconfirmed?.device].contains(where: { $0.map(RemoteDirect.sign) == sign }) {
+            return "Connecting\u{2026}"
+        }
+        if RemoteMachines.shared.list.contains(where: { $0.host.map(RemoteDirect.sign) == sign && Self.hasToBeConnectedAgain($0) }) { return "Ready to connect again" }
+        if hosts.contains(where: { RemoteDirect.sign(of: $0) == sign }) { return "Opens only one way until now. Connect opens both." }
+        return one.isOverTailscale ? "Ready to connect, over Tailscale" : "Ready to connect"
+    }
+
+    private func refreshFound() {
+        let finder = RemoteNearbyFinder.shared, isOn = AereSettings.shared.agentsEnabled
+        let list = isOn ? Self.connectable(finder.found, machines: RemoteMachines.shared.list.filter { !Self.hasToBeConnectedAgain($0) }) : []
+        if list != found || foundRows.count != list.count {
+            found = list
+            foundRows = list.enumerated().map { index, one in
+                let button = ScribbleNSButton.flat("Connect", identifier: "aere.settings.machines.connect.\(index)", style: .primary, target: self, action: #selector(connectPressed(_:)))
+                button.setAccessibilityLabel("Connect \(one.name)")
+                return SettingsRowView(rowID: "aere.settings.machines.found.\(index)", label: one.name, notes: [SettingsText.note(Self.note(one))], controls: one.isReady ? [button] : [],
+                                       leading: RemoteMachineIconView(one.kind))
+            }
+        }
+        let isBusy = RemotePairing.shared.isRunning || RemoteHost.shared.asking != nil || RemoteHost.shared.unconfirmed != nil
+        for (row, one) in zip(foundRows, list) {
+            row.notes.first?.stringValue = Self.note(one)
+            row.controls.forEach { ($0 as? NSButton)?.isEnabled = !isBusy }
+        }
+        let help = lookingRow.controls.first as? ScribbleNSButton
+        var words = ("Looking for your other machines\u{2026}", "Open Aere there, then Settings, Your Machines. They show up here by themselves.", nil as String?)
+        if !isOn {
+            words = ("AI agents are off", "Your machines share what your agents work on.", "Turn On")
+        } else if finder.isOffline {
+            words = ("This Mac is offline", "Your other machines show up here when it\u{2019}s back.", nil)
+        } else if finder.isDenied {
+            words = ("macOS doesn\u{2019}t let Aere look for your Macs", "Switch on Aere Browser under Privacy & Security, Local Network.", "Open System Settings")
+        }
+        lookingRow.label.stringValue = words.0
+        lookingRow.notes.first?.stringValue = words.1
+        help?.isHidden = words.2 == nil
+        if let title = words.2, let help, help.title != title { help.title = title }
+        lookingSpinner.isSpinning = words.2 == nil && !finder.isOffline
+        // Then there is one thing to do first.
+        notThereButton.isHidden = !lookingSpinner.isSpinning && helpGroup.isHidden
+        // With one to connect in sight there is no need to say that Aere goes on looking.
+        lookingRow.isHidden = isOn && !finder.isDenied && !finder.isOffline && list.contains(where: \.isReady)
+        lookingRow.needsLayout = true
+        foundGroup.heading = RemoteMachines.shared.list.isEmpty ? "Your other machines" : "Add another machine"
+        let blocks = foundRows + [lookingRow!]
+        if foundGroup.blocks.count != blocks.count || zip(foundGroup.blocks, blocks).contains(where: { $0 !== $1 }) { foundGroup.setBlocks(blocks) }
+    }
+
+    @objc private func connectPressed(_ sender: NSButton) {
+        guard let index = foundRows.firstIndex(where: { $0.controls.contains { $0 === sender } }), found.indices.contains(index) else { return }
+        RemotePairing.shared.connect(found[index])
+    }
+
+    @objc private func lookingPressed() {
+        guard AereSettings.shared.agentsEnabled else {
+            AereSettings.shared.setAgentsEnabled(true)
+            RemoteDirectCenter.shared.follow()
+            return refresh()
+        }
+        RemoteGuideLinks.openLocalNetwork()
+        RemoteNearbyFinder.shared.lookAgain()
+    }
+
+    // MARK: It doesn't show up
+
+    @objc private func notTherePressed() {
+        helpGroup.isHidden.toggle()
+        notThereButton.title = helpGroup.isHidden ? "It Doesn\u{2019}t Show Up\u{2026}" : "Hide Help"
+        foundGroup.needsLayout = true
+        settingsHeightChanged()
+        guard !helpGroup.isHidden else { return }
+        fadeIn(helpGroup)
+        DispatchQueue.main.async { [weak self] in self.map { _ = $0.helpGroup.scrollToVisible($0.helpGroup.bounds) } }
+    }
+
+    private func helpRows() -> [SettingsRowView] {
+        func row(_ id: String, _ label: String, _ note: String, _ button: String? = nil, _ action: @escaping @MainActor () -> Void = {}) -> SettingsRowView {
+            let id = "aere.settings.machines." + id
+            return rowSet.row(SettingsRowSpec(label: label, control: button.map { .buttons([SettingsButtonSpec(identifier: id, title: $0, action: action)]) } ?? .none(identifier: id),
+                                              notes: [SettingsNote { note }]))
+        }
+        return [
+            row("help.open", "Is Aere open there, on this page?", "Settings, Your Machines. Both need the newest Aere: menu Aere, Check for Updates."),
+            row("help.network", "Are both on the same network?", "A guest Wi-Fi often keeps devices apart. Put both on the same Wi-Fi, or connect them with a cable."),
+            row("tailscale", "Away from each other?", "Tailscale lets your Macs reach each other from anywhere. Install it on both; Aere does the rest.", "Get Tailscale") { RemoteGuideLinks.getTailscale() },
+            row("address", RemoteLinuxInstaller.isOffered ? "A server or a Linux machine?" : "A Mac you reach with SSH?", "Connect with the address you use for SSH.", "Use an Address\u{2026}") { [weak self] in
+                RemoteJoinGuide.show(in: self?.window)
+            },
+        ] + (RemoteShareGuide.offersPhone ? [
+            row("phone", "Your iPhone?", "Scan a code with Aere Agents.", "Connect an iPhone\u{2026}") { [weak self] in RemoteShareGuide.show(in: self?.window) },
+        ] : [])
+    }
+
+    // MARK: Devices that only open this Mac
 
     private static func text(_ device: RemoteAllowedDevice) -> String {
         let kind = device.isPhone ? "iPhone. " + (device.alerts == true ? "Gets alerts. " : "") : ""
@@ -195,14 +452,17 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     private func refreshDevices() {
-        let list = RemoteHost.shared.devices
+        // One that is connected both ways is in the list above.
+        let both = Set(RemoteMachines.shared.list.compactMap(\.host)), waiting = RemoteHost.shared.unconfirmed?.device
+        let list = RemoteHost.shared.devices.filter { !both.contains($0.id) && $0.id != waiting }
         devicesGroup.isHidden = list.isEmpty
         if list.map(\.id) != devices {
             devices = list.map(\.id)
             deviceRows = list.enumerated().map { index, device in
                 let button = ScribbleNSButton.flat("Remove\u{2026}", identifier: "aere.settings.machines.remove.\(index)", target: self, action: #selector(removePressed(_:)))
                 button.setAccessibilityLabel("Remove \(device.name)\u{2026}")
-                return SettingsRowView(rowID: "aere.settings.machines.device.\(index)", label: device.name, notes: [SettingsText.note("")], controls: [button])
+                return SettingsRowView(rowID: "aere.settings.machines.device.\(index)", label: device.name, notes: [SettingsText.note("")], controls: [button],
+                                       leading: RemoteMachineIconView(device.isPhone ? .phone : .mac))
             }
             devicesGroup.setBlocks(deviceRows)
         }
@@ -223,38 +483,86 @@ final class RemoteSettingsView: SettingsFormView {
     }
 }
 
+/// A spinner where the other rows have their machine; empty while Aere can't look.
+private final class RemoteLookingMark: NSView {
+    private let spinner = AgentPaneSpinnerView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+    /// While Aere can't look: what it would look for.
+    private let picture = RemoteMachineIconView(.mac)
+    var isSpinning = true { didSet { spinner.isHidden = !isSpinning; picture.isHidden = isSpinning } }
+
+    init() {
+        super.init(frame: .zero)
+        setAccessibilityElement(false)
+        picture.isHidden = true
+        picture.alphaValue = 0.5
+        [spinner, picture].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 40, height: 34) }
+    override func layout() {
+        super.layout()
+        spinner.frame = NSRect(x: (bounds.width - 20) / 2, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        picture.frame = bounds
+    }
+}
+
 /// What a machine's menus do, in Settings and in the sidebar.
 @MainActor
 enum RemoteSettings {
     static func open() { AereAppController.shared.showSettings().tabsView.select("machines", animated: false) }
 
+    /// What a button under a trouble does, wherever it is pressed. Trying again is for whoever knows what to try.
+    static func help(_ help: RemoteTroubleText.Help, in window: NSWindow?) {
+        switch help {
+        case .tryAgain, .askAgain: break
+        case .connect: open()
+        case .guide: RemoteJoinGuide.show(in: window)
+        case .open(let url): RemoteGuideLinks.open(url)
+        case .update: AereAppController.shared.updater.checkForUpdates()
+        case .localNetwork: RemoteGuideLinks.openLocalNetwork()
+        case .tailscale(let isInstalled): if isInstalled { RemoteGuideLinks.openTailscale() } else { RemoteGuideLinks.getTailscale() }
+        }
+    }
+
     /// (Tests) Instead of asking.
     static var testName: String?
 
     static func rename(_ machine: RemoteMachine, in window: NSWindow?) {
-        if let testName { return RemoteMachines.shared.rename(machine.id, to: testName) }
+        askName("Rename \(machine.name)", note: machine.isLinux == true ? "Only here. That machine keeps its own name." : "Only here. The other Mac keeps its own name.",
+                name: machine.name, in: window) { RemoteMachines.shared.rename(machine.id, to: $0) }
+    }
+
+    static func askName(_ title: String, note: String, name: String, button: String = "Rename", in window: NSWindow?, done: @escaping (String) -> Void) {
+        if let testName { return done(testName) }
         guard let window else { return }
         let alert = NSAlert()
-        alert.messageText = "Rename \(machine.name)"
-        alert.informativeText = "Only here. The other Mac keeps its own name."
-        let field = NSTextField(string: machine.name)
+        alert.messageText = title
+        alert.informativeText = note
+        let field = NSTextField(string: name)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         field.setAccessibilityIdentifier("aere.machine.rename.field")
         alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
             MainActor.assumeIsolated {
                 let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { RemoteMachines.shared.rename(machine.id, to: name) }
+                if !name.isEmpty { done(name) }
             }
         }
     }
 
     static func remove(_ machine: RemoteMachine, at anchor: NSView) {
-        ItemDeleteConfirm.ask("Remove \(machine.name)? Its projects leave this sidebar. On \(machine.name) nothing changes.",
+        let isThere = RemoteMachines.shared.link(machine.id)?.isOn == true
+        ItemDeleteConfirm.ask(machine.direct != nil && !isThere
+                                ? "Remove \(machine.name)? It isn\u{2019}t reachable now, so it still has this Mac in its list. Remove it there too."
+                                : machine.direct != nil
+                                ? "Remove \(machine.name)? Neither Mac opens the other\u{2019}s projects any more. The projects themselves stay where they are."
+                                : "Remove \(machine.name)? Its projects leave this sidebar. On \(machine.name) nothing changes.",
                               identifier: "aere.machine.removeConfirm", deleteTitle: "Remove", at: anchor) {
             RemoteMachines.shared.remove(machine.id)
         }

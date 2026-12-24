@@ -38,8 +38,10 @@ struct AgentNamedStep {
 extension AgentSession {
     /// `step` with every element it names replaced by its ref. The page is authorized first (blocked pages, watch mode, its
     /// grant, with the card): what a wrong name is answered with is page text.
-    /// `mayComeLater` (a batch step): a name nothing has yet stays, and the step `waits`.
-    func naming(_ step: AgentStep, on tab: WebKitTab, checker: any AgentSafetyChecking, mayComeLater: Bool = false) async throws
+    /// `mayComeLater` (a batch step): a name nothing has yet stays, and the step `waits`; only a whole name is taken before the
+    /// steps in front of it have run (`isFirst`: there are none).
+    func naming(_ step: AgentStep, on tab: WebKitTab, checker: any AgentSafetyChecking, mayComeLater: Bool = false,
+                isFirst: Bool = false) async throws
         -> AgentNamedStep {
         var named = AgentNamedStep(step: step)
         guard ![.wait, .run, .handoff].contains(step.tool), step.withoutNames != step else { return named }
@@ -57,7 +59,7 @@ extension AgentSession {
             guard !AgentDriver.isRef(ref) else { return ref }
             do {
                 return try await guarded(tab: tab.id) {
-                    try await driver.named(ref.rawValue, as: use, in: tabID, allowedFrameOrigins: allowed)
+                    try await driver.named(ref.rawValue, as: use, in: tabID, allowedFrameOrigins: allowed, strict: mayComeLater && !isFirst)
                 }
             } catch let error as AgentError where [.staleRef, .invalidArguments].contains(error.code) {
                 guard mayComeLater, error.code == .staleRef else { throw AgentNamingFailure(error: error) }

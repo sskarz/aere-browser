@@ -50,7 +50,7 @@ final class RemoteSetupHost {
         let expires = Date().addingTimeInterval(RemoteSetupLink.lifetime)
         guard let line = RemoteAuthorizedKeys.line(key: key.publicLine, helperPath: helper, expires: expires) else { return .failure(.notInstalled) }
         guard Self.edit({ RemoteAuthorizedKeys.adding(Self.asBytes(line), to: RemoteAuthorizedKeys.removingSetup(from: $0)) }) else { return .failure(.cantWrite) }
-        let made = RemoteSetupLink(name: RemoteMac.name, host: identity.id, user: NSUserName(), addresses: Self.localAddresses() + tailscale,
+        let made = RemoteSetupLink(name: RemoteMac.name, host: identity.id, user: NSUserName(), addresses: RemoteMac.localAddresses() + tailscale,
                                    hostKey: hostKey, secret: key.secret, expires: expires)
         link = made
         registered = nil
@@ -124,26 +124,6 @@ final class RemoteSetupHost {
         if let hostKeyOverride { return hostKeyOverride }
         return (try? String(contentsOfFile: "/etc/ssh/ssh_host_ed25519_key.pub", encoding: .utf8))
             .flatMap { RemoteSSHKey.cleanedPublicLine($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-    }
-
-    /// Its name on the local network, then its addresses there.
-    private static func localAddresses() -> [String] {
-        var found = (SCDynamicStoreCopyLocalHostName(nil) as String?).map { [$0 + ".local"] } ?? []
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return found }
-        defer { freeifaddrs(list) }
-        var next = list
-        while let item = next?.pointee {
-            next = item.ifa_next
-            // Wi-Fi and cables only ("en0"), not tunnels or virtual machines.
-            guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), item.ifa_flags & UInt32(IFF_UP) != 0,
-                  String(cString: item.ifa_name).hasPrefix("en") else { continue }
-            var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let text = String(cString: name)
-            if !text.hasPrefix("169.254."), !found.contains(text), found.count < 4 { found.append(text) }
-        }
-        return found
     }
 
     // MARK: authorized_keys

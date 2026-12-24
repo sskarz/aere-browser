@@ -145,7 +145,10 @@ extension BrowserWindowController {
         }
         desk.archivedStrip.onUnarchive = { [weak self] in
             guard let self, let id = self.openProjectID else { return }
-            AereProjects.edit(id) { $0.isArchived = false }
+            desk.settling {
+                AereProjects.edit(id) { $0.isArchived = false }
+                self.refreshProjectDesk()
+            }
             self.rootView.pageNotice.show("\(AereProjects.project(id)?.name ?? "The project") is back.", kind: .saved)
             if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
             self.refreshProjectDesk()
@@ -268,6 +271,10 @@ extension BrowserWindowController {
     /// ⌥⌘P and the header's panel button: the panel shows or hides (kept per window).
     func toggleProjectPanel() {
         guard let desk = projectDeskStorage, showsProjectPage else { return }
+        desk.settling { toggleProjectPanel(desk) }
+    }
+
+    private func toggleProjectPanel(_ desk: ProjectDeskView) {
         if desk.viewer != nil {
             desk.panelOverViewer.toggle()  // (PR C) over the artifact; the window's own setting stays
         } else {
@@ -276,7 +283,7 @@ extension BrowserWindowController {
         }
         // (Review) Hidden, it no longer fills the page: it comes back beside the chat.
         let uncovers = !desk.panelWanted && desk.isPanelExpanded
-        if uncovers { desk.setPanelExpanded(false, animated: false) }
+        if uncovers { desk.isPanelExpanded = false }
         defer { if uncovers, hasAgentPaneController { agentPaneController.chatCameIntoView() } }
         if !desk.panelWanted, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: desk.threadsPanel) {
             if hasAgentPaneController { agentPaneController.focusComposer() }
@@ -293,8 +300,10 @@ extension BrowserWindowController {
     func setProjectPanelExpanded(_ expanded: Bool) {
         guard let desk = projectDeskStorage, desk.isPanelExpanded != expanded else { return }
         let focusWasInChat = hasAgentPaneController && agentPaneController.hasFocus
-        desk.setPanelExpanded(expanded, animated: true)
-        refreshProjectDesk()
+        desk.settling {
+            desk.isPanelExpanded = expanded
+            refreshProjectDesk()
+        }
         guard hasAgentPaneController else { return }
         let pane = agentPaneController
         if expanded, focusWasInChat {
@@ -307,15 +316,25 @@ extension BrowserWindowController {
     /// A thread was put in the panel: the panel shows it (hidden, or behind an artifact, it comes up first).
     func threadOpenedInPanel() {
         guard let desk = projectDeskStorage, openProjectID != nil else { return }
-        desk.threadsPanel.select(.threads)
+        desk.settling {
+            // (One change in the panel, from what it showed to the thread.)
+            desk.threadsPanel.swapping(toward: 1) {
+                desk.threadsPanel.select(.threads)
+                bringUpPanel(desk)
+                refreshProjectDesk()
+            }
+            desk.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// The panel shows, over an artifact or beside the chat.
+    private func bringUpPanel(_ desk: ProjectDeskView) {
         if desk.viewer != nil {
             desk.panelOverViewer = true
         } else if !desk.panelShown {
             desk.panelShown = true
             AereSettings.shared.defaults.set(true, forKey: Self.panelShownKey)
         }
-        refreshProjectDesk()
-        desk.layoutSubtreeIfNeeded()
     }
 
     /// ‹, Esc, ⌘[, or Threads over an open thread: the panel's list, beside the coordinator's chat again.
@@ -353,15 +372,12 @@ extension BrowserWindowController {
     /// (Also while the page is still opening: the tab is chosen now and shows with the page.)
     func showProjectContext() {
         guard let desk = projectDeskStorage, openProjectID != nil else { return }
-        if desk.viewer != nil {
-            desk.panelOverViewer = true
-        } else if !desk.panelShown {
-            desk.panelShown = true
-            AereSettings.shared.defaults.set(true, forKey: Self.panelShownKey)
+        desk.settling {
+            bringUpPanel(desk)
+            if let id = openProjectID { desk.savedTabs[id] = .context }
+            desk.threadsPanel.select(.context)
+            refreshProjectDesk()
         }
-        if let id = openProjectID { desk.savedTabs[id] = .context }
-        desk.threadsPanel.select(.context)
-        refreshProjectDesk()
     }
 
     /// The Needs you pill: the one waiting thread opens; several: the panel scrolls to them.

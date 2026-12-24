@@ -82,6 +82,8 @@ nonisolated struct SyncLedger: Sendable {
     private var names: [SyncKind: [String: String]] = [:]
     /// Records to write to the database.
     private(set) var unsaved: Set<String> = []
+    /// Records to take out of the database.
+    private(set) var dropped: Set<String> = []
     /// Goes up with every change of a record.
     private(set) var revision = 0
     var clock: SyncClock
@@ -100,6 +102,7 @@ nonisolated struct SyncLedger: Sendable {
             names[kind, default: [:]][record.localID] = record.name
         }
         records[record.name] = record
+        dropped.remove(record.name)
         if saving {
             unsaved.insert(record.name)
             revision += 1
@@ -119,6 +122,19 @@ nonisolated struct SyncLedger: Sendable {
         return unsaved.sorted().compactMap { records[$0] }
     }
 
+    mutating func takeDropped() -> Set<String> {
+        defer { dropped = [] }
+        return dropped
+    }
+
+    private mutating func drop(_ record: SyncRecord) {
+        if let kind = record.kind, names[kind]?[record.localID] == record.name { names[kind]?[record.localID] = nil }
+        records[record.name] = nil
+        unsaved.remove(record.name)
+        dropped.insert(record.name)
+        revision += 1
+    }
+
     func record(_ kind: SyncKind, id: String) -> SyncRecord? { names[kind]?[id].flatMap { records[$0] } }
 
     private func syncID(_ kind: SyncKind, _ localID: String) -> String { record(kind, id: localID)?.syncID ?? localID }
@@ -128,6 +144,7 @@ nonisolated struct SyncLedger: Sendable {
     /// sees a tab without its Space, or a deleted Space whose tabs seem to be wanted.
     var waiting: [String] {
         func rank(_ record: SyncRecord) -> Int {
+            if record.name == SyncTurn.name { return -1 }
             let depth: Int
             switch record.kind {
             case .profile: depth = 0
@@ -278,7 +295,9 @@ nonisolated struct SyncLedger: Sendable {
 
     /// iCloud has no such record any more (or never had): it is sent as a new one.
     mutating func forgetServer(name: String) {
-        guard var record = records[name] else { return }
+        guard var record = records[name], record.server != nil || !record.needsUpload else { return }
+        // That it was another Mac's turn is only for that Mac to say.
+        if name == SyncTurn.name, record.payload[SyncTurn.mac] != clock.mac { return drop(record) }
         record.server = nil
         record.needsUpload = true
         put(record)
@@ -286,6 +305,47 @@ nonisolated struct SyncLedger: Sendable {
 
     /// The copy in iCloud is gone, and everything here goes there again.
     mutating func forgetAllServers() { for name in records.keys { forgetServer(name: name) } }
+
+    // MARK: Not sent yet
+
+    /// iCloud never had it: when it has one of this name by now, that one counts (`SyncJoin`: iCloud's version wins).
+    mutating func dropIfUnsent(_ name: String) {
+        if let record = records[name], record.server == nil, record.kind != .mac { drop(record) }
+    }
+
+    /// Lets go of everything iCloud never had, so that it can be matched with what other Macs sent meanwhile. Answers this
+    /// Mac's ids of what went, by name.
+    mutating func dropUnsent() -> [String: String] {
+        var gone: [String: String] = [:]
+        for record in records.values where record.server == nil && record.kind != nil && record.kind != .mac {
+            gone[record.name] = record.localID
+            drop(record)
+        }
+        return gone
+    }
+
+    /// A thing iCloud has may name one that was let go of (a tab moved into a new Space). It names what that was matched with.
+    mutating func renameReferences(to gone: [String: String], now: Date) {
+        for var record in records.values where record.isHere && record.server != nil && !record.payload.needsNewerAere {
+            for (field, target) in record.kind?.references ?? [:] {
+                guard let old = record.payload[field], let localID = gone[target.recordName(old)] else { continue }
+                let new = syncID(target, localID)
+                guard new != old else { continue }
+                record.payload.set(field, new, clock.stamp(after: record.payload, now: now))
+                record.needsUpload = true
+            }
+            put(record)
+        }
+    }
+
+    /// Whose turn it is, as iCloud says: what this Mac wanted to write there is void (`SyncTurn`).
+    mutating func takeTurn(_ payload: SyncPayload, server: Data?) {
+        var record = SyncRecord(name: SyncTurn.name, localID: SyncTurn.name, payload: payload)
+        record.server = server
+        put(record)
+    }
+
+    mutating func dropTurn() { if let record = records[SyncTurn.name] { drop(record) } }
 
     // MARK: Agreeing
 

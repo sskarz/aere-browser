@@ -133,36 +133,60 @@ nonisolated struct FakeBrowserHome {
 
     // MARK: Arc
 
-    func addArc() throws {
+    /// `favorites`: two Arc profiles' Favorites as well (four addresses, one of them in both, and a page of Arc's own).
+    func addArc(favorites: Bool = false) throws {
         let data = try folder("Library/Application Support/Arc")
-        let sidebar: [String: Any] = ["sidebar": ["containers": [
-            ["global": [:]],
-            ["spaces": [
-                "space-1",
-                ["id": "space-1", "title": "Research", "containerIDs": ["unpinned", "c-u1", "pinned", "c-p1"]],
-                "space-2",
-                ["id": "space-2", "title": "Errands", "containerIDs": ["pinned", "c-p2", "unpinned", "c-u2"]],
-            ], "items": [
-                "c-p1",
-                ["id": "c-p1", "childrenIds": ["t-1", "f-1"], "data": ["itemContainer": [:]]],
-                "t-1",
-                ["id": "t-1", "title": NSNull(), "data": ["tab": ["savedURL": "https://kangaroo.example/", "savedTitle": "Kangaroo Daily"]]],
-                "f-1",
-                ["id": "f-1", "title": "Papers", "childrenIds": ["t-2", "t-3"], "data": ["list": [:]]],
-                "t-2",
-                ["id": "t-2", "title": "Koala Paper", "data": ["tab": ["savedURL": "https://koala.example/paper", "savedTitle": "x"]]],
-                "t-3",
-                ["id": "t-3", "data": ["tab": ["savedURL": "https://emu.example/paper", "savedTitle": "Emu Paper"]]],
-                "c-u1",
-                ["id": "c-u1", "childrenIds": ["t-9"]],
-                "t-9",
-                ["id": "t-9", "data": ["tab": ["savedURL": "https://unpinned.example/", "savedTitle": "Unpinned"]]],
-                "c-p2",
-                ["id": "c-p2", "childrenIds": ["t-4"]],
-                "t-4",
-                ["id": "t-4", "data": ["tab": ["savedURL": "https://groceries.example/list", "savedTitle": "Groceries"]]],
-            ]],
-        ]]]
+        let topApps: [Any] = [["default": true], "c-f1",
+                              ["custom": ["_0": ["directoryBasename": "Profile 1", "machineID": "m"]]], "c-f2"]
+        let favoriteItems: [Any] = [
+            "c-f1",
+            ["id": "c-f1", "childrenIds": ["v-1", "v-2", "f-9"], "data": ["itemContainer": [:]]],
+            "v-1",
+            ["id": "v-1", "data": ["tab": ["savedURL": "https://wallaby.example/inbox", "savedTitle": "Wallaby Mail"]]],
+            "v-2",
+            ["id": "v-2", "title": "My calendar", "data": ["tab": ["savedURL": "https://bilby.example/week", "savedTitle": "x"]]],
+            "f-9",
+            ["id": "f-9", "title": "Music", "childrenIds": ["v-3"], "data": ["list": [:]]],
+            "v-3",
+            ["id": "v-3", "data": ["tab": ["savedURL": "https://lyrebird.example/", "savedTitle": "Lyrebird"]]],
+            "c-f2",
+            ["id": "c-f2", "childrenIds": ["v-4", "v-5", "v-6"], "data": ["itemContainer": [:]]],
+            "v-4",
+            ["id": "v-4", "data": ["tab": ["savedURL": "https://wallaby.example/inbox", "savedTitle": "Wallaby again"]]],
+            "v-5",
+            ["id": "v-5", "data": ["tab": ["savedURL": "https://numbat.example/", "savedTitle": "Numbat"]]],
+            "v-6",
+            ["id": "v-6", "data": ["tab": ["savedURL": "arc://boosts", "savedTitle": "Boosts"]]],
+        ]
+        let spaces: [Any] = [
+            "space-1",
+            ["id": "space-1", "title": "Research", "containerIDs": ["unpinned", "c-u1", "pinned", "c-p1"]],
+            "space-2",
+            ["id": "space-2", "title": "Errands", "containerIDs": ["pinned", "c-p2", "unpinned", "c-u2"]],
+        ]
+        let items: [Any] = [
+            "c-p1",
+            ["id": "c-p1", "childrenIds": ["t-1", "f-1"], "data": ["itemContainer": [:]]],
+            "t-1",
+            ["id": "t-1", "title": NSNull(), "data": ["tab": ["savedURL": "https://kangaroo.example/", "savedTitle": "Kangaroo Daily"]]],
+            "f-1",
+            ["id": "f-1", "title": "Papers", "childrenIds": ["t-2", "t-3"], "data": ["list": [:]]],
+            "t-2",
+            ["id": "t-2", "title": "Koala Paper", "data": ["tab": ["savedURL": "https://koala.example/paper", "savedTitle": "x"]]],
+            "t-3",
+            ["id": "t-3", "data": ["tab": ["savedURL": "https://emu.example/paper", "savedTitle": "Emu Paper"]]],
+            "c-u1",
+            ["id": "c-u1", "childrenIds": ["t-9"]],
+            "t-9",
+            ["id": "t-9", "data": ["tab": ["savedURL": "https://unpinned.example/", "savedTitle": "Unpinned"]]],
+            "c-p2",
+            ["id": "c-p2", "childrenIds": ["t-4"]],
+            "t-4",
+            ["id": "t-4", "data": ["tab": ["savedURL": "https://groceries.example/list", "savedTitle": "Groceries"]]],
+        ]
+        let content: [String: Any] = ["topAppsContainerIDs": favorites ? topApps : [Any](), "spaces": spaces,
+                                      "items": favorites ? items + favoriteItems : items]
+        let sidebar: [String: Any] = ["sidebar": ["containers": [["global": [:]], content]]]
         try writeJSON(sidebar, to: data.appendingPathComponent("StorableSidebar.json"))
         let profile = try folder("Library/Application Support/Arc/User Data/Default")
         try chromiumHistory(at: profile.appendingPathComponent("History"), visits: [

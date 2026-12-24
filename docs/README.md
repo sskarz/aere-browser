@@ -22,6 +22,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [settings tabs](features/settings-tabs.md) ·
 [Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
 [Tips from Cue](features/tips.md) ·
+[smooth transitions (Ink spring)](features/smooth-transitions.md) ·
 [outline corners](features/outline-corners.md)
 
 **Spaces, profiles and the sidebar**
@@ -105,6 +106,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [the marketplace for a project's tools and skills](features/project-marketplace.md) ·
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
+[a Linux machine as the home of projects](features/linux-host.md) ·
 [Aere Agents for iPhone](features/iphone-app.md) ·
 [Aere Browser for iPhone](features/iphone-browser.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
@@ -134,4 +136,4 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 
 ## Media (`media/`)
 
-The README's banner, stills and GIFs. The banner comes from `tools/make-readme-banner.py`; the stills and GIFs from the opt-in `ReadmeMediaE2ETests` and `tools/make-readme-media.sh` (see [README media](features/readme-media.md)).
+The README's banner and stills. The banner comes from `tools/make-readme-banner.py`; the stills from the opt-in `ReadmeMediaE2ETests` and `tools/make-readme-media.sh` (see [README media](features/readme-media.md)). The README has no recordings of the app: they go out of date with every change.

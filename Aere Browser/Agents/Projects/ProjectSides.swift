@@ -111,7 +111,13 @@ final class ProjectSideSwitch: FlippedDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private var motion: InkSettle?
+
     func apply(side: ProjectSide, attention: Int) {
+        let run = side == self.side ? nil : InkSettle(in: self)
+        if run != nil { motion?.finish() }
+        let before = run == nil ? nil : InkPicture(of: self)
+        defer { if let run, let before { slideFace(from: before, with: run) } }
         self.side = side
         self.attention = attention
         setAccessibilityValue(side.rawValue)
@@ -123,6 +129,30 @@ final class ProjectSideSwitch: FlippedDrawnView {
         tabsButton.toolTip = "Your tabs" + keyNote
         agentsButton.toolTip = (attention > 0 ? "Agents: \(attention) waiting for you" : "Agents and their threads") + keyNote
         needsDisplay = true
+    }
+
+    /// The ink face slides to the side just picked; each word turns as the face passes over it.
+    private func slideFace(from before: InkPicture, with run: InkSettle) {
+        guard !run.reduced, let after = InkPicture(of: self) else { return }
+        let middle = face.midX
+        let left = NSRect(x: 0, y: 0, width: middle, height: bounds.height)
+        let right = NSRect(x: middle, y: 0, width: bounds.width - middle, height: bounds.height)
+        let (tabs, agents) = side == .tabs ? (after, before) : (before, after)
+        // Under the face both words are plain; in it both are on ink. The face is an opening that slides over the second picture.
+        let plain = InkGhostView(opening: bounds)
+        [agents.ghost(left), tabs.ghost(right)].compactMap { $0 }.forEach(plain.addSubview)
+        let opening = InkGhostView(opening: side == .tabs ? left : right)
+        let inked = InkGhostView(opening: bounds.offsetBy(dx: -opening.frame.minX, dy: 0))
+        [tabs.ghost(left), agents.ghost(right)].compactMap { $0 }.forEach(inked.addSubview)
+        opening.addSubview(inked)
+        plain.addSubview(opening)
+        addSubview(plain)
+        let way = side == .tabs ? middle : -middle
+        run.keep(plain)
+        run.glide(opening, by: CGVector(dx: way, dy: 0))
+        run.glide(inked, by: CGVector(dx: -way, dy: 0))
+        motion = run
+        run.start()
     }
 
     @objc private func tabsPressed() { onPick?(.tabs) }
@@ -286,7 +316,7 @@ final class ProjectDeskView: FlippedDrawnView {
     var onSelectTab: ((UUID) -> Void)?
     private(set) weak var chatView: NSView?
     private(set) var tabs: [ProjectSectionModel.Tab] = []
-    private let column = FlippedView()
+    let column = ProjectPagesColumnView(frame: .zero)
     private let heading = ProjectSectionView.smallCaps("PAGES IT OPENED")
     /// Whose pages the column lists: "t2" for the thread open in the panel (nil: the chat's).
     var columnOwner: String? {
@@ -329,22 +359,11 @@ final class ProjectDeskView: FlippedDrawnView {
             refreshVisibility()
         }
     }
-    /// ⤢ / ⤡, moving: the panel grows out over the page from its left edge, or draws back to it.
-    func setPanelExpanded(_ expanded: Bool, animated: Bool) {
-        layoutSubtreeIfNeeded()
-        let before = threadsPanel.frame
-        isPanelExpanded = expanded
-        layoutSubtreeIfNeeded()
-        let after = threadsPanel.frame
-        guard animated, window != nil, panelVisible, !isHiddenOrHasHiddenAncestor, !AereTheme.reduceMotion,
-              let layer = threadsPanel.layer, abs(before.minX - after.minX) > 1 else { return }
-        let move = CABasicAnimation(keyPath: "transform.translation.x")
-        move.fromValue = before.minX - after.minX
-        move.toValue = 0
-        move.duration = 0.3
-        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-        layer.add(move, forKey: "aere.threads.expand")
-    }
+    /// The change on its way (`settling`, ProjectDeskMotion.swift).
+    var motion: InkSettle?
+    var isSettling = false
+    /// The panel's ghost on its way out (a panel that comes back meanwhile goes on from there).
+    weak var leavingPanel: InkGhostView?
     /// The panel fills the page now (it can't while it is hidden, or on a page that isn't a project's).
     var showsOnlyPanel: Bool { isPanelExpanded && panelVisible }
     /// (Tests) The window's width as the desk sees it (nil: the real one).
@@ -439,11 +458,21 @@ final class ProjectDeskView: FlippedDrawnView {
 
     func closeViewer() {
         guard let viewer else { return }
-        viewer.close()
-        viewer.removeFromSuperview()
+        // On its way out it is still there to be seen: `settling` lets go of it.
+        if isSettling { leavingViewer = viewer } else { Self.letGo(of: viewer) }
         self.viewer = nil
         panelOverViewer = false
         refreshVisibility()
+    }
+
+    /// (ProjectDeskMotion.swift)
+    var changesPage = false
+    /// The viewer that closes in the change being made (`settling`).
+    var leavingViewer: ArtifactViewerView?
+
+    static func letGo(of viewer: ArtifactViewerView) {
+        viewer.close()
+        viewer.removeFromSuperview()
     }
 
     /// The viewer’s width: the whole desk where it and the chat don't both fit.
@@ -527,23 +556,28 @@ final class ProjectDeskView: FlippedDrawnView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if showsThreads, !showsOnlyPanel {
-            // The header's band: paper, and a 1 pt hairline under it across the chat (the panel draws the same line on).
-            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
-            ctx.fill(header.frame)
-            ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
-            ctx.setLineWidth(1)
-            ctx.move(to: CGPoint(x: 0, y: header.frame.maxY - 0.5))
-            ctx.addLine(to: CGPoint(x: header.frame.maxX, y: header.frame.maxY - 0.5))
-            ctx.strokePath()
-        }
-        guard showsColumn, viewer == nil, !showsOnlyPanel else { return }
-        // The column sits on paper, a faint hand-drawn rule between it and the chat.
+        guard showsThreads, !showsOnlyPanel else { return }
+        // Paper, and a 1 pt hairline under the header's band (the panel draws the same line on). Across the whole page: the
+        // panel lies on it, and while it slides in or out nothing of the page card shows beside it.
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
-        ctx.fill(column.frame)
-        let x = column.frame.minX + 0.5
-        ctx.move(to: CGPoint(x: x, y: column.frame.minY + 12))
-        ctx.addLine(to: CGPoint(x: x + 0.6, y: bounds.height - 12))
+        ctx.fill(bounds)
+        ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: 0, y: header.frame.maxY - 0.5))
+        ctx.addLine(to: CGPoint(x: bounds.width, y: header.frame.maxY - 0.5))
+        ctx.strokePath()
+    }
+}
+
+/// "Pages it opened", on paper, a faint hand-drawn rule between it and the chat.
+final class ProjectPagesColumnView: FlippedDrawnView {
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fill(bounds)
+        ctx.move(to: CGPoint(x: 0.5, y: 12))
+        ctx.addLine(to: CGPoint(x: 1.1, y: bounds.height - 12))
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1.2)
         ctx.strokePath()

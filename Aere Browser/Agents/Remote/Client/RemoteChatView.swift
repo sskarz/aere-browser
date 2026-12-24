@@ -21,7 +21,15 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         var project: UUID
         var chat: UUID?
         var isCoordinator: Bool
+        /// A chat outside projects that starts with its first message: that machine knows nothing of it yet.
+        var isNew = false
     }
+
+    /// (A new chat) Where it works there, and with which agent; nil: that machine's own choice.
+    var folder: RemoteFolders.Folder?
+    private(set) var agent: RemoteAgent?
+    /// It started: that machine knows it now.
+    var onStarted: ((UUID) -> Void)?
 
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
@@ -82,6 +90,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.sendButton.action = #selector(sendPressed)
         composerCard.stopButton.target = self
         composerCard.stopButton.action = #selector(stopPressed)
+        composerCard.agentButton.target = self
+        composerCard.agentButton.action = #selector(agentPressed)
         waitingLabel.lineBreakMode = .byTruncatingTail
         emptyLabel.alignment = .center
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
@@ -132,7 +142,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     func show(_ place: Place?, link: RemoteMachineLink?) {
         let changed = place != self.place || link !== self.link
         // The coordinator that was just started, or is known now, is the chat the person is writing in: nothing they typed goes.
-        let isSameChat = place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
+        // So is one that has started by now.
+        let hasStarted = self.place?.isNew == true && place?.chat == self.place?.chat && place?.machine == self.place?.machine
+        let isSameChat = hasStarted
+            || place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
         if changed {
             if !isSameChat {
                 if let old = self.place { drafts[old.chat ?? old.project] = composerCard.textView.string }
@@ -201,7 +214,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     }
 
     private func startWatching() {
-        guard !isWatching, window != nil, let chat = place?.chat, let link else { return }
+        guard !isWatching, window != nil, place?.isNew != true, let chat = place?.chat, let link else { return }
         isWatching = true
         link.watch(chat)
     }
@@ -263,7 +276,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         let state = shown?.state, name = link?.name ?? "that Mac"
         let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false
         let closed = isGone ? "This chat isn\u{2019}t on \(name) any more." : state?.closed
-        let agent = state?.agentName ?? "the project\u{2019}s coordinator"
+        let isPlain = place?.project == RemoteWire.noProject
+        refreshAgent()
+        let agent = state?.agentName ?? (isPlain ? self.agent?.name ?? listed?.agentName ?? "the agent" : "the project\u{2019}s coordinator")
         let away = wordsWhileAway(name)
         composerCard.textView.placeholder = !isOn ? away.box : closed ?? "Write to \(agent) on \(name)"
         composerCard.isArchivedOff = closed != nil
@@ -273,7 +288,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.isTurnRunning = isRunning
         composerCard.offersSendWhileRunning = isRunning && !composerCard.textView.string.isEmpty
         emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
-        emptyLabel.stringValue = isGone ? closed ?? "" : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
+        emptyLabel.stringValue = isGone ? closed ?? "" : place?.isNew == true && isOn ? "Write the first message. The chat starts on \(name) and works there." : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
             : isOn ? "Loading\u{2026}" : away.page
         let waiting = (state?.waiting ?? []).map { "Waits: \($0)" } + sending.map { "Sending: \($0.text)" }
         waitingLabel.stringValue = waiting.map { AgentAttentionCaption.singleLine($0, limit: 200) }.joined(separator: "\n")
@@ -290,6 +305,47 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         needsLayout = true
     }
 
+    /// What the list of that machine's chats says about this one.
+    private var listed: RemoteThread? { place?.chat.flatMap { id in link?.chatList?.first { $0.id == id } } }
+
+    // MARK: A new chat's agent
+
+    /// Chosen here only while the chat is new; after that it is the chat's own, as everywhere.
+    private func refreshAgent() {
+        let button = composerCard.agentButton, agents = link?.agents ?? []
+        let isNew = place?.isNew == true
+        if isNew, agent.map({ !agents.contains($0) }) ?? true, !agents.isEmpty {
+            let last = AgentPaneLastAgent.load()?.rawValue
+            agent = agents.first { $0.kind == last } ?? agents.first
+        }
+        guard isNew, let agent else { return button.isHidden = true }
+        button.isHidden = false
+        if button.title != agent.name { button.title = agent.name }
+        button.logo = AgentBrandLogo.forAgent(agent.kind)
+        button.setAccessibilityLabel("Agent: \(agent.name)")
+        composerCard.needsLayout = true
+    }
+
+    func pick(agent new: RemoteAgent) {
+        agent = new
+        refreshState()
+    }
+
+    func agentMenu() -> NSMenu {
+        let menu = NSMenu()
+        for one in link?.agents ?? [] {
+            menu.addAction(one.name, "aere.menu.remote.agent.\(one.kind)") { [weak self] in self?.pick(agent: one) }.state = one == agent ? .on : .off
+        }
+        return menu
+    }
+
+    @objc private func agentPressed() {
+        let button = composerCard.agentButton
+        button.isOpen = true
+        agentMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+        button.isOpen = false
+    }
+
     /// While that Mac isn't connected: the words in the message box, and in the place of a chat that was never seen. The line
     /// above them has the reason; these only don't promise that it comes back by itself when it doesn't.
     private func wordsWhileAway(_ name: String) -> (box: String, page: String) {
@@ -297,7 +353,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         case .connecting, .waiting: ("You can write once \(name) is connected", "This chat shows here once \(name) is connected.")
         case .trouble(let trouble) where !trouble.triesAgain:
             ("You can\u{2019}t write to \(name) right now",
-             RemoteTroubleText(trouble, name: name, usesOwnKey: false).title + ". This chat can\u{2019}t be shown.")
+             RemoteTroubleText(trouble, name: name, usesOwnKey: false, isLinux: link?.machine.isLinux == true).title + ". This chat can\u{2019}t be shown.")
         case .on, .off, .trouble, nil:
             ("You can send again when \(name) is back", "\(name) isn\u{2019}t reachable, so this chat can\u{2019}t be shown.")
         }
@@ -388,6 +444,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     @objc private func sendPressed() {
         let text = composerCard.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, isOn, composerCard.sendButton.isEnabled, let place, let link else { return }
+        // The chat has to be there before its second message.
+        guard !place.isNew || sending.isEmpty else {
+            onNotice?("The chat is just starting. Send this in a moment.")
+            return
+        }
         guard text.count <= RemoteWire.maxMessageCharacters else {
             onNotice?("That message is too long to send to another Mac.")
             return
@@ -396,8 +457,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         sending.append((mine, text))
         composerCard.textView.string = ""
         composerCard.textView.didChangeText()
-        link.press({ .send(id: $0, project: place.project, chat: place.chat, text: text) }) { [weak self] problem in
+        let folder = folder?.path, agent = agent?.kind
+        link.press({
+            if place.isNew, let chat = place.chat { return .newChat(id: $0, chat: chat, folder: folder, agent: agent, text: text) }
+            return .send(id: $0, project: place.project, chat: place.chat, text: text)
+        }) { [weak self] problem in
             guard let self else { return }
+            if problem == nil, place.isNew, let chat = place.chat { self.onStarted?(chat) }
             self.sending.removeAll { $0.id == mine }
             if let problem {
                 self.onNotice?(problem)
@@ -482,16 +548,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             waitingLabel.frame = NSRect(x: x + 6, y: bottom - height, width: width - 12, height: height)
             bottom -= height + 6
         }
-        if let question {
-            let margins = AgentPaneQuestionCard.margins
-            let wide = width + margins.left + margins.right
-            let height = min(question.height(forWidth: wide), max(120, bottom) + margins.bottom)
-            question.frame = NSRect(x: x - margins.left, y: bottom + margins.bottom - height, width: wide, height: height)
-            bottom = question.frame.minY
-        } else if let card {
-            let height = card.height(forWidth: width)
-            card.frame = NSRect(x: x, y: bottom - height, width: width, height: height)
-            bottom -= height + 8
+        if let card {
+            card.frame = card.frame(over: NSRect(x: x, y: 0, width: width, height: bottom))
+            bottom = card.frame.minY
         }
         transcript.column = .init(x: x, width: width)
         transcript.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom))
