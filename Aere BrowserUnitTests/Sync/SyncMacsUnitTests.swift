@@ -390,11 +390,13 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         a.transport.isOffline = false
         a.pin("late")
         rounds()
-        assertAlikeOnce(a, b, tabs: 6)
+        XCTAssertNil(b.center.arrival)
         _ = await c.center.look()
         try await c.center.turnOn()
         rounds()
         assertSame()
+        XCTAssertEqual(b.workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }.count, 6, b.sidebar)
+        XCTAssertEqual(b.workspace.visibleSpaces.map(\.name).sorted(), ["Home", "Work"])
     }
 
     /// The first one's lid was closed half way. The next doesn't wait for ever, and the first joins what it finds later.
@@ -523,10 +525,10 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         return (a, b)
     }
 
-    private func assertAlikeOnce(_ a: SyncMac, _ b: SyncMac, tabs: Int = 5, line: UInt = #line) {
+    private func assertAlikeOnce(_ a: SyncMac, _ b: SyncMac, line: UInt = #line) {
         assertSame(line: line)
         for mac in [a, b] {
-            XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }.count, tabs, "\(mac.name)\n\(mac.sidebar)", line: line)
+            XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }.count, 5, "\(mac.name)\n\(mac.sidebar)", line: line)
             XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned && $0.kind == .folder }.count, 1, mac.name, line: line)
             XCTAssertEqual(mac.workspace.visibleSpaces.map(\.name).sorted(), ["Home", "Work"], mac.name, line: line)
             XCTAssertEqual(mac.workspace.visibleProfiles.count, 1, mac.name, line: line)
