@@ -1,0 +1,158 @@
+//
+//  AppModel.swift
+//  Aere Agents
+//
+
+import AereAgentKit
+import AereAlertKit
+import AerePhoneKit
+import Foundation
+import Network
+import Observation
+import UIKit
+
+enum Page: Hashable {
+    case project(mac: UUID, UUID)
+    case chat(mac: UUID, project: UUID, UUID)
+    /// What the agent in this chat asks.
+    case ask(mac: UUID, project: UUID, UUID)
+
+    var mac: UUID {
+        switch self {
+        case .project(let mac, _), .chat(let mac, _, _), .ask(let mac, _, _): mac
+        }
+    }
+}
+
+enum Sheet: Identifiable, Hashable {
+    case setUp
+    /// Nil: the person picks the project.
+    case write(to: ProjectID?)
+    case macs
+    var id: Self { self }
+}
+
+struct ProjectID: Hashable {
+    var mac: UUID
+    var project: UUID
+}
+
+@Observable
+final class AppModel {
+    /// One for the app: iOS starts it for an alert before there is a screen.
+    static let shared = AppModel()
+
+    let macs: PhoneMacs
+    /// The pretend Mac, while the person looks around with it.
+    private(set) var demo: PhoneMacs?
+    var path: [Page] = []
+    var sheet: Sheet?
+
+    var shown: PhoneMacs { demo ?? macs }
+
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+    @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
+
+    private init() {
+        let folder = URL.applicationSupportDirectory.appending(path: "Aere Agents", directoryHint: .isDirectory)
+        let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
+        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name))
+        if UserDefaults.standard.bool(forKey: "demo") { demo = PhoneDemo.macs() }
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
+        }
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "page") { Task { await show(name) } }
+        #endif
+        Task { [weak self] in
+            var isFirst = true
+            for await _ in NWPathMonitor() {
+                // Wi-Fi to cellular, Tailscale on or off: the old lines are most likely dead.
+                if !isFirst { self?.shown.check() }
+                isFirst = false
+            }
+        }
+    }
+
+    // MARK: The app comes and goes
+
+    func wake() {
+        leaving?.cancel()
+        leaving = nil
+        endExtraTime()
+        shown.wake()
+    }
+
+    /// iOS stops the app a moment after this. What the person just pressed gets the time to arrive.
+    func leave() {
+        extraTime = UIApplication.shared.beginBackgroundTask { [weak self] in self?.left() }
+        leaving = Task { [weak self] in
+            await self?.shown.finishPresses(within: 20)
+            if !Task.isCancelled { self?.left() }
+        }
+    }
+
+    private func left() {
+        leaving?.cancel()
+        leaving = nil
+        shown.sleep()
+        endExtraTime()
+    }
+
+    private func endExtraTime() {
+        UIApplication.shared.endBackgroundTask(extraTime)
+        extraTime = .invalid
+    }
+
+    // MARK: Looking around first
+
+    func lookAround() {
+        path = []
+        demo = PhoneDemo.macs()
+        demo?.wake()
+    }
+
+    func stopLookingAround() {
+        path = []
+        demo?.sleep()
+        demo = nil
+        macs.wake()
+    }
+
+    #if DEBUG
+    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen.
+    private func show(_ name: String) async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let link = shown.links.first, let project = link.projects.first else {
+            if name == "setUp" { sheet = .setUp }
+            return
+        }
+        switch name {
+        case "project": path = [.project(mac: link.id, project.id)]
+        case "chat": if let thread = project.threads.first { path = [.chat(mac: link.id, project: project.id, thread.id)] }
+        case "ask", "question": if let need = shown.needs.first(where: { ($0.project.id == project.id) == (name == "ask") }) { open(need) }
+        case "write": sheet = .write(to: nil)
+        case "setUp": sheet = .setUp
+        case "macs": sheet = .macs
+        default: break
+        }
+    }
+    #endif
+
+    /// A tap on an alert. The page asks the Mac itself and says so if the question is over.
+    func open(_ alert: PhoneAlert?) {
+        if demo != nil { stopLookingAround() }
+        sheet = nil
+        guard let alert, let place = macs.place(of: alert) else { path = []; return }
+        path = [.ask(mac: place.link.id, project: place.project, place.chat)]
+    }
+
+    func isShowing(_ chat: UUID?) -> Bool {
+        switch path.last {
+        case .chat(_, _, let shown), .ask(_, _, let shown): shown == chat
+        case .project, nil: false
+        }
+    }
+
+    func open(_ need: PhoneNeed) { path.append(.ask(mac: need.mac, project: need.project.id, need.thread.id)) }
+}

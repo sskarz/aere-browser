@@ -60,6 +60,8 @@ public actor CodexAppServerClient: AgentChatClient {
     private var exitedEmitted = false
     private var closed = false
     private var nextPermission = 1
+    /// `AgentChatPermissionRequest.newRun()`
+    private let askRun = AgentChatPermissionRequest.newRun()
     private enum PermissionKind { case command, fileChange, elicitation }
     private var permissions: [String: (id: AgentJSON, kind: PermissionKind, options: Set<String>)] = [:]
     /// (Decision cards) Questions asked one card at a time: `request_user_input` (by question id) or an MCP server's
@@ -974,7 +976,7 @@ public actor CodexAppServerClient: AgentChatClient {
 
     /// (Decision cards) The run's question as a card.
     private func askNext(_ asked: (id: AgentJSON, source: QuestionSource, form: String, run: AgentChatQuestionRun)) {
-        let key = "q-\(nextPermission)"
+        let key = "q-\(askRun)-\(nextPermission)"
         nextPermission += 1
         questionRuns[key] = asked
         continuation.yield(.permissionRequest(.asking(asked.run.current, id: key, form: asked.form)))
@@ -1221,7 +1223,7 @@ public actor CodexAppServerClient: AgentChatClient {
         case "commandExecution":
             call.title = AgentChatText.line((item["command"] as? String) ?? "Run a command")
             call.kind = "execute"
-            call.detail = AgentChatText.compactJSON(["command": item["command"] as Any, "cwd": item["cwd"] as Any], limit: 4096)
+            call.take(input: Self.commandInput(item))
             if let output = item["aggregatedOutput"] as? String { call.output = String(output.prefix(16 * 1024)) }
             call.status = Self.status(item["status"] as? String)
         case "fileChange":
@@ -1230,7 +1232,10 @@ public actor CodexAppServerClient: AgentChatClient {
             call.kind = "edit"
             call.detail = paths.isEmpty ? nil : String(paths.joined(separator: "\n").prefix(4096))
             call.paths = Array(paths.prefix(20))
-            call.diffs = (item["changes"] as? [[String: Any]] ?? []).prefix(8).compactMap { change in
+            let changes = item["changes"] as? [[String: Any]] ?? []
+            call.areChangesCut = changes.count > AgentChatToolCall.maxDiffs
+                || changes.contains { (($0["diff"] as? String)?.count ?? 0) > AgentChatToolCall.maxDiffCharacters }
+            call.diffs = changes.prefix(8).compactMap { change in
                 guard let path = change["path"] as? String, let diff = change["diff"] as? String else { return nil }
                 // A deleted file carries its old content, not a diff: show it as removed lines.
                 let kind = ((change["kind"] as? [String: Any])?["type"] as? String) ?? (change["kind"] as? String)
@@ -1294,6 +1299,12 @@ public actor CodexAppServerClient: AgentChatClient {
         return call
     }
 
+    /// `command` and `cwd` of a command's item, or of the request to run it.
+    private nonisolated static func commandInput(_ object: [String: Any]) -> [String: Any]? {
+        let input = object.filter { ["command", "cwd"].contains($0.key) && !($0.value is NSNull) }
+        return input["command"] == nil ? nil : input
+    }
+
     private nonisolated static func status(_ text: String?) -> AgentChatToolStatus {
         switch text {
         case "completed": .completed
@@ -1311,11 +1322,15 @@ public actor CodexAppServerClient: AgentChatClient {
             let itemID = (params["itemId"] as? String) ?? "command"
             var call = tools[itemID] ?? AgentChatToolCall(id: itemID, title: "", kind: "execute", status: .pending)
             if call.title.isEmpty { call.title = AgentChatText.line((params["command"] as? String) ?? "Run a command") }
-            if let reason = params["reason"] as? String { call.detail = String(reason.prefix(4096)) }
+            // What is asked for wins over what the step said before.
+            if params["command"] is String { call.take(input: Self.commandInput(params)) }
+            call.giveReason(params["reason"] as? String)
             ask(id: id, kind: .command, call: call, options: Self.commandOptions)
         case "item/fileChange/requestApproval":
             let itemID = (params["itemId"] as? String) ?? "file"
             var call = tools[itemID] ?? AgentChatToolCall(id: itemID, title: "Change files", kind: "edit", status: .pending)
+            // It asks for a whole folder, or didn't say what changes: no card shows that.
+            if params["grantRoot"] is String || call.diffs.isEmpty { call.areChangesCut = true }
             if let reason = params["reason"] as? String { call.detail = String(reason.prefix(4096)) }
             ask(id: id, kind: .fileChange, call: call, options: Self.commandOptions)
         case "mcpServer/elicitation/request":
@@ -1336,7 +1351,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 // (Review R3-4 / SEC-B2) The server asks, not Codex: its cards say so.
                 let server = String(AgentChatText.line((params["serverName"] as? String) ?? "").prefix(60))
                 for index in form.indices { form[index].question.source = server.isEmpty ? "An MCP server" : server }
-                askNext((id, .form(form), "form-\(nextPermission)", AgentChatQuestionRun(form.map(\.question))))
+                askNext((id, .form(form), "form-\(askRun)-\(nextPermission)", AgentChatQuestionRun(form.map(\.question))))
                 return
             }
             let server = (params["serverName"] as? String) ?? "mcp"
@@ -1356,7 +1371,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 channel.reply(to: id, result: ["answers": [String: Any]()])
                 return
             }
-            askNext((id, .userInput(ids: asked.map(\.id)), "form-\(nextPermission)", AgentChatQuestionRun(asked.map(\.question))))
+            askNext((id, .userInput(ids: asked.map(\.id)), "form-\(askRun)-\(nextPermission)", AgentChatQuestionRun(asked.map(\.question))))
         case "applyPatchApproval", "execCommandApproval":
             channel.reply(to: id, result: ["decision": "denied"])
         default:
@@ -1375,7 +1390,7 @@ public actor CodexAppServerClient: AgentChatClient {
             reply((id, kind, []), .cancelled)
             return
         }
-        let key = "perm-\(nextPermission)"
+        let key = "perm-\(askRun)-\(nextPermission)"
         nextPermission += 1
         permissions[key] = (id, kind, Set(options.map(\.id)))
         continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))

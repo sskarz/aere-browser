@@ -404,11 +404,13 @@ extension AgentPaneUnitTests {
         do { _ = try await client.prompt([.text("again")]); XCTFail() } catch let error as AgentChatError {
             guard case .notReady = error else { return XCTFail("\(error)") }
         }
+        // Its own question among them, if it asked one: ids have a part nobody can guess.
+        let real = log.permissions.last?.id
         await withTaskGroup(of: Void.self) { group in
             for index in 0..<100 {
                 group.addTask {
                     await client.cancel()
-                    await client.respond(to: "perm-\(index)", with: .selected(optionID: "x"))
+                    await client.respond(to: index % 2 == 0 ? real ?? "perm-0" : "perm-\(index)", with: .selected(optionID: "x"))
                 }
             }
         }

@@ -53,14 +53,17 @@ final class HostConnection {
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)
-        case .proved(let device, let name, let code): center.devices.proved(self, device: device, name: name, code: code)
+        case .proved(let device, let name, let kind, let code):
+            // A phone may do less (`RemotePhoneLimits`), and nothing here holds it to that yet.
+            guard kind == .mac else { return refuse(.hostIsOlder) }
+            center.devices.proved(self, device: device, name: name, code: code)
         }
     }
 
     private func take(_ request: RemoteRequest) {
         switch request {
         case .ping: send(.pong)
-        case .watch(let key, let have):
+        case .watch(let key, let have, _):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
             watched.remove(key)
@@ -76,7 +79,7 @@ final class HostConnection {
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()
             send(.done(id: id, problem: nil))
-        case .send, .answer, .card, .move, .register, .project:
+        case .send, .answer, .card, .move, .register, .project, .alerts, .tryAlert:
             guard let id = request.pressID, id.count <= 100, let device else { return }
             let devices = center.devices, center = center
             // Outer nil: not done yet.
@@ -120,6 +123,7 @@ final class HostConnection {
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
+        case .alerts, .tryAlert: return .init("That machine can't do that.")
         case .watch, .unwatch, .seen, .stop, .port, .offersBrowser, .browseWaits, .browsed, .ping: return nil
         }
     }

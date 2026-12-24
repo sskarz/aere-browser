@@ -6,8 +6,8 @@ no Aere account and no Aere server: Macs talk over the person's own SSH, and Tai
 elsewhere.
 
 Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). A machine
-with Linux can be the home of projects too ([linux-host.md](linux-host.md); written, not offered yet). Not there yet: the list of
-machines in iCloud, and iPhone.
+with Linux can be the home of projects too ([linux-host.md](linux-host.md); written, not offered yet). An iPhone opens it too, with
+an app of its own and less it may do: [iphone-app.md](iphone-app.md). Not there yet: the list of machines in iCloud.
 
 ## What the person sees
 
@@ -146,6 +146,8 @@ so it opens Aere's own question and nothing else (no Terminal, files or tunnels)
 its own lasting key, which gets the same kind of line (`aere-device-…`), and the link's line goes. Removing the device in
 Settings takes its line out. All other lines of the file stay byte for byte (`RemoteAuthorizedKeys`, `RemoteSetupHost`).
 
+For an iPhone the same link is a QR code (`RemoteGuideQR`), shown once the app is out (`RemoteShareGuide.offersPhone`).
+
 The lasting key is in the login keychain, never synced. It is written to a private temporary file only while a connection is
 made.
 
@@ -164,9 +166,10 @@ made.
 - **Messages** are JSON lines with numbers (`RemoteWire`). A chat is sent whole, then as numbered
   changes, the same ones to every device that shows it (`RemoteTranscript`, `RemoteStream`). A device that lost its connection
   says how far it was and gets only what it missed; after ten minutes, or many changes, it gets the whole chat. A press
-  carries an id: sent again after a broken line, it is done once.
+  carries an id: sent again after a broken line, it is done once. A phone asks only for a chat's newest entries (`watch(most:)`).
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards, open
   sites that run there (above). The same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
+- **Ids of questions** never come twice (`perm-<run>-<number>`): a late answer from afar can't meet another question.
 - **Questions.** A question that holds up the agent's turn takes the message box's place, as at home. One it doesn't wait for
   (`RemoteAsk.holdsTurn` is false: `ask_person`, Codex outside its Plan mode) leaves the box, and its text shows only on the card.
 - **Seen.** A turn that ended while nobody looked is new on every Mac (`RemoteChatState.isUnseen`) until the person looks at the

@@ -1,0 +1,186 @@
+//
+//  RemoteAlert.swift
+//  AereAgentKit
+//
+//  (iPhone, 2026-12-23) "An agent needs you", from a Mac to a locked phone (docs/features/iphone-app.md, "Alerts"). It goes through
+//  the person's own iCloud, so it is sealed first: only the phones it is for can read it, each with a key it got over its own
+//  line to that Mac. Whatever carries it sees a random name and a block of bytes, so another carrier could take its place.
+//
+//  When one goes out is `RemoteAlertPlan`'s to say. How: `RemoteHostAlerts` on the Mac, the notification extension on the phone.
+//
+
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+@preconcurrency import Crypto
+#endif
+import Foundation
+
+nonisolated public struct RemoteAlert: Codable, Equatable, Sendable {
+    /// "t3, New grid"
+    public var title: String
+    /// "Wants to run: git push"
+    public var line: String
+    /// Nil: only a try.
+    public var project: UUID?
+    public var chat: UUID?
+    /// The question it is about, and its option that says no, if it has one.
+    public var ask: String?
+    public var deny: String?
+    public var at: Date
+
+    public init(title: String, line: String, project: UUID? = nil, chat: UUID? = nil, ask: String? = nil, deny: String? = nil, at: Date = Date()) {
+        self.title = title
+        self.line = line
+        self.project = project
+        self.chat = chat
+        self.ask = ask
+        self.deny = deny
+        self.at = at
+    }
+
+    public static let maxTitleCharacters = 80
+    public static let maxLineCharacters = 240
+}
+
+/// What one phone opens a Mac's alerts with.
+nonisolated public struct RemoteAlertKey: Codable, Equatable, Sendable {
+    public var secret: Data
+    public init(secret: Data) { self.secret = secret }
+
+    /// Says nothing about the key. The alert is addressed to it, and the phone finds the key by it.
+    public var name: String { SHA256.hash(data: Data("aere-alert-name ".utf8) + secret).prefix(8).map { String(format: "%02x", $0) }.joined() }
+
+    /// All alerts are a multiple of this long, so their length says little.
+    static let block = 256
+
+    /// `id`: what it is carried under. The same bytes under another name don't open.
+    public func seal(_ alert: RemoteAlert, id: String) -> Data? {
+        var plain = RemoteWire.line(alert)
+        plain.append(Data(repeating: 0x20, count: Self.block - plain.count % Self.block))
+        return try? ChaChaPoly.seal(plain, using: SymmetricKey(data: secret), authenticating: Data(id.utf8)).combined
+    }
+
+    public func open(_ sealed: Data, id: String) -> RemoteAlert? {
+        guard let box = try? ChaChaPoly.SealedBox(combined: sealed),
+              let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: secret), authenticating: Data(id.utf8)) else { return nil }
+        return RemoteWire.read(RemoteAlert.self, from: plain)
+    }
+}
+
+extension RemoteIdentity {
+    /// The key of one phone's alerts from this Mac: always the same for that phone, and nothing more to keep.
+    nonisolated public func alertKey(for device: String) -> RemoteAlertKey {
+        let code = HMAC<SHA256>.authenticationCode(for: Data("aere-alert \(device)".utf8), using: SymmetricKey(data: secret))
+        return RemoteAlertKey(secret: Data(code))
+    }
+
+    /// What the names of this Mac's alerts start with, to find those left over from before Aere was closed.
+    nonisolated public static func alertPrefix(of host: String) -> String {
+        SHA256.hash(data: Data("aere-alert-host \(host)".utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() + "-"
+    }
+}
+
+/// Whose iCloud a device uses, as a word that tells nobody who that is: both sides only compare it.
+nonisolated public enum RemoteAlertAccount {
+    public static func word(for user: String) -> String {
+        SHA256.hash(data: Data("aere-alert-account \(user)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    /// Where the alerts lie in the person's private iCloud database. The Mac writes them, the phone's extension reads them.
+    public static let container = "iCloud.com.sanskarthapa.Aere-Browser"
+    public static let zone = "Alerts"
+    public static let recordType = "AereAlert"
+    /// The alert, and the name of the key it is for: each phone is subscribed to its own only.
+    public static let field = "sealed", address = "to"
+}
+
+/// Where a phone stands with a Mac's alerts. Sent to phones only, after the welcome and when it changed.
+nonisolated public struct RemoteAlertOffer: Codable, Equatable, Sendable {
+    /// False: that Aere can't send any (it was built without iCloud).
+    public var isPossible: Bool
+    /// The key, once this phone asked for them. Nil: off.
+    public var key: RemoteAlertKey?
+
+    public init(isPossible: Bool, key: RemoteAlertKey? = nil) {
+        self.isPossible = isPossible
+        self.key = key
+    }
+}
+
+/// Which questions are worth an alert, and when. A person at the Mac, or with the chat open on another device, sees them there.
+nonisolated public struct RemoteAlertPlan: Sendable {
+    /// So long a question has to wait. Many are answered at once.
+    public static let wait: TimeInterval = 10
+    /// The same when the person is there.
+    public static let waitWhenSeen: TimeInterval = 120
+    /// How often it is looked at whether they still are.
+    static let lookAgain: TimeInterval = 15
+    /// An agent that asks and asks doesn't ring all night.
+    public static let mostPerHour = 40
+
+    /// One that didn't go out is tried again after so long.
+    static let retry: TimeInterval = 60
+
+    public struct Step: Equatable, Sendable {
+        /// The questions to tell of now, with the alert's id.
+        public var send: [String: String] = [:]
+        /// Alerts whose question is over.
+        public var withdraw: [String] = []
+        /// When to look again. Nil: when something changes.
+        public var next: Date?
+    }
+
+    private struct Ask {
+        var since: Date
+        /// Once it was tried. It stays the same for the next try: the first may have got through and only its answer lost.
+        var alert: String?
+        var isOut = false
+        var notBefore: Date?
+    }
+    private var asks: [String: Ask] = [:]
+    private var sent: [Date] = []
+    private let prefix: String
+
+    public init(prefix: String) { self.prefix = prefix }
+
+    /// `waiting`: every question that waits now; `seen`: those the person most likely has before them.
+    public mutating func update(waiting: Set<String>, seen: Set<String>, now: Date = Date()) -> Step {
+        var step = Step()
+        for (key, ask) in asks where !waiting.contains(key) {
+            if let alert = ask.alert { step.withdraw.append(alert) }
+            asks[key] = nil
+        }
+        sent.removeAll { now.timeIntervalSince($0) >= 3600 }
+        for key in waiting.sorted() {
+            let ask = asks[key] ?? Ask(since: now)
+            asks[key] = ask
+            guard !ask.isOut else { continue }
+            func lookAt(_ time: Date) { step.next = min(step.next ?? time, time) }
+            let due = max(ask.since.addingTimeInterval(seen.contains(key) ? Self.waitWhenSeen : Self.wait), ask.notBefore ?? .distantPast)
+            guard now >= due else {
+                lookAt(seen.contains(key) ? min(due, now.addingTimeInterval(Self.lookAgain)) : due)
+                continue
+            }
+            if ask.alert == nil {
+                guard sent.count < Self.mostPerHour else {
+                    lookAt((sent.first ?? now).addingTimeInterval(3600))
+                    continue
+                }
+                sent.append(now)
+            }
+            let id = ask.alert ?? prefix + UUID().uuidString.lowercased()
+            asks[key]?.alert = id
+            asks[key]?.isOut = true
+            step.send[key] = id
+        }
+        step.withdraw.sort()
+        return step
+    }
+
+    /// The alert didn't get out.
+    public mutating func failed(_ alert: String, now: Date = Date()) {
+        guard let key = asks.first(where: { $0.value.alert == alert })?.key else { return }
+        asks[key]?.isOut = false
+        asks[key]?.notBefore = now.addingTimeInterval(Self.retry)
+    }
+}

@@ -8,7 +8,7 @@
 //
 //  Closing it keeps the link working for its ten minutes: the person may have copied it already.
 //
-//  ids: `aere.guide.host` and `.login`, `.awake`, `.agent`, `.tailscale` (each with `…Button`), `.copy`, `.linkNote`, `.problem`,
+//  ids: `aere.guide.host` and `.login`, `.awake`, `.agent`, `.tailscale` (each with `…Button`), `.copy`, `.linkNote`, `.qr`, `.problem`,
 //  `.code`, `.allow`, `.deny`, `.close`.
 //
 
@@ -42,6 +42,10 @@ final class RemoteShareGuide: NSObject {
     private lazy var agent = step("agent", "An agent to do the work", "", "Set Up", #selector(agentPressed))
     private lazy var tailscale = step("tailscale", "Tailscale", "", "Get Tailscale", #selector(tailscalePressed))
     private lazy var linkBox = RemoteGuideLinkBox(button: button("Copy Link", "copy", #selector(copyPressed)))
+    private lazy var qr = RemoteGuideQR()
+    /// The iPhone app isn't out yet: its code shows only where this was set by hand.
+    static let phoneKey = "aere.machines.offersPhone"
+    static var offersPhone: Bool { AereSettings.shared.defaults.bool(forKey: phoneKey) }
     private let problemText = RemoteGuideText("", .problem, identifier: "aere.guide.host.problem")
 
     static func show(in window: NSWindow?) {
@@ -126,6 +130,10 @@ final class RemoteShareGuide: NSObject {
         if isReady, let link = RemoteSetupHost.shared.link, RemoteSetupHost.shared.hasOpenLink {
             linkBox.show(link: link.text, note: "Paste it in Aere on your other Mac. It works once, for 10 minutes. Send it to nobody else.", button: isCopied ? "Copied" : "Copy Link")
             parts.append(linkBox)
+            if Self.offersPhone {
+                qr.show(link: link.text)
+                parts.append(qr)
+            }
         } else if isReady, hadLink {
             linkBox.show(link: nil, note: "It ran out or was used.", button: "Make a New Link")
             parts.append(linkBox)
@@ -211,9 +219,9 @@ final class RemoteShareGuide: NSObject {
             allowShownAt = ProcessInfo.processInfo.systemUptime
             return view.show([
                 RemoteGuideText("Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?", .title),
-                RemoteGuideText("It can read chats, send messages, answer questions from agents and open sites and servers that run here, until you remove it in Settings."),
+                RemoteGuideText(asking.powers + " You can remove it in Settings."),
                 RemoteGuideCode(asking.code, identifier: "aere.guide.host.code"),
-                RemoteGuideText("Press Allow only if your other Mac shows this number too."),
+                RemoteGuideText("Press Allow only if your \(asking.itself) shows this number too."),
             ], buttons: [button("Don\u{2019}t Allow", "deny", #selector(denyPressed), primary: false), button("Allow", "allow", #selector(allowPressed))], close: "Close")
         }
         // One that was allowed before comes in without a question; the link is gone then.
@@ -231,7 +239,7 @@ final class RemoteShareGuide: NSObject {
         }
         if case .allow = page {
             page = .refused
-            return view.show([RemoteGuideText("Nothing was shared", .title), RemoteGuideText("Your other Mac can ask again.")],
+            return view.show([RemoteGuideText("Nothing was shared", .title), RemoteGuideText("Your other device can ask again.")],
                              buttons: [button("Back", "back", #selector(backPressed), primary: false)], close: "Close")
         }
         if page == .checks { showChecks() }

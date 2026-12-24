@@ -10,7 +10,7 @@
 //    `aere.settings.machines.setUp`                           "Set Up This Mac…": the guide's other half
 //    `aere.settings.machines.keepWorking`, `.shares`, `.awake`  the switches of this Mac
 //    `aere.settings.machines.asking`, `.allow`, `.deny`       a Mac that is asking now
-//    `aere.settings.machines.device.<n>`, `.remove.<n>`       the Macs that were allowed
+//    `aere.settings.machines.device.<n>`, `.remove.<n>`       the devices that were allowed
 //
 
 import AereAgentKit
@@ -49,13 +49,13 @@ final class RemoteSettingsView: SettingsFormView {
         machinesGroup = SettingsGroupView("Machines you can open from here", [addRow])
 
         askingRow = rowSet.row(SettingsRowSpec(
-            label: "Another Mac asks",
+            label: "Another device asks",
             control: .buttons([
                 SettingsButtonSpec(identifier: "aere.settings.machines.deny", title: "Don\u{2019}t Allow") { Self.answer(false) },
                 SettingsButtonSpec(identifier: "aere.settings.machines.allow", title: "Allow") { Self.answer(true) },
             ]),
             notes: [SettingsNote("aere.settings.machines.asking") {
-                RemoteHost.shared.asking.map { "It should show \($0.code). It can then read chats, send messages, answer questions from agents and open sites and servers that run here." } ?? ""
+                RemoteHost.shared.asking.map { "It should show \($0.code). \($0.powers)" } ?? ""
             }]))
         askingGroup = SettingsGroupView([askingRow])
 
@@ -193,9 +193,10 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     private static func text(_ device: RemoteAllowedDevice) -> String {
-        if RemoteHost.shared.isConnected(device.id) { return "Connected now." }
+        let kind = device.isPhone ? "iPhone. " + (device.alerts == true ? "Gets alerts. " : "") : ""
+        if RemoteHost.shared.isConnected(device.id) { return kind + "Connected now." }
         let date = (device.lastSeen ?? device.allowedAt).formatted(date: .abbreviated, time: .shortened)
-        return "Last here \(date)."
+        return kind + "Last here \(date)."
     }
 
     private func refreshDevices() {

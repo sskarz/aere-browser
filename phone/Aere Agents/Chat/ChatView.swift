@@ -1,0 +1,152 @@
+//
+//  ChatView.swift
+//  Aere Agents
+//
+//  A chat with a project's coordinator or with a thread: what was said, what waits, and the box to write in.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct ChatView: View {
+    let link: PhoneLink
+    let project: UUID
+    /// Nil: nobody has written to this project's coordinator yet.
+    let chat: UUID?
+    let placeholder: String
+    @Environment(AppModel.self) private var app
+
+    private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 15) {
+                if let trouble = link.troubleText { TroubleView(text: trouble) { link.wake() } }
+                if let chat {
+                    if let shown { entries(of: shown, chat) }
+                    else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
+                    else if link.trouble == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                } else if link.outgoing(project: project, chat: nil).isEmpty {
+                    Text("Write what you want done. The coordinator starts threads for it on \(link.name).").soft().padding(.top, 20)
+                }
+                ForEach(link.outgoing(project: project, chat: chat)) { OutgoingView(link: link, message: $0) }
+            }
+            .padding(18)
+        }
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let closed = shown?.state.closed { BottomBar { Text(closed).font(.subheadline).soft() } }
+            else { WriteBox(placeholder: placeholder) { link.send($0, project: project, chat: chat) } }
+        }
+        .onPaper()
+        .watching(chat, on: link)
+        .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
+    }
+
+    @ViewBuilder private func entries(of shown: RemoteChat, _ chat: UUID) -> some View {
+        if (shown.hidden ?? 0) > 0 {
+            Button("Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).frame(maxWidth: .infinity)
+        } else if shown.isCut {
+            Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
+        }
+        ForEach(shown.entries.filter { $0.isOnCard != true }) { EntryView(entry: $0, link: link, project: project, chat: chat) }
+        ForEach(Array(shown.state.waiting.enumerated()), id: \.offset) { _, text in
+            Bubble(text: text).opacity(0.6)
+            Text("Waits until the agent is free").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        if let ask = shown.state.ask {
+            NeedCard(caption: ask.holdsTurn == false ? "Asks you" : "Waiting for you", title: ask.question?.text ?? PhoneText.step(ask.tool), line: "Tap to see exactly what it asks") {
+                app.path.append(.ask(mac: link.id, project: project, chat))
+            }
+        } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini)
+                Text(shown.state.line.isEmpty ? "Working" : shown.state.line)
+            }
+            .font(.subheadline)
+            .soft()
+        }
+    }
+}
+
+/// A message that isn't on the Mac yet.
+private struct OutgoingView: View {
+    let link: PhoneLink
+    let message: PhoneLink.Outgoing
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Bubble(text: message.text).opacity(message.problem == nil ? 0.6 : 1)
+            if let problem = message.problem {
+                Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
+                HStack(spacing: 9) {
+                    Button("Remove") { link.discard(message.id) }.buttonStyle(.inkSmall)
+                    Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall)
+                }
+            } else {
+                Text("Sending to \(link.name)").font(.small).soft()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+private struct WriteBox: View {
+    let placeholder: String
+    let send: (String) -> Void
+    @State private var draft = ""
+
+    private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        BottomBar {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...8).padding(.vertical, 11).padding(.leading, 14)
+                Button {
+                    send(draft)
+                    draft = ""
+                } label: {
+                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 44, height: 44).background(Color.ink, in: .circle)
+                }
+                .disabled(isEmpty)
+                .opacity(isEmpty ? 0.35 : 1)
+                .accessibilityLabel("Send")
+            }
+            .padding(4)
+            .paperCard(corner: 20)
+        }
+    }
+}
+
+extension View {
+    /// Keeps `chat` coming from the Mac while this is on screen.
+    func watching(_ chat: UUID?, on link: PhoneLink) -> some View { modifier(Watching(chat: chat, link: link)) }
+}
+
+private struct Watching: ViewModifier {
+    let chat: UUID?
+    let link: PhoneLink
+    @State private var watched: UUID?
+    @State private var isOnScreen = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { isOnScreen = true; change(to: chat) }
+            .onDisappear { isOnScreen = false; change(to: nil) }
+            // The coordinator's chat is there once its first message arrived.
+            .onChange(of: chat) { if isOnScreen { change(to: chat) } }
+    }
+
+    private func change(to new: UUID?) {
+        guard watched != new else { return }
+        let old = watched
+        watched = new
+        // The new one first: a page of the same chat may be taking over.
+        if let new { link.watch(new) }
+        if let old { link.unwatch(old) }
+    }
+}

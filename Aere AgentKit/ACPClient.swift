@@ -90,6 +90,8 @@ public actor ACPClient: AgentChatClient {
     private var usageAskedAt: Date?
     private var usageAsking = false
     private var nextPermission = 1
+    /// `AgentChatPermissionRequest.newRun()`
+    private let askRun = AgentChatPermissionRequest.newRun()
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
     /// (Decision cards) A form the agent asked (`elicitation/create`), one question on screen at a time: by the waiting
@@ -765,7 +767,7 @@ public actor ACPClient: AgentChatClient {
             guard permissions.count + questionRuns.count < Self.maxPendingPermissions else {
                 return channel.reply(to: id, result: ["action": "cancel"])
             }
-            askNext((id, fields, "form-\(nextPermission)", AgentChatQuestionRun(fields.map(\.question))))
+            askNext((id, fields, "form-\(askRun)-\(nextPermission)", AgentChatQuestionRun(fields.map(\.question))))
         case "fs/read_text_file":
             guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }
             guard let path = params["path"] as? String else { return channel.replyError(to: id, code: -32602, message: "path is required.") }
@@ -797,7 +799,7 @@ public actor ACPClient: AgentChatClient {
 
     /// (Decision cards) The form's question as a card.
     private func askNext(_ asked: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], form: String, run: AgentChatQuestionRun)) {
-        let key = "q-\(nextPermission)"
+        let key = "q-\(askRun)-\(nextPermission)"
         nextPermission += 1
         questionRuns[key] = asked
         continuation.yield(.permissionRequest(.asking(asked.run.current, id: key, form: asked.form)))
@@ -815,7 +817,8 @@ public actor ACPClient: AgentChatClient {
         let options: [AgentChatPermissionRequest.Option] = (params["options"] as? [[String: Any]] ?? []).compactMap {
             guard let optionID = $0["optionId"] as? String else { return nil }
             return .init(id: optionID, name: AgentChatText.line(($0["name"] as? String) ?? optionID),
-                         kind: ($0["kind"] as? String) ?? "allow_once")
+                         // One that doesn't say may be one that lasts.
+                         kind: ($0["kind"] as? String) ?? "allow_always")
         }
         guard !options.isEmpty, permissions.count < Self.maxPendingPermissions else {
             channel.reply(to: id, result: ["outcome": ["outcome": "cancelled"]])
@@ -824,7 +827,7 @@ public actor ACPClient: AgentChatClient {
         let toolID = (toolObject["toolCallId"] as? String) ?? "tool"
         var call = merged(toolID, from: toolObject)
         if call.title.isEmpty { call.title = "Tool call" }
-        let key = "perm-\(nextPermission)"
+        let key = "perm-\(askRun)-\(nextPermission)"
         nextPermission += 1
         permissions[key] = (id, Set(options.map(\.id)))
         continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))
@@ -1016,7 +1019,7 @@ public actor ACPClient: AgentChatClient {
         case "failed": call.status = .failed
         default: break
         }
-        if let input = update["rawInput"], let text = AgentChatText.compactJSON(input, limit: 4096) { call.detail = text }
+        call.take(input: update["rawInput"])
         // (Friendly steps) The agent's own words for the step, when its input has them (Claude Code, OpenCode and Copilot
         // shell calls carry a `description`, Antigravity's a `toolSummary`); nothing is asked of the agent for it.
         if let input = update["rawInput"] as? [String: Any],
@@ -1026,7 +1029,10 @@ public actor ACPClient: AgentChatClient {
         }
         if let output = Self.outputText(update) { call.output = String(output.prefix(16 * 1024)) }
         let diffs = Self.diffs(update)
-        if !diffs.isEmpty { call.diffs = diffs }
+        if !diffs.isEmpty {
+            call.diffs = diffs
+            call.areChangesCut = Self.cutsDiffs(update)
+        }
         if let locations = update["locations"] as? [[String: Any]] {
             call.paths = locations.prefix(20).compactMap { $0["path"] as? String }.map { String($0.prefix(1024)) }
         }
@@ -1036,6 +1042,13 @@ public actor ACPClient: AgentChatClient {
         }
         toolCalls[id] = call
         return call
+    }
+
+    private nonisolated static func cutsDiffs(_ update: [String: Any]) -> Bool {
+        let all = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
+        return all.count > AgentChatToolCall.maxDiffs || all.contains { diff in
+            ["oldText", "newText"].contains { ((diff[$0] as? String)?.count ?? 0) > AgentChatToolCall.maxDiffCharacters }
+        }
     }
 
     private nonisolated static func diffs(_ update: [String: Any]) -> [AgentChatDiff] {

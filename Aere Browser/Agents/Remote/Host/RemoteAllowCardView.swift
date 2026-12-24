@@ -24,11 +24,12 @@ final class RemoteAllowCardView: ScribbleDrawnView {
     private let allowButton = ScribbleNSButton(frame: .zero)
     private var cardRect: NSRect = .zero
 
-    init(name: String, code: String) {
+    init(_ asking: RemoteHost.Asking) {
+        let code = asking.code
         self.code = code
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        let title = "Let \u{201C}\(name)\u{201D} open this Mac\u{2019}s projects?"
+        let title = "Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?"
         ScribbleLabels.identify(self, "aere.remoteAllowCard", label: title)
         setAccessibilityValue(code)
         titleLabel.stringValue = title
@@ -40,8 +41,7 @@ final class RemoteAllowCardView: ScribbleDrawnView {
         codeLabel.font = AereTheme.nsTitleFont(size: 30, weight: .bold)
         codeLabel.textColor = AereTheme.Swatch.ink.nsColor
         ScribbleLabels.identify(codeLabel, "aere.remoteAllowCard.code", label: "Number")
-        messageLabel.stringValue = "Allow it only if your other Mac shows this number. It can then read chats, send messages, answer "
-            + "questions from agents and open sites and servers that run here, until you remove it in Settings."
+        messageLabel.stringValue = "Allow it only if your \(asking.itself) shows this number. \(asking.powers) You can remove it in Settings."
         messageLabel.font = AereTheme.nsBodyFont(size: 12)
         messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         [titleLabel, codeLabel, messageLabel].forEach(addSubview)

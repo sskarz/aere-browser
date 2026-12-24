@@ -60,6 +60,7 @@ enum AgentBridgeFeature {
             try AgentBridgeServer.shared.start(path: path)
             lastStartError = nil
             RemoteAwake.shared.follow()
+            RemoteHostAlerts.shared.follow()
             RemoteSetupHost.shared.cleanUpAtLaunch()
         } catch {
             lastStartError = "\(error)"
@@ -73,6 +74,7 @@ enum AgentBridgeFeature {
         RemoteHost.shared.endAll(.agentsOff)
         RemoteMachines.shared.follow()
         RemoteAwake.shared.follow()
+        RemoteHostAlerts.shared.follow()
         AgentBridgeServer.shared.stop()
         AgentBridgeCLI.shared.closeAll()
         AgentBridgeConsent.shared.denyAll()
