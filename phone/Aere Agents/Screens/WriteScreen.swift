@@ -52,10 +52,9 @@ struct WriteScreen: View {
                     Button("Cancel") { if app.message.isEmpty { leave(keeping: false) } else { isLeaving = true } }.tint(.signal)
                         .confirmationDialog("Keep what you wrote?", isPresented: $isLeaving, titleVisibility: .visible) {
                             Button("Keep It") { leave(keeping: true) }
-                            Button("Delete It", role: .destructive) { leave(keeping: false) }
-                        } message: { Text("It will be here the next time you press New Message.").foregroundStyle(Color.ink) }
-                        // Keep It in ink. (Only what deletes is red, as everywhere on iOS.)
-                        .tint(.ink)
+                            Button("Delete It") { leave(keeping: false) }
+                        } message: { Text("It will be here the next time you press New Message.") }
+                        .inkQuestion()
                 }
             }
         }

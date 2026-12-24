@@ -84,6 +84,12 @@ extension View {
     func keptInSight(while isWriting: Bool) -> some View { modifier(KeptInSight(isWriting: isWriting)) }
 }
 
+extension View {
+    /// The buttons of a question iOS asks for the app (`confirmationDialog`, `alert`), and of all that is inside. Red on iOS's grey can hardly
+    /// be read (contrast 2.3): so none of them has the destructive role, whose red no tint changes.
+    func inkQuestion() -> some View { tint(.ink) }
+}
+
 private struct KeptInSight: ViewModifier {
     let isWriting: Bool
     @Environment(\.writingPage) private var page

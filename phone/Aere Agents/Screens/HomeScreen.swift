@@ -158,9 +158,10 @@ private struct UndeliveredRows: View {
             .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { link.discard(message.id) } }
             .alert("Its project is gone", isPresented: Binding { lost?.id == message.id } set: { if !$0 { lost = nil } }) {
                 Button("Copy") { UIPasteboard.general.string = message.text; link.discard(message.id) }
-                Button("Remove", role: .destructive) { link.discard(message.id) }
+                Button("Remove") { link.discard(message.id) }
                 Button("Cancel", role: .cancel) {}
             } message: { Text(verbatim: message.text) }
+            .inkQuestion()
         }
     }
 }

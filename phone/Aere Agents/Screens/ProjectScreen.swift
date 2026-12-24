@@ -62,10 +62,9 @@ struct StopButton: View {
                             isSending = false
                         }
                     }
-                } message: { Text("It keeps what it did so far. You can write to it again.").foregroundStyle(Color.ink) }
+                } message: { Text("It keeps what it did so far. You can write to it again.") }
                 .alert("It may still be running", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(problem ?? "") }
-                // (Red on iOS's grey can hardly be read, and nothing is lost by it.)
-                .tint(.ink)
+                .inkQuestion()
         }
     }
 }
