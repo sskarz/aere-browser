@@ -29,6 +29,8 @@ final class RemoteHostConnection {
     /// The direct line it came on (`RemoteDirectCenter`). Nil: over SSH.
     private(set) weak var line: RemoteDirectLine?
     let isDirect: Bool
+    /// Its handshake was counted (`RemoteHost.mayTry`), so the person may be asked about it.
+    var isCounted = false
 
     private weak var host: RemoteHost?
     private let sendLine: (Data) -> Void
@@ -85,7 +87,10 @@ final class RemoteHostConnection {
         }
         guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
         // Before this Mac says its name: nobody it doesn't know gets that far while its page isn't open.
-        if isDirect, case .hello(_, _, let id, _, _, _) = greeting, host?.mayAsk(id, on: self.line) == false { return refuse(.notLooking) }
+        if isDirect, case .hello(_, _, let id, _, _, _) = greeting, let host {
+            guard host.mayAsk(id, on: self.line) else { return refuse(.notLooking) }
+            guard host.mayTry(id, on: self) else { return refuse(.tryLater) }
+        }
         guard let step = handshake?.receive(greeting) else { return }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))

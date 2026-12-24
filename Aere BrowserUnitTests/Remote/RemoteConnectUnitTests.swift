@@ -50,6 +50,29 @@ final class RemoteConnectUnitTests: XCTestCase {
         for other in ["192.0.2.1", "2001:db8::1", "fe80::ffff:1", "mini.local"] { XCTAssertFalse(RemoteMac.isOwn(.init(other)), other) }
     }
 
+    /// The other Macs look every few seconds while their page is open: a listener that takes only so many in all is deaf within minutes.
+    /// (Only on this Mac's own loopback address: macOS asks nobody about that.)
+    func testItGoesOnListeningAfterManyConnections() async throws {
+        let parameters = RemoteTCP.parameters
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try XCTUnwrap(RemoteDirectCenter.listener(parameters, on: .any)), queue = DispatchQueue(label: "listener")
+        defer { listener.cancel() }
+        let ready = expectation(description: "listens"), all = expectation(description: "every one of them came in")
+        all.expectedFulfillmentCount = 100
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        listener.newConnectionHandler = { connection in
+            connection.cancel()
+            all.fulfill()
+        }
+        listener.start(queue: queue)
+        await fulfillment(of: [ready], timeout: 5)
+        let port = try XCTUnwrap(listener.port)
+        let connections = (0..<100).map { _ in NWConnection(host: .ipv4(.loopback), port: port, using: .tcp) }
+        connections.forEach { $0.start(queue: queue) }
+        await fulfillment(of: [all], timeout: 20)
+        connections.forEach { $0.cancel() }
+    }
+
     /// Two Macs of the same name are two Macs.
     @MainActor
     func testMacsWithTheSameNameAreBothThere() {

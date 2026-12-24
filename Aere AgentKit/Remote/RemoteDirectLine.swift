@@ -37,6 +37,8 @@ public final class RemoteDirectLine {
     public let side: RemoteSecureLine.Side
     /// `RemoteDirectWord.connects` was said on it.
     public var isToConnect = false
+    /// How often the other side asked something before it was known who it is. The app counts.
+    public var asks = 0
     /// The other Mac's key, once a handshake on this line proved it. The app sets it, and with it the line takes whole chats.
     public var peer: String? { didSet { if peer != nil { secure.isTrusted = true } } }
 

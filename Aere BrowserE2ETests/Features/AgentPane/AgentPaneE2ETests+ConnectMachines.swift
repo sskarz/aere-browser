@@ -82,6 +82,9 @@ final class ConnectingMac {
     private(set) var code: String?
     private(set) var refusal: RemoteRefusal?
     private(set) var isWelcome = false
+    /// It goes away as soon as it can work out the number, before anybody is asked.
+    var leavesAtTheNumber = false
+    private(set) var numbersSeen = 0
     /// How often the app reached for it.
     private(set) var dials = 0
     private(set) var wires: [(here: TestWire, there: TestWire)] = []
@@ -276,7 +279,9 @@ final class ConnectingMac {
             }
             guard let greeting = RemoteWire.read(RemoteGreeting.self, from: data), let step = self.device?.receive(greeting) else { return }
             switch step {
-            case .send(let next): self.deviceLine?.ask(RemoteWire.line(next))
+            case .send(let next):
+                self.numbersSeen += 1
+                if self.leavesAtTheNumber { self.deviceLine?.endUse() } else { self.deviceLine?.ask(RemoteWire.line(next)) }
             case .showCode(let code): self.code = code
             case .welcome: self.isWelcome = true
             case .refused(let why): self.refusal = why
@@ -719,6 +724,92 @@ extension AgentPaneE2ETests {
         wires[0].0.send(Data("GET / HTTP/1.1\r\n\r\n".utf8) + Data(repeating: 65, count: 200))
         _ = await waitUntil(timeout: 3) { RemoteDirectCenter.shared.lines.isEmpty }
         XCTAssertEqual(RemoteDirectCenter.shared.lines.count, 0)
+    }
+
+    /// Those that keep still are the ones that go when it gets full, never the Mac somebody is looking at.
+    func testSilentLinesKeepNobodyOut() async throws {
+        let (_, _, _, other) = try await connectRig()
+        func silent() -> TestWire {
+            let (there, here) = TestWire.pair()
+            RemoteDirectCenter.shared.take(here).start()
+            return there
+        }
+        let first = (0..<RemoteDirectCenter.maxStrangers).map { _ in silent() }
+        XCTAssertEqual(RemoteDirectCenter.shared.lines.count, RemoteDirectCenter.maxStrangers)
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && first[0].isClosed }
+        XCTAssertNotNil(RemoteHost.shared.asking, "there is room for one that says who it is")
+        XCTAssertTrue(first[0].isClosed)
+        XCTAssertFalse(first[1].isClosed)
+        let more = (0..<RemoteDirectCenter.maxStrangers + 1).map { _ in silent() }
+        _ = await waitUntil(timeout: 5) { more[0].isClosed }
+        XCTAssertEqual(RemoteDirectCenter.shared.lines.count, RemoteDirectCenter.maxStrangers + 1)
+        XCTAssertNotNil(RemoteHost.shared.asking)
+        XCTAssertNil(other.refusal)
+    }
+
+    /// Each answer costs a signature.
+    func testAStrangerMayAskOnlySoMuch() async throws {
+        _ = try await connectRig()
+        let (there, here) = TestWire.pair()
+        let line = RemoteDirectLine(.dials, socket: there)
+        var answers = 0
+        line.onWord = { _ in answers += 1 }
+        RemoteDirectCenter.shared.take(here).start()
+        line.start()
+        _ = await waitUntil(timeout: 5) { line.isOpen }
+        for _ in 0..<RemoteDirectCenter.maxStrangerAsks { line.say(.areYou(sign: "x")) }
+        _ = await waitUntil(timeout: 5) { answers == RemoteDirectCenter.maxStrangerAsks }
+        XCTAssertEqual(answers, RemoteDirectCenter.maxStrangerAsks)
+        XCTAssertEqual(RemoteDirectCenter.shared.lines.count, 1)
+        line.say(.areYou(sign: "x"))
+        _ = await waitUntil(timeout: 5) { there.isClosed }
+        XCTAssertEqual(RemoteDirectCenter.shared.lines.count, 0)
+        XCTAssertEqual(answers, RemoteDirectCenter.maxStrangerAsks)
+    }
+
+    /// A machine in between knows the number before anybody is asked. It can't begin over and over until it is the one the other Mac shows.
+    func testTheNumberCantBeTriedOut() async throws {
+        let (_, _, _, other) = try await connectRig()
+        other.leavesAtTheNumber = true
+        for n in 1...RemoteHost.maxTries {
+            // On new lines and on the one that is there.
+            if n % 2 == 1 { await other.come() } else { other.comeOnTheSameLine() }
+            _ = await waitUntil(timeout: 5) { other.numbersSeen == n }
+            XCTAssertEqual(other.numbersSeen, n)
+            XCTAssertNil(RemoteHost.shared.asking)
+        }
+        // Not with another key either, nor by going on properly now.
+        let another = ConnectingMac()
+        for mac in [other, another] {
+            mac.leavesAtTheNumber = false
+            await mac.come()
+            _ = await waitUntil(timeout: 5) { mac.refusal != nil }
+            XCTAssertEqual(mac.refusal, .tryLater)
+            XCTAssertNil(RemoteHost.shared.asking)
+        }
+        XCTAssertEqual(other.numbersSeen, RemoteHost.maxTries, "it isn't told the bytes any more")
+        XCTAssertEqual(another.numbersSeen, 0)
+        // A Mac that is allowed here comes in all the same.
+        let known = ConnectingMac(), mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(known.identity.id, name: known.name, by: try XCTUnwrap(mine))
+        await known.come(isPressed: false)
+        _ = await waitUntil(timeout: 5) { known.isWelcome }
+        XCTAssertTrue(known.isWelcome)
+        // And after a while the person can be asked again.
+        RemoteHost.triesTime = 0
+        await another.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking)
+    }
+
+    /// One that wasn't counted, because it didn't say that its person pressed Connect, can't say so once it knows the number.
+    func testConnectCantBeSaidAfterTheNumber() async throws {
+        let (_, _, _, other) = try await connectRig()
+        await other.come(isPressed: false)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil }
+        XCTAssertEqual(other.refusal, .notLooking)
+        XCTAssertEqual(other.numbersSeen, 0, "it doesn't get to know it")
     }
 
     // MARK: Once they are connected

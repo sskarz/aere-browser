@@ -19,8 +19,11 @@ final class RemoteDirectCenter {
     static let shared = RemoteDirectCenter()
     /// `isLooking` changed, or whether this Mac can be found.
     static let didChange = Notification.Name("aere.remoteDirectCenter.didChange")
-    /// How many who haven't said who they are may be on a line at once.
-    static let maxStrangers = 8
+    /// How many who haven't said who they are may be on a line at once. For one more, the one that is there longest goes: lines that say
+    /// nothing can't keep a Mac out that is known here.
+    static let maxStrangers = 16
+    /// What one of them may ask on its line, handshakes and words: Aere needs four. Each costs this Mac a signature.
+    static let maxStrangerAsks = 8
     static var strangerTime: TimeInterval = 20
     /// A line nobody uses is kept this long: the next use may follow at once.
     static var idleTime: TimeInterval = 20
@@ -111,10 +114,8 @@ final class RemoteDirectCenter {
             return
         }
         portsLeft.removeFirst()
-        let parameters = RemoteTCP.parameters
-        guard let made = try? NWListener(using: parameters, on: port) else { return listen() }
+        guard let made = Self.listener(RemoteTCP.parameters, on: port) else { return listen() }
         listener = made
-        made.newConnectionLimit = 64
         made.newConnectionHandler = { [weak self] connection in MainActor.assumeIsolated { self?.accept(connection) } }
         made.stateUpdateHandler = { [weak self, weak made] state in
             MainActor.assumeIsolated {
@@ -133,6 +134,9 @@ final class RemoteDirectCenter {
         sayWhoThisIs()
         made.start(queue: .main)
     }
+
+    /// No `newConnectionLimit`: that is how many connections it takes in all, not at once, and then it is deaf. `take` sees to how many there are.
+    nonisolated static func listener(_ parameters: NWParameters, on port: NWEndpoint.Port) -> NWListener? { try? NWListener(using: parameters, on: port) }
 
     /// The Bonjour record: a mark of this Mac's key, and its name only while the page is open.
     private func sayWhoThisIs() {
@@ -165,7 +169,6 @@ final class RemoteDirectCenter {
     private func accept(_ connection: NWConnection) {
         // Only from another machine: a program here, a chat's agent say, has no business on this line.
         if case .hostPort(let host, _) = connection.endpoint, RemoteMac.isOwn(host) { return connection.cancel() }
-        guard lines.filter({ $0.peer == nil }).count < Self.maxStrangers else { return connection.cancel() }
         connection.start(queue: .main)
         let socket = RemoteTCP(connection)
         let line = take(socket)
@@ -175,17 +178,33 @@ final class RemoteDirectCenter {
 
     /// A line that came in. (Tests give their own socket.)
     func take(_ socket: any RemoteDirectSocket) -> RemoteDirectLine {
+        let strangers = lines.filter { isStranger($0) && !isAskedAbout($0) }
+        if strangers.count >= Self.maxStrangers, let oldest = strangers.first { drop(oldest) }
         let line = RemoteDirectLine(.listens, socket: socket)
         keep(line)
         // Whoever doesn't say who they are doesn't hold a place, unless the person is being asked about them.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.strangerTime) { [weak self, weak line] in
             MainActor.assumeIsolated {
-                guard let self, let line, line.peer == nil else { return }
-                if let host = self.hosts[ObjectIdentifier(line)], RemoteHost.shared.asking?.connection === host { return }
+                guard let self, let line, self.isStranger(line), !self.isAskedAbout(line) else { return }
                 self.drop(line)
             }
         }
         return line
+    }
+
+    private func isStranger(_ line: RemoteDirectLine) -> Bool { line.side == .listens && line.peer == nil }
+    /// The person is looking at its number.
+    private func isAskedAbout(_ line: RemoteDirectLine) -> Bool {
+        hosts[ObjectIdentifier(line)].map { RemoteHost.shared.asking?.connection === $0 } ?? false
+    }
+
+    /// False: a stranger asked too much, and is gone.
+    private func mayAsk(_ line: RemoteDirectLine) -> Bool {
+        guard isStranger(line) else { return true }
+        line.asks += 1
+        guard line.asks > Self.maxStrangerAsks else { return true }
+        drop(line)
+        return false
     }
 
     private func keep(_ line: RemoteDirectLine) {
@@ -196,6 +215,7 @@ final class RemoteDirectCenter {
     }
 
     private func hear(_ word: RemoteDirectWord, on line: RemoteDirectLine) {
+        guard mayAsk(line) else { return }
         // Now, not later: the handshake is right behind it.
         if word == .connects { line.isToConnect = true; return }
         Task { @MainActor [weak self, weak line] in
@@ -213,6 +233,7 @@ final class RemoteDirectCenter {
         switch said {
         case .line(let data):
             if hosts[key] == nil {
+                guard mayAsk(line) else { return }
                 guard let opened = RemoteHost.shared.open(on: line, close: { [weak self, weak line] in if let line { self?.answered(line) } }) else { return line.endAnswering() }
                 hosts[key] = opened
             }

@@ -30,9 +30,9 @@ Then each opens the other's projects. Nobody chooses a role, a network or an add
    person's own machines on Tailscale. Neither happens while the page is closed or agents are off, so macOS' question about the local
    network comes when it makes sense.
 2. **Connect** (`RemotePairing`). Both show the same six digits (`RemotePairingView`). A Mac that is allowed here already needs no digits.
-3. **Allow on both.** One Allow would not be enough: a machine in between could pose as the other Mac to the one that isn't asked. Nothing is
-   kept, switched on or shared before both said yes, also when one of them crashes, sleeps or leaves halfway
-   (`RemoteAllowedDevice.isUnconfirmed`).
+3. **Allow on both.** One Allow would not be enough: a machine in between could pose as the other Mac to the one that isn't asked. Each Allow
+   opens only the Mac it was pressed on, so that one's project list may be there before the other person's yes. Nothing is kept or switched
+   on before both said yes, also when one of them crashes, sleeps or leaves halfway (`RemoteAllowedDevice.isUnconfirmed`).
 4. Sharing and **Stay reachable** go on by themselves with the first machine (`RemoteReach`). Stay reachable is "keep agents working when Aere is
    closed", and on a Mac without a battery it keeps the Mac awake too. It is the only switch.
 
@@ -205,7 +205,11 @@ made.
 - **It says little to strangers.** Bonjour carries a short mark of the key, and the name and kind only while the page is open. A Mac that is known
   proves that it is there (`RemoteDirectWord.itsMe`) before this one says anything about itself. Only a Mac whose person pressed Connect is asked
   about (`.connects`): one that was removed here while it was off comes back by itself, and hears that it isn't known any more. Whoever doesn't say who they are is let go
-  after 20 seconds; there is room for eight. Connections from this very Mac are refused: a chat's agent can't raise the question.
+  after 20 seconds. There is room for sixteen, and for one more the longest silent one goes; each may ask eight things. Connections from this very Mac are refused: a chat's agent can't raise the question.
+- **The digits can't be tried out.** The Mac that asks can work them out as soon as it has the other's random bytes, before anybody is asked. A
+  machine in between could begin again and again until they are the ones the first Mac shows. So every beginning by a Mac that isn't known
+  counts (`RemoteHost.mayTry`): ten in five minutes, over all lines and keys, one chance in 100,000. After that the answer is "can't be asked right now", also for the
+  person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
 - **It listens** (`RemoteDirectCenter`) only while the page is open, or once a Mac is connected this way.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first
   that proves to be that Mac counts. Then, if it had one, by its SSH address.
@@ -216,7 +220,7 @@ made.
 - **`aere attach`** (`HelperAttach`) passes lines between SSH and the running Aere's own socket. No port is opened for that.
 - **Two locks.** The line or SSH lets the Mac in; then Aere there wants this Mac's own key (`RemoteIdentity`, Ed25519), allowed once by the
   person. The handshake (`RemoteHandshake`) binds both keys and gives the six digits. Each side fixes its random part before it
-  sees the other's, so someone in between can't try until both numbers match. The list of allowed devices is signed with this
+  sees the other's, so someone in between can't choose one that makes both numbers match. The list of allowed devices is signed with this
   Mac's key: an entry written into the settings by another program is asked about like a new device.
 - **Agents can't use it.** `attach` from a program under one of Aere's chats is refused, and `aere devices allow` works only in a
   Terminal that came in over SSH from another machine (`RemoteLoginOrigin` reads the other end from `sshd`'s own connection).

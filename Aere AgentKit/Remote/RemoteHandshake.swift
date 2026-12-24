@@ -15,8 +15,9 @@
 //
 //  Both signatures and the six digits are made from everything said before them (`digest`), so a message changed on the way
 //  gives other digits. Each side fixes its random bytes before it knows the other's: the device by the hash, the host by
-//  answering it. So someone in between, who meets each Mac separately, can't try bytes until both show the same digits: they
-//  have one chance in a million each time the person is asked, and the host asks about one device at a time.
+//  answering it. So someone in between, who meets each Mac separately, can't choose bytes that make both show the same digits.
+//  But a device knows the digits from `challenge` on, before anybody is asked, and can leave and begin again: each `challenge` is
+//  one chance in a million. So whoever takes the host's side on an open network counts them (`RemoteHost.mayTry`), not the questions.
 //
 
 #if canImport(CryptoKit)
