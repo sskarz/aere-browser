@@ -64,7 +64,7 @@ One time (**done 2026-12-10**: key in the owner's login Keychain, account `ed255
 
 Each release:
 1. `tools/bump-version.sh patch` (or minor / major), commit on `main`.
-2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg`, notarized and stapled when a Developer ID identity exists (see above). Once a release has had Sync, every later one needs `AERE_SYNC_PROFILE=<file>` too, or Sync disappears for everyone who updates (`docs/development.md`, "Sync"); the script's last line says when it is missing.
+2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg`, notarized and stapled when a Developer ID identity exists (see above). Every release needs `AERE_SYNC_PROFILE=<file>`: without it, Sync disappears for everyone who updates (`docs/development.md`, "Sync"); a notarized build stops when it isn't set (`AERE_SYNC_PROFILE=none` leaves Sync out on purpose).
 3. Make the appcast: `tools/update-appcast.sh dist/Aere-Browser-<v>-<b>.dmg <tag> [notes.md]` (what beta releases use, below). By hand instead: `generate_appcast dist/` (signs each archive with your Keychain key and writes `dist/appcast.xml`; keep older dmgs in `dist/` if you want deltas). For a single file: `sign_update dist/Aere-Browser-<v>-<b>.dmg` and paste the `sparkle:edSignature` and `length` into an `<item>`.
 4. Create the GitHub release with both files, so `releases/latest/download/appcast.xml` resolves:
    `gh release create v<version> dist/Aere-Browser-<version>-<build>.dmg dist/appcast.xml --title "Aere Browser <version>" --notes "…"`
@@ -77,7 +77,7 @@ Every Release build is pushed and published. Betas 1–7 were GitHub pre-release
 
 1. Commit everything on `main`.
 2. Put `main`'s tree on `public` as one commit: `git commit-tree <main>^{tree} -p public -m "Aere Browser <version> beta <n>: …"`, then `git branch -f public <new>`; `git diff --quiet public main` must succeed (the trees are identical; nothing is kept out of the public tree, check new changes for secrets or personal paths first).
-3. Build in a worktree of `public`: `git worktree add ../browser-public public`, `tools/make-aere-browser-dmg.sh` there (build number = commit count + 576; with `AERE_SYNC_PROFILE` once Sync has shipped, see above), move the `.dmg` into `main`'s `dist/` and delete the older one, remove the worktree.
+3. Build in a worktree of `public`: `git worktree add ../browser-public public`, `tools/make-aere-browser-dmg.sh` there (build number = commit count + 576; with `AERE_SYNC_PROFILE`, see above), move the `.dmg` into `main`'s `dist/` and delete the older one, remove the worktree.
 4. `git push aere public:main`, then `gh release create v<version>-beta.<n> dist/Aere-Browser-<version>-<build>.dmg -R sskarz/aere-browser --target main --latest --title "Aere Browser <version> beta <n> (build <build>)" --notes-file …` (notes: what's new, Open Anyway steps, known limits, SHA-256).
 5. Feed (only after the release exists, so the download is there before any copy sees the item): `tools/update-appcast.sh dist/Aere-Browser-<version>-<build>.dmg v<version>-beta.<n> <short notes.md>` signs the dmg (EdDSA, verified), checks the app inside has that build number and a `SUPublicEDKey`, and puts a new item first in `appcast.xml` (newest 10 kept; download address = the release asset under that tag; notes embedded as Markdown, shown in Sparkle's window). Commit it on `main` with the "Docs: beta <n> published" commit, give `public` the same tree again (`commit-tree` as in step 2) and `git push aere public:main`.
 

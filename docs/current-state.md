@@ -397,7 +397,7 @@ cd browser   # the repository root
 tools/e2e.sh                                               # full suite, default slot (~16–20 min)
 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/AIExtrasE2ETests"   # one class in a parallel slot
 xcodebuild build-for-testing -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -destination "platform=macOS" -derivedDataPath /tmp/aere-dd   # compile all targets, run nothing
-tools/make-aere-browser-dmg.sh                             # Release .dmg → dist/ (refuses a dirty tree)
+AERE_SYNC_PROFILE=<file> tools/make-aere-browser-dmg.sh    # Release .dmg → dist/ (refuses a dirty tree; the file: docs/development.md, "Sync")
 tools/ai-guard.sh                                          # must stay green (no server model anywhere)
 python3 -I tools/bench/browserbench.py --self-test         # harness self-check (no browser opened)
 ```

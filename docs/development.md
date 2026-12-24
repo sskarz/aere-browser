@@ -456,7 +456,7 @@ tools/make-aere-browser-icon.sh
 ```bash
 # Ship: universal Release build → dist/Aere-Browser-<version>-<build>.dmg (app + /Applications link), signed and verified.
 # Uses the first signing identity, or AERE_SIGN_IDENTITY="Developer ID Application: …" when one exists.
-tools/make-aere-browser-dmg.sh
+AERE_SYNC_PROFILE=~/asc-keys/Aere_Browser_Developer_ID.provisionprofile tools/make-aere-browser-dmg.sh   # see "Sync" below
 ```
 - **Shipping notes:** the script passes `AERE_FLAVOR=release AERE_BUNDLE_SUFFIX=` and refuses to package an app whose `CFBundleIdentifier` isn't `com.sanskarthapa.Aere-Browser` or whose `AereBuildFlavor` isn't `release`. With a "Developer ID Application" identity in the keychain the script uses it, re-signs all nested code inside-out (Sparkle's XPC services / Autoupdate / Updater.app are ad-hoc signed as shipped, and notarization refuses that), notarizes with the keychain profile `aere-notary` (`AERE_NOTARY_PROFILE`), staples and checks with `spctl` (#1412); `--no-notarize` skips that for experiments. With only "Apple Development" the `.dmg` opens on this Mac but Gatekeeper rejects it elsewhere. The script passes `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` so the shipped app lacks `get-task-allow` (#104), and builds `generic/platform=macOS` so it runs on Intel and Apple silicon. Never launch the built app on the owner's desktop to "check" it (it would consume the real first-run onboarding); `dist/` is gitignored. Version and build: `VERSION` (bump with `tools/bump-version.sh patch|minor|major|x.y.z`, commit) and the git commit count; the script refuses uncommitted tracked changes (`--allow-dirty` for experiments only). Publishing an update (Sparkle key, appcast, GitHub release): `docs/features/updates-and-releases.md`.
 
@@ -476,12 +476,12 @@ It registers this Mac in the developer account, asks Apple for a provisioning pr
 
 A Dev build uses CloudKit's Development database, a release the Production one: they share nothing.
 
-**A release with Sync.** `AERE_SYNC_PROFILE=<file> tools/make-aere-browser-dmg.sh`. The script puts the profile into the app, signs the app for iCloud and push, checks that the two fit (`tools/sync-signing.py`) and asks the finished app for its version: macOS doesn't start one whose profile doesn't fit, and neither notarization nor Gatekeeper notices. Without `AERE_SYNC_PROFILE` a release has no Sync. Before the first one, the owner:
+**A release with Sync.** `AERE_SYNC_PROFILE=<file> tools/make-aere-browser-dmg.sh`. The script puts the profile into the app, signs the app for iCloud and push, checks that the two fit (`tools/sync-signing.py`) and asks the finished app for its version: macOS doesn't start one whose profile doesn't fit, and neither notarization nor Gatekeeper notices. Without a profile the app has no Sync. Before the first one, the owner:
 
 1. Makes the profile: developer account ▸ Profiles ▸ +, *Developer ID* under Distribution, App ID `com.sanskarthapa.Aere-Browser`, the *Developer ID Application* certificate the build Mac signs with. It is a file to keep on the build Mac, not in the repository; it isn't secret, and it doesn't run out for many years.
 2. Deploys the schema, once a Dev build has synced (that makes the record type `AereRecord` in Development): [CloudKit console](https://icloud.developer.apple.com) ▸ CloudKit Database ▸ the container ▸ Deploy Schema Changes. **This can't be taken back**: what is in Production can grow, but not be removed. It should show the record type `AereRecord` with one encrypted field, `payload`. If it shows `AereAlert` too, a phone had alerts from a Dev build: those have [steps of their own](features/iphone-app.md#alerts) before that type may be deployed.
 
-A later release without `AERE_SYNC_PROFILE` hides Sync again for everyone. What is in people's iCloud stays there.
+A later release without the profile hides Sync again for everyone (what is in people's iCloud stays there), so a notarized build stops when `AERE_SYNC_PROFILE` isn't set. `AERE_SYNC_PROFILE=none` builds one without Sync on purpose. The owner's profile was made and the schema deployed on 2026-12-23; the build Mac has the file at `~/asc-keys/Aere_Browser_Developer_ID.provisionprofile`.
 
 ### Test slots (parallel E2E runs)
 
