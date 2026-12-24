@@ -40,6 +40,9 @@ nonisolated public enum RemoteWire {
     /// What the person may send in one message.
     public static let maxMessageCharacters = 100_000
 
+    /// The project of a chat that is in none.
+    public static let noProject = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
     static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
@@ -91,8 +94,14 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case move(id: String, chat: UUID, request: String, back: Bool)
     /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
     case register(id: String, key: String)
-    /// The projects there, changed from here. Only where `RemoteProjects.agents` is said: a Mac's are made on that Mac.
+    /// The projects there, changed from here. Only where `RemoteProjects.agents` is said: an Aere from before that makes them at the Mac.
     case project(id: String, RemoteProjectChange)
+    /// The folders there, to pick one for a project or a chat. Answered once with `RemoteEvent.folders`, never sent again by itself.
+    /// `path`: nil: where to begin. Only where `RemoteProjects.agents` is said.
+    case folders(id: String, path: String?)
+    /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
+    /// Only where `RemoteProjects.chats` is said.
+    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String)
     /// (A phone) Tell it, or not any more, when an agent needs the person while the app is closed. `account`: whose iCloud the phone
     /// uses (`RemoteAlertAccount`), since an alert only gets to the same person's. Only after `RemoteEvent.alerts` said it is possible.
     case alerts(id: String, on: Bool, account: String?)
@@ -106,25 +115,33 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case browseWaits(id: String, Bool)
     /// What came of it: the app's own result or error, as JSON. `mayRead`: the page it left may be read without asking again.
     case browsed(id: String, result: String?, error: String?, mayRead: Bool)
+    /// (Direct connection) The person allowed the host on this Mac too, so it may open this one's projects now. Said after every welcome
+    /// on a direct line, with where this Mac is to be found.
+    case mutual(RemoteAbout)
+    /// This Mac doesn't know the host any more: it is to forget this one too. Then both are asked again, with six digits.
+    case forgetMe
     case ping
 
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .alerts(let id, _, _), .tryAlert(let id): id
-        case .watch, .unwatch, .seen, .port, .offersBrowser, .browseWaits, .browsed, .ping: nil
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id): id
+        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .ping: nil
         }
     }
 }
 
-/// (Linux host, 2026-12-23) A machine without a screen has nobody at it to make a project (docs/features/linux-host.md).
+/// (2026-12-23) A project is made on any machine from any other (docs/features/your-machines.md); on one without a screen there is no
+/// other way (docs/features/linux-host.md).
 nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     /// `folder`: on that machine, "~/code/app". `agent`: for its coordinator (`RemoteAgent.kind`); nil: the first that is ready.
     case add(folder: String, name: String?, agent: String?)
     case rename(project: UUID, name: String)
     /// The project and its chats. Its folder stays.
     case remove(project: UUID)
+    /// A new empty folder, inside a folder that is there.
+    case makeFolder(path: String)
     /// Looks again which agents are there: the person has installed one. `RemoteProjects.agents` is up to date when it is done.
     case lookForAgents
 }
@@ -168,6 +185,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case gone(chat: UUID)
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
+    case folders(id: String, RemoteFolders)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
@@ -182,6 +200,45 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case pong
     /// The host ends the connection and says why; the client doesn't connect again by itself for these.
     case ended(RemoteEnding)
+}
+
+/// One folder there and what is in it, or where to begin.
+nonisolated public struct RemoteFolders: Codable, Equatable, Sendable {
+    public struct Folder: Codable, Equatable, Sendable, Identifiable {
+        /// The whole path, "/Users/sam/code/app".
+        public var path: String
+        public var name: String
+        /// It is a git project: its threads can each have their own copy.
+        public var isGit: Bool?
+        public var id: String { path }
+        public init(path: String, name: String, isGit: Bool? = nil) {
+            self.path = path
+            self.name = name
+            self.isGit = isGit
+        }
+    }
+    /// The folder these are in, the way there from the home folder or the disk ("Home", "code"). Nil: where to begin.
+    public var path: String?
+    /// The folder around it. Nil: there is none to look at.
+    public var parent: String?
+    /// Those used there last, in front (only where to begin).
+    public var recent: [Folder]?
+    public var folders: [Folder]
+    /// There are more than travel.
+    public var isCut: Bool?
+    /// Why it can't be looked at, in plain words.
+    public var problem: String?
+
+    public static let maxFolders = 500
+
+    public init(path: String? = nil, parent: String? = nil, recent: [Folder]? = nil, folders: [Folder], isCut: Bool? = nil, problem: String? = nil) {
+        self.path = path
+        self.parent = parent
+        self.recent = recent
+        self.folders = folders
+        self.isCut = isCut
+        self.problem = problem
+    }
 }
 
 nonisolated public enum RemoteEnding: String, Codable, Equatable, Sendable {
@@ -199,14 +256,20 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
     /// Sites that run there can be opened from here (`RemoteRequest.port`). Nil: an Aere from before that.
     public var opensPorts: Bool?
-    /// (Linux host) Projects there are made, renamed and removed from here (`RemoteRequest.project`), with one of these agents. Nil:
-    /// a Mac, where that is done at the Mac.
+    /// Projects there are made, renamed and removed from here (`RemoteRequest.project`), with one of these agents. Nil: an Aere on a Mac
+    /// from before that, where it is done at the Mac.
     public var agents: [RemoteAgent]?
     /// The version of the program on a Linux machine (`RemoteLinux.version`). Nil: a Mac.
     public var linuxProgram: String?
     /// It just started there and doesn't know its agents yet: `agents` is empty for now.
     public var looksForAgents: Bool?
-    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil) {
+    /// What that Mac is and where it is to be found. Nil: an Aere from before the direct connection.
+    public var about: RemoteAbout?
+    /// The chats there outside projects, the newest first (`RemoteWire.noProject`). Nil: an Aere from before that.
+    public var chats: [RemoteThread]?
+    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
+                about: RemoteAbout? = nil) {
+        self.about = about
         self.projects = projects
         self.opensPorts = opensPorts
         self.agents = agents
@@ -321,7 +384,7 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     }
 }
 
-/// All of a chat (its newest entries). `revision`: what the next change builds on.
+/// All of a chat (its newest entries). `project`: `RemoteWire.noProject` for one outside projects. `revision`: what the next change builds on.
 nonisolated public struct RemoteChat: Codable, Equatable, Sendable {
     public var id: UUID
     public var project: UUID

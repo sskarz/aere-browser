@@ -220,6 +220,14 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
     case denied
     case tryLater
     case removed
+    /// (Direct connection) Its Your Machines page has to be open to connect a new Mac.
+    case notLooking
+    /// macOS doesn't let Aere look at the local network (System Settings, Privacy & Security, Local Network).
+    case localNetworkOff
+    /// This Mac has no network at all.
+    case offline
+    /// It is there, but nothing of Aere's answers: Aere isn't open, it is an older one, or a firewall is in between.
+    case nothingAnswers
     /// Another Mac answers under that name now.
     case otherMachine(name: String)
     /// It worked and then stopped. Tried again by itself.
@@ -232,7 +240,7 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
     /// Worth trying again without the person doing something first.
     public var triesAgain: Bool {
         switch self {
-        case .unreachable, .lost, .aereNotOpen, .unknownName: true
+        case .unreachable, .lost, .aereNotOpen, .unknownName, .offline, .nothingAnswers: true
         default: false
         }
     }
@@ -245,6 +253,7 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
         case .hostIsOlder: .hostNeedsUpdate
         case .deviceIsOlder: .thisMacNeedsUpdate
         case .notOpen: .aereNotOpen
+        case .notLooking: .notLooking
         case .notForAgents, .wrongProof: .other(nil)
         }
     }

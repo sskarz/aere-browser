@@ -75,6 +75,11 @@ final class HostConnection {
         case .port(let stream, let message): ports.hear(message, on: stream)
         // An agent here can't use the browser there yet.
         case .offersBrowser, .browseWaits, .browsed: break
+        // Only on a direct connection, which this machine has none of.
+        case .mutual, .forgetMe: break
+        case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
+        // Not offered (`RemoteProjects.chats`): every chat here is a project's.
+        case .newChat(let id, _, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
         case .stop(let id, let chat):
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()
@@ -117,6 +122,7 @@ final class HostConnection {
                 return nil
             case .rename(let id, let name): return center.rename(id, to: name)
             case .remove(let id): return await center.remove(id)
+            case .makeFolder(let path): return RemoteFolderLook.make(path, home: HostFiles.home.path).map { HostRefusal($0) }
             case .lookForAgents:
                 await center.lookForAgents()
                 return nil
@@ -124,7 +130,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .alerts, .tryAlert: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .port, .offersBrowser, .browseWaits, .browsed, .ping: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .newChat, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .ping: return nil
         }
     }
 

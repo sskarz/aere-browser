@@ -437,7 +437,7 @@ enum HostOut {
                                  needsYou: (shown + [coordinator].compactMap { $0 }).filter { group($0) == "needsYou" }.count,
                                  coordinator: coordinator.map(thread), threads: shown.map(thread))
         }, opensPorts: true, agents: center.agents.ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.kind.name) }, linuxProgram: HostFiles.version,
-           looksForAgents: center.agents.hasLooked ? nil : true)
+           looksForAgents: center.agents.hasLooked ? nil : true, about: RemoteAbout(kind: .linux, route: nil))
     }
 
     static func group(_ chat: HostChat) -> String {
