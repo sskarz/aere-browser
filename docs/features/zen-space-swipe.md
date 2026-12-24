@@ -137,7 +137,7 @@ With the chrome added later, whole claims measured 6 to 15 ms and landings 2 to 
 
 - **Warm neighbours:** 1.0 s after a switch the selected tabs of the Spaces either side are woken; for a Split View, its panes; for a Sketchbook or a note, its view is made. Not under memory pressure.
 - The claim or the start of a slide wakes the target if it still sleeps (21 ms, for example in the first second after a switch).
-- Warm tabs are spared by the idle sweep, not by memory pressure (#665). The page that is sliding in is spared by both (#667).
+- Warm tabs are spared by the idle sweep, the background-tab budget and the glance rule, not by memory pressure (#665). The page that is sliding in is spared by both (#667).
 - Auto-archive ignores warmth. Warm hidden pages keep WebKit's timer back-off (#672).
 - Cost: 27 MB for two tiny pages; a heavy page costs what it costs.
 

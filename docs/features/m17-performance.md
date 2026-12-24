@@ -51,7 +51,7 @@ They are generous on purpose, so that a Debug build on a busy Mac passes: they c
 ### Pages and WebKit
 
 - **Up to 120 Hz.** WebKit draws pages near 60 fps even on a 120 Hz display, in Safari too. `WebKitTabEngine.setMatchesDisplayRefreshRate` turns off its private feature `PreferPageRenderingUpdatesNear60FPSEnabled` for every web view, so pages follow the display of their window (#270).
-  - Setting: General, "Match the display's refresh rate (up to 120 Hz)", key `aere.rendering.matchDisplayRefreshRate`, on by default.
+  - Setting: Appearance, Motion, "Smoother scrolling on 120 Hz displays", key `aere.rendering.matchDisplayRefreshRate`, on by default.
   - A change reaches new web views at once and open tabs when they are next shown. The page on screen keeps its rate until it is hidden and shown again; a reload isn't enough.
   - Cost: a page that animates all the time uses about 1.6 to 1.8 times the CPU and energy. A page that changes now and then, and hidden pages, cost the same.
 - **Hidden pages are slowed down by WebKit.** Only the selected tab's web view is on screen, so WebKit stops drawing the others and aligns their timers to 1 s. `enableHiddenPageTimerBackoff` sets the private `_hiddenPageDOMTimerThrottlingAutoIncreases`, as Safari does, so that a hidden page's timers get slower the longer it is hidden (#261). Idle wakeups with 30 tabs fell from about 350 to 200 a second.
@@ -74,7 +74,7 @@ What makes pages slow is `css-display-none` rules, not blocked requests or scrip
 
 ### Launch
 
-- **A web process starts while the app launches** (`prewarmWebProcess()`, first thing in `applicationWillFinishLaunching`, never under tests). It uses the private `_warmInitialProcess` on a new `WKProcessPool`, and only the first web view takes that pool (#263).
+- **A web process starts while the app launches** (`prewarmWebProcess()`, at the start of `applicationWillFinishLaunching`, right after the sign-in hook, never under tests). It uses the private `_warmInitialProcess` on a new `WKProcessPool`, and only the first web view takes that pool (#263).
 - **A link comes first.** A window opened or restored for a link doesn't load its old selection first. Restored selections wake 0.5 s after the links started (`wakesSelection: false`, `deferredRestoreWakeDelay`, #264). The link's tab starts loading before its window is ordered in.
 - **Built only when needed:** the start page's SwiftUI view (when a card first shows no tab), a sidebar row's loading mark (when its tab first loads), agent page scripts (first use), onboarding and importers.
 - **AI off is no work.** `AIService` takes factories and builds the engine, the power source and the availability watcher on first need. `Workspace.historyIndex` is built only with AI and history search on; ask `historyIndexIsBuilt` first.

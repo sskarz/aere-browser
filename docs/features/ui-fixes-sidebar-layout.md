@@ -38,7 +38,7 @@ The value of `aere.rootContent` reads `left`, `left collapsed`, `left collapsed 
 
 - **In:** the pointer in the 8 pt strip on the sidebar's side. The strip is as wide as the gap, so it never covers the page. The page does not reflow, and the width is the docked one.
 - **Out:** 0.35 s after the pointer leaves it (6 pt of margin). Coming back cancels that, also over the part still on screen during the slide (#884).
-- **Stays while:** a row is pressed or dragged, the handle is dragged, a card opened from it is up (`anchor(for:)` calls `holdForOverlay`), a Space swipe runs, or the pointer rests on it.
+- **Stays while:** a row is pressed or dragged, a row's name is being typed, the sidebar has the keyboard (Go to Sidebar), the handle is dragged, a card opened from it is up (`anchor(for:)` calls `holdForOverlay`), the update card shows after a check the person asked for, a Space swipe runs, or the pointer rests on it.
 - **Never comes in** under an open card (#207) or during a Space swipe (#693).
 - The toggle in its header, or ⌘S, docks it.
 - **Order, bottom to top:** page, find bar, shadow, sidebar, outline, header. A find bar above it took the clicks meant for the traffic lights (#208).

@@ -23,7 +23,8 @@ Lessons **#950 to #981 are written only on this page** (search for the number). 
 
 - **Opens** when a tab leaves the set its window shows (tab, Space or split change), or when the window leaves the
   screen, if the video plays with sound and allows picture in picture (`shouldPopOut`; muted hero loops never pop out,
-  #232). The basic rules are in [m13b](m13b-shortcuts-search-pip.md). The media card's Picture in Picture button opens it by hand.
+  #232). Only the page's own mute counts: a video in a tab the
+  person muted still pops out and stays muted, because the page cannot see that mute. The basic rules are in [m13b](m13b-shortcuts-search-pip.md). The media card's Picture in Picture button opens it by hand.
 - **Off screen** (#1600) means minimised or not on the active macOS Space. ⌘H does not count: it hides the panel too
   (#1606). While away the page card lets go of the tab, because the miniplayer never takes a web view its pane still
   shows. On return the card is shown again only if it let go of a page (`cardLetGoWhileAway`); otherwise every Space
@@ -140,7 +141,7 @@ the picture's rectangle (with `object-fit`), the aspect ratio (kept within 0.4 t
 
 - **Two-finger move:** moves the panel; a flick throws it to the nearest corner of any screen (speed over the last 50 ms, projected
   0.18 s ahead, 20 pt from the edges, rubber band past a screen's edge). Trackpad momentum is ignored. A click-drag does the same.
-- **Mouse wheel:** the video's volume.
+- **Mouse wheel:** the video's volume. Scrolling up also lifts the tab's mute.
 - **Pinch, smart zoom, rotate, swipe:** nothing, and the page behind does not zoom or navigate either.
 
 **Routing** (#964). The window server sends a gesture to the window it last saw under the pointer. A panel that appears under a
@@ -194,7 +195,7 @@ inside the card (`CGWarpMouseCursorPosition`), so the rest of the gesture still 
   120 ms later is played directly (#912). That wait is cancelled by a pause or a second press (#921). The miniplayer passes the element
   it shows, so a muted loop on the page is left alone (#920).
 - **Seeks** are clamped to the seekable window whenever there is one: a live player that reports a large finite duration cannot be skipped past its
-  live edge. Skips stop there silently. `skip` and `seekTo` report the new time at once, because a paused video in a hidden tab does not finish its seek
+  live edge. Skips stop there silently. The miniplayer's own timeline seeks to a share of the duration and leaves the clamping to WebKit (`seekFractionScript`). `skip` and `seekTo` report the new time at once, because a paused video in a hidden tab does not finish its seek
   (no `seeked`) until it is shown.
 - **Elapsed time** between reports is `MediaState.elapsed()`: the reported time plus the time since, times the rate (#1903). A buffering video
   reports rate 0. The card's 0.5 s clock runs only while the card is shown and playing. After a seek the card shows the new time until the page reports.

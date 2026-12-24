@@ -29,7 +29,7 @@ Owner's report (2026-12-05): some animations were a little too slow; they should
 | "Copied" toast fade | `toastFade` | 0.3 s | 0.20 s | system default | The toast still stays 1.6 s (reading time, not motion) |
 | Safety timers | `safetyMargin` | 0.10–0.12 s added | 0.10 s added | n/a | Only lands a run that never ticks (occluded window) |
 
-Not changed on purpose: the Scribble boil / loading mark / onboarding tour (drawn motion, not UI transitions; ≤ 30 fps rule), the floating sidebar's hide delay (0.35 s, a hover grace period, not an animation), the toast's 1.6 s dwell, and the Space swipe's 1:1 follow.
+Not changed on purpose: the Scribble boil / loading mark / onboarding tour (drawn motion, not UI transitions; ≤ 30 fps rule), the floating sidebar's hide delay (0.35 s, a hover grace period, not an animation), the toast's 1.6 s dwell, and the Space swipe's follow (1:1 then, Zen's damped curve since 2026-12-07, [zen-space-swipe.md](zen-space-swipe.md)).
 
 ## Input never waits for a transition
 - Audited: ⌘S repeated (existing tests), ⌃Tab during a tab crossfade (the selection changes at once, the ghost is click-through), the Command Bar and cards take typing while fading in (existing tests), Return while the bar fades in, a second dot click mid-slide, a swipe over a collapse.
