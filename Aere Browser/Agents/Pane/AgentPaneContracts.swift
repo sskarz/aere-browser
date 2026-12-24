@@ -165,6 +165,7 @@ enum AgentPaneServices {
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneClosedChats.defaultsKey)
         AgentChatRemoval.resetForTests()
         AgentChatNames.clear()
+        AgentChatModes.clear()
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
         AgentPaneSignInMemory.clear()
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneController.toldAboutSwitchKey)
