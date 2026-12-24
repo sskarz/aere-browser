@@ -28,11 +28,11 @@ struct InkRows {
             var place = InkSettle.Place(frame: rect)
             if let view = table.rowView(atRow: index, makeIfNecessary: false) {
                 let now = InkSettle.place(of: view)
-                (place.shift, place.speed) = (now.shift, now.speed)
+                (place.shift, place.speed, place.opacity) = (now.shift, now.speed, now.opacity)
             }
             places[id] = place
         }
-        earlier?.finish()
+        run.take(over: earlier)
         let seen = table.visibleRect, kept = Set(next)
         let gone = ids.indices.filter { !kept.contains(ids[$0]) && table.rect(ofRow: $0).intersects(seen) }
         guard !gone.isEmpty, let picture = InkPicture(of: table, rect: seen) else { return }
@@ -54,6 +54,7 @@ struct InkRows {
                 // A row from far outside what shows comes in from just outside it.
                 let away = place.shown.minY - view.frame.minY, most = seen.height
                 run.glide(view, by: CGVector(dx: 0, dy: min(most, max(-most, away))), speed: place.speed)
+                run.keepFading(view, from: place)
             } else {
                 run.arrive(view, from: CGVector(dx: 0, dy: -InkSettle.T.rise))
             }

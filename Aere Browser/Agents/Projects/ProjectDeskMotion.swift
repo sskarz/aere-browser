@@ -11,17 +11,27 @@
 import AppKit
 
 extension ProjectDeskView {
+    /// Another project's page comes in: nothing on it moves, the page card fades as a whole.
+    func changingPage(_ change: () -> Void) {
+        let was = changesPage
+        changesPage = true
+        defer { changesPage = was }
+        change()
+    }
+
     /// Makes `change` and lets what it moved settle. Nested calls are one change.
     func settling(_ change: () -> Void) {
-        guard !isSettling, chatView != nil, let run = InkSettle(in: self, feel: .panel) else { return change() }
+        guard !isSettling, !changesPage, chatView != nil, let run = InkSettle(in: self, feel: .panel) else { return change() }
         isSettling = true
         defer { isSettling = false }
         layoutSubtreeIfNeeded()
-        let before = ProjectDeskBefore(self)
+        let before = ProjectDeskBefore(self, with: run)
         change()
         layoutSubtreeIfNeeded()
         (chatView as NSView?)?.layoutSubtreeIfNeeded()
         before.settle(self, with: run)
+        // (Opened and closed in one change, or another one opened: it wasn't given to a ghost.)
+        if let left = leavingViewer, left.superview === self { Self.letGo(of: left) }
         leavingViewer = nil
         motion = run
         run.then { [weak self, weak run] in if let self, self.motion === run { self.motion = nil } }
@@ -48,11 +58,11 @@ private struct ProjectDeskBefore {
     let panelParts: [(view: NSView, place: Place)]
     let picture: InkPicture?
 
-    init(_ desk: ProjectDeskView) {
+    init(_ desk: ProjectDeskView, with run: InkSettle) {
         func places(_ views: [NSView]) -> [(view: NSView, place: Place)] {
             views.filter { !$0.isHidden && !($0 is InkGhostView) }.map { ($0, InkSettle.place(of: $0)) }
         }
-        let shown = desk.threadsPanel.isHidden ? desk.leavingPanel : desk.threadsPanel
+        let shown: NSView? = desk.threadsPanel.isHidden ? desk.leavingPanel : desk.threadsPanel
         panel = shown.map(InkSettle.place(of:))
         panelWasFull = desk.showsOnlyPanel
         viewer = desk.viewer.map { ($0, InkSettle.place(of: $0)) }
@@ -66,7 +76,7 @@ private struct ProjectDeskBefore {
         column = desk.column.isHidden ? nil : InkSettle.place(of: desk.column)
         panelParts = desk.threadsPanel.isHidden ? [] : places(desk.threadsPanel.subviews)
         // The ghosts of an earlier change go before the picture is taken.
-        desk.motion?.finish()
+        run.take(over: desk.motion)
         picture = InkPicture(of: desk)
     }
 

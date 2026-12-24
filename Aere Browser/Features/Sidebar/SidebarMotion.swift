@@ -50,11 +50,19 @@ extension SidebarView {
             place.frame = old
             places[ObjectIdentifier(part)] = place
         }
-        chromeMotion?.finish()
+        let rows = InkSettle.place(of: listView)
+        run.take(over: chromeMotion)
         let atBottom: [NSView] = [mediaControls, updateCard]
         for part in chromeParts where now.frames[ObjectIdentifier(part)] != nil {
             if let place = places[ObjectIdentifier(part)] {
-                run.glide(part, by: CGVector(dx: 0, dy: place.shown.minY - part.frame.minY), speed: CGVector(dx: 0, dy: place.speed.dy))
+                if part === scrollView {
+                    // Its rows go, inside the room it has now.
+                    run.glide(listView, by: CGVector(dx: 0, dy: place.frame.minY + rows.shift.dy - part.frame.minY), speed: rows.speed)
+                } else {
+                    // (The cards at the bottom stand on what is under them.)
+                    let away = atBottom.contains(part) ? place.shown.maxY - part.frame.maxY : place.shown.minY - part.frame.minY
+                    run.glide(part, by: CGVector(dx: 0, dy: away), speed: CGVector(dx: 0, dy: place.speed.dy))
+                }
             } else {
                 run.arrive(part, from: CGVector(dx: 0, dy: atBottom.contains(part) ? InkSettle.T.cardRise : -InkSettle.T.rise))
             }
@@ -95,6 +103,8 @@ extension SidebarView {
             listView.addSubview(ghost, positioned: .below, relativeTo: listView.subviews.first)
             run.leave(ghost)
         }
+        run.take(over: goneMotion)
+        goneMotion = run
         run.start()
     }
 
@@ -124,7 +134,7 @@ extension SidebarView {
         run.leave(leaving.picture, by: CGVector(dx: -step, dy: 0))
         let parts = projectSection.subviews.filter { $0 !== projectSection.sideSwitch } + listView.subviews.filter { $0 !== projectSection }
         for part in parts where !part.isHidden && !(part is InkGhostView) { run.arrive(part, from: CGVector(dx: step, dy: 0)) }
-        sideMotion?.finish()
+        run.take(over: sideMotion)
         sideMotion = run
         run.start()
     }

@@ -941,6 +941,8 @@ final class AgentPaneView: ScribbleDrawnView {
         transcript.column = isInTab ? .init(x: left, width: cardRect.width) : nil
         if !transcript.isHidden {
             let top = externalRows.isEmpty ? chatTop : y
+            transcript.staysStill = onlyTypes
+            defer { transcript.staysStill = false }
             transcript.frame = NSRect(x: isInTab ? 0 : left, y: top, width: isInTab ? bounds.width : cardRect.width, height: max(0, bottom - top))
         }
         if !unavailableLabel.isHidden {

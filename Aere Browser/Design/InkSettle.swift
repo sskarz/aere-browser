@@ -43,6 +43,8 @@ final class InkSettle: AereMotion.Choreography {
         var frame: CGRect
         var shift = CGVector.zero
         var speed = CGVector.zero
+        /// Below 1: it is still fading in.
+        var opacity: CGFloat = 1
 
         var shown: CGRect { frame.offsetBy(dx: shift.dx, dy: shift.dy) }
 
@@ -80,6 +82,12 @@ final class InkSettle: AereMotion.Choreography {
     static let fadeKey = "aere.settle.fade"
 
     private static var tracks: [ObjectIdentifier: Track] = [:]
+    /// The run each view fades in with (by its layer's address, checked against the view).
+    private static var fadeOwners: [ObjectIdentifier: FadeOwner] = [:]
+    private struct FadeOwner {
+        weak var view: NSView?
+        weak var run: InkSettle?
+    }
     /// Runs started (tests).
     private(set) static var startedCount = 0
 
@@ -89,6 +97,8 @@ final class InkSettle: AereMotion.Choreography {
     private var glides: [Glide] = []
     private var fades: [(view: NSView, from: CGFloat, to: CGFloat, length: TimeInterval, delay: TimeInterval)] = []
     private var ghosts: [InkGhostView] = []
+    /// Views that went on fading in from the run before this one.
+    private var taken: [NSView] = []
     private var onFinish: [() -> Void] = []
     private var timer: DispatchWorkItem?
     private(set) var isFinished = false
@@ -103,13 +113,34 @@ final class InkSettle: AereMotion.Choreography {
     // MARK: Before the change
 
     static func place(of view: NSView) -> Place {
-        guard let track = tracks[ObjectIdentifier(view)], track.view === view, let layer = view.layer,
-              let running = layer.animation(forKey: glideKey) else { return Place(frame: view.frame) }
-        // Core Animation gives the animation its start with the commit that first shows it.
-        let t = running.beginTime > 0 ? layer.convertTime(CACurrentMediaTime(), from: nil) - running.beginTime : 0
-        return Place(frame: view.frame, shift: CGVector(dx: track.x.value(at: t), dy: track.y.value(at: t)),
-                     speed: CGVector(dx: track.x.velocity(at: t), dy: track.y.velocity(at: t)))
+        var place = Place(frame: view.frame)
+        guard let layer = view.layer else { return place }
+        // Core Animation gives an animation its start with the commit that first shows it.
+        func elapsed(_ running: CAAnimation) -> TimeInterval {
+            running.beginTime > 0 ? layer.convertTime(CACurrentMediaTime(), from: nil) - running.beginTime : 0
+        }
+        if let owner = fadeOwners[ObjectIdentifier(view)], owner.view === view, let fade = layer.animation(forKey: fadeKey) as? CABasicAnimation,
+           fade.duration > 0, let from = (fade.fromValue as? NSNumber).map({ CGFloat($0.doubleValue) }) {
+            place.opacity = min(1, from + (1 - from) * CGFloat(elapsed(fade) / fade.duration))
+        }
+        guard let track = tracks[ObjectIdentifier(view)], track.view === view, let running = layer.animation(forKey: glideKey) else { return place }
+        let t = elapsed(running)
+        place.shift = CGVector(dx: track.x.value(at: t), dy: track.y.value(at: t))
+        place.speed = CGVector(dx: track.x.velocity(at: t), dy: track.y.velocity(at: t))
+        return place
     }
+
+    /// This run goes on where `earlier` is: what still fades in keeps fading, the rest of it is over (note the places first).
+    func take(over earlier: InkSettle?) {
+        guard let earlier, earlier !== self, !earlier.isFinished else { return }
+        for view in earlier.fadingIn where Self.fadeOwners[ObjectIdentifier(view)]?.run === earlier && view.layer?.animation(forKey: Self.fadeKey) != nil {
+            Self.fadeOwners[ObjectIdentifier(view)]?.run = self
+            taken.append(view)
+        }
+        earlier.finish()
+    }
+
+    private var fadingIn: [NSView] { fades.filter { $0.to == 1 }.map(\.view) + taken }
 
     // MARK: The change
 
@@ -126,6 +157,14 @@ final class InkSettle: AereMotion.Choreography {
     /// `view` goes on from `place` to its frame.
     func glide(_ view: NSView, from place: Place, keeping anchor: Place.Anchor = .leading, stretches: Bool = false) {
         glide(view, by: place.start(for: view.frame, keeping: anchor), speed: place.speed, stretches: stretches)
+        keepFading(view, from: place)
+    }
+
+    /// `view` stands for what was at `place`, still fading in there.
+    func keepFading(_ view: NSView, from place: Place) {
+        guard place.opacity < 0.98 else { return }
+        view.wantsLayer = true
+        fades.append((view, place.opacity, 1, T.fadeIn * Double(1 - place.opacity), 0))
     }
 
     func fadeIn(_ view: NSView, over length: TimeInterval = T.fadeIn) {
@@ -163,7 +202,7 @@ final class InkSettle: AereMotion.Choreography {
     // MARK: The run
 
     func start() {
-        guard !glides.isEmpty || !fades.isEmpty else { return finish() }
+        guard !glides.isEmpty || !fades.isEmpty || !taken.isEmpty else { return finish() }
         Self.startedCount += 1
         AereMotion.register(self)
         CATransaction.begin()
@@ -184,7 +223,7 @@ final class InkSettle: AereMotion.Choreography {
         }
         for fade in fades {
             guard let layer = fade.view.layer else { continue }
-            if fade.to == 0 { fade.view.alphaValue = 0 }
+            if fade.to == 0 { fade.view.alphaValue = 0 } else { Self.fadeOwners[ObjectIdentifier(fade.view)] = FadeOwner(view: fade.view, run: self) }
             let animation = ToastMotion.basic("opacity", from: fade.from, to: fade.to, duration: fade.length, timing: ToastMotion.linear)
             if fade.delay > 0 {
                 ToastMotion.add(animation, to: layer, key: Self.fadeKey, delay: fade.delay)
@@ -196,7 +235,7 @@ final class InkSettle: AereMotion.Choreography {
         guard !AereMotion.holdsClock else { return }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.finish() } }
         timer = work
-        let length = max(glides.isEmpty ? 0 : feel.length, fades.map { $0.length + $0.delay }.max() ?? 0)
+        let length = max(glides.isEmpty ? 0 : feel.length, taken.isEmpty ? 0 : T.fadeIn, fades.map { $0.length + $0.delay }.max() ?? 0)
         DispatchQueue.main.asyncAfter(deadline: .now() + length + T.margin, execute: work)
     }
 
@@ -222,7 +261,11 @@ final class InkSettle: AereMotion.Choreography {
             Self.tracks[id] = nil
             glide.view.layer?.removeAnimation(forKey: Self.glideKey)
         }
-        for fade in fades where fade.to == 1 { fade.view.layer?.removeAnimation(forKey: Self.fadeKey) }
+        for view in fadingIn where Self.fadeOwners[ObjectIdentifier(view)]?.run === self {
+            Self.fadeOwners[ObjectIdentifier(view)] = nil
+            view.layer?.removeAnimation(forKey: Self.fadeKey)
+        }
+        taken = []
         ghosts.forEach { $0.removeFromSuperview() }
         glides = []
         fades = []

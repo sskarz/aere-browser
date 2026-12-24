@@ -76,10 +76,16 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(glides(pane.composerCard), "the message box goes along")
 
             // In again in the middle of it: from where it is.
+            CATransaction.flush()
+            try await Task.sleep(for: .milliseconds(120))
+            let mid = InkSettle.place(of: ghost)
+            XCTAssertLessThan(mid.shift.dx, -1, "on its way")
+            XCTAssertGreaterThan(mid.shift.dx, shown.minX - desk.bounds.width + 20)
             controller.toggleProjectPanel()
             XCTAssertFalse(panel.isHidden)
             XCTAssertEqual(panel.frame, shown)
-            XCTAssertTrue(glides(panel))
+            XCTAssertGreaterThan(try start(panel).x, 5, "neither from the edge nor in its place")
+            XCTAssertLessThan(try start(panel).x, desk.bounds.width - shown.minX - 5)
             XCTAssertNil(ghost.superview, "the old picture is gone")
             AereMotion.finishAll()
             assertAtRest(window, "in again")

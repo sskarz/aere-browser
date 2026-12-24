@@ -528,7 +528,9 @@ extension MotionE2ETests {
                 let hit = content.hitTest(content.superview.map { content.convert(center, to: $0) } ?? center)
                 XCTAssertTrue(hit === row || hit?.isDescendant(of: row) == true, "row \(n): hit testing follows the model frame (\(String(describing: hit)))")
             }
-            XCTAssertLessThanOrEqual(AereMotion.activeCount, 1, "one row run at a time (\(n))")
+            XCTAssertLessThanOrEqual(AereMotion.active.count, 1, "one row run at a time (\(n))")
+            // (Smooth transitions) A closed tab's row fading, a Favorite or a card making room, and the page card: one of each.
+            XCTAssertLessThanOrEqual(AereMotion.choreographies.count, 3, "and nothing piles up (\(n))")
         }
         let before = frames(browser)
         AereMotion.finishAll()

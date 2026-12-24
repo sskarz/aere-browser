@@ -160,24 +160,30 @@ final class ProjectSectionView: FlippedView {
     /// What the Agents side lists, by what it stands for.
     private var places: [(id: AnyHashable, view: NSView)] {
         guard let model, model.side == .agents else { return [] }
-        var places: [(id: AnyHashable, view: NSView)] = zip(model.projects, projectRows).map { ($0.id, $1) }
+        var places: [(id: AnyHashable, view: NSView)] = []
+        for (project, row) in zip(model.projects, projectRows) { places.append((project.id, row)) }
         if let archivedRow { places.append(("archived", archivedRow)) }
         for (machine, views) in zip(model.machines, machineViews) {
-            places.append((["machine", machine.id.uuidString], views.heading))
-            places += zip(machine.projects, views.rows).map { (["machine", machine.id.uuidString, "\($0.id)"], $1) }
+            places.append(("machine \(machine.id)", views.heading))
+            for (project, row) in zip(machine.projects, views.rows) { places.append(("machine \(machine.id) \(project.id)", row)) }
         }
         places.append(("chats", chatsLabel))
-        places += zip(model.chats, chatRows).map { (["chat", $0.key], $1) }
+        for (chat, row) in zip(model.chats, chatRows) { places.append(("chat \(chat.key)", row)) }
         return places
     }
 
     private static func placeIDs(_ model: ProjectSectionModel) -> [AnyHashable] {
         guard model.side == .agents else { return [] }
-        return model.projects.map { $0.id } as [AnyHashable] + (model.archivedCount > 0 ? ["archived"] : [])
-            + model.machines.flatMap { machine in
-                [["machine", machine.id.uuidString]] + machine.projects.map { ["machine", machine.id.uuidString, "\($0.id)"] }
-            } as [AnyHashable]
-            + ["chats"] + model.chats.map { ["chat", $0.key] } as [AnyHashable]
+        var ids: [AnyHashable] = []
+        for project in model.projects { ids.append(project.id) }
+        if model.archivedCount > 0 { ids.append("archived") }
+        for machine in model.machines {
+            ids.append("machine \(machine.id)")
+            for project in machine.projects { ids.append("machine \(machine.id) \(project.id)") }
+        }
+        ids.append("chats")
+        for chat in model.chats { ids.append("chat \(chat.key)") }
+        return ids
     }
 
     // MARK: Rows by what they are (menus and keys)

@@ -62,8 +62,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         /// What makes it the same line after a change (its words may differ).
         var id: AnyHashable {
             switch self {
-            case .heading(let group, _, _): ["heading", "\(group)"]
-            case .more(let group, _): ["more", "\(group)"]
+            case .heading(let group, _, _): "heading \(group)"
+            case .more(let group, _): "more \(group)"
             case .row(let row): row.id.key
             case .artifacts(let pair): pair.map(\.id)
             case .matches: "matches"
@@ -607,15 +607,15 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// Makes `change` to what the panel shows under its tabs: the new content comes in from the side it is on (`direction`:
     /// 1 the right, -1 the left, 0 in place), the old one goes the other way. Nested calls are one change.
     func swapping(toward direction: CGFloat, _ change: () -> Void) {
-        guard !isSwapping, let run = InkSettle(in: self) else { return change() }
+        guard !isSwapping, (superview as? ProjectDeskView)?.changesPage != true, let run = InkSettle(in: self) else { return change() }
         isSwapping = true
         defer { isSwapping = false }
         layoutSubtreeIfNeeded()
         let before = swappedParts.filter { !$0.isHidden }, oldTab = tab
         let area = NSRect(x: scroll.frame.minX, y: Self.tabRowHeight, width: scroll.frame.width, height: bounds.height - Self.tabRowHeight)
             .union(threadBar.isHidden ? .null : NSRect(x: threadBar.frame.minX, y: Self.tabRowHeight, width: threadBar.frame.width, height: 1))
-        swapMotion?.finish()
-        rowMotion?.finish()
+        run.take(over: swapMotion)
+        run.take(over: rowMotion)
         let ghost = InkPicture(of: self, rect: area)?.ghost(area, frame: NSRect(origin: .zero, size: area.size))
         change()
         layoutSubtreeIfNeeded()

@@ -14,7 +14,8 @@ import AppKit
 /// Where the rows were, on screen, before a change.
 @MainActor
 struct AgentPaneRowsBefore {
-    fileprivate var places: [ObjectIdentifier: InkSettle.Place] = [:]
+    /// (The views are held: another one at a freed one's address isn't it.)
+    fileprivate var places: [ObjectIdentifier: (view: NSView, place: InkSettle.Place)] = [:]
     /// The scroll view's top edge over the page's: `places` are from there.
     fileprivate let top: CGFloat
 
@@ -24,7 +25,7 @@ struct AgentPaneRowsBefore {
         // (A screenful around: what a change can bring into view.)
         let near = scroll.insetBy(dx: 0, dy: -scroll.height)
         for view in transcript.rows as [NSView] + [transcript.working] where !view.isHidden && view.frame.height > 0 && view.frame.intersects(near) {
-            places[ObjectIdentifier(view)] = InkSettle.place(of: view)
+            places[ObjectIdentifier(view)] = (view, InkSettle.place(of: view))
         }
     }
 }
@@ -69,7 +70,7 @@ extension AgentPaneTranscriptView {
 
     /// The scroll view is about to get another height because something under it came or went.
     func rowsBeforeResize() -> AgentPaneRowsBefore? {
-        guard !isSettling, !isHidden, (superview as? AgentPaneView)?.keepsItsSize == true, InkSettle(in: self) != nil else { return nil }
+        guard !isSettling, !isHidden, !staysStill, (superview as? AgentPaneView)?.keepsItsSize == true, InkSettle(in: self) != nil else { return nil }
         return AgentPaneRowsBefore(self)
     }
 
@@ -82,7 +83,7 @@ extension AgentPaneTranscriptView {
         let scroll = contentView.documentVisibleRect
         let moved = before.top - (frame.minY - scroll.minY)
         for view in rows as [NSView] + [working] where !view.isHidden && view.frame.height > 0 {
-            if let place = before.places[ObjectIdentifier(view)] {
+            if let place = before.places[ObjectIdentifier(view)]?.place {
                 let start = place.shown.minY + moved
                 // (From out of sight to out of sight: nothing to see.)
                 guard view.frame.intersects(scroll) || NSRect(x: scroll.minX, y: start, width: scroll.width, height: view.frame.height).intersects(scroll)
@@ -92,23 +93,35 @@ extension AgentPaneTranscriptView {
                 run.arrive(view, from: CGVector(dx: 0, dy: InkSettle.T.rise))
             }
         }
-        rowMotion?.finish()
+        run.take(over: rowMotion)
         rowMotion = run
         run.start()
     }
 
     /// Another chat comes in: the one shown fades over it.
     func chatLeaving() -> InkGhostView? {
-        guard !isHidden, !rows.isEmpty, superview != nil, InkSettle(in: self) != nil else { return nil }
+        // (It just came on screen, with a page or a Space: what it showed before was never seen here.)
+        guard !isHidden, !rows.isEmpty, superview != nil, CACurrentMediaTime() - cameAt > InkSettle.T.panelLength, !comesWithPage,
+              InkSettle(in: self) != nil else { return nil }
         return InkPicture(of: self)?.ghost(bounds, frame: frame)
+    }
+
+    private var comesWithPage: Bool {
+        var view = superview
+        while let now = view {
+            if let desk = now as? ProjectDeskView, desk.changesPage { return true }
+            if let card = now as? WebViewHostContainerView { return card.hasSpacePush || card.isTransitioning }
+            view = now.superview
+        }
+        return false
     }
 
     func fade(_ ghost: InkGhostView) {
         guard let superview, let run = InkSettle(in: self) else { return }
-        rowMotion?.finish()
+        chatFade?.finish()
         superview.addSubview(ghost, positioned: .above, relativeTo: self)
         run.leave(ghost, fade: InkSettle.T.pageFade)
-        rowMotion = run
+        chatFade = run
         run.start()
     }
 }
@@ -128,6 +141,8 @@ extension AgentPaneView {
         var size = NSSize.zero
         var chat: ObjectIdentifier?
         var frames: [ObjectIdentifier: NSRect] = [:]
+        /// (Held, so that another view at a freed one's address isn't taken for it.)
+        var views: [NSView] = []
         /// No conversation yet.
         var isNew = false
     }
@@ -136,6 +151,18 @@ extension AgentPaneView {
     private var parts: [NSView] {
         [projectHero, folderLineLabel, changeInContextButton, empty, recentList, plan, queueView, composerCard] + [permissionCard].compactMap { $0 }
     }
+
+    private var whatShows: Laid {
+        var now = Laid(size: bounds.size, chat: transcript.shownChat, isNew: transcript.isHidden)
+        for part in parts where !part.isHidden && part.frame.height > 0 {
+            now.frames[ObjectIdentifier(part)] = part.frame
+            now.views.append(part)
+        }
+        return now
+    }
+
+    /// In a layout, once what is round the message box has its place: only the box's own height changed.
+    var onlyTypes: Bool { onlyTypes(from: laid, to: whatShows) }
 
     /// The pane isn't being resized (its parts move because one of them came or went).
     var keepsItsSize: Bool { laid.size == bounds.size && !inLiveResize && (superview as? ProjectDeskView)?.isSettling != true }
@@ -162,9 +189,7 @@ extension AgentPaneView {
     /// After a layout: what came comes in, what went fades, the rest makes room.
     func settleParts(_ pictured: [(part: NSView, ghost: InkGhostView)]) {
         let before = laid, settles = keepsItsSize
-        var now = Laid(size: bounds.size, chat: transcript.shownChat, isNew: transcript.isHidden)
-        let parts = parts
-        for part in parts where !part.isHidden && part.frame.height > 0 { now.frames[ObjectIdentifier(part)] = part.frame }
+        let now = whatShows, parts = parts
         laid = now
         let leaving = pictured.filter { $0.part.isHidden } + leavingParts
         leavingParts = []
@@ -189,7 +214,7 @@ extension AgentPaneView {
             addSubview(ghost, positioned: .above, relativeTo: transcript)
             run.leave(ghost)
         }
-        partMotion?.finish()
+        run.take(over: partMotion)
         partMotion = run
         run.start()
     }

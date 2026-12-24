@@ -465,6 +465,8 @@ final class ProjectDeskView: FlippedDrawnView {
         refreshVisibility()
     }
 
+    /// (ProjectDeskMotion.swift)
+    var changesPage = false
     /// The viewer that closes in the change being made (`settling`).
     var leavingViewer: ArtifactViewerView?
 

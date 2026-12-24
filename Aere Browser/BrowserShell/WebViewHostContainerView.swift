@@ -134,10 +134,16 @@ final class WebViewHostContainerView: NSView {
     private func contentLeaving() -> Leaving? {
         cardFade?.finish()
         guard !suppressNextTabBlend, !hasSpacePush, !isTransitioning, !isShowingSplit, InkSettle(in: clipView) != nil else { return nil }
-        if let page = pageToFade() { return .page(page) }
+        if let page = pageToFade() { return Leaving.page(page) }
         let shown = hostedEasel ?? primaryPane
         guard shown === primaryPane ? primaryPane.hostedTab == nil : shown.superview === clipView else { return nil }
+        // (An artifact open beside the chat is a web page too: a picture would show it blank.)
+        guard !Self.showsWebPage(shown) else { return nil }
         return InkPicture(of: shown)?.ghost(shown.bounds, frame: clipView.bounds).map(Leaving.picture)
+    }
+
+    private static func showsWebPage(_ view: NSView) -> Bool {
+        !view.isHidden && (view is WKWebView || view.subviews.contains(where: showsWebPage))
     }
 
     private func fadeOut(_ leaving: Leaving, after delay: TimeInterval = 0) {
@@ -255,6 +261,7 @@ final class WebViewHostContainerView: NSView {
     /// Shows a Split View: `layout.tabs` side by side, `layout.focusedIndex` marked as the focused pane.
     func showSplit(_ layout: SplitContainerView.Layout) {
         finishTabBlend()
+        cardFade?.finish()
         dropKeptPage()
         // (Ink spring) The page that fills the card is one of the panes: the split opens around it.
         let moves = splitChangesMove
@@ -283,6 +290,7 @@ final class WebViewHostContainerView: NSView {
     /// collapse runs `layoutSubtreeIfNeeded` inside an animation group, and a card that kept its old content size
     /// left the page laid out for the wrong width (lesson #380).
     override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { cardFade?.finish() }
         super.setFrameSize(newSize)
         layoutCard()
     }
@@ -366,6 +374,7 @@ final class WebViewHostContainerView: NSView {
                         borrowing restView: NSView? = nil, split: SplitContainerView.Layout? = nil) -> Bool {
         endSpacePreview()
         finishTabBlend()
+        cardFade?.finish()
         dropKeptPage()
         landSplitMotion()
         hasSpacePush = true
@@ -882,6 +891,7 @@ final class WebViewHostContainerView: NSView {
     /// view.
     func beginTransition() {
         finishTabBlend()
+        cardFade?.finish()
         dropKeptPage()
         landSplitMotion()
         isTransitioning = true

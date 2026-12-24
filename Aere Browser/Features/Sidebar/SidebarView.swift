@@ -1021,6 +1021,7 @@ final class SidebarView: FlippedDrawnView {
     var leavingParts: [(part: NSView, ghost: InkGhostView)] = []
     var chromeMotion: InkSettle?
     var sideMotion: InkSettle?
+    var goneMotion: InkSettle?
     var dotMotion: InkSettle?
     /// When the Space shown came in.
     var spaceShownAt: TimeInterval = 0

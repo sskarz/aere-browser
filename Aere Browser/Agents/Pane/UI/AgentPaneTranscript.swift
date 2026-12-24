@@ -1290,6 +1290,16 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (AgentPaneMotion.swift)
     var isSettling = false
     var rowMotion: InkSettle?
+    var chatFade: InkSettle?
+    /// The pane is about to give it another height because of what is typed: the rows don't trail behind.
+    var staysStill = false
+    private(set) var cameAt: TimeInterval = 0
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        cameAt = CACurrentMediaTime()
+    }
+
     private var beforeResize: AgentPaneRowsBefore?
     private var laidOutWidth: CGFloat = 0
     /// Row relayouts (tests: a streamed chunk relays out one row, not all).

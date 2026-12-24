@@ -228,13 +228,15 @@ final class OverlayView: ScribbleDrawnView {
         card.frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
         // The card grew or shrank with what is in it (not the window): it glides to where it now belongs.
         defer { laidOutSize = bounds.size }
-        guard laidOutSize == bounds.size, old.origin != card.frame.origin, !isOutgoing, let run = InkSettle(in: self) else { return }
-        settling?.finish()
+        guard laidOutSize == bounds.size, old.origin != card.frame.origin, !isOutgoing, !isTyping, let run = InkSettle(in: self) else { return }
+        run.take(over: settling)
         run.glide(card, from: place, keeping: .center)
         settling = run
         run.start()
     }
 
+    /// The card follows what is typed in it: nothing trails behind the words.
+    private var isTyping: Bool { (window?.firstResponder as? NSView)?.isDescendant(of: card) == true && window?.firstResponder is NSText }
     private var laidOutSize = NSSize.zero
     private var settling: InkSettle?
 

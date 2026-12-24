@@ -22,7 +22,7 @@ struct InkPlaces {
         guard views.map(\.id) != next, let run = InkSettle(in: host) else { return nil }
         (self.host, self.run) = (host, run)
         for (id, view) in views where !view.isHidden { places[id] = InkSettle.place(of: view) }
-        earlier?.finish()
+        run.take(over: earlier)
         let kept = Set(next)
         ghosts = views.compactMap { id, view in
             guard !kept.contains(id), let place = places[id], !view.visibleRect.isEmpty else { return nil }
