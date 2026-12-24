@@ -80,6 +80,8 @@ final class BrowserModel {
     var isBesideTabs: Bool { isWide && (showsSidebar || page == nil) }
     /// The tabs are all there is on screen.
     var isOnTabs: Bool { screen == .tabs && !isWide }
+    /// iOS's box for Find in Page is there: it goes from side to side at the bottom, also under the tabs beside the page.
+    var isFinding: Bool { page?.isFinding == true }
     /// What the button for them does.
     var tabsName: String { !isWide ? "Spaces and Tabs" : showsSidebar ? "Hide Spaces and Tabs" : "Show Spaces and Tabs" }
 
@@ -214,6 +216,28 @@ final class BrowserModel {
         if page != nil { screen = .page }
     }
 
+    /// Something was opened, closed or turned with a box in front that has a field: iOS leaves that box under the keyboard. Without the keyboard it
+    /// is in the middle again, with what was written, and a press on the field brings the keyboard back in the right place.
+    func turned() {
+        let asked = page?.question?.id
+        guard asked != nil || renaming != nil else { return }
+        Task { [weak self] in
+            // Once everything stands where it belongs.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, renaming != nil || (asked != nil && page?.question?.id == asked) else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+    }
+
+    /// What a tab is called in the list: by its new address when that one didn't open, as in the bar. The old page is still what it comes back to.
+    func name(of item: PhoneItem) -> String { failedAddress(of: item).map { PhonePageRules.shownHost($0) } ?? item.shownTitle }
+    func address(of item: PhoneItem) -> URL? { failedAddress(of: item) ?? item.address }
+    /// (Without a connection its own address doesn't open either: that one keeps its name.)
+    private func failedAddress(of item: PhoneItem) -> URL? {
+        guard item.name == nil, let page = pages[item.id], page.problem != nil, let url = page.url, !PhonePageRules.isSamePage(url, item.address), !PhonePageRules.shownHost(url).isEmpty else { return nil }
+        return url
+    }
+
     func showTabs() { if isWide { showsSidebar = true } else { screen = .tabs } }
 
     func pressTabs() {
@@ -286,7 +310,7 @@ final class BrowserModel {
 
     func close(_ id: UUID) {
         let item = sidebar[id]
-        closed(item?.section == .today ? "Closed \(item?.shownTitle ?? "")" : nil) { $0.close(id) }
+        closed(item?.section == .today ? "Closed \(item.map { name(of: $0) } ?? "")" : nil) { $0.close(id) }
         // (A pinned tab only goes back to its own address.)
         forget(id)
     }

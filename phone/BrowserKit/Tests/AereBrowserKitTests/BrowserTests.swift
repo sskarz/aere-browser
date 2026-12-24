@@ -273,6 +273,11 @@ struct PageRulesTests {
         #expect(ask("ftp", "office.example", 21, "ftp://office.example/") == nil && ask(nil, "", 0, "about:blank") == nil)
     }
 
+    @Test func theSamePageIsKnownHoweverItIsWritten() {
+        #expect(PhonePageRules.isSamePage(url("https://a.example"), url("https://a.example/#top")))
+        #expect(!PhonePageRules.isSamePage(url("https://a.example/one"), url("https://a.example/two")) && !PhonePageRules.isSamePage(url("https://a.example/"), nil))
+    }
+
     @Test func theQuestionSaysWho() {
         let ask = PhonePageRules.question(for: url("mailto:shop%40example.com?subject=Hello"), from: url("https://www.shop.example/x"))
         #expect(ask.title == "Open Mail?")
