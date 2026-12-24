@@ -483,6 +483,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func tearDownWebView(closingPage: Bool = false) {
         // (Pages 2026-12-13) A sign-in sheet's challenge goes with its page (hibernation included).
         abandonHTTPAuth()
+        stopRequestedAt = nil
+        allowedLoadWaitsSince = nil
         privacyNavigation.reset()
         popupNotice = nil
         openOncePopup = nil
@@ -793,10 +795,16 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (`docs/bugs-and-lessons.md` #96). Any new navigation from the user, or the load ending, forgets it.
     private var stopRequestedAt: Date?
 
-    /// A load ended. Not always the stopped one: when an address was replaced (http → https, a cleaned address), the first
-    /// load's end is reported while the second still waits for its decision, and that one has to be stopped (#2377).
+    /// When a main-frame load was allowed that hasn't started yet. WebKit still asks its network process, or starts a web
+    /// process, and a `stopLoading()` in that moment is lost for good: no start, no failure, `isLoading` stays true. So the
+    /// stop waits for the start (`docs/bugs-and-lessons.md` #2377).
+    private var allowedLoadWaitsSince: Date?
+
+    /// A load ended. It may be the page before, whose end is reported while the stopped load is still on its way.
     private func forgetStopIfNothingLoads() {
-        if webView?.isLoading != true { stopRequestedAt = nil }
+        guard webView?.isLoading != true else { return }
+        stopRequestedAt = nil
+        allowedLoadWaitsSince = nil
     }
 
     func stopLoading() {
@@ -804,6 +812,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         guard let webView else { return }
         stopRequestedAt = webView.isLoading ? Date() : nil
         privacyNavigation.userStopped()   // (Privacy QA #1163) ⌘. ends an HTTPS-First attempt: no fallback load afterwards
+        // `didStartProvisionalNavigation` stops it then. After 5 s it isn't coming any more.
+        if webView.isLoading, let allowed = allowedLoadWaitsSince, Date().timeIntervalSince(allowed) < 5 { return }
         webView.stopLoading()
     }
 
@@ -1482,6 +1492,8 @@ extension WebKitTab: WKNavigationDelegate {
         let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
         if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
             decisionHandler = { [weak self] policy in
+                // A redirect belongs to a load that has started, and no other start follows.
+                self?.allowedLoadWaitsSince = policy == .allow && !AgentNavigationHooks.isRedirect(navigationAction) ? Date() : nil
                 if policy == .allow {
                     self?.mainFrameNavigationAllowedAt = Date()
                     self?.lastAllowedAddress = navigationAction.request.url
@@ -2060,12 +2072,15 @@ extension WebKitTab: WKNavigationDelegate {
         }
         state.navigationFailure = nil
         state.isCrashed = false
-        // A load that was allowed just before the stop and starts only now. What the user asked for since has forgotten the stop.
-        if let requested = stopRequestedAt, Date().timeIntervalSince(requested) < 2 { webView.stopLoading() }
+        allowedLoadWaitsSince = nil
+        privacyNavigation.note("start")
+        // Stopped before it could start. What the user asked for since then has forgotten the stop.
+        if stopRequestedAt != nil { webView.stopLoading() }
         syncState()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        allowedLoadWaitsSince = nil
         // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
         firstLoadHeaderNames = []
         grantedOrigins = [:]
@@ -2230,6 +2245,8 @@ extension WebKitTab: WKNavigationDelegate {
         // Only this tab's WebContent process died; the app and other tabs keep running. Show the crash
         // card instead of WebKit's silent auto-reload, so a page that crashes on load can't loop.
         cancelPendingPrompt(withItsPage: true)
+        stopRequestedAt = nil
+        allowedLoadWaitsSince = nil
         engine?.notifications?.tabDidLoseDocument(self)
         // (M12d) The crashed page's translation is gone; a reload starts in the original.
         documentSerial += 1
