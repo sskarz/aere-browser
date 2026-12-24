@@ -1,0 +1,40 @@
+# The first runs of the iPhone apps
+
+Aere Browser and Aere Agents each have their own first run. Neither mentions the other one. (Aere Agents' part follows in a change of its own.) Mockups: https://claude.ai/artifact/XgpS9vrX7Poqcgk9fUjnST
+
+## Where it is
+
+| What | Where |
+| --- | --- |
+| Which page comes when, its words (Aere Agents) | `phone/Kit`: `PhoneFirstRun`, `PhoneFirstRunWords` |
+| Finding a Mac on the Wi-Fi, and the direct connection to it | `phone/Kit`: `PhoneMacFinder`, `PhoneDirect` |
+| Which page comes when, its words (Aere Browser) | `phone/BrowserKit`: `PhoneSpacesRun` |
+| The page, the drawing, the tips, the pictures of the machines | `phone/Shared/FirstRun/`, in both apps |
+| What starts and ends it | `phone/Aere Agents/FirstRun/`, `phone/Aere Browser/FirstRun/` |
+
+The logic has no SwiftUI in it and takes its surroundings as a "world" (the Macs, the finder, iCloud, a clock that can run faster), so its tests run without a phone.
+
+## Aere Browser
+
+Its name, then the Spaces found in iCloud, then the tabs or the search, with one tip at the tabs button. It asks no question of iOS.
+
+- The phone only ever joins the copy in iCloud. A Mac starts it.
+- Not Now with Spaces on the page: they aren't offered again by themselves. Settings still has them.
+- An install that has tabs already never sees it. One that is opened first by a link or a shared page shows that page, and the first run waits for the next plain start.
+
+## Aere Agents
+
+Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them, and the projects with one tip at New Message. The same pages, from the second on, add another Mac later.
+
+- `PhoneMacFinder` looks for `_aere-direct._tcp`, the service two Macs find each other with. It needs `NSBonjourServices` and `NSLocalNetworkUsageDescription` in the app's Info.
+- No API tells whether Local Network is allowed. After a No the browser still says "ready" first and "waiting: PolicyDenied" a moment later, so a refusal counts only once it has stood for 0.8 seconds.
+- The number is made anew each time and never kept. Being killed, locked or called away leads back to looking for the Mac.
+- Scanning the Mac's code, or pasting its link, is the way out for a Wi-Fi that keeps devices apart.
+- Look Around First opens the pretend Mac of `PhoneDemo`. Connect Your Mac in there goes straight to looking.
+
+## Rules for a new page
+
+- At most two buttons, no page counter, and every page can be left without losing anything.
+- A question of iOS comes only right after the button that needs it.
+- One drawing for all pages (`FirstRunScene`): things move, nothing pops in. The line between phone and Mac is as untangled as the connection is far along.
+- With VoiceOver, pages that would go on by themselves wait for a button.

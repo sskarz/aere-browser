@@ -1,0 +1,356 @@
+//
+//  FirstRunDrawing.swift
+//  Aere for iPhone, both apps
+//
+//  (First run, 2026-12-24) The one drawing over all pages: the same things move from page to page, and nothing pops in. The line between
+//  the phone and the Mac is as untangled as the connection is far along.
+//
+
+import Foundation
+import SwiftUI
+
+/// What is in the drawing, 360 by 360.
+struct FirstRunScene: Equatable {
+    struct Slip: Equatable, Identifiable {
+        /// By its place: the slips stay, what is on them changes.
+        let id: Int
+        var name = ""
+        var pins = ""
+        /// On a light phone, and on a dark one.
+        var light: Paper?, dark: Paper?
+    }
+    /// A Space can be dark while the phone is light.
+    struct Paper: Equatable {
+        var color: Color
+        var isDark: Bool
+    }
+    /// Cue, the agents' face, looks over something.
+    enum Peek { case mac, phone }
+    enum Slips: Equatable { case none, empty(isLarge: Bool), shown([Slip]) }
+
+    var hasMark = false
+    var slips = Slips.none
+    /// The Mac on the right of the line, or above the slips. `mac`: not known which one yet.
+    var macs: [MachineKind] = []
+    var hasLine = false
+    /// 1 is all loops, 0 is straight.
+    var tangle = 1.0
+    /// "482 913", over the Mac.
+    var digits = ""
+    var isDone = false
+    var hasAlert = false
+    var cue: Peek?
+
+    /// The phone, and a Mac that isn't connected yet.
+    static let tangled = FirstRunScene(macs: [.mac], hasLine: true)
+}
+
+struct FirstRunDrawing: View {
+    let scene: FirstRunScene
+    let words: String
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    static let side: CGFloat = 360
+
+    var body: some View {
+        GeometryReader { space in
+            let scale = min(space.size.width, space.size.height) / Self.side
+            ZStack { all }
+                .frame(width: Self.side, height: Self.side)
+                .scaleEffect(scale)
+                .position(x: space.size.width / 2, y: space.size.height / 2)
+        }
+        // For everybody the size of the drawing stays; only the words grow.
+        .dynamicTypeSize(.large)
+        .environment(\.layoutDirection, .leftToRight)
+        .animation(isCalm ? .easeInOut(duration: 0.25) : .spring(duration: 0.7, bounce: 0.22), value: scene)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words)
+        .accessibilityAddTraits(.isImage)
+    }
+
+    @ViewBuilder private var all: some View {
+        let hasTwo = scene.macs.count > 1 && scene.hasLine, kind = scene.macs.first ?? .mac
+        let foot = 146 + (MachinePicture.foot(kind) - MachinePicture.middle(kind)) * 3.9
+        Group {
+            UntangledLine(tangle: scene.tangle, spread: hasTwo ? 1 : 0, foot: foot)
+                .stroke(scene.tangle > 0.5 ? Color.inkSoft : .ink, style: StrokeStyle(lineWidth: scene.isDone ? 5 : 4, lineCap: .round, lineJoin: .round))
+                .opacity(scene.hasLine ? 1 : 0)
+            UntangledLine(tangle: scene.tangle, spread: 1, foot: foot, isSecond: true)
+                .stroke(Color.ink, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                .opacity(hasTwo ? 1 : 0)
+        }
+        AereMark(isShown: scene.hasMark)
+        // Behind the machine it looks over, and down there when it hides.
+        CueMark().scaleEffect(scene.cue == .mac ? 0.105 : 0.075).position(cuePlace).opacity(scene.cue == nil ? 0 : 1)
+        machine(.phone, isShown: scene.hasLine || scene.hasAlert, x: scene.hasAlert ? 180 : 66, y: scene.hasAlert ? 206 : 262, scale: scene.hasAlert ? 7.4 : 3.8, line: scene.hasAlert ? 6 : 4.4)
+        // Each kind is there all the time: one fades into the other, where the Mac stands.
+        ForEach([MachineKind.mac, .iMac, .macMini, .macBook, .macStudio, .macPro], id: \.self) { each in
+            let isFirst = scene.macs.first == each, isSecond = hasTwo && scene.macs[1] == each && !isFirst
+            machine(each, isShown: isFirst || isSecond, x: isSecond ? 256 : macPlace.x + (hasTwo ? 2 : 0), y: isSecond ? 220 : hasTwo ? 84 : macPlace.y, scale: hasTwo ? 3 : macPlace.scale)
+        }
+        if hasTwo, scene.macs[0] == scene.macs[1] { machine(scene.macs[1], isShown: true, x: 256, y: 220, scale: 3).transition(.opacity) }
+        SmallDigits(digits: scene.digits).scaleEffect(scene.digits.isEmpty ? 0.7 : 1).position(x: 250, y: 78).opacity(scene.digits.isEmpty ? 0 : 1)
+        ForEach(slips) { SlipView(slip: $0.slip, isEmpty: $0.isEmpty).scaleEffect($0.scale).rotationEffect(.degrees($0.turn)).position(x: $0.x, y: $0.y).opacity($0.opacity) }
+        AlertSlip().rotationEffect(.degrees(-1.5)).scaleEffect(scene.hasAlert ? 1 : 0.7).position(x: 180, y: scene.hasAlert ? 128 : 40).opacity(scene.hasAlert ? 1 : 0)
+        Tick().scaleEffect(scene.isDone ? 1 : 0.2).position(x: 196, y: 254).opacity(scene.isDone ? 1 : 0)
+    }
+
+    private func machine(_ kind: MachineKind, isShown: Bool, x: CGFloat, y: CGFloat, scale: CGFloat, line: CGFloat = 4.4) -> some View {
+        let scale = isShown ? scale : scale * 0.72
+        return MachinePicture(kind: kind, line: line / scale)
+            .offset(y: MachinePicture.size.height / 2 - MachinePicture.middle(kind))
+            .scaleEffect(scale)
+            .position(x: x, y: y)
+            .opacity(isShown ? 1 : 0)
+    }
+
+    private var macPlace: (x: CGFloat, y: CGFloat, scale: CGFloat) {
+        if scene.hasLine { return (250, 146, 3.9) }
+        return switch scene.slips {
+        case .shown: (180, 62, 2.4)
+        case .empty(let isLarge): isLarge ? (180, 56, 2.2) : (180, 76, 3.2)
+        case .none: (180, 62, 1.6)
+        }
+    }
+
+    private var cuePlace: CGPoint {
+        switch scene.cue {
+        case .mac: CGPoint(x: 250, y: 75)
+        case .phone: CGPoint(x: 66, y: 190)
+        // On its way: down behind the Mac at first, then up out of the phone.
+        case nil: scene.digits.isEmpty && !scene.hasAlert ? CGPoint(x: 250, y: 150) : CGPoint(x: 66, y: 256)
+        }
+    }
+
+    private struct Placed: Identifiable {
+        var slip: FirstRunScene.Slip
+        var isEmpty = false
+        var x: CGFloat = 180, y: CGFloat = 0, scale: CGFloat = 1, turn = 0.0, opacity = 1.0
+        var id: Int { slip.id }
+    }
+
+    /// Always four, so that they move and fade instead of coming and going.
+    private var slips: [Placed] {
+        let turns = [-2.2, 1.4, -1.1, 1.8]
+        return (0..<4).map { index in
+            let blank = FirstRunScene.Slip(id: index), at = CGFloat(index)
+            switch scene.slips {
+            case .shown(let all) where index < all.count:
+                let gap: CGFloat = all.count > 3 ? 58 : 78, top: CGFloat = all.count > 3 ? 142 : [206, 176, 144][max(0, all.count - 1)]
+                return Placed(slip: all[index], x: 180 + (at - 1) * 5, y: top + at * gap, turn: turns[index])
+            case .empty(let isLarge) where index < 3:
+                return Placed(slip: blank, isEmpty: true, y: isLarge ? 144 + at * 78 : 186 + at * 60, scale: isLarge ? 1 : 0.78, turn: turns[index], opacity: 0.5)
+            // Into the phone they go, or out of the Mac they come.
+            default: return Placed(slip: blank, isEmpty: true, x: scene.hasLine ? 66 : 180, y: scene.hasLine ? 240 + at * 21 : 144 + at * 58, scale: scene.hasLine ? 0.2 : 0.8, opacity: 0)
+            }
+        }
+    }
+}
+
+// MARK: - The line
+
+/// From the phone to the Mac's foot. `spread`: 0 with one Mac, 1 with two, then it ends at the side of one of them.
+nonisolated struct UntangledLine: Shape {
+    var tangle: Double
+    var spread: Double
+    var foot: Double
+    var isSecond = false
+
+    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(tangle, AnimatablePair(spread, foot)) }
+        set { (tangle, spread, foot) = (newValue.first, newValue.second.first, newValue.second.second) }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        // A spring goes a little too far: a line can't be less than straight.
+        let k = max(0, tangle), e = spread
+        let start = CGPoint(x: 103, y: 262)
+        let end = isSecond ? CGPoint(x: 198, y: 252) : CGPoint(x: 250 - 48 * e, y: foot + (94 - foot) * e)
+        let plain = CGPoint(x: 180 + k * 66, y: isSecond ? 286 + k * 16 : 296 + k * 30)
+        let middle = CGPoint(x: plain.x + (150 - plain.x) * e, y: isSecond ? plain.y : plain.y + (110 + k * 10 - plain.y) * e)
+        return Path { path in
+            for step in 0...132 {
+                let t = Double(step) / 132, u = 1 - t, round = 19 * k * sin(.pi * t), angle = t * .pi * 12
+                let x = u * u * start.x + 2 * u * t * middle.x + t * t * end.x, y = u * u * start.y + 2 * u * t * middle.y + t * t * end.y
+                let point = CGPoint(x: x + round * sin(angle), y: y - round * (1 - cos(angle)) * 0.9)
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+        }
+    }
+}
+
+// MARK: - Things in it
+
+/// Aere's mark, drawn by its own hand the first time.
+private struct AereMark: View {
+    let isShown: Bool
+    @State private var drawn = 0.0
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 95, style: .circular).fill(Color.card).frame(width: 764, height: 550).position(x: 512, y: 525)
+            MarkShape().trim(from: 0, to: isCalm ? 1 : drawn).stroke(Color.ink, style: StrokeStyle(lineWidth: 50, lineCap: .round, lineJoin: .round))
+            Checker(side: 11).fill(Color.ink).frame(width: 54, height: 230).position(x: 329, y: 624)
+            Rectangle().fill(Color.signal).frame(width: 54, height: 230).position(x: 305, y: 600)
+        }
+        .frame(width: 1024, height: 930)
+        .scaleEffect(isShown ? 0.27 : 0.1)
+        .position(x: 180, y: isShown ? 196 : 62)
+        .opacity(isShown ? 1 : 0)
+        .onAppear { withAnimation(.easeInOut(duration: 1.7)) { drawn = 1 } }
+    }
+}
+
+nonisolated private struct MarkShape: Shape {
+    func path(in rect: CGRect) -> Path { Self.path }
+
+    /// From Brand/logo-mark.svg: lines from point to point.
+    private static let path = Path { path in
+        for part in points.split(separator: "M") {
+            let numbers = part.split { $0 == "L" || $0 == " " }.compactMap { Double($0) }
+            path.addLines(stride(from: 0, to: numbers.count - 1, by: 2).map { CGPoint(x: numbers[$0], y: numbers[$0 + 1]) })
+        }
+    }
+
+    private static let points = """
+        M130 396L267.1 395.8 272.1 395.1 281.8 392.2 286.4 390.2 295 384.8 298.8 381.5 305.5 373.9 308.3 369.7 312.7 360.6 314.2 355.8 315.9 345.8 315.6 335.7 \
+        313.5 325.8 311.8 321 307 312.1 300.6 304.3 292.9 297.7 288.6 295 279.4 290.9 274.5 289.5 264.5 288.1 254.4 288.5 244.6 290.9 235.4 295 227.1 300.8 \
+        220 308 214.4 316.5 210.5 325.8 208.4 335.7 208.1 345.8 209.8 355.8 213.3 365.3 218.5 373.9 225.2 381.5 233.2 387.7 242.2 392.2 251.9 395.1 262 396 \
+        432 396 442.1 394.9 451.6 391.6 456.1 389.2 464.1 383 467.5 379.2 473 370.8 475.1 366.1 477.6 356.3 478 351.3 477.1 341.2 475.9 336.3 471.8 327 469.1 \
+        322.8 462.2 315.3 458.2 312.2 449.3 307.4 444.5 305.7 434.5 304.1 429.5 304.1 419.5 305.7 414.7 307.4 405.8 312.2 401.8 315.3 394.9 322.8 389.9 331.5 \
+        386.9 341.2 386.2 346.2 386.4 356.3 388.9 366.1 393.5 375.2 396.5 379.2 403.7 386.3 412.4 391.6 421.9 394.9 432 396 586 396 591.1 395.7 600.8 393 \
+        609.6 387.8 613.3 384.4 619.3 376.3 623 366.8 623.8 361.8 623.5 351.7 620.5 342 618 337.6 611.5 329.8 603.1 324.1 598.5 322.1 588.5 320.1 578.4 320.8 \
+        573.5 322.1 564.5 326.7 557 333.5 554 337.6 549.7 346.7 548 356.7 548.2 361.8 550.5 371.7 552.7 376.3 558.7 384.4 562.4 387.8 571.2 393 576 394.6 586 \
+        396 855.3 396.3 865.6 398.9 870.4 401 879.2 407.1 886.2 415 889 419.6 892.7 429.5 894 440 894 720 893.4 730 890.1 744.7 886.4 754.1 881.5 762.9 875.6 \
+        771 868.8 778.3 861 784.7 852.5 790.1 843.4 794.4 833.9 797.5 824 799.4 814 800 205 799.8 195 798.6 180.6 794.4 167.1 787.5 155.2 778.3 145.3 767 \
+        137.6 754.1 132.5 739.9 130.2 725 130.2 285 131.4 275 133.9 265.3 137.6 255.9 142.5 247.1 148.4 239 155.2 231.7 163 225.3 171.5 219.9 180.6 215.6 \
+        190.1 212.5 200 210.6 210 210 814 210 824 210.6 838.7 213.9 848.1 217.6 856.9 222.5 865 228.4 872.3 235.2 878.7 243 884.1 251.5 888.4 260.6 891.5 \
+        270.1 893.4 280 894 290 894 440
+        """
+}
+
+/// Small squares, as a stamp leaves them.
+nonisolated struct Checker: Shape {
+    let side: CGFloat
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            for row in 0..<Int((rect.height / side).rounded(.up)) {
+                for column in stride(from: row % 2, to: Int((rect.width / side).rounded(.up)), by: 2) {
+                    path.addRect(CGRect(x: rect.minX + CGFloat(column) * side, y: rect.minY + CGFloat(row) * side, width: side, height: side).intersection(rect))
+                }
+            }
+        }
+    }
+}
+
+/// Aere Agents' own face (Brand, "Cue"), up to where the machine before it hides it. Its middle is at that edge.
+private struct CueMark: View {
+    var body: some View {
+        ZStack {
+            CueCard().stroke(Color.ink, style: StrokeStyle(lineWidth: 50, lineJoin: .round)).opacity(0.35).offset(x: 40, y: 26)
+            CueCard().fill(Color.card)
+            Path { $0.addLines([CGPoint(x: 96.7, y: 547.6), CGPoint(x: 856.5, y: 467.7)]) }.stroke(Color.signal, lineWidth: 66)
+            CueCard().stroke(Color.ink, style: StrokeStyle(lineWidth: 58, lineJoin: .round))
+            eye(347, 766.6)
+            eye(657.3, 734)
+        }
+        .frame(width: 1014, height: 1800)
+        .accessibilityHidden(true)
+    }
+
+    private func eye(_ x: CGFloat, _ y: CGFloat) -> some View {
+        ZStack {
+            Ellipse().fill(Color.ink).frame(width: 196, height: 252).rotationEffect(.degrees(-6)).position(x: x, y: y)
+            Circle().fill(Color.card).frame(width: 96, height: 96).position(x: x + 19.3, y: y - 46.3)
+        }
+    }
+}
+
+nonisolated private struct CueCard: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            func to(_ x: CGFloat, _ y: CGFloat) { path.addLine(to: CGPoint(x: x, y: y)) }
+            func turn(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
+                path.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: a, y: b), control2: CGPoint(x: c, y: d))
+            }
+            path.move(to: CGPoint(x: 180.4, y: 357.8))
+            to(735.3, 299.5)
+            turn(799, 292.8, 856.1, 339, 862.8, 402.7)
+            to(938.9, 1126.7)
+            turn(945.6, 1190.4, 899.4, 1247.5, 835.6, 1254.2)
+            to(280.7, 1312.5)
+            turn(217, 1319.2, 159.9, 1273, 153.2, 1209.3)
+            to(77.1, 485.3)
+            turn(70.4, 421.6, 116.6, 364.5, 180.4, 357.8)
+            path.closeSubpath()
+        }
+    }
+}
+
+private struct SlipView: View {
+    let slip: FirstRunScene.Slip
+    let isEmpty: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let paper = scheme == .dark ? slip.dark : slip.light, isDark = paper?.isDark ?? (scheme == .dark), shape = RoundedRectangle(cornerRadius: 17, style: .circular)
+        ZStack {
+            Checker(side: 2.5).fill(Color.ink).clipShape(shape).offset(x: 7, y: 8).opacity(isEmpty ? 0 : 1)
+            shape.fill(paper?.color ?? .card).opacity(isEmpty ? 0 : 1)
+            shape.stroke(Color.ink, style: StrokeStyle(lineWidth: 3, dash: isEmpty ? [9, 9] : []))
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: slip.name).font(.system(size: 25, weight: .bold, design: .serif)).italic().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: slip.pins).font(.system(size: 14, weight: .bold, design: .rounded)).fixedSize()
+            }
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, 22)
+            // The Space can be dark while the phone is light.
+            .environment(\.colorScheme, isDark ? .dark : .light)
+        }
+        .frame(width: 274, height: 74)
+    }
+}
+
+private struct SmallDigits: View {
+    let digits: String
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(digits.enumerated()), id: \.offset) { _, digit in
+                if digit == " " { Color.clear.frame(width: 3, height: 1) } else {
+                    Text(String(digit)).font(.system(size: 19, weight: .bold, design: .serif)).foregroundStyle(Color.ink).frame(width: 24, height: 31)
+                        .background(Color.card, in: .rect(cornerRadius: 6)).overlay { RoundedRectangle(cornerRadius: 6).stroke(Color.ink, lineWidth: 2) }
+                }
+            }
+        }
+        .fixedSize()
+    }
+}
+
+private struct AlertSlip: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 19, style: .circular)
+        HStack(spacing: 13) {
+            Circle().fill(Color.signal).frame(width: 14, height: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("An agent needs you").font(.system(size: 17, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+                Text("New photo grid has a question").font(.system(size: 14.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.inkSoft)
+            }
+            .fixedSize()
+        }
+        .padding(.leading, 21)
+        .frame(width: 280, height: 74, alignment: .leading)
+        .background { shape.fill(Color.card).overlay { shape.stroke(Color.ink, lineWidth: 3) }.background { Checker(side: 2.5).fill(Color.ink).clipShape(shape).offset(x: 7, y: 7) } }
+    }
+}
+
+private struct Tick: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.pictureMoss).overlay { Circle().stroke(Color.ink, lineWidth: 3) }.frame(width: 42, height: 42)
+            Path { $0.addLines([CGPoint(x: 12, y: 22), CGPoint(x: 18.5, y: 29), CGPoint(x: 31, y: 14)]) }
+                .stroke(Color.ink, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(width: 42, height: 42)
+        }
+    }
+}

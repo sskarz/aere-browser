@@ -14,7 +14,10 @@ struct BrowserRoot: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        let isFirstRun = model.firstRun?.run != nil
         BrowserView()
+            .accessibilityHidden(isFirstRun)
+            .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
             .environment(model)
             .withoutSideBar()
             .findsHomeRoom()

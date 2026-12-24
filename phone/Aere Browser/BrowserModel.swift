@@ -54,6 +54,7 @@ final class BrowserModel {
     var page: TabPage? { sidebar.space.selected.flatMap { pages[$0] } }
 
     @ObservationIgnored let downloads = PageDownloads()
+    @ObservationIgnored private(set) var firstRun: BrowserFirstRun?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { screen != .search && !isOnTabs && sheet == nil && file == nil && deleting == nil && renaming == nil }
 
@@ -97,6 +98,10 @@ final class BrowserModel {
             MainActor.assumeIsolated { self?.rest(but: 1) }
         }
         showSelected()
+        // (Started by iOS before the phone was unlocked, it can't tell what is there.)
+        if !isDemo, UIApplication.shared.isProtectedDataAvailable {
+            firstRun = BrowserFirstRun(for: self, isNew: !browser.sync.isOn && sidebar.items.isEmpty && !UserDefaults.standard.bool(forKey: Self.askedKey))
+        }
         #if DEBUG
         if isDemo { Task { await showDemo(UserDefaults.standard.string(forKey: "page") ?? "") } }
         #endif
@@ -143,9 +148,12 @@ final class BrowserModel {
         extraTime = .invalid
     }
 
-    /// The first time: if a Mac put Spaces into iCloud, offer them.
+    /// They were on the first run's page, and the person went on without them. Settings still has them.
+    func declineSpaces() { UserDefaults.standard.set(true, forKey: Self.askedKey) }
+
+    /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {
-        guard !isDemo, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
+        guard !isDemo, firstRun?.run == nil, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
         Task { [weak self] in
             guard let self else { return }
             switch await browser.sync.look() {
@@ -171,7 +179,10 @@ final class BrowserModel {
 
     func showTabs() { if isWide { showsSidebar = true } else { screen = .tabs } }
 
-    func pressTabs() { if isWide { showsSidebar.toggle() } else { screen = .tabs } }
+    func pressTabs() {
+        Tip.tabs.end()
+        if isWide { showsSidebar.toggle() } else { screen = .tabs }
+    }
 
     func perform(_ action: PhoneSearchRow.Action) {
         switch action {
