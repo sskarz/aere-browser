@@ -78,14 +78,23 @@ final class SwipeBackController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func takeOver() {
-        guard let swipe = navigationController?.interactivePopGestureRecognizer else { return }
-        swipe.delegate = self
-        swipe.isEnabled = true
+        for swipe in [navigationController?.interactivePopGestureRecognizer, navigationController?.interactiveContentPopGestureRecognizer] {
+            swipe?.delegate = self
+            swipe?.isEnabled = true
+        }
     }
 
     /// Never on the first page, and never while another page still comes or goes: UIKit would stop answering.
     func gestureRecognizerShouldBegin(_ swipe: UIGestureRecognizer) -> Bool {
         guard isOn, let navigationController else { return false }
-        return navigationController.viewControllers.count > 1 && navigationController.transitionCoordinator == nil
+        guard navigationController.viewControllers.count > 1, navigationController.transitionCoordinator == nil else { return false }
+        return swipe !== navigationController.interactiveContentPopGestureRecognizer || isFromEdgeBesideList(swipe, in: navigationController.view)
+    }
+
+    /// The usual swipe starts at the edge of the screen. Beside its list a page has its own edge, and iOS's other swipe, which starts anywhere, counts from there.
+    private func isFromEdgeBesideList(_ swipe: UIGestureRecognizer, in page: UIView) -> Bool {
+        guard let pan = swipe as? UIPanGestureRecognizer, let window = page.window, page.bounds.width < window.bounds.width else { return false }
+        let start = pan.location(in: page).x - pan.translation(in: page).x
+        return (page.effectiveUserInterfaceLayoutDirection == .rightToLeft ? page.bounds.width - start : start) < 30
     }
 }
