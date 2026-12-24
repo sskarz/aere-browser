@@ -6550,3 +6550,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `RemoteDirectCenter.listener`, `RemoteDirectCenter.take`.
 - **Fix / Mitigation:** No limit there. `take` keeps at most 32 lines of machines that haven't said who they are, and for one more another goes, a silent one first. Each may ask eight things.
 - **Verification:** `RemoteConnectUnitTests.testItGoesOnListeningAfterManyConnections`, `AgentPaneE2ETests.testSilentLinesKeepNobodyOut`, `.testAStrangerMayAskOnlySoMuch`.
+
+### 2395. An older chat clicked right after launch opened an empty new one (2026-12-24)
+- **Area:** Agents side, saved chats
+- **Symptom:** Aere just opened, a web page showing: a click on an older chat brought up "What should we work on?".
+- **Root Cause:** Aere still looked for the agents. `recentPicked` found none for the chat and returned without a word; the pane, open and without a chat, then started a new one.
+- **Files / Symbols:** `AgentPaneController.chatOnItsWay`, `openWhenAgentsAreKnown`, `recentPicked`.
+- **Fix / Mitigation:** The click waits for the agents, on the chat's own page. An agent that isn't set up is said.
+- **Verification:** `testAnOlderChatClickedRightAfterALaunchOpensOnceTheAgentsAreKnown`, `testAnOlderChatOnItsWayGivesWayToANewOneAndSaysWhenItsAgentIsGone`.
+
+### 2396. A Sketchbook sliding in hid the page that was leaving (2026-12-24)
+- **Area:** Space switch
+- **Symptom:** From a Space with a web page to one with a Sketchbook: the page was gone at once, only the Sketchbook slid.
+- **Root Cause:** The board fills the rectangle AppKit asks it to draw with paper. Since macOS 14 a view isn't clipped to its bounds unless it says so, and that rectangle can be larger.
+- **Files / Symbols:** `EaselCanvasView.init`, `WebViewHostContainerView.previewPane`.
+- **Fix / Mitigation:** The canvas and the push's pane set `clipsToBounds`.
+- **Verification:** `testSpaceSwitchShowsNothingPoppingIn` looks at the leaving page halfway.

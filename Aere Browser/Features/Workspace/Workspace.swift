@@ -2560,6 +2560,7 @@ final class Workspace {
     /// whose data store goes away with its window anyway.
     func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
         guard !isIncognito, let profile = profile(profileID) else { return }
+        SleepPictures.shared.dropAll()
         if history {
             // (Owner 2026-12-16) ⇧⌘T forgets the pages closed in that time, and so does an Undo still on screen.
             cleared.note(.history(since: since), profileID: profileID)
