@@ -41,18 +41,24 @@ private struct BrowserView: View {
 
     @Environment(\.horizontalSizeClass) private var width
 
+    private var deletes: String {
+        guard let item = model.deleting else { return "" }
+        let after = item.feed != nil ? ["What came from the feed goes with it. The feed stays on the web."]
+            : [item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }
+        return (["Delete \u{201C}\(item.shownTitle)\u{201D}?"] + after).joined(separator: " ")
+    }
+
     var body: some View {
         @Bindable var model = model
         BrowserPanes()
         // Seen where no page is open, and in the bend of a half open phone.
         .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
         .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
-        .confirmationDialog("Delete \u{201C}\(model.deleting?.shownTitle ?? "")\u{201D}?", isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
-                            titleVisibility: .visible, presenting: model.deleting) { item in
-            Button(item.kind == .folder ? "Delete Folder" : "Delete", role: .destructive) { model.delete(item.id) }
-        } message: { item in
-            Text(item.feed != nil ? "What came from the feed goes with it. The feed stays on the web."
-                 : [item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " ")).inBox()
+        .background {
+            Color.clear.confirmationDialog(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, titleVisibility: .visible, presenting: model.deleting) { item in
+                Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }
+            }
+            .inkButtons()
         }
         .modifier(Renaming())
         .sheet(item: $model.file) { FileSheet(file: $0.url).fontDesign(.rounded).tint(.signal) }

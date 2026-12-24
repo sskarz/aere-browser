@@ -264,8 +264,8 @@ struct PageRulesTests {
         }
         #expect(ask("https", "office.example", 443, "https://office.example/plans") == PhonePageRules.Login(title: "Log in to office.example", detail: ""))
         let router = ask("http", "192.168.1.1", 8080, "http://192.168.1.1:8080/", hasFailed: true)
-        #expect(router?.title == "Log in to 192.168.1.1:8080")
-        #expect(router?.detail.contains("didn\u{2019}t work") == true && router?.detail.contains("isn\u{2019}t private") == true)
+        #expect(router?.title.hasPrefix("Log in to 192.168.1.1:8080?") == true && router?.title.contains("can read what you type") == true)
+        #expect(router?.detail.contains("didn\u{2019}t work") == true)
         #expect(ask("http", "::1", 80, "http://[::1]/") != nil)
         #expect(ask("https", "pictures.example", 443, "https://office.example/") == nil)
         #expect(ask("http", "office.example", 80, "https://office.example/") == nil)

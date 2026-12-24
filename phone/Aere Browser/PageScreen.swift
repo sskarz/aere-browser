@@ -195,7 +195,7 @@ private struct Questions: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             Color.clear.alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
-                if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence(question.id) } }
+                if question.canSilence { Button("Stop Asking") { page.silence(question.id) } }
                 switch question.kind {
                 case .alert: Button("OK") { page.answer("", to: question.id) }
                 case .confirm:
@@ -214,7 +214,7 @@ private struct Questions: ViewModifier {
                     Button("Log In") { page.logIn(text, password, to: question.id) }
                     Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 }
-            } message: { Text($0.text).inBox() }
+            } message: { Text($0.text) }
             .inkButtons()
         }
         .onChange(of: page.question?.id) {
@@ -228,13 +228,9 @@ private struct Questions: ViewModifier {
 }
 
 extension View {
-    /// For what has a box on it: red letters are hard to read on its glass.
+    /// For what has a box on it: red letters are hard to read on its glass, so no button in a box has the destructive role (iOS keeps that one red).
+    /// What a box says below its title is iOS's own grey, whatever color it is given: what matters goes into the title.
     func inkButtons() -> some View { tint(.ink) }
-}
-
-extension Text {
-    /// What such a box says: iOS's grey is weak on dark glass.
-    func inBox() -> Text { foregroundStyle(Color.ink) }
 }
 
 struct FileSheet: View {

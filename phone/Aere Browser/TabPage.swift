@@ -109,7 +109,8 @@ final class TabPage: NSObject {
     @ObservationIgnored private var isSilenced = false
     @ObservationIgnored private var isAboutToAsk = false
     /// The person said no to another app.
-    @ObservationIgnored private var isStaying = false
+    /// When the person last said no to another app.
+    @ObservationIgnored private var stayed = Date.distantPast
     /// How many pages were here.
     @ObservationIgnored private var commits = 0
     /// A page is drawn, also when the next one didn't open.
@@ -609,20 +610,21 @@ extension TabPage: WKNavigationDelegate {
         }
     }
 
-    /// The person's own press, or what a script does right after it, often in a hidden frame. (VoiceOver's press is no touch. One "Stay Here" ends the
-    /// questions there too, but an ad's frame has to wait for a real one: its script can press its own link.)
+    /// The person's own press, or what a script does right after it, often in a hidden frame. (Not `.linkActivated`: a script can press its own link.
+    /// VoiceOver's press is no touch, so there the page itself may ask, but no frame in it.)
     private func isTouched(_ action: WKNavigationAction) -> Bool {
         if Date().timeIntervalSince(tapped) < 3 { return true }
-        return action.sourceFrame.isMainFrame && action.targetFrame?.isMainFrame != false && (action.navigationType == .linkActivated || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
+        return action.sourceFrame.isMainFrame && action.targetFrame?.isMainFrame != false && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
     }
 
     private func leave(to url: URL) async {
         let words = PhonePageRules.question(for: url, from: web.url)
-        guard !isStaying, mayAsk else { return }
+        // One press asks once. After a no it takes another press, or with VoiceOver a few seconds.
+        guard tapped > stayed || Date().timeIntervalSince(stayed) > 5, mayAsk else { return }
         let commit = commits
         guard await ask(.leave(url), title: words.title, text: words.detail) != nil else {
-            // A script can press a link too: after one no, this site doesn't ask again. (Unless the box went because another page came.)
-            if commit == commits { isStaying = true }
+            // (Unless the box went because another page came.)
+            if commit == commits { stayed = Date() }
             return
         }
         if await !UIApplication.shared.open(url) { model?.say("No app on this iPhone opens that") }
@@ -685,7 +687,7 @@ extension TabPage: WKNavigationDelegate {
             committedHost = host
             asked = 0
             isSilenced = false
-            isStaying = false
+            stayed = .distantPast
         }
         refresh()
     }

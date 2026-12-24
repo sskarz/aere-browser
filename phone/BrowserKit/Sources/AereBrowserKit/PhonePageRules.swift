@@ -59,9 +59,9 @@ public nonisolated enum PhonePageRules {
               let there = page.host()?.lowercased(), !there.isEmpty, there.trimmingCharacters(in: ["[", "]"]) == host.lowercased().trimmingCharacters(in: ["[", "]"]),
               (page.port ?? usual(scheme)) == (port == 0 ? usual(scheme) : port) else { return nil }
         let site = shownHost(page) + (page.port.map { $0 == usual(scheme) ? "" : ":\($0)" } ?? "")
-        let detail = [hasFailed ? "That didn\u{2019}t work. Check both and try again." : nil,
-                      scheme == "http" ? "This site isn\u{2019}t private: others on the way can read what you type." : nil].compactMap { $0 }
-        return Login(title: "Log in to \(site)", detail: detail.joined(separator: " "))
+        // (The warning is in the title: iOS draws the rest in a grey that is easy to miss.)
+        return Login(title: scheme == "http" ? "Log in to \(site)? Others on the way can read what you type." : "Log in to \(site)",
+                     detail: hasFailed ? "That didn\u{2019}t work. Check both and try again." : "")
     }
 
     /// As the bar at the bottom shows it.

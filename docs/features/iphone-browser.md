@@ -48,7 +48,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   needs a second model that the phone app doesn't have.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
-- **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), and after one no that site doesn't ask again. A link to
+- **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), one question for each press. A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
@@ -68,6 +68,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **On an iPhone whose clock has the whole top row** the page starts below it, and its first color goes on up behind the clock. The same script says which one, and changes nothing.
 - **A box for a name and password** (routers, office pages) comes only for the site that is open, names it, and says when the way there isn't private. Aere doesn't write the answer down; WebKit has it until the app is closed.
 - **Another app opens only after the person's press and a question**, also when a hidden frame asks for it, as many "Join" buttons do.
+- **In iOS's own question boxes what matters is in the title.** The words below it are always iOS's grey and a destructive button is always red, both hard to read on dark glass, so buttons there have no such role and are ink (`inkButtons`).
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 
 ## How it works
