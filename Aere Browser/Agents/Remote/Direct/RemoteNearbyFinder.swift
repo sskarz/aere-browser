@@ -53,7 +53,7 @@ final class RemoteNearbyFinder {
             self.found = found
             return changed()
         }
-        guard RemoteDirectCenter.listensInTests || !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) else { return }
+        guard RemoteDirectCenter.mayUseTheNetwork else { return }
         browse()
         let path = NWPathMonitor()
         self.path = path
@@ -95,7 +95,7 @@ final class RemoteNearbyFinder {
 
     /// The person allowed it in System Settings, or wants it looked at now.
     func lookAgain() {
-        guard isOn, Self.override == nil else { return }
+        guard isOn, Self.override == nil, RemoteDirectCenter.mayUseTheNetwork else { return }
         browser?.cancel()
         browser = nil
         browse()
