@@ -179,6 +179,7 @@ private struct WriteBox: View {
             TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
                 // Made anew for another size of letters: it kept the height it had for larger ones.
                 .id(textSize)
+                .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
                 .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
                 // Above and below the line too.
                 .contentShape(.rect).onTapGesture { isWriting = true }

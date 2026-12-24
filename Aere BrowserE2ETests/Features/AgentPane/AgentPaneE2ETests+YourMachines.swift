@@ -1539,6 +1539,7 @@ extension AgentPaneE2ETests {
         func row() -> RemoteAllowedDevice? { RemoteHost.shared.devices.first { $0.name == "Sam\u{2019}s iPhone" } }
         let came = try XCTUnwrap(row()?.lastSeen)
         try await Task.sleep(for: .milliseconds(20))
+        phone.ask(.ping)
         phone.leave()
         XCTAssertGreaterThan(try XCTUnwrap(row()?.lastSeen), came)
 
