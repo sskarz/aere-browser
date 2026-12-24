@@ -6460,7 +6460,23 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testRowsKeepTheirHeadersAndWordsApart`, `testTextModeKeepsTheLinesOfCode`.
 - **Lesson:** Compare what a page says with what a person sees between the words too, not only with the words.
 
-### 2381. A long text field was cut, whatever the agent asked for (2026-12-23)
+### 2381. ⌘. right after a load was allowed left the tab loading for good (2026-12-23)
+- **Area:** Stop (⌘.), WebKit
+- **Symptom:** `testRapidRepeatsCloseAndStopDuringAnUpgrade` failed in about half its runs, listed as unreliable since December 14: 1.8 s after the stop the tab was still loading, and no end of that load was ever reported.
+- **Root Cause:** The second half of #96, read in WebKit's source. After Aere allows a load, WebKit first asks its network process (`addAllowedFirstPartyForCookies`), or starts another web process, and only then tells the page's process. A `stopLoading()` in between drops the waiting check; the answer that follows is ignored, and nothing takes back "loading". The test hit it because WebKit connects to the server before that, so "the server has a connection" didn't mean that the load had begun.
+- **Files / Symbols:** `WebKitTab.stopLoading`, `allowedLoadWaitsSince`, `didStartProvisionalNavigation`, `forgetStopIfNothingLoads`.
+- **Fix / Mitigation:** A stop in that moment waits for the start and stops the load there. If no start comes within 2 s, WebKit is told to stop then. The end of the page before no longer makes Aere forget a stop. Known limit, as before: a stop while a redirect to another site changes the web process can still be lost, and no callback marks that moment. Lesson: a test that fails now and then can be right about the app; compare the logs of a passing and a failing run before listing it.
+- **Verification:** The same test, now stopping six tabs: when the https load is asked for, when the server has a connection and when the load has started. With the old stop it failed in all of 11 runs.
+
+### 2382. Reload did nothing in a new tab whose first page was stopped (2026-12-23)
+- **Area:** Reload (⌘R), Stop
+- **Symptom:** New tab, a slow address, ⌘., then ⌘R: no request, a white page, though the address and the Reload button were there. Found by hand while testing #2381.
+- **Root Cause:** Nothing had arrived in that tab, so `WKWebView.reload()` has nothing to reload.
+- **Files / Symbols:** `WebKitTab.reload`.
+- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
+- **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
+
+### 2383. A long text field was cut, whatever the agent asked for (2026-12-23)
 - **Area:** Agent driver, command line
 - **Symptom:** A brief of 200 characters came back with 120. `read t61 full` and `inspect` cut it too, and `read main text` was answered with "Nothing on the page is called main text". Three calls for one field, in both benchmark tries of that task.
 - **Root Cause:** One length for every value in every read, and the mode word was only understood without anything before it: behind a ref it was dropped without a word.
@@ -6469,7 +6485,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testALongFieldIsReadInFull`, `testNewerActionsAndOptions`.
 - **Lesson:** An argument that isn't used has to be an error or do what it says.
 
-### 2382. A script ran in the tab the agent had left (2026-12-23)
+### 2384. A script ran in the tab the agent had left (2026-12-23)
 - **Area:** Agent sessions
 - **Symptom:** An agent opened a CSV in a second tab, went back to the first by its id, and its next script, without an id, ran on the CSV: "Nothing on the page is called tab Kanban". A ref from the first tab could also have hit another control that had the same number in the second.
 - **Root Cause:** A call without a tab went to the newest tab. Every tab counted its refs from 1.
@@ -6478,7 +6494,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testACallWithoutATabGoesWhereTheAgentWorksNow`, `testRefsBelongToTheirTab`.
 - **Lesson:** A default has to be what the caller did last, and an error has to say what it looked at.
 
-### 2383. A tab kept the last page's title when a file has none (2026-12-23)
+### 2385. A tab kept the last page's title when a file has none (2026-12-23)
 - **Area:** Web engine, tab titles
 - **Symptom:** After a page, a JSON or CSV address in the same tab was still called like the page, in the sidebar and in what agents read.
 - **Root Cause:** WebKit gives the next address before the page is there, so when the untitled page arrived the address hadn't changed, and the title was kept as for a reload.
@@ -6487,7 +6503,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAPageWithoutATitleDoesNotKeepTheLastOne`.
 - **Lesson:** Keep a value together with what it is about, not with the state it was seen in.
 
-### 2384. A name could press a longer-named button (2026-12-23)
+### 2386. A name could press a longer-named button (2026-12-23)
 - **Area:** Agent driver, names
 - **Symptom:** `click Cancel` pressed "Cancel **09:00**" when the time was in bold, and `click Delete in main` pressed a Delete beside a table that had a row called main. Found in review, not reported.
 - **Root Cause:** Words that belong to no control may be pointed at, and the search for them took any one piece of text without looking at what it is a piece of. For the words after `in`, a list next to a button counted as the button's place when one of its rows had the words.

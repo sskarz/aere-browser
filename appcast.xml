@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.47)</title>
+            <pubDate>Thu, 24 Dec 2026 04:12:49 +0000</pubDate>
+            <sparkle:version>1182</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.47</link>
+            <description sparkle:format="markdown"><![CDATA[Agents upload files you allow and wait less, and going back to a tab is quick every time.
+
+With Your Machines, agents can keep working while Aere is closed, and another Mac's pages open in your browser. Stop works even right after you typed an address.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.47/Aere-Browser-1.0.0-1182.dmg" length="36463591" type="application/octet-stream" sparkle:edSignature="Zxjh5XwHvha2aR+Rbt2khr5LP6322jAMkqblsPA19JHVVtl86jtcdwZpQ8boS24ZumDgMiXKsi+LcmQPtuJsAw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.46)</title>
             <pubDate>Wed, 23 Dec 2026 15:17:58 +0000</pubDate>
             <sparkle:version>1170</sparkle:version>
@@ -102,17 +115,6 @@
             <description sparkle:format="markdown"><![CDATA[Tabs you aren't using now sleep sooner, with a new choice in Settings ▸ Browsing ("Put unused tabs to sleep"); silent videos no longer keep hidden tabs awake; Antigravity plan limits in the usage meter; a tidier agent card; the project coordinator can resolve and reopen threads.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.38/Aere-Browser-1.0.0-978.dmg" length="28620011" type="application/octet-stream" sparkle:edSignature="hZaVrMzumv0EpkF+QEr4hHfmptpDFfoKGeTXvfeiPBu1gLTgXJspqL0MK1MOLhgkbKS0oipatf4oHnndmxr7Bw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.37)</title>
-            <pubDate>Fri, 18 Dec 2026 09:18:07 +0000</pubDate>
-            <sparkle:version>971</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.37</link>
-            <description sparkle:format="markdown"><![CDATA[Tighter agent security around redirects, project servers, scripts and memory; a Codex chat no longer sticks on working; faster "/" menu, long pastes and project memory.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.37/Aere-Browser-1.0.0-971.dmg" length="28535112" type="application/octet-stream" sparkle:edSignature="+oUZc27WP9wqkk8CVgqh37tDayDeZdxssKTcj31YeWMaR7I6Wgu5+PmvqJQeCWMFtI6nWMnT6swZ3fv0o04BAg=="/>
         </item>
     </channel>
 </rss>

@@ -112,7 +112,7 @@ final class PrivacyNavigation {
     private(set) var rewriteLoopsBroken = 0
     /// What happened lately (newest last, at most 40 lines; tests print it when an assertion fails).
     private(set) var events: [String] = []
-    private func note(_ line: String) {
+    func note(_ line: String) {
         events.append(line)
         if events.count > 40 { events.removeFirst(events.count - 40) }
     }
@@ -296,6 +296,7 @@ final class PrivacyNavigation {
 
     /// The user pressed stop (⌘.): an attempt under way ends, so its timer can't load the http page afterwards.
     func userStopped() {
+        note("stop")
         endAttempt()
         pendingUpgrade = nil
         pendingUserLoads = []
