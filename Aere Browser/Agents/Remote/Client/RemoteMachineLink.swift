@@ -647,7 +647,7 @@ final class RemoteMachineLink {
 enum RemoteKnock {
     static func answering(_ addresses: [String], seconds: TimeInterval = 4) async -> [String] {
         guard await RemoteDirectCenter.mayUseTheNetwork else { return [] }
-        await withTaskGroup(of: String?.self) { group in
+        return await withTaskGroup(of: String?.self) { group in
             for address in addresses { group.addTask { await answers(address, seconds: seconds) ? address : nil } }
             var found: [String] = []
             for await address in group {
