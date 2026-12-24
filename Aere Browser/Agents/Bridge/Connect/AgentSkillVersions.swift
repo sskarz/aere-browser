@@ -21,6 +21,8 @@ nonisolated enum AgentSkillVersions {
             "79b14fb4005ced3f866f57a178114c68ca272fbbe568e64be64dad7812552b5e",  // Lean agent tools, step 3 (path with spaces)
             "9db4f4efaf28a1271359357da31434304e666f707e97d8ec2cd93a3cfb5dffbd",  // Names, hover, drag, append / replace (plain path)
             "48aac0adcfdd4f809a0d1803a402b5d831eccf77aa6f19553226bc56a2ca306a",  // The same (path with spaces)
+            "d400407c8b72fa3131c3f8c235ffd17d602f2125dd790b08ab25b427780b4c40",  // rows, whole reads in scripts (plain path)
+            "46473908eeabd7a8134a3776727f6968efa6b61e9cd77ebfaaae80ee5ecbfee6",  // The same (path with spaces)
         ],
         "aere-projects": [
             "b3ae8134d7e18fdc93612165bf31f39f13f09fa5965946ec99346bb1e7f3c9eb",

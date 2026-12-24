@@ -90,7 +90,13 @@ function hasPointerCursor(node) {
 // would overflow the JavaScript stack on a 10,000-deep page. Real pages stay far below it.
 const MAX_DOM_DEPTH = 1200;
 
-function generateAriaTree(rootElement) {
+// Whether `innerText` is all a <pre> shows: no field, picture or slot in it, nor something that draws itself.
+function isPlainPre(pre) {
+  return !pre.isContentEditable && !pre.querySelector('input,textarea,select,button,iframe,[contenteditable],img,svg,canvas,video,slot') &&
+    !pre.shadowRoot && !Array.from(pre.querySelectorAll('*')).some(e => e.shadowRoot) && !!(pre.innerText || '').trim();
+}
+
+function generateAriaTree(rootElement, keepLines) {
   let nextKey = 0;
   const visited = new Set();
   const nameSourceElements = new Map();
@@ -114,6 +120,11 @@ function generateAriaTree(rootElement) {
       computeRef(node);
       return node;
     }
+    // (2026-12-23) A line break is a space in the words around it, not a thing of its own ("Main St<br>Oslo" read "Main StOslo").
+    if (element.nodeName === 'BR') return null;
+    // Text mode: code keeps its lines (`keepLines`), unless there are fields in it.
+    if (keepLines && element.nodeName === 'PRE' && isPlainPre(element))
+      return { role: 'preformatted', name: '', children: [], props: {}, box: computeBox(element), receivesPointerEvents: true, active, el: element };
     let role = getAriaRole(element) || 'generic';
     // (M18 finish) A <details>'s own <summary> is its disclosure button (what WebKit and the other engines expose to
     // assistive tech); Playwright's role table leaves it out, so it had no ref and a closed <details> could not be
@@ -140,6 +151,11 @@ function generateAriaTree(rootElement) {
     computeRef(result);
     if (editable) {
       result.editable = true;
+      const text = normalizeWhiteSpace(element.innerText || element.textContent || '');
+      result.value = isSecretField(element) ? { secret: text.length } : text;
+    }
+    else if ((role === 'textbox' || role === 'searchbox') && element.isContentEditable) {
+      // One with a role of its own: its text isn't among its children (a textbox has none), so it is said here.
       const text = normalizeWhiteSpace(element.innerText || element.textContent || '');
       result.value = isSecretField(element) ? { secret: text.length } : text;
     }
@@ -215,7 +231,7 @@ function generateAriaTree(rootElement) {
       }
       ariaNode.children.push(childAriaNode);
     }
-    if (!(childAriaNode && (childAriaNode.editable || childAriaNode.role === 'iframe')))
+    if (!(childAriaNode && (childAriaNode.editable || childAriaNode.role === 'iframe' || childAriaNode.role === 'preformatted')))
       processElement(childAriaNode || ariaNode, element, ariaChildren, visible, level);
     if (elementInfo) {
       for (const contributor of nameSourceElements.get(childAriaNode) || []) {
@@ -450,6 +466,7 @@ const TEXT_KEEP = 200;       // ... to this many characters plus a "more" ref
 const NAME_CAP = 150;
 const VALUE_CAP = 120;
 const FIND_CAP = 40;
+const WHOLE_PAGE = 8000;     // a page this short (characters) isn't cut anywhere
 
 const LETTERS = {
   button: 'b', link: 'a', textbox: 't', searchbox: 't', checkbox: 'c', switch: 'c', radio: 'r', combobox: 's',
@@ -555,7 +572,7 @@ function quote(text, cap) {
   return '"' + t.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 }
 
-function shortURL(href, el) {
+function shortURL(href, el, cap) {
   if (!href)
     return '';
   let text = href;
@@ -566,7 +583,7 @@ function shortURL(href, el) {
     text = url.origin === base.origin ? (url.pathname + url.search + url.hash) : url.href;
     if (url.protocol === 'data:') text = 'data:…';
   } catch {}
-  return text.length > 80 ? text.slice(0, 79) + '…' : text;
+  return cap && text.length > cap ? text.slice(0, cap - 1) + '…' : text;
 }
 
 // --- hints for unnamed controls ---
@@ -744,12 +761,12 @@ function stateText(node) {
   return out.join(' ');
 }
 
-function valueText(node) {
+function valueText(node, ctx) {
   const el = node.el;
   if (node.value && typeof node.value === 'object')
     return '= (hidden, ' + node.value.secret + ' chars)';
   if (typeof node.value === 'string' && node.value !== '')
-    return '= ' + quote(node.value, VALUE_CAP);
+    return '= ' + quote(node.value, ctx.uncapped ? 0 : VALUE_CAP);
   return '';
 }
 
@@ -763,7 +780,14 @@ function typeText(node) {
 // Inline text-like children (strong, code, a span…) are folded into the surrounding text.
 function flattenChildren(children, ctx) {
   const out = [];
+  // Text mode: a link in the middle of a sentence is part of the sentence.
+  const sentence = ctx.plain && children.some(c => typeof c === 'string' && /[\p{L}\p{N}]/u.test(c));
   for (const child of children) {
+    if (sentence && child.role === 'link' && child.children.every(c => typeof c === 'string')) {
+      const text = child.children.join(' ') || child.name;
+      if (text) out.push(text);
+      continue;
+    }
     if (typeof child !== 'string' && INLINE_ROLES.has(child.role) && !wantsRef(child, ctx) &&
         child.children.every(c => typeof c === 'string')) {
       const text = child.children.join(' ') || child.name;
@@ -822,10 +846,20 @@ function foldSignature(children, ctx) {
 function pushText(text, parentEl, depth, out, ctx) {
   if (!text) return;
   if (ctx.mode === 'interactive') return;
-  let line = text;
-  if (ctx.cut && line.length > TEXT_CUT && parentEl)
-    line = line.slice(0, TEXT_KEEP) + '… (more: ' + ctx.prefix + moreRef(parentEl) + ')';
-  out.push({ d: depth, s: line, el: parentEl, text: true });
+  if (ctx.cut && text.length > TEXT_CUT && parentEl) {
+    const line = text.slice(0, TEXT_KEEP) + '… (more: ' + ctx.prefix + moreRef(parentEl) + ')';
+    out.push({ d: depth, s: line, whole: text, el: parentEl, text: true });
+    return;
+  }
+  out.push({ d: depth, s: text, el: parentEl, text: true });
+}
+
+// (2026-12-23) Long text is cut to keep a long page readable; on a short page it only cost another read (an email's text, a
+// second call to see it). So the cuts are taken back when the page fits without them.
+function uncutWhenShort(lines, ctx) {
+  if (!ctx.cut || !lines.some(l => l.whole)) return;
+  if (lines.reduce((size, l) => size + l.d + (l.whole || l.s).length + 1, 0) > WHOLE_PAGE) return;
+  for (const line of lines) if (line.whole) line.s = line.whole;
 }
 
 function isControlNamed(child, text) {
@@ -882,16 +916,16 @@ function nodeLine(node, ref, ctx) {
     const text = node.children.filter(c => typeof c === 'string').join(' ');
     if (text) name = text;
   }
-  if (name) parts.push(quote(name, NAME_CAP));
+  if (name) parts.push(quote(name, ctx.uncapped ? 0 : NAME_CAP));
   const type = typeText(node);
   if (type) parts.push(type);
   const state = stateText(node);
   if (state) parts.push(state);
-  const value = valueText(node);
+  const value = valueText(node, ctx);
   if (value) parts.push(value);
   if (node.props.placeholder && !(typeof node.value === 'string' && node.value)) parts.push('placeholder=' + quote(node.props.placeholder, 60));
   if (node.role === 'link' && node.props.url) {
-    const url = shortURL(node.props.url, node.el);
+    const url = shortURL(node.props.url, node.el, ctx.uncapped ? 0 : 80);
     if (url) parts.push('→ ' + url);
   }
   if (!name && CONTROL_ROLES.has(node.role) || (!name && (node.role === 'generic' || node.role === 'img'))) {
@@ -901,32 +935,101 @@ function nodeLine(node, ref, ctx) {
   return parts.join(' ');
 }
 
+// (2026-12-23) Text mode: what the page says, in its order, without refs. It was the reading view's text, which leaves tables out
+// and everything that isn't an article: an agent looking for a limit in "Limits by plan" got the heading and nothing under it.
+const AROUND_ROLES = new Set(['banner', 'navigation', 'contentinfo']);
+const MAIN_ENOUGH = 200;     // characters in the main part for what stands around it to be left out
+const TEXT_CAP = 200000;
+
+// Whether a row's cells hold more than values: a heading, a list, a table, several paragraphs.
+function holdsBlocks(row) {
+  return row.children.some(cell => {
+    if (typeof cell === 'string') return false;
+    let paragraphs = 0;
+    return holds(cell, n => n.role === 'heading' || n.role === 'list' || n.role === 'row' || (n.role === 'paragraph' && ++paragraphs > 1));
+  });
+}
+
+function plainNode(node, depth, out, ctx) {
+  const role = node.role;
+  const push = (text) => { if (text) out.push({ d: depth, s: text, el: node.el, text: true }); };
+  if (role === 'heading') {
+    // Its words in their order, a link's too; the buttons beside them after it.
+    const own = headingParts(node), words = [], after = [];
+    const walk = (n) => {
+      for (const c of n.children) {
+        if (typeof c === 'string') words.push(c);
+        else if (own.selfLinks.has(c)) continue;
+        else if (c.role !== 'link' && (CONTROL_ROLES.has(c.role) || c.editable || c.role === 'iframe')) after.push(c);
+        else if (!c.children.length) words.push(c.name || '');
+        else walk(c);
+      }
+    };
+    walk(node);
+    const text = normalizeWhiteSpace(words.join(' ')) || own.text || node.name || '';
+    push(text && (ctx.bare ? '' : '#'.repeat(Math.min(6, Math.max(1, node.level || 2))) + ' ') + text);
+    for (const c of after) renderNode(c, depth, out, ctx);
+    return;
+  }
+  if (role === 'checkbox' || role === 'radio' || role === 'switch') { push((node.checked === true ? '[x] ' : '[ ] ') + (node.name || '')); return; }
+  if (role === 'img' || role === 'image') { push(node.name ? '(picture: ' + node.name + ')' : ''); return; }
+  if (node.editable || FIELD_ROLES.has(role) && !(role === 'listbox' && !(node.el instanceof HTMLSelectElement))) {
+    const el = node.el;
+    let value = node.value && typeof node.value === 'object' ? '(hidden)' : String(node.value || '');
+    if (!value && !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
+      // A page's own list or number field: what it shows is its text.
+      if (isSecretField(el)) value = '(hidden)';
+      else {
+        const inside = [];
+        renderChildren(node, depth, inside, ctx);
+        value = inside.filter(l => l.marker === undefined).map(l => l.s).join(' ') || el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow') || '';
+      }
+    }
+    push(node.name && node.name !== value && !ctx.valueOnly ? node.name + ': ' + value : value);
+    return;
+  }
+  const words = node.children.filter(c => typeof c === 'string').join(' ');
+  if (words.length && node.children.every(c => typeof c === 'string')) { push(words); return; }
+  const before = out.length;
+  renderChildren(node, depth, out, ctx);
+  if (out.length === before) push(node.name);
+}
+
 function renderNode(node, depth, out, ctx) {
   const role = node.role;
   if (role === 'iframe') {
     const ref = refFor(node.el, node);
     describeRef(ref, node);
     const index = ctx.frames.length;
-    let path = null;
-    try {
-      const win = node.el.contentWindow;
-      for (let i = 0; win && i < window.frames.length; i++) {
-        if (window.frames[i] === win) { path = ctx.path.concat([i]); break; }
-      }
-    } catch {}
+    const path = childPath(node.el, ctx);
     const r = node.el.getBoundingClientRect();
     const cs = getComputedStyle(node.el);
     const left = r.left + node.el.clientLeft + parseFloat(cs.paddingLeft || '0');
     const top = r.top + node.el.clientTop + parseFloat(cs.paddingTop || '0');
     ctx.frames.push({ marker: index, path, x: left, y: top, width: node.el.clientWidth, height: node.el.clientHeight });
-    out.push({ d: depth, s: ctx.prefix + ref + ' iframe' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el, node });
+    out.push({ d: depth, s: (ctx.plain ? 'frame' : ctx.prefix + ref + ' iframe') + (node.name ? ' ' + quote(node.name, ctx.uncapped ? 0 : NAME_CAP) : '') + ':', el: node.el, node });
     out.push({ d: depth + 1, s: '\u0001F' + index, marker: index });
     return;
   }
+  if (role === 'preformatted') {
+    for (const line of String(node.el.innerText || '').replace(/\s+$/, '').split('\n')) out.push({ d: depth, s: line.trimEnd(), el: node.el, text: true });
+    return;
+  }
   if (ctx.depthLimit && depth > ctx.depthLimit) return;
+  if (ctx.leftOut) {
+    if (role === 'main') {
+      const outside = ctx.leftOut;
+      ctx.leftOut = null;  // inside it everything counts
+      renderNode(node, depth, out, ctx);
+      ctx.leftOut = outside;
+      return;
+    }
+    if (AROUND_ROLES.has(role) && !holds(node, n => n.role === 'main')) { ctx.leftOut.push(role + (node.name ? ' ' + quote(node.name, 40) : '')); return; }
+  }
 
   foldHandle(node, ctx);
-  let needsRef = wantsRef(node, ctx);
+  if (ctx.plain && role !== 'row' && wantsRef(node, ctx)) { plainNode(node, depth, out, ctx); return; }
+  let needsRef = wantsRef(node, ctx) && !ctx.plain;
   // A row that is only a handle keeps its one-line form, with its ref in front.
   const rowHandle = needsRef && role === 'row' && ctx.mode !== 'interactive' && !(hasPointerCursor(node) && !ctx.inClickable);
   if (rowHandle) needsRef = false;
@@ -949,7 +1052,7 @@ function renderNode(node, depth, out, ctx) {
       // (2026-12-23) All of them when they are short or were asked for (this list's own ref, or full mode): an agent guessed at the
       // name of an option that stood behind +9 more.
       const fits = options.length <= 40 && options.join(' | ').length <= 600;
-      const most = ctx.wholeLists ? 300 : fits ? 40 : 12;
+      const most = ctx.uncapped ? Infinity : ctx.wholeLists ? 300 : fits ? 40 : 12;
       const shown = options.slice(0, most).join(' | ');
       out.push({ d: depth, s: line + (options.length ? ' options: ' + shown + (options.length > most ? ' | +' + (options.length - most) + ' more' : '') : ''), el: node.el, node });
       return;
@@ -974,7 +1077,12 @@ function renderNode(node, depth, out, ctx) {
     const tmp = renderInline(node, depth, ctx);
     if (!tmp.length) return;
     if (tmp.length === 1 && tmp[0].marker === undefined) {
-      out.push({ ...tmp[0], d: depth, s: '- ' + tmp[0].s });
+      const dash = ctx.bare ? '' : '- ';
+      out.push({ ...tmp[0], d: depth, s: dash + tmp[0].s, whole: tmp[0].whole && dash + tmp[0].whole });
+      return;
+    }
+    if (ctx.plain && tmp[0].marker === undefined) {
+      out.push({ ...tmp[0], s: (ctx.bare ? '' : '- ') + tmp[0].s }, ...tmp.slice(1));
       return;
     }
     out.push({ d: depth, s: '-', el: node.el });
@@ -983,7 +1091,9 @@ function renderNode(node, depth, out, ctx) {
   }
   if (role === 'row') {
     const cells = node.children;
-    const pieces = [];
+    // Text mode: a table that lays out a page (an e-mail, an old site) isn't a table of values; what its cells hold keeps its lines.
+    if (ctx.plain && !ctx.bare && holdsBlocks(node)) { renderChildren(node, depth, out, ctx); return; }
+    const pieces = [], wholes = [];
     let simple = true;
     let handle = '';
     if (rowHandle) {
@@ -995,19 +1105,21 @@ function renderNode(node, depth, out, ctx) {
     const wasInRow = ctx.inRow;
     ctx.inRow = true;
     for (const cell of cells) {
-      if (typeof cell === 'string') { pieces.push(cell); continue; }
+      if (typeof cell === 'string') { pieces.push(cell); wholes.push(cell); continue; }
       const tmp = [];
       if (wantsRef(cell, ctx)) renderNode(cell, depth + 1, tmp, ctx);
       else renderChildren(cell, depth + 1, tmp, ctx);
-      if (tmp.length > 1 || tmp.some(l => l.marker !== undefined)) { simple = false; break; }
-      pieces.push(tmp.length ? tmp[0].s : (cell.name || ''));
+      if (tmp.length > 1 && !ctx.plain || tmp.some(l => l.marker !== undefined)) { simple = false; break; }
+      pieces.push(tmp.length ? tmp.map(l => l.s).join(' ') : (cell.name || ''));
+      wholes.push(tmp.length ? tmp.map(l => l.whole || l.s).join(' ') : (cell.name || ''));
     }
     ctx.inRow = wasInRow;
     if (simple) {
-      if (pieces.some(p => p)) out.push({ d: depth, s: handle + mark + '| ' + pieces.join(' | ') + ' |', el: node.el });
+      const line = (cells) => handle + mark + '| ' + cells.join(' | ') + ' |';
+      if (pieces.some(p => p)) out.push({ d: depth, s: line(pieces), whole: wholes.some((w, i) => w !== pieces[i]) && line(wholes), el: node.el });
       return;
     }
-    out.push({ d: depth, s: handle + mark + 'row' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el });
+    out.push({ d: depth, s: handle + mark + 'row' + (node.name ? ' ' + quote(node.name, ctx.uncapped ? 0 : NAME_CAP) : '') + ':', el: node.el });
     renderChildren(node, depth + 1, out, ctx);
     return;
   }
@@ -1015,8 +1127,21 @@ function renderNode(node, depth, out, ctx) {
       ((role === 'group' || role === 'region') && !node.name)) {
     // A node whose only text became its name (the distiller drops a single child equal to the name) still says it,
     // generic included (#1551: every closed <details>' summary text vanished from overview reads).
-    if (!node.children.length && node.name) { pushText(node.name, node.el, depth, out, ctx); return; }
+    if (!node.children.length && node.name) {
+      // Text mode: the tip of something without a size isn't on the page. (A bar or dot drawn with CSS is: "4.5 of 5 stars".)
+      if (ctx.plain && !node.el.shadowRoot && !normalizeWhiteSpace(node.el.textContent || '')) {
+        const box = node.el.getBoundingClientRect();
+        if (!box.width || !box.height) return;
+      }
+      pushText(node.name, node.el, depth, out, ctx); return;
+    }
     renderChildren(node, depth, out, ctx);
+    return;
+  }
+  if (ctx.plain) {
+    const before = out.length;
+    renderChildren(node, depth, out, ctx);
+    if (out.length === before && node.name) pushText(node.name, node.el, depth, out, ctx);
     return;
   }
   // A named or structural container: a label line, then its children one level deeper.
@@ -1024,7 +1149,7 @@ function renderNode(node, depth, out, ctx) {
   renderChildren(node, depth + 1, tmp, ctx, false, node.name || null);
   if (!tmp.length && !node.name) return;
   const state = stateText(node);
-  out.push({ d: depth, s: role + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + (state ? ' ' + state : '') + (tmp.length ? ':' : ''), el: node.el });
+  out.push({ d: depth, s: role + (node.name ? ' ' + quote(node.name, ctx.uncapped ? 0 : NAME_CAP) : '') + (state ? ' ' + state : '') + (tmp.length ? ':' : ''), el: node.el });
   for (const line of tmp) out.push(line);
 }
 
@@ -1034,6 +1159,10 @@ function eachNode(node, visit) {
     visit(child);
     eachNode(child, visit);
   }
+}
+
+function holds(node, test) {
+  return node.children.some(c => typeof c !== 'string' && (test(c) || holds(c, test)));
 }
 
 function describeRef(ref, node) {
@@ -1070,6 +1199,16 @@ function framePath() {
   return path;
 }
 
+function childPath(iframe, ctx) {
+  try {
+    const win = iframe.contentWindow;
+    for (let i = 0; win && i < window.frames.length; i++) {
+      if (window.frames[i] === win) return ctx.path.concat([i]);
+    }
+  } catch {}
+  return null;
+}
+
 function makeContext(options) {
   return {
     mode: options.mode === 'interactive' ? 'interactive' : 'overview',
@@ -1077,6 +1216,10 @@ function makeContext(options) {
     fold: options.fold !== false,
     cut: options.cut !== false,
     wholeLists: options.wholeLists === true,  // every option of a long list (snapshot decides; find never)
+    plain: options.plain === true,  // text mode
+    uncapped: options.uncapped === true,  // a script's read: names, values and addresses in full too
+    bare: options.bare === true,  // rows: values without the marks of headings and list items
+    leftOut: null,  // text mode: what stands around the main part, by role and name
     frames: [],
     path: framePath(),
     inClickable: false,
@@ -1098,12 +1241,12 @@ function linesToText(lines, baseDepth) {
   return out.join('\n');
 }
 
-function treeFor(root) {
-  return generateAriaTree(root);
+function treeFor(root, ctx) {
+  return generateAriaTree(root, !!ctx && ctx.plain);
 }
 
 function renderRoot(root, ctx, topFold) {
-  const tree = treeFor(root);
+  const tree = treeFor(root, ctx);
   const lines = [];
   const top = tree.root;
   // The root fragment's own children (the element itself is the first and only child unless it was unwrapped).
@@ -1155,6 +1298,20 @@ function fileStart(pre, ctx) {
   return shown.join('\n');
 }
 
+// An element's own words, without what a password, card or code editor in it holds.
+function shownText(el) {
+  let text = normalizeWhiteSpace(el.innerText || el.textContent || '');
+  const secrets = new Set();
+  for (const editor of [el, ...el.querySelectorAll('[contenteditable],[role="textbox"]')]) {
+    if (editor.nodeName === 'INPUT' || editor.nodeName === 'TEXTAREA' || !editor.isContentEditable || !isSecretField(editor)) continue;
+    const secret = normalizeWhiteSpace(editor.innerText || editor.textContent || '');
+    if (secret) secrets.add(secret);
+  }
+  // The longest first: a short code can be a part of a card number.
+  for (const secret of Array.from(secrets).sort((a, b) => b.length - a.length)) text = text.split(secret).join('(hidden)');
+  return text;
+}
+
 function snapshot(options) {
   options = options || {};
   bump(options.floor);
@@ -1163,7 +1320,7 @@ function snapshot(options) {
   const file = filePre();
   if (file && !options.ref) {
     const text = fileStart(file, ctx);
-    if (text !== lastFrameText) { frameRevision++; lastFrameText = text; }
+    if (!options.aside && text !== lastFrameText) { frameRevision++; lastFrameText = text; }
     return { text, revision: frameRevision, counter, path: ctx.path, frames: [], modal: false };
   }
   let lines;
@@ -1174,7 +1331,8 @@ function snapshot(options) {
     if (!el) return { stale: true, nearest: nearest(ref), counter };
     if (ref[0] === 'x') {
       if (el === file) return { text: fileText(ref), counter, path: ctx.path, frames: [] };
-      return { text: cleanLine(normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 20000)), counter, path: ctx.path, frames: [] };
+      const words = shownText(el), cap = ctx.plain || ctx.uncapped ? TEXT_CAP : 20000;
+      return { text: cleanLine(words.slice(0, cap)) + (words.length > cap ? '\n(text cut at ' + cap + ' characters)' : ''), counter, path: ctx.path, frames: [] };
     }
     if (el.localName === 'select') ctx.wholeLists = true;
     lines = renderRoot(el, ctx, false);
@@ -1183,15 +1341,375 @@ function snapshot(options) {
     const root = modal || D.body(doc) || D.documentElement(doc);
     if (!root) return { text: '', counter, path: ctx.path, frames: [], revision: frameRevision };
     if (modal) header = 'modal open, the rest of the page is hidden until it closes:';
-    lines = modal ? (() => { const out = []; const tree = treeFor(modal); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; })()
+    else if (ctx.plain) {
+      const mains = Array.from(D.qsa(doc, 'main, [role="main"]')).filter(e => isElementVisible(e) && !isElementHiddenForAria(e));
+      if (mains.some(e => normalizeWhiteSpace(e.innerText || '').length >= MAIN_ENOUGH)) ctx.leftOut = [];
+    }
+    lines = modal ? (() => { const out = []; const tree = treeFor(modal, ctx); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; })()
                   : renderRoot(root, ctx, true);
   }
+  uncutWhenShort(lines, ctx);
+  if (ctx.plain) {
+    for (const line of lines) line.d = 0;
+    if (ctx.leftOut && ctx.leftOut.length) lines.push({ d: 0, s: '(left out: ' + ctx.leftOut.slice(0, 6).join(', ') + '; an overview read has them)' });
+  }
   let text = linesToText(lines, 0);
+  if (ctx.plain && text.length > TEXT_CAP) text = text.slice(0, TEXT_CAP) + '\n(text cut at ' + TEXT_CAP + ' characters)';
   if (header) text = header + '\n' + text.split('\n').map(l => ' ' + l).join('\n');
-  if (!options.ref) {
+  if (!options.ref && !options.aside) {
     if (text !== lastFrameText) { frameRevision++; lastFrameText = text; }
   }
   return { text, revision: frameRevision, counter, path: ctx.path, frames: ctx.frames, modal: !!header };
+}
+
+// (2026-12-23) A table or a list as rows, for a script to work with: [{Vendor: 'Nimbus', Amount: '$12'}, …], a list's items as
+// {text, url}. Built from the same tree a read shows, so hidden rows and secret fields stay out. A text file: its rows.
+const MAX_ROWS = 5000;
+const TABLE_ROLES = new Set(['table', 'grid', 'treegrid']);
+const LIST_ROLES = new Set(['list', 'listbox', 'feed', 'menu', 'tree']);
+const CELL_ROLES = new Set(['cell', 'gridcell', 'columnheader', 'rowheader']);
+
+function rowNodes(node, out) {
+  for (const child of node.children) {
+    if (typeof child === 'string' || TABLE_ROLES.has(child.role)) continue;
+    if (child.role === 'row') out.push(child); else rowNodes(child, out);
+  }
+  return out;
+}
+function itemNodes(node, out) {
+  for (const child of node.children) {
+    if (typeof child === 'string' || TABLE_ROLES.has(child.role) || LIST_ROLES.has(child.role)) continue;
+    if (/^(?:listitem|option|article|menuitem|menuitemcheckbox|menuitemradio|treeitem)$/.test(child.role)) out.push(child); else itemNodes(child, out);
+  }
+  return out;
+}
+// The first link that leads to another page (not "#menu" on this one).
+function firstLink(node) {
+  const here = String(document.URL).split('#')[0];
+  let found = '';
+  const look = (n) => {
+    if (found || n.role !== 'link' || !n.props.url) return;
+    try {
+      const url = new URL(n.props.url, D.baseURI(document));
+      if (/^https?:$/.test(url.protocol) && !(url.hash && url.href.split('#')[0] === here)) found = url.href;
+    } catch {}
+  };
+  look(node);
+  if (!found) eachNode(node, look);
+  return found;
+}
+function plainWords(node, ctx, between) {
+  const lines = [];
+  if (wantsRef(node, ctx) && !CELL_ROLES.has(node.role) && !/^(?:option|menuitem|treeitem)/.test(node.role)) plainNode(node, 0, lines, ctx);
+  else renderChildren(node, 0, lines, ctx);
+  return cleanLine(lines.filter(l => l.marker === undefined).map(l => l.s).join(between) || node.name || '');
+}
+// Column names: said once each, col3 for one without a name.
+function keysOf(names) {
+  const seen = new Set(), last = new Map();
+  return names.map((name, i) => {
+    const base = name || 'col' + (i + 1);
+    let key = base, n = last.get(base) || 1;
+    while (seen.has(key)) key = base + ' ' + ++n;
+    last.set(base, n);
+    seen.add(key);
+    return key;
+  });
+}
+function asObjects(rows, keys) {
+  return rows.map(row => Object.fromEntries(Array.from(row, (value, i) => [keys[i] || 'col' + (i + 1), value === undefined ? '' : value])));
+}
+
+// The table's rows as cells in their columns: { cells: [{ at, wide, tall, node, head }], shown, foot }. Hidden cells keep
+// their column. The parts of an ARIA grid that scrolls beside its pinned columns are put together by their row numbers.
+function tableGrid(node) {
+  const nodes = new Map();
+  eachNode(node, n => { if (!nodes.has(n.el)) nodes.set(n.el, n); });
+  const number = (el, name) => { const n = parseInt(el.getAttribute(name), 10); return n > 0 ? n : 0; };
+  if (node.el instanceof HTMLTableElement) {
+    return Array.from(node.el.rows).map(tr => {
+      const section = tr.parentNode && tr.parentNode.nodeName;
+      const cells = Array.from(tr.cells).map(td => ({
+        wide: Math.min(td.colSpan || 1, 200), tall: td.rowSpan === 0 ? 1000 : Math.min(td.rowSpan || 1, 1000), node: nodes.get(td),
+        head: td.nodeName === 'TH' || (nodes.get(td) || {}).role === 'columnheader', side: /^row/i.test(td.getAttribute('scope') || '') }));
+      return { el: tr, section: tr.parentNode, cells, shown: nodes.has(tr) || cells.some(c => c.node), named: section === 'THEAD', foot: section === 'TFOOT' };
+    });
+  }
+  const rows = [], byNumber = new Map();
+  for (const row of rowNodes(node, [])) {
+    const inTree = [];
+    const collect = (n) => { for (const c of n.children) if (typeof c !== 'string' && !TABLE_ROLES.has(c.role)) { if (CELL_ROLES.has(c.role)) inTree.push(c.el); else collect(c); } };
+    collect(row);
+    // Hidden cells too, where they can be found (not through a shadow root).
+    const all = Array.from(row.el.querySelectorAll('[role="gridcell"],[role="cell"],[role="columnheader"],[role="rowheader"],td,th'))
+      .filter(e => e.parentElement && e.parentElement.closest('[role="row"],tr') === row.el);
+    const els = inTree.every(e => all.includes(e)) ? all : inTree;
+    const cells = els.map(el => ({ column: number(el, 'aria-colindex'), wide: Math.min(number(el, 'aria-colspan') || 1, 200),
+      tall: Math.min(number(el, 'aria-rowspan') || 1, 1000), node: nodes.get(el), head: el.nodeName === 'TH' || el.getAttribute('role') === 'columnheader' }));
+    if (!cells.length) continue;
+    // The same row number in another part of the grid is the rest of the row; not when the body counts from 1 again.
+    const top = cells.some(c => c.head), at = number(row.el, 'aria-rowindex'), key = (top ? 'h' : 'b') + at, same = at && byNumber.get(key);
+    const taken = same ? new Set(same.cells.map(c => c.column)) : null;
+    if (same && same.section !== row.el.parentNode && !cells.some(c => c.column && taken.has(c.column))) { same.cells.push(...cells); same.links.push(row); continue; }
+    const made = { el: row.el, section: row.el.parentNode, cells, shown: true, links: [row], top, at };
+    if (at) byNumber.set(key, made);
+    rows.push(made);
+  }
+  // A grid that reuses its rows as it scrolls has them in any order; their numbers have the right one.
+  // Not when parts of it each count from 1.
+  const numbers = rows.filter(r => !r.top).map(r => r.at);
+  if (rows.every(r => r.at) && new Set(numbers).size === numbers.length) rows.sort((a, b) => (a.top ? 0 : 1) - (b.top ? 0 : 1) || a.at - b.at);
+  // Column numbers count only when every cell has one; those the grid leaves out leave no gap.
+  if (rows.every(r => r.cells.every(c => c.column))) {
+    const columns = Array.from(new Set(rows.flatMap(r => r.cells.flatMap(c => Array.from({ length: c.wide }, (_, i) => c.column + i))))).sort((a, b) => a - b);
+    const place = new Map(columns.map((c, i) => [c, i]));
+    for (const r of rows) for (const c of r.cells) c.at = place.get(c.column);
+  }
+  return rows;
+}
+
+// The one field that is all a cell holds: the column says what it is, so its value is the cell's.
+function onlyField(node) {
+  const inside = node.children.filter(c => typeof c !== 'string' || normalizeWhiteSpace(c));
+  if (inside.length !== 1 || typeof inside[0] === 'string') return null;
+  const child = inside[0];
+  return FIELD_ROLES.has(child.role) || child.editable ? child : child.role === 'generic' || CELL_ROLES.has(child.role) ? onlyField(child) : null;
+}
+function cellWords(node, ctx) {
+  const field = onlyField(node);
+  if (!field || /^(?:checkbox|radio|switch)$/.test(field.role)) return plainWords(node, ctx, ' ');
+  ctx.valueOnly = true;
+  try {
+    const words = plainWords(field, ctx, ' ');
+    // Its name alone is what an empty field says, unless it holds the same word.
+    return words !== field.name || normalizeWhiteSpace(field.el.value || field.el.innerText || '') ? words : '';
+  } finally { ctx.valueOnly = false; }
+}
+
+// `above`: column names from a header that is a table of its own (it stays in sight while the rows scroll).
+function tableRows(node, ctx, above) {
+  const grid = tableGrid(node), notes = [];
+  const byEl = new Map();
+  eachNode(node, n => { if (n.role === 'row') byEl.set(n.el, n); });
+  // Every cell to its column; one that reaches down fills the rows below it.
+  const MOST_COLUMNS = 1000;
+  let reach = [], section = null, wide = 0;
+  for (const row of grid) {
+    if (row.section !== section) { reach = []; section = row.section; }  // a cell never reaches out of its part of the table
+    row.values = []; row.heads = []; row.spanned = [];
+    const put = (i, value, head, spanned) => { if (i < MOST_COLUMNS) { row.values[i] = value; row.heads[i] = head; row.spanned[i] = spanned; } };
+    reach.forEach((r, i) => { if (r && r.left > 0) { put(i, r.value, r.head, r.spanned); r.left--; } });
+    let next = 0;
+    for (const cell of row.cells) {
+      if (cell.at === undefined) { while (next in row.values) next++; } else next = cell.at;
+      if (next >= MOST_COLUMNS) break;
+      const value = cell.node ? cellWords(cell.node, ctx) : '';
+      const head = cell.head && !cell.side;
+      for (let i = 0; i < cell.wide && next + i < MOST_COLUMNS; i++) {
+        put(next + i, value, head, i > 0);
+        if (cell.tall > 1) reach[next + i] = { value, head, spanned: i > 0, left: cell.tall - 1 };
+      }
+      next += cell.wide;
+    }
+    wide = Math.max(wide, row.values.length);
+  }
+  // A header over several columns names each of them; a value over several is said once.
+  const values = (row, all) => Array.from({ length: wide }, (_, i) => (all || !row.spanned[i]) && row.values[i] || '');
+  const shown = grid.filter(r => r.shown && r.values.some(Boolean));
+  // Column names: the rows on top that hold only headers (empty corners aside), joined where there are several ("2024 Q1").
+  // One header across the whole table is a title over a group of rows, not a name.
+  // A row's own header stands at its side ("9:00", "Refunds") and names no column.
+  const isFull = (row) => wide > 1 && row.cells.length === 1 && row.cells[0].wide >= wide;
+  const named = shown.some(r => r.named && !isFull(r));
+  const heads = [];
+  // (One header alone in a row under the names is the title of a group: "Fruit".)
+  const areHeads = (row) => row.cells.every(c => c.head && !c.side) && !(heads.length && wide > 1 && row.cells.length === 1);
+  const isHead = (row) => named ? !!row.named
+    : areHeads(row) || (row.values.every((v, i) => row.heads[i] || !v) && row.values.some((v, i) => i > 0 && v));
+  // A line across the table is a title when it is a header, or stands (with others) over one.
+  const under = (i) => { while (i < shown.length && isFull(shown[i])) i++; return shown[i]; };
+  const isTitle = (row, i) => isFull(row) && (row.cells[0].head || row.named || (!!under(i + 1) && isHead(under(i + 1))));
+  const isFilter = (row) => row.cells.every(c => !c.node || onlyField(c.node) || !cellWords(c.node, ctx));  // a search field under each name
+  let at = 0;
+  for (; at < shown.length; at++) {
+    const row = shown[at];
+    if (!heads.length && isTitle(row, at)) notes.push('Over the table: ' + quote(row.values[0], 120) + '.');
+    else if (isHead(row) && !isFull(row)) { if (!isFilter(row)) heads.push(values(row, true)); }
+    else break;
+  }
+  const names = Array.from({ length: wide }, (_, i) => Array.from(new Set(heads.map(h => h[i]).filter(Boolean))).join(' '));
+  const keys = keysOf(!heads.length && above && above.length === wide ? above : names);
+  const again = new Set(heads.map(h => h.join('\n')));
+  const cells = [], links = [], foot = [];
+  for (const row of shown.slice(at)) {
+    if ((isHead(row) || areHeads(row)) && again.has(values(row, true).join('\n'))) continue;  // the header, said again further down
+    const line = values(row);
+    if (!line.some(Boolean)) continue;
+    if (row.foot) { foot.push(line.filter(Boolean).join(' | ')); continue; }
+    cells.push(line);
+    links.push((row.links || [byEl.get(row.el)]).map(n => n ? firstLink(n) : '').find(Boolean) || '');
+  }
+  const rows = asObjects(cells, keys);
+  rows.forEach((row, i) => { if (links[i] && !('url' in row)) row.url = links[i]; });
+  const said = Number(node.el.getAttribute('aria-rowcount'));
+  if (said > grid.length) notes.push('The table says it has ' + said + ' rows; the page holds ' + grid.length + ' of them now.');
+  if (foot.length) notes.push('Its last line, left out of the rows: ' + foot.join('; ').slice(0, 300) + '.');
+  return { rows, note: notes.join(' '), names: heads.length ? names : null, wide };
+}
+
+// Comma, semicolon or tab separated text with "quoted, fields", up to `most` records.
+function records(text, mark, most) {
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') { field += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"' && !field) quoted = true;
+    else if (c === mark) { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.length > 1 || row[0].trim()) rows.push(row);
+      row = [];
+      if (rows.length >= most) { field = ''; break; }
+    } else field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows.map(r => r.map(cleanLine));
+}
+function separated(text) {
+  const said = /^\s*sep=(.)\r?\n/.exec(text);  // Excel's own first line
+  if (said) return records(text.slice(said[0].length), said[1], MAX_ROWS + 2);
+  // The mark that splits most of the first records into the same number of fields. Lines above them with one thing in them are a title.
+  let best = null;
+  for (const mark of ['\t', ';', ',', '|']) {
+    const sample = records(text, mark, 20), count = new Map();
+    for (const r of sample) count.set(r.length, (count.get(r.length) || 0) + 1);
+    let width = 0;
+    for (const [w, n] of count) if (!width || n > count.get(width) || (n === count.get(width) && w > width)) width = w;
+    const fit = (count.get(width) || 0) / (sample.length || 1);
+    if (width > 1 && (fit > 0.5 || width > 2 && fit === 0.5) && sample.length > 1 && (!best || fit > best.fit || (fit === best.fit && width > best.width)))
+      best = { mark, fit, width, from: Math.max(0, sample.findIndex(r => r.filter(f => f.trim()).length > 1)) };
+  }
+  if (best) return records(text, best.mark, MAX_ROWS + 2 + best.from).slice(best.from);
+  const isTable = /csv|tab-separated/i.test(document.contentType || '') || /\.(?:csv|tsv)$/i.test(location.pathname);
+  return isTable ? records(text, text.slice(0, 2000).includes('\t') ? '\t' : ',', MAX_ROWS + 2) : null;
+}
+// A number too long to keep its digits (an order's id) stays as its digits, in quotes.
+function parseJSON(text) {
+  if (/\d{16}/.test(text)) {
+    text = text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+      m => /^-?\d{16,}$/.test(m) && !Number.isSafeInteger(Number(m)) ? '"' + m + '"' : m);
+  }
+  return JSON.parse(text);
+}
+function jsonRows(value) {
+  if (Array.isArray(value)) return { rows: value };
+  let found = [];
+  const look = (object, path, deep) => {
+    for (const key of Object.keys(object)) {
+      const item = object[key], at = path ? path + '.' + key : key;
+      if (Array.isArray(item)) found.push({ at, item });
+      else if (item && typeof item === 'object' && deep) look(item, at, deep - 1);
+    }
+  };
+  if (value && typeof value === 'object') look(value, '', 2);
+  if (found.length > 1) { const full = found.filter(f => f.item.length && typeof f.item[0] === 'object'); if (full.length) found = full; }
+  if (found.length === 1) return { rows: found[0].item, note: 'From ' + quote(found[0].at, 80) + ' in the file.' };
+  return { error: found.length ? 'This file is JSON with several lists (' + found.slice(0, 6).map(f => quote(f.at, 40)).join(', ') + '): JSON.parse what a text read gives.'
+    : 'This file is JSON, but not a list.' };
+}
+function fileRows(pre) {
+  const all = String(pre.textContent || '').replace(/^\ufeff/, ''), text = all.slice(0, 5000000);
+  const isJSON = /json/i.test(document.contentType || '');
+  if (isJSON || /^\s*[[{]/.test(text)) {
+    try { return jsonRows(parseJSON(text)); } catch {}
+    try { return { rows: text.split(/\r?\n/).filter(l => l.trim()).map(parseJSON) }; } catch {}  // one object a line
+    if (isJSON) return { error: 'This file is JSON that can\'t be read' + (all.length > text.length ? ': it is too long.' : '.') };
+  }
+  const found = separated(text);
+  if (!found || !found.length) return { error: 'This file isn\'t a table.' };
+  const [head, ...rest] = found;
+  const wider = rest.filter(r => r.length > head.length).length;
+  const notes = [];
+  if (wider) notes.push(wider + ' of its rows have more fields than the header.');
+  if (all.length > text.length) notes.push('The file is longer than what was read of it.');
+  return { rows: asObjects(rest, keysOf(head.map(h => h.trim()))), note: notes.join(' ') };
+}
+
+function rows(options) {
+  options = options || {};
+  bump(options.floor);
+  const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false, plain: true, bare: true, uncapped: true });
+  const frames = [];
+  let notes = [];
+  const answer = (found) => {
+    if (found.error) return { error: notes.concat(found.error).join(' '), choices: found.choices || [], frames, counter };
+    if (found.note) notes.push(found.note);
+    if (found.rows.length > MAX_ROWS) notes.push('Only the first ' + MAX_ROWS + ' rows.');
+    return { text: JSON.stringify(Object.assign({ rows: found.rows.slice(0, MAX_ROWS) }, notes.length ? { note: notes.join(' ') } : {})), counter };
+  };
+  const file = filePre();
+  const target = options.ref ? elementFor(String(options.ref)) : null;
+  if (options.ref && !target) return { stale: true, nearest: nearest(String(options.ref)), counter };
+  if (file && (!target || target === file)) return answer(fileRows(file));
+  const modal = target ? null : openModal(document);
+  if (modal) notes.push('A dialog is open: only what is in it was looked at.');
+  const root = target || modal || D.body(document);
+  if (!root) return answer({ error: 'The page has no table or list.' });
+  const tables = [], lists = [];
+  // Lists inside a list, and those of the menus around the page, aren't the list that was meant.
+  const visit = (node, passed) => {
+    for (const child of node.children) {
+      if (typeof child === 'string') continue;
+      if (child.role === 'iframe') { const path = childPath(child.el, ctx); if (path) frames.push(path); continue; }
+      let skip = passed || (!target && AROUND_ROLES.has(child.role) && !holds(child, n => n.role === 'main'));
+      if (TABLE_ROLES.has(child.role) && rowNodes(child, []).length) tables.push(child);
+      else if (LIST_ROLES.has(child.role) && !passed && itemNodes(child, []).length > (child.el === target ? 0 : 1)) { lists.push(child); skip = true; }
+      if (child.el !== target) visit(child, skip);
+    }
+  };
+  visit(treeFor(root, ctx).root, false);
+  // A header that is a table of its own, right over the one it names (it stays in sight while the rows scroll): nothing but a
+  // <thead>, as many columns, the same place and width.
+  const isOver = (head, body, read) => {
+    const names = read.get(head).names, own = read.get(body).names, a = head.el.getBoundingClientRect(), b = body.el.getBoundingClientRect();
+    return !!names && head.el.nodeName === 'TABLE' && !head.el.tBodies.length && !read.get(head).rows.length && read.get(body).rows.length > 0 &&
+      read.get(body).wide === names.length && (!own || own.join('\n') === names.join('\n')) &&
+      Math.abs(a.left - b.left) < 3 && Math.abs(a.width - b.width) < 24 && !holds(body, c => TABLE_ROLES.has(c.role));
+  };
+  let above = null, found = tables.concat(lists).filter(n => n.el === target);
+  if (!found.length) {
+    // A table that only lays the page out (no headers, and one row or another table in it) counts when there is nothing else.
+    const hasHead = (n) => rowNodes(n, []).some(r => r.children.some(c => c.role === 'columnheader'));
+    const data = tables.filter(n => hasHead(n) || (rowNodes(n, []).length > 1 && !holds(n, c => TABLE_ROLES.has(c.role))));
+    found = data.length ? data : lists.length ? lists : tables;
+    // One without any row or header (a box around a title) isn't the one that was meant either, while there is another. A header
+    // without rows is a table that is empty now: it's never answered with something else on the page.
+    if (found === data && data.length <= 8 && tables.length <= 20) {
+      const read = new Map(tables.map(n => [n, tableRows(n, ctx)]));
+      const heads = new Map();  // the table under each such header
+      tables.forEach((n, i) => { if (tables[i + 1] && isOver(n, tables[i + 1], read)) heads.set(tables[i + 1], n); });
+      const over = new Set(heads.values());
+      const meant = tables.filter(n => !over.has(n) && (heads.has(n) || (data.includes(n) && (read.get(n).rows.length || read.get(n).names))));
+      if (meant.length || lists.length) found = meant.length ? meant : lists;
+      if (heads.has(found[0])) above = read.get(heads.get(found[0])).names;
+    }
+  }
+  if (!found.length) return answer({ error: 'There is no table or list ' + (target ? 'in it.' : modal ? 'there.' : 'on this page.') });
+  if (found.length > 1) {
+    return answer({ error: (target ? 'It' : modal ? 'It' : 'The page') + ' has ' + found.length + (TABLE_ROLES.has(found[0].role) ? ' tables.' : ' lists.'),
+      choices: found.slice(0, 8).map(n => ctx.prefix + refFor(n.el, n) + ' ' + n.role + (n.name ? ' ' + quote(n.name, 40) : '') + ' (' +
+        (TABLE_ROLES.has(n.role) ? rowNodes(n, []) : itemNodes(n, [])).length + ')') });
+  }
+  if (TABLE_ROLES.has(found[0].role)) return answer(tableRows(found[0], ctx, above));
+  return answer({ rows: itemNodes(found[0], []).map(item => {
+    const url = firstLink(item);
+    return Object.assign({ text: plainWords(item, ctx, ' | ') }, url ? { url } : {});
+  }) });
 }
 
 function find(query, options) {
@@ -1803,6 +2321,7 @@ const api = Object.freeze({
   find,
   locate,
   fileText,
+  rows,
   contentPending,
   looksLoading,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.

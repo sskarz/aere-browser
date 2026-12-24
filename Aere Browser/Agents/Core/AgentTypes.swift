@@ -114,13 +114,14 @@ nonisolated struct AgentTargetInfo: Codable, Sendable, Hashable {
 
 // MARK: - Tools
 
-/// Snapshot modes: `overview` (default), `interactive` (controls only), `text` (page text), `full` (an overview with
-/// nothing folded or cut).
+/// Snapshot modes: `overview` (default), `interactive` (controls only), `text` (what the page says, without refs), `full`
+/// (an overview with nothing folded or cut), `rows` (2026-12-23: a table, a list or a CSV file as JSON, for scripts).
 nonisolated enum AgentSnapshotMode: String, Codable, Sendable, CaseIterable {
     case overview
     case interactive
     case text
     case full
+    case rows
 }
 
 /// Every tool the front doors offer (MCP tool names, CLI command names, `AgentStep.tool`).
@@ -213,6 +214,9 @@ nonisolated struct AgentStep: Codable, Sendable, Hashable {
     /// be there once), instead of replacing everything.
     var append: Bool?
     var replace: String?
+    /// (2026-12-23) `read`, set by Aere for a script: the answer carries the whole page beside the short form, and is never
+    /// a list of changes. A script that looks for something in what it read must not be shown a part of it.
+    var whole: Bool?
 
     init(tool: AgentTool) { self.tool = tool }
 
@@ -243,6 +247,8 @@ nonisolated struct AgentSnapshot: Codable, Sendable, Hashable {
     var mode: AgentSnapshotMode
     /// Set when `text` is a diff against this revision.
     var baseRevision: Int?
+    /// (2026-12-23) For a script (`AgentStep.whole`): the same read with nothing folded or cut.
+    var whole: String?
 }
 
 /// A `screenshot`: PNG bytes (≤ 1,280 px wide unless cropped to a ref) and, when asked, the numbered boxes drawn.

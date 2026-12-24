@@ -92,7 +92,7 @@ nonisolated enum AgentBridgeFormat {
             let lines = page.entries.map { "#\($0.sequence) \($0.kind) \($0.text)" }.joined(separator: "\n")
             return [.text(header + "\n" + untrusted(lines))]
         case .tabs(let tabs):
-            guard !tabs.isEmpty else { return [.text("tabs: none yet (call navigate)")] }
+            guard !tabs.isEmpty else { return [.text("tabs: none yet (navigate opens one; page is the one the user has in front)")] }
             let lines = tabs.map { tab in
                 var flags: [String] = []
                 if tab.isActive { flags.append("shown") }

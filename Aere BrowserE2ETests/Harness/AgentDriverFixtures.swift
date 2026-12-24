@@ -183,7 +183,8 @@ enum AgentDriverFixtures {
         </body></html>
         """ })
 
-    static let longParagraph = String(repeating: "The quick blue fox jumps over the lazy dog. ", count: 20) + "THE-END-MARK"
+    /// Long enough that the page isn't short (`WHOLE_PAGE` in AgentSnapshotScript.swift: a short page is never cut).
+    static let longParagraph = String(repeating: "The quick blue fox jumps over the lazy dog. ", count: 200) + "THE-END-MARK"
 
     static let article = AgentDriverFixture(
         path: "/agent/article", title: "Agent Article",
