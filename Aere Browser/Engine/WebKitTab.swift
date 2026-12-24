@@ -1096,7 +1096,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         guard let url = contextLinkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               menu.item(withIdentifier: "aere.menu.openLinkInPeek") == nil else { return }
         let item = ClosureMenuItem(title: "Open Link in a Fold", identifier: "aere.menu.openLinkInPeek") { [weak self] in
-            self?.requestPeek(url)
+            self?.requestPeekFromMenu(url)
         }
         let anchor = menu.items.firstIndex { $0.identifier?.rawValue == AereWebView.openLinkInNewWindowIdentifier }
         menu.insertItem(item, at: anchor.map { $0 + 1 } ?? 0)
@@ -1136,6 +1136,18 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func webViewModifiersChanged(_ flags: NSEvent.ModifierFlags) {
         guard !isClosed, let url = hoveredLinkURL else { return }
         host?.tab(self, didHoverLink: url, modifiers: flags)
+    }
+
+    /// (Your Machines) The menu has the link as the page wrote it: on a page of another Mac "localhost" is that Mac, not this one.
+    private func requestPeekFromMenu(_ url: URL) {
+        guard case .move(let machine, let port, _) = RemotePages.shared.follow(url, from: webView?.url, after: .init(), isRedirect: false) else {
+            return requestPeek(url)
+        }
+        if let session = state.agentControl?.sessionID, !RemoteGuests.shared.mayOpen(port, for: session) { return }
+        Task { @MainActor [weak self] in
+            guard let here = await RemotePages.shared.moved(url, to: port, of: machine) else { return }
+            self?.requestPeek(here)
+        }
     }
 
     func requestPeek(_ url: URL) {

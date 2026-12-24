@@ -936,6 +936,7 @@ extension AgentPaneE2ETests {
         let site = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", [page]) }
         guard case .open = site.question else { return XCTFail("another card: \(site.question)") }
         XCTAssertFalse(site.isError, site.text)
+        XCTAssertEqual(AgentAttentionModel.note(for: site.question).note, "Needs you: allow localhost:\(there) on Mac mini?")
         XCTAssertEqual(guests.count, 1)
         try choose(.never)
         XCTAssertEqual(guests.count, 0, "what it had open goes at once")
@@ -1066,6 +1067,18 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 4 && guest.liveTabs.last?.state.title == "Page B" }
         XCTAssertEqual(guest.liveTabs.count, 4)
         XCTAssertEqual(RemotePages.shared.site(of: guest.liveTabs.last?.state.url)?.port, second)
+
+        // "Open Link in a Fold" has the link as the page wrote it: that Mac's "localhost", not this one's.
+        _ = try await tab.webView?.evaluateJavaScript("""
+            const link = document.createElement('a'); link.href = 'http://localhost:\(second)/page-b'; link.textContent = 'There';
+            document.body.append(link); link.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, view: window})); true
+            """)
+        _ = await waitUntil(timeout: 5) { tab.contextLinkURL?.path() == "/page-b" }
+        try choosePageMenuItem("aere.menu.openLinkInPeek", for: tab, in: controller)
+        _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 5 && guest.liveTabs.allSatisfy { !$0.state.isLoading && ($0 === tab || $0.state.title != "") } }
+        XCTAssertNil(controller.peek)
+        XCTAssertEqual(guest.liveTabs.count, 5)
+        XCTAssertEqual(guest.liveTabs.filter { RemotePages.shared.site(of: $0.state.url)?.port == second }.count, 3, "\(guest.liveTabs.map(\.state.url))")
 
         // Each server takes a port here. A redirect counts like an address the agent gives.
         for port in 1...(RemoteGuests.maxPorts - 2) { XCTAssertTrue(RemoteGuests.shared.mayOpen(port, for: guest.id)) }

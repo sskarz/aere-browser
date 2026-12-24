@@ -102,8 +102,8 @@ Settings ▸ Your Machines has the same choice for each Mac: Ask each time (at f
 - **"localhost" is the mini's.** Its page comes over as above ("Pages from the other Mac"), and the agent reads the address it knows.
   No site gets a port here before the person let that Mac's agents in. A link or a redirect from there to "localhost" is moved to the
   port that site has here before the permission gate looks at it. A new window to a site that isn't allowed yet is refused, as for any agent.
-- **It stays in its session.** What would open in a Peek (⇧-click) becomes one more tab of the chat's, because a Peek has the person's
-  sign-ins. No link previews.
+- **It stays in its session.** What would open in a Peek (⇧-click, "Open Link in a Fold") becomes one more tab of the chat's, because a
+  Peek has the person's sign-ins. No link previews.
 - **This Mac's own servers are out of reach**, by every spelling (`RemotePort.isLoopback`) and in every way a page can ask: an address,
   a redirect, a frame, a form (`AgentSafety.guestRefusal`), and what a script or a picture loads (`RemoteGuestShield`, a content rule list
   that leaves only the ports of that Mac's sites). A frame of a device in the network, such as a router, needs an OK for its address first.
