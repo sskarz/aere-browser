@@ -144,6 +144,24 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(a.item("soil")?.section, .pinned)
     }
 
+    /// Bug class: notes don't sync, so whoever deletes a Space on one Mac doesn't see that it has some on another. They went to
+    /// the Library there, without a word when the Space had no pinned tab.
+    func testADeletedSpaceSaysWhatElseWentWithIt() async throws {
+        let (a, b) = try await pair()
+        let garden = try a.workspace.createSpace(name: "Garden", theme: SpaceTheme.allCases[1], profileID: a.home.profileID)
+        rounds()
+        let there = try XCTUnwrap(b.space("Garden"))
+        XCTAssertNotNil(b.workspace.newNote(in: there))
+        _ = b.workspace.newEasel(in: there)
+        try a.workspace.deleteSpace(garden.id)
+        rounds()
+        XCTAssertNil(b.space("Garden"))
+        XCTAssertEqual(b.notices.map(\.message), ["That Space had 1 note and 1 Sketchbook here. Aere keeps them for 30 days in the Library."])
+        XCTAssertEqual(SyncText.deletedSpace(tabs: 2, notes: 0, sketchbooks: 0, liveFolders: 0), "That Space had 2 pinned tabs here. Aere keeps them for 30 days in the Library.")
+        XCTAssertEqual(SyncText.deletedSpace(tabs: 0, notes: 0, sketchbooks: 0, liveFolders: 1), "1 Live Folder went with it.")
+        XCTAssertNil(SyncText.deletedSpace(tabs: 0, notes: 0, sketchbooks: 0, liveFolders: 0))
+    }
+
     func testALostConnectionAndARelaunchLoseNothing() async throws {
         let (a, b) = try await pair()
         for number in 0..<30 { a.pin("page\(number)") }
@@ -334,6 +352,125 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         try await b.center.turnOn()
         rounds()
         assertAlikeOnce(a, b)
+    }
+
+    /// The same at the same moment: both have read iCloud before either writes there.
+    func testOnlyOneOfTwoMacsGetsTheTurn() async throws {
+        let (a, b) = try await twoAlike()
+        for mac in [a, b] { _ = await mac.center.look() }
+        for mac in [a, b] { try await mac.center.turnOn() }
+        for mac in [a, b] { mac.transport.receive() }
+        for mac in [a, b] { mac.transport.send() }
+        XCTAssertEqual(cloud.changes(since: 0).records.map(\.name), [SyncTurn.name], "nothing goes out before it is clear who is first")
+        for mac in [b, a] { mac.transport.receive() }
+        XCTAssertEqual(b.center.macAhead, "MacBook Pro")
+        XCTAssertFalse(b.center.isUpToDate)
+        XCTAssertTrue(SyncText.status(b.center).contains("MacBook Pro is still sending"))
+        XCTAssertEqual(b.center.recordsToSend().map(\.name), [])
+        rounds()
+        assertAlikeOnce(a, b)
+        XCTAssertNil(b.center.macAhead)
+        XCTAssertEqual([a.center.arrival, b.center.arrival], [nil, nil])
+    }
+
+    func testAMacWaitsForOneThatIsStillSending() async throws {
+        let (a, b) = try await twoAlike()
+        _ = await b.center.look()
+        try await sendHalf(a)
+        // Turned on with what it saw before the other one began.
+        try await b.center.turnOn()
+        let before = b.sidebar
+        b.sync()
+        XCTAssertEqual(b.sidebar, before, "half of the other Mac's things aren't shown beside this one's")
+        // One that asks now hears why it has to wait.
+        let c = try await mac("iMac")
+        c.center.patience = .zero
+        guard case .problem(.failed(let why)) = await c.center.look() else { return XCTFail("offered half of what is there") }
+        XCTAssertEqual(why, "Your MacBook Pro is still sending its things to iCloud")
+        a.pin("late")
+        rounds()
+        assertAlikeOnce(a, b, tabs: 6)
+        _ = await c.center.look()
+        try await c.center.turnOn()
+        rounds()
+        assertSame()
+    }
+
+    /// The first one's lid was closed half way. The next doesn't wait for ever, and the first joins what it finds later.
+    func testAMacThatVanishesHalfWayIsPassedAndJoinsLater() async throws {
+        let (a, b) = try await twoAlike()
+        _ = await b.center.look()
+        try await sendHalf(a)
+        a.transport.isOffline = true
+        try await b.center.turnOn()
+        b.sync()
+        XCTAssertEqual(b.center.macAhead, "MacBook Pro")
+        b.clockError = SyncTurn.isLostAfter + 1
+        b.sync()
+        XCTAssertNil(b.center.arrival)
+        // Meanwhile a tab went into a Space iCloud doesn't know yet.
+        let play = try a.workspace.createSpace(name: "Play", theme: .paper, profileID: a.home.profileID)
+        _ = a.workspace.move(try XCTUnwrap(a.item("maps")).id, to: .pinned, parentID: nil, index: 0, in: play)
+        _ = try b.workspace.createSpace(name: "Play", theme: .paper, profileID: b.home.profileID)
+        b.sync()
+        try await a.relaunch()
+        a.transport.isOffline = false
+        rounds()
+        assertSame()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.workspace.visibleSpaces.map(\.name).sorted(), ["Home", "Play", "Work"], mac.sidebar)
+            XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }.count, 5, mac.sidebar)
+            XCTAssertEqual(mac.center.waitingCount, 0)
+            XCTAssertNil(mac.center.arrival)
+        }
+    }
+
+    func testAFullICloudAndTurningOffHalfWayDoubleNothing() async throws {
+        let (a, b) = try await twoAlike()
+        cloud.isFull = true
+        for mac in [a, b] { _ = await mac.center.look() }
+        for mac in [a, b] { try await mac.center.turnOn() }
+        rounds()
+        XCTAssertEqual(a.center.problem, .storageFull)
+        cloud.isFull = false
+        a.transport.receive()
+        a.transport.send()
+        a.transport.receive()
+        a.transport.send(limit: 3)
+        await a.center.turnOff()
+        XCTAssertNil(cloud.changes(since: 0).records.first { $0.name == SyncTurn.name }?.payload?[SyncTurn.mac], "the turn is free again")
+        rounds()
+        XCTAssertNil(b.center.arrival)
+        try await a.turnOn()
+        rounds()
+        assertAlikeOnce(a, b)
+    }
+
+    /// What was chosen on the Mac that came first counts, as when the question is asked.
+    func testTheSecondMacsChoicesDontReplaceTheFirsts() async throws {
+        let (a, b) = try await twoAlike()
+        a.settings.setSearchEngine(.duckDuckGo)
+        b.settings.setSearchEngine(.google)
+        for mac in [a, b] { _ = await mac.center.look() }
+        for mac in [a, b] { try await mac.center.turnOn() }
+        rounds()
+        XCTAssertEqual([a.settings.searchEngine, b.settings.searchEngine], [.duckDuckGo, .duckDuckGo])
+        assertAlikeOnce(a, b)
+        try await b.relaunch()
+        rounds()
+        assertAlikeOnce(a, b)
+    }
+
+    /// Turned on, with some of its things in iCloud and some not.
+    private func sendHalf(_ mac: SyncMac) async throws {
+        _ = await mac.center.look()
+        try await mac.center.turnOn()
+        mac.transport.receive()
+        mac.transport.send()
+        mac.transport.receive()
+        XCTAssertEqual(mac.center.arrival, .sending)
+        mac.transport.send(limit: 5)
+        XCTAssertGreaterThan(mac.center.waitingCount, 0)
     }
 
     /// Two Macs of one person who keeps them alike by hand.

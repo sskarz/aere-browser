@@ -147,14 +147,16 @@ final class PracticeSyncTransport: SyncTransport {
         cloud.deleteAll()
     }
 
-    /// One turn: what came, then what waits.
+    /// What came, then what waits, and again as long as something was sent: as CloudKit does.
     func exchange() {
         guard isRunning, let owner else { return }
         if isSignedOut || accountID != startedAs { return owner.transportAccountChanged() }
         owner.transportProblem(isOffline ? .offline : nil)
         guard !isOffline else { return }
-        receive()
-        send()
+        for _ in 0..<6 {
+            receive()
+            guard send() else { return }
+        }
     }
 
     func receive() {
@@ -177,8 +179,9 @@ final class PracticeSyncTransport: SyncTransport {
     }
 
     /// Sends at most `limit` records (a connection that is lost half way).
-    func send(limit: Int = .max) {
-        guard isRunning, let owner else { return }
+    @discardableResult
+    func send(limit: Int = .max) -> Bool {
+        guard isRunning, let owner else { return false }
         var saved: [SyncCloudRecord] = [], newer: [SyncCloudRecord] = []
         var isFull = false
         for record in owner.recordsToSend().prefix(limit) {
@@ -191,5 +194,6 @@ final class PracticeSyncTransport: SyncTransport {
         if !saved.isEmpty { owner.transportSaved(saved) }
         if !newer.isEmpty { owner.transportFoundNewer(newer) }
         if isFull { owner.transportProblem(.storageFull) }
+        return !saved.isEmpty
     }
 }

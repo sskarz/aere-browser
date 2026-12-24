@@ -43,6 +43,8 @@ nonisolated enum SyncJoin {
 
         // The same id: this Mac was here before, or it is a setting.
         for entity in entities {
+            // Matched before (a Mac that joins looks again just before it sends).
+            if ledger.record(entity.kind, id: entity.id)?.isHere == true { continue }
             // (A choice that is deleted there was removed on another Mac.)
             if let record = ledger.records[entity.kind.recordName(entity.id)],
                (record.isAlive && !record.isHere) || (record.payload.isDeleted && entity.kind.part == .choices) {

@@ -10,10 +10,11 @@ import Foundation
 
 extension AereStore {
     /// Writes changed records and, in the same step, state (nil: forget it).
-    func saveSync(_ records: [SyncRecord], state: [String: Data?] = [:]) {
-        guard !records.isEmpty || !state.isEmpty else { return }
+    func saveSync(_ records: [SyncRecord], dropped: Set<String> = [], state: [String: Data?] = [:]) {
+        guard !records.isEmpty || !dropped.isEmpty || !state.isEmpty else { return }
         write("saveSync") { db in
             try db.transaction {
+                for name in dropped { try db.run("DELETE FROM sync_records WHERE name = ?", [.text(name)]) }
                 for record in records {
                     try db.run("""
                         INSERT OR REPLACE INTO sync_records(name, local_id, payload, applied, is_here, server, needs_upload)
