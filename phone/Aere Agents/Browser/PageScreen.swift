@@ -79,7 +79,7 @@ private struct ProblemView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(problem.title).font(.headline2).accessibilityAddTraits(.isHeader)
+                Text(problem.title).font(.headline2).fontDesign(.serif).accessibilityAddTraits(.isHeader)
                 Text(problem.detail).soft()
                 if problem.canRetry { Button("Try Again", action: again).buttonStyle(.inkSmall) }
             }
@@ -124,7 +124,7 @@ struct FileSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(PhonePageRules.title(file.lastPathComponent)).font(.headline2)
+            Text(PhonePageRules.title(file.lastPathComponent)).font(.headline2).fontDesign(.serif)
             Text("Keep it in Files, or send it on. Aere doesn\u{2019}t keep it.").soft()
             ShareLink(item: file) { Text("Save or Share") }.buttonStyle(.inkPrimary)
             Button("Done") { dismiss() }.buttonStyle(.ink)

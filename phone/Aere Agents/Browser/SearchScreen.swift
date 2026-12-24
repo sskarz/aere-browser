@@ -89,6 +89,7 @@ private struct RowView: View {
     let row: PhoneSearchRow
     let isFirst: Bool
     let action: () -> Void
+    @ScaledMetric private var side = 28.0
 
     var body: some View {
         Button(action: action) {
@@ -100,7 +101,7 @@ private struct RowView: View {
                     case .address, .site, .tab: SiteMark(url: row.page, title: row.title)
                     }
                 }
-                .frame(width: 28)
+                .frame(width: side)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.title).bold().lineLimit(1)
                     Text(row.detail).font(.footnote).soft().lineLimit(1)
@@ -108,6 +109,7 @@ private struct RowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 4)
             .frame(minHeight: 56)
             .background { if isFirst { UnevenRoundedRectangle.drawn(14).fill(Color.card) } }
             .overlay { if isFirst { UnevenRoundedRectangle.drawn(14).strokeBorder(Color.ink, lineWidth: 2) } }

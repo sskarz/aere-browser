@@ -78,7 +78,7 @@ struct HandScreen: View {
 
     private var noMac: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Agents work on your Mac").font(.headline2)
+            Text("Agents work on your Mac").font(.headline2).fontDesign(.serif)
             Text("Connect it once, and you can hand any page to an agent there and read what it did here.").soft()
             Button("Set Up Your Mac") {
                 model.afterSheet = { [model, agents] in

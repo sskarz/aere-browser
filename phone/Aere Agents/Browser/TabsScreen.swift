@@ -64,7 +64,8 @@ private struct Heading: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.system(.title3, design: .serif, weight: .bold)).italic()
+        // (The design twice: at this size the app's own `fontDesign(.rounded)` wins over the font's.)
+        Text(text).font(.system(.title3, design: .serif, weight: .bold)).italic().fontDesign(.serif)
             .padding(.bottom, 2)
             .overlay(alignment: .bottom) { Rectangle().fill(Color.signal).frame(height: 2.4) }
             .padding(.top, 17).padding(.leading, 6).padding(.bottom, 6)
@@ -74,17 +75,24 @@ private struct Heading: View {
 
 private struct AgentsRow: View {
     let needs: Int
+    @ScaledMetric private var side = 26.0
     @Environment(BrowserModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        // Side by side, "Agents" would break in the middle of the word at the largest sizes.
+        let words = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 11))
         Button { model.isShowingAgents = true } label: {
             HStack(spacing: 11) {
-                Image(systemName: "cursorarrow").font(.body.bold()).frame(width: 26)
-                Text("Agents").bold().frame(maxWidth: .infinity, alignment: .leading)
-                if needs > 0 { Text(needs == 1 ? "1 needs you" : "\(needs) need you").font(.small).foregroundStyle(Color.signal) }
+                Image(systemName: "cursorarrow").font(.body.bold()).frame(width: side)
+                words {
+                    Text("Agents").bold().frame(maxWidth: .infinity, alignment: .leading)
+                    if needs > 0 { Text(needs == 1 ? "1 needs you" : "\(needs) need you").font(.small).foregroundStyle(Color.signal) }
+                }
                 Image(systemName: "chevron.right").font(.footnote.bold()).soft()
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .frame(minHeight: 50)
             .paperCard(corner: 14)
             .contentShape(.rect)
@@ -130,6 +138,7 @@ private struct FavoriteTile: View {
                 Text(item.shownTitle).font(.caption2.bold()).lineLimit(1)
             }
             .padding(.horizontal, 5)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 60)
             .paperCard(isShown ? .signal : .ink, corner: 15)
             .contentShape(.rect)
@@ -163,16 +172,19 @@ private struct PinnedList: View {
 
 private struct FolderRow: View {
     let item: PhoneItem
+    /// As wide as a tab's mark, at every text size.
+    @ScaledMetric private var side = 26.0
     @State private var isRenaming = false
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
         Button { model.browser.change { $0.expand(item.id, !item.isExpanded) } } label: {
             HStack(spacing: 11) {
-                Image(systemName: item.isExpanded ? "folder" : "folder.fill").font(.body.weight(.semibold)).frame(width: 26)
+                Image(systemName: item.isExpanded ? "folder" : "folder.fill").font(.body.weight(.semibold)).frame(width: side)
                 Text(item.shownTitle).bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 4)
             .frame(minHeight: 48)
             .contentShape(.rect)
         }
@@ -204,6 +216,7 @@ private struct TabRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, 12)
+                .padding(.vertical, 4)
                 .frame(minHeight: 48)
                 .contentShape(.rect)
             }
