@@ -85,7 +85,7 @@ private struct ThreadsList: View {
                 ForEach(Self.groups, id: \.0) { key, title in group(title, project.threads.filter { $0.group == key }, isUrgent: key == "needsYou") }
                 let resolved = project.threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }
                 if !resolved.isEmpty {
-                    DisclosureGroup(isExpanded: $showsResolved) { ForEach(resolved) { row($0) } } label: { Text("Resolved, \(resolved.count)").font(.small).soft() }.padding(.top, 14)
+                    DisclosureGroup(isExpanded: $showsResolved) { ForEach(resolved, id: \.place) { row($0) } } label: { Text("Resolved, \(resolved.count)").font(.small).soft() }.padding(.top, 14)
                 }
             }
             .padding(.horizontal, 20)
@@ -100,7 +100,7 @@ private struct ThreadsList: View {
     @ViewBuilder private func group(_ title: String, _ threads: [RemoteThread], isUrgent: Bool) -> some View {
         if !threads.isEmpty {
             Text(title).font(.small).foregroundStyle(isUrgent ? Color.signal : .inkSoft).padding(.top, 12).accessibilityAddTraits(.isHeader)
-            ForEach(threads) { row($0) }
+            ForEach(threads, id: \.place) { row($0) }
         }
     }
 
@@ -110,7 +110,7 @@ private struct ThreadsList: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text([thread.label, thread.title].compactMap { $0 }.joined(separator: ", ")).bold().multilineTextAlignment(.leading)
                     Spacer()
-                    if let since = thread.since { Text(PhoneText.ago(since)).font(.caption).soft() }
+                    if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption).soft() } }
                     if thread.isUnseen == true { Circle().fill(Color.signal).frame(width: 8, height: 8).accessibilityLabel("New") }
                 }
                 if !thread.line.isEmpty { Text(thread.line).font(.subheadline).soft().lineLimit(2).multilineTextAlignment(.leading) }
@@ -119,7 +119,10 @@ private struct ThreadsList: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        // A row that goes to another group is a new one: the same one moved there with its old words.
-        .id(thread.group + thread.id.uuidString)
     }
+}
+
+private extension RemoteThread {
+    /// A row that goes to another group is a new one: the same one moved there with its old words.
+    var place: String { group + id.uuidString }
 }

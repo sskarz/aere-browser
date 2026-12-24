@@ -30,9 +30,9 @@ struct ChatView: View {
     @State private var seen = Seen()
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
-        var top: CGFloat = 0, bottom: CGFloat = 0
-        /// Where the page ends.
-        var end: CGFloat = 0
+        var top: CGFloat = 0
+        /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
+        var end: CGFloat = 0, bottom: CGFloat = 0
         /// The first message there was when the page last changed its size.
         var first: Int?
     }
@@ -64,7 +64,7 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                        seen.end = new.maxY
+                        seen.end = new.height == old.height ? new.maxY : old.maxY
                         // While it only scrolls nothing came, or it isn't laid out yet.
                         if seen.first != nil, new.height == old.height { return }
                         // Asked here: `onChange` of the messages comes only after this.
@@ -74,9 +74,9 @@ struct ChatView: View {
                         place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
                     }
                 }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                    seen.top = $0.minY
-                    seen.bottom = $0.maxY
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                    seen.top = new.minY
+                    seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
