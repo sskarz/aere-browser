@@ -14,6 +14,7 @@
 //      `LanguageModelError`, `SystemLanguageModel.Error`, `LanguageModelSession.Error` (behind `#available`).
 //  Never constructed under the XCTest host or `--ui-testing` unless the opt-in real-model test asks for it
 //  (`AERE_REAL_AI=1` and `--ai-engine=apple`).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation
@@ -96,7 +97,7 @@ nonisolated final class AppleFoundationEngine: AIEngine, @unchecked Sendable {
     }
 
     func tokenCount(of text: String) async -> Int {
-        if #available(macOS 26.4, *) {
+        if #available(macOS 26.4, iOS 26.4, *) {
             if let exact = try? await SystemLanguageModel.default.tokenCount(for: text) { return exact }
         }
         return AITokenBudget.estimateTokens(text)
@@ -162,7 +163,7 @@ nonisolated final class AppleFoundationEngine: AIEngine, @unchecked Sendable {
     static func failure(from error: Error) -> AIFailure {
         if let failure = error as? AIFailure { return failure }
         if error is CancellationError { return .cancelled }
-        if #available(macOS 27.0, *) {
+        if #available(macOS 27.0, iOS 27.0, *) {
             if let error = error as? LanguageModelError {
                 switch error {
                 case .contextSizeExceeded: return .tooLong

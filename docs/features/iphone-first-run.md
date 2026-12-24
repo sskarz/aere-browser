@@ -21,6 +21,7 @@ Its name, then the Spaces found in iCloud, then the tabs or the search, with one
 - The phone only ever joins the copy in iCloud. A Mac starts it.
 - Not Now with Spaces on the page: they aren't offered again by themselves. Settings still has them.
 - A phone with tabs, pins or Spaces never sees it, nor one where the app can't read what it has (`PhoneSpacesRun.start`).
+- Later, from Settings, the page also asks about pins, folders and Spaces that only this phone has: "Keep what's here" is on, and says what the Macs get or what this phone loses.
 - When iCloud hangs after Bring Them In, the person can go on after a few seconds, and the Spaces come by themselves.
 
 ## Aere Agents

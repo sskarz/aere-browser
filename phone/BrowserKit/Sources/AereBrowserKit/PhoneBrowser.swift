@@ -12,30 +12,41 @@ import Observation
 public final class PhoneBrowser {
     public private(set) var sidebar: PhoneSidebar
     public let sync: PhoneSync
+    public let feeds: PhoneFeeds
     @ObservationIgnored public let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing.
-    init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: String, defaults: UserDefaults = .standard) {
+    init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: @escaping () -> String, defaults: UserDefaults = .standard,
+         feeds: PhoneFeeds? = nil) {
         store = PhoneStore(folder: folder)
         self.defaults = defaults
         let kept = store.kept()
         sidebar = kept?.sidebar ?? PhoneSidebar()
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
+        self.feeds = feeds ?? PhoneFeeds()
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        // (Never an empty one instead: sync would take it for tabs the person deleted.)
         sync.sidebar = { [unowned self] in sidebar }
         sync.setSidebar = { [unowned self] in sidebar = $0 }
         sync.resume(kept)
+        self.feeds.browser = self
     }
 
-    /// `machine`: tells this phone from one its backup was put on.
+    /// `machine`: tells this phone from one its backup was put on. Empty while iOS doesn't say, before the first unlock.
     #if os(iOS)
-    public convenience init(folder: URL, phoneName: String, machine: String) {
+    public convenience init(folder: URL, phoneName: String, machine: @escaping () -> String) {
         self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine)
     }
     #endif
+
+    /// What its pages say they are, for what is asked beside them: some servers refuse the system's own name.
+    nonisolated static var userAgent: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version).0 Mobile/15E148 Safari/604.1"
+    }
 
     // MARK: The app comes and goes
 
@@ -44,7 +55,7 @@ public final class PhoneBrowser {
             let kept = store.kept()
             if let kept {
                 // What was opened meanwhile comes along.
-                let meanwhile = sidebar.today(in: sidebar.current)
+                let meanwhile = sidebar.allOfToday(in: sidebar.current)
                 sidebar = kept.sidebar
                 sidebar.putBack(meanwhile)
             }
@@ -52,6 +63,7 @@ public final class PhoneBrowser {
             sync.resume(kept)
         }
         sync.wake()
+        feeds.wake()
     }
 
     /// Before the app is stopped.
@@ -117,11 +129,11 @@ public final class PhoneBrowser {
     public func suggest(for text: String) async -> [String] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard suggests, SearchSuggestionPolicy.verdict(for: query) == .send, let template = engine.suggestionTemplate,
-              let url = AddressResolver.searchURL(for: query, template: template), case .suggestions(let list) = await SearchSuggestionFetcher.fetch(url, for: query) else { return [] }
+              let url = AddressResolver.searchURL(for: query, template: template), case .suggestions(let list) = await SearchSuggestionFetcher.fetch(url, for: query, userAgent: Self.userAgent) else { return [] }
         return list
     }
     #endif
 
     /// What Return does: the first row.
-    public func url(for text: String) -> URL? { AddressResolver.url(from: text) ?? AddressResolver.searchURL(for: text, template: engine.template) }
+    public func url(for text: String) -> URL? { PhonePageRules.typed(text) ?? AddressResolver.searchURL(for: text, template: engine.template) }
 }

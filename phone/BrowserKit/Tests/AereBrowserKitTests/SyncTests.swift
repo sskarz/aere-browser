@@ -10,11 +10,12 @@ import Testing
     private(set) var browser: PhoneBrowser
     static let defaults = UserDefaults(suiteName: "aere-browser-tests")!
 
-    init(_ cloud: PracticeCloud, _ name: String = "iPhone", machine: String = UUID().uuidString) {
-        folder = FileManager.default.temporaryDirectory.appending(path: "aere-test-\(UUID().uuidString)")
+    /// `folder`: goes on with what another one kept.
+    init(_ cloud: PracticeCloud, _ name: String = "iPhone", machine: String = UUID().uuidString, folder: URL? = nil) {
+        self.folder = folder ?? FileManager.default.temporaryDirectory.appending(path: "aere-test-\(UUID().uuidString)")
         transport = PracticeSyncTransport(cloud: cloud)
         self.machine = machine
-        browser = PhoneBrowser(folder: folder, transport: transport, phoneName: name, machine: machine, defaults: Self.defaults)
+        browser = PhoneBrowser(folder: self.folder, transport: transport, phoneName: name, machine: { machine }, defaults: Self.defaults)
     }
     deinit { try? FileManager.default.removeItem(at: folder) }
 
@@ -52,7 +53,8 @@ import Testing
     func restart(machine: String? = nil, isStopped: Bool = false) async {
         if !isStopped { await browser.sleep() }
         transport.stop()
-        browser = PhoneBrowser(folder: folder, transport: transport, phoneName: "iPhone", machine: machine ?? self.machine, defaults: Self.defaults)
+        let machine = machine ?? self.machine
+        browser = PhoneBrowser(folder: folder, transport: transport, phoneName: "iPhone", machine: { machine }, defaults: Self.defaults)
         browser.wake()
         await settle()
     }
@@ -81,6 +83,18 @@ import Testing
     ledger.write(SyncKind.mac.recordName("MAC"), ["name": "Desk Mac", "seen": "1"], now: Date())
     for name in ledger.waiting { if let record = ledger.records[name] { _ = cloud.save(SyncCloudRecord(name: name, payload: record.payload)) } }
     return cloud
+}
+
+/// The same throws for the same start.
+struct Dice: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
 }
 
 @MainActor struct SyncTests {
@@ -131,6 +145,225 @@ import Testing
         // It is what One has open, so it goes on in Today.
         #expect(one.pinned("Work") == ["Board"])
         #expect(one.browser.sidebar.today(in: one.space("Work").id).count == 1)
+    }
+
+    /// iOS doesn't say which phone it is before the first unlock after a restart.
+    @Test func aPhoneThatIsntKnownYetKeepsSyncing() async {
+        let phone = Device(cloudWithAMac())
+        await phone.join()
+        await phone.restart(machine: "")
+        #expect(phone.browser.sync.isOn)
+        await phone.restart(machine: "another")
+        #expect(!phone.browser.sync.isOn)
+        #expect(phone.browser.sync.stopped == .newPhone)
+    }
+
+    @Test func offRenamedAndOnMakesNoSecondHome() async {
+        let cloud = cloudWithAMac(), mac = Device(cloud, "Mac")
+        await mac.join()
+        mac.browser.change { var home = mac.space("Everyday"); home.name = "Home"; $0.putSpace(home) }
+        await mac.sync()
+        let phone = Device(cloud)
+        await phone.join()
+        await phone.browser.sync.turnOff()
+        await phone.restart()
+        mac.browser.change { var home = mac.space("Home"); home.name = "Family"; $0.putSpace(home) }
+        await mac.sync()
+        await phone.join()
+        await mac.sync()
+        #expect(mac.spaces.sorted() == ["Family", "Work"])
+        #expect(phone.spaces.sorted() == ["Family", "Work"])
+        #expect(phone.browser.sidebar.profiles.count == 1)
+    }
+
+    /// The Space was deleted on the Mac while sync was off here: it doesn't come back empty. And a backup on a new phone is the same person's.
+    @Test(arguments: [false, true]) func deletedMeanwhileStaysDeleted(_ isNewPhone: Bool) async {
+        let cloud = cloudWithAMac(), mac = Device(cloud, "Mac")
+        await mac.join()
+        let phone = Device(cloud)
+        await phone.join()
+        let home = phone.space("Everyday").id
+        if isNewPhone { await phone.restart(machine: "new") } else { await phone.browser.sync.turnOff() }
+        #expect(!phone.browser.sync.isOn)
+        phone.browser.change { sidebar in for item in sidebar.items where item.space == home { sidebar.removeItem(item.id) } }
+        mac.browser.change { $0.removeSpace(mac.space("Everyday").id) }
+        await mac.sync()
+        await phone.join()
+        await mac.sync()
+        #expect(mac.spaces == ["Work"])
+        #expect(phone.spaces == ["Work"])
+        #expect(phone.browser.sidebar.isSound)
+    }
+
+    @Test func saysWhatOnlyThePhoneHas() async {
+        let phone = Device(cloudWithAMac())
+        phone.browser.change { sidebar in
+            var home = sidebar.space
+            home.name = "Therapy"
+            sidebar.putSpace(home)
+            _ = sidebar.makeFolder("Lawyers", in: home.id)
+        }
+        _ = await phone.browser.sync.look()
+        #expect(phone.browser.sync.own.words == "1 folder and the Space Therapy")
+        let new = Device(cloudWithAMac())
+        _ = await new.browser.sync.look()
+        #expect(new.browser.sync.own.isEmpty, "an untouched Home isn't worth a question")
+    }
+
+    /// Another person's iCloud, or a phone with pins of its own: they can stay behind.
+    @Test func joiningWithoutWhatIsPinnedHere() async {
+        let first = cloudWithAMac(), phone = Device(first)
+        await phone.join()
+        phone.pin("Mine", "https://mine.example.com/")
+        phone.browser.change { $0.open(URL(string: "https://open.example.com"), title: "Open") }
+        await phone.sync()
+        let website = phone.browser.sidebar.profiles[0].website
+        await phone.browser.sync.turnOff()
+        let second = cloudWithAMac(), other = Device(second), before = second.changes(since: 0).records.count
+        await other.join()
+        let moved = Device(second, folder: phone.folder)
+        guard case .found = await moved.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(moved.browser.sync.own.words == "1 pinned tab")
+        #expect(await moved.browser.sync.turnOn(keepsOwn: false))
+        await moved.sync()
+        await other.sync()
+        #expect(moved.spaces == ["Everyday", "Work"])
+        #expect(moved.pinned("Everyday") == ["Mail", "News", "Trip"])
+        #expect(moved.browser.sidebar.today(in: moved.browser.sidebar.current).map(\.shownTitle) == ["Open"])
+        #expect(moved.browser.sidebar.profiles.map(\.website) == [website], "its sign-ins stay")
+        #expect(other.pinned("Everyday") == ["Mail", "News", "Trip"])
+        #expect(second.changes(since: 0).records.filter { !$0.name.hasPrefix("mac") }.count <= before)
+        #expect(moved.browser.sidebar.isSound)
+    }
+
+    /// What a Mac deleted while sync was off here goes, and nobody is told that their Macs get it.
+    @Test func whatAMacDeletedMeanwhileIsntOfferedToTheMacs() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud)
+        await phone.join()
+        await other.join()
+        await phone.browser.sync.turnOff()
+        let news = other.browser.sidebar.pinned(in: other.space("Everyday").id).first { $0.shownTitle == "News" }!
+        other.browser.change { sidebar in
+            sidebar.apply(SyncPlan(removals: [SyncPlan.Removal(kind: .item, id: news.id.uuidString),
+                                              SyncPlan.Removal(kind: .space, id: sidebar.spaces.first { $0.name == "Work" }!.id.uuidString)]))
+        }
+        await other.sync()
+        #expect(other.spaces == ["Everyday"] && other.pinned("Everyday") == ["Mail", "Trip"])
+        guard case .found = await phone.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(phone.browser.sync.own.isEmpty, "\(phone.browser.sync.own.words)")
+        // But a tab pinned there since is only here.
+        phone.browser.change { $0.go(to: phone.space("Work").id) }
+        phone.pin("Mine", "https://mine.example.com/")
+        guard case .found = await phone.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(phone.browser.sync.own.words == "1 pinned tab")
+        #expect(await phone.browser.sync.turnOn())
+        await phone.sync()
+        await other.sync()
+        await phone.sync()
+        #expect(phone.browser.sidebar.items.contains { $0.shownTitle == "Mine" }, "\(phone.spaces)")
+        #expect(other.browser.sidebar.items.contains { $0.shownTitle == "Mine" }, "\(other.spaces)")
+        #expect(!other.browser.sidebar.items.contains { $0.shownTitle == "News" || $0.shownTitle == "Board" }, "\(other.browser.sidebar.items.map(\.shownTitle))")
+    }
+
+    /// "From Desk Mac", also when this phone was the last one to change something.
+    @Test func theSpacesArentFromThisPhone() async {
+        let phone = Device(cloudWithAMac(), "My iPhone")
+        await phone.join()
+        phone.pin("Mine", "https://mine.example.com/")
+        await phone.sync()
+        await phone.browser.sync.turnOff()
+        guard case .found(_, _, let mac) = await phone.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(mac == "Desk Mac")
+    }
+
+    /// Without what is pinned here: every profile keeps its sign-ins, and an open tab stays with its own.
+    @Test func startingOverKeepsEveryProfilesSignIns() async {
+        let cloud = cloudWithAMac(), other = Device(cloud), phone = Device(cloud)
+        await other.join()
+        let job = UUID()
+        other.browser.change {
+            $0.putProfile(job, name: "Job")
+            $0.putSpace(PhoneSpace(id: UUID(), name: "Office", profile: job))
+        }
+        await other.sync()
+        await phone.join()
+        let website = phone.browser.sidebar.profile(phone.space("Office").profile)!.website, mine = phone.browser.sidebar.profile(phone.space("Everyday").profile)!.website
+        phone.browser.change {
+            $0.go(to: phone.space("Office").id)
+            _ = $0.open(URL(string: "https://desk.example.com"), title: "Desk")
+        }
+        phone.browser.change { $0.go(to: phone.space("Everyday").id) }
+        await phone.sync()
+        await phone.browser.sync.turnOff()
+        _ = await phone.browser.sync.look()
+        #expect(await phone.browser.sync.turnOn(keepsOwn: false))
+        await phone.sync()
+        #expect(phone.browser.sidebar.profile(phone.space("Office").profile)?.website == website)
+        #expect(phone.browser.sidebar.profile(phone.space("Everyday").profile)?.website == mine)
+        #expect(phone.browser.sidebar.today(in: phone.space("Office").id).map(\.shownTitle) == ["Desk"])
+        #expect(phone.browser.sidebar.space.name == "Everyday")
+        #expect(phone.browser.sidebar.isSound)
+    }
+
+    /// A file that is damaged costs the phone an address, and nobody else.
+    @Test func anAddressThatCantBeReadIsntSentAsNone() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud)
+        await phone.join()
+        var sidebar = phone.browser.sidebar
+        let id = sidebar.pinned(in: phone.space("Everyday").id)[0].id
+        sidebar.items[sidebar.items.firstIndex { $0.id == id }!].url = nil
+        let entity = sidebar.syncEntities().first { $0.id == id.uuidString }
+        #expect(entity != nil && entity?.fields["url"] == nil)
+        phone.browser.change { $0 = sidebar }
+        await phone.sync()
+        let late = Device(cloud)
+        await late.join()
+        #expect(late.pinned("Everyday").contains("Mail"))
+    }
+
+    /// Two devices, random work, one or both away at times: the same at the end.
+    @Test(arguments: 0..<40) func twoDevicesEndUpTheSame(_ seed: Int) async {
+        var r = Dice(state: UInt64(seed) &* 77 &+ 5)
+        let cloud = cloudWithAMac(), a = Device(cloud, "A"), b = Device(cloud, "B")
+        await a.join(); await b.join()
+        var mine: [UUID] = []
+        let steps = 3 + seed % 40
+        for step in 0..<steps {
+            let d = Bool.random(using: &r) ? a : b
+            if Int.random(in: 0..<6, using: &r) == 0 { d.transport.isOffline.toggle() }
+            d.browser.change { s in
+                let kept = s.items.filter { $0.section != .today }
+                let tabs = kept.filter { $0.kind == .tab }, folders = kept.filter { $0.kind == .folder }
+                let op = Int.random(in: 0..<9, using: &r)
+                switch op {
+                case 0, 1: let id = s.open(URL(string: "https://n\(step).example.com/")!, title: "N\(step)"); s.pin(id, folder: folders.filter { $0.space == s.current }.randomElement(using: &r)?.id); mine.append(id)
+                case 2: if let t = kept.randomElement(using: &r) { s.rename(t.id, to: "R\(step)") }
+                case 3: if let t = tabs.randomElement(using: &r) { s.delete(t.id) }
+                case 4: if let t = folders.randomElement(using: &r) { s.delete(t.id) }
+                case 5: if let t = tabs.randomElement(using: &r) { s.favorite(t.id) }
+                case 6: _ = s.makeFolder("F\(step)", in: s.current)
+                case 7: if let t = tabs.randomElement(using: &r) { s.pin(t.id, folder: folders.filter { $0.space == t.space }.randomElement(using: &r)?.id) }
+                default: s.go(to: s.spaces.randomElement(using: &r)!.id)
+                }
+            }
+            if Int.random(in: 0..<4, using: &r) == 0 { await d.sync() }
+            if Int.random(in: 0..<15, using: &r) == 0 { await d.restart() }
+        }
+        a.transport.isOffline = false; b.transport.isOffline = false
+        for _ in 0..<6 { await a.sync(); await b.sync() }
+        #expect(a.browser.sync.isOn && b.browser.sync.isOn)
+        #expect(a.browser.sync.waiting == 0 && b.browser.sync.waiting == 0)
+        func lines(_ device: Device) -> [String] {
+            let sidebar = device.browser.sidebar
+            // Each phone calls the profile by an id of its own.
+            return sidebar.syncEntities().filter { $0.kind != .profile }.map { entity in
+                let fields = entity.fields.filter { $0.key != "profile" }.map { "\($0.key)=\($0.value ?? "-")" }.sorted()
+                return "\(entity.id) \(fields.joined(separator: " "))"
+            }
+        }
+        let one = lines(a), two = lines(b)
+        #expect(zip(one, two).first { $0 != $1 } == nil && one.count == two.count, "seed \(seed)")
+        #expect(a.browser.sidebar.isSound && b.browser.sidebar.isSound)
     }
 
     @Test func anUndoneUnpinComesBackOnTheMacToo() async {

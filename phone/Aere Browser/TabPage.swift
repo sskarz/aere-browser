@@ -98,6 +98,8 @@ final class TabPage: NSObject {
     @ObservationIgnored private var holdsTopUntil = Date.distantPast
     /// For so long after a page began, a point or two down is still its top.
     @ObservationIgnored private var nudgedUntil = Date.distantPast
+    /// The person deleted History while it was ready.
+    @ObservationIgnored var forgetsPlace = false
     @ObservationIgnored private var lastCrash = Date.distantPast
     @ObservationIgnored private var visited: URL?
     /// How often this page asked, since a page of another site was here.
@@ -105,6 +107,13 @@ final class TabPage: NSObject {
     @ObservationIgnored private var isSilenced = false
     /// The person said no to another app.
     @ObservationIgnored private var isStaying = false
+    /// How many pages were here.
+    @ObservationIgnored private var commits = 0
+    /// A page is drawn, also when the next one didn't open.
+    @ObservationIgnored private var isDrawn = false
+    /// A button of the page can open another app too: then its script does, right after the person's press.
+    @ObservationIgnored private let tap = UITapGestureRecognizer()
+    @ObservationIgnored private var tapped = Date.distantPast
     @ObservationIgnored private var committedHost: String?
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
@@ -151,6 +160,10 @@ final class TabPage: NSObject {
         edge.addTarget(self, action: #selector(swiped))
         web.addGestureRecognizer(edge)
         web.scrollView.panGestureRecognizer.require(toFail: edge)
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        tap.addTarget(self, action: #selector(pressed))
+        web.addGestureRecognizer(tap)
         watch(\.url)
         watch(\.title)
         watch(\.isLoading)
@@ -322,6 +335,8 @@ final class TabPage: NSObject {
         model.back()
     }
 
+    @objc private func pressed() { tapped = Date() }
+
     // MARK: Going
 
     func load(_ url: URL) {
@@ -330,11 +345,16 @@ final class TabPage: NSObject {
     }
 
     /// As it was left, with what is behind Back.
-    func restore(_ state: Any, at address: URL?) {
+    func restore(_ state: Data, at address: URL?) {
         url = address
         isRestoring = true
         web.interactionState = state
+        // A newer iOS may not read it any more.
+        if web.backForwardList.currentItem == nil, let address { load(address) }
     }
+
+    /// For `restore`. Nil: it never got anywhere.
+    var place: Data? { forgetsPlace || web.backForwardList.currentItem == nil ? nil : web.interactionState as? Data }
 
     private func go(to url: URL) {
         problem = nil
@@ -346,12 +366,18 @@ final class TabPage: NSObject {
     }
 
     func reload() {
-        if let failed { load(failed) } else if web.url == nil, let url { load(url) } else { web.reload() }
+        if let failed { load(failed) } else if web.backForwardList.currentItem == nil, let url { load(url) } else { web.reload() }
         problem = nil
     }
 
+    /// Nobody asked for it: what a form led to isn't sent again.
+    func reloadByItself() {
+        isRestoring = web.backForwardList.currentItem != nil
+        reload()
+    }
+
     /// Back from "didn't open" to the page that was there before.
-    var hasPageBehindProblem: Bool { problem != nil && web.backForwardList.currentItem != nil }
+    var hasPageBehindProblem: Bool { problem != nil && isDrawn }
     func leaveProblem() {
         problem = nil
         failed = nil
@@ -364,7 +390,7 @@ final class TabPage: NSObject {
         stopReading()
         guard hasCrashed else { return }
         hasCrashed = false
-        reload()
+        reloadByItself()
     }
 
     /// The tab is closed or its page isn't kept.
@@ -379,9 +405,11 @@ final class TabPage: NSObject {
 
     // MARK: Questions
 
+    /// One box at a time, and only for the page that is on screen: another one can't talk over it.
+    private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
+
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
-        // One box at a time, and only for the page that is on screen: another one can't talk over it.
-        guard question == nil, !isSilenced, let model, model.page === self, model.canAsk else { return nil }
+        guard mayAsk else { return nil }
         asked += 1
         return await withCheckedContinuation { done in
             question = Question(kind: kind, title: title, text: text, canSilence: asked > 2) { done.resume(returning: $0) }
@@ -493,6 +521,10 @@ extension TabPage: UIScrollViewDelegate {
     }
 }
 
+extension TabPage: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { recognizer === tap }
+}
+
 // MARK: - Where it goes
 
 extension TabPage: WKNavigationDelegate {
@@ -503,9 +535,14 @@ extension TabPage: WKNavigationDelegate {
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }
         // (No target: a new window. `createWebViewWith` decides about that one.)
-        switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: action.navigationType == .linkActivated) {
+        switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
+            // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
+            if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
+                load(url)
+                return (.cancel, preferences)
+            }
             if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame == true, request.httpMethod ?? "GET" == "GET",
                PhonePageRules.isLeft(to: request.url, from: web.backForwardList.currentItem?.url) {
                 webView.load(request)
@@ -520,11 +557,18 @@ extension TabPage: WKNavigationDelegate {
         }
     }
 
+    /// The person's own press, or what a script does right after it. (VoiceOver's press is no touch. One "Stay Here" ends the questions there too.)
+    private func isTouched(_ action: WKNavigationAction) -> Bool { action.navigationType == .linkActivated || Date().timeIntervalSince(tapped) < 3 || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+
     private func leave(to url: URL) async {
         let words = PhonePageRules.question(for: url, from: web.url)
-        guard !isStaying else { return }
-        // A script can press a link too: after one no, this site doesn't ask again.
-        guard await ask(.leave(url), title: words.title, text: words.detail) != nil else { isStaying = true; return }
+        guard !isStaying, mayAsk else { return }
+        let commit = commits
+        guard await ask(.leave(url), title: words.title, text: words.detail) != nil else {
+            // A script can press a link too: after one no, this site doesn't ask again. (Unless the box went because another page came.)
+            if commit == commits { isStaying = true }
+            return
+        }
         if await !UIApplication.shared.open(url) { model?.say("No app on this iPhone opens that") }
     }
 
@@ -548,6 +592,8 @@ extension TabPage: WKNavigationDelegate {
         isRestoring = false
         holdsTopUntil = .distantPast
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
+        isDrawn = true
+        commits += 1
         failed = nil
         problem = nil
         let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
@@ -580,9 +626,10 @@ extension TabPage: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         answer(nil)
+        isDrawn = false
         // Once by itself. A page that ends again within a minute would go on doing so.
         if model?.page === self, UIApplication.shared.applicationState == .active {
-            if Date().timeIntervalSince(lastCrash) > 60 { reload() } else {
+            if Date().timeIntervalSince(lastCrash) > 60 { reloadByItself() } else {
                 failed = web.url ?? url
                 problem = .keepsStopping
             }
@@ -598,8 +645,10 @@ extension TabPage {
     private func becameFile(_ download: WKDownload) {
         isOnItsWay = false
         model?.downloads.take(download)
-        // A window that was opened only for the file has nothing to show.
-        if web.backForwardList.currentItem == nil, opener != nil { webViewDidClose(web) } else { refresh() }
+        refresh()
+        guard web.backForwardList.currentItem == nil else { return }
+        // A window or tab that was opened only for the file has nothing to show, and would get the file again at the next start.
+        if opener != nil { webViewDidClose(web) } else { model?.closeEmpty(id) }
     }
 }
 
@@ -607,7 +656,7 @@ extension TabPage {
 
 extension TabPage: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isMainFrame: true, isTouched: action.navigationType == .linkActivated) {
+        switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isMainFrame: true, isTouched: isTouched(action)) {
         case .load: return model?.makePage(for: configuration, from: self)?.web
         case .refuse: return nil
         case .ask(let url):
@@ -619,9 +668,8 @@ extension TabPage: WKUIDelegate {
     func webViewDidClose(_ webView: WKWebView) {
         // Only a window a page opened may be closed by a page.
         guard let opener else { return }
-        let wasShown = model?.page === self
+        if model?.page === self, model?.sidebar[opener] != nil { model?.show(opener) }
         model?.close(id)
-        if wasShown, model?.sidebar[opener] != nil { model?.show(opener) }
         model?.dismissNote()
     }
 

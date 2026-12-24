@@ -9,6 +9,7 @@
 //
 //  Features don't talk to an engine; they go through `AIService`, which applies consent, incognito, power rules, the
 //  queue and metrics.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): nothing of the Mac app that isn't linked there too.
 //
 
 import Foundation
