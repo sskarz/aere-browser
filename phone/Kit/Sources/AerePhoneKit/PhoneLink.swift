@@ -77,12 +77,9 @@ public final class PhoneLink: Identifiable {
 
     /// An answer that is being written.
     public struct Answer: Equatable, Sendable {
-        /// The question it is for (`RemoteAsk.id`).
-        public var ask: String
         public var picked: Set<Int>
         public var words: String
-        public init(ask: String, picked: Set<Int>, words: String) {
-            self.ask = ask
+        public init(picked: Set<Int>, words: String) {
             self.picked = picked
             self.words = words
         }
@@ -112,7 +109,13 @@ public final class PhoneLink: Identifiable {
     /// What is written and not sent yet, by chat.
     private var drafts: [String: String] { didSet { onKeep?() } }
     /// The same for questions. Not kept with the app closed: some are secrets.
-    @ObservationIgnored private var answers: [UUID: Answer] = [:]
+    @ObservationIgnored private var answers: [UUID: [String: Answers]] = [:]
+    /// Those of one form, by question, so that going back and on again loses none.
+    private struct Answers {
+        var each: [Int: Answer] = [:]
+        /// It was asked last. Another question may come between two of a form, or none for a moment.
+        var asked = Date()
+    }
     /// That Mac took this phone's own key: from now on it is one of the person's Macs. False only while it is being set up.
     public private(set) var isAdded: Bool
     /// The phone has no network at all.
@@ -750,7 +753,10 @@ public final class PhoneLink: Identifiable {
 
     /// `chat` came or changed: what it shows now isn't on its way any more, and an answer to an earlier question is over.
     private func tidy(after chat: RemoteChat) {
-        if let answer = answers[chat.id], answer.ask != chat.state.ask?.id { answers[chat.id] = nil }
+        if let kept = answers[chat.id] {
+            if let ask = chat.state.ask { answers[chat.id]?[Self.place(of: ask).form]?.asked = Date() }
+            for (form, one) in kept where Date().timeIntervalSince(one.asked) > 5 * 60 { answers[chat.id]?[form] = nil }
+        }
         guard outgoing.contains(where: \.isThere) else { return }
         let shown = chat.state.waiting + chat.entries.suffix(6).filter { $0.kind == "user" }.map(\.text)
         outgoing.removeAll { $0.isThere && $0.project == chat.project && belongs($0, to: chat.id) && shown.contains($0.text) }
@@ -792,6 +798,16 @@ public final class PhoneLink: Identifiable {
         if drafts[key] != text { drafts[key] = text }
     }
 
-    public func answer(to ask: String, in chat: UUID) -> Answer? { answers[chat].flatMap { $0.ask == ask ? $0 : nil } }
-    public func setAnswer(_ answer: Answer, in chat: UUID) { answers[chat] = answer }
+    public func answer(to ask: RemoteAsk, in chat: UUID) -> Answer? {
+        let place = Self.place(of: ask)
+        return answers[chat]?[place.form]?.each[place.index]
+    }
+    /// Nil once it was given: from then on the Mac says what the answer is. What must not be shown again isn't kept, as on the Mac.
+    public func setAnswer(_ answer: Answer?, to ask: RemoteAsk, in chat: UUID) {
+        let place = Self.place(of: ask)
+        answers[chat, default: [:]][place.form, default: Answers()].each[place.index] = ask.question?.hidesAnswer == true ? nil : answer
+    }
+
+    /// A question of a form gets a new id each time it is asked.
+    private static func place(of ask: RemoteAsk) -> (form: String, index: Int) { (ask.form ?? ask.id, ask.form == nil ? 0 : ask.question?.position?.index ?? 0) }
 }
