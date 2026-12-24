@@ -19,6 +19,10 @@ struct TodayFolderTests {
         }
     }
 
+    @Test func aFoldersNameStartsWithACapital() {
+        #expect(["food and dining", "iPhone cases", "Travel", ""].map(PhoneSort.Group.title) == ["Food and dining", "iPhone cases", "Travel", ""])
+    }
+
     @Test func aTabGoesIntoANewFolderAndTheFolderGoesWithItsLastTab() {
         var (sidebar, ids) = filled(3)
         let folder = sidebar.moveToNewFolder(ids[1], "Trip")

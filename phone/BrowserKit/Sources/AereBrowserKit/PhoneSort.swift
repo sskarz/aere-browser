@@ -21,6 +21,11 @@ public nonisolated struct PhoneSort: Sendable {
             self.name = name
             self.tabs = tabs
         }
+        /// The model likes "food and dining". A name such as "iPhone cases" stays as it is.
+        static func title(_ name: String) -> String {
+            let first = name.prefix { !$0.isWhitespace }
+            return first == first.lowercased() ? name.prefix(1).uppercased() + name.dropFirst() : name
+        }
     }
 
     let space: UUID

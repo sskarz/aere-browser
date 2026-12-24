@@ -32,7 +32,7 @@ public enum PhoneSorter {
         do {
             let plan = try await planner.plan(for: shown, hadExistingGroups: shown.contains { $0.group != nil }).plan
             let ids = Dictionary(uniqueKeysWithValues: zip(shown.map(\.id), tabs.map(\.id)))
-            return plan.groups.isEmpty ? .trouble("These tabs have no topic in common") : .groups(plan.groups.map { PhoneSort.Group(name: $0.name, tabs: $0.ids.compactMap { ids[$0] }) })
+            return plan.groups.isEmpty ? .trouble("These tabs have no topic in common") : .groups(plan.groups.map { PhoneSort.Group(name: PhoneSort.Group.title($0.name), tabs: $0.ids.compactMap { ids[$0] }) })
         } catch let failure as AIFailure { return failure == .cancelled ? .cancelled : .trouble(words(for: failure)) } catch is CancellationError { return .cancelled } catch {
             return .trouble("Sorting didn\u{2019}t work")
         }
