@@ -53,7 +53,7 @@ enum RemoteHostActions {
             return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
-        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .ping: return nil
+        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
 

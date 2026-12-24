@@ -37,7 +37,12 @@ final class RemoteDirectCenter {
     private var looking = 0
     private var tailscaleNames: [String] = []
 
-    private init() {}
+    private init() {
+        // `RemoteMachines` sees to it once there is a machine in its list; this is for the first one, while it is being connected.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if RemoteMachines.shared.list.isEmpty { RemoteDirectCenter.shared.closeAll() } }
+        }
+    }
 
     /// The person has the page open, so another Mac may ask to be connected.
     var isLooking: Bool { looking > 0 }
@@ -229,7 +234,13 @@ final class RemoteDirectCenter {
         guard line.peer != peer else { return }
         line.peer = peer
         // This Mac may have been waiting for a way to that one.
-        DispatchQueue.main.async { MainActor.assumeIsolated { RemoteMachines.shared.isThere(peer) } }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                // While it is being connected it isn't sure yet that it knows this one (`RemoteMachines.isMutual` comes back to it).
+                guard RemoteHost.shared.unconfirmed?.device != peer else { return }
+                RemoteMachines.shared.isThere(peer)
+            }
+        }
     }
 
     /// A line to that Mac this Mac isn't using yet.
@@ -271,6 +282,7 @@ final class RemoteDirectCenter {
     /// The Mac goes to sleep, or Aere quits: the others needn't find out by themselves.
     func closeAll() {
         RemotePairing.shared.lineIsGone()
+        RemoteHost.shared.cancelUnconfirmed()
         for line in lines { drop(line) }
     }
 

@@ -95,7 +95,7 @@ final class RemotePairing {
                 // It lets this Mac in, but this one was set up anew or has removed it: it could be anyone. Both are asked again.
                 askedAgain = true
                 link.onChange = nil
-                link.forgetThisMac { [weak self] in self?.reach() }
+                link.forgetThisMac(.askAgain) { [weak self] in self?.reach() }
                 self.link = nil
             }
         case .trouble(let why):
