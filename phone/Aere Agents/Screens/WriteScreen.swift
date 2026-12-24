@@ -54,7 +54,7 @@ struct WriteScreen: View {
                             Button("Keep It") { leave(keeping: true) }
                             Button("Delete It", role: .destructive) { leave(keeping: false) }
                         } message: { Text("It will be here the next time you press New Message.").foregroundStyle(Color.ink) }
-                        // The question's own buttons: red on iOS's grey can hardly be read.
+                        // Keep It in ink. (Only what deletes is red, as everywhere on iOS.)
                         .tint(.ink)
                 }
             }
@@ -63,10 +63,10 @@ struct WriteScreen: View {
         .onAppear {
             app.bringMessageBack()
             if let to { app.message.to = to }
-            // The only one there is needs no choice.
             let all = app.shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } }
             if let picked = app.message.to, !all.contains(picked) { app.message.to = nil }
-            if app.message.to == nil, all.count == 1 { app.message.to = all.first }
+            // The only one there is needs no choice. What is written already may have been for one that is gone: that one isn't swapped.
+            if app.message.to == nil, app.message.isEmpty, all.count == 1 { app.message.to = all.first }
             isWriting = true
         }
     }

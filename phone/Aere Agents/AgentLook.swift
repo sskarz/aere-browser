@@ -91,11 +91,7 @@ private struct KeptInSight: ViewModifier {
 
     func body(content: Content) -> some View {
         content.id(WritingPlace.box)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
-                height = new
-                // It grows with what is written, which is at its end.
-                if isWriting, new > old { page.show() }
-            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0; showWhole() }
             .onChange(of: isWriting) { showWhole() }
             // The keyboard came.
             .onChange(of: page.height) { showWhole() }
