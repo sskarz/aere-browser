@@ -291,7 +291,8 @@ extension AgentBridgeUnitTests {
 
         // A second launch finds nothing left to do and writes nothing.
         let codexAfter = repairRead(home, ".codex/config.toml")
-        XCTAssertTrue(AgentConnectRepair.stale(home: home, helper: Self.repairReleaseHelper, fileExists: exists).isEmpty)
+        let keys = Set(AgentClientTokens.shared.entries.map(\.clientID))
+        XCTAssertTrue(AgentConnectRepair.stale(home: home, helper: Self.repairReleaseHelper, keys: keys, fileExists: exists).isEmpty)
         let again = await AgentConnectRepair.repair(using: connector, fileExists: exists)
         XCTAssertEqual(again, AgentConnectRepair.Outcome())
         XCTAssertEqual(repairRead(home, ".codex/config.toml"), codexAfter)

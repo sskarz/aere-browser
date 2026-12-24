@@ -14,17 +14,18 @@ nonisolated enum AgentConnectSkill {
     /// The wrapper next to the skill: runs the helper with this agent's key in its environment (never in arguments).
     /// `token`: "file:" and where the key is. Wrappers from before 2026-12-24 hold the key itself and said so.
     static func wrapper(helperPath: String, token: String) -> String {
-        let quoted = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let note = AgentKeyFile.path(in: token) == nil
             ? "It holds this agent's private Aere key: don't share it.\n# Connecting the agent again replaces the key."
             : "This agent's private Aere key is in the file named here."
         return """
         #!/bin/sh
         # Written by Aere Browser (Settings > Agents > Connect). \(note)
-        AERE_CLIENT_TOKEN='\(token.replacingOccurrences(of: "'", with: "'\\''"))' exec \(quoted) "$@"
+        AERE_CLIENT_TOKEN=\(quoted(token)) exec \(quoted(helperPath)) "$@"
 
         """
     }
+
+    static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     /// What a wrapper's `AERE_CLIENT_TOKEN` says.
     static func token(inWrapper text: String) -> String? {

@@ -15,10 +15,12 @@ final class AgentKeyFileUnitTests: XCTestCase {
         home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-keys-\(UUID().uuidString)/home", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         AgentConnectFlow.disconnected = []
+        AgentConnector.claudeLostItsEntry = false
     }
 
     override func tearDown() async throws {
         AgentConnectFiles.beforeReplaceForTests = nil
+        AgentConnector.claudeLostItsEntry = false
         try? FileManager.default.removeItem(at: home.deletingLastPathComponent())
         for entry in AgentClientTokens.shared.entries { AgentClientTokens.shared.revoke(clientID: entry.clientID) }
     }
@@ -33,10 +35,12 @@ final class AgentKeyFileUnitTests: XCTestCase {
         (try? Data(contentsOf: home.appendingPathComponent(relative))).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// A `claude` that logs its arguments and writes ~/.claude.json the way `claude mcp add/remove` would.
+    /// A `claude` that logs its arguments and writes ~/.claude.json the way `claude mcp add/remove` would. `add` fails as often as
+    /// the file "failures" beside the home has characters.
     private func connector() throws -> AgentConnector {
         let script = home.deletingLastPathComponent().appendingPathComponent("claude")
         let body = "#!/bin/sh\necho \"$@\" >> \"$HOME/argv.log\"\ncase \"$2\" in\n"
+            + "  add) f=$(cat \"$HOME/../failures\" 2>/dev/null); if [ -n \"$f\" ]; then printf %s \"${f#?}\" > \"$HOME/../failures\"; exit 1; fi ;;\nesac\ncase \"$2\" in\n"
             + "  add) printf '{\"mcpServers\":{\"aere\":{\"command\":\"%s\",\"args\":[\"mcp\"],\"env\":{\"AERE_CLIENT_TOKEN\":\"%s\"}}}}' \"$9\" \"${7#AERE_CLIENT_TOKEN=}\" > \"$HOME/.claude.json\" ;;\n"
             + "  remove) printf '{\"mcpServers\":{}}' > \"$HOME/.claude.json\" ;;\nesac\n"
         try Data(body.utf8).write(to: script)
@@ -101,6 +105,10 @@ final class AgentKeyFileUnitTests: XCTestCase {
 
     // MARK: Keys from before
 
+    private func codexSettings(_ key: String) -> String {
+        "model = \"gpt\"\n\n[mcp_servers.aere]\ncommand = \"\(helper)\" # mine\nargs = [\"mcp\"]\nenv = { A = \"1\", AERE_CLIENT_TOKEN = \"\(key)\" }\n"
+    }
+
     /// What an Aere before 2026-12-24 left: every key in plain text. Returns the keys.
     private func connectTheOldWay() throws -> [String] {
         func key(_ target: AgentConnectTarget, _ via: String) -> String {
@@ -117,9 +125,8 @@ final class AgentKeyFileUnitTests: XCTestCase {
             switch target {
             case .claudeCode: try write(".claude.json", json)
             case .codex:
-                let toml = "model = \"gpt\"\n\n[mcp_servers.aere]\ncommand = \"\(helper)\"\nargs = [\"mcp\"]\nenv = { A = \"1\", AERE_CLIENT_TOKEN = \"\(entry)\" }\n"
-                try write(".codex/config.toml", toml)
-                try write(".codex/config.toml.aere-backup", toml)
+                try write(".codex/config.toml", codexSettings(entry))
+                try write(".codex/config.toml.aere-backup", codexSettings(entry))
             default: try write(".gemini/config/mcp_config.json", json)
             }
             let folder = try XCTUnwrap(AgentConnector.skillFolder(for: target))
@@ -140,9 +147,14 @@ final class AgentKeyFileUnitTests: XCTestCase {
         AgentBridgeConsent.shared.remember(clientID: always.clientID, displayName: always.name)
 
         let outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
-        XCTAssertEqual(outcome, .init(movedKeys: targets))
+        XCTAssertEqual(outcome, .init(newKeys: targets))
         XCTAssertEqual(try filesWithAKey(), [], "the backup copy too")
-        for key in old { XCTAssertNil(AgentClientTokens.shared.entry(forToken: key), "a key that may have been printed stops working") }
+        for (index, key) in old.enumerated() {
+            // An agent that is open has its entry's key in memory; a command reads the wrapper every time.
+            let entry = AgentClientTokens.shared.entry(forToken: key)
+            XCTAssertEqual(entry?.target, index % 2 == 0 ? targets[index / 2].rawValue : nil)
+            XCTAssertNotEqual(entry?.clientID, AgentClientTokens.clientID(forToken: key), "it stands for the new one")
+        }
         statuses = await connector.targets()
         for target in targets {
             XCTAssertEqual(statuses.first { $0.target == target }?.isConnected, true, "\(target)")
@@ -151,7 +163,8 @@ final class AgentKeyFileUnitTests: XCTestCase {
             XCTAssertEqual(read(folder + "/SKILL.md"), "My own words.\n", "only the key moves")
         }
         let codex = try XCTUnwrap(read(".codex/config.toml"))
-        XCTAssertTrue(codex.hasPrefix("model = \"gpt\"\n\n[mcp_servers.aere]\n") && codex.contains("A = \"1\""), codex)
+        let place = AgentKeyFile.value(for: connector.keyFile(for: .codex, via: "mcp"))
+        XCTAssertEqual(codex, codexSettings(place), "every other byte stays")
         XCTAssertTrue(read(".gemini/config/mcp_config.json")?.contains("\"keep\":{\"command\":\"k\"}") == true)
 
         // An agent that connects without asking still does, by its new key; the others still ask.
@@ -163,11 +176,110 @@ final class AgentKeyFileUnitTests: XCTestCase {
         XCTAssertNil(allowed[try XCTUnwrap(command)])
 
         // The next launch finds nothing to do.
-        XCTAssertTrue(AgentConnectRepair.stale(home: home, helper: helper, fileExists: { _ in true }).isEmpty)
+        let keys = Set(AgentClientTokens.shared.entries.map(\.clientID))
+        XCTAssertTrue(AgentConnectRepair.stale(home: home, helper: helper, keys: keys, fileExists: { _ in true }).isEmpty)
         let log = read("argv.log")
         let again = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
         XCTAssertEqual(again, .init())
         XCTAssertEqual(read("argv.log"), log)
+
+        // It ends the old keys, except one that an agent wrote back.
+        try write(".codex/config.toml", codexSettings(old[2]))
+        await AgentConnectRepair.dropReplacedKeys(home: home, before: .distantPast)
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old[0]), "not in the launch that replaced it")
+        await AgentConnectRepair.dropReplacedKeys(home: home, before: .distantFuture)
+        XCTAssertEqual(old.map { AgentClientTokens.shared.entry(forToken: $0) != nil }, [false, false, true, false, false, false])
+        let third = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(third, .init(newKeys: [.codex]))
+        XCTAssertEqual(read(".codex/config.toml"), codexSettings(place))
+        XCTAssertEqual(AgentBridgeConsent.shared.allowedClients.count, 1, "and it still connects without asking")
+    }
+
+    /// (Review) What the person set in Aere's entry stays, and an entry Aere can't change that way isn't touched.
+    func testOnlyTheKeyChangesInAnEntry() async throws {
+        let old = try connectTheOldWay()
+        let connector = try connector()
+        let json = "{ // mine\n  \"mcpServers\": {\"aere\": {\"command\": \"\(helper)\", \"args\": [\"mcp\", \"-x\"], \"disabled\": true,\n"
+            + "    \"env\": {\"B\": \"2\", \"AERE_CLIENT_TOKEN\": \"\(old[4])\"}}}\r\n}"
+        try write(".gemini/config/mcp_config.json", json)
+        let claude = "{\"mcpServers\":{\"aere\":{\"command\":\"\(helper)\",\"args\":[\"mcp\"],\"env\":{\"AERE_CLIENT_TOKEN\":\"\(old[0])\",\"B\":\"2\"}}}}"
+        try write(".claude.json", claude)
+        let command = AgentConnectSkill.wrapper(helperPath: helper, token: old[3]).replacingOccurrences(of: "AERE_CLIENT", with: "export MINE=1\nAERE_CLIENT")
+        try write(".agents/skills/aere/aere", command)
+
+        let outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(outcome.newKeys, targets)
+        XCTAssertEqual(outcome.problems.count, 1)
+        XCTAssertTrue(outcome.problems.first?.hasPrefix("Claude Code key:") == true)
+        func place(_ target: AgentConnectTarget, _ via: String) -> String { AgentKeyFile.value(for: connector.keyFile(for: target, via: via)) }
+        XCTAssertEqual(read(".gemini/config/mcp_config.json"), json.replacingOccurrences(of: old[4], with: place(.antigravity, "mcp")))
+        XCTAssertEqual(read(".agents/skills/aere/aere"), command.replacingOccurrences(of: old[3], with: place(.codex, "cli")))
+        XCTAssertEqual(read(".claude.json"), claude)
+        XCTAssertNil(read("argv.log"))
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old[0]), "it goes on with the key it has")
+    }
+
+    /// (Review) `claude` takes the old entry out before it adds the new one.
+    func testClaudeCodeNeverStaysWithoutItsEntry() async throws {
+        let old = try connectTheOldWay()
+        let connector = try connector()
+        let id = AgentClientTokens.clientID(forToken: old[0])
+        AgentBridgeConsent.shared.remember(clientID: id, displayName: "Claude Code")
+        func isConnected() async -> Bool { await connector.targets().first { $0.target == .claudeCode }?.isConnected == true }
+        try write("../failures", "xx")
+        var outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(outcome.problems.count, 1)
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old[0]))
+        var isThere = await isConnected()
+        XCTAssertFalse(isThere)
+
+        // One failure is tried again, and the next launch adds what is missing.
+        try write("../failures", "")
+        outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(outcome, .init(newKeys: [.claudeCode]))
+        isThere = await isConnected()
+        XCTAssertTrue(isThere)
+        XCTAssertFalse(AgentConnector.claudeLostItsEntry)
+        XCTAssertEqual(AgentBridgeConsent.shared.allowedClients.count, 1, "it still connects without asking")
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old[0]), "nor is one that is open cut off")
+
+        // An entry the person took out themselves stays out.
+        try write(".claude.json", "{}")
+        outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(outcome, .init())
+
+        // One failure is only tried again.
+        try write(".claude.json", "{\"mcpServers\":{\"aere\":{\"command\":\"other\"}}}")
+        try write("../failures", "x")
+        try await connector.apply(try await connector.preview(.claudeCode))
+        isThere = await isConnected()
+        XCTAssertTrue(isThere)
+    }
+
+    /// (Review) A key file that is gone, a link or readable by others, and a key Aere forgot.
+    func testALostKeyComesBackAtLaunch() async throws {
+        let connector = try connector()
+        for target in targets { _ = try await AgentConnectFlow.connect(target, using: connector) }
+        let settings = [".claude.json", ".codex/config.toml", ".gemini/config/mcp_config.json", ".agents/skills/aere/aere"]
+        let before = settings.map(read)
+        let files = targets.flatMap { target in ["mcp", "cli"].map { connector.keyFile(for: target, via: $0) } }
+        try FileManager.default.removeItem(at: files[0])
+        try FileManager.default.removeItem(at: files[2])
+        try FileManager.default.createSymbolicLink(at: files[2], withDestinationURL: home.appendingPathComponent("elsewhere"))
+        try FileManager.default.removeItem(at: files[3])
+        try Data("nothing".utf8).write(to: files[4])
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: files[4].path)
+        let hasSkill = await connector.hasSkill(for: .codex)
+        XCTAssertFalse(hasSkill)
+
+        let outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(outcome, .init(newKeys: targets))
+        XCTAssertEqual(settings.map(read), before)
+        for file in files {
+            XCTAssertNotNil(AgentClientTokens.shared.entry(inSettings: AgentKeyFile.value(for: file)), file.path)
+            XCTAssertEqual(try mode(file), 0o600)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("elsewhere").path))
     }
 
     /// A disconnected agent, another copy's entry and a wrapper with another agent's key stay as they are.

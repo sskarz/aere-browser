@@ -6601,7 +6601,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Agent bridge, Connect
 - **Symptom:** Twice in one day a key that lets an agent use Aere was printed into an agent's log: once while comparing `~/.claude.json` with a copy, once by opening the skill's `aere` command.
 - **Root Cause:** Connect wrote the key itself into the agents' settings files and skills. Agents open those files all the time, and whatever they read stands in their log.
-- **Files / Symbols:** `AgentKeyFile`, `AgentConnector.keyFile(for:via:)`, `keeping(_:in:while:)`, `AgentConnectRepair`, `HelperSocket.takeClientToken`.
-- **Fix / Mitigation:** The key is alone in a file of Aere's own; settings and skills hold only its path. Keys from before are replaced at launch, so a printed one stops working (m18-agent-bridge.md, "Keys in files of their own").
+- **Files / Symbols:** `AgentKeyFile`, `AgentConnector.keyFile(for:via:)`, `renewKey(for:)`, `renewSkillKey(for:)`, `AgentConnectRepair`, `HelperSocket.takeClientToken`.
+- **Fix / Mitigation:** The key is alone in a file of Aere's own; settings and skills hold only its path. Keys from before are replaced at launch, so a printed one stops working, at the latest at the launch after (m18-agent-bridge.md, "Keys in files of their own").
 - **Verification:** `AgentKeyFileUnitTests`, `testAKeyInAFileIsTheAgentsKey`.
-- **Lesson:** "Never print this file" is a rule someone forgets. Keep the secret out of files that people and agents read for other reasons.
+- **Lesson:** "Never print this file" is a rule someone forgets. Keep the secret out of files that people and agents read for other reasons. And a change nobody pressed for must change only what it is about: the first version wrote whole entries again, which would have dropped a person's own settings and cut off open agents.

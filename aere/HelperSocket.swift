@@ -20,10 +20,14 @@ nonisolated enum HelperEnvironment {
 
     /// Reads `AERE_CLIENT_TOKEN` (the key, or "file:" and where it is, `AgentKeyFile`) and removes it from this process's
     /// environment (a launcher or anything else this helper starts never sees it). Never printed. A key file that can't be
-    /// read is no key: Aere then asks the person.
+    /// read is no key: Aere then asks the person, and this says why.
     static func takeClientToken() {
         if let value = getenv("AERE_CLIENT_TOKEN") {
-            let token = AgentKeyFile.key(from: String(cString: value)) ?? ""
+            let setting = String(cString: value)
+            let token = AgentKeyFile.key(from: setting) ?? ""
+            if token.isEmpty, AgentKeyFile.path(in: setting) != nil {
+                fputs("aere: this agent's key can't be read. Connect the agent again in Aere, Settings > AI Agents.\n", stderr)
+            }
             clientToken = token.isEmpty ? nil : String(token.prefix(200))
         }
         unsetenv("AERE_CLIENT_TOKEN")

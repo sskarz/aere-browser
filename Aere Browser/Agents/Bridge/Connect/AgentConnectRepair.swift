@@ -17,9 +17,11 @@
 //     in ~/Applications) and entries that aren't Aere's own (`…/X.app/Contents/Helpers/aere`) are left alone.
 //
 //  (2026-12-24) The same launch step moves this app's own keys out of agents' settings: an entry or wrapper that still holds
-//  its key gets a new one in a file (`AgentKeyFile`). The old key, which may have been printed somewhere, stops working.
+//  its key gets a new one in a file (`AgentKeyFile`); nothing else in it changes. The old key, which may have been printed
+//  somewhere, stops working: a wrapper's at once, an entry's at the launch after (an agent that is open still uses it).
 //
 
+import AereAgentKit
 import Foundation
 import OSLog
 
@@ -116,39 +118,46 @@ enum AgentConnectRepair {
         var skills: [AgentConnectTarget] = []
         /// (Lean agent tools) Of `skills`, those listed only for an older text (their wrapper's helper is fine).
         var outdatedTexts: [AgentConnectTarget] = []
-        /// Entries and wrappers that run this app's helper and hold their key themselves.
-        var entriesWithKey: [AgentConnectTarget] = []
-        var skillsWithKey: [AgentConnectTarget] = []
-        var isEmpty: Bool { entries.isEmpty && skills.isEmpty && entriesWithKey.isEmpty && skillsWithKey.isEmpty }
+        /// Entries and wrappers that run this app's helper and need another key (`AgentConnector.renewKey`): they hold it
+        /// themselves, or its file is gone.
+        var entryKeys: [AgentConnectTarget] = []
+        var skillKeys: [AgentConnectTarget] = []
+        var isEmpty: Bool { entries.isEmpty && skills.isEmpty && entryKeys.isEmpty && skillKeys.isEmpty }
     }
 
     struct Outcome: Equatable, Sendable {
         var repaired: [AgentConnectTarget] = []
         var skills: [AgentConnectTarget] = []
         var problems: [String] = []
-        /// Agents whose key went from their settings (or their skill's command) into a file.
-        var movedKeys: [AgentConnectTarget] = []
+        /// Agents that got a new key in a file, for their entry or their skill's command.
+        var newKeys: [AgentConnectTarget] = []
     }
 
     /// Repairs run this launch (each launch tries once).
     private(set) static var ranThisLaunch = false
     private(set) static var lastOutcome: Outcome?
 
-    /// Reads what each listed agent runs for `aere` under `home`. Never writes.
-    nonisolated static func stale(home: URL, helper: String,
+    /// Reads what each listed agent runs for `aere` under `home`. Never writes. `keys`: the client ids Aere knows.
+    nonisolated static func stale(home: URL, helper: String, keys: Set<String> = [],
                                   fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> Stale {
         var result = Stale()
+        func needsKey(_ value: String?, _ target: AgentConnectTarget, _ via: String) -> Bool {
+            guard let value else { return false }
+            let isKnown = AgentClientTokens.clientID(inSettings: value).map(keys.contains) == true
+            if AgentClientTokens.validated(value) != nil { return isKnown }
+            return !isKnown && value == AgentKeyFile.value(for: AgentConnector.keyFile(for: target, via: via, home: home))
+        }
         for target in AgentConnectTarget.allCases {
             let entry = entry(target, home: home)
             if let command = entry?.command, command != helper,
                AgentConnectPlacement.isStaleHelper(command, fileExists: fileExists) {
                 result.entries.append(target)
-            } else if entry?.command == helper, AgentClientTokens.validated(entry?.token) != nil {
-                result.entriesWithKey.append(target)
+            } else if entry?.command == helper, needsKey(entry?.token, target, "mcp") {
+                result.entryKeys.append(target)
             }
             if let folder = AgentConnector.skillFolder(for: target).map({ home.appendingPathComponent($0, isDirectory: true) }),
-               wrapperCommand(folder) == helper, AgentClientTokens.validated(AgentConnector.wrapperToken(folder)) != nil {
-                result.skillsWithKey.append(target)
+               wrapperCommand(folder) == helper, needsKey(AgentConnector.wrapperToken(folder), target, "cli") {
+                result.skillKeys.append(target)
             }
             if let folder = AgentConnector.skillFolder(for: target),
                let command = wrapperCommand(home.appendingPathComponent(folder, isDirectory: true)), command != helper,
@@ -167,22 +176,34 @@ enum AgentConnectRepair {
     /// The command of `target`'s `aere` entry, if it has one.
     nonisolated static func entryCommand(_ target: AgentConnectTarget, home: URL) -> String? { entry(target, home: home)?.command }
 
-    /// The command of `target`'s `aere` entry and what it has as its key.
-    private nonisolated static func entry(_ target: AgentConnectTarget, home: URL) -> (command: String?, token: String?)? {
-        switch target {
-        case .claudeCode:
-            guard let data = try? AgentConnectFiles.read(home.appendingPathComponent(".claude.json")),
-                  let scan = try? AgentConnectJSON.scan(data) else { return nil }
-            return (try? AgentConnectJSON.existingEntry(in: scan)).map { ($0.command, $0.token) }
-        case .codex:
-            guard let file = AgentConnector.file(for: target, home: home), let data = try? AgentConnectFiles.read(file),
-                  let text = AgentConnectTOML.text(of: data)?.text else { return nil }
-            return AgentConnectTOML.entry(in: AgentConnectTOML.Document(text)).map { ($0.command, $0.token) }
-        case .geminiCLI, .antigravity:
-            guard let file = AgentConnector.file(for: target, home: home), let data = try? AgentConnectFiles.read(file),
-                  let scan = try? AgentConnectJSON.scan(data) else { return nil }
-            return (try? AgentConnectJSON.existingEntry(in: scan)).map { ($0.command, $0.token) }
+    /// An agent's `aere` entry.
+    struct FoundEntry: Sendable {
+        var command: String?
+        var args: [String]?
+        /// What it has as its key.
+        var token: String?
+        /// (JSON) Nothing in it but what Aere puts there.
+        var isAsAereWroteIt = true
+    }
+
+    nonisolated static func entry(_ target: AgentConnectTarget, home: URL) -> FoundEntry? {
+        let file = target == .claudeCode ? home.appendingPathComponent(".claude.json") : AgentConnector.file(for: target, home: home)
+        return file.flatMap { try? AgentConnectFiles.read($0) }.flatMap { entry(target, in: $0) }
+    }
+
+    nonisolated static func entry(_ target: AgentConnectTarget, in data: Data) -> FoundEntry? {
+        if target == .codex {
+            guard let text = AgentConnectTOML.text(of: data)?.text,
+                  let found = AgentConnectTOML.entry(in: AgentConnectTOML.Document(text)) else { return nil }
+            return FoundEntry(command: found.command, args: found.args, token: found.token)
         }
+        guard let scan = try? AgentConnectJSON.scan(data), let found = try? AgentConnectJSON.existingEntry(in: scan) else { return nil }
+        let members = (try? JSONSerialization.jsonObject(with: Data(found.raw.utf8))) as? [String: Any]
+        let isAsWritten = members.map { all in
+            Set(all.keys).isSubset(of: ["type", "command", "args", "env"]) && found.args == ["mcp"]
+                && (all["env"] as? [String: Any]).map { Set($0.keys) == [AgentClientTokens.environmentName] } == true
+        } ?? false
+        return FoundEntry(command: found.command, args: found.args, token: found.token, isAsAereWroteIt: isAsWritten)
     }
 
     /// Whether the folder's `aere` skill is one an older Aere wrote, word for word (one the person edited is theirs and
@@ -213,7 +234,9 @@ enum AgentConnectRepair {
         let home = connector.home
         let helper = connector.helperPath
         // (Review) The files (~/.claude.json can be megabytes) are read off the main actor.
-        let found = await staleOffMain(home: home, helper: helper, fileExists: fileExists)
+        let keys = Set(AgentClientTokens.shared.entries.map(\.clientID))
+        var found = await staleOffMain(home: home, helper: helper, keys: keys, fileExists: fileExists)
+        if AgentConnector.claudeLostItsEntry, !found.entryKeys.contains(.claudeCode) { found.entryKeys.append(.claudeCode) }
         var outcome = Outcome()
         guard !found.isEmpty else { return outcome }
         for target in found.entries {
@@ -232,7 +255,7 @@ enum AgentConnectRepair {
             }
         }
         // A wrapper whose entry was fine (or was just repaired, which wrote a new skill too) is replaced on its own.
-        let stillStale = found.skills.isEmpty ? [] : await staleOffMain(home: home, helper: helper, fileExists: fileExists).skills
+        let stillStale = found.skills.isEmpty ? [] : await staleOffMain(home: home, helper: helper, keys: keys, fileExists: fileExists).skills
         for target in stillStale where found.skills.contains(target) {
             guard shouldContinue() else { return outcome }
             guard !AgentConnectFlow.disconnected.contains(target) else { continue }
@@ -249,34 +272,38 @@ enum AgentConnectRepair {
                 outcome.problems.append("\(target.displayName) skill: \(AgentConnectFlow.describe(error))")
             }
         }
-        // Keys that agents' settings still hold. Only the key moves: nothing else is connected, added or written again.
-        for target in AgentConnectTarget.allCases where found.entriesWithKey.contains(target) || found.skillsWithKey.contains(target) {
-            guard shouldContinue() else { return outcome }
-            guard !AgentConnectFlow.disconnected.contains(target) else { continue }
-            do {
-                var moved = false
-                if found.entriesWithKey.contains(target) {
-                    let preview = try await connector.preview(target)
-                    guard !AgentConnectFlow.disconnected.contains(target) else { continue }
-                    if !preview.isAlreadyConnected {
-                        try await connector.apply(preview)
-                        moved = true
-                    }
-                }
-                if found.skillsWithKey.contains(target), try await connector.moveSkillKey(for: target) { moved = true }
-                if moved { outcome.movedKeys.append(target) }
-            } catch {
+        for target in AgentConnectTarget.allCases {
+            let renewals = [found.entryKeys.contains(target) ? connector.renewKey : nil,
+                            found.skillKeys.contains(target) ? connector.renewSkillKey : nil].compactMap(\.self)
+            for renew in renewals {
+                guard shouldContinue() else { return outcome }
                 guard !AgentConnectFlow.disconnected.contains(target) else { continue }
-                outcome.problems.append("\(target.displayName) key: \(AgentConnectFlow.describe(error))")
+                do {
+                    if try await renew(target), !outcome.newKeys.contains(target) { outcome.newKeys.append(target) }
+                } catch {
+                    guard !AgentConnectFlow.disconnected.contains(target) else { continue }
+                    outcome.problems.append("\(target.displayName) key: \(AgentConnectFlow.describe(error))")
+                }
             }
         }
         return outcome
     }
 
     @concurrent
-    private nonisolated static func staleOffMain(home: URL, helper: String,
+    private nonisolated static func staleOffMain(home: URL, helper: String, keys: Set<String>,
                                                  fileExists: @escaping @Sendable (String) -> Bool) async -> Stale {
-        stale(home: home, helper: helper, fileExists: fileExists)
+        stale(home: home, helper: helper, keys: keys, fileExists: fileExists)
+    }
+
+    /// Ends the entries' old keys an earlier launch replaced, except one that an agent's settings hold (it wrote them back).
+    static func dropReplacedKeys(home: URL, before date: Date) async {
+        guard AgentClientTokens.shared.entries.contains(where: { $0.replacedAt.map { $0 < date } == true }) else { return }
+        AgentClientTokens.shared.dropReplaced(before: date, inUse: await keysInSettings(home: home))
+    }
+
+    @concurrent
+    private nonisolated static func keysInSettings(home: URL) async -> Set<String> {
+        Set(AgentConnectTarget.allCases.compactMap { entry($0, home: home)?.token.flatMap(AgentClientTokens.clientID(inSettings:)) })
     }
 
     /// Whether a launch repair may run now: the Release app from a lasting place, Agents on, and (review) the person's
@@ -285,19 +312,28 @@ enum AgentConnectRepair {
         AgentConnectPolicy.current.mayRepairAtLaunch && AereSettings.shared.agentsEnabled && AgentConnectFlow.autoConnect
     }
 
+    private static let launched = Date()
+
     /// Once per launch, with Agents on, in the Release app from a lasting place: repair what a deleted copy left behind.
     static func runAtLaunchIfNeeded() {
-        guard !ranThisLaunch, mayRunAtLaunch, let connector = AgentServices.shared.connectors as? AgentConnector else { return }
+        guard !ranThisLaunch, let connector = AgentServices.shared.connectors as? AgentConnector else { return }
+        let launched = self.launched
+        guard mayRunAtLaunch else {
+            // (Also with "Connect agents automatically" off: this writes nothing of the agents'.)
+            if AgentConnectPolicy.current.mayRepairAtLaunch { Task { await dropReplacedKeys(home: connector.home, before: launched) } }
+            return
+        }
         ranThisLaunch = true
         Task { @MainActor in
             let outcome = await repair(using: connector, shouldContinue: {
                 mayRunAtLaunch && AgentServices.shared.connectors === connector
             })
             lastOutcome = outcome
+            await dropReplacedKeys(home: connector.home, before: launched)
             if outcome != Outcome() {
                 let names = (outcome.repaired + outcome.skills).map(\.rawValue).joined(separator: ", ")
-                let moved = outcome.movedKeys.map(\.rawValue).joined(separator: ", ")
-                log.notice("repaired agent connections: [\(names, privacy: .public)] keys moved: [\(moved, privacy: .public)] problems: \(outcome.problems.count)")
+                let renewed = outcome.newKeys.map(\.rawValue).joined(separator: ", ")
+                log.notice("repaired agent connections: [\(names, privacy: .public)] new keys: [\(renewed, privacy: .public)] problems: \(outcome.problems.count)")
                 for problem in outcome.problems { log.error("repair: \(problem, privacy: .public)") }
             }
         }
