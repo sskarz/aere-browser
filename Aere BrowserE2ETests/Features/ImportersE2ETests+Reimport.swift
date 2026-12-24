@@ -135,6 +135,8 @@ extension ImportersE2ETests {
         let koala = try XCTUnwrap(pins.first { $0.title == "Koala Paper" }), emu = try XCTUnwrap(pins.first { $0.title == "Emu Paper" })
         for item in [koala, emu] { try XCTUnwrap(workspace.tab(for: item)).state.title = "The page's title" }
         XCTAssertEqual([koala, emu].map(\.displayTitle), ["Koala Paper", "The page's title"])
+        let root = try XCTUnwrap(TabTitleCenter.center(for: workspace).storageRoot)
+        XCTAssertEqual(TabTitleFile.read(root: root, profile: profileID).mapValues(\.title), [koala.id: "Koala Paper"], "saved before any window opens")
 
         workspace.remove(workspace.favorites(for: profileID).filter { $0.title == "Lyrebird" })
         let second = await importOnce(controller, browser: .arc, in: window)

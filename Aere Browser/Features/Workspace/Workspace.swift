@@ -3218,12 +3218,16 @@ final class Workspace {
     }
 
     /// (Arc import 2026-12-24) Tabs the person had named in the other browser get those names as Rename Tab… gives them, so
-    /// the page's own title doesn't take over once it loads.
+    /// the page's own title doesn't take over once it loads. Written at once: during the setup no window has loaded the
+    /// names yet, and names still waiting would be lost if the person quits before one opens.
     private func nameImported(_ names: [UUID: String]) {
+        guard !names.isEmpty else { return }
+        let center = TabTitleCenter.center(for: self)
         for (id, title) in names {
             let name = TabTitleFile.tabName(title)
-            if !name.isEmpty { TabTitleCenter.center(for: self).setName(name, of: id) }
+            if !name.isEmpty { center.setName(name, of: id) }
         }
+        center.flush()
     }
 
     /// (K4) Where an imported Space came from: the browser and the Space's name there.
