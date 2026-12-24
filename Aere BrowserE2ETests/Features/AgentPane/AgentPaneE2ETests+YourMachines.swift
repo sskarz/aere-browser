@@ -1579,7 +1579,10 @@ extension AgentPaneE2ETests {
 
         for chat in [coordinator, thread] {
             let key = chat.projectKey
-            var row: RemoteThread? { phone.projects.last?.projects.first { $0.id == space }?.chats.first { $0.id == key } }
+            var row: RemoteThread? {
+                guard let project = phone.projects.last?.projects.first(where: { $0.id == space }) else { return nil }
+                return project.coordinator?.id == key ? project.coordinator : project.threads.first { $0.id == key }
+            }
             _ = await waitUntil(timeout: 5) { row?.group == "idle" }
             XCTAssertEqual(row?.group, "idle")
 
