@@ -40,7 +40,8 @@ public nonisolated enum PhonePageRules {
         }
         // (Only what is behind the colon: a number or address to check, never a whole hidden text.)
         let who = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased()) ? PageText.singleLine(String(url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }).removingPercentEncoding ?? "", limit: 60) : ""
-        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to use \(who).")
+        let does = app == "Phone" ? "call" : "write to"
+        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to \(does) \(who).")
     }
 
     // MARK: Signing in the old way
