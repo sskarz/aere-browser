@@ -28,7 +28,7 @@ struct PageScreen: View {
                     // (A bar of its own for each page: after another tab, VoiceOver was told that the address is as wide as the whole bar.)
                     if let page = model.page { PageBar(page: page).id(page.id) }
                 }
-                .padding(.bottom, room.belowBar - space.safeAreaInsets.bottom)
+                .offset(y: space.safeAreaInsets.bottom - room.belowBar)
                 // The page may run across the bend of a half open phone, but nothing to press stands in it.
                 .padding(.leading, bend?.maxX ?? 0)
                 .motion(value: model.note)

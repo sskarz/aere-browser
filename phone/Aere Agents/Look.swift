@@ -98,13 +98,17 @@ struct FloatingBar<Content: View>: View {
     @Environment(\.homeRoom) private var room
 
     var body: some View {
+        // From where iOS wants it to end: down into the room for the line that leads home.
+        let down = isWriting ? -8 : room - (isInList ? Floating.below(room) : Floating.belowBar(room))
         HStack(alignment: .bottom, spacing: 0) { content }
             .frame(minHeight: Floating.height)
             .floating()
             .frame(maxWidth: Floating.widest)
             .padding(.horizontal, 14)
             .padding(.top, 6)
-            .padding(.bottom, isWriting ? 8 : (isInList ? Floating.below(room) : Floating.belowBar(room)) - room)
+            // A view can't give away more height than it has: the rest of the way it is only drawn lower.
+            .padding(.bottom, -min(down, Floating.height))
+            .offset(y: max(0, down - Floating.height))
             .frame(maxWidth: .infinity)
     }
 }
