@@ -29,7 +29,7 @@ final class BugReportUnitTests: AereUnitTestCase {
             ("at /Users/jane/Library/Caches/x", "at <path>"),
             ("/Volumes/Jane Disk/Tax Return 2026.pdf", "<path>"),
             ("file /Users/jane/Desktop/notes.txt, then it closed", "file <path>, then it closed"),
-            ("see /Users/jane/a b.txt. Then more", "see <path>. Then more"),
+            ("see /Users/jane/a b.txt, then more", "see <path>, then more"),
             ("open '/var/folders/ab/cd/T/x.txt' failed", "open '<path>' failed"),
             ("loading www.mybank.com failed", "loading <host> failed"),
             ("mail.my-clinic.org.uk was slow", "<host> was slow"),
@@ -43,6 +43,88 @@ final class BugReportUnitTests: AereUnitTestCase {
         ]
         let plain = BugReportScrubber(ownNames: [])
         for (input, expected) in cases { XCTAssertEqual(plain.scrub(input), expected, input) }
+    }
+
+    /// File names in quotes, paths with apostrophes, brackets and spaces, other path shapes, more secret shapes and odd
+    /// addresses. The same table as the relay's (report.test.mjs, "scrub takes out file names…"): keep the two in step.
+    func testScrubberTakesOutHarderPersonalData() {
+        let cases = [
+            ("Error Domain=NSCocoaErrorDomain Code=260 \"The file “Jane Doe Tax 2025.pdf” couldn’t be opened.\" UserInfo={NSFilePath=/Users/jdoe/Documents/Jane's Taxes/2025.pdf, NSUnderlyingError=0x600}",
+             "Error Domain=NSCocoaErrorDomain Code=260 \"The file “<file>” couldn’t be opened.\" UserInfo={NSFilePath=<path>, NSUnderlyingError=0x600}"),
+            ("The folder “Jane Stuff” is gone",
+             "The folder “<file>” is gone"),
+            ("saved “Acme Plan.key” here",
+             "saved “<file>” here"),
+            ("copy /Users/jdoe/Clients (Acme Corp)/contract.pdf failed",
+             "copy <path>"),
+            ("at /Users/jdoe/Desktop/Report. Final.pdf now",
+             "at <path>"),
+            ("open /Users/jdoe/Jane's Taxes/x.pdf",
+             "open <path>"),
+            ("typed /users/jdoe/notes.txt",
+             "typed <path>"),
+            ("in ~/Documents/Jane Taxes/x.pdf",
+             "in <path>"),
+            ("disk /Volumes/Jane Backup/x.dmg",
+             "disk <path>"),
+            ("tmp /private/tmp/jdoe-x/y",
+             "tmp <path>"),
+            ("tmp /private/var/db/jdoe/y",
+             "tmp <path>"),
+            ("load file:%2FUsers%2Fjdoe%2FDocuments%2Fx.pdf failed",
+             "load file:<path> failed"),
+            ("(see /Users/jdoe/x.txt) then",
+             "(see <path>) then"),
+            ("end /Users/jdoe/x.txt.",
+             "end <path>."),
+            ("Authorization: Bearer abcdef0123456789xyz",
+             "Authorization: <secret>"),
+            ("stripe sk_live_abcdefghijklmnop1234",
+             "stripe <secret>"),
+            ("stripe sk_test_abcdefghijklmnop1234",
+             "stripe <secret>"),
+            ("google AIzaSyA1234567890abcdefghijklmnopqrstuv",
+             "google <secret>"),
+            ("gitlab glpat-abcdefghij0123456789",
+             "gitlab <secret>"),
+            ("npm npm_abcdefghijklmnopqrstuvwxyz0123456789",
+             "npm <secret>"),
+            ("github gho_abcdefghijklmnopqrstuvwxyz0123",
+             "github <secret>"),
+            ("github github_pat_11ABCDEFG0123456789_abcdefghij",
+             "github <secret>"),
+            ("slack xoxb-1234-5678-abcdefgh and xoxp-1234-5678-abcdefgh",
+             "slack <secret> and <secret>"),
+            ("q password=hunter2&x=1 token=abc123 secret=zzz",
+             "q password=<secret>&x=1 token=<secret> secret=<secret>"),
+            ("contact mailto:jdoe@x",
+             "contact <email>"),
+            ("jdoe＠example.com wrote",
+             "<email> wrote"),
+            ("jürgen@beispiel.at",
+             "<email>"),
+            ("from jürgen@<host> today",
+             "from <email> today"),
+            ("mail first_last@example.com now",
+             "mail <email> now"),
+            ("NSLocalizedDescriptionKey=Something stays",
+             "NSLocalizedDescriptionKey=Something stays"),
+        ]
+        let plain = BugReportScrubber(ownNames: [])
+        for (input, expected) in cases { XCTAssertEqual(plain.scrub(input), expected, input) }
+    }
+
+    /// Hostile text can't make cleaning slow: it is cut to the field's size first, and no rule backtracks for long.
+    func testScrubberStaysQuickOnHostileText() {
+        let plain = BugReportScrubber(ownNames: [])
+        for unit in ["a-", "a.", "a@", "A1a-", "/Users/", "“a", ", /", "a'", "%2FUsers%2F"] {
+            let text = String(repeating: unit, count: 62 * 1024 / unit.count)
+            let start = Date()
+            let cleaned = plain.scrub(text, limit: BugReport.mostDescription)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 0.5, unit)
+            XCTAssertLessThanOrEqual(cleaned.count, BugReport.mostDescription + 1, unit)
+            XCTAssertTrue(cleaned.hasSuffix("…"), "The cut is marked: \(unit)")
+        }
     }
 
     func testScrubberTakesOutThisMacsNamesAsWholeWords() {
@@ -223,6 +305,44 @@ final class BugReportUnitTests: AereUnitTestCase {
         XCTAssertLessThan(long?.absoluteString.count ?? .max, 8_000, "Under GitHub's address limit")
         let encoded = BugReportSender.newIssueURL(title: "t", body: String(repeating: "<é> ", count: 5_000))
         XCTAssertLessThan(encoded?.absoluteString.count ?? .max, 8_000, "Still under it when every character is percent-encoded")
+    }
+
+    /// The relay's answer: a new issue, a repeat added to an open one, or a repeat only counted because that issue had
+    /// many reports today, and the card says which, honestly. An older relay that doesn't say "added" counts as added.
+    func testTheRelaysAnswerSaysWhetherTheReportWasAdded() throws {
+        func filed(_ json: String, status: Int = 200) throws -> BugReportSender.Filed {
+            try XCTUnwrap(try? BugReportSender.result(of: Data(json.utf8), status: status).get(), json)
+        }
+        let issue = "https://github.com/sskarz/aere-browser/issues"
+        let new = try filed(#"{"ok":true,"number":300,"url":"\#(issue)/300","repeat":false,"added":true}"#, status: 201)
+        XCTAssertEqual(BugReportCard.sentMessage(new, kind: .crash), "Thanks! Your report is issue #300 on GitHub.")
+
+        let added = try filed(#"{"ok":true,"number":12,"url":"\#(issue)/12","repeat":true,"added":true}"#)
+        XCTAssertTrue(added.repeat && added.added)
+        XCTAssertEqual(BugReportCard.sentMessage(added, kind: .crash),
+                       "Thanks! Someone already reported this, so your report was added to issue #12.")
+
+        let counted = try filed(#"{"ok":true,"number":12,"url":"\#(issue)/12","repeat":true,"added":false}"#)
+        XCTAssertTrue(counted.repeat)
+        XCTAssertFalse(counted.added)
+        XCTAssertEqual(BugReportCard.sentMessage(counted, kind: .crash),
+                       "This crash was already reported as issue #12. Your note wasn't added because that issue got many reports today.")
+        XCTAssertEqual(BugReportCard.sentMessage(counted, kind: .problem),
+                       "This problem was already reported as issue #12. Your note wasn't added because that issue got many reports today.")
+
+        let older = try filed(#"{"ok":true,"number":12,"url":"\#(issue)/12","repeat":true}"#)
+        XCTAssertTrue(older.added, "A relay that doesn't say counts as added")
+
+        XCTAssertEqual(BugReportSender.result(of: Data(#"{"ok":false,"error":"busy"}"#.utf8), status: 429), .failure(.busy))
+        XCTAssertEqual(BugReportSender.result(of: Data(#"{"ok":false,"error":"busy"}"#.utf8), status: 429, retryAfter: 60),
+                       .failure(.busy))
+        // A cap that lasts past the minute (the relay's hour or day cap) says "later", not "in a minute".
+        let later = BugReportSender.result(of: Data(#"{"ok":false,"error":"later"}"#.utf8), status: 429, retryAfter: 3600)
+        XCTAssertEqual(later, .failure(.busyForLonger))
+        XCTAssertEqual(BugReportSender.Failure.busyForLonger.message, "Too many reports were sent today. Please try again later.")
+        XCTAssertEqual(BugReportSender.Failure.busy.message, "The bug reporter is busy. Try again in a minute.")
+        XCTAssertEqual(BugReportSender.result(of: Data(#"{"ok":true,"number":1,"url":"http://x.example/1"}"#.utf8), status: 201),
+                       .failure(.refused("status 201")), "Only an https issue address is opened")
     }
 
     func testAReportOfTheirOwnIsTitledByWhatTheyWrite() throws {

@@ -229,8 +229,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
     }
 
-    /// (PR MCP servers & skills) The agent's own command line program (`claude`, `codex`, `agy`, `opencode`) for "Tools &
-    /// skills", with the same full login environment its chats get. Nil when it isn't on this Mac.
+    /// (PR MCP servers & skills) The agent's own command line program (`claude`, `codex`, `agy`, `opencode`, `copilot`),
+    /// for "Tools & skills" (`AgentToolsServices.kinds`) and its own updater (`AgentUpdater`, Copilot too), with the
+    /// same full login environment its chats get. Nil when it isn't on this Mac.
     func toolsProgram(_ kind: AgentPaneAgentKind) async -> AgentToolsProgram? {
         let detection = await cachedDetection()
         let path: String? = switch kind {
