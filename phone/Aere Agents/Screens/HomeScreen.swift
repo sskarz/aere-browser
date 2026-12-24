@@ -123,7 +123,7 @@ private struct MacSection: View {
         if let trouble = link.troubleText {
             TroubleView(text: trouble) { link.wake() }.padding(.horizontal, 4)
             if let seen = link.mac.seen, !link.projects.isEmpty {
-                Text("This is how it looked \(seen, format: .relative(presentation: .named)). Agents there may still be working.").font(.subheadline).soft().padding(.horizontal, 12).padding(.vertical, 6)
+                Text("This is how it looked \(Date().timeIntervalSince(seen) < 60 ? "a moment ago" : seen.formatted(.relative(presentation: .named))).\(mayStillWork ? " Agents there may still be working." : "")").font(.subheadline).soft().padding(.horizontal, 12).padding(.vertical, 6)
             }
         }
         ForEach(link.projects) { project in
@@ -132,6 +132,14 @@ private struct MacSection: View {
         }
         .opacity(link.isFresh ? 1 : 0.7)
         if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 12) }
+    }
+
+    /// It can't be reached, which says nothing about its agents. Where Aere is closed, or answers itself, nothing is left to guess.
+    private var mayStillWork: Bool {
+        switch link.trouble {
+        case .unreachable, .lost, .unknownName, .tailscaleCheck, .remoteLoginOff: true
+        default: false
+        }
     }
 
     /// Its page is beside this list, on an open iPhone Duo. A question of one of its threads is marked in the rows above.

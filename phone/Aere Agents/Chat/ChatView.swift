@@ -21,26 +21,32 @@ struct ChatView: View {
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 15) {
-                if let trouble = link.troubleText { TroubleView(text: trouble) { link.wake() } }
-                if let chat {
-                    if let shown { entries(of: shown, chat) }
-                    else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
-                    else if link.trouble == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
-                } else if link.outgoing(project: project, chat: nil).isEmpty {
-                    Text("Write what you want done. The coordinator starts threads for it on \(link.name).").soft().padding(.top, 20)
+        // The box below stays with what is written there when the list is made anew.
+        ZStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 15) {
+                    if let chat {
+                        if let shown { entries(of: shown, chat) }
+                        else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
+                        else if link.trouble == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                    } else if link.outgoing(project: project, chat: nil).isEmpty {
+                        Text("Write what you want done. The coordinator starts threads for it on \(link.name).").soft().padding(.top, 20)
+                    }
+                    ForEach(link.outgoing(project: project, chat: chat)) { OutgoingView(link: link, message: $0) }
+                    // At the end: a chat opens at its newest line, and what is above that isn't on screen.
+                    if let trouble = link.troubleText { TroubleView(text: trouble) { link.wake() } }
                 }
-                ForEach(link.outgoing(project: project, chat: chat)) { OutgoingView(link: link, message: $0) }
+                // On a wide screen lines stay as long as they are good to read.
+                .frame(maxWidth: 700)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
             }
-            // On a wide screen lines stay as long as they are good to read.
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.top, for: .alignment)
+            // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page.
+            .id(shown == nil)
         }
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.top, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let closed = shown?.state.closed { FloatingBar { BackMark(); Text(closed).font(.subheadline).soft().padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) } }
@@ -104,6 +110,7 @@ private struct WriteBox: View {
     let send: (String) -> Void
     @State private var draft = ""
     @FocusState private var isWriting: Bool
+    @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.hidesBack) private var hidesBack
 
@@ -126,6 +133,8 @@ private struct WriteBox: View {
             .disabled(isEmpty)
             .accessibilityLabel("Send")
         }
+        // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
+        .onChange(of: app.path) { isWriting = false }
     }
 }
 
@@ -146,6 +155,11 @@ private struct Watching: ViewModifier {
             .onDisappear { isOnScreen = false; change(to: nil) }
             // The coordinator's chat is there once its first message arrived.
             .onChange(of: chat) { if isOnScreen { change(to: chat) } }
+            // Set up again with this page open: the new line hasn't been asked for it.
+            .onChange(of: ObjectIdentifier(link)) {
+                watched = nil
+                if isOnScreen { change(to: chat) }
+            }
     }
 
     private func change(to new: UUID?) {
