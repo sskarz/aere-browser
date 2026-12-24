@@ -691,7 +691,9 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         XCTAssertTrue(failed)
         XCTAssertEqual(tab.state.navigationFailure?.code, NSURLErrorNetworkConnectionLost)
         XCTAssertEqual(tab.state.navigationFailure?.title, "The connection was lost")
-        XCTAssertNotNil(driver.findView(identifier: "aere.navigationErrorRetryButton", in: window), "Try Again")
+        // The card is drawn after the state is set.
+        let hasRetry = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.navigationErrorRetryButton", in: window) != nil }
+        XCTAssertTrue(hasRetry, "Try Again")
         await saveComposedSnapshot(window: window, "pages-connection-lost")
 
         func failure(_ code: Int) -> NavigationFailure? {

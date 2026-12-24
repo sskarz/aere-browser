@@ -487,6 +487,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func tearDownWebView(closingPage: Bool = false) {
         // (Pages 2026-12-13) A sign-in sheet's challenge goes with its page (hibernation included).
         abandonHTTPAuth()
+        stopRequestedAt = nil
+        allowedLoadWaitsSince = nil
         privacyNavigation.reset()
         popupNotice = nil
         openOncePopup = nil
@@ -785,6 +787,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             load(failed)
         } else if let url = webView.url, PracticePage.isPractice(url, profileID: profile.id) {
             load(url)
+        } else if webView.url == nil, !webView.isLoading, let url = state.url ?? userInitiatedURL {
+            // The tab's first page was stopped before it arrived: WebKit has nothing to reload.
+            load(url)
         } else {
             webView.reload()
         }
@@ -797,11 +802,34 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (`docs/bugs-and-lessons.md` #96). Any new navigation from the user, or the load ending, forgets it.
     private var stopRequestedAt: Date?
 
+    /// When a main-frame load was allowed that hasn't started yet. WebKit still asks its network process, or starts a web
+    /// process, and a `stopLoading()` in that moment is lost for good: no start, no failure, `isLoading` stays true. So the
+    /// stop waits for the start (`docs/bugs-and-lessons.md` #2381).
+    private var allowedLoadWaitsSince: Date?
+
+    /// A load ended. It may be the page before, whose end is reported while the stopped load is still on its way.
+    private func forgetStopIfNothingLoads() {
+        guard webView?.isLoading != true else { return }
+        stopRequestedAt = nil
+        allowedLoadWaitsSince = nil
+    }
+
     func stopLoading() {
         abandonHTTPAuth()
         guard let webView else { return }
         stopRequestedAt = webView.isLoading ? Date() : nil
         privacyNavigation.userStopped()   // (Privacy QA #1163) ⌘. ends an HTTPS-First attempt: no fallback load afterwards
+        if let requested = stopRequestedAt, let allowed = allowedLoadWaitsSince, requested.timeIntervalSince(allowed) < 5 {
+            // `didStartProvisionalNavigation` stops it. Not every allowed load starts ("Stay" on "Leave this page?", a page that
+            // takes the navigation over), and then the stop is meant for what is still loading.
+            Task { [weak self, weak webView] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, let webView, self.webView === webView, self.stopRequestedAt == requested else { return }
+                self.allowedLoadWaitsSince = nil
+                webView.stopLoading()
+            }
+            return
+        }
         webView.stopLoading()
     }
 
@@ -1494,8 +1522,12 @@ extension WebKitTab: WKNavigationDelegate {
         restoreContinuesAfterCancel = false
         let restoreAware = restoreAwareDecisionHandler(navigationAction, originalHandler)
         let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
-        if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
+        // The page on screen, not `webView.url`: that is already the new address while a load of Aere's own is on its way.
+        if navigationAction.targetFrame?.isMainFrame == true,
+           Self.loadsNewDocument(navigationAction, current: webView.backForwardList.currentItem?.url) {
             decisionHandler = { [weak self] policy in
+                // A redirect belongs to a load that has started, and no other start follows.
+                self?.allowedLoadWaitsSince = policy == .allow && !AgentNavigationHooks.isRedirect(navigationAction) ? Date() : nil
                 if policy == .allow {
                     self?.mainFrameNavigationAllowedAt = Date()
                     self?.lastAllowedAddress = navigationAction.request.url
@@ -1709,11 +1741,11 @@ extension WebKitTab: WKNavigationDelegate {
             blockedNavigationCount += 1
             return decisionHandler(.cancel)
         }
-        // A link the user clicks after stopping is a new request, never the stopped one.
-        if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true,
-           navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted {
+        if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true {
             stopRequestedAt = nil
-            if Date().timeIntervalSince(requested) < 2 {
+            // A link the user clicks after stopping is a new request, never the stopped one.
+            if navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted,
+               Date().timeIntervalSince(requested) < 2 {
                 decisionHandler(.cancel)
                 syncState()
                 return
@@ -2090,6 +2122,10 @@ extension WebKitTab: WKNavigationDelegate {
         }
         state.navigationFailure = nil
         state.isCrashed = false
+        allowedLoadWaitsSince = nil
+        privacyNavigation.note("start")
+        // Stopped before it could start. What the user asked for since then has forgotten the stop.
+        if stopRequestedAt != nil { webView.stopLoading() }
         syncState()
     }
 
@@ -2151,7 +2187,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        stopRequestedAt = nil
+        forgetStopIfNothingLoads()
         syncState()
         if let restore = pendingScrollRestore {
             pendingScrollRestore = nil
@@ -2200,7 +2236,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     private func handleFailure(_ error: Error) {
-        stopRequestedAt = nil
+        forgetStopIfNothingLoads()
         syncState()
         if var failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
             if let why = RemotePages.shared.whyOff(failure.failingURL) { (failure.title, failure.message) = why }
@@ -2258,6 +2294,8 @@ extension WebKitTab: WKNavigationDelegate {
         // Only this tab's WebContent process died; the app and other tabs keep running. Show the crash
         // card instead of WebKit's silent auto-reload, so a page that crashes on load can't loop.
         cancelPendingPrompt(withItsPage: true)
+        stopRequestedAt = nil
+        allowedLoadWaitsSince = nil
         engine?.notifications?.tabDidLoseDocument(self)
         // (M12d) The crashed page's translation is gone; a reload starts in the original.
         documentSerial += 1
