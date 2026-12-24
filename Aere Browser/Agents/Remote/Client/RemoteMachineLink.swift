@@ -646,6 +646,7 @@ final class RemoteMachineLink {
 /// Which addresses take a connection to SSH's port right now, those that answered first in front.
 enum RemoteKnock {
     static func answering(_ addresses: [String], seconds: TimeInterval = 4) async -> [String] {
+        guard await RemoteDirectCenter.mayUseTheNetwork else { return [] }
         await withTaskGroup(of: String?.self) { group in
             for address in addresses { group.addTask { await answers(address, seconds: seconds) ? address : nil } }
             var found: [String] = []

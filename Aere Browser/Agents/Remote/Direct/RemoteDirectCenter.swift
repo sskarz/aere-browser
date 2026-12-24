@@ -74,7 +74,9 @@ final class RemoteDirectCenter {
     }
 
     /// Tests listen on no port and look at no real network: macOS would ask the person at that Mac about it, for each new build.
-    static var mayUseTheNetwork: Bool { !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) }
+    /// `--no-local-network` (Dev builds only): so for a play-test on a Mac somebody uses (`tools/playtest/pt`).
+    static let mayUseTheNetwork = !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting
+        || AereBuildIdentity.current.isDev && ProcessInfo.processInfo.arguments.contains("--no-local-network"))
 
     /// Called at launch, and whenever the page, the devices or the agents switch changed.
     func follow() {
