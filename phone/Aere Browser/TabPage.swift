@@ -370,6 +370,12 @@ final class TabPage: NSObject {
         problem = nil
     }
 
+    /// Nobody asked for it: what a form led to isn't sent again.
+    func reloadByItself() {
+        isRestoring = web.backForwardList.currentItem != nil
+        reload()
+    }
+
     /// Back from "didn't open" to the page that was there before.
     var hasPageBehindProblem: Bool { problem != nil && isDrawn }
     func leaveProblem() {
@@ -384,7 +390,7 @@ final class TabPage: NSObject {
         stopReading()
         guard hasCrashed else { return }
         hasCrashed = false
-        reload()
+        reloadByItself()
     }
 
     /// The tab is closed or its page isn't kept.
@@ -623,7 +629,7 @@ extension TabPage: WKNavigationDelegate {
         isDrawn = false
         // Once by itself. A page that ends again within a minute would go on doing so.
         if model?.page === self, UIApplication.shared.applicationState == .active {
-            if Date().timeIntervalSince(lastCrash) > 60 { reload() } else {
+            if Date().timeIntervalSince(lastCrash) > 60 { reloadByItself() } else {
                 failed = web.url ?? url
                 problem = .keepsStopping
             }

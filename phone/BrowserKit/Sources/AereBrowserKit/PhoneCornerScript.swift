@@ -62,6 +62,17 @@ public enum PhoneCornerScript {
         for (const [name, before] of Object.entries(changed.get(element) ?? {})) restore(element, name, before);
         changed.delete(element);
       }
+      /** How it is now, to come back to: what was done to it before stays. */
+      function moment(element) {
+        const before = changed.get(element), had = before && { ...before };
+        const now = Object.fromEntries(Object.keys(before ?? {}).map(name => [name, [element.style.getPropertyValue(name), element.style.getPropertyPriority(name)]]));
+        return () => {
+          undo(element);
+          if (!had) return;
+          for (const [name, value] of Object.entries(now)) restore(element, name, value);
+          changed.set(element, had);
+        };
+      }
       function undoAll() { for (const element of [...changed.keys()]) undo(element); }
 
       // MARK: Looking
@@ -213,15 +224,30 @@ public enum PhoneCornerScript {
         const isAtEdge = each => { const box = each.getBoundingClientRect(); return corner.isLeft ? box.left <= area.slack : box.right >= area.page - area.slack; };
         return color(corner.isLeft ? area.slack * 2 : area.page - area.slack * 2, y, each => !isAtEdge(each) || each.matches("input, select, textarea, button"));
       }
-      /** Lines that a height of its own cuts off, or lets run on over what is below. */
-      function outgrown(element) {
-        return [element, ...element.querySelectorAll("*")].filter(each => each.clientHeight > 0 && each.scrollHeight > each.clientHeight + 4 && !["auto", "scroll"].includes(getComputedStyle(each).overflowY));
+      /** What a height of its own cuts off, or lets run on over what is below: in this row, and in the header around it. */
+      function outgrown(element, area) {
+        const all = [element, ...element.querySelectorAll("*")];
+        for (let around = above(element); around && around !== document.body && around.getBoundingClientRect().height <= limit(area); around = above(around)) all.push(around);
+        return all.filter(each => each.clientHeight > 0 && each.scrollHeight > each.clientHeight + 4 && !["auto", "scroll"].includes(getComputedStyle(each).overflowY));
+      }
+      /** A text in it has more than one line. (Whole links that go to a second line are often hidden there on purpose.) */
+      function hasLines(element) {
+        const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange();
+        while (texts.nextNode()) {
+          if (!texts.currentNode.data.trim()) continue;
+          range.selectNodeContents(texts.currentNode);
+          const tops = [...range.getClientRects()].filter(box => box.width > 0).map(box => box.top);
+          if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > 6) return true;
+        }
+        return false;
       }
       const isSame = (one, other) => one === other || (!!one && !!other && one.every((part, i) => Math.abs(part - other[i]) < 14));
+      /** Its answer takes it back. Null: it didn't work, and all is as it was. */
       function pad(element, area) {
         const side = corner.isLeft ? "left" : "right", style = getComputedStyle(element), old = element.getBoundingClientRect();
-        const earlier = changed.get(element) && element.style.getPropertyValue(`padding-${side}`);
-        const crowded = crowding(element, area), shade = edgeColor(element, area), outgrew = outgrown(element);
+        const crowded = crowding(element, area), shade = edgeColor(element, area), outgrew = outgrown(element, area), steps = [];
+        const change = (each, values) => { steps.push(moment(each)); set(each, values); };
+        const back = () => { while (steps.length) steps.pop()(); };
         // What was moved beside the clock already stands there: this row ends before that.
         let edge = corner.isLeft ? area.right : area.left;
         for (const [mover, before] of changed) {
@@ -231,19 +257,20 @@ public enum PhoneCornerScript {
           edge = corner.isLeft ? Math.max(edge, box.right) : Math.min(edge, box.left);
         }
         const need = (corner.isLeft ? edge - old.left : old.right - edge) - parseFloat(style.getPropertyValue(`border-${side}-width`)) + area.slack;
-        if (need <= parseFloat(style.getPropertyValue(`padding-${side}`))) return false;
-        set(element, { [`padding-${side}`]: `${need}px` });
-        if (element.getBoundingClientRect().width > old.width + 1) set(element, { "box-sizing": "border-box", width: `${old.width}px`, "min-width": "0" });
-        // A line of text became two: its row gets higher with it.
-        const grown = outgrown(element).filter(each => !outgrew.includes(each) && !changed.get(each)?.height);
-        for (const each of grown) set(each, { height: "auto", "max-height": "none", "min-height": getComputedStyle(each).height });
+        if (need <= parseFloat(style.getPropertyValue(`padding-${side}`))) return null;
+        change(element, { [`padding-${side}`]: `${need}px` });
+        if (element.getBoundingClientRect().width > old.width + 1) change(element, { "box-sizing": "border-box", width: `${old.width}px`, "min-width": "0" });
+        // A line of text became two: its row gets higher with it, and then what is around that one.
+        for (let round = 0; round < 3; round++) {
+          const grown = outgrown(element, area).filter(each => !outgrew.includes(each) && !changed.get(each)?.height && hasLines(each));
+          if (!grown.length) break;
+          for (const each of grown) change(each, { height: "auto", "max-height": "none", "min-height": getComputedStyle(each).height });
+        }
         const box = element.getBoundingClientRect();
         if (Math.abs(box.width - old.width) <= 2 && box.height <= old.height * 1.5 + 24 && crowding(element, area) <= crowded && !isCut(element, area) &&
-            isSame(shade, edgeColor(element, area))) return true;
-        for (const each of grown) undo(each);
-        undo(element);
-        if (earlier) set(element, { [`padding-${side}`]: earlier });
-        return false;
+            isSame(shade, edgeColor(element, area))) return back;
+        back();
+        return null;
       }
       /** Its menu is as large as the screen now, and would be as large as itself once it is moved. */
       function holdsFixed(element) { return [...element.querySelectorAll("*")].some(each => getComputedStyle(each).position === "fixed"); }
@@ -273,11 +300,12 @@ public enum PhoneCornerScript {
           if (!other) return true;
           let around = above(other);
           while (around && around !== document.body && !around.contains(mover) && around.getBoundingClientRect().width < area.page * 0.6) around = above(around);
-          if (around && around !== document.body && !around.contains(mover) && pad(around, area)) { made.push(around); continue; }
+          const back = around && around !== document.body && !around.contains(mover) ? pad(around, area) : null;
+          if (back) { made.push(back); continue; }
           const box = other.getBoundingClientRect();
           if (made.length > 5 || changed.has(other) || other.closest("[style*=translate]") || box.left + way < 0 || box.right + way > area.page) return false;
           moveBy(other, way);
-          made.push(other);
+          made.push(() => undo(other));
           if (!clearWay(other, area, way, left, made)) return false;
         }
         return false;
@@ -299,12 +327,12 @@ public enum PhoneCornerScript {
           for (const beside of ways) if (!beside.mover.contains(mover) && beside.top < box.bottom && beside.bottom > box.top && Math.abs(beside.way) > Math.abs(way)) way = beside.way;
           if (box.left + way < 0 || box.right + way > area.page) continue;
           moveBy(mover, way);
-          const made = [mover];
+          const made = [() => undo(mover)];
           if (clearWay(mover, area, way, left, made)) {
             ways.push({ mover, top: box.top, bottom: box.bottom, way });
             return true;
           }
-          for (const each of made) undo(each);
+          while (made.length) made.pop()();
         }
         return false;
       }
@@ -358,7 +386,8 @@ public enum PhoneCornerScript {
               // Also when it doesn't help: something else around it is next.
               didMove = true;
               tried.get(thing).add(header);
-              if (pad(header, area) && things(area).includes(thing)) undo(header);
+              const back = pad(header, area);
+              if (back && things(area).includes(thing)) back();
               break;
             }
           }

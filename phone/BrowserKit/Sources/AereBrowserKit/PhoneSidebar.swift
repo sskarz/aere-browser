@@ -452,13 +452,30 @@ extension PhoneSidebar {
         return new
     }
 
-    /// What only this phone has of `old`: what is open in Today, and the folders that fill themselves. It comes to the Space on screen.
-    nonisolated mutating func bringLocal(of old: PhoneSidebar) {
+    /// What only this phone has of `old`: the sign-ins of its profiles, what is open in Today, and the folders that fill themselves. Tabs come to
+    /// the Space they were in, or to one with the same sign-ins. `names`: what things are called in iCloud, where that is another name.
+    nonisolated mutating func bringLocal(of old: PhoneSidebar, names: [String: String] = [:]) {
+        func isSame(_ kind: SyncKind, _ here: UUID, _ was: UUID) -> Bool { here == was || names[was.uuidString] == kind.recordName(here.uuidString) }
+        var profile: [UUID: UUID] = [:]
+        for was in old.profiles {
+            guard let index = profiles.firstIndex(where: { isSame(.profile, $0.id, was.id) }) ?? profiles.firstIndex(where: { $0.name.lowercased() == was.name.lowercased() }),
+                  !profile.values.contains(profiles[index].id) else { continue }
+            profile[was.id] = profiles[index].id
+            if !profiles.contains(where: { $0.website == was.website }) {
+                profiles[index] = PhoneProfile(id: profiles[index].id, name: profiles[index].name, website: was.website)
+            }
+        }
+        var space: [UUID: UUID] = [:]
+        for was in old.spaces {
+            let alike = spaces.filter { $0.profile == profile[was.profile] }
+            space[was.id] = (spaces.first { isSame(.space, $0.id, was.id) } ?? alike.first { $0.name.lowercased() == was.name.lowercased() } ?? alike.first)?.id
+        }
         let known = Set(items.map(\.id))
         for var item in old.items where (item.section == .today || old.isOfFeed(item)) && !known.contains(item.id) {
-            item.space = current
+            item.space = item.space.flatMap { space[$0] } ?? current
             items.append(item)
         }
+        if let shown = space[old.current] { go(to: shown) }
     }
 
     /// A folder that fills itself, or what is in one.

@@ -504,12 +504,14 @@ final class BrowserModel {
         let shown = pages.values.filter { $0.website == website }
         await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         forgetPlaces(of: website)
-        shown.forEach { $0.web.reload() }
+        shown.forEach { $0.reloadByItself() }
     }
 
     /// `urls`: nil is all of it. What is behind Back is History too, so it isn't kept: on a page that is ready it stays until that one is put to rest.
     func forgetHistory(_ urls: [URL]? = nil) {
         guard let profile = sidebar.profile(sidebar.space.profile) else { return }
+        // (Undo of a tab closed a moment ago would bring its Back list with it.)
+        dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
         forgetPlaces(of: profile.website)
     }

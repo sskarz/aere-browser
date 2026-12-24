@@ -236,6 +236,64 @@ struct Dice: RandomNumberGenerator {
         #expect(moved.browser.sidebar.isSound)
     }
 
+    /// What a Mac deleted while sync was off here goes, and nobody is told that their Macs get it.
+    @Test func whatAMacDeletedMeanwhileIsntOfferedToTheMacs() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud)
+        await phone.join()
+        await other.join()
+        await phone.browser.sync.turnOff()
+        let news = other.browser.sidebar.pinned(in: other.space("Everyday").id).first { $0.shownTitle == "News" }!
+        other.browser.change { sidebar in
+            sidebar.apply(SyncPlan(removals: [SyncPlan.Removal(kind: .item, id: news.id.uuidString),
+                                              SyncPlan.Removal(kind: .space, id: sidebar.spaces.first { $0.name == "Work" }!.id.uuidString)]))
+        }
+        await other.sync()
+        #expect(other.spaces == ["Everyday"] && other.pinned("Everyday") == ["Mail", "Trip"])
+        guard case .found = await phone.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(phone.browser.sync.own.isEmpty, "\(phone.browser.sync.own.words)")
+        // But a tab pinned there since is only here.
+        phone.browser.change { $0.go(to: phone.space("Work").id) }
+        phone.pin("Mine", "https://mine.example.com/")
+        guard case .found = await phone.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(phone.browser.sync.own.words == "1 pinned tab")
+        #expect(await phone.browser.sync.turnOn())
+        await phone.sync()
+        await other.sync()
+        await phone.sync()
+        #expect(phone.browser.sidebar.items.contains { $0.shownTitle == "Mine" }, "\(phone.spaces)")
+        #expect(other.browser.sidebar.items.contains { $0.shownTitle == "Mine" }, "\(other.spaces)")
+        #expect(!other.browser.sidebar.items.contains { $0.shownTitle == "News" || $0.shownTitle == "Board" }, "\(other.browser.sidebar.items.map(\.shownTitle))")
+    }
+
+    /// Without what is pinned here: every profile keeps its sign-ins, and an open tab stays with its own.
+    @Test func startingOverKeepsEveryProfilesSignIns() async {
+        let cloud = cloudWithAMac(), other = Device(cloud), phone = Device(cloud)
+        await other.join()
+        let job = UUID()
+        other.browser.change {
+            $0.putProfile(job, name: "Job")
+            $0.putSpace(PhoneSpace(id: UUID(), name: "Office", profile: job))
+        }
+        await other.sync()
+        await phone.join()
+        let website = phone.browser.sidebar.profile(phone.space("Office").profile)!.website, mine = phone.browser.sidebar.profile(phone.space("Everyday").profile)!.website
+        phone.browser.change {
+            $0.go(to: phone.space("Office").id)
+            _ = $0.open(URL(string: "https://desk.example.com"), title: "Desk")
+        }
+        phone.browser.change { $0.go(to: phone.space("Everyday").id) }
+        await phone.sync()
+        await phone.browser.sync.turnOff()
+        _ = await phone.browser.sync.look()
+        #expect(await phone.browser.sync.turnOn(keepsOwn: false))
+        await phone.sync()
+        #expect(phone.browser.sidebar.profile(phone.space("Office").profile)?.website == website)
+        #expect(phone.browser.sidebar.profile(phone.space("Everyday").profile)?.website == mine)
+        #expect(phone.browser.sidebar.today(in: phone.space("Office").id).map(\.shownTitle) == ["Desk"])
+        #expect(phone.browser.sidebar.space.name == "Everyday")
+        #expect(phone.browser.sidebar.isSound)
+    }
+
     /// A file that is damaged costs the phone an address, and nobody else.
     @Test func anAddressThatCantBeReadIsntSentAsNone() async {
         let cloud = cloudWithAMac(), phone = Device(cloud)

@@ -229,6 +229,8 @@ public final class PhoneSync {
         _ = SyncJoin.match(entities, in: &ledger, way: .keepBoth)
         var own = Own()
         for entity in entities where !entity.isShipped && ledger.record(entity.kind, id: entity.id)?.isHere != true {
+            // Deleted on a Mac meanwhile: it goes here too, whatever is answered.
+            if ledger.records[entity.kind.recordName(entity.id)]?.payload.isDeleted == true { continue }
             switch entity.kind {
             case .space: own.spaces.append(entity["name"] ?? "Space")
             case .item: if entity["type"] == "folder" { own.folders += 1 } else { own.tabs += 1 }
@@ -263,7 +265,7 @@ public final class PhoneSync {
         sidebar.apply(SyncPlan(removals: removals))
         if sidebar.space(wasHome) == nil { sidebar.go(to: sidebar.spaces[0].id) }
         // A profile only this phone has, and nothing in it: not worth putting on every Mac.
-        if !keepsOwn { sidebar.bringLocal(of: old) }
+        if !keepsOwn { sidebar.bringLocal(of: old, names: names) }
         sidebar.removeProfiles(Set(sidebar.profiles.map(\.id).filter { ledger.record(.profile, id: $0.uuidString) == nil }))
         ledger.didApply(sidebar.syncEntities(), parts: Self.parts)
         isOn = true
