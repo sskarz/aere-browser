@@ -210,6 +210,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { answers.all.count == 2 }
         XCTAssertEqual(answers.all, [false, true])
         XCTAssertEqual(system.notes.filter { $0.identifier == "aere.keepWorking.done" }.count, 1)
+        XCTAssertTrue(system.currentNotes.contains("aere.keepWorking.done"))
+        // Aere is open again: what the notification says is over.
+        XCTAssertNotNil(KeepWorking.shared.comeBack())
+        XCTAssertFalse(system.currentNotes.contains("aere.keepWorking.done"))
     }
 
     func testEveryWindowComesBackAfterAQuit() async throws {

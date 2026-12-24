@@ -74,7 +74,9 @@ final class AereWebView: WKWebView {
 
     func pageDidCommit() {
         hasCommittedPage = true
-        pageWasInWindow = window != nil
+        pageWasInWindow = shownWindow != nil
+        // A new page has no picture to keep: it comes back like any page loaded in the background.
+        if isKeptReady { removeFromSuperview() }
     }
 
     /// The page leaves the window before it ever painted there: its next view is still a first one.
@@ -84,6 +86,10 @@ final class AereWebView: WKWebView {
         super.viewDidMoveToWindow()
         if window != nil, hasCommittedPage { pageWasInWindow = true }
     }
+
+    /// The page left last, which its window keeps hidden for a while (`WebViewHostContainerView.keepReady`). To everything
+    /// but WebKit it is out of the window: see `shownWindow`.
+    var isKeptReady = false
 
     // MARK: Undo
 
@@ -152,6 +158,12 @@ final class AereWebView: WKWebView {
         banner.autoresizingMask = [.width, .height]
         addSubview(banner)
     }
+}
+
+extension WKWebView {
+    /// The window this page is shown in. Nil for a page a window only keeps ready: `window` isn't, so code that asks
+    /// whether a page is on screen, or free to be shown elsewhere, asks this.
+    var shownWindow: NSWindow? { (self as? AereWebView)?.isKeptReady == true ? nil : window }
 }
 
 /// Aere's isolated script world and the script installed into every tab's configuration.

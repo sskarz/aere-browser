@@ -28,6 +28,7 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 - "Always allow", a rule for a whole project, tools an agent didn't have, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
+- It is no browser for the Mac's agents (`RemoteHostBrowsers.macs`), also when it offers one.
 
 And in the app:
 

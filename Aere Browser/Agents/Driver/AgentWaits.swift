@@ -216,7 +216,7 @@ extension AgentDriver {
     /// Waits for the page's next presentation update (WebKit private, guarded), 120 ms at most; no-op when the web view
     /// isn't in a window or doesn't have the call.
     func presented(_ tab: WebKitTab, timeout: TimeInterval = 0.12) async {
-        guard let webView = tab.webView, webView.window != nil, webView.responds(to: Self.presentationSelector) else { return }
+        guard let webView = tab.webView, webView.shownWindow != nil, webView.responds(to: Self.presentationSelector) else { return }
         let shot = AgentOneShot()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             shot.continuation = continuation

@@ -17,6 +17,11 @@ nonisolated struct TabProfile: Sendable, Equatable {
     /// Non-nil, non-zero for persistent profiles.
     var dataStoreID: UUID?
     var isIncognito: Bool
+    /// (Your Machines, step 4b) Cookies and storage of its own, in memory, in the place of the profile's: a session of another
+    /// Mac's agent. `TabEngine.releaseProfile` with this id drops them.
+    var guest: UUID?
+    /// What the data goes by.
+    var dataKey: UUID { guest ?? id }
 }
 
 /// One tab, as the shell sees it. A tab may have no live content: it was restored at launch, or hibernated
