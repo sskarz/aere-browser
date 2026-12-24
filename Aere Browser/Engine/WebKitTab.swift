@@ -793,6 +793,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (`docs/bugs-and-lessons.md` #96). Any new navigation from the user, or the load ending, forgets it.
     private var stopRequestedAt: Date?
 
+    /// A load ended. Not always the stopped one: when an address was replaced (http → https, a cleaned address), the first
+    /// load's end is reported while the second still waits for its decision, and that one has to be stopped (#2377).
+    private func forgetStopIfNothingLoads() {
+        if webView?.isLoading != true { stopRequestedAt = nil }
+    }
+
     func stopLoading() {
         abandonHTTPAuth()
         guard let webView else { return }
@@ -1673,11 +1679,11 @@ extension WebKitTab: WKNavigationDelegate {
             blockedNavigationCount += 1
             return decisionHandler(.cancel)
         }
-        // A link the user clicks after stopping is a new request, never the stopped one.
-        if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true,
-           navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted {
+        if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true {
             stopRequestedAt = nil
-            if Date().timeIntervalSince(requested) < 2 {
+            // A link the user clicks after stopping is a new request, never the stopped one.
+            if navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted,
+               Date().timeIntervalSince(requested) < 2 {
                 decisionHandler(.cancel)
                 syncState()
                 return
@@ -2054,6 +2060,8 @@ extension WebKitTab: WKNavigationDelegate {
         }
         state.navigationFailure = nil
         state.isCrashed = false
+        // A load that was allowed just before the stop and starts only now. What the user asked for since has forgotten the stop.
+        if let requested = stopRequestedAt, Date().timeIntervalSince(requested) < 2 { webView.stopLoading() }
         syncState()
     }
 
@@ -2115,7 +2123,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        stopRequestedAt = nil
+        forgetStopIfNothingLoads()
         syncState()
         if let restore = pendingScrollRestore {
             pendingScrollRestore = nil
@@ -2164,7 +2172,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     private func handleFailure(_ error: Error) {
-        stopRequestedAt = nil
+        forgetStopIfNothingLoads()
         syncState()
         if var failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
             if let why = RemotePages.shared.whyOff(failure.failingURL) { (failure.title, failure.message) = why }

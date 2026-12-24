@@ -6416,3 +6416,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `WebViewHostContainerView.keepReady`, `AereWebView.isKeptReady`, `WKWebView.shownWindow`.
 - **Fix / Mitigation:** The page left last stays in the window in a hidden view until something else needs the place, or a minute has passed. Everything that read `webView.window` as "on screen" or "free" reads `shownWindow`. A page with an open date picker, suggestion list, colour or validation bubble isn't kept: WebKit closes those only when the page leaves the window (found by hand, the tests don't open real pickers). Known and accepted: for that minute WebKit doesn't yet hold back a video or sound element the page adds after it was left.
 - **Verification:** `MotionE2ETests.testTabSwitchGhostCrossfadesLandsAndNeverPilesUp` (the page left last stays ready); `round2.sh`, `PARTS=switch`.
+
+### 2377. ⌘. right after typing an http address could leave the tab loading (2026-12-23)
+- **Area:** Stop (⌘.), HTTPS-First
+- **Symptom:** `testRapidRepeatsCloseAndStopDuringAnUpgrade` failed in 2 of 3 runs, listed as unreliable since December 14: 1.8 s after the stop the tab was still loading. In every failing log the end of the first load is reported and the end of the stopped one never is.
+- **Root Cause:** Read from the code and those logs. An http address is cancelled and loaded again as https. A stop pressed before WebKit asks about that second load is remembered for its decision (#96), but the first load's end, reported in between, made Aere forget it. The second load was then allowed. The test hit this because WebKit connects to a server before it asks, so "the server has a connection" didn't mean that the load had begun.
+- **Files / Symbols:** `WebKitTab.stopRequestedAt`, `forgetStopIfNothingLoads`, `didStartProvisionalNavigation`.
+- **Fix / Mitigation:** The end of a load forgets the stop only when nothing loads any more. A load that starts within 2 s after a stop is stopped again. Lesson: a test that fails now and then was right about the app.
+- **Verification:** The same test, now also stopping 0, 2, 5, 10, 20 and 50 ms after the attempt began.

@@ -386,11 +386,28 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             XCTAssertTrue(attempting)
             tab.stopLoading()
             try? await Task.sleep(for: .milliseconds(1800))
-            XCTAssertFalse(tab.state.isLoading)
+            XCTAssertFalse(tab.state.isLoading, navigation(of: tab).events.joined(separator: " | "))
             XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, navigation(of: tab).events.joined(separator: " | "))
             XCTAssertNil(tab.state.navigationFailure)
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), httpRequestsBefore)
             XCTAssertEqual(HTTPSUpgradePolicy.fallbackHosts(profileID: tab.profile.id), [])
+
+            // The same at other moments: before the https load is decided, before it starts, and after.
+            var stopped: [(delay: Int, tab: WebKitTab)] = []
+            for delay in [0, 2, 5, 10, 20, 50] {
+                let tab = try await typeAddress("\(http)/qa/article?id=\(340 + delay)", newTab: true, in: browser)
+                let started = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) { self.navigation(of: tab).upgradeAttempts == 1 }
+                XCTAssertTrue(started, "\(delay) ms")
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                tab.stopLoading()
+                stopped.append((delay, try XCTUnwrap(tab as? WebKitTab)))
+            }
+            try? await Task.sleep(for: .milliseconds(1800))
+            for (delay, tab) in stopped {
+                XCTAssertFalse(tab.state.isLoading, "Stopped after \(delay) ms: " + navigation(of: tab).events.joined(separator: " | "))
+                XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, "\(delay) ms")
+            }
+            XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), httpRequestsBefore)
         }
     }
 
