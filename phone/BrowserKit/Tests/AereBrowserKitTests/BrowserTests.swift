@@ -285,12 +285,6 @@ struct PageRulesTests {
         #expect(PhonePageRules.problem(code: NSURLErrorCannotFindHost, host: "a.example")?.title == "There is no a.example")
         #expect(PhonePageRules.problem(code: -9999, host: "")?.title == "This page didn\u{2019}t open")
     }
-
-    @Test func whatGoesToAnAgent() {
-        #expect(PhonePageRules.handOff("Find", page: url("https://me:secret@shop.example/chair"))?.contains("secret") != true)
-        #expect(PhonePageRules.handOff("Find it cheaper", page: url("https://shop.example/chair")) == "Find it cheaper\n\nThe page: https://shop.example/chair")
-        #expect(PhonePageRules.handOff(" ", page: url("https://shop.example/")) == nil)
-    }
 }
 
 struct ReadingTests {

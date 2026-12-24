@@ -107,8 +107,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [signing in to a project's tool (OAuth)](features/project-sign-in.md) ·
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
 [a Linux machine as the home of projects](features/linux-host.md) ·
-[the iPhone app for the agents](features/iphone-app.md) ·
-[its browser](features/iphone-browser.md) ·
+[Aere Agents for iPhone](features/iphone-app.md) ·
+[Aere Browser for iPhone](features/iphone-browser.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

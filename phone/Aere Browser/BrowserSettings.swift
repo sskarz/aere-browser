@@ -1,12 +1,11 @@
 //
 //  BrowserSettings.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) The few things to choose, and what sites and History left on the phone.
+//  The few things to choose, and what sites and History left on the phone.
 //
 
 import AereBrowserKit
-import AerePhoneKit
 import Foundation
 import SwiftUI
 

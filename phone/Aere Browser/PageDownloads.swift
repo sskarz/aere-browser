@@ -1,8 +1,8 @@
 //
 //  PageDownloads.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) Files from pages. They arrive also when their tab is closed meanwhile.
+//  Files from pages. They arrive also when their tab is closed meanwhile.
 //
 
 import AereBrowserKit

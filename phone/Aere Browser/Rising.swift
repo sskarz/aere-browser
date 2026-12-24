@@ -1,8 +1,8 @@
 //
 //  Rising.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser) The tabs and the search come up over the page, only as high as what is in them.
+//  The tabs and the search come up over the page, only as high as what is in them.
 //
 
 import Foundation

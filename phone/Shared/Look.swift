@@ -1,11 +1,10 @@
 //
 //  Look.swift
-//  Aere Agents
+//  Aere Browser and Aere Agents (iPhone)
 //
-//  Aere's paper and ink on a phone. The colors are in Assets.xcassets, light and dark.
+//  Aere's paper and ink on a phone, for both apps (docs/features/iphone-app.md, "Two apps"). The colors are in Colors.xcassets, light and dark.
 //
 
-import AerePhoneKit
 import Foundation
 import SwiftUI
 
@@ -219,6 +218,19 @@ struct BackMark: View {
     }
 }
 
+// MARK: - Motion
+
+extension View {
+    /// Screens fade over quickly, and not at all for people who asked for less motion.
+    func motion(value: some Equatable) -> some View { modifier(Motion(value: value)) }
+}
+
+private struct Motion<Value: Equatable>: ViewModifier {
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var isReduced
+    func body(content: Content) -> some View { content.animation(isReduced ? nil : .snappy(duration: 0.2), value: value) }
+}
+
 // MARK: - Pages to decide something on
 
 /// The buttons at the bottom of such a page, where a thumb is.
@@ -234,88 +246,5 @@ struct BottomBar<Content: View>: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
             .background(Color.paper)
-    }
-}
-
-/// A project's icon: one of Aere's stamps, or a picture. `stored`: as `RemoteProject.icon` has it.
-struct ProjectMark: View {
-    let stored: String?
-    var side: CGFloat = 26
-
-    var body: some View {
-        Group {
-            if let picture {
-                Image(uiImage: picture).resizable().scaledToFill()
-            } else {
-                Image(systemName: symbol).font(.system(size: side * 0.52, weight: .bold)).foregroundStyle(Color(name))
-                    .frame(width: side, height: side).background(Color.line.opacity(0.6))
-            }
-        }
-        .frame(width: side, height: side)
-        .clipShape(.rect(cornerRadius: side * 0.3))
-        .accessibilityHidden(true)
-    }
-
-    private var parts: [String] { (stored ?? "").split(separator: "\n", maxSplits: 1).map(String.init) }
-    private var stamp: [String] { (parts.first ?? "").split(separator: ":").map(String.init) }
-
-    private var picture: UIImage? {
-        guard parts.first == "picture", parts.count == 2, let data = Data(base64Encoded: parts[1]) else { return nil }
-        return UIImage(data: data)
-    }
-
-    private var symbol: String {
-        let symbols = ["star": "star.fill", "rocket": "paperplane.fill", "leaf": "leaf.fill", "bolt": "bolt.fill", "heart": "heart.fill", "flag": "flag.fill",
-                       "book": "book.fill", "pencil": "pencil", "flask": "flask.fill", "globe": "globe", "moon": "moon.fill", "spiral": "hurricane"]
-        return stamp.count == 3 ? symbols[stamp[1]] ?? "star.fill" : "star.fill"
-    }
-
-    private var name: ColorResource {
-        switch stamp.last {
-        case "red": .stampRed
-        case "blue": .stampBlue
-        case "moss": .stampMoss
-        case "ochre": .stampOchre
-        case "plum": .stampPlum
-        default: .ink
-        }
-    }
-}
-
-/// Nothing to show, and why.
-struct GoneView: View {
-    let text: String
-    var body: some View {
-        Text(text).multilineTextAlignment(.center).soft().padding(30)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) { FloatingBack() }
-            .onPaper()
-            .toolbar(.hidden, for: .navigationBar)
-    }
-}
-
-private struct FloatingBack: View {
-    @Environment(\.hidesBack) private var hidesBack
-    var body: some View { if !hidesBack { FloatingBar { BackMark(); Spacer() } } }
-}
-
-/// "Can't reach Mac mini", with what to do about it.
-struct TroubleView: View {
-    let text: PhoneTroubleText
-    let again: () -> Void
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(text.title).font(.headline)
-            Text(text.detail).font(.subheadline).soft()
-            switch text.help {
-            case .tryAgain: Button("Try Again", action: again).buttonStyle(.inkSmall)
-            case .setUp: Button("Scan a New Code") { app.sheet = .setUp }.buttonStyle(.inkSmall)
-            }
-        }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .paperCard()
     }
 }

@@ -1,13 +1,26 @@
-# The iPhone app (2026-12-23)
+# Aere Agents, the iPhone app (2026-12-23)
 
-Its name on the Home Screen is **Aere Browser** (Sanskar, 2026-12-23: the keyboard app is called Aere already). In the code it is still `Aere Agents`.
-
-The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. (The app has a
-[browser](iphone-browser.md) too, which is what opens first.) The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
+The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
 
 **State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`
 until the app is on TestFlight. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
+
+## Two apps
+
+Aere has two apps for iPhone, and **neither knows of the other** (Sanskar, 2026-12-23: "let the browser be the browser, let the agents be the agents"):
+Aere Agents, which is this page, and [Aere Browser](iphone-browser.md). No link, no button and no shared data leads from one to the other, and none of them
+names the other or needs it. (The keyboard app has the name Aere already.)
+
+| | Aere Agents | Aere Browser |
+|---|---|---|
+| Project | `phone/Aere Agents.xcodeproj` | `phone/Aere Browser.xcodeproj` |
+| Bundle id | `com.sanskarthapa.Aere-Agents` | `com.sanskarthapa.Aere-Browser-iPhone` |
+| Package | `phone/Kit` | `phone/BrowserKit` |
+| May ask for | camera (the setup code), Face ID, local network, notifications | camera, microphone, location and photos for a site, local network for a page there |
+
+Both compile `phone/Shared`: the paper and ink, the floating bar, and how a page is laid out on an iPhone Duo. It may use neither package.
+Both use the iCloud container of the Mac app, each a zone of its own.
 
 ## What the person sees
 
@@ -24,15 +37,15 @@ until the app is on TestFlight. Alerts are written, but have never reached a rea
 
 ## iPhone Duo
 
-An iPhone Duo shows one page at a time while it is closed. Open, the list of Macs stands beside the project or chat, and the browser's tabs
-beside the web page when the person asks for them (`Panes`). The rules, for every new page too:
+An iPhone Duo shows one page at a time while it is closed. Open, the list of Macs stands beside the project or chat, and in Aere Browser the tabs
+beside the web page when the person asks for them (`Panes`). The rules, for every new page of both apps:
 
 - **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
   side gets the same two panes.
 - **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
   list for both. A view that exists only in one of the two forgets what was written in it.
 - **No strip of buttons beside the page.** Closed, and open on its side, iOS would put an app's buttons one below the other there, which costs the page a sixth of its width.
-  `withoutSideBar` turns that off for the browser and the agents, on each page of a `NavigationStack` too, since iOS asks the topmost. Everything to press is in a `FloatingBar` (Look.swift).
+  `withoutSideBar` turns that off on each page of a `NavigationStack` too, since iOS asks the topmost. Everything to press is in a `FloatingBar` (`phone/Shared/Look.swift`).
   Sheets keep iOS's own way.
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
   menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
@@ -108,7 +121,7 @@ Before a release:
 1. The App IDs `com.sanskarthapa.Aere-Agents` and `com.sanskarthapa.Aere-Agents.Alert` get iCloud with that container; the first one Push Notifications too.
 2. A Dev Mac and a phone built from Xcode turn alerts on once, and "Try It" arrives. That makes the record type `AereAlert` and both subscriptions in Development.
    Production refuses subscriptions that were never in Development.
-3. Look whether the pushes also show up on the person's Macs under Aere's name, "An agent needs you": an app that uses the same container
+3. Look whether the pushes also show up on the person's Macs and in Aere Browser on the iPhone under that name, "An agent needs you": an app that uses the same container
    [is reported](https://developer.apple.com/forums/thread/853420) to get them too. If so, alerts get a container of their own (`RemoteAlertAccount.container`,
    the Mac's Sync entitlements and both of the phone's), before the next step.
 4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
@@ -123,6 +136,7 @@ relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in 
 | Part | Where |
 |---|---|
 | The screens | `phone/Aere Agents/`, project `phone/Aere Agents.xcodeproj` |
+| What both apps look like | `phone/Shared/` |
 | The words of an alert | `phone/Aere Alert/` (an extension), `phone/Kit/Sources/AereAlertKit/` |
 | Sending alerts, on the Mac | `RemoteHostAlerts`, `RemoteAlertCloud` in `Aere Browser/Agents/Remote/Host/` |
 | The line, the state, the texts (no screens; builds on Linux) | `phone/Kit/Sources/AerePhoneKit/` |

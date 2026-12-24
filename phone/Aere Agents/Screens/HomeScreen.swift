@@ -43,17 +43,16 @@ struct HomeScreen: View {
     }
 }
 
-/// Back to the page, a message, and the Macs.
+/// A message, and the Macs.
 private struct HomeBar: View {
     @Environment(AppModel.self) private var app
-    @Environment(BrowserModel.self) private var browser
 
     var body: some View {
         FloatingBar {
-            Button { browser.isShowingAgents = false } label: { TabsMark(url: browser.page?.url) }.buttonStyle(.plain).accessibilityLabel("Back to the browser")
             let canWrite = app.shown.links.contains { !$0.projects.isEmpty }
             Button { app.sheet = .write(to: nil) } label: {
-                Text("New Message").font(.subheadline.bold()).foregroundStyle(Color.ink).opacity(canWrite ? 1 : 0.35).lineLimit(1).minimumScaleFactor(0.7)
+                // (In the middle of the bar, although only its other end has a button.)
+                Text("New Message").font(.subheadline.bold()).foregroundStyle(Color.ink).opacity(canWrite ? 1 : 0.35).lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 48)
                     .frame(maxWidth: .infinity, minHeight: Floating.height).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -175,7 +174,6 @@ private struct DemoNote: View {
 
 private struct WelcomeView: View {
     @Environment(AppModel.self) private var app
-    @Environment(BrowserModel.self) private var browser
 
     var body: some View {
         ScrollView {
@@ -189,9 +187,6 @@ private struct WelcomeView: View {
             .padding(24)
             .padding(.top, 30)
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
-            Button { browser.isShowingAgents = false } label: { TabsMark(url: browser.page?.url) }.buttonStyle(.plain).accessibilityLabel("Back to the browser").padding(.leading, 12)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomBar {

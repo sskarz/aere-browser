@@ -294,6 +294,16 @@ import Testing
         #expect(cloud.changes(since: 0).records.isEmpty, "the phone doesn't bring it back")
     }
 
+    @Test func theMacsTurnDoesNotMakeANewCopyLookLikeTheOldOne() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud)
+        var mac = SyncLedger(mac: "MAC")
+        mac.write(SyncTurn.name, [SyncTurn.at: "1"], now: Date())
+        _ = cloud.save(SyncCloudRecord(name: SyncTurn.name, payload: mac.records[SyncTurn.name]?.payload))
+        await phone.join()
+        #expect(!phone.browser.sync.savedNames.isEmpty)
+        #expect(!phone.browser.sync.savedNames.contains(SyncTurn.name))
+    }
+
     @Test func anotherAccountGetsNothing() async {
         let cloud = cloudWithAMac(), phone = Device(cloud)
         await phone.join()

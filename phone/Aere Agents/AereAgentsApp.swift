@@ -3,8 +3,8 @@
 //  Aere Agents
 //
 //  (iPhone, 2026-12-23) Reading, writing to and answering the agents that work in Aere on the person's Macs
-//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens. They stand in for the
-//  browser (Browser/, docs/features/iphone-browser.md) while the person is with the agents.
+//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens.
+//  The browser is an app of its own, Aere Browser. Neither knows of the other.
 //
 
 import AereAgentKit
@@ -19,8 +19,11 @@ struct AereAgentsApp: App {
 
     var body: some Scene {
         WindowGroup {
-            BrowserRoot { RootView() }
+            RootView()
                 .environment(app)
+                .withoutSideBar()
+                .findsHomeRoom()
+                .findsClockCorner()
                 // An alert goes when its question was answered, here or anywhere else.
                 .onChange(of: app.macs.links.map { $0.isFresh ? $0.needs.map(\.thread.question) : nil }) { Task { await Alerts.shared.tidy() } }
                 .fontDesign(.rounded)

@@ -1,8 +1,8 @@
 //
 //  BrowserModel.swift
-//  Aere Agents
+//  Aere Browser (iPhone)
 //
-//  (iPhone browser, 2026-12-23) Which page is on screen and which ones are kept ready (docs/features/iphone-browser.md). What the person has,
+//  (2026-12-23) Which page is on screen and which ones are kept ready (docs/features/iphone-browser.md). What the person has,
 //  what syncs and what a search offers is in phone/BrowserKit.
 //
 
@@ -18,7 +18,7 @@ final class BrowserModel {
 
     enum Screen: Equatable { case page, tabs, search }
     enum Sheet: String, Identifiable {
-        case hand, settings, history, join
+        case settings, history, join
         var id: Self { self }
     }
 
@@ -37,12 +37,8 @@ final class BrowserModel {
     var screen: Screen
     /// During a search only the list beside it opens Settings: the search is over then.
     var sheet: Sheet? { didSet { if sheet == .settings, screen == .search { leaveSearch() } } }
-    /// Done once the sheet is gone: two can't be there at once.
-    @ObservationIgnored var afterSheet: (() -> Void)?
     /// A file that arrived, to be kept or sent on.
     var file: DownloadedFile?
-    /// The agents, in place of the browser.
-    var isShowingAgents: Bool { didSet { if !isDemo { UserDefaults.standard.set(isShowingAgents, forKey: Self.agentsKey) } } }
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
@@ -59,7 +55,7 @@ final class BrowserModel {
 
     @ObservationIgnored let downloads = PageDownloads()
     /// A page's own box would be seen: it is on screen with nothing before it.
-    var canAsk: Bool { screen != .search && !isOnTabs && sheet == nil && file == nil && deleting == nil && renaming == nil && !isShowingAgents }
+    var canAsk: Bool { screen != .search && !isOnTabs && sheet == nil && file == nil && deleting == nil && renaming == nil }
 
     /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
     private(set) var isWide = false
@@ -78,7 +74,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let agentsKey = "browser.showsAgents", askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -93,7 +89,6 @@ final class BrowserModel {
         #else
         browser = Self.own()
         #endif
-        isShowingAgents = !isDemo && UserDefaults.standard.bool(forKey: Self.agentsKey)
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
@@ -156,7 +151,7 @@ final class BrowserModel {
             switch await browser.sync.look() {
             case .found:
                 UserDefaults.standard.set(true, forKey: Self.askedKey)
-                if sheet == nil, !isShowingAgents, !browser.sync.isOn { sheet = .join }
+                if sheet == nil, !browser.sync.isOn { sheet = .join }
             // No Mac yet, or no answer: asked again the next time.
             case .nothing, .trouble: break
             }
@@ -376,9 +371,8 @@ final class BrowserModel {
     // MARK: For pictures
 
     #if DEBUG
-    /// `-demo YES -page tabs`: straight to a screen, with a pretend iCloud. (The names of the agents' screens show those: `AppModel.show`.)
+    /// `-demo YES -page tabs`: straight to a screen, with a pretend iCloud.
     private func showDemo(_ name: String) async {
-        if ["project", "chat", "ask", "question", "write", "setUp", "macs", "agents"].contains(name) { isShowingAgents = true; return }
         _ = await browser.sync.look()
         if name == "join" { sheet = .join; return }
         _ = await browser.sync.turnOn()
@@ -392,7 +386,6 @@ final class BrowserModel {
         switch name {
         case "tabs", "work": screen = .tabs
         case "search": screen = .search
-        case "hand": screen = .page; sheet = .hand
         case "settings": screen = .tabs; sheet = .settings
         case "history": screen = .tabs; sheet = .history
         default: screen = .page

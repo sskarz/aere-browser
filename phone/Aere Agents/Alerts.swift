@@ -9,7 +9,6 @@
 
 import AereAgentKit
 import AereAlertKit
-import AereBrowserKit
 import AerePhoneKit
 import CloudKit
 import Foundation
@@ -117,8 +116,7 @@ final class Alerts: NSObject {
     }
 
     private func restIfUnused(but link: PhoneLink) {
-        // (The browser hears of the Macs' changes the same way.)
-        if !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }), !BrowserModel.shared.browser.sync.isOn { UIApplication.shared.unregisterForRemoteNotifications() }
+        if !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }) { UIApplication.shared.unregisterForRemoteNotifications() }
     }
 
     // MARK: iCloud
@@ -139,7 +137,7 @@ final class Alerts: NSObject {
         }
         let new = CKSubscription.NotificationInfo()
         new.title = "An agent needs you"
-        new.alertBody = "Open Aere Browser to see what it asks."
+        new.alertBody = "Open Aere Agents to see what it asks."
         new.soundName = "default"
         new.category = PhoneAlertNote.plain
         // The extension puts the words in.
