@@ -56,8 +56,10 @@ extension SidebarView {
         for part in chromeParts where now.frames[ObjectIdentifier(part)] != nil {
             if let place = places[ObjectIdentifier(part)] {
                 if part === scrollView {
-                    // Its rows go, inside the room it has now.
-                    run.glide(listView, by: CGVector(dx: 0, dy: place.frame.minY + rows.shift.dy - part.frame.minY), speed: rows.speed)
+                    // Its rows go, inside the room it has now. Coming down from its top they go with it: that edge would cut them.
+                    let away = place.shown.minY + rows.shift.dy - part.frame.minY
+                    let cuts = away < 0 && scrollView.contentView.bounds.minY <= 0
+                    run.glide(cuts ? part : listView, by: CGVector(dx: 0, dy: away), speed: CGVector(dx: 0, dy: rows.speed.dy + place.speed.dy))
                 } else {
                     // (The cards at the bottom stand on what is under them.)
                     let away = atBottom.contains(part) ? place.shown.maxY - part.frame.maxY : place.shown.minY - part.frame.minY
