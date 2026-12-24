@@ -168,7 +168,7 @@ public final class PhoneSync {
         guard !spaces.isEmpty else { return .nothing }
         found = (account, records)
         let tabs = ledger.records.values.filter { $0.kind == .item && $0.isAlive && $0.payload["type"] == "tab" }
-        let last = ledger.records.values.filter { $0.kind != .mac }.map(\.payload.lastStamp).max()
+        let last = ledger.records.values.filter { $0.kind != .mac && $0.name != SyncTurn.name }.map(\.payload.lastStamp).max()
         let mac = last.flatMap { ledger.records[SyncKind.mac.recordName($0.mac)]?.payload["name"] }.map { SharedSpaceText.line($0, limit: 60) }
         return .found(spaces: spaces.map { space in
             FoundSpace(id: space.name, name: PhoneSidebar.unique(space.payload["name"], or: "Space", taken: []), tabs: tabs.count { $0.payload["space"] == space.syncID },
