@@ -372,6 +372,8 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     var shortTitle: String? { didSet { if shortTitle != oldValue { needsDisplay = true } } }
     /// Set by the box, from the room it has.
     fileprivate(set) var isShort = false { didSet { if isShort != oldValue { needsDisplay = true } } }
+    /// Stands closer to the next one, where even the short words are a little too wide.
+    fileprivate(set) var isTight = false { didSet { if isTight != oldValue { needsDisplay = true } } }
     /// "…" while a change is on its way to the agent.
     var isBusy = false { didSet { if isBusy != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
     var style = AgentPaneStyle.side { didSet { if style.kind != oldValue.kind { invalidateIntrinsicContentSize(); needsDisplay = true } } }
@@ -392,8 +394,8 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
     /// From the edge to the words (or the logo), and between the parts.
-    private var side: CGFloat { style.kind == .page ? 9 : 5 }
-    private var partGap: CGFloat { style.kind == .page ? 6 : 4 }
+    private func side(tight: Bool) -> CGFloat { style.kind == .page ? (tight ? 5 : 9) : tight ? 3.5 : 5 }
+    private func partGap(tight: Bool) -> CGFloat { style.kind == .page ? (tight ? 4 : 6) : tight ? 3 : 4 }
     private static let chevronWidth: CGFloat = 8
     private static let logoSide: CGFloat = 16
 
@@ -403,8 +405,8 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     }
 
     /// The width it wants, with all its words or `short`.
-    func width(short: Bool) -> CGFloat {
-        let shown = words(short: short)
+    func width(short: Bool, tight: Bool = false) -> CGFloat {
+        let shown = words(short: short), side = side(tight: tight), partGap = partGap(tight: tight)
         let text = shown.isEmpty ? 0 : ceil((shown as NSString).size(withAttributes: [.font: style.pillFont]).width) + 1 + partGap
         return 2 * side + (logo == nil ? 0 : Self.logoSide + partGap) + text + Self.chevronWidth
     }
@@ -430,6 +432,7 @@ final class AgentPanePillButton: ScribbleDrawnButton {
             ctx.setFillColor((isOpen ? AereTheme.Swatch.field : .hover).cgColor(dark: dark))
             ctx.fillPath()
         }
+        let side = side(tight: isTight), partGap = partGap(tight: isTight)
         var x = side
         if let logo {
             logo.draw(in: CGRect(x: x, y: (bounds.height - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide), ctx: ctx, dark: dark)
@@ -744,6 +747,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     /// The four choices as the bar shows them: line by line, each with its width.
     private struct BarPlan {
         var short: [AgentPanePillButton] = []
+        var isTight = false
         var lines: [[(pill: AgentPanePillButton, width: CGFloat)]] = [[]]
     }
 
@@ -751,7 +755,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     private static let leastModelWidth: CGFloat = 64
 
     /// The choices say less so that they stay on one line: first the thinking level ("High"), then the agent (its logo), then
-    /// the model (without its provider). Still too wide, the model alone is cut. Under `leastModelWidth` they take a second line,
+    /// the model (without its provider). Still too wide, they stand closer together, then the model alone is cut. Under `leastModelWidth` they take a second line,
     /// still in short words, never a third. Whether it is one line or two is decided with Send's place beside Stop kept free, so
     /// the box is as high while the agent works, with and without Send, as before.
     private func barPlan(width: CGFloat) -> BarPlan {
@@ -759,17 +763,19 @@ final class AgentPaneComposerView: FlippedDrawnView {
         guard !pills.isEmpty else { return BarPlan() }
         let whole = room.end - room.start, besideStop = whole - metrics.side - 6
         let last = isTurnRunning ? besideStop : whole
-        func total(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton]) -> CGFloat {
-            pills.reduce(CGFloat(pills.count - 1) * gap) { $0 + $1.width(short: short.contains($1)) }
+        func total(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], tight: Bool = false) -> CGFloat {
+            pills.reduce(CGFloat(pills.count - 1) * gap) { $0 + $1.width(short: short.contains($1), tight: tight) }
         }
         let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton], [optionsButton, agentButton, modelButton]]
         let short = steps[3]
-        func least(_ pills: [AgentPanePillButton]) -> CGFloat {
-            total(pills, short) - (pills.contains(modelButton) ? max(0, modelButton.width(short: true) - Self.leastModelWidth) : 0)
+        func least(_ pills: [AgentPanePillButton], tight: Bool = false) -> CGFloat {
+            total(pills, short, tight: tight)
+                - (pills.contains(modelButton) ? max(0, modelButton.width(short: true, tight: tight) - Self.leastModelWidth) : 0)
         }
-        func line(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], in space: CGFloat) -> [(pill: AgentPanePillButton, width: CGFloat)] {
-            var line = pills.map { (pill: $0, width: $0.width(short: short.contains($0))) }
-            var over = total(pills, short) - space
+        func line(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], tight: Bool = false,
+                  in space: CGFloat) -> [(pill: AgentPanePillButton, width: CGFloat)] {
+            var line = pills.map { (pill: $0, width: $0.width(short: short.contains($0), tight: tight)) }
+            var over = total(pills, short, tight: tight) - space
             if over > 0, let model = line.firstIndex(where: { $0.pill === modelButton }) {
                 let cut = min(over, max(0, line[model].width - Self.leastModelWidth))
                 line[model].width -= cut
@@ -784,9 +790,9 @@ final class AgentPaneComposerView: FlippedDrawnView {
             }
             return line
         }
-        if pills.count == 1 || least(pills) <= besideStop {
-            let step = steps.first { total(pills, $0) <= last } ?? short
-            return BarPlan(short: step, lines: [line(pills, step, in: last)])
+        if pills.count == 1 || least(pills, tight: true) <= besideStop {
+            if let step = steps.first(where: { total(pills, $0) <= last }) { return BarPlan(short: step, lines: [line(pills, step, in: last)]) }
+            return BarPlan(short: short, isTight: true, lines: [line(pills, short, tight: true, in: last)])
         }
         // As many as fit on the first line, best with the model's name whole.
         let splits = (1..<pills.count).reversed()
@@ -819,7 +825,10 @@ final class AgentPaneComposerView: FlippedDrawnView {
         stopButton.isHidden = !isTurnRunning
         let room = end - (both ? side + 6 : 0)
         let plan = barPlan(width: bounds.width), lines = plan.lines
-        pills.forEach { $0.isShort = plan.short.contains($0) }
+        pills.forEach { pill in
+            pill.isShort = plan.short.contains(pill)
+            pill.isTight = plan.isTight
+        }
         var x = start
         for (index, line) in lines.enumerated() {
             x = start

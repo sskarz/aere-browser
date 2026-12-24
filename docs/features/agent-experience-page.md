@@ -33,8 +33,8 @@ every chat gets it: don't add a look for one kind of chat.
   flat tint: the project's stamp colour, or neutral outside a project.
 - **The message box**: the four choices are plain words, and stay on one line while they can. With less room they say less, in
   this order (`AgentPaneComposerView.barPlan`): the thinking level alone ("High", "Med"; "Think" for the agent's default),
-  the agent's logo alone, the model without its provider ("MiMo-V2.6-Flash" for "OpenCode / MiMo-V2.6-Flash"), then the
-  model's name cut with "…", down to 64 pt. Under that they take a second line, still in short words, never a third. The box
+  the agent's logo alone, the model without its provider ("MiMo-V2.6-Flash" for "OpenCode / MiMo-V2.6-Flash"), then
+  less space between them, then the model's name cut with "…", down to 64 pt. Under that they take a second line, still in short words, never a third. The box
   keeps its height when Send appears beside Stop. The whole words are in the tooltips and for VoiceOver.
 - **"Stopped."** stands right under the message it stopped, at its right edge.
 - **A plain chat's header** (`AgentPaneView`): in a tab one 56 pt row like the project's (name, folder · state, usage ring,
