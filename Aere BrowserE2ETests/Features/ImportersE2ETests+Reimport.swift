@@ -146,6 +146,38 @@ extension ImportersE2ETests {
         saveSnapshot(window: browserWindow, "importers-arc-favorites-sidebar")
     }
 
+    /// (Arc import 2026-12-24) `newContainerIDs` names a Space's pins too, and wins; `containerIDs` counts when what it
+    /// names isn't there. Favorites past the limit are in a folder of the first Space.
+    func partArcNewerPinsAndManyFavorites() async throws {
+        func tab(_ name: String) -> [Any] {
+            [name, ["id": name, "data": ["tab": ["savedURL": "https://\(name).example/", "savedTitle": name]]]]
+        }
+        func container(_ id: String, _ children: [String]) -> [Any] { [id, ["id": id, "childrenIds": children]] }
+        let many = (0..<30).map { "fav\($0)" }
+        let unpinned: [String: Any] = ["unpinned": ["_0": ["shared": [String: Any]()]]], pinned = ["pinned": [String: Any]()]
+        let spaces: [Any] = [
+            "s1", ["id": "s1", "title": "Only new", "newContainerIDs": [unpinned, "today", pinned, "new"]],
+            "s2", ["id": "s2", "title": "Both", "containerIDs": ["pinned", "old", "unpinned", "today"],
+                   "newContainerIDs": [pinned, "new", unpinned, "today"]],
+            "s3", ["id": "s3", "title": "New one gone", "containerIDs": ["unpinned", "today", "pinned", "old"],
+                   "newContainerIDs": [pinned, "missing"]],
+        ]
+        var items: [Any] = container("new", ["emu"]) + container("old", ["koala"])
+        items += container("today", ["dingo"]) + container("top", many)
+        for name in ["emu", "koala", "dingo"] + many { items += tab(name) }
+        let content: [String: Any] = ["spaces": spaces, "items": items, "topAppsContainerIDs": [["default": true], "top"] as [Any]]
+        let home = try makeHome { home in
+            try self.makeFolder("Library/Application Support/Arc", in: home)
+            let file = home.root.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
+            try JSONSerialization.data(withJSONObject: ["sidebar": ["containers": [content]]]).write(to: file)
+        }
+        let arc = try XCTUnwrap(BrowserImporter.detect(ImportSources(home: home.root, appLocator: { _ in nil })).first)
+        let payload = try BrowserImporter.load(arc)
+        XCTAssertEqual(payload.spaces.map { $0.pinned.map(\.title) }, [["emu", "More Favorites"], ["emu"], ["koala"]])
+        XCTAssertEqual(payload.favorites.map(\.title), Array(many.prefix(24)))
+        XCTAssertEqual(payload.spaces[0].pinned.last?.children.map(\.title), Array(many.suffix(6)))
+    }
+
     func partArcTwiceReusesItsSpacesEvenRenamed() async throws {
         let home = try makeHome { try $0.addArc() }
         let controller = try launchOnboarding(scene: "import", extraArguments: [home.launchArgument])

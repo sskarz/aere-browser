@@ -271,6 +271,9 @@ nonisolated enum BrowserImporter {
     }
     /// At most this many bookmarks per import, and folders at most this deep (deeper ones are flattened).
     static let bookmarkLimit = 5_000
+    /// At most this many Favorites come as tiles (Arc allows 12 in a profile): the tiles don't scroll, so more of them
+    /// would leave a small window no room for its tabs.
+    static let favoriteLimit = 24
     static let maxFolderDepth = 8
     /// Files larger than this are refused (a bookmarks JSON or plist this big is not a real one).
     static let maxFileSize = 64 * 1024 * 1024
@@ -505,7 +508,12 @@ nonisolated enum BrowserImporter {
             do {
                 let sidebar = try BrowserImportFormats.arcSidebar(try readFile(sidebarURL))
                 payload.spaces = sidebar.spaces.map { ImportedSpace(name: $0.name, pinned: capped($0.pinned)) }
-                payload.favorites = capped(sidebar.favorites)
+                // A folder keeps the Favorites past the limit, in the first Space.
+                let favorites = capped(sidebar.favorites)
+                payload.favorites = Array(favorites.prefix(favoriteLimit))
+                if favorites.count > favoriteLimit, !payload.spaces.isEmpty {
+                    payload.spaces[0].pinned.append(.folder("More Favorites", Array(favorites.dropFirst(favoriteLimit))))
+                }
             } catch let error as BrowserImportError {
                 throw error
             } catch {

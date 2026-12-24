@@ -214,6 +214,7 @@ final class ImportersE2ETests: AereE2ETestCase {
         try await scenario("Chrome twice") { try await self.partChromeTwiceAddsNothingAndKeepsTheSameFolder() }
         try await scenario("Arc twice") { try await self.partArcTwiceReusesItsSpacesEvenRenamed() }
         try await scenario("Arc's Favorites, with Arc deleted") { try await self.partDeletedArcBringsItsFavoritesOnce() }
+        try await scenario("Arc's newer pins, and Favorites past the limit") { try await self.partArcNewerPinsAndManyFavorites() }
     }
 
     /// (Beta 26 review) Imports never drop a real bookmark or merge folders they didn't make: fragments count

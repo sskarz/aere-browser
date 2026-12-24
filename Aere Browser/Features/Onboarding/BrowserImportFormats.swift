@@ -795,7 +795,8 @@ nonisolated enum BrowserImportFormats {
 
     /// Arc's `StorableSidebar.json`: `sidebar.containers[*]` hold `spaces` and `items` arrays (ids and objects
     /// interleaved). Each Space's `containerIDs` alternates a kind and an id ("pinned", "<id>", "unpinned",
-    /// "<id>"); the pinned container's `childrenIds` are tabs (`data.tab.savedURL`) and folders (`data.list`).
+    /// "<id>"); the pinned container's `childrenIds` are tabs (`data.tab.savedURL`) and folders (`data.list`). Newer files
+    /// also have `newContainerIDs`, the same with objects for the kinds (`{"pinned": {}}`), which is read first.
     ///
     /// (Arc import 2026-12-24) Favorites belong to an Arc profile, not to a Space: `topAppsContainerIDs` alternates a
     /// profile (`{"default": true}` or `{"custom": {"_0": {"directoryBasename": "Profile 1"}}}`) and a container id. Every
@@ -830,10 +831,12 @@ nonisolated enum BrowserImportFormats {
 
         var result: [ImportedSpace] = []
         for space in spaces {
-            let ids = space["containerIDs"] as? [Any] ?? []
             var pinnedID: String?
-            for (index, value) in ids.enumerated() where (value as? String) == "pinned" && index + 1 < ids.count {
-                pinnedID = ids[index + 1] as? String
+            for key in ["newContainerIDs", "containerIDs"] where pinnedID == nil {
+                let ids = space[key] as? [Any] ?? []
+                for (kind, id) in zip(ids, ids.dropFirst()) where (kind as? String) == "pinned" || (kind as? [String: Any])?["pinned"] != nil {
+                    if let id = id as? String, items[id] != nil { pinnedID = id }
+                }
             }
             let name = (space["title"] as? String).map { PageText.singleLine($0, limit: 60) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? "Arc Space \(result.count + 1)"
