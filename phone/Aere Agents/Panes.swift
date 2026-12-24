@@ -84,7 +84,8 @@ private struct FindsClockCorner: ViewModifier {
     @State private var corner: ClockCorner?
     func body(content: Content) -> some View {
         content.environment(\.clockCorner, corner)
-            .background { Color.clear.ignoresSafeArea().onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.accessibilityHidden(true) }
+            // (Measured inside, where it is as large as the screen. Outside of `ignoresSafeArea` it is only as large as the safe area.)
+            .background { Color.clear.onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.ignoresSafeArea().accessibilityHidden(true) }
     }
 }
 

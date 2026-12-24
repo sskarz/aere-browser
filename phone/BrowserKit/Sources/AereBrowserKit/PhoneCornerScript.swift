@@ -221,11 +221,21 @@ public enum PhoneCornerScript {
 
       // MARK: Telling
 
+      /** Red, green and blue. Newer ways to write a color stay as they are in a computed style, so a dot is drawn with them. */
+      function rgb(color) {
+        const plain = color.match(/^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)/);
+        if (plain) return plain.slice(1, 4).map(Number);
+        const dot = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+        if (!dot) return null;
+        dot.fillStyle = color;
+        dot.fillRect(0, 0, 1, 1);
+        return [...dot.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      }
       function color(area) {
         for (const element of document.elementsFromPoint((area.left + area.right) / 2, area.bottom / 2)) {
-          const style = getComputedStyle(element), parts = style.backgroundColor.match(/^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/);
+          const style = getComputedStyle(element);
           if (["IMG", "VIDEO", "CANVAS"].includes(element.tagName) || style.backgroundImage !== "none") return null;
-          if (parts && Number(parts[4] ?? 1) > 0.5) return parts.slice(1, 4).map(Number);
+          if (alpha(style.backgroundColor) > 0.5) return rgb(style.backgroundColor);
         }
         return null;
       }

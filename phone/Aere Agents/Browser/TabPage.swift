@@ -424,10 +424,11 @@ extension TabPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
+        guard !isFile, response.canShowMIMEType else { return .download }
         // A PDF or a picture has no header, and no script runs in it.
         if response.isForMainFrame { isDocument = ["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "text/html") }
-        let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
-        return isFile || !response.canShowMIMEType ? .download : .allow
+        return .allow
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
