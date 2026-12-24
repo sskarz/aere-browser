@@ -14,11 +14,12 @@ public enum PhoneCornerScript {
     public static let name = "aereCorner"
 
     /// What it takes for a corner, all in points. `page`: how wide the page is.
-    public static func corner(width: Double, height: Double, isLeft: Bool, page: Double) -> [String: Any] {
-        ["width": width, "height": height, "isLeft": isLeft, "page": page]
+    public static func corner(width: Double, height: Double, isLeft: Bool, page: Double, isKnown: Bool = false) -> [String: Any] {
+        ["width": width, "height": height, "isLeft": isLeft, "page": page, "isKnown": isKnown]
     }
 
     /// Asks the app for the corner, then tells it `{ isFree, color, depth }` whenever one of them changed. `color`: red, green and blue behind the corner, or null.
+    /// `address` and `page`: which page that was, and how wide, because it can be another one by the time the app hears it.
     /// `depth`: how much of the corner's height has it, from the top. Where the page starts below the corner, `color` is what the page starts with.
     public static let source = #"""
     (() => {
@@ -124,8 +125,8 @@ public enum PhoneCornerScript {
       /** What has to be seen or pressed and is in the corner. A large picture or color may stay there. */
       function things(area) {
         const seen = new Set(), found = new Set();
-        // Close enough together that a small button can't stand between them.
-        const columns = Math.ceil(corner.width / 11), rows = Math.ceil(corner.height / 11);
+        // Close enough together that a small button can't stand between them, and no closer: on a long page each one takes its time.
+        const columns = Math.ceil(corner.width / 16), rows = Math.ceil(corner.height / 16);
         for (let column = 0; column < columns; column++) for (let row = 0; row < rows; row++) {
           under(document, area.left + area.width * (column + 0.5) / columns, area.bottom * (row + 0.5) / rows, seen);
         }
@@ -171,6 +172,8 @@ public enum PhoneCornerScript {
       /** What can be pressed in it, or a logo, that is on top of another one, or a field too small to write in. */
       function crowding(element, area) {
         const boxes = [];
+        // (What lies under a menu that covers the page isn't in its way.)
+        const layer = each => { while (each && getComputedStyle(each).position !== "fixed") each = above(each); return each; };
         let count = 0;
         for (const each of element.querySelectorAll(`${pressable}, img, svg`)) {
           if (boxes.length === 120) break;
@@ -180,7 +183,8 @@ public enum PhoneCornerScript {
           if (each.matches("input:not([type=checkbox], [type=radio], [type=submit], [type=button], [type=image]), textarea") && box.width < area.page * 0.16) count++;
           for (const [other, there] of boxes) {
             if (other.contains(each) || each.contains(other)) continue;
-            if (Math.min(box.right, there.right) - Math.max(box.left, there.left) > area.slack * 2 && Math.min(box.bottom, there.bottom) - Math.max(box.top, there.top) > area.slack * 2) count++;
+            if (Math.min(box.right, there.right) - Math.max(box.left, there.left) <= area.slack * 2 || Math.min(box.bottom, there.bottom) - Math.max(box.top, there.top) <= area.slack * 2) continue;
+            if (layer(other) === layer(each)) count++;
           }
           boxes.push([each, box]);
         }
@@ -249,6 +253,11 @@ public enum PhoneCornerScript {
         }
         return null;
       }
+      /** To the side, from where the page itself has put it. */
+      function moveBy(element, way) {
+        const own = getComputedStyle(element).translate, [x = "0px", y = "0px"] = own === "none" ? [] : own.split(" ");
+        set(element, { translate: `calc(${x} + ${way}px) ${y}` });
+      }
       /** What stands where it was moved to makes way: its row ends before it, or it goes just as far. */
       function clearWay(mover, area, way, left, made) {
         for (let steps = 0; steps < 4; steps++) {
@@ -259,7 +268,7 @@ public enum PhoneCornerScript {
           if (around && around !== document.body && !around.contains(mover) && pad(around, area)) { made.push(around); continue; }
           const box = other.getBoundingClientRect();
           if (made.length > 5 || changed.has(other) || other.closest("[style*=translate]") || box.left + way < 0 || box.right + way > area.page) return false;
-          set(other, { translate: `${way}px 0px` });
+          moveBy(other, way);
           made.push(other);
           if (!clearWay(other, area, way, left, made)) return false;
         }
@@ -281,7 +290,7 @@ public enum PhoneCornerScript {
           let way = corner.isLeft ? area.right - Math.min(box.left, own.left) + area.slack : area.left - Math.max(box.right, own.right) - area.slack;
           for (const beside of ways) if (!beside.mover.contains(mover) && beside.top < box.bottom && beside.bottom > box.top && Math.abs(beside.way) > Math.abs(way)) way = beside.way;
           if (box.left + way < 0 || box.right + way > area.page) continue;
-          set(mover, { translate: `${way}px 0px` });
+          moveBy(mover, way);
           const made = [mover];
           if (clearWay(mover, area, way, left, made)) {
             ways.push({ mover, top: box.top, bottom: box.bottom, way });
@@ -320,7 +329,8 @@ public enum PhoneCornerScript {
         let before = null;
         // What reaches farthest into the corner comes first: the others follow it.
         const reach = element => { const box = element.getBoundingClientRect(); return corner.isLeft ? -box.left : box.right; };
-        for (let pass = 0; pass < 24; pass++) {
+        const began = performance.now();
+        for (let pass = 0; pass < 24 && performance.now() - began < 250; pass++) {
           const left = things(area).sort((a, b) => reach(b) - reach(a));
           // All of it together, at last: moved well one by one, two things can still have met.
           if (!left.length) return before === null || crowding(document.documentElement, area) <= before;
@@ -391,7 +401,7 @@ public enum PhoneCornerScript {
         const middle = (here.left + here.right) / 2;
         // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
         if (isFree) shade = color(middle, here.bottom / 2); else if (window.scrollY <= 2) shade = color(middle, here.slack);
-        const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1 }, text = JSON.stringify(news);
+        const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
         if (text !== told) { told = text; app.postMessage(news); }
       }
       function lookIn(milliseconds) {
@@ -406,7 +416,8 @@ public enum PhoneCornerScript {
         if (value) listen();
         undoAll();
         corner = value;
-        isFree = true;
+        // (Found out before that it can't: only the color is asked for.)
+        isFree = !value?.isKnown;
         told = "";
         look();
         wake();
@@ -418,10 +429,11 @@ public enum PhoneCornerScript {
       function listen() {
         if (isListening) return;
         isListening = true;
-        addEventListener("resize", () => { if (corner && isFree && innerWidth !== width) { width = innerWidth; start(corner); } });
+        addEventListener("resize", () => { if (corner && innerWidth !== width) { width = innerWidth; if (isFree) start(corner); } });
         addEventListener("scroll", () => lookIn(180), { passive: true });
         // A menu opens over the page, with its own button in the corner.
         addEventListener("click", () => { setTimeout(look, 350); setTimeout(look, 1000); }, true);
+        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => lookIn(300));
         addEventListener("load", () => { look(); setTimeout(look, 800); });
         new MutationObserver(() => lookIn(500)).observe(document.documentElement, { childList: true, subtree: true });
       }
