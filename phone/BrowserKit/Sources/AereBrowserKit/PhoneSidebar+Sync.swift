@@ -36,7 +36,8 @@ extension PhoneSidebar {
         var fields: [String: String?] = ["section": item.section.rawValue, "type": item.kind.rawValue, "title": SharedSpaceText.line(item.title),
                                          "space": item.space?.uuidString, "profile": item.profile?.uuidString, "parent": item.parent?.uuidString]
         if item.kind == .tab {
-            fields["url"] = item.url?.absoluteString
+            // One that couldn't be read isn't known, which is something else than "it has none": iCloud keeps the one it has.
+            if let url = item.url { fields["url"] = url.absoluteString }
             fields["name"] = .some(item.name)
         }
         return SyncEntity(kind: .item, id: item.id.uuidString, fields: fields, list: list)

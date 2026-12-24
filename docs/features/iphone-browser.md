@@ -34,7 +34,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 ## Rules
 
 - **A phone never starts the copy in iCloud.** A Mac does (`PhoneSync.look`), the phone joins it and keeps what it had beside it (`SyncJoin`,
-  `keepBoth`). Its own untouched "Home" goes.
+  `keepBoth`). Its own untouched "Home" goes. Who has pins, folders or Spaces only on the phone is told which ones go to the Macs, and can leave them out (`turnOn(keepsOwn:)`): the Apple Account may be another one now.
 - **Something lost on the phone is never a deletion on a Mac.** The sidebar and sync's records are written together, in one transaction
   (`PhoneStore.keep`). If either can't be read, both are forgotten on the disk too, and the phone joins again.
 - **Today, History and sign-ins stay on the phone.** What a Mac deletes while it is open here goes on in Today.
@@ -48,7 +48,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   needs a second model that the phone app doesn't have.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
-- **Another app opens only after a press and a question** (`PhonePageRules.answer`), and after one no that site doesn't ask again. A link to
+- **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), and after one no that site doesn't ask again. A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
@@ -77,7 +77,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
          └─ PhoneSync ─ SyncLedger, SyncJoin (the Mac's) ─ CloudKitSyncTransport (the Mac's)
 
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
-- Six pages are kept ready. One that isn't keeps its place (`interactionState`).
+- Six pages are kept ready, and with them the ones that opened them: a window to sign in with has to find its opener. Every other one keeps its place, how far
+  it was scrolled and what is behind Back (`interactionState`), in files of their own (`Places`, in no backup: what was typed into forms is in there too), so also when iOS ends the app. Deleting History deletes these too. What a form led to is loaded again, never sent again.
+- A file that arrived stays in `Arrived` in the app's own folder until its sheet was closed. Files show one after the other, when nothing else is in front.
 - Sync asks when the app comes to the front and every five minutes; a push only makes it sooner.
 
 ## Code
@@ -101,3 +103,6 @@ the few names stand for that aren't linked (the Mac's `AIService`, for one) is a
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
 com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
 `folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.
+
+Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
+simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. What is practiced with has a folder of its own on the phone.

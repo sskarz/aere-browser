@@ -58,9 +58,11 @@ public nonisolated enum PhoneSearch {
         let search = AddressResolver.searchURL(for: query, template: engine.template).map {
             PhoneSearchRow(kind: .search, title: query, detail: "Search \(engine.displayName)", action: .open($0))
         }
-        if let url = AddressResolver.url(from: query) {
+        if let url = PhonePageRules.typed(query) {
             _ = note(url)
-            rows.append(open(url).map(row) ?? PhoneSearchRow(kind: .address, title: URLDisplay.host(of: url), detail: "Open this address", action: .open(url), page: url))
+            // (A `#section` that no tab is at is still to be gone to.)
+            let tab = url.fragment == nil ? open(url) : tabs.first { $0.address == url }
+            rows.append(tab.map(row) ?? PhoneSearchRow(kind: .address, title: URLDisplay.host(of: url), detail: "Open this address", action: .open(url), page: url))
         } else if let top = HistorySuggestions.topSite(for: query, in: hits) {
             _ = note(top.url)
             let title = hits.first { HistorySuggestions.pageKey($0.url) == HistorySuggestions.pageKey(top.url) }?.title ?? ""

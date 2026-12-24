@@ -274,7 +274,7 @@ struct FeedTests {
     @Test @MainActor func theFoldersAreAskedWhenTheyAreOld() async throws {
         var asked: [String?] = []
         let feeds = PhoneFeeds { _, etag, _ in asked.append(etag); return asked.count == 3 ? .trouble("No") : .news(news(["\(asked.count)"]), etag: "tag\(asked.count)", lastModified: nil) }
-        let browser = PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "p", machine: "m", feeds: feeds)
+        let browser = PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: PracticeCloud()), phoneName: "p", machine: { "m" }, feeds: feeds)
         #expect(await feeds.add("not an address", in: browser.sidebar.current) != nil)
         #expect(asked.isEmpty)
         #expect(await feeds.add("news.example/feed", in: browser.sidebar.current) == nil)

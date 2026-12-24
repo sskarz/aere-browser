@@ -95,8 +95,8 @@ extension PhoneItem {
 
 public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     /// At least one of each, always.
-    public private(set) var profiles: [PhoneProfile]
-    public private(set) var spaces: [PhoneSpace]
+    public internal(set) var profiles: [PhoneProfile]
+    public internal(set) var spaces: [PhoneSpace]
     /// Those of a list are in its order.
     public internal(set) var items: [PhoneItem] = []
     public private(set) var current: UUID
@@ -441,6 +441,24 @@ extension PhoneSidebar {
         space.name == "Home" && space.theme == "paper" && space.color == nil && space.icon == nil
             // A feed's folder isn't seen by the Macs, and moves along when the Space goes.
             && !items.contains { $0.space == space.id && $0.section != .today && !isOfFeed($0) }
+    }
+
+    /// Nothing pinned, and the profile the person is in with its sign-ins. Its own "Home" goes as soon as iCloud's Spaces are there.
+    nonisolated func startingOver() -> PhoneSidebar {
+        var new = PhoneSidebar()
+        guard let profile = profile(space.profile) else { return new }
+        new.profiles = [profile]
+        new.spaces[0].profile = profile.id
+        return new
+    }
+
+    /// What only this phone has of `old`: what is open in Today, and the folders that fill themselves. It comes to the Space on screen.
+    nonisolated mutating func bringLocal(of old: PhoneSidebar) {
+        let known = Set(items.map(\.id))
+        for var item in old.items where (item.section == .today || old.isOfFeed(item)) && !known.contains(item.id) {
+            item.space = current
+            items.append(item)
+        }
     }
 
     /// A folder that fills itself, or what is in one.

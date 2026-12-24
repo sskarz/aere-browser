@@ -25,6 +25,7 @@ struct BrowserRoot: View {
             // A Mac changed something, or the person did.
             .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
             .onChange(of: model.sidebar.spaces) { model.tidyPages() }
+            .onChange(of: model.isFree, initial: true) { model.showWaitingFile() }
             .onChange(of: phase, initial: true) { _, phase in
                 switch phase {
                 case .active: model.wake()

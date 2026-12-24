@@ -75,6 +75,8 @@ public nonisolated enum PhonePageRules {
         public let detail: String
         /// Asking again could help.
         public var canRetry = true
+        /// It is loaded by itself once there is a connection again.
+        public var waitsForInternet = false
 
         public static let keepsStopping = Problem(title: "This page keeps stopping", detail: "It may need more memory than this iPhone has free.")
     }
@@ -82,9 +84,27 @@ public nonisolated enum PhonePageRules {
     /// What was typed named no "https://", and that way there is nobody: plain http is tried once. Not after a certificate that is wrong.
     public static func plainAddress(for url: URL, code: Int) -> URL? {
         let isNobody = [NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorSecureConnectionFailed, NSURLErrorNetworkConnectionLost].contains(code)
-        guard isNobody, url.scheme?.lowercased() == "https", url.port == nil, SchemelessAddresses.contains(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        guard isNobody, url.scheme?.lowercased() == "https", url.port == nil, wasTypedWithoutScheme(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = "http"
         return parts.url
+    }
+
+    /// The address somebody typed, with the site's name as WebKit writes it: "NeverSSL.com" is found again when it doesn't answer.
+    static func typed(_ text: String) -> URL? {
+        guard let url = AddressResolver.url(from: text) else { return nil }
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = parts.host, host != host.lowercased() else { return url }
+        parts.host = host.lowercased()
+        guard let lower = parts.url else { return url }
+        if SchemelessAddresses.contains(url) { SchemelessAddresses.note(lower) }
+        return lower
+    }
+
+    private static func wasTypedWithoutScheme(_ url: URL) -> Bool {
+        if SchemelessAddresses.contains(url) { return true }
+        // WebKit puts a slash behind a bare name.
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.path == "/" else { return false }
+        parts.path = ""
+        return parts.url.map(SchemelessAddresses.contains) ?? false
     }
 
     /// A press on a link to another site is loaded by Aere itself: left to iOS, it could open that site's app without a question.
@@ -99,7 +119,7 @@ public nonisolated enum PhonePageRules {
         switch code {
         case NSURLErrorCancelled, 102, 204: return nil  // (102, 204: WebKit's own for "turned into something else")
         case NSURLErrorNotConnectedToInternet, NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed:
-            return Problem(title: "You\u{2019}re offline", detail: "Aere loads this page when you\u{2019}re back online.")
+            return Problem(title: "You\u{2019}re offline", detail: "Aere loads this page when you\u{2019}re back online.", waitsForInternet: true)
         case NSURLErrorNetworkConnectionLost: return Problem(title: "The connection was lost", detail: "\(host) stopped answering in the middle.")
         case NSURLErrorTimedOut: return Problem(title: "\(host) takes too long", detail: "It may be busy, or your connection is slow.")
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return Problem(title: "There is no \(host)", detail: "Look at the address again: a letter may be wrong.")

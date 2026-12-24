@@ -95,9 +95,7 @@ public final class PhoneFeeds {
 
     private static func askServer(_ address: URL, _ etag: String?, _ lastModified: String?) async -> PhoneFeedAnswer {
         guard let repository = GitHubSource(stored: address) else {
-            let version = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-            let agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version).0 Mobile/15E148 Safari/604.1"
-            return switch await FeedFetcher.fetch(address, etag: etag, lastModified: lastModified, userAgent: agent) {
+            return switch await FeedFetcher.fetch(address, etag: etag, lastModified: lastModified, userAgent: PhoneBrowser.userAgent) {
             case .updated(let feed, let etag, let lastModified): .news(feed, etag: etag, lastModified: lastModified)
             case .notModified: .nothingNew
             case .failed(let text): .trouble(text)

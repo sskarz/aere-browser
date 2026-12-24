@@ -55,6 +55,21 @@ public final class PhoneSync {
     }
 
     /// What is in iCloud, before anything changes here.
+    /// What only this phone has, of what syncs.
+    public nonisolated struct Own: Equatable, Sendable {
+        public var tabs = 0
+        public var folders = 0
+        public var spaces: [String] = []
+        public var isEmpty: Bool { self == Own() }
+        /// "2 pinned tabs, 1 folder and the Space Therapy"
+        public var words: String {
+            func count(_ number: Int, _ one: String) -> String? { number == 0 ? nil : "\(number) \(one)\(number == 1 ? "" : "s")" }
+            let names = spaces.isEmpty ? nil : spaces.count > 2 ? "\(spaces.count) Spaces" : "the Space\(spaces.count == 1 ? "" : "s") \(spaces.joined(separator: " and "))"
+            let all = [count(tabs, "pinned tab"), count(folders, "folder"), names].compactMap { $0 }
+            return all.count < 2 ? all.first ?? "" : all.dropLast().joined(separator: ", ") + " and " + all[all.count - 1]
+        }
+    }
+
     public nonisolated enum Look: Equatable, Sendable {
         case trouble(Trouble)
         /// No Mac has turned sync on.
@@ -76,18 +91,24 @@ public final class PhoneSync {
     public private(set) var stopped: Stopped?
     /// Something in iCloud was made by a newer Aere than this one understands. It is left alone.
     public var needsNewerAere: Bool { ledger.records.values.contains { $0.payload.needsNewerAere } }
+    /// Pinned here and not in iCloud, as `look` found it: it would go to every Mac.
+    public private(set) var own = Own()
     /// What still has to go out.
     public var waiting: Int { ledger.records.values.count { $0.needsUpload && $0.kind != .mac } }
 
     @ObservationIgnored private let transport: any SyncTransport
     @ObservationIgnored private let store: PhoneStore
     @ObservationIgnored private let phoneName: String
-    @ObservationIgnored private let machine: String
+    @ObservationIgnored private let machine: () -> String
     @ObservationIgnored private let now: () -> Date
     private var ledger = SyncLedger(mac: "")
     @ObservationIgnored private var id = ""
     @ObservationIgnored private var account: String?
     @ObservationIgnored private var engine: Data?
+    /// The phone sync was turned on on.
+    @ObservationIgnored private var joinedOn = ""
+    /// What the things here are called in iCloud, where that is another name: kept when sync is turned off, for the next time.
+    @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var isConnected = false
     @ObservationIgnored private var isAwake = false
     @ObservationIgnored private var checks = 0
@@ -101,9 +122,9 @@ public final class PhoneSync {
     @ObservationIgnored var changeDelay: Duration = .seconds(2)
 
     private static let parts: Set<SyncPart> = [.sidebar]
-    private enum Key { static let isOn = "on", id = "id", account = "account", engine = "engine", machine = "machine", stopped = "stopped" }
+    private enum Key { static let isOn = "on", id = "id", account = "account", engine = "engine", machine = "machine", stopped = "stopped", names = "names" }
 
-    init(transport: any SyncTransport, store: PhoneStore, phoneName: String, machine: String, now: @escaping () -> Date = Date.init) {
+    init(transport: any SyncTransport, store: PhoneStore, phoneName: String, machine: @escaping () -> String, now: @escaping () -> Date = Date.init) {
         self.transport = transport
         self.store = store
         self.phoneName = SharedSpaceText.line(phoneName, limit: 60).isEmpty ? "iPhone" : SharedSpaceText.line(phoneName, limit: 60)
@@ -119,19 +140,28 @@ public final class PhoneSync {
         guard let state = kept?.state else { return }
         func text(_ key: String) -> String? { state[key].map { String(decoding: $0, as: UTF8.self) } }
         stopped = text(Key.stopped).flatMap(Stopped.init(rawValue:))
+        names = state[Key.names].flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         guard text(Key.isOn) == "1", let id = text(Key.id), !id.isEmpty else { return }
-        // A backup put on another phone: two phones with one id would each take the other's changes for its own.
-        guard text(Key.machine) == machine else { return forget(.newPhone) }
+        joinedOn = text(Key.machine) ?? ""
+        ledger = SyncLedger(mac: id, records: kept?.records ?? [])
+        guard isSamePhone else { return forget(.newPhone) }
         self.id = id
         account = text(Key.account)
         engine = state[Key.engine]
-        ledger = SyncLedger(mac: id, records: kept?.records ?? [])
         isOn = true
+    }
+
+    /// A backup put on another phone: two phones with one id would each take the other's changes for its own. iOS doesn't say which phone it is
+    /// before the first unlock after a restart: then it is asked again the next time.
+    private var isSamePhone: Bool {
+        let machine = machine()
+        return machine.isEmpty || machine == joinedOn
     }
 
     public func wake() {
         isAwake = true
         guard isOn else { return }
+        guard isSamePhone else { return forget(.newPhone) }
         noteChanges()
         if isConnected { Task { await transport.syncNow() } } else { Task { await checkAccount() } }
     }
@@ -167,6 +197,7 @@ public final class PhoneSync {
         let spaces = ledger.records.values.filter { $0.kind == .space && $0.isAlive }.sorted { ($0.payload["order"] ?? "", $0.name) < ($1.payload["order"] ?? "", $1.name) }
         guard !spaces.isEmpty else { return .nothing }
         found = (account, records)
+        own = things(notIn: ledger)
         let tabs = ledger.records.values.filter { $0.kind == .item && $0.isAlive && $0.payload["type"] == "tab" }
         let last = ledger.records.values.filter { $0.kind != .mac && $0.name != SyncTurn.name }.map(\.payload.lastStamp).max()
         let mac = last.flatMap { ledger.records[SyncKind.mac.recordName($0.mac)]?.payload["name"] }.map { SharedSpaceText.line($0, limit: 60) }
@@ -176,9 +207,42 @@ public final class PhoneSync {
         }, tabs: tabs.count, mac: mac.flatMap { $0.isEmpty ? nil : $0 })
     }
 
-    /// Joins what `look` found: what the phone has already is kept beside it. False: something changed since, look again.
-    public func turnOn() async -> Bool {
-        guard !isOn, !store.isBroken, let found, case .success(found.account) = await transport.account(), !isOn else { return false }
+    /// The same things as before sync was turned off, whatever they are called now. A Space that was deleted meanwhile, with nothing pinned in
+    /// it here, goes here too: answered.
+    private func matchNames(_ entities: inout [SyncEntity], in ledger: inout SyncLedger) -> [SyncPlan.Removal] {
+        var gone: [SyncPlan.Removal] = []
+        let used = Set(entities.compactMap { $0.kind == .item ? $0["space"] : nil })
+        entities.removeAll { entity in
+            guard let name = names[entity.id], let record = ledger.records[name], record.kind == entity.kind, !record.isHere else { return false }
+            if record.isAlive { ledger.match(entity, with: name) } else {
+                guard entity.kind == .space, !used.contains(entity.id) else { return false }
+                gone.append(SyncPlan.Removal(kind: .space, id: entity.id))
+            }
+            return true
+        }
+        return gone
+    }
+
+    private func things(notIn ledger: SyncLedger) -> Own {
+        var ledger = ledger, entities = sidebar().syncEntities()
+        _ = matchNames(&entities, in: &ledger)
+        _ = SyncJoin.match(entities, in: &ledger, way: .keepBoth)
+        var own = Own()
+        for entity in entities where !entity.isShipped && ledger.record(entity.kind, id: entity.id)?.isHere != true {
+            switch entity.kind {
+            case .space: own.spaces.append(entity["name"] ?? "Space")
+            case .item: if entity["type"] == "folder" { own.folders += 1 } else { own.tabs += 1 }
+            default: break
+            }
+        }
+        return own
+    }
+
+    /// Joins what `look` found. False: something changed since, look again. `keepsOwn`: what the phone has pinned goes to the Macs too. Or else it
+    /// makes room for what is in iCloud, and only what is open in Today stays.
+    public func turnOn(keepsOwn: Bool = true) async -> Bool {
+        let machine = machine()
+        guard !isOn, !store.isBroken, !machine.isEmpty, let found, case .success(found.account) = await transport.account(), !isOn else { return false }
         self.found = nil
         id = UUID().uuidString
         account = found.account
@@ -186,8 +250,12 @@ public final class PhoneSync {
         trouble = nil
         stopped = nil
         ledger = Self.ledger(id, found.records)
-        var sidebar = self.sidebar()
-        let removals = SyncJoin.match(sidebar.syncEntities(), in: &ledger, way: .keepBoth)
+        var sidebar = self.sidebar(), entities = keepsOwn ? sidebar.syncEntities() : []
+        let old = sidebar
+        if !keepsOwn { sidebar = old.startingOver(); entities = sidebar.syncEntities() }
+        // It was here before: a Space that got another name since is still the same one.
+        let gone = matchNames(&entities, in: &ledger)
+        let removals = SyncJoin.match(entities, in: &ledger, way: .keepBoth) + gone
         ledger.settle(now: now())
         sidebar.apply(ledger.plan(Self.parts))
         // Its own untouched "Home" goes, once there is another Space.
@@ -195,10 +263,14 @@ public final class PhoneSync {
         sidebar.apply(SyncPlan(removals: removals))
         if sidebar.space(wasHome) == nil { sidebar.go(to: sidebar.spaces[0].id) }
         // A profile only this phone has, and nothing in it: not worth putting on every Mac.
+        if !keepsOwn { sidebar.bringLocal(of: old) }
         sidebar.removeProfiles(Set(sidebar.profiles.map(\.id).filter { ledger.record(.profile, id: $0.uuidString) == nil }))
         ledger.didApply(sidebar.syncEntities(), parts: Self.parts)
         isOn = true
         isUpToDate = false
+        joinedOn = machine
+        names = [:]
+        self.own = Own()
         setSidebar(sidebar)
         store.keep(sidebar, records: ledger.takeUnsaved(), state: [Key.isOn: Data("1".utf8), Key.id: Data(id.utf8), Key.account: Data(found.account.utf8), Key.machine: Data(machine.utf8)],
                    startsOver: true)
@@ -233,6 +305,7 @@ public final class PhoneSync {
         pending?.cancel()
         pending = nil
         retry?.cancel()
+        for record in ledger.records.values where record.isHere && record.localID != record.syncID { names[record.localID] = record.name }
         isOn = false
         isUpToDate = false
         trouble = nil
@@ -241,7 +314,10 @@ public final class PhoneSync {
         account = nil
         engine = nil
         ledger = SyncLedger(mac: "")
-        store.keep(nil, state: why.map { [Key.stopped: Data($0.rawValue.utf8)] } ?? [:], startsOver: true)
+        var state: [String: Data?] = [:]
+        if let why { state[Key.stopped] = Data(why.rawValue.utf8) }
+        if !names.isEmpty, let data = try? JSONEncoder().encode(names) { state[Key.names] = data }
+        store.keep(nil, state: state, startsOver: true)
     }
 
     private static func ledger(_ id: String, _ records: [SyncCloudRecord]) -> SyncLedger {
