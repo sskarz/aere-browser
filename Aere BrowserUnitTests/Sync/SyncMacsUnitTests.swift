@@ -323,6 +323,44 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         }
     }
 
+    // MARK: Turned on one right after the other
+
+    /// Bug class: a Mac matched its things with what iCloud had when the person turned it on. While the other Mac hadn't sent
+    /// anything yet that was nothing, and every Space and tab was there twice.
+    func testTwoMacsTurnedOnAtOnceShowNothingTwice() async throws {
+        let (a, b) = try await twoAlike()
+        for mac in [a, b] { _ = await mac.center.look() }
+        try await a.center.turnOn()
+        try await b.center.turnOn()
+        rounds()
+        assertAlikeOnce(a, b)
+    }
+
+    /// Two Macs of one person who keeps them alike by hand.
+    private func twoAlike() async throws -> (SyncMac, SyncMac) {
+        let a = try await mac("MacBook Pro"), b = try await mac("Mac mini")
+        for mac in [a, b] {
+            let work = try mac.workspace.createSpace(name: "Work", theme: SpaceTheme.allCases[2], profileID: mac.home.profileID)
+            ["bread", "news", "maps"].forEach { mac.pin($0) }
+            let tab = mac.pin("tickets", in: work)
+            mac.workspace.newFolder(in: work, containing: tab, name: "Now")
+        }
+        b.pin("own")
+        return (a, b)
+    }
+
+    private func assertAlikeOnce(_ a: SyncMac, _ b: SyncMac, tabs: Int = 5, line: UInt = #line) {
+        assertSame(line: line)
+        for mac in [a, b] {
+            XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }.count, tabs, "\(mac.name)\n\(mac.sidebar)", line: line)
+            XCTAssertEqual(mac.workspace.items.values.filter { $0.section == .pinned && $0.kind == .folder }.count, 1, mac.name, line: line)
+            XCTAssertEqual(mac.workspace.visibleSpaces.map(\.name).sorted(), ["Home", "Work"], mac.name, line: line)
+            XCTAssertEqual(mac.workspace.visibleProfiles.count, 1, mac.name, line: line)
+            XCTAssertEqual(mac.center.waitingCount, 0, mac.name, line: line)
+            XCTAssertEqual(mac.center.macs.count, 2, mac.name, line: line)
+        }
+    }
+
     /// Bug class: a tab's new name waited until the person left Aere.
     func testANameGivenToATabIsNotedByItself() async throws {
         let (a, _) = try await pair()
