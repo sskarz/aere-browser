@@ -93,9 +93,11 @@ final class TabPage: NSObject {
     @ObservationIgnored private var hasCrashed = false
     /// It comes back as it was left, and isn't there yet.
     @ObservationIgnored private var isRestoring = false
-    /// The page on its way has no place of its own to begin at: no `#section`, not Back or Reload.
+    /// The page on its way has no place of its own to begin at: no `#section`, not Back, and not a Reload from further down. (Amazon reloads itself right away.)
     @ObservationIgnored private var startsAtTop = false
     @ObservationIgnored private var holdsTopUntil = Date.distantPast
+    /// For so long after a page began, a point or two down is still its top.
+    @ObservationIgnored private var nudgedUntil = Date.distantPast
     @ObservationIgnored private var lastCrash = Date.distantPast
     @ObservationIgnored private var visited: URL?
     /// How often this page asked, since a page of another site was here.
@@ -193,7 +195,7 @@ final class TabPage: NSObject {
     func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets) {
         let scroll = web.scrollView
         guard web.obscuredContentInsets != insets, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
-        let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top, isAtSide = scroll.contentOffset.x <= -old.left
+        let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top || (scroll.contentOffset.y <= 2 && Date() < nudgedUntil), isAtSide = scroll.contentOffset.x <= -old.left
         let isAtEnd = scroll.contentOffset.y >= scroll.contentSize.height + old.bottom - scroll.bounds.height - 1
         belowEnd = least.bottom
         web.setMinimumViewportInset(least, maximumViewportInset: most)
@@ -470,7 +472,12 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
 extension TabPage: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scroll: UIScrollView) {
         // When the room above a page goes while it is still growing, WebKit scrolls it on once, by hundreds of points (Amazon on an open iPhone Duo, iOS 27.3).
-        if scroll.isTracking || scroll.isDecelerating { holdsTopUntil = .distantPast }
+        if scroll.isTracking || scroll.isDecelerating { holdsTopUntil = .distantPast; nudgedUntil = .distantPast }
+        // Some old phone pages scroll on by a point once they are there, to hide the address bar (cart.microcenter.com). That is still the top.
+        if scroll.contentInset.top > 0, Date() < nudgedUntil, scroll.contentOffset.y >= 0, scroll.contentOffset.y <= 2 {
+            scroll.contentOffset.y = -scroll.contentInset.top
+            return
+        }
         if scroll.contentOffset.y > -scroll.contentInset.top + 1, Date() < holdsTopUntil {
             holdsTopUntil = .distantPast
             scroll.contentOffset.y = -scroll.contentInset.top
@@ -492,7 +499,8 @@ extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.shouldPerformDownload { return (.download, preferences) }
         if action.targetFrame?.isMainFrame == true {
-            startsAtTop = !isRestoring && ![.backForward, .reload].contains(action.navigationType) && action.request.url?.fragment() == nil
+            let scroll = web.scrollView, isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top + 1
+            startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }
         // (No target: a new window. `createWebViewWith` decides about that one.)
         switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: action.navigationType == .linkActivated) {
@@ -539,6 +547,7 @@ extension TabPage: WKNavigationDelegate {
         isOnItsWay = false
         isRestoring = false
         holdsTopUntil = .distantPast
+        nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         failed = nil
         problem = nil
         let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
