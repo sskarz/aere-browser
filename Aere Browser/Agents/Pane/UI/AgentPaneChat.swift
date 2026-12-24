@@ -559,6 +559,16 @@ final class AgentPaneChat {
     var isBeingDeleted = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
+    /// The person said no to the plan the agent asked about in this turn: the transcript's last row then.
+    private var planDeclinedAt: Int?
+    /// The turn is over (or as good as over) because the person declined its plan: nothing was done after that.
+    var endedOnDeclinedPlan: Bool {
+        guard let planDeclinedAt else { return false }
+        return !entries.contains { entry in
+            guard entry.id > planDeclinedAt, case .activity(let activity) = entry.kind else { return false }
+            return !activity.tools.isEmpty
+        }
+    }
     /// (PR agent commands) The turn that runs is one of the agent's own slash commands the person typed ("/compact"):
     /// the command's name, the transcript row it went in, the context in use before it, and whether it only looks after
     /// the chat itself (`isHousekeepingCommand`). Nil for any other message; cleared when the turn ends.
@@ -1878,7 +1888,7 @@ final class AgentPaneChat {
         do {
             let identity = AgentIdentity(displayName: choice.displayName, clientID: "pane.\(choice.kind.rawValue)",
                                          kind: .pane, version: nil)
-            let handle = try await AgentSessionManager.shared.openSession(for: identity, homeWindow: homeWindow)
+            let handle = try await AgentSessionManager.shared.openSession(for: identity, homeWindow: homeWindow, profileID: profileID)
             session = handle
             sessionID = handle.id
             guard phase == .starting else { return releaseSession() }
@@ -2458,6 +2468,7 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        planDeclinedAt = nil
         // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
         queueStyle = AgentPaneQueueStyle.of(choice.kind)
         stepEndedSinceHandOver = false
@@ -2671,7 +2682,7 @@ final class AgentPaneChat {
             // (SEC-B2) A secret, or what was typed for an MCP server's form, is never shown: only that it was answered.
             let shown = question.hidesAnswer ? nil : labels.map { question.shown($0).map { AgentAttentionCaption.singleLine($0, limit: 400) } }
             formAnswers[form, default: [:]][question.position?.index ?? 0] = AgentPaneCard.Answered(
-                topic: AgentAttentionCaption.singleLine(question.header ?? question.text, limit: 120), words: shown ?? [], isSkipped: labels == nil)
+                topic: AgentAttentionCaption.withoutMarks(AgentAttentionCaption.singleLine(question.header ?? question.text, limit: 1_200)), words: shown ?? [], isSkipped: labels == nil)
         }
         guard question.isLast, let answers = formAnswers.removeValue(forKey: form) else { return }
         formDrafts[form] = nil
@@ -2691,6 +2702,7 @@ final class AgentPaneChat {
         var kind: String? = nil
         var said: String? = nil
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
+        if request.toolCall.plan != nil, kind?.hasPrefix("reject") == true { planDeclinedAt = entries.last?.id ?? 0 }
         if let question = request.question {
             let labels = question.labels(for: answer)
             // (Questions that hold no turn: the next one is in the queue already.)
@@ -3175,7 +3187,15 @@ final class AgentPaneChat {
             if let mode = reopenedMode(in: list), picks[mode.id] == nil { picks[mode.id] = mode.value }
             return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: picks)
         }
-        return AgentPaneOptionsMemory.applying(pendingPicks, to: configOptions)
+        var list = configOptions
+        // While it reopens a session, an agent can list a part of its settings first (Claude Code: without its modes): the
+        // mode shown before stays until the whole list comes, so its button doesn't go and come back.
+        if phase == .starting, AgentPanePermissionDefault.option(in: list) == nil,
+           var mode = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind)) {
+            if let reopened = reopenedMode(in: [mode]) { mode.currentValue = reopened.value }
+            list.append(mode)
+        }
+        return AgentPaneOptionsMemory.applying(pendingPicks, to: list)
     }
 
     /// The settings shown are last time's, until the agent lists its own (tests).
@@ -3527,6 +3547,11 @@ final class AgentPaneChat {
             // a reopened session replays (a live echo of what was just sent would show it twice).
             guard isReplayingHistory else { return }
             finishActivity()
+            // What Claude Code writes in the person's place when they stop it.
+            if ["[Request interrupted by user]", "[Request interrupted by user for tool use]"].contains(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                appendEntry(.notice(text: "Stopped.", isProblem: false))
+                return
+            }
             appendReplayedUserText(Self.displayText(raw))
         case .historyLoaded:
             historyLoadedSeen = true
@@ -4525,14 +4550,16 @@ final class AgentPaneChat {
         endStreamingReply()
         setPhase(.closed)
         settleMessage(arrived: false)
-        shutDownAgent()
+        shutDownAgent(deletesUnused: true)
         AgentRunSlots.shared.chatClosed()
     }
 
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
     /// (Review) `keepsFiles`: a start or wake that failed keeps the files in the box (the person's, to send again); they
     /// go when the chat closes.
-    private func shutDownAgent(keepsFiles: Bool = false) {
+    /// `deletesUnused`: a session that never got a message goes from the agent's own history too (some agents, like
+    /// OpenCode, write it down at once, so every chat opened and closed left an empty one there).
+    private func shutDownAgent(keepsFiles: Bool = false, deletesUnused: Bool = false) {
         endBackgroundHold()
         holdBeforeMessage = .none
         backgroundTasks = 0
@@ -4551,7 +4578,17 @@ final class AgentPaneChat {
         if let client {
             self.client = nil
             closingClients += 1
+            let unused = deletesUnused ? unusedSessionID : nil
             Task {
+                if let unused {
+                    // An agent that doesn't answer is closed anyway, which ends the question too.
+                    let limit = Task {
+                        try? await Task.sleep(for: .seconds(3))
+                        if !Task.isCancelled { await client.close() }
+                    }
+                    try? await client.deleteSession(unused)
+                    limit.cancel()
+                }
                 await client.close()
                 removal?()
                 self.closingClients -= 1
@@ -4560,6 +4597,12 @@ final class AgentPaneChat {
             removal?()
         }
         releaseSession()
+    }
+
+    /// The agent's session when this chat made it and never sent anything to it, and the agent can delete sessions.
+    private var unusedSessionID: String? {
+        guard !sessionOnDisk, let id = agentSessionID, unsavedLastChat?.sessionID == id, agentInfo?.canDeleteSessions == true else { return nil }
+        return id
     }
 
     private func releaseSession() {

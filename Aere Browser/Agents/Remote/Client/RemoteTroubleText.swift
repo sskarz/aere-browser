@@ -128,8 +128,9 @@ struct RemoteTroubleText: Equatable {
             help = .localNetwork
         case .offline:
             title = "This Mac is offline"
-            detail = "Aere connects to \(name) again by itself when it is back online."
-            help = nil
+            // Nothing goes on by itself before the first connection.
+            detail = isInGuide ? "Connect it to the internet or your Wi-Fi, then try again." : "Aere connects to \(name) again by itself when it is back online."
+            if !isInGuide { help = nil }
         case .tryLater:
             title = "\(name) is busy with another request"
             detail = "Wait a moment, then try again."

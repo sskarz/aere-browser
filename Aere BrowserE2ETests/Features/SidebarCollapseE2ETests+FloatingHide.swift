@@ -346,12 +346,15 @@ extension SidebarCollapseE2ETests {
     func scenarioRapidPointerRepeats() async throws {
         let (root, _) = try await collapsedForFloatingTests(onRight: false)
         BrowserRootView.sidebarAnimationOverride = 0.4
-        var last: CGFloat?
+        // A full slide is ~264 pt in 0.13-0.4 s: 6,000 pt/s at worst. A sample may lie as far from the one before as that
+        // speed takes it in the time that really passed between them (10 ms asked for, far more on a busy Mac), and 90 pt.
+        let fastest: CGFloat = 6_000, slack: CGFloat = 90
+        var last: (x: CGFloat, at: Double)?
         var worstJump: CGFloat = 0
         func sample() {
-            let x = onScreenSidebarMinX(root)
-            if let last { worstJump = max(worstJump, abs(x - last)) }
-            last = x
+            let x = onScreenSidebarMinX(root), now = CACurrentMediaTime()
+            if let last { worstJump = max(worstJump, abs(x - last.x) - fastest * CGFloat(now - last.at)) }
+            last = (x, now)
             XCTAssertLessThanOrEqual(root.slidesInFlight, 1)
         }
         let waits: [Int] = [20, 60, 140, 260, 380, 30, 90]
@@ -361,9 +364,8 @@ extension SidebarCollapseE2ETests {
             movePointer(to: pagePoint(root), in: root)
             for _ in 0..<(waits[(round + 3) % waits.count] / 10) { sample(); try await Task.sleep(for: .milliseconds(10)) }
         }
-        print("FLOATING-HIDE rapid worst jump between 10 ms samples: \(worstJump) pt")
-        // A full slide is ~264 pt in 0.13-0.4 s: 10 ms samples may move ~60 pt at worst, never a pop of the whole width.
-        XCTAssertLessThan(worstJump, 150, "no pop")
+        print("FLOATING-HIDE rapid worst jump past what a slide moves: \(worstJump) pt")
+        XCTAssertLessThan(worstJump, slack, "no pop")
         // End on the page and let the controller finish.
         movePointer(to: pagePoint(root), in: root)
         let settled = await waitUntil(timeout: 4) { root.slidesInFlight == 0 && !root.floating.isHidePending && !root.isSidebarRevealed }

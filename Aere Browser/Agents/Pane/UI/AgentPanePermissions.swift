@@ -61,6 +61,16 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         }
     }
 
+    /// The permission menu's last line: the mode this agent's new chats really start in, by the agent's own name for it.
+    func newChatsLine(_ option: AgentChatConfigOption, agent: String) -> String {
+        let settings = "(Settings ▸ AI Agents)"
+        if let value = match(option), let choice = option.choices.first(where: { $0.value == value }) {
+            return "For this chat. New chats start in \(choice.name) \(settings)."
+        }
+        if self == .agentDefault { return "For this chat. New chats start as \(agent)'s own settings say \(settings)." }
+        return "For this chat. \(agent) has no \(title) mode, so its new chats start as its own settings say."
+    }
+
     /// The mode a reopened chat goes back to: `last`, the one it was in (`AgentChatModes`), or without one the agent's own
     /// value when it says that the chat is planning. Nil: it starts as a new chat does. So does one that was in a mode that
     /// fits none of these, such as one that never asks, also when the agent itself went back to it (Claude Code does): only the

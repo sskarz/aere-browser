@@ -1028,7 +1028,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
             let text = NSMutableAttributedString(string: seconds + "\n", attributes: [
                 .font: AereTheme.nsBodyFont(size: style.noteSize, weight: .medium), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
             ])
-            let body = AgentAttentionCaption.singleLine(activity.thought, limit: Self.maxPartLength)
+            let body = AgentAttentionCaption.withoutMarks(AgentAttentionCaption.singleLine(activity.thought, limit: Self.maxPartLength))
             text.append(NSAttributedString(string: body, attributes: [
                 .font: NSFont(descriptor: thoughtFont.fontDescriptor.withSymbolicTraits(.italic), size: style.noteSize) ?? thoughtFont,
                 .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
@@ -1717,14 +1717,76 @@ final class AgentPaneTranscriptView: NSScrollView {
         if abs(width - laidOutWidth) > 0.5 {
             laidOutWidth = width
             let follow = pending ?? isAtBottom
+            let reading = follow ? nil : readingPlace()
             heights = rows.map { $0.height(forWidth: width) }
             place()
-            if follow { scrollToBottom() }
+            if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
         } else if moved {
             place()
             if pending ?? false { scrollToBottom() }
             if let before { settle(from: before) }
         }
+    }
+
+    // MARK: Where the person reads, while the width changes
+
+    /// The row at the top of what is in view and the words there: narrower rows above are higher, so the same distance
+    /// from the top would be another place in the chat.
+    private struct ReadingPlace {
+        weak var row: AgentPaneRowView?
+        /// How far into the row, as a share of its height (a row that isn't text there).
+        var share: CGFloat
+        weak var text: AgentPaneTextBlockView?
+        /// The first character of the line at the top, and how far that line is cut off.
+        var character = 0
+        var cut: CGFloat = 0
+        /// Where this place was scrolled to.
+        var y: CGFloat
+    }
+    private var heldPlace: ReadingPlace?
+
+    /// The place held since the last change of width, unless the person scrolled since: a drag of the divider changes the
+    /// width many times, and finding the line anew each time would creep up line by line.
+    private func readingPlace() -> ReadingPlace? {
+        let top = contentView.bounds.minY
+        if let heldPlace, heldPlace.row?.superview === document, abs(heldPlace.y - top) < 0.5 { return heldPlace }
+        guard top > 0.5, let row = rows.filter({ $0.frame.height > 0 && $0.frame.maxY > top }).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
+        var place = ReadingPlace(row: row, share: (top - row.frame.minY) / row.frame.height, y: top)
+        if let text = textBlock(at: top, in: row), let layout = text.layoutManager, let container = text.textContainer, layout.numberOfGlyphs > 0 {
+            let y = text.convert(NSPoint(x: 0, y: top), from: document).y
+            let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: y), in: container)
+            var line = NSRange()
+            let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)
+            place.text = text
+            place.character = layout.characterIndexForGlyph(at: line.location)
+            place.cut = y - rect.minY
+        }
+        return place
+    }
+
+    /// The answer's text at `y` (in the document); not the code in a block that scrolls by itself.
+    private func textBlock(at y: CGFloat, in view: NSView) -> AgentPaneTextBlockView? {
+        for child in view.subviews where !child.isHidden {
+            let frame = child.convert(child.bounds, to: document)
+            guard frame.minY <= y, y < frame.maxY, !(child is NSScrollView) else { continue }
+            if let text = child as? AgentPaneTextBlockView { return text }
+            if let text = textBlock(at: y, in: child) { return text }
+        }
+        return nil
+    }
+
+    private func scroll(to place: ReadingPlace) {
+        guard let row = place.row else { return }
+        var y = row.frame.minY + place.share * row.frame.height
+        if let text = place.text, let layout = text.layoutManager, let storage = text.textStorage, place.character < storage.length {
+            row.layoutSubtreeIfNeeded()
+            let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: place.character), effectiveRange: nil)
+            y = text.convert(NSPoint(x: 0, y: line.minY + place.cut), to: document).y
+        }
+        contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), max(0, document.frame.height - contentSize.height))))
+        reflectScrolledClipView(contentView)
+        heldPlace = place
+        heldPlace?.y = contentView.bounds.minY
     }
 
     /// Shows the working mark with `phrase` (nil hides it).

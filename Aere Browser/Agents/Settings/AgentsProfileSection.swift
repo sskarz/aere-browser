@@ -24,7 +24,9 @@ final class AgentsProfileSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private(set) var toggle: ScribbleToggle!
-    let noteLabel = SettingsText.note("Off: agents use a separate, empty profile. Turning it on asks you first.")
+    let noteLabel = SettingsText.note(AgentsProfileSection.offNote)
+    private static let offNote = "While this is off, agents use a separate, empty profile. Turning it on asks you first."
+    private static let onNote = "Agents use the sites you’re signed in to. Each site still asks you first."
     let infoLabel = AgentsLayout.valueLabel(swatch: .settingsInkSecondary)
     let card: AgentsInlineCardView
 
@@ -53,6 +55,7 @@ final class AgentsProfileSection: AgentsRowsSection {
     override func refresh() {
         let settings = AereSettings.shared
         toggle.isOn = settings.agentsUseSignedInSessions
+        noteLabel.stringValue = settings.agentsUseSignedInSessions ? Self.onNote : Self.offNote
         if settings.agentsUseSignedInSessions, let at = settings.agentsSignedInConsentAt {
             infoLabel.stringValue = "You agreed on \(at.formatted(date: .abbreviated, time: .shortened))."
         } else {
@@ -71,7 +74,8 @@ final class AgentsProfileSection: AgentsRowsSection {
             guard !settings.agentsUseSignedInSessions, card.isHidden else { return }
             card.present()
             relayout()
-            reveal(card)
+            // The group makes room for the question in its next layout: only then is its place known.
+            revealAfterLayout(card)
         } else {
             card.dismiss()
             settings.setAgentsUseSignedInSessions(false)

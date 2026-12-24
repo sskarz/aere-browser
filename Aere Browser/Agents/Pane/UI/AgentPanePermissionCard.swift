@@ -88,7 +88,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             used[base, default: 0] += 1
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
             let button = ScribbleNSButton(frame: .zero)
-            button.title = AgentAttentionCaption.singleLine(option.name, limit: 32)
+            button.title = AgentAttentionCaption.singleLine(option.name, limit: 90)
             // (Play-test) All of a longer one ("Yes, allow all edits in kettle-notes").
             let fullName = AgentAttentionCaption.singleLine(option.name, limit: 4000)
             if fullName != button.title { button.toolTip = fullName }

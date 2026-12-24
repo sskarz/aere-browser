@@ -115,7 +115,26 @@ nonisolated struct BugReport: Codable, Equatable, Sendable {
         summary = firstLine.isEmpty ? Self.manualSummary : firstLine
     }
 
-    /// Every line that is sent, in plain words, as the card's "What's sent" shows it (the description is shown in its box).
+    /// What the card's "What's sent" shows while the person writes: their own words too, as they look once private things are
+    /// taken out.
+    func shownLines(writing text: String, scrubber: BugReportScrubber) -> [String] {
+        var copy = self
+        copy.setDescription(text, scrubber: scrubber)
+        var lines = copy.shownLines
+        if let said = copy.cleanDescription(scrubber) {
+            lines.insert(contentsOf: ["What you wrote:"] + said.components(separatedBy: .newlines).map { "  \($0)" }, at: 1)
+        }
+        return lines
+    }
+
+    /// The description as it is sent (nil: nothing).
+    private func cleanDescription(_ scrubber: BugReportScrubber) -> String? {
+        guard let clean = description.map({ scrubber.scrub($0, limit: Self.mostDescription) }),
+              !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return clean
+    }
+
+    /// Every line that is sent besides the description, in plain words.
     var shownLines: [String] {
         let title = kind == .manual && summary == Self.manualSummary ? "[Report] the first line of what you write" : issueTitle
         var lines = ["Title: \(title)",
@@ -140,7 +159,7 @@ nonisolated struct BugReport: Codable, Equatable, Sendable {
     /// The report as JSON for the relay, the description cleaned one last time.
     func encodedForSending(scrubber: BugReportScrubber) throws -> Data {
         var copy = self
-        copy.description = description.map { scrubber.scrub($0, limit: Self.mostDescription) }.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        copy.description = cleanDescription(scrubber)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(copy)

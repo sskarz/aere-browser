@@ -19,7 +19,10 @@
 import AppKit
 import Foundation
 import Observation
+import OSLog
 import Sparkle
+
+nonisolated private let updatesLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "updates")
 
 @Observable
 final class AereUpdateCenter {
@@ -166,13 +169,24 @@ final class AereUpdateCenter {
     @ObservationIgnored private var hideGeneration = 0
     @ObservationIgnored private var previewTimer: Timer?
 
+    /// (#2411) Starts another check in place of one that couldn't fetch the feed; false when Sparkle can't check right now.
+    @ObservationIgnored var checkAgain: (() -> Bool)?
+    /// The check that failed, while its one retry waits (Sparkle's own cycle is over by then).
+    @ObservationIgnored private var retry: (error: Error, timer: Timer)?
+    /// The check under way is that retry: a second failure is shown.
+    @ObservationIgnored private var isRetrying = false
+    /// How long the retry waits.
+    static let retrySeconds: TimeInterval = 2
+
     /// How long "You're up to date" stays.
     static let upToDateSeconds: TimeInterval = 4
 
     // MARK: Driver input
 
     func showChecking(cancellation: @escaping () -> Void) {
+        let isRetry = isRetrying
         reset()
+        isRetrying = isRetry
         isUserInitiated = true
         self.cancellation = cancellation
         set(.checking)
@@ -256,13 +270,44 @@ final class AereUpdateCenter {
     func showFailure(_ error: Error, acknowledgement: @escaping () -> Void) {
         cancellation = nil
         installWhenReady = false
+        // The innermost error says what went wrong; Sparkle's own words are the same for all of them.
+        let cause = Self.innermost(error)
+        updatesLog.error("update failed while \(self.phase.id, privacy: .public): \(cause.domain, privacy: .public) \(cause.code, privacy: .public)")
         // A failure nobody asked about (a scheduled check offline) stays quiet.
         guard isUserInitiated || phase != .hidden else {
             acknowledgement()
             return
         }
+        // (#2411) The network or the server can fail for a moment: a check somebody asked for tries once more by itself,
+        // still "Looking for updates…". Sparkle starts a new check only after this one has ended.
+        if phase == .checking, isUserInitiated, !isRetrying, checkAgain != nil, Self.isFetchFailure(error) {
+            let timer = Timer(timeInterval: Self.retrySeconds, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.runRetry() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            retry = (error, timer)
+            acknowledgement()
+            return
+        }
+        isRetrying = false
         self.acknowledgement = acknowledgement
         set(.failed(Self.message(for: error)))
+    }
+
+    /// The waiting retry starts now (its timer; tests call it).
+    func runRetry() {
+        guard let retry else { return }
+        stopRetry()
+        isRetrying = true
+        if checkAgain?() != true {
+            isRetrying = false
+            set(.failed(Self.message(for: retry.error)))
+        }
+    }
+
+    private func stopRetry() {
+        retry?.timer.invalidate()
+        retry = nil
     }
 
     func showInFocus() {
@@ -274,6 +319,8 @@ final class AereUpdateCenter {
         choiceReply = nil; replyRelaunches = false
         cancellation = nil
         installWhenReady = false
+        guard retry == nil else { return }
+        isRetrying = false
         switch phase {
         case .upToDate, .failed: break
         default: set(.hidden)
@@ -322,6 +369,7 @@ final class AereUpdateCenter {
     func cancel() {
         record("cancel:\(phase.id)")
         previewTimer?.invalidate()
+        stopRetry()
         if !isSimulated, let cancel = cancellation {
             cancellation = nil
             cancel()
@@ -406,6 +454,7 @@ final class AereUpdateCenter {
 
     /// Answers a reply left open by an earlier step before a new one replaces it.
     private func finishPending(choice: Choice) {
+        stopRetry()
         takeChoice()?(choice)
         acknowledgement?()
         acknowledgement = nil
@@ -416,6 +465,8 @@ final class AereUpdateCenter {
     private func reset() {
         previewTimer?.invalidate()
         previewTimer = nil
+        stopRetry()
+        isRetrying = false
         if !isSimulated { finishPending(choice: .dismiss) }
         choiceReply = nil; replyRelaunches = false
         cancellation = nil
@@ -439,11 +490,34 @@ final class AereUpdateCenter {
         }
     }
 
-    /// One short line for the card.
+    /// One short line for the card (it has room for about two lines of 30 characters).
     nonisolated static func message(for error: Error) -> String {
-        let ns = error as NSError
-        if ns.domain == NSURLErrorDomain { return "Aere couldn't reach the update server. Check your connection." }
-        let text = ns.localizedDescription.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        return text.count > 120 ? String(text.prefix(119)) + "…" : text
+        let cause = innermost(error)
+        if cause.domain == NSURLErrorDomain {
+            let offline = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed]
+            return offline.contains(cause.code) ? "You're offline. Connect, then check again."
+                                                : "The update server can't be reached. Try again in a minute."
+        }
+        if isFetchFailure(error) { return "The update server didn't answer. Try again in a minute." }
+        let text = (error as NSError).localizedDescription
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return Offer.shortened(text, limit: 60)
+    }
+
+    /// The error at the bottom: Sparkle wraps a failed fetch several levels deep under its own domain.
+    nonisolated static func innermost(_ error: Error) -> NSError {
+        var found = error as NSError
+        for _ in 0..<10 {
+            guard let next = found.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            found = next
+        }
+        return found
+    }
+
+    /// The feed couldn't be fetched: a network error, or Sparkle's SUDownloadError (2001) around one or around a refused
+    /// request ("Too Many Requests (429)"). A feed that can't be read or has a bad signature isn't one: it stays that way.
+    nonisolated static func isFetchFailure(_ error: Error) -> Bool {
+        let outer = error as NSError
+        return outer.domain == NSURLErrorDomain || (outer.domain == "SUSparkleErrorDomain" && outer.code == 2001)
     }
 }

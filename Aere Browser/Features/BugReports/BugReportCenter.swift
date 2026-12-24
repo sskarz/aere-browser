@@ -212,7 +212,7 @@ final class BugReportCenter {
     @discardableResult
     func present(_ report: BugReport, in controller: BrowserWindowController) -> BugReportCard {
         lastPresented = report
-        let card = BugReportCard(report: report, canSend: relayURL != nil)
+        let card = BugReportCard(report: report, canSend: relayURL != nil, scrubber: scrubber)
         card.onCancel = { [weak controller, weak card] in
             guard card?.phase != .sending else { return }
             controller?.dismissOverlay()

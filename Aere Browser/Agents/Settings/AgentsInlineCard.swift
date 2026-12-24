@@ -238,6 +238,12 @@ class AgentsSectionView: NSView, SettingsMeasured {
         onNeedsRelayout?()
     }
 
+    /// `reveal`, with the page laid out first.
+    func revealAfterLayout(_ view: NSView) {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        reveal(view)
+    }
+
     /// Scrolls the Settings window so `view` is visible.
     func reveal(_ view: NSView) {
         var ancestor: NSView? = superview

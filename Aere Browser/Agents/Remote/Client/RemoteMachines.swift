@@ -208,6 +208,12 @@ final class RemoteMachines {
                     RemoteDirectCenter.shared.closeAll()
                 }
             },
+            // macOS says nothing when its switch for the local network was turned on, so a Mac's row kept asking for it.
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    for link in RemoteMachines.shared.links.values where link.state == .trouble(.localNetworkOff) { link.connect() }
+                }
+            },
         ]
         guard !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) else { return }
         let monitor = NWPathMonitor()

@@ -771,9 +771,9 @@ final class SpaceDeleteCard: OverlayCardView {
     private(set) var cancelButton: ScribbleNSButton!
     var onDelete: (() -> Void)?
 
-    /// `isSynced`: the person's other Macs lose it too.
+    /// `isSynced`: the person's other Macs lose it too, with what only they have in it.
     init(name: String, isEmpty: Bool, isSynced: Bool) {
-        let what = isEmpty ? "“\(name)” is empty. It goes with its colour and settings"
+        let what = isEmpty ? "“\(name)” is empty\(isSynced ? " on this Mac" : ""). It goes with its colour and settings"
             : "“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and Sketchbooks) will be deleted"
         message = ScribbleLabels.body("\(what)\(isSynced ? ", here and on your other Macs" : ""). This can’t be undone.", size: 12.5)
         message.maximumNumberOfLines = 5

@@ -39,7 +39,7 @@ nonisolated enum InstallMover {
     /// the main thread first); `trash` is a seam for tests.
     static func copy(_ app: URL, to destination: URL, fileManager: FileManager = .default,
                      isRunning: (URL) -> Bool = { _ in false },
-                     trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
+                     trash: (URL) throws -> URL? = Self.trash)
         throws(Failure) {
         let folder = destination.deletingLastPathComponent()
         guard fileManager.isWritableFile(atPath: folder.path) else { throw .noPermission }
@@ -53,12 +53,15 @@ nonisolated enum InstallMover {
         }
         let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).aere-moving-\(UUID().uuidString)",
                                                     isDirectory: true)
+        var older: URL?
         do {
             try fileManager.copyItem(at: app, to: staging)
             removeQuarantine(under: staging, fileManager: fileManager)
-            if fileManager.fileExists(atPath: destination.path) { try trash(destination) }
+            if fileManager.fileExists(atPath: destination.path) { older = try trash(destination) }
             try fileManager.moveItem(at: staging, to: destination)
         } catch {
+            // (#2413) The new copy couldn't take the older one's place: that one comes back out of the Trash.
+            if let older, !fileManager.fileExists(atPath: destination.path) { try? fileManager.moveItem(at: older, to: destination) }
             try? fileManager.removeItem(at: staging)
             let error = error as NSError
             if error.domain == NSCocoaErrorDomain,
@@ -67,6 +70,13 @@ nonisolated enum InstallMover {
             }
             throw .copyFailed(error.localizedDescription)
         }
+    }
+
+    /// Puts `app` in the Trash; where it is now.
+    static func trash(_ app: URL) throws -> URL? {
+        var there: NSURL?
+        try FileManager.default.trashItem(at: app, resultingItemURL: &there)
+        return there as URL?
     }
 
     /// (Review 2026-12-16) The Aere already at `destination` is a newer build than `app` (an old disk image opened after

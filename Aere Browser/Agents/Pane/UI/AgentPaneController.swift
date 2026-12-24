@@ -1348,17 +1348,20 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
-        chat.profileID = browser?.currentSpace.profileID
         let kind = choice.kind
+        // (Your Machines, 2026-12-23) A closed chat opened again is the chat it was on the person's other machines too.
+        let saved = project == nil ? resume.flatMap { resume in
+            AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
+        } : nil
+        if let saved { chat.savedKey = saved.wireKey }
+        // (#2415) A project's chat has its project's profile and a saved one its own, whatever Space the window shows when it wakes: its
+        // agent would get the logins of the wrong profile.
+        chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? saved?.profileID ?? browser?.currentSpace.profileID
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
         // So has one left again while it waited for the agents (`chatOnItsWay`).
         if let resume {
             let words = [AgentPaneDrafts.takeClosed(resume.id, kind: kind), kept.take(.box(.opening(resume.id)))].compactMap { $0 }
             chat.unsentDraft = words.isEmpty ? nil : words.joined(separator: "\n\n")
-        }
-        // (Your Machines, 2026-12-23) And on the person's other machines it is the chat it was.
-        if project == nil, let resume, let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == resume.id && $0.kind == kind }) {
-            chat.savedKey = saved.wireKey
         }
         // (Agent experience PR C) Every chat has the artifact tools, and (PR 4) a project chat the project tools: its agent gets their skills.
         AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil)
@@ -3534,8 +3537,7 @@ final class AgentPaneController {
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
                                            isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
         }
-        let start = AgentPanePermissionDefault.current
-        items.append(.note("For this chat. New chats start in \(start.title) (Settings ▸ AI Agents)."))
+        items.append(.note(AgentPanePermissionDefault.current.newChatsLine(option, agent: chat?.choice.displayName ?? "the agent")))
         return items
     }
 

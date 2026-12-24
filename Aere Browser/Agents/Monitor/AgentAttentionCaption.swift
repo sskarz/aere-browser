@@ -48,6 +48,14 @@ nonisolated enum AgentAttentionCaption {
         }
     }
 
+    /// `text` without the marks around `code` and **bold** words, for a label that shows none. Only pairs go, and nothing else
+    /// does (a link keeps its address: the person has to see it).
+    static func withoutMarks(_ text: String) -> String {
+        guard text.contains("`") || text.contains("**") else { return text }
+        return text.replacingOccurrences(of: #"`([^`]+)`"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"\*\*(?=\S)([^*]+?)(?<=\S)\*\*"#, with: "$1", options: .regularExpression)
+    }
+
     /// One line without control, format (bidi, zero-width) or line-separator characters, runs of blanks collapsed;
     /// truncated to `limit` characters when given.
     static func singleLine(_ text: String, limit: Int? = nil) -> String {
