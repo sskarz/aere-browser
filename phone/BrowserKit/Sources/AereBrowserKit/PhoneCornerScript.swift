@@ -26,7 +26,7 @@ public enum PhoneCornerScript {
       const app = window.webkit?.messageHandlers?.aereCorner;
       if (!app || typeof window.aereCorner?.start === "function") return;
       const pressable = "a, button, input, select, textarea, summary, label, [role=button], [role=link], [role=menuitem], [role=tab], [onclick]";
-      let corner = null, isFree = true, told = "", shade = null, timer = 0, due = 0;
+      let corner = null, isFree = true, told = "", shade = null, stood = ["", ""], isDrawn = false, waiting = null, tries = 0, retried = 0, timer = 0, due = 0;
       /** Element to the style it had: what was changed can be put back. */
       let changed = new Map();
 
@@ -183,7 +183,7 @@ public enum PhoneCornerScript {
           if (each.matches("input:not([type=checkbox], [type=radio], [type=submit], [type=button], [type=image]), textarea") && box.width < area.page * 0.16) count++;
           for (const [other, there] of boxes) {
             if (other.contains(each) || each.contains(other)) continue;
-            if (Math.min(box.right, there.right) - Math.max(box.left, there.left) <= area.slack * 2 || Math.min(box.bottom, there.bottom) - Math.max(box.top, there.top) <= area.slack * 2) continue;
+            if (Math.min(box.right, there.right) - Math.max(box.left, there.left) <= area.slack / 3 || Math.min(box.bottom, there.bottom) - Math.max(box.top, there.top) <= area.slack * 2) continue;
             if (layer(other) === layer(each)) count++;
           }
           boxes.push([each, box]);
@@ -322,7 +322,13 @@ public enum PhoneCornerScript {
         }
         return false;
       }
+      /** With single buttons moved where a row can't make room, or else without that: a full row starts below the corner then. */
       function makeRoom(area) {
+        if (arrange(area, true)) return true;
+        undoAll();
+        return arrange(area, false);
+      }
+      function arrange(area, mayShift) {
         // Moved before, and the page has moved it again.
         for (const [element, before] of [...changed]) if ("translate" in before && isIn(element.getBoundingClientRect(), area)) undo(element);
         const tried = new Map(), ways = [], ends = new Map();
@@ -349,7 +355,7 @@ public enum PhoneCornerScript {
             }
           }
           // Rows first: one that gets higher can take the next one out of the corner with it.
-          if (!didMove) didMove = left.some(thing => shift(thing, area, ways, left));
+          if (!didMove && mayShift) didMove = left.some(thing => shift(thing, area, ways, left));
           if (!didMove && !left.some(thing => lower(thing, area))) return false;
         }
         return !things(area).length && crowding(document.documentElement, area) <= before;
@@ -390,19 +396,52 @@ public enum PhoneCornerScript {
         while (shade && y < area.bottom && isSame(color(x, y), shade)) y += area.bottom / 20;
         return shade ? Math.min(1, y / area.bottom) : 1;
       }
+      /** Where everything stands that was changed: on the screen, and on the page. */
+      function places() {
+        const boxes = [...changed.keys()].map(each => each.getBoundingClientRect());
+        return [boxes.map(box => Math.round(box.top) + " " + Math.round(box.width)).join(), boxes.map(box => Math.round(box.top + window.scrollY) + " " + Math.round(box.width)).join()];
+      }
+      /** The old page is still on the screen until this one has drawn something: the app has to hear it then, not earlier. */
+      function tell(news) {
+        if (isDrawn) app.postMessage(news); else waiting = news;
+      }
+      function drawn() {
+        if (isDrawn) return;
+        isDrawn = true;
+        if (waiting) app.postMessage(waiting);
+        waiting = null;
+        look();
+      }
       function look() {
+        clearTimeout(timer);
         timer = 0;
-        if (!corner || !document.body) return;
+        // (Before it has drawn anything, half a page says nothing about its header.)
+        if (!corner || !document.body || (document.readyState === "loading" && !isDrawn)) return;
         // Somebody zoomed in: they have their own way to every corner.
         if (window.visualViewport && visualViewport.width < pageWidth() * 0.95) return;
         const here = area();
-        if (isFree && !makeRoom(here)) { isFree = false; undoAll(); }
+        if (isFree) {
+          // Something came later and pushed the rest down, or away: it is all looked at anew.
+          const now = places();
+          if (now[0] !== stood[0] && now[1] !== stood[1]) undoAll();
+          if (!makeRoom(here)) {
+            undoAll();
+            // (Still loading: the next look can find more.)
+            if (document.readyState === "loading") { wake(); return; }
+            isFree = false;
+          }
+          stood = places();
+        } else if (tries > 0 && performance.now() < 8000 && window.scrollY <= 2) {
+          // It couldn't, but a page that is still being put together gets another row on top, and then it can.
+          tries--;
+          if (makeRoom(here)) { isFree = true; stood = places(); } else undoAll();
+        }
         wake();
         const middle = (here.left + here.right) / 2;
         // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
         if (isFree) shade = color(middle, here.bottom / 2); else if (window.scrollY <= 2) shade = color(middle, here.slack);
         const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
-        if (text !== told) { told = text; app.postMessage(news); }
+        if (text !== told) { told = text; tell(news); }
       }
       function lookIn(milliseconds) {
         const at = performance.now() + milliseconds;
@@ -434,12 +473,22 @@ public enum PhoneCornerScript {
         // A menu opens over the page, with its own button in the corner.
         addEventListener("click", () => { setTimeout(look, 350); setTimeout(look, 1000); }, true);
         matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => lookIn(300));
-        addEventListener("load", () => { look(); setTimeout(look, 800); });
-        new MutationObserver(() => lookIn(500)).observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener("DOMContentLoaded", look);
+        addEventListener("load", () => { look(); setTimeout(look, 800); setTimeout(look, 2500); });
+        // Something came in softly, and nothing about it could be seen before.
+        for (const name of ["transitionend", "animationend"]) document.addEventListener(name, () => lookIn(400), { capture: true, passive: true });
+        // (While it loads, a header can be there in pieces.)
+        new MutationObserver(() => { if (tries < 1 && retried < 6) { tries = 1; retried++; } lookIn(performance.now() < 10000 ? 150 : 500); }).observe(document.documentElement, { childList: true, subtree: true });
       }
       // Back to a page that was only put aside: the phone may have been folded since.
       addEventListener("pageshow", event => { if (event.persisted) { told = ""; ask(); } });
       ask();
+      try {
+        new PerformanceObserver(list => { if (list.getEntriesByName("first-contentful-paint").length) requestAnimationFrame(drawn); }).observe({ type: "paint", buffered: true });
+      } catch {}
+      // (A page without anything to draw.)
+      addEventListener("load", () => setTimeout(drawn, 300));
+      if (document.readyState === "complete") setTimeout(drawn, 300);
     })();
     """#
 }

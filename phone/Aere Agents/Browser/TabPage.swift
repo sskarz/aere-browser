@@ -116,7 +116,7 @@ final class TabPage: NSObject {
         }
         // Its own, also in a window that a page opened: that one comes with its opener's.
         let scripts = WKUserContentController()
-        scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -258,10 +258,10 @@ final class TabPage: NSObject {
         return Self.files.contains(pageName(of: url)) ? .some(nil) : Self.crowded[crowdedName(of: url)]
     }
 
-    /// The new page is there. `isLate`: and its script hasn't said anything, or it has none.
+    /// The new page is there without having said anything. (`isLate`. Otherwise its script has only asked, and says more once the page has drawn something.)
     fileprivate func arrive(isLate: Bool = false) {
         if !isLate { hasAsked = true }
-        guard isArriving, isLate || known != nil || corner == nil else { return }
+        guard isArriving, isLate || corner == nil else { return }
         isArriving = false
         startCorner()
     }
@@ -294,6 +294,7 @@ final class TabPage: NSObject {
         let wasArriving = isArriving
         isArriving = false
         if isFree {
+            Self.crowded.removeValue(forKey: name)
             if !isCornerFree { isCornerFree = true }
             if topGround != nil { paintTop(nil) }
             cornerGround = new
