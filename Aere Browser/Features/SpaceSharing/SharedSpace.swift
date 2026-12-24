@@ -112,40 +112,6 @@ nonisolated enum SharedSpaceError: Error, Equatable, Sendable {
     }
 }
 
-nonisolated enum SharedSpaceLimits {
-    static let maxFileBytes = 2 * 1024 * 1024
-    static let maxTabs = 500
-    /// A folder inside a folder is the deepest nesting kept.
-    static let maxFolderDepth = 2
-    static let maxTitle = 300
-    static let maxURL = 4096
-    static let format = "aere-space"
-    static let version = 1
-}
-
-// MARK: - Cleaning
-
-nonisolated enum SharedSpaceText {
-    /// One line without control characters and invisible direction marks (a right-to-left override in a title would
-    /// reorder the text around it), at most `limit` characters.
-    static func line(_ text: String, limit: Int = SharedSpaceLimits.maxTitle) -> String {
-        String(Workspace.cleanedName(text).prefix(limit))
-    }
-
-    /// An address a shared document may hold: http / https with a host, at most 4096 characters, no control characters
-    /// or spaces, credentials dropped. nil otherwise.
-    static func address(_ text: String) -> URL? {
-        guard text.utf8.count <= SharedSpaceLimits.maxURL,
-              !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0 == " " }),
-              var parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", let host = parts.host, !host.isEmpty else { return nil }
-        parts.user = nil
-        parts.password = nil
-        parts.scheme = scheme
-        return parts.url
-    }
-}
-
 // MARK: - Payload (JSON)
 
 nonisolated enum SharedSpaceCodec {

@@ -134,6 +134,7 @@ browser/
 │       ├── m18-agent-pane.md        # (M18 Phase 5) Agent pane: ACP / codex app-server clients, launcher (commands, empty environment, temp folder, no terminal), per-chat MCP keys, fake + hostile agent processes; docked pane (layout, width, motion), chat, selection token, permission card, agent tabs in the sidebar, chat as a tab, session history and last chat, monitor Expand, external-agent rows, Settings section, real Codex runs; lessons #1711–#1724, #1730–#1748
 │       ├── sync-design.md           # Sync between Macs through the person's iCloud: what syncs, the rules, how it is made
 │       ├── iphone-app.md            # The iPhone app for the agents (phone/): screens, what a phone may do, its SSH, tests
+│       ├── iphone-browser.md        # The browser in the iPhone app: screens, sync's rules on a phone, what it shares with the Mac
 │       ├── your-machines.md         # Projects of another Mac over the person's own SSH: setup guide, protocol, who may do what
 │       ├── linux-host.md            # A Linux machine as the home of projects: the program in linux/, how the Mac puts it there, building it
 │       ├── cue-voice.md             # (2026-12-18, experimental) Cue voice control: hold ⌃⌥ and talk; states, what it understands (no model), Apple's on-device recognizer, ids, tests
@@ -173,7 +174,7 @@ browser/
 │       ├── summarize.py             # Median (min–max) Markdown tables; --warmup N drops the first runs
 │       ├── build-bench-app.sh       # Release build as "Aere Browser Dev" with bundle id …dev.bench (own storage) → <dest>
 │       └── cleanup-bench-app.sh     # Wipes the .bench app's storage, WebKit data, caches, defaults
-├── phone/                           # The iPhone app (docs/features/iphone-app.md): Aere Agents.xcodeproj, its screens, Kit/ (Swift package, links into the Mac app's sources), SSHTest/ (Linux container only)
+├── phone/                           # The iPhone app (docs/features/iphone-app.md): Aere Agents.xcodeproj, its screens, Kit/ (Swift package, links into the Mac app's sources), BrowserKit/ (the same for its [browser](features/iphone-browser.md)), SSHTest/ (Linux container only)
 ├── Aere Browser.xcodeproj/
 │   ├── project.xcproj               # Xcode JSON format (NOT project.pbxproj); folder-synced targets
 │   ├── project.xcworkspace/contents.xcworkspacedata

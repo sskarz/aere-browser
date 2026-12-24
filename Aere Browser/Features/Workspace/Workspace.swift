@@ -2432,20 +2432,7 @@ final class Workspace {
     /// (#655) A name as typed, without control characters and invisible direction marks (a right-to-left override in a
     /// profile name could reorder the text around it in the pill and the switcher), trimmed. The joiner that holds an
     /// emoji sequence together stays.
-    nonisolated static func cleanedName(_ name: String) -> String {
-        let kept = name.unicodeScalars.filter { scalar in
-            switch scalar.value {
-            case 0x200D, 0x09, 0x0A, 0x0D: return true  // (tabs and line breaks become spaces below)
-            case 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2069, 0x061C, 0xFEFF: return false
-            default: return scalar.properties.generalCategory != .control
-            }
-        }
-        var cleaned = String(String.UnicodeScalarView(kept))
-            .replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-        while cleaned.contains("  ") { cleaned = cleaned.replacingOccurrences(of: "  ", with: " ") }
-        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    nonisolated static func cleanedName(_ name: String) -> String { SharedSpaceText.cleaned(name) }
 
     /// Names a profile can't take: what private windows are called (now and before the 2026-12-13 rename).
     static let reservedProfileNames = ["Private", "Incognito"]
@@ -3299,12 +3286,7 @@ final class Workspace {
     /// The comparable form of an imported address: scheme and host lower-cased, default port and one trailing "/"
     /// dropped (the pinned-home form), else the address as written. (Beta 26 review) The fragment is kept:
     /// `mail/u/0/#inbox` and `#sent`, or an app's `#/a` and `#/b`, are different bookmarks.
-    nonisolated static func importKey(_ url: URL) -> String {
-        guard let base = PinnedHome.normalized(url) else { return url.absoluteString }
-        guard let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
-              !fragment.isEmpty else { return base }
-        return base + "#" + fragment
-    }
+    nonisolated static func importKey(_ url: URL) -> String { PinnedHome.key(url) }
 
     /// (K4) Adds `bookmarks` under `parentID` (nil = the top of the pinned section) skipping what is already there.
     /// (Beta 26 review) Only what was there before this import started counts: a link is skipped once for each row

@@ -1,0 +1,49 @@
+//
+//  PhoneBrowserDemo.swift
+//  AereBrowserKit
+//
+//  (iPhone browser) A browser with a pretend iCloud that a pretend Mac has filled, for tests and for pictures of the screens
+//  (`-demo YES`). Only in Debug builds.
+//
+
+#if DEBUG
+import Foundation
+
+extension PhoneBrowser {
+    /// Keeps nothing and never touches the person's iCloud. It has joined the pretend Mac once `sync.look` and `sync.turnOn` were called.
+    public static func demo() -> PhoneBrowser {
+        PhoneBrowser(folder: nil, transport: PracticeSyncTransport(cloud: demoCloud()), phoneName: "iPhone", machine: "demo",
+                     defaults: UserDefaults(suiteName: "aere-browser-demo") ?? .standard)
+    }
+
+    static func demoCloud() -> PracticeCloud {
+        let profile = UUID().uuidString, home = UUID().uuidString, work = UUID().uuidString, weekend = UUID().uuidString, folder = UUID().uuidString
+        func color(_ hex: UInt32) -> String? { SpaceColor(stops: [SpaceColor.stop(rgb: hex)], intensity: 0.8).encoded }
+        func space(_ id: String, _ name: String, _ hex: UInt32, _ icon: String?) -> SyncEntity {
+            SyncEntity(kind: .space, id: id, fields: ["name": name, "profile": profile, "theme": "paper", "color": color(hex), "icon": icon], list: SyncKind.space.rawValue)
+        }
+        func tab(_ title: String, _ url: String, _ space: String?, parent: String? = nil) -> SyncEntity {
+            SyncEntity(kind: .item, id: UUID().uuidString,
+                       fields: ["section": space == nil ? "favorite" : "pinned", "type": "tab", "title": title, "url": url, "space": space, "profile": space == nil ? profile : nil,
+                                "parent": parent, "name": nil],
+                       list: space.map { "pinned|\($0)|\(parent ?? "")" } ?? "favorite|\(profile)")
+        }
+        let entities = [
+            SyncEntity(kind: .profile, id: profile, fields: ["name": "Personal"], list: SyncKind.profile.rawValue),
+            space(home, "Personal", 0xEC9576, "sf:house"), space(work, "Work", 0x8DB2E8, "sf:briefcase"), space(weekend, "Weekend", 0x9DC7A4, "sf:leaf"),
+            tab("Wikipedia", "https://en.wikipedia.org/wiki/Main_Page", nil), tab("OpenStreetMap", "https://www.openstreetmap.org/", nil),
+            tab("MDN", "https://developer.mozilla.org/en-US/", nil), tab("Swift", "https://www.swift.org/", nil),
+            SyncEntity(kind: .item, id: folder, fields: ["section": "pinned", "type": "folder", "title": "Inspiration", "space": home, "profile": nil, "parent": nil], list: "pinned|\(home)|"),
+            tab("Origami", "https://en.wikipedia.org/wiki/Origami", home, parent: folder), tab("Woodblock printing", "https://en.wikipedia.org/wiki/Woodblock_printing", home, parent: folder),
+            tab("Tide", "https://en.wikipedia.org/wiki/Tide", home), tab("Web docs", "https://developer.mozilla.org/en-US/docs/Web", work),
+            tab("Sourdough", "https://en.wikipedia.org/wiki/Sourdough", weekend),
+        ]
+        var ledger = SyncLedger(mac: "demo-mac")
+        _ = ledger.observe(entities, parts: [.sidebar], now: Date())
+        ledger.write(SyncKind.mac.recordName("demo-mac"), ["name": "Mac mini", "seen": String(Int64(Date().timeIntervalSince1970 * 1000))], now: Date())
+        let cloud = PracticeCloud()
+        for name in ledger.waiting { if let record = ledger.records[name] { _ = cloud.save(SyncCloudRecord(name: name, payload: record.payload)) } }
+        return cloud
+    }
+}
+#endif

@@ -17,11 +17,8 @@ struct ThreadScreen: View {
         let thread = link.thread(chat), place = link.project(project)?.name ?? link.name
         let title = thread?.title ?? link.chats[chat]?.state.title ?? "Thread"
         ChatView(link: link, project: project, chat: chat, placeholder: "Message \(thread?.label ?? "it")")
-            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .top, spacing: 0) { TitleLine(title: title, place: place) { StopButton(link: link, chat: chat) } }
             .navigationTitle(title)
-            .toolbar {
-                ToolbarItem(placement: .principal) { PageTitle(title: title, line: thread?.label.map { "\($0) in \(place)" } ?? place) }
-                ToolbarItem(placement: .topBarTrailing) { StopButton(link: link, chat: chat) }
-            }
+            .toolbar(.hidden, for: .navigationBar)
     }
 }
