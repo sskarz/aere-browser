@@ -126,7 +126,12 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(try XCTUnwrap(echoed("Which colour?")).contains(ProjectAnswers.permission))
         XCTAssertEqual(offers(), 1)
 
+        XCTAssertEqual(ProjectMCPTools.roleNote(for: site.session, kind: .codex), ProjectMCPTools.coordinatorNote)
+
         ProjectAnswers.isAllowed = true
+        // Codex's coordinator is told whose line it is when it starts next; no other agent is.
+        XCTAssertEqual(ProjectMCPTools.roleNote(for: site.session, kind: .codex), ProjectMCPTools.coordinatorNote(answers: true))
+        XCTAssertNil(ProjectMCPTools.roleNote(for: browser.session, kind: .claude))
         let second = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Which font?"])
         XCTAssertFalse(second.isError, second.text)
         _ = await waitUntil(timeout: 8) { echoed("Which font?") != nil && site.phase == .ready }
@@ -135,7 +140,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(site.latestMessageIsThePersons, "the message is still an agent's")
         XCTAssertNil(ProjectForwards.latest(in: site))
 
-        // Off again: a message that came while it was on, and waited, isn't sent with it.
+        // Off again, in the same open chat: a message that came while it was on, and waited, isn't sent with it.
         let source = AgentPaneChat.otherCoordinatorSource("Browser", mayAnswer: true)
         ProjectAnswers.isAllowed = false
         XCTAssertTrue(site.deliver("Which size?", from: source))

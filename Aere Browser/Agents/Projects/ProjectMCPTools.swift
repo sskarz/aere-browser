@@ -138,8 +138,11 @@ enum ProjectMCPTools {
     static func roleNote(for id: AgentSessionID?, kind: AgentPaneAgentKind) -> String? {
         guard kind == .codex, !ProjectMemoryTidy.isTidy(id), let id, let chat = ProjectSpaces.chat(withSession: id),
               chat.projectSpaceID != nil else { return nil }
-        return chat.isCoordinator ? coordinatorNote : threadNote
+        return chat.isCoordinator ? coordinatorNote(answers: ProjectAnswers.isAllowed) : threadNote
     }
+
+    /// (2026-12-24) With one more sentence while the person lets their projects answer each other (`ProjectAnswers.roleNote`).
+    static func coordinatorNote(answers: Bool) -> String { coordinatorNote + (answers ? " " + ProjectAnswers.roleNote : "") }
 
     static let coordinatorNote = "You are the coordinator of an Aere project: read the aere-projects skill, and don't do "
         + "the work yourself. Hand each request to threads with Aere's start_thread tool (one per independent part, all in "

@@ -94,6 +94,13 @@ extension AgentPaneUnitTests {
             XCTAssertTrue(note.contains("read the aere-projects skill"), note)
             XCTAssertLessThan(note.utf8.count, 320, "two sentences, not a second copy of the role")
         }
+        // (2026-12-24) One more sentence while the person lets projects answer each other. It points at Aere's line in the message.
+        XCTAssertEqual(ProjectMCPTools.coordinatorNote(answers: false), ProjectMCPTools.coordinatorNote)
+        XCTAssertEqual(ProjectMCPTools.coordinatorNote(answers: true), ProjectMCPTools.coordinatorNote + " " + ProjectAnswers.roleNote)
+        XCTAssertLessThan(ProjectAnswers.roleNote.utf8.count, 280, "one sentence")
+        for text in [ProjectAnswers.roleNote, ProjectAnswers.permission] {
+            XCTAssertTrue(text.contains("turned on “\(ProjectAnswers.title)”"), "the note names what the line says: " + text)
+        }
         for kind in AgentPaneAgentKind.allCases {
             XCTAssertNil(ProjectMCPTools.roleNote(for: nil, kind: kind), "no note outside a project")
         }

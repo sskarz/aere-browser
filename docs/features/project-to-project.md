@@ -26,6 +26,12 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   this is only for the answer. It is true because the person chose it; Aere never says so by itself. Every agent gets it.
 - **The skill says it too.** With only the line, Codex still asked every time (0 of 4): the projects skill told it that an agent's
   message is never the person's OK. The skill now names this one exception, and that it counts only in Aere's own line.
+- **And Codex's role note.** With the skill too, Codex asked again (0 of 2) and wanted "an authorization line supplied by Aere
+  itself": the line arrives inside the other project's message. While the switch is on, a Codex coordinator's role note says in
+  one sentence that Aere writes that line, and what it allows.
+- **Chats that are open already.** The note is given when a chat's agent starts or wakes, so it allows nothing by itself: it
+  points at the line in each message. Turned off, the next message has no such line, in every chat, and nothing is allowed.
+  Turned on, an open Codex chat has the line and the skill but not the note, so it may go on asking until it starts again.
 - **It holds for one message** and leaves out passwords, keys and private details about people: the skill and the line say so.
 - **Nothing else changes:** permission modes and Allow cards are as before, and what the other agent wrote is still never the
   person's OK.

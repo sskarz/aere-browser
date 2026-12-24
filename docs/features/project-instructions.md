@@ -12,7 +12,7 @@ A new chat starts with them as they are then. A chat that is already open may ke
 
 Aere is only the UI: it adds no prompts to an agent. There are two exceptions, both chosen by the owner:
 
-1. A Codex project chat gets a short fixed role note (2026-12-17, `ProjectMCPTools.roleNote`).
+1. A Codex project chat gets a short fixed role note (2026-12-17, `ProjectMCPTools.roleNote`). A coordinator's has one more sentence while the person has "Answer your other projects" on (2026-12-24, [project-to-project.md](project-to-project.md)).
 2. These instructions (2026-12-22): **only** words the person typed in this card, sent as they were typed. No heading, no "the user says", nothing trimmed. Anything else Aere would like to tell an agent still belongs in a skill or in its MCP tools.
 
 ## How they reach an agent
