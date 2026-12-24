@@ -44,7 +44,7 @@ busy() {
   [[ -e /tmp/bench-night/PAUSE ]] && { echo "paused by another thread"; return; }
   "$T/dialogs-onscreen" >/dev/null 2>&1 && { echo "a system question is on screen"; return; }
   sharing && { echo "Screen Sharing is on"; return; }
-  pmset -g | grep -q "lowpowermode *1" && { echo "Low Power Mode is on (WebKit then draws at half rate)"; return; }
+  pmset -g | grep -Eq "powermode +1" && { echo "Low Power Mode is on (WebKit then draws at half rate)"; return; }
   ps -axo command= | grep -Eq "^[^ ]*/(xcodebuild|xctest|swift-frontend) " && { echo "a build or test is running"; return; }
   local open lock; open="$(open_browsers | head -1)"
   [[ -n "$open" ]] && { echo "a browser is open: $open"; return; }

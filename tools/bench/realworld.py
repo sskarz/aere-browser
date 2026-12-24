@@ -1108,7 +1108,8 @@ def brightness_series(video, seconds):
 
 def low_power_mode():
     """True / False, or None when pmset doesn't say. WebKit draws at half rate in Low Power Mode."""
-    m = re.search(r"lowpowermode\s+(\d)", subprocess.run(["pmset", "-g"], capture_output=True, text=True).stdout)
+    # "lowpowermode 1", or "powermode 1" on Macs that also have High Power Mode (2)
+    m = re.search(r"(?:low)?powermode\s+(\d)", subprocess.run(["pmset", "-g"], capture_output=True, text=True).stdout)
     return m[1] == "1" if m else None
 
 
