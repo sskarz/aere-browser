@@ -502,22 +502,25 @@ ends up in its transcript and logs.
   card comes. A plain key in the variable still works, so nothing that is connected stops working.
 - **Connections from before:** a plain key Aere issued still counts as connected. At launch, `AgentConnectRepair` replaces it
   (`AgentConnector.renewKey` / `renewSkillKey`; Release app, in a lasting place, "Connect agents automatically" on): the agent
-  gets a **new** key in a file and its "Always" carries over. Only the key's own bytes change, so what the person set in the
+  gets a **new** key in a file and stays the same agent (`Entry.clientID` is its first key's hash, `keyID` the current one's), so
+  "Always", open sessions and cards go on. Only the key's own bytes change, so what the person set in the
   entry or the command (`disabled`, other variables, a line of their own) stays. Only entries that run this very app and hold
   a key Aere knows are changed. With the switch off, Disconnect and Connect do the same.
-- **The old key** goes from `.aere-backup` too. A command's stops working at once: the command is read each time it runs. An
-  entry's stands for the new one until Aere's next launch (`replacedBy`), since an agent that is open has it in memory and
-  must not be cut off. After that a key that was printed somewhere is worthless. Disconnect and Connect end it at once.
+- **The old key** goes from `.aere-backup` too, and works until Aere's next launch (`replacedAt`), since an agent that is open
+  has it in memory and must not be cut off. After that a key that was printed somewhere is worthless. Disconnect and Connect
+  end it at once.
 - **Claude Code** only changes through its own command, which takes the old entry out before adding the new one. A failed add
   is tried again, and an entry that is still missing is added at the next launch (`claudeLostItsEntry`). An entry with
   settings of the person's own is left alone and noted in the log, since `claude mcp add` would lose them.
-- **A key file that is gone** (or has a key Aere doesn't know) gets a new key at launch. The agent's settings don't change.
+- **A key file that is gone** (or has a key Aere doesn't know) gets a new key at launch. The agent's settings don't change,
+  except after a move to another home folder: then they get the new path.
 - **When a change fails**, the key file is put back as it was, so the agent stays connected with the key it had.
 - **Disconnect** deletes the key's file with the key.
 
-Limits: any program of the same user can still read the key file, as before; what changed is that nobody reads it by accident.
-An agent that stays open over two launches of Aere and then reconnects with the old key meets the card at each connection
-until it is restarted. Old Gemini CLI entries and its command (`~/.gemini/settings.json`, no longer a target) aren't moved. The key Aere gives each of its own chats is unchanged: it is
-in no file, ends with the chat, and can be seen in `ps`.
+Limits: any program of the same user can still read the key file, as before; what changed is that nobody reads it by
+accident. An agent that stays open over two launches of Aere and then reconnects with the old key meets the card at
+each connection until it is restarted. Old Gemini CLI entries and its command (`~/.gemini/settings.json`, no longer a
+target) aren't moved. After going back to an older Aere, agents ask at each connection until Connect is pressed there.
+The key Aere gives each of its own chats is unchanged: it is in no file, ends with the chat, and can be seen in `ps`.
 
 Tests: `AgentKeyFileUnitTests`, `testAKeyInAFileIsTheAgentsKey` (the real helper).

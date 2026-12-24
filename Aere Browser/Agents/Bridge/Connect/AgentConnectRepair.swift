@@ -18,7 +18,7 @@
 //
 //  (2026-12-24) The same launch step moves this app's own keys out of agents' settings: an entry or wrapper that still holds
 //  its key gets a new one in a file (`AgentKeyFile`); nothing else in it changes. The old key, which may have been printed
-//  somewhere, stops working: a wrapper's at once, an entry's at the launch after (an agent that is open still uses it).
+//  somewhere, stops working at the launch after (an agent that is open still uses it).
 //
 
 import AereAgentKit
@@ -137,15 +137,14 @@ enum AgentConnectRepair {
     private(set) static var ranThisLaunch = false
     private(set) static var lastOutcome: Outcome?
 
-    /// Reads what each listed agent runs for `aere` under `home`. Never writes. `keys`: the client ids Aere knows.
+    /// Reads what each listed agent runs for `aere` under `home`. Never writes. `keys`: the ids of the keys Aere knows.
     nonisolated static func stale(home: URL, helper: String, keys: Set<String> = [],
                                   fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> Stale {
         var result = Stale()
         func needsKey(_ value: String?, _ target: AgentConnectTarget, _ via: String) -> Bool {
             guard let value else { return false }
             let isKnown = AgentClientTokens.clientID(inSettings: value).map(keys.contains) == true
-            if AgentClientTokens.validated(value) != nil { return isKnown }
-            return !isKnown && value == AgentKeyFile.value(for: AgentConnector.keyFile(for: target, via: via, home: home))
+            return AgentConnector.mayReplaceKey(value, isKnown: isKnown, of: target, via: via)
         }
         for target in AgentConnectTarget.allCases {
             let entry = entry(target, home: home)
@@ -234,7 +233,7 @@ enum AgentConnectRepair {
         let home = connector.home
         let helper = connector.helperPath
         // (Review) The files (~/.claude.json can be megabytes) are read off the main actor.
-        let keys = Set(AgentClientTokens.shared.entries.map(\.clientID))
+        let keys = Set(AgentClientTokens.shared.entries.map(\.keyID))
         var found = await staleOffMain(home: home, helper: helper, keys: keys, fileExists: fileExists)
         if AgentConnector.claudeLostItsEntry, !found.entryKeys.contains(.claudeCode) { found.entryKeys.append(.claudeCode) }
         var outcome = Outcome()
@@ -295,15 +294,29 @@ enum AgentConnectRepair {
         stale(home: home, helper: helper, keys: keys, fileExists: fileExists)
     }
 
-    /// Ends the entries' old keys an earlier launch replaced, except one that an agent's settings hold (it wrote them back).
+    /// Ends the old keys an earlier launch replaced, except one that an agent's settings hold (it wrote them back).
     static func dropReplacedKeys(home: URL, before date: Date) async {
         guard AgentClientTokens.shared.entries.contains(where: { $0.replacedAt.map { $0 < date } == true }) else { return }
-        AgentClientTokens.shared.dropReplaced(before: date, inUse: await keysInSettings(home: home))
+        guard let inUse = await keysInSettings(home: home) else { return }
+        AgentClientTokens.shared.dropReplaced(before: date, inUse: inUse)
     }
 
     @concurrent
-    private nonisolated static func keysInSettings(home: URL) async -> Set<String> {
-        Set(AgentConnectTarget.allCases.compactMap { entry($0, home: home)?.token.flatMap(AgentClientTokens.clientID(inSettings:)) })
+    private nonisolated static func keysInSettings(home: URL) async -> Set<String>? {
+        var keys: Set<String> = []
+        for target in AgentConnectTarget.allCases {
+            let file = target == .claudeCode ? home.appendingPathComponent(".claude.json") : AgentConnector.file(for: target, home: home)
+            do {
+                if let file, let data = try AgentConnectFiles.read(file), !data.isEmpty {
+                    // (Review) Its agent may be writing it just now: what can't be read may hold a key.
+                    if target != .codex { _ = try AgentConnectJSON.parse(AgentConnectJSON.scan(data)) }
+                    if let key = entry(target, in: data)?.token.flatMap(AgentClientTokens.clientID(inSettings:)) { keys.insert(key) }
+                }
+            } catch { return nil }
+            if let folder = AgentConnector.skillFolder(for: target).map({ home.appendingPathComponent($0, isDirectory: true) }),
+               let key = AgentConnector.wrapperToken(folder).flatMap(AgentClientTokens.clientID(inSettings:)) { keys.insert(key) }
+        }
+        return keys
     }
 
     /// Whether a launch repair may run now: the Release app from a lasting place, Agents on, and (review) the person's
@@ -325,11 +338,12 @@ enum AgentConnectRepair {
         }
         ranThisLaunch = true
         Task { @MainActor in
+            // First, so that nothing connects with one of these any more.
+            await dropReplacedKeys(home: connector.home, before: launched)
             let outcome = await repair(using: connector, shouldContinue: {
                 mayRunAtLaunch && AgentServices.shared.connectors === connector
             })
             lastOutcome = outcome
-            await dropReplacedKeys(home: connector.home, before: launched)
             if outcome != Outcome() {
                 let names = (outcome.repaired + outcome.skills).map(\.rawValue).joined(separator: ", ")
                 let renewed = outcome.newKeys.map(\.rawValue).joined(separator: ", ")

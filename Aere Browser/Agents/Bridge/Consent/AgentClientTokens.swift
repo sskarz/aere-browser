@@ -26,7 +26,8 @@ import Security
 final class AgentClientTokens {
     /// What Connect wrote a key for.
     struct Entry: Equatable, Sendable {
-        /// `agent:<SHA-256 of the key, hex>`.
+        /// Who the agent is: `agent:<SHA-256 of its first key, hex>`. A key Aere renews by itself keeps it, so "Always", open
+        /// sessions and cards go on.
         var clientID: String
         /// For people: "Claude Code", "Codex (aere command line)", …
         var name: String
@@ -34,8 +35,9 @@ final class AgentClientTokens {
         var target: String
         /// `mcp` (the agent's MCP entry) or `cli` (the command-line wrapper).
         var via: String
-        /// The client id that took over (`register(…, keepsOldKey:)`): until the next launch this key stands for that one.
-        var replacedBy: String? = nil
+        /// `agent:<SHA-256 of this key, hex>`.
+        var keyID = ""
+        /// Set once `renew` gave the agent another key; this one works until the next launch (`dropReplaced`).
         var replacedAt: Date? = nil
     }
 
@@ -94,77 +96,79 @@ final class AgentClientTokens {
         let raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
         return raw.compactMap { id, value in
             guard Self.isTokenClientID(id), let name = value["name"] as? String else { return nil }
-            return Entry(clientID: id, name: name, target: value["target"] as? String ?? "", via: value["via"] as? String ?? "mcp",
-                         replacedBy: value["replacedBy"] as? String,
+            return Entry(clientID: value["agent"] as? String ?? id, name: name, target: value["target"] as? String ?? "",
+                         via: value["via"] as? String ?? "mcp", keyID: id,
                          replacedAt: (value["replacedAt"] as? Double).map(Date.init(timeIntervalSince1970:)))
-        }.sorted { $0.clientID < $1.clientID }
+        }.sorted { $0.keyID < $1.keyID }
     }
 
     /// The entry a helper's key belongs to, or nil (no key, a malformed one, or one Aere never issued / dropped).
     func entry(forToken token: String?) -> Entry? {
-        Self.validated(token).flatMap { entry(clientID: Self.clientID(forToken: $0)) }
-    }
-
-    /// The entry of a key; for one that was replaced, the entry that took over.
-    private func entry(clientID: String) -> Entry? {
-        let entries = self.entries
-        guard let found = entries.first(where: { $0.clientID == clientID }) else { return nil }
-        return found.replacedBy == nil ? found : entries.first { $0.clientID == found.replacedBy }
+        guard let token = Self.validated(token) else { return nil }
+        let id = Self.clientID(forToken: token)
+        return entries.first { $0.keyID == id }
     }
 
     /// The entry behind what an agent's settings hold (`clientID(inSettings:)`), or nil.
     func entry(inSettings value: String?) -> Entry? {
-        value.flatMap(Self.clientID(inSettings:)).flatMap(entry(clientID:))
+        guard let id = value.flatMap(Self.clientID(inSettings:)) else { return nil }
+        return entries.first { $0.keyID == id }
     }
 
-    /// Client ids of the live keys of `target` (one per way in), for "is it connected" checks off the main actor.
-    func clientIDs(target: String, via: String) -> Set<String> {
-        Set(entries.filter { $0.target == target && $0.via == via }.map(\.clientID))
+    /// Key ids of the live keys of `target`, for "is it connected" checks off the main actor.
+    func keyIDs(target: String, via: String) -> Set<String> {
+        Set(entries.filter { $0.target == target && $0.via == via }.map(\.keyID))
     }
 
     /// Remembers `token` for `target` / `via` under `name`. The previous key of the same target and way in is dropped
     /// with its "Always" answer (reconnecting rotates the key). Call only after the key was written where the agent
-    /// reads it. `file`: where the key is kept, deleted with it. `keepsAlways`: Aere only gave the agent another key by itself,
-    /// so an "Always" of the old one goes over. `keepsOldKey`: an agent that is open still has the old key in memory, so that
-    /// one stands for the new one until the next launch (`dropReplaced`).
+    /// reads it. `file`: where the key is kept, deleted with it.
     @discardableResult
-    func register(token: String, name: String, target: String, via: String, file: URL? = nil, keepsAlways: Bool = false,
-                  keepsOldKey: Bool = false) -> Entry {
+    func register(token: String, name: String, target: String, via: String, file: URL? = nil) -> Entry {
+        for old in Set(entries.filter { $0.target == target && $0.via == via }.map(\.clientID)) { revoke(clientID: old) }
+        return store(token: token, name: name, target: target, via: via, file: file, agent: nil)
+    }
+
+    /// Another key for an agent that stays who it is: Aere changed the key by itself, in the agent's settings or in its file.
+    /// An agent that is open still has the old one in memory, so that one works until the next launch.
+    func renew(with token: String, name: String, target: String, via: String, file: URL) {
+        let mine = entries.filter { $0.target == target && $0.via == via }
         var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
-        let replaced = raw.filter { ($0.value["target"] as? String) == target && ($0.value["via"] as? String ?? "mcp") == via }.map(\.key)
-        let hadAlways = replaced.contains { AgentBridgeConsent.shared.allowedClients[$0] != nil }
+        for old in mine where old.replacedAt == nil { raw[old.keyID]?["replacedAt"] = Date().timeIntervalSince1970 }
+        defaults.set(raw, forKey: Self.storeKey)
+        store(token: token, name: name, target: target, via: via, file: file, agent: mine.first?.clientID)
+    }
+
+    @discardableResult
+    private func store(token: String, name: String, target: String, via: String, file: URL?, agent: String?) -> Entry {
+        var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
         let id = Self.clientID(forToken: token)
-        for old in replaced {
-            if keepsOldKey {
-                raw[old]?["replacedBy"] = id
-                raw[old]?["replacedAt"] = Date().timeIntervalSince1970
-            } else {
-                Self.deleteFile(of: old, raw[old])
-                raw[old] = nil
-            }
-        }
         var stored: [String: Any] = ["name": name, "target": target, "via": via, "created": Date().timeIntervalSince1970]
         if let file { stored["file"] = file.path }
+        if let agent { stored["agent"] = agent }
         raw[id] = stored
         defaults.set(raw, forKey: Self.storeKey)
-        for old in replaced where old != id { AgentBridgeConsent.shared.forget(clientID: old) }
-        if keepsAlways, hadAlways { AgentBridgeConsent.shared.remember(clientID: id, displayName: name) }
-        if !keepsOldKey { Self.endConnections(of: Set(replaced).subtracting([id])) }
-        return Entry(clientID: id, name: name, target: target, via: via)
+        return Entry(clientID: agent ?? id, name: name, target: target, via: via, keyID: id)
     }
 
-    /// Drops the keys that were replaced before `date`, except those an agent's settings still hold (`inUse`).
+    /// Drops the keys an earlier launch renewed, except those an agent's settings hold (`inUse`): it wrote them back.
     func dropReplaced(before date: Date, inUse: Set<String>) {
-        for entry in entries where entry.replacedAt.map({ $0 < date }) == true && !inUse.contains(entry.clientID) {
-            revoke(clientID: entry.clientID)
-        }
+        var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
+        let dropped = entries.filter { entry in entry.replacedAt.map { $0 < date } == true && !inUse.contains(entry.keyID) }
+        guard !dropped.isEmpty else { return }
+        for entry in dropped { raw[entry.keyID] = nil }
+        defaults.set(raw, forKey: Self.storeKey)
     }
 
-    /// Drops a key (its agent becomes unverified) and its "Always" answer.
+    /// Drops an agent's keys (it becomes unverified) and its "Always" answer.
     func revoke(clientID: String) {
         var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
-        guard let dropped = raw.removeValue(forKey: clientID) else { return }
-        Self.deleteFile(of: clientID, dropped)
+        let dropped = entries.filter { $0.clientID == clientID }
+        guard !dropped.isEmpty else { return }
+        for entry in dropped {
+            Self.deleteFile(of: entry.keyID, raw[entry.keyID])
+            raw[entry.keyID] = nil
+        }
         defaults.set(raw, forKey: Self.storeKey)
         AgentBridgeConsent.shared.forget(clientID: clientID)
         Self.endConnections(of: [clientID])
