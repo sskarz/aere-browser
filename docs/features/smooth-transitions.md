@@ -55,6 +55,8 @@ A new thing that opens, closes or switches uses `InkSettle` too, with the feel o
   message box, and it opens when they are (`AgentPaneController.chatOnItsWay`). Anything picked meanwhile goes first.
 - **A Space with a Sketchbook slides in** beside the page that leaves: the canvas and the push's pane clip what they draw (the
   board's paper covered the whole card from the first frame).
+- **The sidebar slides on whole pixels**, like the card's push: text drawn in the middle of a slide kept a part of a pixel, and
+  jumped by it at landing.
 
 ## Tests
 

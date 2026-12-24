@@ -367,7 +367,7 @@ extension SpaceSwitchE2ETests {
             XCTAssertGreaterThan(p, p1 - 0.001, "still heading out")
             // The two have covered the same share of what was left to go.
             XCTAssertEqual((card - card1) / (1 - card1), (p - p1) / (1 - p1), accuracy: 0.02, "together at \(fraction)")
-            XCTAssertEqual(-sidebar.swipeOffset / sidebar.bounds.width, p, accuracy: 0.001)
+            XCTAssertEqual(-sidebar.swipeOffset, p * sidebar.bounds.width, accuracy: 0.5, "on the nearest pixel")
             XCTAssertEqual(c.spacePreviewOffset, (1 - card) * cardWidth(browser), accuracy: 1)
         }
         slide.advance(toFraction: 1)
