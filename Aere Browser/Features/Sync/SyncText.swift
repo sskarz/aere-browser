@@ -25,7 +25,7 @@ enum SyncText {
             case .copyDeleted: "The copy in iCloud was deleted. Everything on this Mac stays."
             case .backupRestored: "Off because you restored a backup. Turn it on again when you like what you see."
             case .movedToNewMac: "Your things moved to a new Mac. Turn sync on to go on here."
-            case nil: "Your Spaces, pinned tabs and choices, the same on all your Macs. Only you can read them."
+            case nil: "Your Spaces, pinned tabs and choices, the same on all your Macs. They’re encrypted in iCloud."
             }
         }
         let waiting = center.waitingCount
