@@ -454,8 +454,9 @@ extension AgentPaneE2ETests {
         await other.come()
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
         other.wires.last?.here.cut()
-        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking == nil }
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking == nil && page.pairingView.isHiddenOrHasHiddenAncestor }
         XCTAssertNil(RemoteHost.shared.asking)
+        XCTAssertTrue(page.pairingView.isHiddenOrHasHiddenAncestor, "no number, and no buttons that do nothing")
     }
 
     /// The person here said yes, the other one hasn't: nothing here is switched on yet, and if Aere ends now it is as if nobody had asked.

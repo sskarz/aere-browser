@@ -1,7 +1,7 @@
 # Connecting two Macs, tried by hand
 
 23 December 2026, two virtual Macs (macOS 27) on a Mac mini, "Studio" and "MacBook", with a cable of their own between them and no internet.
-A stand-in agent answered in the chats. Development copies of this branch; the last checks with `15d29647`.
+A stand-in agent answered in the chats. Development copies of this branch; the last checks with `704d4b1f` and the two fixes after it.
 
 | | |
 |---|---|
@@ -9,8 +9,7 @@ A stand-in agent answered in the chats. Development copies of this branch; the l
 | ![Connected](3-connected.jpg) | ![New project, on this Mac or the other](4-new-project.jpg) |
 | ![The other Mac's folders](5-folders.jpg) | ![The other Mac's project in the sidebar](6-sidebar.jpg) |
 
-All but picture 4 are from a build earlier that evening. The empty strip below the buttons in picture 4 is a flaw found there:
-the sheet didn’t shrink for the other Mac. It is changed since, and not looked at by hand again.
+All but picture 4 are from a build earlier that evening. Picture 4 was taken last: the empty strip that was below its buttons is gone.
 
 ## Connecting and working
 
@@ -39,8 +38,12 @@ the sheet didn’t shrink for the other Mac. It is changed since, and not looked
 | Removed while the other is on | There: "MacBook removed this Mac. Connect again if that was a mistake." | Connect |
 | Removed while the other is off | It asked by itself when it came back: fixed in `15d29647`. Now: "MacBook doesn’t know this Mac any more. Connect again: open Settings, Your Machines on both." | Connect |
 | Don’t Allow in macOS' network question | "macOS doesn’t let Aere look for your Macs. Switch on Aere Browser under Privacy & Security, Local Network." | |
-| A system question in front while connecting, no network | "Connecting to Studio…" with Cancel; digits within 1 s of the answer. Never answered: the Local Network words after 63 s | |
+| macOS' real network question comes at Connect | "Connecting to Studio…" with Cancel for as long as it is open. In two of three tries the other Mac's answer was there within 2 s of Allow. Once, after 46 s, the first try ended with "MacBook doesn’t answer any more", and Try Again worked at once: since then Aere dials every 2 s after the answer | |
+| A stand-in for that question that nobody answers | The Local Network words after 63 s | |
 | Nobody answers the digits | After 5 minutes "Nobody pressed Allow in time. The number was good for 5 minutes. Nothing was shared." | Ask Again |
+| The asking Mac cancels | The other kept the number, with buttons that did nothing: fixed, now it is gone at once | Connect |
+| Six times Connect within 5 minutes, without an Allow | The sixth: "MacBook can’t be asked right now. It is busy with another request, or it was asked too often. Try again in a few minutes." | Connect works again after 5 minutes |
+| 100 connections to its port, and 40 more held open | Connect still shows the digits within 1 s | |
 
 ## Coming from beta 47
 
@@ -56,7 +59,6 @@ After removing it, the old SSH key line on Studio is gone too.
 
 ## Not shown
 
-- macOS' real network question open at the moment of Connect. A stand-in system question took its place.
 - Whether an installed Aere is listed under Local Network after Don’t Allow. In the virtual Mac the list was empty.
 - macOS' question for the other Mac's Documents folder: it never came.
 - Two real Macs, real Wi-Fi, a lid that is closed, Tailscale, real agents.

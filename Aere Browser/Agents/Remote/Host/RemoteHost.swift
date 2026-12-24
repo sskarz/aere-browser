@@ -275,9 +275,11 @@ final class RemoteHost {
         connections.removeAll { $0 === connection }
         followStreams()
         followPullStates()
-        if asking?.connection === connection { settle() }
+        // It gave up while the person was asked about it: the page takes its number away too.
+        let wasAsking = asking?.connection === connection
+        if wasAsking { settle() }
         leaves(connection, isSaid: true)
-        if connection.device != nil { changed() }
+        if wasAsking || connection.device != nil { changed() }
     }
 
     func endAll(_ why: RemoteEnding) {

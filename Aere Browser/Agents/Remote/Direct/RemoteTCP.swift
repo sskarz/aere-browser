@@ -151,18 +151,29 @@ final class RemoteDialer {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.done != nil else { return }
-                let waited = waited + 0.5
+                let waited = waited + 0.5, silent = silent + 0.5
                 if Self.macOSAsks, waited < Self.patience { return self.follow(places, asked: true, silent: 0, waited: waited) }
                 if asked, !Self.macOSAsks {
-                    self.attempts.forEach { $0.cancel() }
-                    self.attempts = []
-                    self.reach(places)
-                } else if silent + 0.5 >= Self.seconds || Self.macOSAsks {
+                    self.wasAsked = true
+                    self.reachAgain(places)
+                } else if silent >= Self.seconds || Self.macOSAsks {
                     return self.giveUp(unanswered: Self.macOSAsks)
+                } else if self.wasAsked, silent.truncatingRemainder(dividingBy: 2) == 0, !self.attempts.contains(where: \.isAnswered) {
+                    self.reachAgain(places)
                 }
-                self.follow(places, asked: false, silent: silent + 0.5, waited: waited)
+                self.follow(places, asked: false, silent: silent, waited: waited)
             }
         }
+    }
+
+    /// macOS asked, and has its answer. A connection made right after the yes stayed silent for ten seconds once (macOS 27, after a
+    /// question that was open for 46), and the next one was through at once. So it dials every two seconds until something answers.
+    private var wasAsked = false
+
+    private func reachAgain(_ places: [NWEndpoint]) {
+        attempts.forEach { $0.cancel() }
+        attempts = []
+        reach(places)
     }
 
     private func giveUp(unanswered: Bool = false) {
@@ -219,6 +230,7 @@ final class RemoteDialer {
         private let connection: NWConnection
         private let sign: String?, host: String?
         private var line: RemoteDirectLine?
+        var isAnswered: Bool { line != nil }
 
         init(_ place: NWEndpoint, sign: String?, host: String?) {
             self.host = host
