@@ -37,18 +37,19 @@ struct BrowserRoot<Agents: View>: View {
 private struct BrowserView: View {
     @Environment(BrowserModel.self) private var model
 
+    @Environment(\.horizontalSizeClass) private var width
+
     var body: some View {
         @Bindable var model = model
-        ZStack {
-            switch model.screen {
-            case .page: PageScreen().transition(.opacity)
-            case .tabs: TabsScreen().transition(.opacity)
-            case .search: SearchScreen().transition(.opacity)
-            }
+        // For the bar iOS puts beside the page. There is nowhere to go in it.
+        NavigationStack {
+            BrowserPanes()
+                .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
+                .browserSideBar()
+                .findsBarEdge()
         }
-        .motion(value: model.screen)
-        .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
         .modifier(SpaceInk(look: model.sidebar.space.look))
+        .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
         .confirmationDialog("Delete \u{201C}\(model.deleting?.shownTitle ?? "")\u{201D}?", isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
                             titleVisibility: .visible, presenting: model.deleting) { item in
             Button(item.kind == .folder ? "Delete Folder" : "Delete", role: .destructive) { model.delete(item.id) }
@@ -68,6 +69,24 @@ private struct BrowserView: View {
             .fontDesign(.rounded)
             .tint(.signal)
         }
+    }
+}
+
+/// One screen at a time, or the tabs beside the other two where there is room.
+private struct BrowserPanes: View {
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.barEdge) private var barEdge
+
+    var body: some View {
+        Panes(showsSide: model.isWide && !model.hidesSidebar) { TabsScreen() } main: {
+            ZStack {
+                if model.screen == .search { SearchScreen().transition(.opacity) } else if model.isOnTabs { TabsScreen().transition(.opacity) } else { PageScreen().transition(.opacity) }
+            }
+            .motion(value: model.screen)
+        }
+        .motion(value: model.hidesSidebar)
+        .toolbar(barEdge == nil ? .hidden : .automatic, for: .navigationBar)
+        .toolbarTitleDisplayMode(.inline)
     }
 }
 

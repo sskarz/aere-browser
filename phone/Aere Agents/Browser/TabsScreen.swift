@@ -2,7 +2,7 @@
 //  TabsScreen.swift
 //  Aere Agents
 //
-//  (iPhone browser) The Mac's sidebar as a page of its own: Favorites, pinned tabs, Today, and the Spaces at the bottom.
+//  (iPhone browser) The Mac's sidebar as a page of its own, or beside the page on an open iPhone Duo: Favorites, pinned tabs, Today, and the Spaces at the bottom.
 //
 
 import AereBrowserKit
@@ -14,6 +14,10 @@ struct TabsScreen: View {
     @Environment(BrowserModel.self) private var model
     @Environment(AppModel.self) private var agents
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.barEdge) private var barEdge
+
+    /// iOS shows Settings and New Tab beside this page (`SideBar`).
+    private var hasSideBar: Bool { barEdge != nil && model.isOnTabs }
 
     var body: some View {
         let sidebar = model.sidebar, space = sidebar.space
@@ -23,7 +27,7 @@ struct TabsScreen: View {
                 HStack {
                     Text(space.name).font(.display).lineLimit(2).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    BarButton(name: "Settings", symbol: "gearshape") { model.sheet = .settings }
+                    if !hasSideBar { BarButton(name: "Settings", symbol: "gearshape") { model.sheet = .settings } }
                 }
                 .padding(.leading, 6)
                 AgentsRow(needs: agents.shown.needs.count)
@@ -52,8 +56,9 @@ struct TabsScreen: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                if let note = model.note { NoteView(note: note).padding(.horizontal, 10).transition(.opacity) }
-                SpacesBar()
+                // Beside a page, the page has it.
+                if let note = model.note, model.isOnTabs { NoteView(note: note).padding(.horizontal, 10).transition(.opacity) }
+                SpacesBar(hasNewTab: !hasSideBar)
             }
             .motion(value: model.note)
         }
@@ -284,6 +289,7 @@ private struct Renaming: ViewModifier {
 }
 
 private struct SpacesBar: View {
+    let hasNewTab: Bool
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -304,7 +310,7 @@ private struct SpacesBar: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            Button { model.newTab() } label: { Label("New Tab", systemImage: "plus").fixedSize() }.buttonStyle(InkButton(isPrimary: true, isWide: false))
+            if hasNewTab { Button { model.newTab() } label: { Label("New Tab", systemImage: "plus").fixedSize() }.buttonStyle(InkButton(isPrimary: true, isWide: false)) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

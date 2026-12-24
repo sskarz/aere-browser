@@ -84,7 +84,7 @@ private struct MacSection: View {
                 }
             }
             ForEach(link.projects) { project in
-                Button { app.path.append(.project(mac: link.id, project.id)) } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.plain)
+                Button { app.path = [.project(mac: link.id, project.id)] } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.plain)
             }
             .opacity(link.isFresh ? 1 : 0.75)
             if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name).").font(.subheadline) }

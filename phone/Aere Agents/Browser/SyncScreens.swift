@@ -95,7 +95,7 @@ struct JoinScreen: View {
         // Something changed meanwhile, or another account: show what is there now.
         guard await model.browser.sync.turnOn() else { round += 1; return }
         model.tidyPages()
-        model.screen = .tabs
+        model.showTabs()
         dismiss()
     }
 }

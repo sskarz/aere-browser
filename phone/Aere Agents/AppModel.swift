@@ -156,5 +156,6 @@ final class AppModel {
         }
     }
 
-    func open(_ need: PhoneNeed) { path.append(.ask(mac: need.mac, project: need.project.id, need.thread.id)) }
+    /// From the list of Macs, which on an open iPhone Duo stands beside the page this replaces.
+    func open(_ need: PhoneNeed) { path = [.ask(mac: need.mac, project: need.project.id, need.thread.id)] }
 }

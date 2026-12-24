@@ -11,12 +11,15 @@ has used it by hand yet, and real iCloud and a real iPhone are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on its Space's color. Below it: Back, the address, hand to an agent, Spaces and tabs. "…" has Share, Reload, Forward, Pin |
+| A page (`PageScreen`, `SideBar`) | The page on its Space's color. Below it: Back, the address, hand to an agent, Spaces and tabs. "…" has Share, Reload, Forward, Pin |
 | Spaces and tabs (`TabsScreen`) | Favorites, pinned tabs with their folders, Today, the Spaces, New Tab, and the way to the agents |
 | Search (`SearchScreen`) | The rows of the Mac's Command Bar, the best one right above the keyboard |
 | Hand to an agent (`HandScreen`) | Which project, and what it should do |
 | Your Spaces are already here (`JoinScreen`) | What is in the person's iCloud, before anything changes. Comes by itself the first time there is something |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
+
+On an open iPhone Duo the tabs stand beside the page, and their button hides and shows them. Closed, or open on its side, Back, the agent, the
+tabs and "…" are beside the page where iOS puts them, and only the address is below it ([the rules](iphone-app.md#iphone-duo)).
 
 Not there yet: the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
 "Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.

@@ -20,6 +20,27 @@ until the app is on TestFlight. Alerts are written, but have never reached a rea
 
 "Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
 
+## iPhone Duo
+
+An iPhone Duo shows one page at a time while it is closed. Open, the list of Macs stands beside the project or chat, and the browser's tabs
+beside the web page (`Panes`). The rules, for every new page too:
+
+- **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
+  side gets the same two panes.
+- **Opening, closing and folding lose nothing.** `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
+  list for both. A view that exists only in one of the two forgets what was written in it.
+- **Closed, and open on its side, iOS puts an app's buttons one below the other beside the page** (`barEdge`, from `toolbarVerticalEdge`).
+  Only `.toolbar` items with a title and a symbol go there; words stay above the page. A bar of our own has to make room for them: `SideBar`
+  and `PageBar` do. Left and right margins differ then, so never double one of them.
+- **Half open like a book, nothing stands in the bend** (`reservedRegions(kind: .division)`): each pane gets one half. Sheets, alerts and
+  menus move by themselves.
+- The app turns with the phone: locked to portrait, iOS only scales it up on the inner display.
+
+What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. Apple's own pages:
+[design](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo),
+[code](https://developer.apple.com/documentation/technologyoverviews/preparing-your-app-for-iphone-duo),
+[bars](https://developer.apple.com/documentation/technologyoverviews/adjusting-bar-behavior-on-iphone-duo).
+
 ## What a phone may do
 
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):

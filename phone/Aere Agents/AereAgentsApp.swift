@@ -38,14 +38,27 @@ struct AereAgentsApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack(path: $app.path) {
-            HomeScreen()
-                .navigationDestination(for: Page.self) { page in
-                    if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
+        // Beside the page only where there is something to pick: the first pages of all explain the app.
+        let hasList = width == .regular && !app.shown.links.isEmpty
+        Panes(showsSide: hasList) { HomeScreen() } main: {
+            NavigationStack(path: $app.path) {
+                Group {
+                    if hasList { GoneView(text: "Pick a project to read and write to its agents.").toolbar(.hidden, for: .navigationBar) } else { HomeScreen() }
                 }
+                .navigationDestination(for: Page.self) { page in
+                    Group {
+                        if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
+                    }
+                    // What was written for one project never ends up in another.
+                    .id(page)
+                    // Back would lead to the empty page: what was picked is beside it.
+                    .navigationBarBackButtonHidden(hasList && app.path.count < 2)
+                }
+            }
         }
         .sheet(item: $app.sheet) { sheet in
             Group {

@@ -18,7 +18,7 @@ struct PageScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
-                if let page = model.page { PageCard(page: page).id(page.id) } else { Color.clear }
+                if let page = model.page { PageCard(page: page).id(page.id) } else if model.isWide { NothingOpen() } else { Color.clear }
                 if let note = model.note { NoteView(note: note).padding(10).transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
             .motion(value: model.note)
@@ -28,6 +28,18 @@ struct PageScreen: View {
         }
         // The page moves its own fields above the keyboard; the bar stays where it is.
         .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+}
+
+/// Beside the tabs, where a page would be.
+private struct NothingOpen: View {
+    @Environment(BrowserModel.self) private var model
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Nothing is open.").soft()
+            Button("New Tab") { model.newTab() }.buttonStyle(.inkSmall)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -161,14 +173,16 @@ struct NoteView: View {
 
 // MARK: - The bar
 
+/// Only the address where iOS has the buttons beside the page (`SideBar`).
 private struct PageBar: View {
     let page: TabPage?
+    @Environment(\.barEdge) private var edge
     @Environment(BrowserModel.self) private var model
     @Environment(AppModel.self) private var agents
 
     var body: some View {
         HStack(spacing: 2) {
-            BarButton(name: "Back", symbol: "chevron.left") { model.back() }.disabled(!model.canGoBack)
+            if edge == nil { BarButton(name: "Back", symbol: "chevron.left") { model.back() }.disabled(!model.canGoBack) }
             HStack(spacing: 0) {
                 Button { model.search() } label: {
                     HStack(spacing: 9) {
@@ -183,14 +197,16 @@ private struct PageBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(PhonePageRules.isPlain(page?.url) ? "\(host), not private" : host)
                 .accessibilityHint("Search or enter an address")
-                if let page { PageMenu(page: page) }
+                if let page, edge == nil { PageMenu(page: page) }
             }
             .paperCard(corner: 16)
-            BarButton(name: "Hand this page to an agent", symbol: "cursorarrow") { model.sheet = .hand }
-                .overlay(alignment: .topTrailing) {
-                    if !agents.shown.needs.isEmpty { Circle().fill(Color.signal).strokeBorder(Color.card, lineWidth: 1.6).frame(width: 11, height: 11).padding(7).accessibilityHidden(true) }
-                }
-            BarButton(name: "Spaces and tabs", symbol: "sidebar.left") { model.screen = .tabs }
+            if edge == nil {
+                BarButton(name: "Hand this page to an agent", symbol: "cursorarrow") { model.sheet = .hand }
+                    .overlay(alignment: .topTrailing) {
+                        if !agents.shown.needs.isEmpty { Circle().fill(Color.signal).strokeBorder(Color.card, lineWidth: 1.6).frame(width: 11, height: 11).padding(7).accessibilityHidden(true) }
+                    }
+                BarButton(name: model.tabsName, symbol: "sidebar.left") { model.pressTabs() }
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 8)
@@ -221,21 +237,27 @@ struct BarButton: View {
 
 private struct PageMenu: View {
     let page: TabPage
-    @Environment(BrowserModel.self) private var model
 
     var body: some View {
-        Menu {
-            if let url = page.url {
-                ShareLink(item: url)
-                Button("Copy Address", systemImage: "link") { UIPasteboard.general.url = url; model.say("Address copied") }
-            }
-            Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
-            if page.canGoForward { Button("Forward", systemImage: "chevron.right") { page.web.goForward() } }
-            Divider()
-            if let item = model.sidebar[page.id] { TabActions(item: item) }
-        } label: {
+        Menu { PageActions(page: page) } label: {
             Image(systemName: "ellipsis").font(.body.bold()).foregroundStyle(Color.ink).frame(width: 42, height: 48).contentShape(.rect)
         }
         .accessibilityLabel("More for this page")
+    }
+}
+
+struct PageActions: View {
+    let page: TabPage
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        if let url = page.url {
+            ShareLink(item: url)
+            Button("Copy Address", systemImage: "link") { UIPasteboard.general.url = url; model.say("Address copied") }
+        }
+        Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
+        if page.canGoForward { Button("Forward", systemImage: "chevron.right") { page.web.goForward() } }
+        Divider()
+        if let item = model.sidebar[page.id] { TabActions(item: item) }
     }
 }

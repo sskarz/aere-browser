@@ -56,7 +56,16 @@ final class BrowserModel {
 
     @ObservationIgnored let downloads = PageDownloads()
     /// A page's own box would be seen: it is on screen with nothing before it.
-    var canAsk: Bool { screen == .page && sheet == nil && file == nil && deleting == nil && !isShowingAgents }
+    var canAsk: Bool { screen != .search && !isOnTabs && sheet == nil && file == nil && deleting == nil && !isShowingAgents }
+
+    /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
+    private(set) var isWide = false
+    /// There, the whole width is for the page.
+    private(set) var hidesSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(hidesSidebar, forKey: Self.sidebarKey) } } }
+    /// The tabs are all there is on screen.
+    var isOnTabs: Bool { screen == .tabs && !isWide }
+    /// What the button for them does.
+    var tabsName: String { !isWide ? "Spaces and Tabs" : hidesSidebar ? "Show Spaces and Tabs" : "Hide Spaces and Tabs" }
 
     /// Where a page was that isn't kept ready any more: how far it was scrolled, and what is behind Back.
     @ObservationIgnored private var resting: [UUID: Any] = [:]
@@ -64,7 +73,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let agentsKey = "browser.showsAgents", askedKey = "browser.lookedForSync"
+    private static let agentsKey = "browser.showsAgents", askedKey = "browser.lookedForSync", sidebarKey = "browser.hidesSidebar"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -80,6 +89,7 @@ final class BrowserModel {
         browser = Self.own()
         #endif
         isShowingAgents = !isDemo && UserDefaults.standard.bool(forKey: Self.agentsKey)
+        hidesSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
         downloads.model = self
@@ -150,6 +160,19 @@ final class BrowserModel {
 
     // MARK: Going somewhere
 
+    /// The phone was opened, closed or turned. What was on screen still is.
+    func resize(isWide: Bool) {
+        guard isWide != self.isWide else { return }
+        self.isWide = isWide
+        guard isWide, screen == .tabs else { return }
+        hidesSidebar = false
+        if page != nil { screen = .page }
+    }
+
+    func showTabs() { if isWide { hidesSidebar = false } else { screen = .tabs } }
+
+    func pressTabs() { if isWide { hidesSidebar.toggle() } else { screen = .tabs } }
+
     func perform(_ action: PhoneSearchRow.Action) {
         switch action {
         case .show(let id): show(id)
@@ -198,6 +221,8 @@ final class BrowserModel {
     func go(to space: UUID) {
         browser.change { $0.go(to: space) }
         showSelected()
+        // Its page is beside the tabs.
+        if isWide { screen = page == nil ? .tabs : .page }
     }
 
     /// The bar's Back: in the page, then to the page that opened this one.
@@ -254,7 +279,7 @@ final class BrowserModel {
 
     func arrived(_ file: DownloadedFile) {
         let name = PhonePageRules.title(file.url.lastPathComponent)
-        if screen == .page, sheet == nil, self.file == nil, page?.question == nil, !isShowingAgents { dismissNote(); self.file = file; return }
+        if canAsk, page?.question == nil { dismissNote(); self.file = file; return }
         say("\(name) is here", button: "Show") { [weak self] in self?.file = file }
     }
 
