@@ -20,7 +20,8 @@ Its name, then the Spaces found in iCloud, then the tabs or the search, with one
 
 - The phone only ever joins the copy in iCloud. A Mac starts it.
 - Not Now with Spaces on the page: they aren't offered again by themselves. Settings still has them.
-- An install that has tabs already never sees it. One that is opened first by a link or a shared page shows that page, and the first run waits for the next plain start.
+- A phone with tabs, pins or Spaces never sees it, nor one where the app can't read what it has (`PhoneSpacesRun.start`).
+- When iCloud hangs after Bring Them In, the person can go on after a few seconds, and the Spaces come by themselves.
 
 ## Aere Agents
 

@@ -16,7 +16,8 @@ nonisolated enum MachineKind: String, CaseIterable, Sendable {
     /// By what the person's Mac is called, for as long as nothing better is known: "Mac mini", "Sam's MacBook Pro".
     init(named name: String?) {
         let name = (name ?? "").lowercased().filter { !$0.isWhitespace }
-        self = [("macbook", .macBook), ("macmini", .macMini), ("macstudio", .macStudio), ("imac", .iMac), ("macpro", .macPro)].first { name.contains($0.0) }?.1 ?? .mac
+        let all: [(String, MachineKind)] = [("macbook", .macBook), ("macmini", .macMini), ("macstudio", .macStudio), ("imac", .iMac), ("macpro", .macPro)]
+        self = all.first { name.contains($0.0) }?.1 ?? .mac
     }
 }
 

@@ -60,17 +60,38 @@ public final class PhoneSpacesRun {
     /// A button was pressed, and it isn't done yet.
     public private(set) var isBusy = false
     public private(set) var broughtIn = false
+    /// iCloud takes its time with them. The person can go on, and they come by themselves.
+    public private(set) var takesLong = false
+    /// They saw them and went on without: nobody offers them again by itself.
+    public var isDeclined: Bool { isFound && !broughtIn && !isBusy && !takesLong }
 
     @ObservationIgnored private let world: World
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var patience: Task<Void, Never>?
+    /// The button became another one a moment ago: a press was meant for the one before.
+    @ObservationIgnored private var changed = Date.distantPast
 
     /// `place`: where it was left the last time (`World.keep`).
     public init(_ part: Part, place: String? = nil, world: World) {
         self.part = part
         self.world = world
         page = part == .spaces || place == Page.spaces.rawValue ? .spaces : .hello
+    }
+
+    public enum Start: Equatable, Sendable {
+        case at(String?)
+        /// It is over, or never was: that is kept.
+        case never
+        /// Nobody can tell what is on this phone.
+        case notNow
+    }
+
+    /// Who sees it: a phone with nothing of the person's on it. `place`: where it was left the last time. `wasAsked`: Spaces were offered here already.
+    public static func start(place: String?, isOn: Bool, isEmpty: Bool, wasAsked: Bool, isBroken: Bool) -> Start {
+        if place == Page.done.rawValue { return .never }
+        if isBroken { return .notNow }
+        return isOn || !isEmpty || (place == nil && wasAsked) ? .never : .at(place)
     }
 
     // MARK: The app comes and goes
@@ -126,7 +147,10 @@ public final class PhoneSpacesRun {
                 case .trouble(let why): .trouble(why)
                 }
                 guard !Task.isCancelled else { return }
-                if !isBusy, answer != spaces { spaces = answer }
+                if !isBusy, answer != spaces {
+                    if page == .spaces, spaces != .looking { changed = Date() }
+                    spaces = answer
+                }
                 // Sync may be turned on at the Mac while this page is open: then it changes by itself.
                 guard !isFound, page == .spaces, await wait(5) else { break }
             }
@@ -137,7 +161,7 @@ public final class PhoneSpacesRun {
     // MARK: Buttons
 
     public func press() {
-        guard !isBusy else { return }
+        guard !isBusy, Date().timeIntervalSince(changed) > 0.6 * world.second else { return }
         switch page {
         case .hello: go(to: .spaces)
         case .spaces: if isFound { bringIn() } else { go(to: .done) }
@@ -146,15 +170,22 @@ public final class PhoneSpacesRun {
     }
 
     public func pressOther() {
-        guard !isBusy, page == .spaces else { return }
+        guard !isBusy || takesLong, page == .spaces else { return }
         go(to: .done)
     }
 
     private func bringIn() {
         isBusy = true
+        patience?.cancel()
+        patience = Task { [weak self] in
+            guard await self?.wait(8) == true, let self, isBusy else { return }
+            takesLong = true
+        }
         Task {
             let isIn = await world.bringIn()
             guard page == .spaces else { return }
+            patience?.cancel()
+            takesLong = false
             if isIn {
                 broughtIn = true
                 go(to: .done)
@@ -179,6 +210,9 @@ public final class PhoneSpacesRun {
         case (.done, _): return Words(title: "", detail: "", picture: "")
         case (.hello, _): return Words(title: Self.app, detail: "Untangle the web.", button: "Get Started", picture: "Aere\u{2019}s mark, a hand-drawn browser window with a red cursor")
         case (.spaces, .looking): return Words(title: "Looking for your Spaces", detail: "In your own iCloud.", other: "Not Now", picture: "Empty outlines where the Spaces will be")
+        case (.spaces, .found(let all, _)) where takesLong:
+            return Words(title: "iCloud takes its time", detail: "You can go on. \(all.count == 1 ? "Your Space comes" : "Your Spaces come") here by \(all.count == 1 ? "itself" : "themselves").", button: "One Moment", other: "Go On",
+                         picture: "Slips of paper with the names of your Spaces")
         case (.spaces, .found(let all, let mac)):
             return Words(title: all.count == 1 ? "Your Space is here" : all.count > 3 ? "Your \(all.count) Spaces are here" : "Your Spaces are here",
                          detail: "\(mac.map { "From \($0), through" } ?? "Through") your own iCloud. Pins stay the same on both. Sign-ins don\u{2019}t come along.",

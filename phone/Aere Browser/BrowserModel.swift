@@ -100,7 +100,7 @@ final class BrowserModel {
         showSelected()
         // (Started by iOS before the phone was unlocked, it can't tell what is there.)
         if !isDemo, UIApplication.shared.isProtectedDataAvailable {
-            firstRun = BrowserFirstRun(for: self, isNew: !browser.sync.isOn && sidebar.items.isEmpty && !UserDefaults.standard.bool(forKey: Self.askedKey))
+            firstRun = BrowserFirstRun(for: self, wasAsked: UserDefaults.standard.bool(forKey: Self.askedKey))
         }
         #if DEBUG
         if isDemo { Task { await showDemo(UserDefaults.standard.string(forKey: "page") ?? "") } }
@@ -153,7 +153,7 @@ final class BrowserModel {
 
     /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {
-        guard !isDemo, firstRun?.run == nil, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
+        guard !isDemo, firstRun?.run == nil, sheet != .join, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
         Task { [weak self] in
             guard let self else { return }
             switch await browser.sync.look() {

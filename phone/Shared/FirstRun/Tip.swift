@@ -9,7 +9,7 @@
 import Foundation
 import SwiftUI
 
-/// Kept as "is still to be shown". A phone that had the app before never sees one.
+/// Kept as "is still to be shown", from the end of the first run on. Who didn't see that sees no tip.
 enum Tip: String {
     case tabs = "tip.tabs", message = "tip.message"
 

@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 private final class Cloud {
     var answer = PhoneSync.Look.nothing
-    var looks = 0, isSlow = false, canBringIn = true
+    var looks = 0, isSlow = false, canBringIn = true, brought = 0, isStuck = false
     var kept: [String] = []
 
     func run(_ part: PhoneSpacesRun.Part = .whole, place: String? = nil) -> PhoneSpacesRun {
@@ -13,7 +13,11 @@ private final class Cloud {
             looks += 1
             while isSlow, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
             return answer
-        }, bringIn: { [self] in canBringIn }, keep: { [self] in kept.append($0) }, second: 0.02))
+        }, bringIn: { [self] in
+            brought += 1
+            while isStuck { try? await Task.sleep(for: .milliseconds(2)) }
+            return canBringIn
+        }, keep: { [self] in kept.append($0) }, second: 0.02))
         run.active()
         return run
     }
@@ -47,6 +51,8 @@ final class SpacesRunTests: XCTestCase {
         run.press()
         await wait("the end") { run.page == .done }
         XCTAssertTrue(run.broughtIn)
+        XCTAssertFalse(run.isDeclined)
+        XCTAssertEqual(cloud.brought, 1, "pressed twice")
         XCTAssertEqual(cloud.kept, ["hello", "spaces", "done"])
     }
 
@@ -72,6 +78,58 @@ final class SpacesRunTests: XCTestCase {
         run.pressOther()
         XCTAssertEqual(run.page, .done)
         XCTAssertFalse(run.broughtIn)
+        XCTAssertTrue(run.isDeclined)
+        XCTAssertEqual(cloud.brought, 0)
+    }
+
+    @MainActor func testNobodyIsKeptWhileICloudHangs() async {
+        let cloud = Cloud()
+        cloud.answer = await three()
+        cloud.isStuck = true
+        let run = cloud.run()
+        run.press()
+        await wait("found") { self.isFound(run) }
+        run.press()
+        run.pressOther()
+        XCTAssertEqual(run.page, .spaces, "Not Now after Bring Them In would mean both")
+        await wait("a way on") { run.takesLong }
+        XCTAssertEqual(run.words.other, "Go On")
+        run.pressOther()
+        XCTAssertEqual(run.page, .done)
+        XCTAssertFalse(run.isDeclined, "they are still coming")
+        cloud.isStuck = false
+        await rest()
+        XCTAssertEqual(run.page, .done)
+    }
+
+    @MainActor func testAPressMeantForTheButtonBefore() async {
+        let cloud = Cloud(), run = cloud.run()
+        run.press()
+        await wait("nothing") { run.spaces == .nothing }
+        cloud.answer = await three()
+        while !isFound(run) { await Task.yield() }
+        run.press()
+        XCTAssertFalse(run.isBusy, "Start Browsing isn't Bring Them In")
+        await rest()
+        run.press()
+        XCTAssertTrue(run.isBusy)
+    }
+
+    @MainActor func testWhoSeesIt() {
+        func start(_ place: String? = nil, isOn: Bool = false, isEmpty: Bool = true, wasAsked: Bool = false, isBroken: Bool = false) -> PhoneSpacesRun.Start {
+            PhoneSpacesRun.start(place: place, isOn: isOn, isEmpty: isEmpty, wasAsked: wasAsked, isBroken: isBroken)
+        }
+        XCTAssertEqual(start(), .at(nil))
+        XCTAssertEqual(start("spaces"), .at("spaces"))
+        XCTAssertEqual(start("spaces", wasAsked: true), .at("spaces"))
+        XCTAssertEqual(start("done"), .never)
+        XCTAssertEqual(start(isEmpty: false), .never)
+        XCTAssertEqual(start(isOn: true), .never)
+        XCTAssertEqual(start(wasAsked: true), .never)
+        XCTAssertEqual(start("hello", isEmpty: false), .never, "their tabs are there again")
+        XCTAssertEqual(start("spaces", isOn: true), .never, "closed while they came in")
+        XCTAssertEqual(start(isBroken: true), .notNow)
+        XCTAssertEqual(start("hello", isBroken: true), .notNow)
     }
 
     @MainActor func testSpacesThatComeWhileThePageIsOpen() async {

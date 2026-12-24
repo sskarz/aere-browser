@@ -14,21 +14,20 @@ import SwiftUI
 /// The first time, over everything.
 @Observable
 final class BrowserFirstRun {
-    static let key = "firstRun.place", done = PhoneSpacesRun.Page.done.rawValue
+    static let key = "firstRun.place"
     /// Nil: it is over, or never was.
     private(set) var run: PhoneSpacesRun?
     @ObservationIgnored private weak var model: BrowserModel?
 
-    /// `isNew`: nothing is on this phone yet.
-    init(for model: BrowserModel, isNew: Bool) {
+    /// `wasAsked`: Spaces were offered here already.
+    init(for model: BrowserModel, wasAsked: Bool) {
         self.model = model
-        let place = UserDefaults.standard.string(forKey: Self.key)
-        guard place != Self.done else { return }
-        guard place != nil || isNew else {
-            UserDefaults.standard.set(Self.done, forKey: Self.key)
-            return
+        let browser = model.browser
+        switch PhoneSpacesRun.start(place: UserDefaults.standard.string(forKey: Self.key), isOn: browser.sync.isOn, isEmpty: browser.sidebar.items.isEmpty, wasAsked: wasAsked, isBroken: browser.store.isBroken) {
+        case .at(let place): run = PhoneSpacesRun(.whole, place: place, world: Self.world(model) { UserDefaults.standard.set($0, forKey: Self.key) })
+        case .never: UserDefaults.standard.set(PhoneSpacesRun.Page.done.rawValue, forKey: Self.key)
+        case .notNow: break
         }
-        run = PhoneSpacesRun(.whole, place: place, world: Self.world(model) { UserDefaults.standard.set($0, forKey: Self.key) })
     }
 
     static func world(_ model: BrowserModel, keep: @escaping (String) -> Void = { _ in }) -> PhoneSpacesRun.World {
@@ -37,8 +36,7 @@ final class BrowserFirstRun {
 
     func finish() {
         guard let run, let model else { return }
-        // They saw them and said no: they aren't offered again by themselves.
-        if case .found = run.spaces, !run.broughtIn { model.declineSpaces() }
+        if run.isDeclined { model.declineSpaces() }
         Tip.tabs.start()
         if run.broughtIn {
             model.tidyPages()
@@ -78,11 +76,16 @@ struct JoinScreen: View {
                     }
                     dismiss()
                 }
-                .interactiveDismissDisabled(run.isBusy)
+                .interactiveDismissDisabled(run.isBusy && !run.takesLong)
             }
         }
         .onAppear { if run == nil { run = PhoneSpacesRun(.spaces, world: BrowserFirstRun.world(model)) } }
-        .onDisappear { run?.close() }
+        .onDisappear {
+            guard let run else { return }
+            // Also when it was swiped away.
+            if run.isDeclined { model.declineSpaces() }
+            run.close()
+        }
     }
 }
 
@@ -92,7 +95,7 @@ private struct SpacesPage: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        FirstRunPage(run.page == .done ? nil : content, isBusy: run.isBusy, press: run.press, pressOther: run.pressOther)
+        FirstRunPage(run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, press: run.press, pressOther: run.pressOther)
             .onChange(of: phase, initial: true) { _, phase in if phase == .active { run.active() } }
             .onChange(of: run.page) { _, page in if page == .done { done() } }
     }

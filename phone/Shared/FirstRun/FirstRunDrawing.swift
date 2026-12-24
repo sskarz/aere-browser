@@ -48,6 +48,8 @@ struct FirstRunScene: Equatable {
 struct FirstRunDrawing: View {
     let scene: FirstRunScene
     let words: String
+    /// Without motion one page's drawing fades into the next one's.
+    var page = ""
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     static let side: CGFloat = 360
@@ -55,7 +57,7 @@ struct FirstRunDrawing: View {
     var body: some View {
         GeometryReader { space in
             let scale = min(space.size.width, space.size.height) / Self.side
-            ZStack { all }
+            ZStack { ZStack { all }.id(isCalm ? page : "").transition(.opacity) }
                 .frame(width: Self.side, height: Self.side)
                 .scaleEffect(scale)
                 .position(x: space.size.width / 2, y: space.size.height / 2)
@@ -63,7 +65,8 @@ struct FirstRunDrawing: View {
         // For everybody the size of the drawing stays; only the words grow.
         .dynamicTypeSize(.large)
         .environment(\.layoutDirection, .leftToRight)
-        .animation(isCalm ? .easeInOut(duration: 0.25) : .spring(duration: 0.7, bounce: 0.22), value: scene)
+        .animation(isCalm ? .easeInOut(duration: 0.25) : .spring(duration: 0.7, bounce: 0.22), value: isCalm ? nil : scene)
+        .animation(isCalm ? .easeInOut(duration: 0.25) : nil, value: page)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(words)
         .accessibilityAddTraits(.isImage)

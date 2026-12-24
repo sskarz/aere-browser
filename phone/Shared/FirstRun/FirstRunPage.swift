@@ -37,6 +37,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     /// Nil: the run is over, and the last page stays as it is while it goes.
     let content: FirstRunContent?
     var isBusy = false
+    /// The second button works, also while the first one is busy.
+    var canLeave = true
     var hidesDrawing = false
     let press: () -> Void
     let pressOther: () -> Void
@@ -46,7 +48,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     @State private var last: FirstRunContent?
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var size
-    @AccessibilityFocusState private var isAtTitle: Bool
+    /// The page whose title has it: the next page's title is another one.
+    @AccessibilityFocusState private var titleInFocus: String?
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 36.0
 
     private var shown: FirstRunContent { content ?? last ?? FirstRunContent(scene: FirstRunScene(), text: FirstRunText(title: "", picture: ""), page: "") }
@@ -65,7 +68,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         .animation(isCalm ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.45), value: page)
         .animation(.easeInOut(duration: 0.25), value: text)
         // Each page is read from its title on.
-        .onChange(of: page) { isAtTitle = true }
+        .onChange(of: page) { titleInFocus = page }
         .onChange(of: content, initial: true) { if let content { last = content } }
         .allowsHitTesting(content != nil)
     }
@@ -125,7 +128,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
 
     private var drawing: some View {
         ZStack {
-            FirstRunDrawing(scene: shown.scene, words: text.picture).opacity(hidesDrawing ? 0 : 1).accessibilityHidden(hidesDrawing)
+            FirstRunDrawing(scene: shown.scene, words: text.picture, page: page).opacity(hidesDrawing ? 0 : 1).accessibilityHidden(hidesDrawing)
             if hidesDrawing { instead.clipShape(.drawn(24)).padding(6).transition(.opacity) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,7 +175,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             .contentTransition(.opacity)
             .accessibilityLabel(text.title)
             .accessibilityAddTraits(.isHeader)
-            .accessibilityFocused($isAtTitle)
+            .accessibilityFocused($titleInFocus, equals: page)
     }
 
     /// The red one of Aere's mark, after the last word: it never stands alone on a line.
@@ -186,7 +189,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     private func buttons(keepsRoom: Bool) -> some View {
         VStack(spacing: 2) {
             if let button = text.button { Button(action: press) { Text(button).contentTransition(.opacity).frame(minHeight: 26) }.buttonStyle(.inkPrimary).disabled(isBusy).transition(.opacity) }
-            if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).transition(.opacity) }
+            if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
         }
         .frame(minHeight: keepsRoom ? 108 : 0, alignment: text.button == nil ? .bottom : .top)
         .padding(.horizontal, 15)
@@ -194,8 +197,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
 }
 
 extension FirstRunPage where Instead == EmptyView {
-    init(_ content: FirstRunContent?, isBusy: Bool = false, press: @escaping () -> Void, pressOther: @escaping () -> Void) where Below == EmptyView {
-        self.init(content: content, isBusy: isBusy, press: press, pressOther: pressOther) { EmptyView() } instead: { EmptyView() }
+    init(_ content: FirstRunContent?, isBusy: Bool = false, canLeave: Bool = true, press: @escaping () -> Void, pressOther: @escaping () -> Void) where Below == EmptyView {
+        self.init(content: content, isBusy: isBusy, canLeave: canLeave, press: press, pressOther: pressOther) { EmptyView() } instead: { EmptyView() }
     }
 }
 
