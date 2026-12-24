@@ -297,7 +297,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         case .connecting, .waiting: ("You can write once \(name) is connected", "This chat shows here once \(name) is connected.")
         case .trouble(let trouble) where !trouble.triesAgain:
             ("You can\u{2019}t write to \(name) right now",
-             RemoteTroubleText(trouble, name: name, usesOwnKey: false).title + ". This chat can\u{2019}t be shown.")
+             RemoteTroubleText(trouble, name: name, usesOwnKey: false, isLinux: link?.machine.isLinux == true).title + ". This chat can\u{2019}t be shown.")
         case .on, .off, .trouble, nil:
             ("You can send again when \(name) is back", "\(name) isn\u{2019}t reachable, so this chat can\u{2019}t be shown.")
         }

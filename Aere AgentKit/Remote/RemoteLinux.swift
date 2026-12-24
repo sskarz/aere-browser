@@ -29,6 +29,20 @@ nonisolated public enum RemoteLinux {
         return nil
     }
 
+    /// Asks a machine what it is.
+    public static func askArguments(for target: RemoteTarget) -> [String] { RemoteSSH.arguments(for: target, running: "uname -s -m") }
+
+    /// The processor in the answer. Nil: not Linux. (A shell's start-up files may print more.)
+    public static func processor(inAnswer text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let words = line.split(separator: " ")
+            if words.count == 2, words[0] == "Linux", words[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }) {
+                return words[1] == "arm64" ? "aarch64" : String(words[1].prefix(40))
+            }
+        }
+        return nil
+    }
+
     // MARK: What is put there
 
     /// The programs that go with this Aere, by processor. It comes with the app, so what is downloaded can be checked.
@@ -55,7 +69,7 @@ nonisolated public enum RemoteLinux {
 
         /// Nil: there is none for this processor, or the list is for another version of the program.
         public func file(for processor: String) -> File? {
-            version == RemoteLinux.version ? files[processor == "arm64" ? "aarch64" : processor] : nil
+            version == RemoteLinux.version ? files[processor] : nil
         }
     }
 

@@ -12,7 +12,8 @@ import XCTest
 final class Machine {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-host-test-\(UUID().uuidString.prefix(8))")
     var environment: [String: String]
-    static var program: String { Bundle.main.bundleURL.appendingPathComponent("aere").path }
+    /// The one that was built with the tests, or the finished one that AERE_TEST_PROGRAM names.
+    static var program: String { ProcessInfo.processInfo.environment["AERE_TEST_PROGRAM"] ?? Bundle.main.bundleURL.appendingPathComponent("aere").path }
 
     init(keepsSessions: Bool = false) throws {
         let bin = home.appendingPathComponent("bin")

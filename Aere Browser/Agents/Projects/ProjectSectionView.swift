@@ -51,6 +51,8 @@ final class ProjectSectionView: FlippedView {
     var machineMenu: ((UUID) -> NSMenu?)?
     var onOpenRemoteProject: ((UUID, UUID) -> Void)?
     var remoteProjectMenu: ((UUID, UUID) -> NSMenu?)?
+    /// (Linux host) "New project" under a machine that has no screen of its own.
+    var onNewRemoteProject: ((UUID) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
@@ -64,7 +66,7 @@ final class ProjectSectionView: FlippedView {
     private(set) var projectRows: [AgentsSideRowView] = []
     private(set) var chatRows: [AgentsSideRowView] = []
     private(set) var archivedRow: AgentsSideRowView?
-    /// (Your Machines) For each other Mac: its heading, then its projects' rows.
+    /// (Your Machines) For each other Mac: its heading, then its projects' rows, and "New project" on a Linux machine.
     private(set) var machineViews: [(heading: MachineHeadingView, rows: [AgentsSideRowView])] = []
     /// What changed while a row's name is typed over: shown when the name is in (the row would be made again under it).
     private var waiting: ProjectSectionModel?
@@ -171,13 +173,19 @@ final class ProjectSectionView: FlippedView {
 
     func machineRow(_ id: UUID) -> NSView? { machineViews.first { $0.heading.machine == id }?.heading }
 
+    func remoteProjectRow(_ project: UUID, on machine: UUID) -> NSView? {
+        guard let group = model?.machines.first(where: { $0.id == machine }), let index = group.projects.firstIndex(where: { $0.id == project }),
+              let rows = machineViews.first(where: { $0.heading.machine == machine })?.rows, rows.indices.contains(index) else { return nil }
+        return rows[index]
+    }
+
     private func rebuildMachines(_ machines: [ProjectSectionModel.MachineGroup]) {
         for (index, machine) in machines.enumerated() {
             let id = machine.id, heading = MachineHeadingView(machine, identifier: "aere.agents.machine.\(index)")
             heading.onPress = { [weak self] in self?.onMachine?(id) }
             heading.menuProvider = { [weak self] in self?.machineMenu?(id) }
             addSubview(heading)
-            let rows = machine.projects.enumerated().map { number, project in
+            var rows = machine.projects.enumerated().map { number, project in
                 let row = AgentsSideRowView(leading: .icon(project.icon), title: project.name, badge: project.needsYou, isSelected: project.isOpen,
                                             faded: !machine.isOn, identifier: "aere.agents.machine.\(index).project.\(number)")
                 let key = project.id
@@ -185,6 +193,13 @@ final class ProjectSectionView: FlippedView {
                 row.menuProvider = { [weak self] in self?.remoteProjectMenu?(id, key) }
                 addSubview(row)
                 return row
+            }
+            if machine.makesProjects {
+                let row = AgentsSideRowView(leading: .plus, title: "New project", identifier: "aere.agents.machine.\(index).newProject")
+                row.onSelect = { [weak self] in self?.onNewRemoteProject?(id) }
+                row.toolTip = "A new project on \(machine.name)"
+                addSubview(row)
+                rows.append(row)
             }
             machineViews.append((heading, rows))
         }

@@ -35,6 +35,8 @@ nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     var lastSeen: Date?
     /// Whether its agents may use this Mac's browser (`RemoteGuests.Use`). Nil: the person is asked.
     var browserUse: String?
+    /// It has no screen and no app: Aere's program for Linux is there (RemoteLinux.swift).
+    var isLinux: Bool?
 
     /// "mini" or "me@192.168.1.20", for Settings.
     var shownAddress: String { address ?? ownKey?.addresses.first ?? "" }

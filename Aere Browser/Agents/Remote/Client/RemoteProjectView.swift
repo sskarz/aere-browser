@@ -116,7 +116,7 @@ final class RemoteProjectView: FlippedDrawnView {
         list.show(project?.threads ?? [])
         let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
         threadsButton.title = waiting > 0 ? "Threads \u{00B7} \(waiting) need you" : "Threads"
-        banner.show(link: link, name: name, usesOwnKey: machine?.ownKey != nil)
+        banner.show(link: link, name: name, machine: machine)
         needsLayout = true
         needsDisplay = true
     }
@@ -354,7 +354,7 @@ final class RemoteBannerView: FlippedDrawnView {
     var hasText: Bool { !label.stringValue.isEmpty }
     var text: String { label.stringValue }
 
-    func show(link: RemoteMachineLink?, name: String, usesOwnKey: Bool) {
+    func show(link: RemoteMachineLink?, name: String, machine: RemoteMachine?) {
         var text = "", next: RemoteTroubleText.Help?
         let since = link?.staleSince.map { " This is how it looked at \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))." } ?? ""
         switch link?.state {
@@ -362,7 +362,7 @@ final class RemoteBannerView: FlippedDrawnView {
         case .waiting(let code): text = "\(name) asks its person to allow this Mac. Both show \(code)."
         case .connecting(let isAgain): text = (isAgain ? "Connecting to \(name) again\u{2026}" : "Connecting to \(name)\u{2026}") + since
         case .trouble(let trouble):
-            let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesOwnKey)
+            let words = RemoteTroubleText(trouble, name: name, usesOwnKey: machine?.ownKey != nil, isLinux: machine?.isLinux == true)
             // Agents work inside Aere: none of them goes on where it isn't open.
             let mayStillWork = trouble.triesAgain && trouble != .aereNotOpen
             text = words.title + "." + since + (since.isEmpty ? " " + words.detail : mayStillWork ? " Its agents may still be working." : " " + words.detail)

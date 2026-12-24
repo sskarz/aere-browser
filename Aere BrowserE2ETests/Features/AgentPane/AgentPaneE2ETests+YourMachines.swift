@@ -53,7 +53,7 @@ extension AgentPaneE2ETests {
     final class Pipes { var all: [PairedPipe] = [] }
 
     /// A project with its coordinator on "the other Mac", sharing switched on.
-    private func machinesRig() async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
+    func machinesRig() async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
         let rig = paneRig()
         rig.launcher.claudeKeepsSessions()
         paneUseProjectChatFolder()

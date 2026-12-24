@@ -692,6 +692,8 @@ struct ProjectSectionModel: Equatable {
         var isOn: Bool
         var status: String
         var projects: [ProjectRow]
+        /// (Linux host) Projects there are made from here.
+        var makesProjects = false
     }
 
     /// (PR 3) A chat that belongs to no project: one open in a window, or a recent one that can be reopened.

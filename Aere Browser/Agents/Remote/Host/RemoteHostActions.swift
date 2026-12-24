@@ -45,6 +45,8 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
+        // Not offered by a Mac (`RemoteProjects.agents`): its projects are made at the Mac.
+        case .project: return "That is done on \(RemoteMac.name) itself."
         case .watch, .unwatch, .seen, .port, .offersBrowser, .browseWaits, .browsed, .ping: return nil
         }
     }

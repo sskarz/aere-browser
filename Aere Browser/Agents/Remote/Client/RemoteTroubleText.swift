@@ -31,8 +31,12 @@ struct RemoteTroubleText: Equatable {
 
     /// `usesOwnKey`: that Mac was set up with a link, so the person has no SSH of their own to look at. `isInGuide`: a first
     /// connection isn't tried again by itself.
-    init(_ trouble: RemoteTrouble, name: String, usesOwnKey: Bool, isInGuide: Bool = false) {
+    init(_ trouble: RemoteTrouble, name: String, usesOwnKey: Bool, isLinux: Bool = false, isInGuide: Bool = false) {
         help = .tryAgain
+        if isLinux, let linux = Self.onLinux(trouble, name: name) {
+            (title, detail, help) = linux
+            return
+        }
         let goesOn = isInGuide ? "" : " Aere keeps trying."
         switch trouble {
         case .unreachable, .lost:
@@ -65,6 +69,10 @@ struct RemoteTroubleText: Equatable {
         case .aereMissing:
             title = "Aere isn\u{2019}t on \(name)"
             detail = "Install Aere there, in the Applications folder, and open it."
+        case .aereMissingOnLinux:
+            title = "Aere isn\u{2019}t on \(name) yet"
+            detail = RemoteLinuxInstaller.isOffered ? "It runs Linux. Aere can put a small program into your own folder there." : "It runs Linux, and this Aere works only with Macs."
+            help = RemoteLinuxInstaller.isOffered ? .guide : .tryAgain
         case .aereNotOpen:
             title = "Aere isn\u{2019}t open on \(name)"
             detail = "Open it there and leave it open. Its agents work inside it."
@@ -97,6 +105,24 @@ struct RemoteTroubleText: Equatable {
         case .other(let line):
             title = "\(name) couldn\u{2019}t be opened"
             detail = line ?? "Aere there said no and didn\u{2019}t say why."
+        }
+    }
+
+    /// Where a machine with Linux needs other words: it has no screen, no app and no setup link. Nil: the same as for a Mac.
+    private static func onLinux(_ trouble: RemoteTrouble, name: String) -> (String, String, Help)? {
+        switch trouble {
+        case .unknownName: ("No machine answers to that name", "Check how it is written. It is what you would type after \u{201C}ssh\u{201D} in Terminal.", .tryAgain)
+        case .remoteLoginOff: ("SSH is off on \(name)", "It answers, but no SSH server runs there.", .tryAgain)
+        case .keyRefused: ("\(name) doesn\u{2019}t let this Mac in", "It doesn\u{2019}t accept this Mac\u{2019}s SSH key. Check in Terminal that ssh works without a password.", .tryAgain)
+        case .firstConnection: ("Connect once in Terminal first", "This Mac never connected to \(name) before. Run ssh once in Terminal and check its fingerprint.", .tryAgain)
+        case .hostKeyChanged: ("\(name) isn\u{2019}t the machine it was", "It shows another SSH key: it was set up again, or another machine answers in its place. If you know why, remove its old line from ~/.ssh/known_hosts.", .tryAgain)
+        case .aereMissing: ("Aere isn\u{2019}t on \(name)", "Its program was removed there. The guide puts it back.", .guide)
+        case .aereNotOpen: ("Aere doesn\u{2019}t start on \(name)", "Look at ~/.local/share/aere/host.log there.", .tryAgain)
+        case .hostNeedsUpdate: ("\(name) needs a newer Aere", "The guide puts it there. Agents that work now finish first.", .guide)
+        case .denied: ("\(name) said no", "Nobody allowed this Mac there.", .tryAgain)
+        case .removed: ("\(name) removed this Mac", "Somebody took it off the list there. If that was a mistake, ask again.", .tryAgain)
+        case .otherMachine(let other): ("Another machine answers there", "\(other) answers where \(name) did. Nothing was sent to it.", .tryAgain)
+        default: nil
         }
     }
 }

@@ -227,6 +227,8 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
     /// Anything else; `ssh`'s own last line, if it said one.
     case other(String?)
 
+    public var isAereMissingOnLinux: Bool { if case .aereMissingOnLinux = self { true } else { false } }
+
     /// Worth trying again without the person doing something first.
     public var triesAgain: Bool {
         switch self {

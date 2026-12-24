@@ -28,7 +28,7 @@ final class RemoteSettingsView: SettingsFormView {
     /// The rows that come and go with the machines.
     private(set) var machineSet = SettingsRowSet()
     private(set) var deviceRows: [SettingsRowView] = []
-    private var machines: [UUID] = []
+    private var machines: [String] = []
     private var devices: [String] = []
     private var observers: [NSObjectProtocol] = []
 
@@ -128,13 +128,14 @@ final class RemoteSettingsView: SettingsFormView {
 
     static func status(_ machine: RemoteMachine) -> String {
         guard AereSettings.shared.agentsEnabled else { return "Agents are off on this Mac." }
-        let place = machine.shownAddress
-        switch RemoteMachines.shared.link(machine.id)?.state {
-        case .on: return "Connected. \(place)"
+        let place = machine.shownAddress, link = RemoteMachines.shared.link(machine.id)
+        switch link?.state {
+        case .on: return "Connected. \(place)" + (RemoteLinuxInstaller.isOld(link?.linuxProgram) ? ". A newer Aere is ready for it: Options, Update Aere There." : "")
         case .connecting: return "Connecting\u{2026}"
+        case .waiting(let code) where machine.isLinux == true: return "Run \u{201C}aere devices allow\u{201D} in a terminal there. It shows \(code)."
         case .waiting(let code): return "Press Allow there. It shows \(code)."
         case .trouble(let trouble):
-            let words = RemoteTroubleText(trouble, name: machine.name, usesOwnKey: machine.ownKey != nil)
+            let words = RemoteTroubleText(trouble, name: machine.name, usesOwnKey: machine.ownKey != nil, isLinux: machine.isLinux == true)
             return words.title + ". " + words.detail
         case .off, nil: return "Not connected. \(place)"
         }
@@ -142,8 +143,10 @@ final class RemoteSettingsView: SettingsFormView {
 
     private func refreshMachines() {
         let list = RemoteMachines.shared.list
-        if list.map(\.id) != machines {
-            machines = list.map(\.id)
+        // Whether it runs Linux is known once it is connected.
+        let shown = list.map { "\($0.id) \($0.isLinux == true)" }
+        if shown != machines {
+            machines = shown
             machineRows = list.enumerated().map { index, machine in
                 let options = ScribbleMenuButton.flat(identifier: "aere.settings.machines.options.\(index)", title: "Options")
                 let id = machine.id
@@ -152,7 +155,8 @@ final class RemoteSettingsView: SettingsFormView {
             }
             machineSet = SettingsRowSet()
             machineSet.onChange = { [weak self] in self?.refresh() }
-            let blocks = zip(machineRows, list.enumerated()).flatMap { row, machine in [row, browserRow(machine.element, machine.offset)] }
+            // An agent on a Linux machine can't ask for this Mac's browser yet.
+            let blocks = zip(machineRows, list.enumerated()).flatMap { row, machine in machine.element.isLinux == true ? [row] : [row, browserRow(machine.element, machine.offset)] }
             machinesGroup.setBlocks(blocks + [addRow] + (list.isEmpty ? [] : [pagesRow]))
         }
         machineSet.refresh()
@@ -176,10 +180,11 @@ final class RemoteSettingsView: SettingsFormView {
 
     private func menu(_ id: UUID, at anchor: NSView?) -> NSMenu? {
         guard let machine = RemoteMachines.shared.machine(id) else { return nil }
-        let isOn = RemoteMachines.shared.link(id)?.isOn ?? false
+        let link = RemoteMachines.shared.link(id), isOn = link?.isOn ?? false
+        let setUp = RemoteLinuxInstaller.isOld(link?.linuxProgram) ? "Update Aere There\u{2026}" : "Set Up Again\u{2026}"
         return ItemMenu(
             open: [.init("Try Again", "aere.menu.machine.connect", isEnabled: !isOn && AereSettings.shared.agentsEnabled) { RemoteMachines.shared.link(id)?.connect() }],
-            own: [.action(.init("Set Up Again\u{2026}", "aere.menu.machine.setUp") { [weak self] in RemoteJoinGuide.show(in: self?.window, again: machine) })],
+            own: [.action(.init(setUp, "aere.menu.machine.setUp") { [weak self] in RemoteJoinGuide.show(in: self?.window, again: machine) })],
             rename: .init("Rename\u{2026}", "aere.menu.machine.rename") { [weak self] in RemoteSettings.rename(machine, in: self?.window) },
             delete: [.init("Remove\u{2026}", "aere.menu.machine.remove") { [weak self] in
                 guard let self else { return }
@@ -231,12 +236,17 @@ enum RemoteSettings {
     static var testName: String?
 
     static func rename(_ machine: RemoteMachine, in window: NSWindow?) {
-        if let testName { return RemoteMachines.shared.rename(machine.id, to: testName) }
+        askName("Rename \(machine.name)", note: machine.isLinux == true ? "Only here. That machine keeps its own name." : "Only here. The other Mac keeps its own name.",
+                name: machine.name, in: window) { RemoteMachines.shared.rename(machine.id, to: $0) }
+    }
+
+    static func askName(_ title: String, note: String, name: String, in window: NSWindow?, done: @escaping (String) -> Void) {
+        if let testName { return done(testName) }
         guard let window else { return }
         let alert = NSAlert()
-        alert.messageText = "Rename \(machine.name)"
-        alert.informativeText = "Only here. The other Mac keeps its own name."
-        let field = NSTextField(string: machine.name)
+        alert.messageText = title
+        alert.informativeText = note
+        let field = NSTextField(string: name)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         field.setAccessibilityIdentifier("aere.machine.rename.field")
         alert.accessoryView = field
@@ -247,7 +257,7 @@ enum RemoteSettings {
             guard response == .alertFirstButtonReturn else { return }
             MainActor.assumeIsolated {
                 let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { RemoteMachines.shared.rename(machine.id, to: name) }
+                if !name.isEmpty { done(name) }
             }
         }
     }

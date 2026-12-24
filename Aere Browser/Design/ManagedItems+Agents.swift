@@ -334,6 +334,19 @@ nonisolated extension ManagedItems {
             noRow: "Its row has an Options menu, and the same menu is on right-click in the sidebar."
         ),
         .init(
+            name: "Project on a Linux machine",
+            found: "The Agents side of the sidebar, under the machine’s name.",
+            made: "New project under the machine’s name, or on right-click on it.",
+            opened: "Click it.",
+            renamed: "Rename… on right-click.",
+            closed: "⌘W or ⌘[ on its page.",
+            removed: "Remove Project… on right-click.",
+            removal: .confirm(because: "Its chats and its threads’ own copies go from that machine. The folder and its branches stay."),
+            sources: [],
+            noSource: "Kept on that machine; its row is the one projects on this Mac have.",
+            noRow: "Its menu is on right-click in the sidebar."
+        ),
+        .init(
             name: "Mac that may open this one’s projects",
             found: "Settings ▸ Your Machines, “Allowed on this Mac”.",
             made: "It asks, and you press Allow.",

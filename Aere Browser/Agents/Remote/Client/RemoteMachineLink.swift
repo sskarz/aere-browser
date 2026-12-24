@@ -41,6 +41,10 @@ final class RemoteMachineLink {
     private(set) var projects: [RemoteProject]?
     /// Its Aere can open the sites that run there on this Mac (`RemotePages`).
     private(set) var opensPorts = false
+    /// (Linux host) Projects there are made from here, with one of these agents. Nil: a Mac.
+    private(set) var agents: [RemoteAgent]?
+    /// The version of Aere's program there. Nil: a Mac.
+    private(set) var linuxProgram: String?
     /// When what is on screen was last true. Nil while it is connected.
     private(set) var staleSince: Date?
     private(set) var chats: [UUID: RemoteChat] = [:]
@@ -379,8 +383,11 @@ final class RemoteMachineLink {
         case .projects(let new):
             projects = new.projects
             opensPorts = new.opensPorts ?? false
+            agents = new.agents
+            linuxProgram = new.linuxProgram
+            machine.isLinux = new.linuxProgram == nil ? nil : true
             let known = new.projects.map { RemoteMachine.KnownProject(id: $0.id, name: $0.name, icon: $0.icon.flatMap { $0.utf8.count > 4_000 ? nil : $0 }) }
-            RemoteMachines.shared.update(id) { $0.projects = known }
+            RemoteMachines.shared.update(id) { [isLinux = machine.isLinux] in $0.projects = known; $0.isLinux = isLinux }
             onChange?()
             RemoteMachines.shared.changed()
         case .chat(let chat):

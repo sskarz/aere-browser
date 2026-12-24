@@ -108,7 +108,7 @@ final class RemoteHostConnection {
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, let device else { return }
             Task { @MainActor [weak self] in self?.send(.done(id: id, problem: await RemoteHostActions.perform(request, device: device))) }
-        case .send, .answer, .card, .move, .register:
+        case .send, .answer, .card, .move, .register, .project:
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
