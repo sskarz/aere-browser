@@ -72,7 +72,7 @@ private struct OpenPage: View {
     @Environment(\.layoutDirection) private var direction
 
     /// What is behind it, where it has only a corner.
-    private var shade: TabPage.Ground? { room.row == nil ? nil : page.isCornerFree ? page.cornerGround : page.topGround }
+    private var shade: TabPage.Ground? { room.row == nil ? nil : page.isCornerFree ? page.cornerGround : page.isAtTop ? page.topGround : nil }
 
     /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {

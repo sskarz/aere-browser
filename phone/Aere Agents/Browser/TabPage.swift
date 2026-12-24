@@ -38,6 +38,8 @@ final class TabPage: NSObject {
     private(set) var cornerDepth = 1.0
     /// What the page starts with where it starts below the clock: its color goes on up to the edge.
     private(set) var topGround: Ground?
+    /// That is to be seen, not scrolled on.
+    private(set) var isAtTop = true
     /// The page's header makes room for that corner. Or it can't, and the page starts below it.
     private(set) var isCornerFree = true
     /// The person reads down: the bar gives way.
@@ -76,6 +78,7 @@ final class TabPage: NSObject {
     @ObservationIgnored private let band = UIView()
     /// Another page is on its way to the screen, and the old one is still to be seen for a moment: that keeps its place and its colors until the new one says its own.
     @ObservationIgnored private var isArriving = false
+    @ObservationIgnored private var hasAsked = false
     @ObservationIgnored private var isDocument = true
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
@@ -224,8 +227,11 @@ final class TabPage: NSObject {
 
     /// Pages whose header couldn't make room, for as long as the app runs: they start below the corner at once.
     private static var crowded: [String: Ground?] = [:]
+    /// PDFs and pictures: no header, and no script to ask.
+    private static var files: Set<String> = []
 
-    private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(url?.host() ?? "")\(url?.path() ?? "")" }
+    private func pageName(of url: URL?) -> String { "\(url?.host() ?? "")\(url?.path() ?? "")" }
+    private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(pageName(of: url))" }
 
     /// The phone was opened, closed or turned, or this is the first time.
     func makeRoom(for new: PageCorner?) {
@@ -246,10 +252,15 @@ final class TabPage: NSObject {
     }
 
     /// What was found out about this page before: it starts below the corner, with that color. Nil: nothing, so its script is asked.
-    private var known: Ground?? { corner == nil ? nil : Self.crowded[crowdedName(of: web.backForwardList.currentItem?.url)] }
+    private var known: Ground?? {
+        guard corner != nil else { return nil }
+        let url = web.backForwardList.currentItem?.url
+        return Self.files.contains(pageName(of: url)) ? .some(nil) : Self.crowded[crowdedName(of: url)]
+    }
 
     /// The new page is there. `isLate`: and its script hasn't said anything, or it has none.
     fileprivate func arrive(isLate: Bool = false) {
+        if !isLate { hasAsked = true }
         guard isArriving, isLate || known != nil || corner == nil else { return }
         isArriving = false
         startCorner()
@@ -261,15 +272,26 @@ final class TabPage: NSObject {
         band.isHidden = new == nil
     }
 
-    /// Nil also where the page starts below it: there is nothing to do then.
-    fileprivate var cornerForScript: [String: Any]? {
-        guard let corner, known == nil else { return nil }
-        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page)
+    /// The script's answer is on its way when it has asked. When not, or when it takes too long, the page takes its place without it.
+    private func arriveSoon() {
+        guard isArriving, hasAsked else { return arrive(isLate: true) }
+        let page = web.backForwardList.currentItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            if let self, web.backForwardList.currentItem === page { arrive(isLate: true) }
+        }
     }
 
-    fileprivate func heard(isFree: Bool, color: [Double]?, depth: Double) {
-        guard corner != nil else { return }
+    fileprivate var cornerForScript: [String: Any]? {
+        guard let corner else { return nil }
+        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil)
+    }
+
+    fileprivate func heard(isFree: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
+        // Said about the page before, or before the phone was folded.
+        let url = web.backForwardList.currentItem?.url, name = crowdedName(of: url)
+        guard let corner, abs(corner.page - width) < 1, let there = URL(string: address), pageName(of: there) == pageName(of: url) else { return }
         let new = color.flatMap { $0.count == 3 ? Ground(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil }
+        let wasArriving = isArriving
         isArriving = false
         if isFree {
             if !isCornerFree { isCornerFree = true }
@@ -277,9 +299,12 @@ final class TabPage: NSObject {
             cornerGround = new
             cornerDepth = depth
         } else {
-            Self.crowded[crowdedName(of: web.backForwardList.currentItem?.url)] = .some(new)
-            isCornerFree = false
-            paintTop(new)
+            // (Scrolled on, its beginning can't be asked for its color.)
+            let kept = new ?? Self.crowded[name] ?? nil
+            // (One that only changed its address was never tried under the new one.)
+            if isCornerFree || wasArriving || Self.crowded[name] != nil { Self.crowded[name] = .some(kept) }
+            if isCornerFree { isCornerFree = false }
+            paintTop(kept)
         }
     }
 
@@ -422,7 +447,8 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard let page, message.frameInfo.isMainFrame else { return (nil, nil) }
         if let news = message.body as? [String: Any] {
-            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1)
+            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1,
+                       address: news["address"] as? String ?? "", width: news["page"] as? Double ?? 0)
             return (nil, nil)
         }
         page.arrive()
@@ -434,6 +460,8 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
 
 extension TabPage: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scroll: UIScrollView) {
+        let isUp = scroll.contentOffset.y < -scroll.contentInset.top / 2 + 1
+        if isAtTop != isUp { isAtTop = isUp }
         // Who can't see the page finds the bar where it always is.
         guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
         let inset = scroll.contentInset
@@ -492,9 +520,12 @@ extension TabPage: WKNavigationDelegate {
         isOnItsWay = false
         failed = nil
         problem = nil
-        if !isDocument { Self.crowded[crowdedName(of: web.backForwardList.currentItem?.url)] = .some(nil) }
+        let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
+        if isFile { Self.files.insert(name) } else { Self.files.remove(name) }
         isDocument = true
         isArriving = true
+        hasAsked = false
+        if isFile { arrive(isLate: true) }
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()
@@ -508,10 +539,13 @@ extension TabPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        arrive(isLate: true)
+        arriveSoon()
         refresh()
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        arriveSoon()
+        fail(error)
+    }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
