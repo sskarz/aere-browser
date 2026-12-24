@@ -78,7 +78,7 @@ enum RemoteHostChats {
 
     /// A turn that went wrong waits for the person until they looked: "idle" would read as done.
     private static func sayProblem(of chat: AgentPaneChat, in row: inout RemoteThread) {
-        guard row.group != "needsYou", row.group != "working", let problem = chat.turnProblem else { return }
+        guard ["idle", "review"].contains(row.group), let problem = chat.turnProblem else { return }
         row.group = "needsYou"
         row.line = "Stopped \u{00B7} " + AgentAttentionCaption.singleLine(problem, limit: 60)
     }

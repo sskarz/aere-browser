@@ -1604,7 +1604,7 @@ final class AgentPaneController {
                 select(nil)
             }
         } else {
-            if threadPane?.chat === chat { closePanelThread() }  // back to the list
+            if threadPane?.chat === chat, !keepsPanel { closePanelThread() }  // back to the list
             refreshTitle()  // (2026-12-16) "Claude Code 2" becomes "Claude Code" when the other untitled one ends
             refreshRecent()
         }
@@ -3026,16 +3026,30 @@ final class AgentPaneController {
     /// (iPhone, 2026-12-24) A message from another device goes to a chat that failed: it starts again for it. This Mac's screen shows it
     /// where it showed the failed one, and the keyboard stays where it is. Nil: it can't start, and stays as it was.
     func startAgain(forRemote failed: AgentPaneChat) -> AgentPaneChat? {
-        let unsent = failed.takeUnsentText(), key = failed.projectKey, wasHere = failed === chat, wasInPanel = failed === panelThread
+        let key = failed.projectKey, wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
+        // What the person wrote here and didn't go: queued, waiting for a start, or only typed (the panel keeps its own by the thread's key).
+        let queued = failed.takeDraftToRestore()
+        queued.map { failed.putBackIntoBox($0.files) }
+        let words = [failed.takeUnsentText(), queued?.text, wasInPanel ? nil : takeDraft(of: failed)].compactMap { $0 }.filter { !$0.isEmpty }
+        keepsPanel = wasInPanel
         let next = startAgain(failed, words: "", shows: false)
-        // The device goes on showing it under the same key.
-        if let next, next.projectSpaceID == nil { next.keepGivenKey(key) }
+        keepsPanel = false
+        if let next {
+            // Its window may be in another Space by now.
+            next.profileID = failed.profileID
+            // The device goes on showing it under the same key.
+            if next.projectSpaceID == nil { next.keepGivenKey(key) }
+        }
         let shown = next ?? failed
-        if wasHere { select(shown) } else if wasInPanel { showInPanel(shown, focuses: false) }
-        // What the person wrote here and didn't go waits in its box, unsent.
-        if let unsent, !unsent.isEmpty { giveDraft(unsent, to: shown) }
+        if wasHere { select(shown) } else if wasInPanel, let next {
+            setPanelThread(next)
+            browser?.refreshProjectDesk()
+        }
+        if !words.isEmpty { giveDraft(words.joined(separator: "\n\n"), to: shown) }
         return next
     }
+    /// The thread in the panel gives way to itself, started again: the panel stays, and so does the keyboard in its box.
+    private var keepsPanel = false
 
     /// `failed` as a new chat: the same conversation, settings and files. `words`: they go back into its box if it can't start (nil).
     private func startAgain(_ failed: AgentPaneChat, words: String, shows: Bool) -> AgentPaneChat? {

@@ -690,11 +690,11 @@ final class AgentPaneChat {
     /// looked at or written to: the agent is ready again, so nothing else says from afar that the work isn't done.
     private(set) var turnProblem: String?
 
-    /// The person opened the chat: it no longer waits to be looked at.
-    func markSeen() {
-        guard hasUnseenFinish || turnProblem != nil else { return }
+    /// The person opened the chat: it no longer waits to be looked at. `isLook` false: it is on this Mac's screen, where nobody may be.
+    func markSeen(isLook: Bool = true) {
+        guard hasUnseenFinish || (isLook && turnProblem != nil) else { return }
         hasUnseenFinish = false
-        turnProblem = nil
+        if isLook { turnProblem = nil }
         onChange?(.phase)
     }
 
