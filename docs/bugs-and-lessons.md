@@ -6369,6 +6369,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
 - **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.
 
+### 2369. What Aere left behind after "Keep agents working" and the setup guide (2026-12-23)
+- **Area:** Keep agents working, Your Machines guide
+- **Symptom:** "Your agents are done" stayed in Notification Center after Aere was open again. A script that asked Aere to quit was refused while the guide's last page was up. In a new Aere "Add a Machine…" was grey, with a hint to another page of Settings.
+- **Root Cause:** The notification was only ever posted. An `NSPanel` shown as a sheet refuses `terminate` unless it says otherwise. The guide needs agents on, and left finding that switch to the person.
+- **Files / Symbols:** `KeepWorking.takeDoneNoteBack`, `RemoteGuideSheet.begin`, `RemoteJoinGuide.connect`.
+- **Fix / Mitigation:** The first window after a launch or a return takes the notification back; the sheet lets Aere quit; the guide turns agents on when it connects and says so before.
+- **Verification:** `AgentPaneE2ETests.testQuittingStaysForTheAgentsAndThenQuits` and `.testConnectingToAnotherMacTurnsAgentsOn`; found by hand in a virtual Mac.
+
 ### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
 - **Area:** Agent driver, settle
 - **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.

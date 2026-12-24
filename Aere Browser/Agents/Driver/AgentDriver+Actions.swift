@@ -740,6 +740,8 @@ extension AgentDriver {
     /// Files in a folder the user shared go right in. For any other the user is asked, file by file (Sanskar, 2026-12-23).
     private func upload(_ ctx: AgentActionContext, target found: AgentTarget, paths: [String]) async throws -> String {
         let tab = ctx.tab
+        // (Your Machines, step 4b) The path is one of the agent's own Mac. Said before looking, so nothing is told about the files here.
+        guard tab.profile.guest == nil else { throw AgentUploadPolicy.notFromThere }
         var target = found
         let files = try AgentUploadPolicy.files(at: paths, folders: uploadFolders?(AgentTabID(tab.id)) ?? []).get()
         var site: String?

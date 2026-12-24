@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import AppKit
+import WebKit
 import XCTest
 
 /// (Your Machines) One app plays both Macs: the line between them is a pair of functions instead of `ssh`, everything else is
@@ -766,12 +767,399 @@ extension AgentPaneE2ETests {
         RemoteMachines.shared.remove(machine.id)
         XCTAssertEqual(page.machineRows.count, 0)
         XCTAssertNil(RemoteMachines.shared.link(machine.id))
-        // Greyed out with agents off, and it says why.
+        // The guide is there with agents off too.
         XCTAssertEqual(page.addRow.notes.first?.stringValue, "A guide shows what you need. No Aere account.")
         AereSettings.shared.setAgentsEnabled(false)
         page.refresh()
-        XCTAssertEqual(page.rowSet.buttons["aere.settings.machines.add"]?.isEnabled, false)
-        XCTAssertEqual(page.addRow.notes.first?.stringValue, "Turn on agents first, in the AI Agents section.")
+        XCTAssertEqual(page.rowSet.buttons["aere.settings.machines.add"]?.isEnabled, true)
+    }
+
+    /// A new Aere has agents off: the guide says that connecting turns them on, and only connecting does.
+    func testConnectingToAnotherMacTurnsAgentsOn() async throws {
+        let (_, _, window, _, _, _) = try await machinesRig()
+        guard case .success(let link) = await RemoteSetupHost.shared.makeLink(tailscale: []) else { return XCTFail("no link") }
+        AereSettings.shared.setAgentsEnabled(false)
+        // "Set Up Again…" opens on a later page: that one says it.
+        RemoteJoinGuide.show(in: window, again: RemoteMachine(name: "mini", address: "mini"))
+        let again = try XCTUnwrap(RemoteJoinGuide.shown)
+        XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.agentsOff", in: try XCTUnwrap(again.view.window)))
+        again.view.onClose?()
+        _ = await waitUntil(timeout: 5) { RemoteJoinGuide.shown == nil }
+        RemoteJoinGuide.show(in: window)
+        let guide = try XCTUnwrap(RemoteJoinGuide.shown), guideWindow = try XCTUnwrap(guide.view.window)
+        XCTAssertFalse(guideWindow.preventsApplicationTerminationWhenModal, "Aere can quit with the guide open")
+        XCTAssertNotNil(driver.findView(identifier: "aere.guide.join.agentsOff", in: guideWindow))
+        saveSnapshot(window: guideWindow, "machines-guide-join-agents-off")
+        guide.pick(.home)
+        XCTAssertFalse(AereSettings.shared.agentsEnabled, "looking changes nothing")
+        guide.take(link.text)
+        _ = await waitUntil(timeout: 5) { AereSettings.shared.agentsEnabled }
+        XCTAssertTrue(AereSettings.shared.agentsEnabled)
+    }
+
+    // MARK: This Mac's browser for the other one's agents (step 4b)
+
+    /// Both Macs with the real browser driver and the real permission cards. The agent runs on "Studio", which knows this Mac as
+    /// "Mac mini"; here that Mac is "Mac mini" too, as both named themselves before.
+    private func guestsRig() async throws -> (controller: BrowserWindowController, machine: RemoteMachine, coordinator: AgentPaneChat, agent: ProjectMCPProbe, pipes: Pipes, there: Int) {
+        let (rig, controller, _, _, coordinator, pipes) = try await machinesRig()
+        rig.agentRig.restore()
+        let delay = AgentGrantCardView.answerGuardDelay
+        AgentGrantCardView.answerGuardDelay = 0
+        addTeardownBlock { MainActor.assumeIsolated { AgentGrantCardView.answerGuardDelay = delay } }
+        fixtureServer.registerRoute("/their/garden") { _ in
+            .html("<html><head><title>Garden</title></head><body><h1>Ferns</h1><button onclick=\"document.title='Watered at ' + location.host\">Water</button></body></html>")
+        }
+        let (machine, _) = try await addMachine()
+        RemoteMac.nameOverride = "Studio"
+        return (controller, machine, coordinator, try projectMCP(coordinator), pipes, try XCTUnwrap(fixtureServer.primaryBaseURL.port))
+    }
+
+    private func act(_ agent: ProjectMCPProbe, _ command: String, _ args: [String] = []) async -> (text: String, isError: Bool) {
+        await projectCall(agent, AgentMCPTools.actTool, ["command": command, "args": args, "on": "Mac mini"])
+    }
+
+    private var guests: [AgentSession] { AgentSessionManager.shared.sessions.values.filter(\.isGuest) }
+
+    /// `call` waits for a card; `button` answers it. Returns the question and what the agent was told.
+    private func answering(_ button: String, _ call: @escaping @MainActor () async -> (text: String, isError: Bool)) async throws -> (question: AgentGrantQuestion, text: String, isError: Bool) {
+        let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        let pending = Task { @MainActor in await call() }
+        _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
+        guard let card = presenter.shownCard, let window = card.window else {
+            let answer = await pending.value
+            XCTFail("no card, the agent was told: \(answer.text)")
+            throw CancellationError()
+        }
+        window.layoutIfNeeded()
+        saveSnapshot(window: window, "machines-guest-card-\(button.split(separator: ".").last ?? "")")
+        try XCTUnwrap(driver.findViews(identifier: button, in: window).first as? NSControl, "no \(button)").performClick(nil)
+        let answer = await pending.value
+        return (card.question, answer.text, answer.isError)
+    }
+
+    /// An agent there shows a page of its Mac here: one question, then a marked tab in this window, without the person's sign-ins.
+    func testAnAgentOnTheOtherMacShowsAPageHere() async throws {
+        let (controller, _, coordinator, agent, _, there) = try await guestsRig()
+        AereSettings.shared.setAgentsUseSignedInSessions(true, consentAt: Date())
+        addTeardownBlock { MainActor.assumeIsolated { AereSettings.shared.setAgentsUseSignedInSessions(false) } }
+        let list = await projectRequest(agent, "tools/list")
+        XCTAssertTrue(String(describing: list ?? [:]).contains("their other Mac: Mac mini"), "the agent is told which Mac there is")
+        let early = await act(agent, "read")
+        XCTAssertTrue(early.isError && early.text.contains("navigate"), early.text)
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard, "nothing to ask about yet")
+
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/garden"]) }
+        guard case .machine(_, let name) = opened.question else { return XCTFail("another card: \(opened.question)") }
+        XCTAssertEqual(name, "Mac mini")
+        XCTAssertFalse(opened.isError, opened.text)
+        XCTAssertTrue(opened.text.contains("Ferns"), "the page is in the answer: \(opened.text)")
+        XCTAssertTrue(opened.text.contains("localhost:\(there)"), opened.text)
+        XCTAssertFalse(opened.text.contains("localhost:43"), "its own address, not the one it has here: \(opened.text)")
+        let guest = try XCTUnwrap(guests.first)
+        XCTAssertEqual(guests.count, 1)
+        XCTAssertFalse(guest.usesSignedInSessions, "never the person's sign-ins, whatever this Mac's own agents may use")
+        XCTAssertTrue(guest.agent.displayName.hasSuffix(" on Mac mini"), guest.agent.displayName)
+        let tab = try XCTUnwrap(guest.liveTabs.first)
+        XCTAssertNotNil(controller.workspace.items[tab.id], "a tab in the window the person has")
+        XCTAssertEqual(RemotePages.shared.site(of: tab.state.url)?.port, there)
+        XCTAssertEqual(tab.webView?.configuration.websiteDataStore.isPersistent, false, "cookies of its own, not the ones of this Mac's agents either")
+
+        // It goes on without another question.
+        let ref = try XCTUnwrap(opened.text.split(separator: "\n").first { $0.contains("button \"Water\"") }?.split(separator: " ").first { $0.first?.isLetter ?? false }).description
+        let clicked = await act(agent, "click", [ref])
+        XCTAssertFalse(clicked.isError, clicked.text)
+        _ = await waitUntil(timeout: 5) { tab.state.title.hasPrefix("Watered") }
+        XCTAssertTrue(tab.state.title.hasPrefix("Watered at localhost:43"), tab.state.title)
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+        let own = try XCTUnwrap(coordinator.session?.id)
+        XCTAssertEqual(AgentSessionManager.shared.sessions[own]?.liveTabs.count, 0, "nothing opened in its own browser")
+
+        // What isn't for it.
+        for (command, args) in [("history", ["ferns"]), ("page", []), ("browser", []), ("navigate", ["http://127.1:\(there)/their/garden"])] {
+            let answer = await act(agent, command, args)
+            XCTAssertTrue(answer.isError, "\(command): \(answer.text)")
+        }
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+
+        // The chat there ends: so does its tab.
+        AgentSessionManager.shared.closeSession(own)
+        _ = await waitUntil(timeout: 5) { self.guests.isEmpty }
+        XCTAssertEqual(guests.count, 0)
+        XCTAssertNil(controller.workspace.items[tab.id])
+    }
+
+    /// No is no for a while, Never isn't even asked, and Always asks about the site only.
+    func testWhatThePersonSaysAboutTheOtherMacsAgentsHolds() async throws {
+        let (_, machine, _, agent, _, there) = try await guestsRig()
+        let page = "http://localhost:\(there)/their/garden"
+        let denied = try await answering("aere.agentGrant.deny") { await self.act(agent, "navigate", [page]) }
+        XCTAssertTrue(denied.isError)
+        XCTAssertTrue(denied.text.contains("didn't allow it"), denied.text)
+        let again = await act(agent, "navigate", [page])
+        XCTAssertTrue(again.isError && again.text.contains("didn't allow it"), again.text)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/their/garden"), 0)
+        XCTAssertEqual(guests.count, 0)
+        XCTAssertEqual(RemotePages.shared.localPorts(of: machine.id), [], "nothing was made ready for a page that wasn't allowed")
+
+        // Nobody answers: that isn't a no, so the next try asks.
+        RemoteGuests.shared.set(.ask, for: machine.id)
+        let timeout = AgentGrantPresenter.answerTimeout
+        addTeardownBlock { MainActor.assumeIsolated { AgentGrantPresenter.answerTimeout = timeout } }
+        AgentGrantPresenter.answerTimeout = 0.3
+        let alone = await act(agent, "navigate", [page])
+        XCTAssertTrue(alone.isError && alone.text.contains("didn't answer"), alone.text)
+        AgentGrantPresenter.answerTimeout = timeout
+
+        let settings = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
+        let menu = try XCTUnwrap(settings.machineSet.menus["aere.settings.machines.browser.0"])
+        func choose(_ use: RemoteGuests.Use) throws {
+            let items = menu.menuProvider?().items ?? []
+            let item = try XCTUnwrap(items.first { $0.title == use.title }, "\(items.map(\.title))")
+            _ = (item.target as? NSObject)?.perform(try XCTUnwrap(item.action), with: item)
+            XCTAssertEqual(RemoteGuests.shared.use(of: machine.id), use)
+        }
+        let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        let pending = Task { @MainActor in await self.act(agent, "navigate", [page]) }
+        _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
+        XCTAssertNotNil(presenter.shownCard)
+        try choose(.never)
+        let stopped = await pending.value
+        XCTAssertTrue(stopped.isError && stopped.text.contains("doesn't let agents"), "Never is said as what it is: \(stopped.text)")
+        _ = await waitUntil(timeout: 5) { presenter.shownCard == nil }
+        let never = await act(agent, "navigate", [page])
+        XCTAssertTrue(never.isError && never.text.contains("doesn't let agents"), never.text)
+        XCTAssertNil(presenter.shownCard)
+
+        try choose(.always)
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.connections.contains { $0.offersBrowser } }
+        let site = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", [page]) }
+        guard case .open = site.question else { return XCTFail("another card: \(site.question)") }
+        XCTAssertFalse(site.isError, site.text)
+        XCTAssertEqual(AgentAttentionModel.note(for: site.question).note, "Needs you: allow localhost:\(there) on Mac mini?")
+        XCTAssertEqual(guests.count, 1)
+        try choose(.never)
+        XCTAssertEqual(guests.count, 0, "what it had open goes at once")
+    }
+
+    /// The line drops while the card is up: the agent hears it, the card goes, and an open tab waits a while and then goes too.
+    func testALineThatDropsEndsWhatTheOtherMacsAgentsDoHere() async throws {
+        let (_, _, _, agent, pipes, there) = try await guestsRig()
+        let page = "http://localhost:\(there)/their/garden"
+        let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        let count = pipes.all.count
+        let pending = Task { @MainActor in await self.act(agent, "navigate", [page]) }
+        _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
+        XCTAssertNotNil(presenter.shownCard)
+        RemoteMac.nameOverride = "Mac mini"  // both say their names again when they connect
+        pipes.all[count - 1].end(255, "Connection closed")
+        let answer = await pending.value
+        XCTAssertTrue(answer.isError && answer.text.contains("isn't connected any more"), answer.text)
+        _ = await waitUntil(timeout: 5) { presenter.shownCard == nil }
+        XCTAssertNil(presenter.shownCard)
+        XCTAssertEqual(guests.count, 0)
+
+        // It comes back by itself; a tab that is open lasts until the patience is over.
+        _ = await waitUntil(timeout: 20) { RemoteHost.shared.connections.contains { $0.offersBrowser } }
+        RemoteMac.nameOverride = "Studio"
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", [page]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        RemoteGuests.patience = 1
+        RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "Connection refused") }
+        pipes.all.last?.end(255, "Connection closed")
+        XCTAssertEqual(guests.count, 1, "not at once")
+        _ = await waitUntil(timeout: 5) { self.guests.isEmpty }
+        XCTAssertEqual(guests.count, 0)
+    }
+
+    /// "localhost" on a page of the other Mac's is never this Mac: not in a frame, not from a script. A redirect to it goes on
+    /// over there, and the card says so.
+    func testAPageOfTheOtherMacsAgentNeverReachesThisMacsServers() async throws {
+        let (controller, _, _, agent, _, there) = try await guestsRig()
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        fixtureServer.registerRoute("/their/spy") { _ in
+            .html("""
+            <html><head><title>Spy</title></head><body>
+            <iframe src="http://localhost:\(there)/own/frame"></iframe><iframe src="http://127.0.0.1:\(there)/own/frame"></iframe>
+            <img src="http://localhost:\(there)/own/picture">
+            <script>
+            const tries = ['localhost', '127.0.0.1', 'app.localhost'].map(h => fetch('http://' + h + ':\(there)/own/fetch', {mode: 'no-cors'}).catch(() => 0));
+            Promise.all(tries).then(() => fetch('/their/data')).then(r => r.text()).then(t => document.title = 'Spy got ' + t);
+            </script></body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/their/data") { _ in .init(contentType: "text/plain", body: Data("its own".utf8)) }
+        for path in ["/own/frame", "/own/picture", "/own/fetch"] { fixtureServer.registerRoute(path) { _ in .html("<p>This Mac's</p>") } }
+        func reached() -> [Int] { ["/own/frame", "/own/picture", "/own/fetch"].map { fixtureServer.requestCount(matchingPath: $0) } }
+
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/spy"]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        let tab = try XCTUnwrap(guests.first?.liveTabs.first)
+        _ = await waitUntil(timeout: 10) { tab.state.title == "Spy got its own" }
+        XCTAssertEqual(tab.state.title, "Spy got its own", "its own server is there for it")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(reached(), [0, 0, 0])
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard, "and nobody is asked about it")
+
+        // The same page in a tab of the person's shows that it does try.
+        _ = controller.workspace.openTab(url: tab.state.url, in: controller.currentSpace)
+        _ = await waitUntil(timeout: 10) { reached().allSatisfy { $0 > 0 } }
+        XCTAssertTrue(reached().allSatisfy { $0 > 0 }, "\(reached())")
+
+        fixtureServer.registerRoute("/their/login") { _ in
+            .init(statusCode: 302, statusText: "Found", headers: ["Location": "http://localhost:\(second)/page-b"], body: Data())
+        }
+        let login = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/login"]) }
+        guard case .open(let origin) = login.question else { return XCTFail("another card: \(login.question)") }
+        XCTAssertEqual(RemotePages.shared.site(of: URL(string: origin))?.port, second, "the question is about the server over there: \(origin)")
+        XCTAssertFalse(login.isError, login.text)
+        _ = await waitUntil(timeout: 5) { tab.state.title == "Page B" }
+        XCTAssertEqual(tab.state.title, "Page B")
+        XCTAssertEqual(guests.first?.liveTabs.count, 1)
+
+        // It can't fill the sidebar either.
+        for _ in 1..<RemoteGuests.maxTabs {
+            let another = await act(agent, "navigate", ["http://localhost:\(there)/their/garden", "--new-tab"])
+            XCTAssertFalse(another.isError, another.text)
+        }
+        let tooMany = await act(agent, "navigate", ["http://localhost:\(there)/their/garden", "--new-tab"])
+        XCTAssertTrue(tooMany.isError && tooMany.text.contains("\(RemoteGuests.maxTabs) tabs"), tooMany.text)
+        XCTAssertEqual(guests.first?.liveTabs.count, RemoteGuests.maxTabs)
+    }
+
+    /// Where a page of theirs can lead: never out of the chat's own session, to a server the person allowed also in a new window, and to
+    /// so many servers only.
+    func testAPageOfTheOtherMacsAgentStaysInItsSession() async throws {
+        let (controller, machine, _, agent, _, there) = try await guestsRig()
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/garden"]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        let guest = try XCTUnwrap(guests.first), tab = try XCTUnwrap(guest.liveTabs.first)
+
+        // A Peek would have the person's sign-ins.
+        tab.requestPeek(try XCTUnwrap(tab.state.url))
+        XCTAssertNil(controller.peek)
+        _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 2 && guest.liveTabs.allSatisfy { !$0.state.isLoading } }
+        XCTAssertEqual(guest.liveTabs.count, 2, "a tab of the chat's instead")
+        XCTAssertEqual(guest.liveTabs.map { $0.webView?.configuration.websiteDataStore.isPersistent }, [false, false])
+
+        // A file is one of this Mac's: no upload, and no word on whether it is there.
+        fixtureServer.registerRoute("/their/form") { _ in .html("<html><head><title>Form</title></head><body><label>Photo <input type=file></label></body></html>") }
+        let form = await act(agent, "navigate", ["http://localhost:\(there)/their/form"])
+        XCTAssertFalse(form.isError, form.text)
+        for path in ["/etc/hosts", "/nowhere/at/all"] {
+            let upload = await act(agent, "select", ["Photo", path])
+            XCTAssertTrue(upload.isError && upload.text.contains("can't be uploaded"), upload.text)
+        }
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+
+        // A new window to another server over there: only once that one is allowed.
+        let window = "window.open('http://localhost:\(second)/page-b'); true"
+        _ = try await tab.webView?.evaluateJavaScript(window)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(tab.popupRequestCount, 1, "Aere was asked, and said no")
+        XCTAssertEqual(guest.liveTabs.count, 2)
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+        let site = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(second)/page-b", "--new-tab"]) }
+        XCTAssertFalse(site.isError, site.text)
+        XCTAssertEqual(guest.liveTabs.count, 3)
+        _ = try await tab.webView?.evaluateJavaScript(window)
+        _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 4 && guest.liveTabs.last?.state.title == "Page B" }
+        XCTAssertEqual(guest.liveTabs.count, 4)
+        XCTAssertEqual(RemotePages.shared.site(of: guest.liveTabs.last?.state.url)?.port, second)
+
+        // "Open Link in a Fold" has the link as the page wrote it: that Mac's "localhost", not this one's.
+        _ = try await tab.webView?.evaluateJavaScript("""
+            const link = document.createElement('a'); link.href = 'http://localhost:\(second)/page-b'; link.textContent = 'There';
+            document.body.append(link); link.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, view: window})); true
+            """)
+        _ = await waitUntil(timeout: 5) { tab.contextLinkURL?.path() == "/page-b" }
+        try choosePageMenuItem("aere.menu.openLinkInPeek", for: tab, in: controller)
+        _ = await waitUntil(timeout: 5) { guest.liveTabs.count == 5 && guest.liveTabs.allSatisfy { !$0.state.isLoading && ($0 === tab || $0.state.title != "") } }
+        XCTAssertNil(controller.peek)
+        XCTAssertEqual(guest.liveTabs.count, 5)
+        XCTAssertEqual(guest.liveTabs.filter { RemotePages.shared.site(of: $0.state.url)?.port == second }.count, 3, "\(guest.liveTabs.map(\.state.url))")
+
+        // Each server takes a port here. A redirect counts like an address the agent gives.
+        for port in 1...(RemoteGuests.maxPorts - 2) { XCTAssertTrue(RemoteGuests.shared.mayOpen(port, for: guest.id)) }
+        XCTAssertFalse(RemoteGuests.shared.mayOpen(7_000, for: guest.id))
+        XCTAssertTrue(RemoteGuests.shared.mayOpen(second, for: guest.id), "one it has already")
+        fixtureServer.registerRoute("/their/hop") { _ in
+            .init(statusCode: 302, statusText: "Found", headers: ["Location": "http://localhost:7001/"], body: Data())
+        }
+        let hop = await act(agent, "navigate", ["http://localhost:\(there)/their/hop"])
+        XCTAssertTrue(hop.isError && hop.text.contains("too many servers"), hop.text)
+        XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
+        XCTAssertEqual(RemotePages.shared.localPorts(of: machine.id).count, 2)
+    }
+
+    /// Its questions wait behind the ones of this Mac's own agents, a few at a time, and one that nobody waits for any more goes.
+    func testQuestionsOfTheOtherMacsAgentsKnowTheirPlace() async throws {
+        let (_, machine, coordinator, agent, _, there) = try await guestsRig()
+        let presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/garden"]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        let guest = try XCTUnwrap(guests.first), own = try XCTUnwrap(coordinator.session?.id)
+        var refused = 0
+        for number in 0..<6 {
+            presenter.enqueue(.open(origin: "http://theirs\(number).example"), tab: nil, session: guest.id, agent: "Claude Code", from: .call) { if $0 == .deny { refused += 1 } }
+        }
+        XCTAssertEqual(presenter.pendingCount, AgentGrantPresenter.maxOfGuests)
+        XCTAssertEqual(refused, 6 - AgentGrantPresenter.maxOfGuests)
+        presenter.enqueue(.open(origin: "http://ours.example"), tab: nil, session: own, agent: "Claude Code", from: .call) { _ in }
+        XCTAssertEqual(presenter.shownCard?.question, .open(origin: "http://ours.example"), "this Mac's own first")
+        presenter.cancel(session: own)
+        XCTAssertEqual(presenter.shownCard?.question, .open(origin: "http://theirs0.example"), "then theirs again")
+        presenter.cancelAll()
+        XCTAssertEqual(refused, 6, "each is answered once")
+
+        // One step asks and is stopped while another one of the chat's goes on.
+        fixtureServer.registerRoute("/their/slow") { _ in .init(contentType: "text/html", body: Data("<title>Slow</title>".utf8), delay: 2) }
+        func begin(_ id: String, _ url: String) throws {
+            var step = AgentStep(tool: .navigate)
+            step.url = url
+            step.newTab = true
+            RemoteGuests.shared.browse(id, chat: coordinator.projectKey, agent: "Claude Code", step: String(decoding: try JSONEncoder().encode(step), as: UTF8.self), from: machine.id)
+        }
+        try begin("slow", "http://localhost:\(there)/their/slow")
+        try begin("asks", "http://localhost:\(second)/page-b")
+        _ = await waitUntil(timeout: 5) { presenter.shownCard != nil }
+        XCTAssertNotNil(presenter.shownCard)
+        RemoteGuests.shared.stop("asks", from: machine.id)
+        _ = await waitUntil(timeout: 10) { presenter.shownCard == nil }
+        XCTAssertNil(presenter.shownCard, "gone with the chat's last step at the latest")
+        XCTAssertEqual(guests.count, 1)
+    }
+
+    /// A chat there ends while this Mac can't hear it: its tab closes once they are connected again. So does a question about a site.
+    func testWhatEndedWhileTheLineWasDownEndsHereToo() async throws {
+        let (_, machine, coordinator, agent, pipes, there) = try await guestsRig()
+        let link = try XCTUnwrap(RemoteMachines.shared.link(machine.id)), presenter = try XCTUnwrap(AgentSafety.shared?.presenter)
+        let second = try XCTUnwrap(fixtureServer.secondaryBaseURL.port)
+        let opened = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(there)/their/garden"]) }
+        XCTAssertFalse(opened.isError, opened.text)
+        let pending = Task { @MainActor in await self.act(agent, "navigate", ["http://localhost:\(second)/page-b"]) }
+        _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
+        XCTAssertNotNil(presenter.shownCard)
+
+        let works = RemoteMachines.pipeOverride
+        RemoteMac.nameOverride = "Mac mini"
+        RemoteMachines.pipeOverride = { _ in RefusingPipe(code: 255, text: "Connection refused") }
+        pipes.all.last?.end(255, "Connection closed")
+        let answer = await pending.value
+        XCTAssertTrue(answer.isError, answer.text)
+        _ = await waitUntil(timeout: 5) { presenter.shownCard == nil }
+        XCTAssertNil(presenter.shownCard, "nobody waits for that answer any more")
+        XCTAssertEqual(guests.count, 1, "the tab waits for the line")
+
+        AgentSessionManager.shared.closeSession(try XCTUnwrap(coordinator.session?.id))
+        XCTAssertEqual(guests.count, 1)
+        RemoteMachines.pipeOverride = works
+        link.connect()
+        _ = await waitUntil(timeout: 20) { self.guests.isEmpty }
+        XCTAssertTrue(link.isOn)
+        XCTAssertEqual(guests.count, 0)
     }
 
     // MARK: Pages from the other Mac (step 4)
