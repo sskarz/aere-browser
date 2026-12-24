@@ -467,7 +467,7 @@ const NAME_CAP = 150;
 const VALUE_CAP = 120, EDITOR_CAP = 400, FULL_VALUE_CAP = 2000, FIELD_CAP = 20000;
 const FIND_CAP = 40;
 const WHOLE_PAGE = 8000;     // a page this short (characters) isn't cut anywhere
-const UNFOLD_MOST = 100, UNFOLD_NODES = 2000;  // folded items, and what is in them, that a short page is rendered once more for
+const UNFOLD_MOST = 100, UNFOLD_NODES = 2000, UNFOLD_PAGE = 10000;  // folded items, what is in them, and elements of a page that is rendered once more
 
 const LETTERS = {
   button: 'b', link: 'a', textbox: 't', searchbox: 't', checkbox: 'c', switch: 'c', radio: 'r', combobox: 's',
@@ -879,10 +879,10 @@ function sizeOf(lines, uncut) {
 // (2026-12-24) The same for folded lists: a calendar page of 800 characters said "23 items, showing 8", and seeing the rest cost
 // another read. `render` makes the lines from a new tree each time (rendering changes it). A list never takes the room that lets a
 // text be shown whole: a mail beside 60 folders is what was opened.
-function unfoldedWhenShort(render, ctx) {
+function unfoldedWhenShort(root, render, ctx) {
   ctx.hiddenNodes = 0;
   const lines = render(), hidden = lines.reduce((n, l) => n + (l.fold || 0), 0);
-  if (!hidden || hidden > UNFOLD_MOST || ctx.hiddenNodes > UNFOLD_NODES || sizeOf(lines) > WHOLE_PAGE) return lines;
+  if (!hidden || hidden > UNFOLD_MOST || ctx.hiddenNodes > UNFOLD_NODES || sizeOf(lines) > WHOLE_PAGE || Element.prototype.querySelectorAll.call(root, '*').length > UNFOLD_PAGE) return lines;
   const frames = ctx.frames;
   Object.assign(ctx, { fold: false, frames: [] });
   const whole = render();
@@ -1371,7 +1371,7 @@ function snapshot(options) {
     }
     if (el.localName === 'select') ctx.wholeLists = true;
     ctx.only = el;
-    lines = unfoldedWhenShort(() => renderRoot(el, ctx, false), ctx);
+    lines = unfoldedWhenShort(el, () => renderRoot(el, ctx, false), ctx);
   } else {
     const modal = openModal(doc);
     const root = modal || D.body(doc) || D.documentElement(doc);
@@ -1381,7 +1381,7 @@ function snapshot(options) {
       const mains = Array.from(D.qsa(doc, 'main, [role="main"]')).filter(e => isElementVisible(e) && !isElementHiddenForAria(e));
       if (mains.some(e => normalizeWhiteSpace(e.innerText || '').length >= MAIN_ENOUGH)) ctx.leftOut = [];
     }
-    lines = unfoldedWhenShort(modal ? () => { const out = []; for (const c of treeFor(modal, ctx).root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; }
+    lines = unfoldedWhenShort(root, modal ? () => { const out = []; for (const c of treeFor(modal, ctx).root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; }
                                     : () => renderRoot(root, ctx, true), ctx);
   }
   uncutWhenShort(lines, ctx);
@@ -1523,7 +1523,7 @@ function cellWords(node, ctx) {
 }
 
 // (2026-12-24) A seat map shows a letter or a mark in each cell, and what it is only in the button's name: "×" is
-// "Seat 7C, aisle, occupied". Such cells say both. Only in a table that is mostly such buttons, and never where a number is shown.
+// "Seat 7C, aisle, occupied". Such cells say both. Only in a table that is mostly buttons, and never where a number is shown.
 function buttonName(node) {
   const inside = node.children.filter(c => typeof c !== 'string' || normalizeWhiteSpace(c));
   const child = inside.length === 1 && typeof inside[0] !== 'string' ? inside[0] : null;
@@ -1533,15 +1533,18 @@ function buttonName(node) {
 }
 function nameCells(grid, ctx) {
   const named = [];
-  let filled = 0;
+  let filled = 0, buttons = 0;
   for (const row of grid) for (const cell of row.cells) {
     cell.words = cell.node ? cellWords(cell.node, ctx) : '';
     if (!cell.node || cell.head) continue;
     const name = cleanLine(normalizeWhiteSpace(buttonName(cell.node) || ''));
     if (cell.words || name) filled++;
-    if (cell.words.length <= 3 && !/\d/.test(cell.words) && name.length > 3) named.push({ cell, name });
+    if (name.length <= 3) continue;
+    buttons++;
+    const isMark = cell.words.length <= 3 && !/\p{N}/u.test(cell.words) || /^\(picture: [^()]*\)$/.test(cell.words);
+    if (isMark) named.push({ cell, name });
   }
-  if (named.length * 2 <= filled) return;
+  if (buttons * 2 <= filled) return;
   for (const { cell, name } of named) cell.words = cell.words ? cell.words + ' (' + name + ')' : name;
 }
 
@@ -2426,7 +2429,7 @@ function rect(ref) {
 function boxes() {
   const ctx = makeContext({ mode: 'interactive' });
   const root = openModal(document) || D.body(document);
-  const lines = root ? unfoldedWhenShort(() => renderRoot(root, ctx, true), ctx) : [];  // the controls a read shows
+  const lines = root ? unfoldedWhenShort(root, () => renderRoot(root, ctx, true), ctx) : [];  // the controls a read shows
   const out = [];
   const vw = window.innerWidth, vh = window.innerHeight;
   const seen = new Set();

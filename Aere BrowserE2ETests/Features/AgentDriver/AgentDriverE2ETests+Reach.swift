@@ -734,11 +734,16 @@ extension AgentDriverE2ETests {
             "<td><button aria-label=\"Seat \(row)\(letter), exit row\(taken ? ", occupied" : "")\">\(taken ? "X" : letter)</button></td>"
         }
         let seats = (1...3).map { "<tr><th scope=\"row\">\($0)</th>\(seat($0, "A", $0 == 2))\(seat($0, "B", false))</tr>" }.joined()
+        let prices = (1...3).map { row in
+            "<tr><th scope=\"row\">\(row)</th><td><button aria-label=\"Seat \(row)A, \(row == 1 ? "occupied" : "available, 30 dollars")\">"
+                + "\(row == 1 ? "X" : "$30")</button></td><td><button aria-label=\"Seat \(row)B, available, 30 dollars\">$30</button></td></tr>"
+        }.joined()
         let orders = (1...3).map { "<tr><td><a href=\"/o/\($0)\" aria-label=\"Open order \($0)\">\($0)</a></td><td><button aria-label=\"Change quantity, now \($0 * 2)\">\($0 * 2)</button></td><td>Paid</td></tr>" }.joined()
         fixtureServer.registerRoute("/agent/rows-seats") { _ in
             .html("""
             <!doctype html><html><head><title>Seats</title></head><body>
             <table aria-label="Seats"><tr><th>Row</th><th>A</th><th>B</th></tr>\(seats)</table>
+            <table aria-label="Prices"><tr><th>Row</th><th>A</th><th>B</th></tr>\(prices)</table>
             <table aria-label="Orders"><tr><th>Order</th><th>Items</th><th>Status</th></tr>\(orders)</table></body></html>
             """)
         }
@@ -750,6 +755,8 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(map.count, 3)
         XCTAssertEqual(map.first, ["Row": "1", "A": "A (Seat 1A, exit row)", "B": "B (Seat 1B, exit row)"])
         XCTAssertEqual(map.dropFirst().first?["A"], "X (Seat 2A, exit row, occupied)", "the mark stays")
+        let priced = try await named("table \"Prices\"")
+        XCTAssertEqual(priced.first, ["Row": "1", "A": "X (Seat 1A, occupied)", "B": "$30"], "one taken seat among prices")
         let list = try await named("table \"Orders\"")
         XCTAssertEqual(list.map { $0["Order"] }, ["1", "2", "3"], "a number stays one")
         XCTAssertEqual(list.last?["Items"], "6")
