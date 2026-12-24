@@ -76,7 +76,7 @@ final class HostConnection {
         // An agent here can't use the browser there yet.
         case .offersBrowser, .browseWaits, .browsed: break
         // Only on a direct connection, which this machine has none of.
-        case .mutual, .forgetMe: break
+        case .mutual, .forgetMe, .askAgain: break
         case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
         // Not offered (`RemoteProjects.chats`): every chat here is a project's.
         case .newChat(let id, _, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
@@ -130,7 +130,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .alerts, .tryAlert: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .newChat, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .ping: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .newChat, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
 

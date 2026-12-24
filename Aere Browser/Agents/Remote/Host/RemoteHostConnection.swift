@@ -101,8 +101,12 @@ final class RemoteHostConnection {
             guard isDirect, !isPhone, let device else { return }
             host?.isMutual(device, about: about)
         case .forgetMe:
-            guard isDirect, let device else { return }
-            host?.remove(device)
+            // One that is connected directly may have come over SSH this time.
+            guard let device, let host, isDirect || host.devices.contains(where: { $0.id == device && $0.isDirect == true }) else { return }
+            if host.unconfirmed?.connection === self { host.leaves(self, isSaid: true) } else { host.remove(device) }
+        case .askAgain:
+            guard isDirect, !isPhone, let device else { return }
+            host?.askAgain(device, on: self)
         case .folders(let id, let path):
             // A phone makes no projects.
             guard !isPhone, id.count <= 100 else { return }

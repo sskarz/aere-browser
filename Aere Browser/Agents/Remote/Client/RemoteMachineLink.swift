@@ -269,14 +269,14 @@ final class RemoteMachineLink {
         ask(.mutual(RemoteDirectCenter.shared.about))
     }
 
-    /// (Direct connection) That Mac is to forget this one. `done`: it did, or isn't there.
-    func forgetThisMac(_ done: @escaping () -> Void) {
+    /// (Direct connection) That Mac is to forget this one, or to ask its person again. `done`: it heard it, or isn't there.
+    func forgetThisMac(_ request: RemoteRequest = .forgetMe, _ done: @escaping () -> Void) {
         guard isOn, machine.direct != nil else {
             close()
             return done()
         }
         whenForgotten = done
-        ask(.forgetMe)
+        ask(request)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.isForgotten() }
     }
 
@@ -321,13 +321,16 @@ final class RemoteMachineLink {
         guard isOn else { return done(false) }
         checks.append(done)
         guard checks.count == 1 else { return }
-        let current = generation
+        checkNumber += 1
+        let current = checkNumber
         ask(.ping)
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            MainActor.assumeIsolated { if let self, self.generation == current { self.isThereNow(false) } }
+            MainActor.assumeIsolated { if let self, self.checkNumber == current { self.isThereNow(false) } }
         }
     }
     private var checks: [(Bool) -> Void] = []
+    /// Which of them the six seconds belong to.
+    private var checkNumber = 0
 
     private func isThereNow(_ isThere: Bool) {
         let waiting = checks
@@ -417,7 +420,8 @@ final class RemoteMachineLink {
         // The connection that was on, or the only address there is.
         guard !isOn, firstTrouble != nil else { return stop(trouble) }
         note(trouble)
-        stop(isElsewhere ? .unreachable : firstTrouble ?? trouble)
+        // What the direct way said is the better reason: the old address may be long out of date.
+        stop(isElsewhere && machine.direct == nil ? .unreachable : firstTrouble ?? trouble)
     }
 
     private func note(_ trouble: RemoteTrouble) {
@@ -497,6 +501,8 @@ final class RemoteMachineLink {
 
     private func take(_ line: Data) {
         lastHeard = Date()
+        // Whatever it says: a long chat may be on its way before the answer.
+        isThereNow(true)
         guard let numbered = RemoteWire.read(RemoteNumbered.self, from: line) else { return }
         // Over one connection none can go missing; if one did, everything on screen is asked for again.
         if numbered.n != expected { for key in watching.keys { ask(.watch(chat: key, have: nil)) } }
@@ -543,8 +549,7 @@ final class RemoteMachineLink {
         case .browsingDone(let chat): RemoteGuests.shared.chatEnded(chat, on: id)
         case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
         // For phones only.
-        case .alerts: break
-        case .pong: isThereNow(true)
+        case .alerts, .pong: break
         case .ended(let why):
             if whenForgotten != nil { return isForgotten() }
             stop(.init(why))

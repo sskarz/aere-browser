@@ -68,11 +68,12 @@ final class PhoneLinkTests: XCTestCase {
         await wait("on") { again.links.first?.isOn == true }
 
         // Set up once more: one entry, and the old key is gone.
-        let old = again.links[0].mac.keyName
+        let old = again.links[0].mac.keyName, page = again.links[0].id
         mac[\.keys].insert(mac.setupKey.publicLine)
         let second = try again.setUp(mac.link.text).get()
         await wait("added again") { second.isAdded }
         XCTAssertEqual(again.links.map(\.id), [second.id])
+        XCTAssertEqual(second.id, page, "an open page still finds its Mac")
         XCTAssertEqual(keys.secret(old), .success(nil))
         again.remove(second)
         XCTAssertTrue(again.links.isEmpty)

@@ -184,7 +184,7 @@ final class ConnectingMac {
         requests.append(request)
         switch request {
         case .ping: say(.pong)
-        case .forgetMe:
+        case .forgetMe, .askAgain:
             answer = .asks
             say(.ended(.removed))
             hostLine?.endAnswering()
@@ -259,7 +259,7 @@ final class ConnectingMac {
     func comeOnTheSameLine() { if let line = lines.last { use(line) } }
 
     private func use(_ line: RemoteDirectLine) {
-        (code, refusal, isWelcome) = (nil, nil, false)
+        (code, refusal, isWelcome, events) = (nil, nil, false, [])
         deviceLine = line
         let handshake = RemoteDeviceHandshake(identity: identity, name: name, knownHost: nil, binding: line.binding)
         device = handshake
@@ -455,7 +455,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(RemoteHost.shared.isSharing)
         XCTAssertFalse(RemoteReach.isOn)
         // Cancel here while the other one still thinks about it.
-        try press(page.pairingView.denyButton)
+        try press(page.pairingView.cancelButton)
         _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
         XCTAssertEqual(other.hasEnded, .removed)
         XCTAssertEqual(RemoteHost.shared.devices, [])
@@ -547,9 +547,46 @@ extension AgentPaneE2ETests {
         other.answer = .knows
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
-        XCTAssertTrue(other.has(.forgetMe))
+        XCTAssertTrue(other.has(.askAgain))
         XCTAssertNotNil(pairingCode)
         XCTAssertEqual(RemoteMachines.shared.list, [])
+    }
+
+    /// The other way round: the Mac that comes could open this one until now, and asks for digits. If nothing comes of it, it still can.
+    func testAMacThatIsAskedAboutAgainKeepsWhatItHad() async throws {
+        let (_, _, page, other) = try await connectRig()
+        let mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
+        await other.come()
+        _ = await waitUntil(timeout: 5) { other.isWelcome }
+        XCTAssertNil(RemoteHost.shared.asking, "it is known")
+        for isConfirmed in [false, true] {
+            other.ask(.askAgain)
+            _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
+            XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [other.identity.id])
+            await other.come()
+            _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+            XCTAssertEqual(RemoteHost.shared.asking?.code, other.code)
+            try press(page.pairingView.allowButton)
+            _ = await waitUntil(timeout: 5) { RemoteHost.shared.unconfirmed != nil && other.isWelcome }
+            XCTAssertEqual(page.pairingView.shown, .waits(name: "Studio", code: nil))
+            if isConfirmed {
+                other.answer = .knows
+                other.ask(.mutual(other.about))
+                _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.count == 1 }
+                XCTAssertEqual(RemoteMachines.shared.list.map(\.name), ["Studio"])
+            } else {
+                other.ask(.forgetMe)
+                _ = await waitUntil(timeout: 5) { RemoteHost.shared.unconfirmed == nil }
+                XCTAssertEqual(page.problemRow?.name, "Studio stopped connecting")
+                XCTAssertEqual(RemoteMachines.shared.list, [])
+                await other.come()
+                _ = await waitUntil(timeout: 5) { other.isWelcome }
+                XCTAssertTrue(other.isWelcome, "as before, without a question")
+            }
+            XCTAssertNil(RemoteHost.shared.unconfirmed)
+            XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [other.identity.id])
+        }
     }
 
     // MARK: Everything that goes wrong while connecting

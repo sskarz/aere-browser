@@ -118,8 +118,12 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// (Direct connection) The person allowed the host on this Mac too, so it may open this one's projects now. Said after every welcome
     /// on a direct line, with where this Mac is to be found.
     case mutual(RemoteAbout)
-    /// This Mac doesn't know the host any more: it is to forget this one too. Then both are asked again, with six digits.
+    /// This Mac doesn't know the host any more: it was removed here, or nothing came of connecting them.
+    /// It is to forget this one too.
     case forgetMe
+    /// (Direct connection) That Mac knows this one, but not the other way round: its person is to be asked once more, so that both see the
+    /// digits. What this one may do there until then stays.
+    case askAgain
     case ping
 
     /// The press this is, for the ones that do something.
@@ -127,7 +131,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id): id
-        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }

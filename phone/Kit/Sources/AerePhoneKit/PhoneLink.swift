@@ -59,6 +59,7 @@ public final class PhoneLink: Identifiable {
         public var problem: String?
     }
 
+    /// What pages know it by. It stays when the Mac is set up again, though `mac` is a new one then.
     public nonisolated let id: UUID
     public internal(set) var mac: PhoneMac
     public private(set) var state: State = .off {
@@ -134,10 +135,10 @@ public final class PhoneLink: Identifiable {
         isAdded = true
     }
 
-    /// One that is being set up.
-    public init(setUp link: RemoteSetupLink, world: PhoneWorld) {
+    /// One that is being set up. `known`: the id it has here already.
+    public init(setUp link: RemoteSetupLink, known: UUID? = nil, world: PhoneWorld) {
         let mac = PhoneMac(link)
-        id = mac.id
+        id = known ?? mac.id
         self.mac = mac
         self.world = world
         setupKey = link.secret
