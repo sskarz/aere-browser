@@ -85,7 +85,7 @@ final class RemoteHostConnection {
         }
         guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
         // Before this Mac says its name: nobody it doesn't know gets that far while its page isn't open.
-        if isDirect, case .hello(_, _, let id, _, _, _) = greeting, host?.mayAsk(id) == false { return refuse(.notLooking) }
+        if isDirect, case .hello(_, _, let id, _, _, _) = greeting, host?.mayAsk(id, on: self.line) == false { return refuse(.notLooking) }
         guard let step = handshake?.receive(greeting) else { return }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))

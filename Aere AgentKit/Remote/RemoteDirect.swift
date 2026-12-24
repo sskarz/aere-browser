@@ -92,6 +92,8 @@ nonisolated public enum RemoteDirectWord: Codable, Equatable, Sendable {
     /// Its word for that, signed for this very line (`RemoteIdentity.presence`): signs can be read off the network, so anybody could say
     /// yes. Nil: it is another one.
     case itsMe(proof: String?)
+    /// The person there pressed Connect. Without it nobody is asked: a Mac that was removed here comes back by itself and doesn't know yet.
+    case connects
 }
 
 nonisolated public enum RemoteDirect {

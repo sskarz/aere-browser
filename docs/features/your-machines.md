@@ -203,7 +203,8 @@ made.
 - **Who it is** is decided by the handshake inside it (`RemoteHandshake`), whose signatures and six digits include the line's own `binding`. So
   a machine in between, which has a line of its own with each side, gives different digits, and can't pass a known Mac's signature on.
 - **It says little to strangers.** Bonjour carries a short mark of the key, and the name and kind only while the page is open. A Mac that is known
-  proves that it is there (`RemoteDirectWord.itsMe`) before this one says anything about itself. Whoever doesn't say who they are is let go
+  proves that it is there (`RemoteDirectWord.itsMe`) before this one says anything about itself. Only a Mac whose person pressed Connect is asked
+  about (`.connects`): one that was removed here while it was off comes back by itself, and hears that it isn't known any more. Whoever doesn't say who they are is let go
   after 20 seconds; there is room for eight. Connections from this very Mac are refused: a chat's agent can't raise the question.
 - **It listens** (`RemoteDirectCenter`) only while the page is open, or once a Mac is connected this way.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first

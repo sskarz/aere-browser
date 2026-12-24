@@ -204,7 +204,7 @@ final class RemoteHost {
     }
 
     /// On a direct line: it is known here, or the person has the page open to connect one.
-    func mayAsk(_ device: String) -> Bool { RemoteDirectCenter.shared.isLooking || isSharing && devices.contains { $0.id == device } }
+    func mayAsk(_ device: String, on line: RemoteDirectLine?) -> Bool { RemoteDirectCenter.shared.isLooking && line?.isToConnect == true || isSharing && devices.contains { $0.id == device } }
 
     /// The person there allowed this Mac too: now each opens the other's projects.
     func isMutual(_ device: String, about: RemoteAbout) {
@@ -259,7 +259,7 @@ final class RemoteHost {
         guard isSharing || connection.isDirect else { return connection.refuse(.sharingOff) }
         // On a line that is somebody's already, nobody else comes in.
         if let peer = connection.line?.peer, peer != device { return connection.refuse(.wrongProof) }
-        if connection.isDirect, !mayAsk(device) { return connection.refuse(.notLooking) }
+        if connection.isDirect, !mayAsk(device, on: connection.line) { return connection.refuse(.notLooking) }
         var list = devices
         // With the switch off it is as if nobody had ever been allowed: the person is asked, and their yes turns it on.
         let isAskedAgain = connection.isDirect && toAskAgain.contains(device)
@@ -273,7 +273,7 @@ final class RemoteHost {
             return setDevices(list)
         }
         // Its page may have closed while the handshake went on.
-        guard !connection.isDirect || RemoteDirectCenter.shared.isLooking else { return connection.refuse(.notLooking) }
+        guard !connection.isDirect || RemoteDirectCenter.shared.isLooking && connection.line?.isToConnect == true else { return connection.refuse(.notLooking) }
         guard asking == nil, unconfirmed == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
         // Both people pressed Connect: one of the two is enough.
         guard !connection.isDirect || RemotePairing.shared.yields(to: device, own: connection.identity?.id ?? "") else { return connection.refuse(.tryLater) }

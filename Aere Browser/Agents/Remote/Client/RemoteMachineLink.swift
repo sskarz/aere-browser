@@ -187,6 +187,7 @@ final class RemoteMachineLink {
         func greet(_ binding: String?) {
             let handshake = RemoteDeviceHandshake(identity: identity, name: RemoteMac.name, knownHost: machine.host, binding: binding)
             self.handshake = handshake
+            if pairing != nil { (pipe as? RemoteDirectPipe)?.line?.say(.connects) }
             pipe.send(RemoteWire.line(handshake.hello))
         }
         pipe.onLine = { [weak self] line in self?.receive(line, current) }

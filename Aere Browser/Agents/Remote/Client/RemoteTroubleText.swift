@@ -196,6 +196,8 @@ struct RemoteTroubleText: Equatable {
                 : ("\(name) doesn\u{2019}t know this Mac any more", "Connect again: open Settings, Your Machines on both.", .connect)
         case .denied: return ("\(name) said no", "Someone pressed Don\u{2019}t Allow there. Nothing was shared.", .askAgain)
         case .unanswered: return ("Nobody pressed Allow in time", "The number was good for 5 minutes. Nothing was shared.", .askAgain)
+        case .tryLater where isPairing:
+            return ("\(name) can\u{2019}t be asked right now", "It is busy with another request, or someone just said no there. Try again in a moment.", .tryAgain)
         case .removed where isPairing: return ("\(name) stopped connecting", "Nothing was shared. Try again when you\u{2019}re both ready.", .tryAgain)
         case .removed: return ("\(name) removed this Mac", "Connect again if that was a mistake.", .connect)
         case .otherMachine(let other): return ("Another Mac answers there", "\(other) answers where \(name) did. Nothing was sent to it.", .tryAgain)

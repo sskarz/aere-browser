@@ -242,7 +242,8 @@ final class ConnectingMac {
     // MARK: This Mac goes to the app
 
     /// It connects as its own person wanted it to. The line stays its own until the app was told more.
-    func come() async {
+    /// `isPressed`: false: by itself, as a Mac that was connected before does.
+    func come(isPressed: Bool = true) async {
         let (here, there) = TestWire.pair()
         wires.append((here, there))
         let line = RemoteDirectLine(.dials, socket: here)
@@ -252,6 +253,7 @@ final class ConnectingMac {
         theirs.start()
         line.start()
         for _ in 0..<200 where !line.isOpen { try? await Task.sleep(for: .milliseconds(5)) }
+        if isPressed { line.say(.connects) }
         use(line)
     }
 
@@ -622,7 +624,7 @@ extension AgentPaneE2ETests {
             (.notLooking, "Your Machines isn\u{2019}t open on Studio", "Try Again"),
             (.denied, "Studio said no", "Ask Again"),
             (.unanswered, "Nobody pressed Allow in time", "Ask Again"),
-            (.tryLater, "Studio is busy with another request", "Try Again"),
+            (.tryLater, "Studio can\u{2019}t be asked right now", "Try Again"),
             (.hostIsOlder, "Studio needs a newer Aere", "Try Again"),
             (.deviceIsOlder, "This Mac needs a newer Aere", "Update Aere\u{2026}"),
         ]
@@ -668,6 +670,19 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(other.refusal, .unanswered)
         XCTAssertNil(RemoteHost.shared.asking)
         _ = page
+    }
+
+    /// It was removed here while it was away, and comes back by itself: that is no reason to ask the person who just removed it.
+    func testAMacThatWasRemovedDoesntAskByItself() async throws {
+        let (_, _, page, other) = try await connectRig()
+        XCTAssertTrue(page.isLooking)
+        await other.come(isPressed: false)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil }
+        XCTAssertEqual(other.refusal, .notLooking)
+        XCTAssertNil(RemoteHost.shared.asking)
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking, "but its person can ask")
     }
 
     /// Without the page open nobody is asked, and a stranger learns nothing.

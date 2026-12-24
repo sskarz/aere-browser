@@ -138,8 +138,13 @@ final class RemoteDialer {
 
     /// How long macOS' question may stay open.
     static let patience: TimeInterval = 60
-    /// Nothing says that macOS asks but this: its question takes the keyboard from every window of Aere.
-    private static var macOSAsks: Bool { NSApp.keyWindow == nil }
+    /// Nothing says that macOS asks but this: its question takes the keyboard from every window of Aere, and no other app came in front
+    /// (the person may be looking at the other Mac's screen).
+    private static var macOSAsks: Bool {
+        guard NSApp.keyWindow == nil else { return false }
+        guard let front = NSWorkspace.shared.frontmostApplication, front != .current else { return true }
+        return front.activationPolicy != .regular
+    }
 
     /// While macOS asks, nothing gets through, and that says nothing about the other Mac: its time starts with the answer.
     private func follow(_ places: [NWEndpoint], asked: Bool, silent: TimeInterval, waited: TimeInterval) {

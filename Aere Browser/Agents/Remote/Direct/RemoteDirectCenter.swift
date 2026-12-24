@@ -196,12 +196,14 @@ final class RemoteDirectCenter {
     }
 
     private func hear(_ word: RemoteDirectWord, on line: RemoteDirectLine) {
+        // Now, not later: the handshake is right behind it.
+        if word == .connects { line.isToConnect = true; return }
         Task { @MainActor [weak self, weak line] in
             guard let identity = await RemoteMac.identity(), let self, let line else { return }
             switch word {
             case .whoAreYou: line.say(.me(self.isLooking ? self.nearby(identity) : nil))
             case .areYou(let sign): line.say(.itsMe(proof: sign == RemoteDirect.sign(of: identity.id) ? line.binding.map(identity.presence) : nil))
-            case .me, .itsMe: break
+            case .me, .itsMe, .connects: break
             }
         }
     }
