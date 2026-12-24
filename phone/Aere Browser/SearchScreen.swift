@@ -94,7 +94,8 @@ private struct RowView: View {
     @ScaledMetric private var side = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
 
-    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(1) }
+    // (What tells suggestions apart is often their end.)
+    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion ? 2 : 1) }
     @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(1).truncationMode(.head) } }
 
     var body: some View {

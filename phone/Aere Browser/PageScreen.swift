@@ -259,7 +259,8 @@ private struct PageBar: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if page.isReading, page.problem == nil {
+            // What it is searched for stands where the bar is.
+            if page.isFinding { Color.clear.frame(height: 0) } else if page.isReading, page.problem == nil {
                 Button { page.stopReading() } label: { PageName(page: page) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Shows the bar")
@@ -285,6 +286,7 @@ private struct PageBar: View {
             }
         }
         .motion(value: page.isReading)
+        .motion(value: page.isFinding)
         // The address has to fit between two buttons. Its whole text is in the search, as large as the person likes.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
@@ -292,7 +294,7 @@ private struct PageBar: View {
 
 private extension BrowserModel {
     /// The page, a question or a word at the bottom comes first. Beside the tabs there is nothing to say.
-    func tipWaits(on page: TabPage) -> Bool { page.isReading || page.isLoading || page.question != nil || note != nil || isBesideTabs || !canAsk }
+    func tipWaits(on page: TabPage) -> Bool { page.isReading || page.isFinding || page.isLoading || page.question != nil || note != nil || isBesideTabs || !canAsk }
 }
 
 /// Where the person is. Always the page that is there, and always on screen (docs/features/iphone-browser.md, "Rules").
@@ -360,16 +362,29 @@ struct PageActions: View {
 
     var body: some View {
         ControlGroup {
-            Button("Back", systemImage: "chevron.left") { model.back() }.disabled(!model.canGoBack)
-            Button("Forward", systemImage: "chevron.right") { page.web.goForward() }.disabled(!page.canGoForward)
+            arrow("Back", "chevron.left", isOn: model.canGoBack) { model.back() }
+            arrow("Forward", "chevron.right", isOn: page.canGoForward) { page.web.goForward() }
             Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
             if let url = page.url { ShareLink(item: url) }
         }
         .controlGroupStyle(.compactMenu)
         if let url = page.url { Button("Copy Address", systemImage: "link") { UIPasteboard.general.url = url; model.say("Address copied") } }
+        if page.url != nil, page.problem == nil { Button("Find in Page", systemImage: "doc.text.magnifyingglass") { page.find() } }
         if let item = model.sidebar[page.id] {
             if item.section == .today { Button("Pin", systemImage: "pin") { model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
             Menu("This Tab", systemImage: "square.on.square") { TabActions(item: item) }
         }
+    }
+
+    /// (A row of buttons in a menu keeps its color when one of them can't be pressed.)
+    private func arrow(_ name: String, _ symbol: String, isOn: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label {
+                Text(name)
+            } icon: {
+                if !isOn, let grey = UIImage(systemName: symbol)?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal) { Image(uiImage: grey) } else { Image(systemName: symbol) }
+            }
+        }
+        .disabled(!isOn)
     }
 }

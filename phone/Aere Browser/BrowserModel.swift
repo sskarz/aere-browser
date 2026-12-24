@@ -119,6 +119,10 @@ final class BrowserModel {
         waiting = downloads.arrived()
         network.pathUpdateHandler = { [weak self] _ in MainActor.assumeIsolated { self?.networkChanged() } }
         network.start(queue: .main)
+        // (Find in Page can also begin with the words the person selected.)
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.page?.watchFinding() }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
         }
@@ -161,6 +165,12 @@ final class BrowserModel {
         pages.values.forEach(keepPlace)
         Task { [weak self] in
             await self?.browser.sleep()
+            // How far a page was scrolled comes from WebKit a moment after the finger is gone.
+            try? await Task.sleep(for: .seconds(2))
+            if let self, extraTime == time {
+                pages.values.forEach(keepPlace)
+                browser.store.finish()
+            }
             if self?.extraTime == time { self?.endExtraTime() }
         }
     }
@@ -286,6 +296,18 @@ final class BrowserModel {
     }
 
     func clearToday() { closed { $0.clearToday(in: $0.current) } }
+
+    /// The folder gets its name at once: as soon as the menu it was asked for in is gone, or the box wouldn't come up.
+    func moveToNewFolder(_ id: UUID) {
+        guard let folder = browser.change({ $0.moveToNewFolder(id) }) else { return }
+        Task { [weak self] in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self, isFree else { return }
+                if !Self.isPresenting { return renaming = sidebar[folder] }
+            }
+        }
+    }
 
     /// A folder in Today, with its tabs.
     func closeFolder(_ id: UUID) { closed { $0.closeFolder(id) } }

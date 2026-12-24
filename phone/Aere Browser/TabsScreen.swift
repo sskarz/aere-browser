@@ -290,10 +290,7 @@ struct TabActions: View {
             Menu("Move to Folder", systemImage: "folder") {
                 if item.parent != nil { Button("No Folder") { model.browser.change { $0.move(item.id, to: nil) } } }
                 ForEach(model.sidebar.folders(for: item)) { folder in Button(folder.shownTitle) { model.browser.change { $0.move(item.id, to: folder.id) } } }
-                Button("New Folder", systemImage: "folder.badge.plus") {
-                    // It gets its name at once.
-                    model.renaming = model.sidebar[model.browser.change { $0.moveToNewFolder(item.id) }]
-                }
+                Button("New Folder", systemImage: "folder.badge.plus") { model.moveToNewFolder(item.id) }
             }
         }
         Button("Rename", systemImage: "pencil") { model.renaming = item }

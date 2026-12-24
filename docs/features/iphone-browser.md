@@ -11,7 +11,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's letter on its Space's color), the address, and "…" with Back, Forward, Reload, Share, Copy Address, Pin. Reading down leaves only the site's name, turning around brings the bar back |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's letter on its Space's color), the address, and "…" with Back, Forward, Reload, Share, Copy Address, Find in Page (iOS's own box, in the bar's place), Pin. Reading down leaves only the site's name, turning around brings the bar back |
 | Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Today can have folders. Last row: the Space (a press has all Spaces, Sort Tabs, New Feed Folder, History and Settings), the other Spaces, New Tab |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchScreen`) | Over the page: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |

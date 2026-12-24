@@ -44,6 +44,8 @@ final class TabPage: NSObject {
     private(set) var isCornerFree = true
     /// The person reads down: the bar gives way.
     private(set) var isReading = false
+    /// iOS's box for Find in Page is there, also while its keyboard is away.
+    private(set) var isFinding = false
     /// What the page asks with a box of its own.
     private(set) var question: Question?
 
@@ -141,6 +143,7 @@ final class TabPage: NSObject {
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.allowsLinkPreview = true
+        web.isFindInteractionEnabled = true
         #if DEBUG
         web.isInspectable = true
         #endif
@@ -403,6 +406,32 @@ final class TabPage: NSObject {
         web.removeFromSuperview()
     }
 
+    // MARK: Finding
+
+    /// iOS's own box for it, above the keyboard.
+    func find() {
+        Task { [weak self] in
+            // The menu it was asked for in goes first.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, web.window != nil, problem == nil else { return }
+            web.findInteraction?.presentFindNavigator(showingReplace: false)
+            watchFinding()
+        }
+    }
+
+    /// Nothing says when it is closed.
+    func watchFinding() {
+        guard !isFinding, web.findInteraction?.isFindNavigatorVisible == true else { return }
+        isFinding = true
+        Task { [weak self] in
+            while let self, let find = web.findInteraction, find.isFindNavigatorVisible {
+                if web.window == nil { find.dismissFindNavigator() }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            self?.isFinding = false
+        }
+    }
+
     // MARK: Questions
 
     /// One box at a time, and only for the page that is on screen: another one can't talk over it.
@@ -594,6 +623,8 @@ extension TabPage: WKNavigationDelegate {
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        // It was for the page before.
+        if isFinding { web.findInteraction?.dismissFindNavigator() }
         failed = nil
         problem = nil
         let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
