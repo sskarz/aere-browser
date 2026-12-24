@@ -2157,9 +2157,10 @@ extension WebKitTab: WKNavigationDelegate {
         if isRestoringSession { restoreDidCommit = true }
         (webView as? AereWebView)?.pageDidCommit()  // before the commit's waiters run
         if let web = webView as? AereWebView, web.wakeCover == nil {
-            // Out of sight: a picture of it from before is old now.
+            // Out of sight: a picture of it from before is old now. Not when the tab was left while it woke: nobody has seen
+            // the page since, and one that wasn't seen gives no picture of its own.
+            if !web.waitsBehindCover { SleepPictures.shared.drop(id) }
             web.waitsBehindCover = false
-            SleepPictures.shared.drop(id)
         }
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.

@@ -53,10 +53,13 @@ final class SleepPictures {
 
     /// Takes the picture of `web`, which is about to go; `completion` runs once it isn't needed any more (or is late).
     func take(of web: AereWebView, for tab: UUID, url: URL?, completion: @escaping @MainActor () -> Void) {
+        let hasRoom = AereAppController.shared.memoryPressure.level == .normal
+        // A page that was never shown has no size or picture worth keeping. The one from before it slept last still stands for it.
+        guard hasRoom, web.pageWasInWindow, web.bounds.width > 200, web.bounds.height > 100 else {
+            if !hasRoom || pictures[tab]?.url != url { drop(tab) }
+            return completion()
+        }
         drop(tab)
-        // A page that was never shown has no size or picture worth keeping.
-        guard web.pageWasInWindow, web.bounds.width > 200, web.bounds.height > 100,
-              AereAppController.shared.memoryPressure.level == .normal else { return completion() }
         lastTurn += 1
         let turn = lastTurn
         turns[tab] = turn
