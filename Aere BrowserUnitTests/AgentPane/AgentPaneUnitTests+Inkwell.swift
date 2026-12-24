@@ -414,6 +414,9 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(shown(340).lines, 1, "with Send beside Stop they stand closer together")
         assertWhole(340, "with Send")
         XCTAssertTrue(box.modelButton.isTight)
+        box.permissionButton.isBusy = true
+        XCTAssertEqual(shown(340).lines, 1, "a choice that is changing doesn't make the box jump")
+        box.permissionButton.isBusy = false
         box.offersSendWhileRunning = false
         box.isTurnRunning = false
         let long = "OpenCode / MiMo-V2.6-Flash Preview"

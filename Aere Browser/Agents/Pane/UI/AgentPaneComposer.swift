@@ -399,14 +399,14 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     private static let chevronWidth: CGFloat = 8
     private static let logoSide: CGFloat = 16
 
-    private func words(short: Bool) -> String {
+    private func words(short: Bool, countingBusy: Bool = true) -> String {
         let words = !short ? title : logo != nil ? "" : shortTitle ?? title
-        return isBusy ? "\(words)…" : words
+        return isBusy && countingBusy ? "\(words)…" : words
     }
 
     /// The width it wants, with all its words or `short`.
-    func width(short: Bool, tight: Bool = false) -> CGFloat {
-        let shown = words(short: short), side = side(tight: tight), partGap = partGap(tight: tight)
+    func width(short: Bool, tight: Bool = false, countingBusy: Bool = true) -> CGFloat {
+        let shown = words(short: short, countingBusy: countingBusy), side = side(tight: tight), partGap = partGap(tight: tight)
         let text = shown.isEmpty ? 0 : ceil((shown as NSString).size(withAttributes: [.font: style.pillFont]).width) + 1 + partGap
         return 2 * side + (logo == nil ? 0 : Self.logoSide + partGap) + text + Self.chevronWidth
     }
@@ -755,33 +755,34 @@ final class AgentPaneComposerView: FlippedDrawnView {
     private static let leastModelWidth: CGFloat = 64
 
     /// The choices say less so that they stay on one line: first the thinking level ("High"), then the agent (its logo), then
-    /// the model (without its provider). Still too wide, they stand closer together, then the model alone is cut. Under `leastModelWidth` they take a second line,
-    /// still in short words, never a third. Whether it is one line or two is decided with Send's place beside Stop kept free, so
-    /// the box is as high while the agent works, with and without Send, as before.
+    /// the model (without its provider). Still too wide, they stand closer together, then the model alone is cut. Under
+    /// `leastModelWidth` they take a second line, still in short words, never a third. The "…" of a choice that is changing
+    /// never counts: it takes the room there is. Whether it is one line or two is decided with Send's place beside Stop kept
+    /// free, so the box is as high while the agent works, with and without Send, as before.
     private func barPlan(width: CGFloat) -> BarPlan {
         let pills = pills, room = barRoom(width: width), gap = metrics.pillGap
         guard !pills.isEmpty else { return BarPlan() }
         let whole = room.end - room.start, besideStop = whole - metrics.side - 6
         let last = isTurnRunning ? besideStop : whole
         func total(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], tight: Bool = false) -> CGFloat {
-            pills.reduce(CGFloat(pills.count - 1) * gap) { $0 + $1.width(short: short.contains($1), tight: tight) }
+            pills.reduce(CGFloat(pills.count - 1) * gap) { $0 + $1.width(short: short.contains($1), tight: tight, countingBusy: false) }
         }
         let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton], [optionsButton, agentButton, modelButton]]
         let short = steps[3]
         func least(_ pills: [AgentPanePillButton], tight: Bool = false) -> CGFloat {
             total(pills, short, tight: tight)
-                - (pills.contains(modelButton) ? max(0, modelButton.width(short: true, tight: tight) - Self.leastModelWidth) : 0)
+                - (pills.contains(modelButton) ? max(0, modelButton.width(short: true, tight: tight, countingBusy: false) - Self.leastModelWidth) : 0)
         }
         func line(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], tight: Bool = false,
                   in space: CGFloat) -> [(pill: AgentPanePillButton, width: CGFloat)] {
             var line = pills.map { (pill: $0, width: $0.width(short: short.contains($0), tight: tight)) }
-            var over = total(pills, short, tight: tight) - space
+            var over = line.reduce(CGFloat(line.count - 1) * gap) { $0 + $1.width } - space
             if over > 0, let model = line.firstIndex(where: { $0.pill === modelButton }) {
                 let cut = min(over, max(0, line[model].width - Self.leastModelWidth))
                 line[model].width -= cut
                 over -= cut
             }
-            // (Only on two lines, with a very long permission or thinking level: the widest give way.)
+            // (A choice that is changing on a full line, or a very long permission or thinking level: the widest give way.)
             while over > 0.5, let widest = line.indices.max(by: { line[$0].width < line[$1].width }), line[widest].width > 40 {
                 let next = line.indices.filter { $0 != widest }.map { line[$0].width }.max() ?? 0
                 let cut = min(over, max(1, line[widest].width - max(next, 40)))
