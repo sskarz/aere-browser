@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import Foundation
 import XCTest
 
@@ -290,7 +291,8 @@ extension AgentBridgeUnitTests {
 
         // A second launch finds nothing left to do and writes nothing.
         let codexAfter = repairRead(home, ".codex/config.toml")
-        XCTAssertTrue(AgentConnectRepair.stale(home: home, helper: Self.repairReleaseHelper, fileExists: exists).isEmpty)
+        let keys = Set(AgentClientTokens.shared.entries.map(\.keyID))
+        XCTAssertTrue(AgentConnectRepair.stale(home: home, helper: Self.repairReleaseHelper, keys: keys, fileExists: exists).isEmpty)
         let again = await AgentConnectRepair.repair(using: connector, fileExists: exists)
         XCTAssertEqual(again, AgentConnectRepair.Outcome())
         XCTAssertEqual(repairRead(home, ".codex/config.toml"), codexAfter)
@@ -313,7 +315,7 @@ extension AgentBridgeUnitTests {
         XCTAssertTrue(outcome.repaired.contains(.codex))
         XCTAssertNil(AgentClientTokens.shared.entry(forToken: old), "The replaced key no longer works")
         let now = try XCTUnwrap(repairRead(home, ".codex/config.toml"))
-        let newKey = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(now))?.token)
+        let newKey = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(now))?.token.flatMap(AgentKeyFile.key(from:)))
         XCTAssertNotEqual(newKey, old)
         XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: newKey), "The new key is registered")
         let backup = try XCTUnwrap(repairRead(home, ".codex/config.toml.aere-backup"), "The first change keeps a backup")

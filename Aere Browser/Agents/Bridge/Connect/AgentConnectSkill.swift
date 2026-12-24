@@ -7,19 +7,31 @@
 //  the `aere` wrapper (#1662) that runs the helper with the agent's own key.
 //
 
+import AereAgentKit
 import Foundation
 
 nonisolated enum AgentConnectSkill {
     /// The wrapper next to the skill: runs the helper with this agent's key in its environment (never in arguments).
+    /// `token`: "file:" and where the key is. Wrappers from before 2026-12-24 hold the key itself and said so.
     static func wrapper(helperPath: String, token: String) -> String {
-        let quoted = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let note = AgentKeyFile.path(in: token) == nil
+            ? "It holds this agent's private Aere key: don't share it.\n# Connecting the agent again replaces the key."
+            : "This agent's private Aere key is in the file named here."
         return """
         #!/bin/sh
-        # Written by Aere Browser (Settings > Agents > Connect). It holds this agent's private Aere key: don't share it.
-        # Connecting the agent again replaces the key.
-        AERE_CLIENT_TOKEN='\(token)' exec \(quoted) "$@"
+        # Written by Aere Browser (Settings > Agents > Connect). \(note)
+        AERE_CLIENT_TOKEN=\(quoted(token)) exec \(quoted(helperPath)) "$@"
 
         """
+    }
+
+    static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    /// What a wrapper's `AERE_CLIENT_TOKEN` says.
+    static func token(inWrapper text: String) -> String? {
+        guard let start = text.range(of: "AERE_CLIENT_TOKEN='"),
+              let end = text.range(of: "' exec '", range: start.upperBound..<text.endIndex) else { return nil }
+        return text[start.upperBound..<end.lowerBound].replacingOccurrences(of: "'\\''", with: "'")
     }
 
     /// (Lean agent tools, step 3, 2026-12-17) The skill, Ardia-style: one script for several steps, one page of

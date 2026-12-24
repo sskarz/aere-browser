@@ -10,8 +10,8 @@
 //  its Unix socket (`AgentSocketPath`); the helper itself never touches pages. The app checks the helper's code
 //  signature on every connection (docs/features/m18-agent-bridge.md).
 //
-//  Environment: `AERE_SOCKET` (socket path), `AERE_CLIENT_TOKEN` (the agent's Connect key, sent in the hello and
-//  removed from this process's environment at once, never logged or passed on), `AERE_HELPER_NO_LAUNCH=1` (never start
+//  Environment: `AERE_SOCKET` (socket path), `AERE_CLIENT_TOKEN` (the agent's Connect key, or "file:" and the
+//  file it is in; sent in the hello and removed from this process's environment at once, never logged or passed on), `AERE_HELPER_NO_LAUNCH=1` (never start
 //  Aere), `AERE_HELPER_LAUNCHER` (Debug builds only: program run instead of starting Aere, tests),
 //  `AERE_HELPER_CONNECT_TIMEOUT` (seconds to wait for Aere, 20), `AERE_HELPER_DRAIN_TIMEOUT` (`aere mcp`: seconds to
 //  wait for answers after stdin ends, 300).

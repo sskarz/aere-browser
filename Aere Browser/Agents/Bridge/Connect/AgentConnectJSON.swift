@@ -253,7 +253,8 @@ nonisolated struct AgentConnectJSON {
         return try sub.object(depth: 1)
     }
 
-    /// `command` / `args` / `env.AERE_CLIENT_TOKEN` of the `aere` entry, when there is one.
+    /// `command` / `args` / `env.AERE_CLIENT_TOKEN` (as it is written: "file:<path>", or an older entry's key) of the `aere`
+    /// entry, when there is one.
     static func existingEntry(in scan: Scan) throws -> (command: String?, args: [String]?, raw: String, token: String?)? {
         let locations = try locate(in: scan)
         guard let aere = locations.aere else { return nil }
@@ -267,8 +268,8 @@ nonisolated struct AgentConnectJSON {
     /// Runs `helper mcp` with a key Aere knows (`knownClientIDs`: the target's live keys, #1660).
     static func isConnected(_ scan: Scan, helper: String, knownClientIDs: Set<String>) -> Bool {
         guard let entry = try? existingEntry(in: scan) else { return false }
-        return entry.command == helper && entry.args == ["mcp"] && entry.token.map {
-            knownClientIDs.contains(AgentClientTokens.clientID(forToken: $0))
+        return entry.command == helper && entry.args == ["mcp"] && entry.token.flatMap(AgentClientTokens.clientID(inSettings:)).map {
+            knownClientIDs.contains($0)
         } == true
     }
 
