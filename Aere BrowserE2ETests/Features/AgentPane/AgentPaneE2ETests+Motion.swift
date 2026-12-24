@@ -169,4 +169,52 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(controller.projectDesk.superview != nil)
         }
     }
+
+    /// The rows are made again with every change: a project that stays goes on from where its old row was, not from where
+    /// the row that had its new number was.
+    func testAProjectsRowGlidesFromItsOwnOldPlace() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-projects")
+        let section = controller.rootView.sidebar.projectSection
+        try await withHeldMotion {
+            var model = try XCTUnwrap(section.model)
+            XCTAssertEqual(model.side, .agents)
+            let icon = try XCTUnwrap(model.projects.first).icon
+            let projects = ["One", "Two", "Three"].map { ProjectSectionModel.ProjectRow(id: UUID(), name: $0, icon: icon, needsYou: 0, isOpen: false) }
+            model.projects = projects
+            section.apply(model)
+            window.layoutIfNeeded()
+            AereMotion.finishAll()
+            let old = section.projectRows.map(\.frame.minY)
+            XCTAssertEqual(old.count, 3)
+            let step = old[1] - old[0]
+
+            // The first one goes: the other two start from their own old places, a row further down.
+            model.projects = Array(projects[1...])
+            section.apply(model, settles: true)
+            XCTAssertEqual(section.projectRows.map(\.frame.minY), Array(old[..<2]), "in their new places at once")
+            for row in section.projectRows { XCTAssertEqual(try start(row).y, step, accuracy: 0.5) }
+            XCTAssertEqual(ghosts(in: section).count, 1, "the one that went fades")
+            AereMotion.finishAll()
+
+            // It comes back at the top: the two make room for it, and only it comes in.
+            model.projects = projects
+            section.apply(model, settles: true)
+            XCTAssertTrue(fades(section.projectRows[0]))
+            for row in section.projectRows[1...] {
+                XCTAssertEqual(try start(row).y, -step, accuracy: 0.5)
+                XCTAssertFalse(fades(row))
+            }
+            AereMotion.finishAll()
+
+            // Another order: each goes from where it was.
+            model.projects = projects.reversed()
+            section.apply(model, settles: true)
+            XCTAssertEqual(try start(section.projectRows[0]).y, 2 * step, accuracy: 0.5)
+            XCTAssertFalse(glides(section.projectRows[1]))
+            XCTAssertEqual(try start(section.projectRows[2]).y, -2 * step, accuracy: 0.5)
+            AereMotion.finishAll()
+            assertAtRest(window, "projects")
+        }
+    }
 }

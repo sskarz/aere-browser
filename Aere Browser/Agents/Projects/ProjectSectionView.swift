@@ -138,6 +138,8 @@ final class ProjectSectionView: FlippedView {
             || model?.side != self.model?.side || model?.projects != self.model?.projects || model?.chats != self.model?.chats
             || model?.finished != self.model?.finished || model?.archivedCount != self.model?.archivedCount
             || model?.machines != self.model?.machines
+        // The rows on screen are still the old model's: known by what they stood for in it.
+        let before = moves && rebuildsRows ? places : []
         self.model = model
         isHidden = model == nil
         guard let model else {
@@ -147,7 +149,7 @@ final class ProjectSectionView: FlippedView {
         sideSwitch.apply(side: model.side, attention: model.waitingCount)
         answerCard.apply(model.side == .tabs ? model.attention : nil)
         let answers = !answerCard.isHidden
-        let moving = moves && rebuildsRows ? InkPlaces(places, in: self, next: Self.placeIDs(model), earlier: motion) : nil
+        let moving = moves && rebuildsRows ? InkPlaces(before, in: self, next: Self.placeIDs(model), earlier: motion) : nil
         if rebuildsRows { rebuild() }
         needsLayout = true
         guard moves, moving != nil || (model.side == .tabs && !answers && model.attention != nil) else { return }
