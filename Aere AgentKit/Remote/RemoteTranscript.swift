@@ -147,6 +147,7 @@ extension RemoteTool {
         tool.words = words.map { RemoteWire.clipped($0, to: 300) }
         tool.detail = detail.map { RemoteWire.clipped($0, to: limit) }
         tool.output = output.map { RemoteWire.clipped($0, to: limit) }
+        tool.plan = plan.map { RemoteWire.clipped($0, to: RemoteWire.maxTextCharacters) }
         tool.paths = paths.map { Array($0.prefix(20)) }
         tool.changes = changes.map { changes in
             changes.prefix(8).map { change in
@@ -158,7 +159,7 @@ extension RemoteTool {
 
     nonisolated var roughBytes: Int {
         var bytes = 120
-        for part in [title, words, detail, output, summary, input] { bytes += part?.utf8.count ?? 0 }
+        for part in [title, words, detail, output, summary, input, plan] { bytes += part?.utf8.count ?? 0 }
         for path in paths ?? [] { bytes += path.utf8.count + 4 }
         for change in changes ?? [] {
             for part in [change.path, change.old, change.new] { bytes += 20 + (part?.utf8.count ?? 0) }
@@ -178,6 +179,7 @@ extension RemoteChatState {
             state.ask?.tool.title = RemoteWire.clipped(ask.tool.title, to: 1_000)
             state.ask?.tool.changes = nil
             state.ask?.tool.input = nil
+            state.ask?.tool.plan = nil
             state.ask?.tool.isCut = true
             state.ask?.tool.detail = "This is too long to show here. Read and answer it on that Mac."
             state.ask?.options = []

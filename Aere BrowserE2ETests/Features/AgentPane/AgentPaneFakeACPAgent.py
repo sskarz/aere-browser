@@ -33,6 +33,9 @@
 # CodexAppServerClient. Behaviour comes from keywords in the prompt text (first matching keyword wins):
 #
 #   stream  three message chunks          think   thought chunks then a message     tool    a tool call + updates
+#   approveplan  (ACP) a plan to approve as claude-agent-acp 0.117.1 sends it, reports the outcome; "approveplan long": 9 KB
+#   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
+#   finalplan    (codex) the plan item of Codex's Plan mode
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
 #   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
@@ -630,6 +633,36 @@ def acp_answer(msg, text, blocks):
         acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
                     "content": [{"type": "content", "content": {"type": "text", "text": "file text"}}]})
         acp_message("tool done")
+    elif "approveplan" in text:
+        steps = "".join("%d. Step number %d, with enough words to fill about a line of the card.\n" % (i, i) for i in range(1, 121)) if "long" in text else "1. Create it\n"
+        plan = "# Plan: Add hello.txt\n\n" + steps + "\nThe last line.\n"
+        call = {"toolCallId": "e1", "title": "Approve Plan", "kind": "switch_mode"}
+        shown = [{"type": "content", "content": {"type": "text", "text": plan}}]
+        given = {"plan": plan, "planFilePath": "/tmp/plans/hello.md"}
+        acp_update(dict(call, sessionUpdate="tool_call", status="pending", rawInput={}, content=[]))
+        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "e1", "rawInput": given, "content": shown})
+        reply = ask("session/request_permission", {
+            "sessionId": state["session"], "toolCall": dict(call, status="pending", rawInput=given, content=shown),
+            "options": [{"optionId": "default", "name": "Yes, manually approve edits", "kind": "allow_once"},
+                        {"optionId": "auto", "name": "Yes, and use auto mode", "kind": "allow_always"},
+                        {"optionId": "reject", "name": "No, keep planning", "kind": "reject_once"}]}, timeout=30)
+        picked = reply.get("result", {}).get("outcome", {}).get("optionId") or "cancelled"
+        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed" if picked in ("default", "auto") else "failed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "answered " + picked}}]})
+        acp_message("plan: " + picked)
+    elif "writeplan" in text:
+        path = "/Users/me/.gemini/antigravity-cli/brain/b55f3794/implementation_plan.md"
+        plan = "## Add hello.txt\n\n1. Create it with a **single** line.\n"
+        call = {"toolCallId": "w1", "title": "File " + path, "kind": "edit", "locations": [{"path": path}], "rawInput": {
+            "ArtifactMetadata": {"RequestFeedback": True, "Summary": "A plan", "UserFacing": True}, "Content": plan, "Overwrite": True, "Path": path}}
+        acp_update(dict(call, sessionUpdate="tool_call", status="in_progress"))
+        acp_message("The plan is re")  # (agy goes on writing before it says that a step ended)
+        acp_update(dict(call, sessionUpdate="tool_call_update", status="completed", content=[{"type": "diff", "path": path, "newText": plan}]))
+        acp_message("ady. ")
+        notes = path.replace("implementation_plan", "notes")
+        acp_update({"sessionUpdate": "tool_call", "toolCallId": "w2", "title": "File " + notes, "kind": "edit", "status": "completed", "rawInput": {
+            "ArtifactMetadata": {"RequestFeedback": False, "UserFacing": False}, "Content": "Only my notes", "Overwrite": True, "Path": notes}})
+        acp_message("Reply to approve the plan.")
     elif "plan" in text:
         acp_update({"sessionUpdate": "plan", "entries": [
             {"content": "Look at the page", "priority": "high", "status": "completed"},
@@ -951,6 +984,14 @@ def cx_prompt(msg):
         cx_notify("account/rateLimits/updated", {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 55, "windowDurationMins": 300,
                                                                                                  "resetsAt": int(time.time()) + 3600}}})
         delta("counted")
+    elif "finalplan" in text:
+        delta("Here it is.")
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 1,
+                                     "item": {"type": "agentMessage", "id": "m1", "text": "Here it is."}})
+        item = {"type": "plan", "id": "pl1", "text": ""}
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 2})
+        cx_notify("item/plan/delta", {"threadId": thread, "turnId": turn_id, "itemId": "pl1", "delta": "# Add"})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(item, text="# Add hello.txt\n\n1. Create it"), "completedAtMs": 3})
     elif "plan" in text:
         cx_notify("turn/plan/updated", {"threadId": thread, "turnId": turn_id, "plan": [
             {"step": "Look", "status": "completed"}, {"step": "Click", "status": "inProgress"}, {"step": "Report", "status": "pending"}]})
@@ -1008,6 +1049,8 @@ def cx_thread(entry, with_turns):
             said = t.get("agent") or []  # a list: several messages in one turn
             for n, words in enumerate(said if isinstance(said, list) else [said]):
                 items.append({"type": "agentMessage", "id": "a%d-%d" % (i, n), "text": words})
+            if t.get("plan"):
+                items.append({"type": "plan", "id": "p%d" % i, "text": t["plan"]})
             turns.append({"id": "turn-h%d" % i, "status": "completed", "items": items})
     first = (entry.get("turns") or [{}])[0].get("user", "")
     return {"id": entry["id"], "preview": entry.get("preview") or first, "name": entry.get("name"), "cwd": entry.get("cwd") or "/",

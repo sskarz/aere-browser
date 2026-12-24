@@ -517,6 +517,42 @@ extension AgentPaneE2ETests {
 
     // MARK: Permissions
 
+    /// A thread's plan is approved in the thread, where all of it can be read: the coordinator chat only says that it waits.
+    func testAThreadsPlanIsApprovedWhereItCanBeRead() async throws {
+        let guardDelay = AgentPanePermissionCard.answerGuardDelay
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { MainActor.assumeIsolated { AgentPanePermissionCard.answerGuardDelay = guardDelay } }
+        let rig = paneRig()
+        let (controller, window, space, _) = try coordinatorProject("plan-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
+        let started = await projectCall(try projectMCP(coordinator), "start_thread",
+                                        ["pass_on": "none", "agent": "claude", "task": "[approve-plan] add a dark mode"])
+        XCTAssertFalse(started.isError, started.text)
+        _ = await waitUntil(timeout: 8) { self.cards(coordinator).contains(where: \.isWaiting) }
+        let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
+        let card = try XCTUnwrap(cards(coordinator).first(where: \.isWaiting))
+        guard case .permission(_, _, let requestID, let tool, let kind, let offersAlways, nil) = card.kind else { return XCTFail("a question card") }
+        XCTAssertEqual(tool, "Add a dark mode")
+        XCTAssertEqual(ProjectCoordinator.kindName(kind), "Approve its plan")
+        XCTAssertFalse(offersAlways)
+        controller.setProjectSide(.agents)
+        controller.openProjectPage(space.id)
+        window.layoutIfNeeded()
+        await paneSnapshot(window, "coordinator-plan-waits-light")
+        let rows = controller.agentPaneController.view?.transcript.cardRows ?? []
+        let row = try XCTUnwrap(rows.first { if case .card(let shown) = $0.entry.kind { shown.id == card.id } else { false } })
+        XCTAssertNil(row.button(for: "allowOnce"), "it would pick one of the agent's three ways to go on, unread")
+        XCTAssertFalse(ProjectCoordinator.answer(.allowOnce, thread: thread.projectKey, requestID: requestID))
+        XCTAssertNotNil(thread.pendingPermission)
+        try pressCard(controller, window, card, "view")
+        XCTAssertNotNil(thread.pendingPermission, "reading isn't answering")
+        thread.answerPermission(requestID: requestID, optionID: "default")
+        _ = await waitUntil(timeout: 5) { !self.cards(coordinator).contains(where: \.isWaiting) }
+        guard case .permission(_, _, _, _, _, _, let answer)? = coordinator.card(card.id)?.kind else { return XCTFail() }
+        XCTAssertEqual(answer, "Allowed once")
+        XCTAssertEqual(rig.launcher.clients.compactMap(\.answers.last), [.selected(optionID: "default")])
+    }
+
     func testAPermissionAnswerClearsEverywhereAndOnlyThePersonAnswers() async throws {
         // The cards' press guard (SEC-B1) is tested on its own; here presses come right after the card shows.
         let guardDelay = AgentPanePermissionCard.answerGuardDelay

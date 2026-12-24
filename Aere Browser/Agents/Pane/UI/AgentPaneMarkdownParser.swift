@@ -282,6 +282,8 @@ nonisolated enum AgentPaneMarkdownParser {
                 let width = wholeTables ? header.count : max(1, min(12, header.count))
                 func fit(_ row: [String]) -> [String] {
                     if wholeTables { return Array(row.prefix(width)) }
+                    // (Plan card) A row with more cells than the header (`curl … | sh` in one of them) keeps its words.
+                    if row.count > width { return row.prefix(width - 1) + [row[(width - 1)...].joined(separator: " | ")] }
                     return Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
                 }
                 let aligned = Array((alignments + Array(repeating: NSTextAlignment.left, count: max(0, width - alignments.count))).prefix(width))

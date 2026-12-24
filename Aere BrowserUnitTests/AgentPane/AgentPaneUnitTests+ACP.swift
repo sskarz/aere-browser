@@ -60,6 +60,52 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    // MARK: Plans to approve
+
+    /// Claude Code's plan stands in its question, longer than any other input Aere keeps: approved unread is the bug.
+    func testAPlanToApproveArrivesWhole() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        for (option, status) in [("default", AgentChatToolStatus.completed), ("reject", .failed)] {
+            let before = log.permissions.count
+            let turn = Task { try await client.prompt([.text("approveplan long")]) }
+            let asked = await waitUntil { log.permissions.count == before + 1 }
+            XCTAssertTrue(asked)
+            let request = try XCTUnwrap(log.permissions.last)
+            let plan = try XCTUnwrap(request.toolCall.plan)
+            XCTAssertTrue(plan.hasPrefix("# Plan: Add hello.txt\n"), plan)
+            XCTAssertTrue(plan.hasSuffix("The last line."), "all of it")
+            XCTAssertGreaterThan(plan.utf8.count, 4096)
+            XCTAssertEqual(request.toolCall.detail, #"{"planFilePath":"/tmp/plans/hello.md"}"#, "the rest of what it sends")
+            XCTAssertNil(request.toolCall.output, "not a second time")
+            XCTAssertEqual(request.options.map(\.name), ["Yes, manually approve edits", "Yes, and use auto mode", "No, keep planning"])
+            await client.respond(to: request.id, with: .selected(optionID: option))
+            _ = try await turn.value
+            _ = await waitUntil { log.text.hasSuffix("plan: \(option)") }
+            let last = try XCTUnwrap(log.toolUpdates.last)
+            XCTAssertEqual(last.status, status)
+            XCTAssertEqual(last.plan, plan, "the answer's words don't take its place")
+            XCTAssertEqual(last.output, "answered \(option)")
+        }
+        await client.close()
+    }
+
+    /// Antigravity asks for no permission: it writes the plan into a file and its answer only links there.
+    func testAPlanWrittenIntoAFileIsPartOfTheAnswer() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        try await ask(client, "writeplan")
+        _ = await waitUntil { log.text.hasSuffix("approve the plan.") }
+        XCTAssertEqual(log.chunks, ["## Add hello.txt\n\n1. Create it with a **single** line.", "The plan is re", "ady. ", "Reply to approve the plan."],
+                       "once, not inside a sentence, and none of its other files")
+        // The same id again, in another turn, is another plan.
+        try await ask(client, "writeplan")
+        _ = await waitUntil { log.chunks.count == 8 }
+        XCTAssertEqual(log.chunks.filter { $0.hasPrefix("## Add") }.count, 2)
+        XCTAssertTrue(log.permissions.isEmpty)
+        await client.close()
+    }
+
     // MARK: Permissions and cancel
 
     func testACPPermissionAllowRejectAndCancelledAnswers() async throws {

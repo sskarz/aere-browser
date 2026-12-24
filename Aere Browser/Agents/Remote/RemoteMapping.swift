@@ -80,6 +80,7 @@ enum RemoteOut {
         tool.detail = call.detail
         tool.output = call.output
         tool.summary = call.summary
+        tool.plan = call.plan
         tool.words = ProjectToolNames.words(for: call)
         if !call.paths.isEmpty { tool.paths = call.paths }
         if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText) } }
@@ -92,6 +93,7 @@ enum RemoteOut {
         if !holdsTurn { ask.holdsTurn = false }
         ask.tool.input = request.toolCall.input
         if request.toolCall.isInputCut || request.toolCall.areChangesCut { ask.tool.isCut = true }
+        ask.tool.putPlanInDetail()
         return ask
     }
 
@@ -165,12 +167,20 @@ enum RemoteIn {
                                      status: AgentChatToolStatus(rawValue: remote.status) ?? .inProgress, detail: remote.detail, output: remote.output,
                                      diffs: (remote.changes ?? []).map { AgentChatDiff(path: $0.path, oldText: $0.old, newText: $0.new) },
                                      paths: remote.paths ?? [], summary: remote.summary)
+        call.plan = remote.plan
         call.words = remote.words.map { AgentAttentionCaption.singleLine($0, limit: 160) }.flatMap { $0.isEmpty ? nil : $0 }
         return call
     }
 
     static func ask(_ remote: RemoteAsk) -> AgentChatPermissionRequest {
-        AgentChatPermissionRequest(id: remote.id, toolCall: tool(remote.tool),
+        var remote = remote
+        if !remote.tool.takePlanFromDetail() {
+            // Nothing half shown can be allowed.
+            remote.tool.plan = nil
+            remote.tool.detail = "This plan is too long to show here. Read and answer it on that Mac."
+            remote.options = []
+        }
+        return AgentChatPermissionRequest(id: remote.id, toolCall: tool(remote.tool),
                                    options: remote.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                                    question: remote.question, form: remote.form)
     }

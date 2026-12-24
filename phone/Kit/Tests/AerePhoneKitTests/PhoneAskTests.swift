@@ -59,6 +59,37 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(ask("ls", "execute", detail: #"{"command":"ls","cmd":"rm -rf /"}"#).parts, [.code("ls"), .code("cmd: rm -rf /\ncommand: ls")])
     }
 
+    func testAPlanIsShownAsAPlan() {
+        let plan = "# Add a page\n\n" + String(repeating: "- one more step\n", count: 600) + "\nThe end."
+        var tool = RemoteTool(id: "1", title: "Approve Plan", kind: "switch_mode", status: "pending")
+        tool.plan = plan
+        tool.detail = #"{"planFilePath":"/p.md","allowedPrompts":["run tests"]}"#
+        tool.putPlanInDetail()
+        XCTAssertTrue(tool.detail?.contains("The end.") == true, "an older Aere shows only this")
+        let options = [RemoteAsk.Option(id: "auto", name: "Yes, and use auto mode", kind: "allow_always"),
+                       .init(id: "once", name: "Yes, manually approve edits", kind: "allow_once"), .init(id: "no", name: "No, keep planning", kind: "reject_once")]
+        let parts: [PhoneAsk.Part] = [.plan(plan), .note("Sent with the plan:"), .code("allowedPrompts: [\"run tests\"]")]
+        let shown = PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m")
+        XCTAssertEqual(shown.parts, parts)
+        XCTAssertTrue(shown.isPlan)
+        XCTAssertEqual(shown.allow.map(\.id), ["once"])
+        XCTAssertEqual(shown.deny?.id, "no")
+        // An older Aere has it in the input only.
+        let whole = tool.detail!
+        tool.plan = nil
+        XCTAssertEqual(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").parts, parts)
+        // Beta 48 sends the start in `detail` and all of it in `input`.
+        tool.detail = String(whole.prefix(4_096))
+        tool.input = whole
+        XCTAssertEqual(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").parts, parts)
+        // Only the start of it: it can't be approved here.
+        tool.input = nil
+        XCTAssertTrue(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").allow.isEmpty)
+        tool.detail = whole
+        tool.isCut = true
+        XCTAssertTrue(PhoneAsk(RemoteAsk(id: "p", tool: tool, options: options), mac: "m").allow.isEmpty)
+    }
+
     func testCharactersThatDontShowAreWrittenOut() {
         XCTAssertEqual(ask("rm\u{202E}x\u{200B}y\u{200E}", "execute").parts, [.code("rm⟨U+202E⟩x⟨U+200B⟩y⟨U+200E⟩")])
         XCTAssertEqual(PhoneText.visible("a\n👩‍👩‍👧 é ❤️ 日本"), "a\n👩‍👩‍👧 é ❤️ 日本")
