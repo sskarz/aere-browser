@@ -120,7 +120,7 @@ final class RemoteSSHPipe: RemotePipe {
     }
 
     /// Aere's own, with the person's SSH agent (1Password's, say) where their shell names another one, once Aere has read it.
-    private static func environment() -> [String: String] {
+    static func environment() -> [String: String] {
         var environment = AgentDetector.appEnvironment()
         for key in ["SSH_AUTH_SOCK", "PATH"] { if let value = AgentWorktrees.loginEnvironment?[key] { environment[key] = value } }
         return environment

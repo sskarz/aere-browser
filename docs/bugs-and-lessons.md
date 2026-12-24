@@ -6491,3 +6491,25 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `PhoneSSHPipe.met`, `phone/SSHTest`.
 - **Fix / Mitigation:** The same machine with the same key may answer again; the channel is opened in the next round of the event loop. Lesson: a fake pipe finds neither, only a real server that changes keys early (`RekeyLimit`).
 - **Verification:** `phone/SSHTest/run.sh` with a change of keys every megabyte.
+
+### 2392. On Linux a program that had ended was waited for without end (2026-12-24)
+- **Area:** Linux host, starting programs
+- **Symptom:** With `eval "$(ssh-agent -s)"` in a start-up file Aere on a Linux machine found no agents, and nothing written to it was answered. Of six threads started together one now and then stayed on "Starting…".
+- **Root Cause:** Foundation's `Process` on Linux learns of the end through a socket that the child gets a copy of, and so does everything the child leaves running or that is started meanwhile. `waitUntilExit` returns when the last of them is gone, also after a timeout. A second trap beside it: after `dispatchMain()` the main actor runs on Dispatch's threads, which have nearly every signal blocked, and a child started there keeps that, so SIGTERM did nothing.
+- **Files / Symbols:** `aere_spawn` in `linux/Sources/CAereLinux`, `HostRun.runNow`, `AgentChatProcess.start`.
+- **Fix / Mitigation:** Programs are started with fork and exec in C: every other file closed, no signal blocked, an own process group. Aere waits for that one program, takes the output that is there, and ends the group after the time limit.
+- **Verification:** `HostSafetyTests.testAStartUpFileThatLeavesAProgramRunning`, `.testAStartUpFileThatNeverEndsHoldsNothingUpForLong`, `.testAnAgentStartsWithNoSignalBlockedAndNoFileOfAeres`, `.testSixThreadsStartedTogetherAllWork`.
+
+### 2393. Six digits both Macs show could be tried out unseen (2026-12-24)
+- **Symptom:** None seen; found by reading. A machine between two Macs that are being connected could make both show the same six digits.
+- **Root Cause:** The Mac that asks sends a hash first and shows its random bytes last, so it knows the digits before the host asks its person. It could leave there and begin again, about a million times in minutes on a fast network, until the digits were the ones the first Mac showed. All limits counted questions to the person, and an abandoned handshake was none.
+- **Files / Symbols:** `RemoteHost.mayTry`, `RemoteHost.proved`, `RemoteHostConnection.receive`.
+- **Fix / Mitigation:** What counts is the moment the host gives its random bytes to a Mac it doesn't know: five in five minutes, over all lines and keys (first ten, but someone who begins with both Macs has the product of both counts: found in review). One that wasn't counted is never asked about. With short codes the limit belongs where a guess can be checked, not where somebody notices it.
+- **Verification:** `AgentPaneE2ETests.testTheNumberCantBeTriedOut`, `.testAMacThatIsRemovedWithTheNumberInHandIsNotAskedAbout`.
+
+### 2394. A Mac would have stopped answering after 64 connections (2026-12-24)
+- **Symptom:** None seen; found by reading. After some minutes with the Your Machines page open elsewhere, a Mac would answer nobody until Aere was opened again.
+- **Root Cause:** `NWListener.newConnectionLimit` isn't how many connections there may be at once. It counts down with each one that comes in, and at zero the listener takes no more.
+- **Files / Symbols:** `RemoteDirectCenter.listener`, `RemoteDirectCenter.take`.
+- **Fix / Mitigation:** No limit there. `take` keeps at most 32 lines of machines that haven't said who they are, and for one more another goes, a silent one first. Each may ask eight things.
+- **Verification:** `RemoteConnectUnitTests.testItGoesOnListeningAfterManyConnections`, `AgentPaneE2ETests.testSilentLinesKeepNobodyOut`, `.testAStrangerMayAskOnlySoMuch`.

@@ -91,6 +91,13 @@ tools/playtest/space stop                 # throws the virtual Mac away
 - `--keep` / `pt restart`: keep the data across a quit and relaunch (session restore, settings that must stick).
 - `--onboarding`: show onboarding instead of skipping it.
 
+## The local network question
+
+macOS asks "Allow Aere Browser Dev to find devices on local networks?" anew for every build, and only a person may answer. So test
+runs and `pt start` don't look for other machines at all (`--no-local-network`). Connecting machines is tried in virtual Macs
+(`tools/playtest/space`), where the flag isn't set. Real web pages can raise the question too, by looking at the network
+themselves: open unknown sites in a virtual Mac, not with a Dev build on the Mini's own screen.
+
 ## Safety rails (built in)
 
 - Input only reaches the play-test app: ptool brings it to the front first and refuses if it isn't frontmost, and

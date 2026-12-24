@@ -171,6 +171,8 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
     private(set) var playButton: SettingsPlayButton?
     /// Something as wide as the row under its label and controls (a field, a question).
     let detail: (any SettingsMeasured)?
+    /// A picture before the words (a machine).
+    let leading: NSView?
     private var trackingArea: NSTrackingArea?
 
     /// The setting it depends on is on; dim when not.
@@ -190,7 +192,8 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
     }
 
     init(rowID: String, label: String, notes: [NSTextField] = [], controls: [NSView] = [], tutorial: SettingsTutorial? = nil,
-         isIndented: Bool = false, detail: (any SettingsMeasured)? = nil) {
+         isIndented: Bool = false, detail: (any SettingsMeasured)? = nil, leading: NSView? = nil) {
+        self.leading = leading
         self.rowID = rowID
         self.label = SettingsText.label(label)
         self.notes = notes
@@ -205,6 +208,7 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
         playButton.map(addSubview)
         controls.forEach(addSubview)
         detail.map { addSubview($0) }
+        leading.map(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -258,7 +262,9 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
     private static let leastText: CGFloat = 180
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        let left = SettingsMetrics.rowInset + (isIndented ? SettingsMetrics.indent : 0), right = width - SettingsMetrics.rowInset
+        let picture = leading?.intrinsicContentSize ?? .zero
+        let edge = SettingsMetrics.rowInset + (isIndented ? SettingsMetrics.indent : 0), right = width - SettingsMetrics.rowInset
+        let left = edge + (leading == nil ? 0 : picture.width + SettingsMetrics.textGap)
         let shown = ((playButton.map { [$0 as NSView] } ?? []) + controls).filter { !$0.isHidden }
         let sizes = shown.map(\.intrinsicContentSize)
         let controlsWidth = sizes.map(\.width).reduce(0, +) + CGFloat(max(0, shown.count - 1)) * SettingsMetrics.controlGap
@@ -268,7 +274,8 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
 
         let heights = ([label] + notes).map { SettingsText.height($0, textWidth) }
         let textHeight = heights.reduce(0, +)
-        let main = max(SettingsMetrics.rowMinimum, (isBeside ? max(textHeight, controlsHeight) : textHeight) + 2 * SettingsMetrics.rowPadding)
+        let main = max(SettingsMetrics.rowMinimum, (isBeside ? max(textHeight, controlsHeight, picture.height) : max(textHeight, picture.height)) + 2 * SettingsMetrics.rowPadding)
+        if apply { leading?.frame = NSRect(x: edge, y: ((main - picture.height) / 2).rounded(), width: picture.width, height: picture.height) }
         if apply {
             var y = isBeside ? ((main - textHeight) / 2).rounded() : SettingsMetrics.rowPadding
             for (view, height) in zip([label] + notes, heights) {
@@ -415,7 +422,7 @@ class SettingsFormView: FlippedDrawnView, AereSettingsPage {
     func refresh() {}
 
     func pageHeight(forWidth width: CGFloat) -> CGFloat? {
-        let heights = groups.map { $0.height(forWidth: width - 2 * SettingsMetrics.inset) }.filter { $0 > 0 }
+        let heights = groups.filter { !$0.isHidden }.map { $0.height(forWidth: width - 2 * SettingsMetrics.inset) }.filter { $0 > 0 }
         return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * SettingsMetrics.groupGap + SettingsMetrics.pageBottom
     }
 
@@ -423,7 +430,7 @@ class SettingsFormView: FlippedDrawnView, AereSettingsPage {
         super.layout()
         let width = bounds.width - 2 * SettingsMetrics.inset
         var y: CGFloat = 0
-        for group in groups {
+        for group in groups where !group.isHidden {
             let height = group.height(forWidth: width)
             group.frame = NSRect(x: SettingsMetrics.inset, y: y, width: width, height: height)
             if height > 0 { y += height + SettingsMetrics.groupGap }

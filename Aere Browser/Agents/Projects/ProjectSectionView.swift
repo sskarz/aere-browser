@@ -13,8 +13,9 @@
 //    (stamp) aere-browser          (1)   ···
 //    (stamp) website
 //    ▢ Archived · 2
-//    MAC MINI                     not reachable     (Your Machines: each other Mac, its projects under it)
-//    (stamp) website
+//    (mini) Mac mini              asleep   +   (Your Machines: each other machine, its projects and its chats outside them
+//    (stamp) website                            under it; with one of them connected this Mac has such a heading too)
+//    (logo) Fix the login test
 //    CHATS
 //    (logo) Why is the build slow?        5m
 //
@@ -23,6 +24,7 @@
 //  ··· `aere.project.menu`, "Archived" `aere.agents.archived`, chat rows `aere.agents.chat.<n>`.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -51,9 +53,14 @@ final class ProjectSectionView: FlippedView {
     var machineMenu: ((UUID) -> NSMenu?)?
     var onOpenRemoteProject: ((UUID, UUID) -> Void)?
     var remoteProjectMenu: ((UUID, UUID) -> NSMenu?)?
+    var onOpenRemoteChat: ((UUID, UUID) -> Void)?
+    /// The + of a machine's heading: what can be started there, under the button.
+    var onMachinePlus: ((UUID, NSView) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
+    /// (Your Machines) This Mac's heading, in the place of "PROJECTS" while there are others under it.
+    private(set) var thisMacHeading: MachineHeadingView?
     private let chatsLabel = ProjectSectionView.smallCaps("CHATS")
     private let chatsEmpty = ScribbleLabels.body("Chats outside projects show up here.", size: 11.5)
     private let projectsEmpty = ScribbleLabels.body("Group work by project: a name and its folders.", size: 11.5)
@@ -64,7 +71,7 @@ final class ProjectSectionView: FlippedView {
     private(set) var projectRows: [AgentsSideRowView] = []
     private(set) var chatRows: [AgentsSideRowView] = []
     private(set) var archivedRow: AgentsSideRowView?
-    /// (Your Machines) For each other Mac: its heading, then its projects' rows.
+    /// (Your Machines) For each other Mac: its heading, then the rows of its projects and its chats.
     private(set) var machineViews: [(heading: MachineHeadingView, rows: [AgentsSideRowView])] = []
     /// What changed while a row's name is typed over: shown when the name is in (the row would be made again under it).
     private var waiting: ProjectSectionModel?
@@ -139,9 +146,6 @@ final class ProjectSectionView: FlippedView {
         }
         sideSwitch.apply(side: model.side, attention: model.waitingCount)
         answerCard.apply(model.side == .tabs ? model.attention : nil)
-        // (Your Machines) With other Macs under it, the first list says whose it is.
-        let heading = model.machines.isEmpty ? "PROJECTS" : model.thisMac.localizedUppercase
-        if projectsLabel.stringValue != heading { projectsLabel.attributedStringValue = Self.smallCaps(heading).attributedStringValue }
         let answers = !answerCard.isHidden
         let moving = moves && rebuildsRows ? InkPlaces(places, in: self, next: Self.placeIDs(model), earlier: motion) : nil
         if rebuildsRows { rebuild() }
@@ -161,11 +165,13 @@ final class ProjectSectionView: FlippedView {
     private var places: [(id: AnyHashable, view: NSView)] {
         guard let model, model.side == .agents else { return [] }
         var places: [(id: AnyHashable, view: NSView)] = []
+        if let thisMacHeading { places.append(("thisMac", thisMacHeading)) }
         for (project, row) in zip(model.projects, projectRows) { places.append((project.id, row)) }
         if let archivedRow { places.append(("archived", archivedRow)) }
         for (machine, views) in zip(model.machines, machineViews) {
             places.append(("machine \(machine.id)", views.heading))
             for (project, row) in zip(machine.projects, views.rows) { places.append(("machine \(machine.id) \(project.id)", row)) }
+            for (chat, row) in zip(machine.chats, views.rows.dropFirst(machine.projects.count)) { places.append(("machine \(machine.id) chat \(chat.id)", row)) }
         }
         places.append(("chats", chatsLabel))
         for (chat, row) in zip(model.chats, chatRows) { places.append(("chat \(chat.key)", row)) }
@@ -175,11 +181,13 @@ final class ProjectSectionView: FlippedView {
     private static func placeIDs(_ model: ProjectSectionModel) -> [AnyHashable] {
         guard model.side == .agents else { return [] }
         var ids: [AnyHashable] = []
+        if !model.machines.isEmpty { ids.append("thisMac") }
         for project in model.projects { ids.append(project.id) }
         if model.archivedCount > 0 { ids.append("archived") }
         for machine in model.machines {
             ids.append("machine \(machine.id)")
             for project in machine.projects { ids.append("machine \(machine.id) \(project.id)") }
+            for chat in machine.chats { ids.append("machine \(machine.id) chat \(chat.id)") }
         }
         ids.append("chats")
         for chat in model.chats { ids.append("chat \(chat.key)") }
@@ -213,18 +221,40 @@ final class ProjectSectionView: FlippedView {
 
     func machineRow(_ id: UUID) -> NSView? { machineViews.first { $0.heading.machine == id }?.heading }
 
+    func remoteProjectRow(_ project: UUID, on machine: UUID) -> NSView? {
+        guard let group = model?.machines.first(where: { $0.id == machine }), let index = group.projects.firstIndex(where: { $0.id == project }),
+              let rows = machineViews.first(where: { $0.heading.machine == machine })?.rows, rows.indices.contains(index) else { return nil }
+        return rows[index]
+    }
+
     private func rebuildMachines(_ machines: [ProjectSectionModel.MachineGroup]) {
+        thisMacHeading?.removeFromSuperview()
+        thisMacHeading = nil
+        guard let model, !machines.isEmpty else { return }
+        // (Your Machines) With others under it, the first list says whose it is. Its + is the one that is there always.
+        let own = MachineHeadingView(.init(id: UUID(), name: model.thisMac, isOn: false, status: "", kind: model.thisMacKind, projects: []), identifier: "aere.agents.thisMac", isThisMac: true)
+        addSubview(own, positioned: .below, relativeTo: newProjectButton)
+        thisMacHeading = own
         for (index, machine) in machines.enumerated() {
             let id = machine.id, heading = MachineHeadingView(machine, identifier: "aere.agents.machine.\(index)")
+            heading.onPlus = { [weak self] button in self?.onMachinePlus?(id, button) }
             heading.onPress = { [weak self] in self?.onMachine?(id) }
             heading.menuProvider = { [weak self] in self?.machineMenu?(id) }
             addSubview(heading)
-            let rows = machine.projects.enumerated().map { number, project in
+            var rows = machine.projects.enumerated().map { number, project in
                 let row = AgentsSideRowView(leading: .icon(project.icon), title: project.name, badge: project.needsYou, isSelected: project.isOpen,
                                             faded: !machine.isOn, identifier: "aere.agents.machine.\(index).project.\(number)")
                 let key = project.id
                 row.onSelect = { [weak self] in self?.onOpenRemoteProject?(id, key) }
                 row.menuProvider = { [weak self] in self?.remoteProjectMenu?(id, key) }
+                addSubview(row)
+                return row
+            }
+            rows += machine.chats.enumerated().map { number, chat in
+                let row = AgentsSideRowView(leading: .logo(chat.agent), title: chat.title, detail: chat.at.map { AgentsSideRowView.ago($0) }, badge: chat.needsYou ? 1 : 0,
+                                            isSelected: chat.isOpen, faded: !machine.isOn, identifier: "aere.agents.machine.\(index).chat.\(number)")
+                let key = chat.id
+                row.onSelect = { [weak self] in self?.onOpenRemoteChat?(id, key) }
                 addSubview(row)
                 return row
             }
@@ -235,6 +265,8 @@ final class ProjectSectionView: FlippedView {
     private func rebuild() {
         for (heading, rows) in machineViews { ([heading] + rows as [NSView]).forEach { $0.removeFromSuperview() } }
         machineViews = []
+        thisMacHeading?.removeFromSuperview()
+        thisMacHeading = nil
         (projectRows as [NSView] + chatRows).forEach { $0.removeFromSuperview() }
         archivedRow?.removeFromSuperview()
         archivedRow = nil
@@ -315,6 +347,8 @@ final class ProjectSectionView: FlippedView {
         newChatRow.frame = NSRect(x: 0, y: y, width: width, height: AgentsSideRowView.height)
         y += AgentsSideRowView.height + 12
         projectsLabel.frame = NSRect(x: 4, y: y + 5, width: width - 40, height: 14)
+        projectsLabel.isHidden = thisMacHeading != nil
+        thisMacHeading?.frame = NSRect(x: 0, y: y - 1, width: width - 30, height: MachineHeadingView.height)
         newProjectButton.frame = NSRect(x: width - 28, y: y - 1, width: 26, height: 26)
         y += 26
         if model.projects.isEmpty {
@@ -370,39 +404,56 @@ final class ProjectSectionView: FlippedView {
 
 // MARK: - Another Mac's heading
 
-/// (Your Machines) "MAC MINI", with a dot while it is connected and in words what is wrong when it isn't. Pressing it does
-/// what helps.
+/// (Your Machines) A machine's picture and name, with a green dot at the picture while it is connected and in words what is wrong when
+/// it isn't. Pressing it does what helps; its + starts something there.
 final class MachineHeadingView: FlippedDrawnView {
     let machine: UUID
     var onPress: (() -> Void)?
+    var onPlus: ((NSView) -> Void)?
     var menuProvider: (() -> NSMenu?)?
-    private let isOn: Bool
+    private let icon: RemoteMachineIconView
     private let label: NSTextField
     private let status: NSTextField
-    static let height: CGFloat = 24
+    let plusButton: ScribbleIconButton
+    private let isThisMac: Bool
+    static let height: CGFloat = 27
 
-    init(_ group: ProjectSectionModel.MachineGroup, identifier: String) {
+    init(_ group: ProjectSectionModel.MachineGroup, identifier: String, isThisMac: Bool = false) {
         machine = group.id
-        isOn = group.isOn
-        label = ProjectSectionView.smallCaps(group.name.localizedUppercase)
+        self.isThisMac = isThisMac
+        icon = RemoteMachineIconView(group.kind, width: 24)
+        icon.isOn = group.isOn
+        icon.alphaValue = isThisMac || group.isOn ? 1 : 0.55
+        label = ScribbleLabels.body(group.name, size: 12.5, swatch: .ink, weight: .bold)
         status = ScribbleLabels.body(group.status, size: 11)
+        plusButton = ScribbleIconButton(glyph: .plus, identifier: identifier + ".plus", label: "New on \(group.name)")
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: Self.height))
         label.lineBreakMode = .byTruncatingTail
         status.alignment = .right
         status.lineBreakMode = .byTruncatingTail
-        [label, status].forEach(addSubview)
+        plusButton.isHidden = !group.hasPlus
+        plusButton.toolTip = "New chat or project on \(group.name)"
+        plusButton.target = self
+        plusButton.action = #selector(plusPressed)
+        [icon, label, status, plusButton].forEach(addSubview)
         ScribbleLabels.identify(self, identifier, label: group.name)
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(isThisMac ? .staticText : .button)
+        guard !isThisMac else { return }
         setAccessibilityValue(group.isOn ? "connected" : group.status)
         toolTip = group.isOn ? "\(group.name) is connected" : "\(group.name): \(group.status)"
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    @objc private func plusPressed() { onPlus?(plusButton) }
+
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, frame.contains(point) else { return nil }
+        return !plusButton.isHidden && plusButton.frame.contains(convert(point, from: superview)) ? plusButton : self
+    }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
@@ -415,16 +466,12 @@ final class MachineHeadingView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        let room = bounds.width - 8
-        let name = min(ceil(label.attributedStringValue.size().width) + 6, status.stringValue.isEmpty ? room - 14 : room * 0.6)
-        label.frame = NSRect(x: 4, y: 5, width: name, height: 14)
-        status.frame = NSRect(x: 4 + name + 6, y: 4, width: max(0, room - name - 6), height: 15)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard isOn, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.setFillColor(AereTheme.Swatch.settingsTileMoss.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        ctx.fillEllipse(in: CGRect(x: label.frame.maxX + 1, y: 9, width: 7, height: 7))
+        icon.frame = NSRect(x: 5, y: (bounds.height - 21) / 2, width: 24, height: 21)
+        let right = bounds.width - (plusButton.isHidden ? 8 : 32), room = max(0, right - 36)
+        let name = min(ceil(label.attributedStringValue.size().width) + 4, status.stringValue.isEmpty ? room : room * 0.6)
+        label.frame = NSRect(x: 36, y: (bounds.height - 17) / 2, width: name, height: 17)
+        status.frame = NSRect(x: 36 + name + 6, y: (bounds.height - 15) / 2, width: max(0, room - name - 6), height: 15)
+        plusButton.frame = NSRect(x: bounds.width - 28, y: (bounds.height - 26) / 2, width: 26, height: 26)
     }
 }
 

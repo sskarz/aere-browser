@@ -10,6 +10,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import Network
 
 nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     /// A project as it was the last time that Mac was reached: enough for its row in the sidebar.
@@ -35,6 +36,14 @@ nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     var lastSeen: Date?
     /// Whether its agents may use this Mac's browser (`RemoteGuests.Use`). Nil: the person is asked.
     var browserUse: String?
+    /// It has no screen and no app: Aere's program for Linux is there (RemoteLinux.swift).
+    var isLinux: Bool?
+    /// It is connected directly, without SSH: where it was the last time (`RemoteDirectCenter`).
+    var direct: RemoteDirectRoute?
+    /// `RemoteMachineKind`, for its icon.
+    var kind: String?
+
+    var shownKind: RemoteMachineKind { isLinux == true ? .linux : RemoteMachineKind(said: kind) }
 
     /// "mini" or "me@192.168.1.20", for Settings.
     var shownAddress: String { address ?? ownKey?.addresses.first ?? "" }
@@ -84,8 +93,27 @@ final class RemoteMachines {
         save(list)
     }
 
-    /// Adds it and keeps the connection that was made for it in the guide. One that is here already is replaced: the person
-    /// set it up again.
+    /// That Mac's person allowed this one too, over a direct line: it is in the list from now on.
+    func isMutual(_ host: String, name: String, about: RemoteAbout) {
+        let route = about.route?.cleaned, kind = RemoteMachineKind(said: about.kind).rawValue
+        if let known = list.first(where: { $0.host == host }), known.direct != nil {
+            update(known.id) { $0.direct = route ?? $0.direct; $0.kind = kind }
+            return isThere(host)
+        }
+        // One that was opened over SSH until now goes on this way.
+        let old = list.first { $0.host == host }
+        var machine = RemoteMachine(name: old?.name ?? name, isRenamed: old?.isRenamed, host: host, projects: old?.projects, lastSeen: old?.lastSeen)
+        machine.direct = route ?? RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound)
+        machine.kind = kind
+        add(machine, link: nil)
+    }
+
+    /// That Mac has a line to this one now, so it can be reached, whatever kept this one from it before.
+    func isThere(_ host: String) {
+        for machine in list where machine.host == host && machine.direct != nil { links[machine.id]?.isThere() }
+    }
+
+    /// Adds it and keeps the connection that was made for it. One that is here already is replaced: the person set it up again.
     func add(_ machine: RemoteMachine, link: RemoteMachineLink?) {
         let replaced = list.filter { $0.id != machine.id && $0.host != nil && $0.host == machine.host }
         for old in replaced {
@@ -93,6 +121,11 @@ final class RemoteMachines {
             successors[old.id] = machine.id
         }
         var machine = machine
+        if let old = replaced.first {
+            if old.isRenamed == true, machine.isRenamed != true { (machine.name, machine.isRenamed) = (old.name, true) }
+            machine.projects = machine.projects ?? old.projects
+            if machine.direct != nil, machine.address == nil { (machine.address, machine.helperPath) = (old.address, old.helperPath) }
+        }
         machine.browserUse = machine.browserUse ?? (list.first { $0.id == machine.id } ?? replaced.first)?.browserUse
         let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }
         if let link { links[machine.id] = link }
@@ -104,8 +137,14 @@ final class RemoteMachines {
     }
 
     /// Only here: that Mac and its projects stay as they are.
+    /// One that is connected directly is connected both ways, so it can't open this one any more either; it is told, if it is there.
     func remove(_ id: UUID) {
         guard let machine = machine(id) else { return }
+        if machine.direct != nil, let host = machine.host {
+            // Its line stays until that Mac heard it.
+            links.removeValue(forKey: id)?.forgetThisMac {}
+            RemoteHost.shared.remove(host)
+        }
         forget(machine)
         save(list.filter { $0.id != id })
         RemotePages.shared.follow()
@@ -136,6 +175,8 @@ final class RemoteMachines {
             links = [:]
             observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
             observers = []
+            network?.cancel()
+            network = nil
             RemotePages.shared.follow()
             if hadAny { changed() }
             return
@@ -143,7 +184,8 @@ final class RemoteMachines {
         observe()
         for machine in list where links[machine.id] == nil {
             // Tests reach no other Mac by themselves.
-            guard Self.pipeOverride != nil || !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) else { continue }
+            guard Self.pipeOverride != nil || machine.direct != nil && RemoteDialer.override != nil
+                || !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) else { continue }
             let link = RemoteMachineLink(machine: machine)
             links[machine.id] = link
             link.connect()
@@ -161,9 +203,44 @@ final class RemoteMachines {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { RemoteMachines.shared.links.values.forEach { $0.wake() } } }
             },
             center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { RemoteMachines.shared.links.values.forEach { $0.sleep() } }
+                MainActor.assumeIsolated {
+                    RemoteMachines.shared.links.values.forEach { $0.sleep() }
+                    RemoteDirectCenter.shared.closeAll()
+                }
             },
         ]
+        guard !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) else { return }
+        let monitor = NWPathMonitor()
+        network = monitor
+        monitor.pathUpdateHandler = { path in
+            let now = NetworkNow(path)
+            MainActor.assumeIsolated { RemoteMachines.shared.networkChanged(to: now) }
+        }
+        monitor.start(queue: .main)
+    }
+
+    /// What of the network matters to a connection: another Wi-Fi, a cable, a VPN that came or went.
+    struct NetworkNow: Equatable, Sendable {
+        var isThere: Bool
+        var ways: [String]
+        init(isThere: Bool, ways: [String]) {
+            self.isThere = isThere
+            self.ways = ways
+        }
+        nonisolated init(_ path: NWPath) {
+            isThere = path.status == .satisfied
+            ways = path.availableInterfaces.map(\.name) + path.gateways.map { "\($0)" }
+        }
+    }
+    private var network: NWPathMonitor?
+    private var lastNetwork: NetworkNow?
+
+    func networkChanged(to now: NetworkNow) {
+        defer { lastNetwork = now }
+        // The first is only how it is.
+        guard let lastNetwork, lastNetwork != now, now.isThere else { return }
+        // Names and addresses need a moment on a new network.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { RemoteMachines.shared.links.values.forEach { $0.networkChanged() } } }
     }
 
     func changed() { NotificationCenter.default.post(name: Self.didChange, object: self) }
@@ -175,10 +252,15 @@ final class RemoteMachines {
         RemoteGuests.shared.resetForTests()
         endAll()
         links = [:]
-        loaded = nil
         successors = [:]
+        lastNetwork = nil
+        RemotePairing.shared.resetForTests()
+        RemoteNearbyFinder.shared.resetForTests()
+        RemoteDirectCenter.shared.resetForTests()
         Self.pipeOverride = nil
+        // Last: what ended above may have looked at the list, and it is read from the settings then.
         defaults.removeObject(forKey: Self.listKey)
+        loaded = nil
         follow()
     }
 }

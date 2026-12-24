@@ -1330,6 +1330,10 @@ final class AgentPaneController {
         let kind = choice.kind
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
         if let resume { chat.unsentDraft = AgentPaneDrafts.takeClosed(resume.id, kind: kind) }
+        // (Your Machines, 2026-12-23) And on the person's other machines it is the chat it was.
+        if project == nil, let resume, let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == resume.id && $0.kind == kind }) {
+            chat.savedKey = saved.wireKey
+        }
         // (Agent experience PR C) Every chat has the artifact tools, and (PR 4) a project chat the project tools: its agent gets their skills.
         AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil)
         if let project {
