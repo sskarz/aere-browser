@@ -136,7 +136,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
 /// other way (docs/features/linux-host.md).
 nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     /// `folder`: on that machine, "~/code/app". `agent`: for its coordinator (`RemoteAgent.kind`); nil: the first that is ready.
-    case add(folder: String, name: String?, agent: String?)
+    /// `icon`: the app's `ProjectIcon`, as JSON. A Mac also makes one without a folder ("").
+    case add(folder: String, name: String?, agent: String?, icon: String? = nil)
     case rename(project: UUID, name: String)
     /// The project and its chats. Its folder stays.
     case remove(project: UUID)
@@ -268,8 +269,9 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// The chats there outside projects, the newest first (`RemoteWire.noProject`). Nil: an Aere from before that.
     public var chats: [RemoteThread]?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil) {
+                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil) {
         self.about = about
+        self.chats = chats
         self.projects = projects
         self.opensPorts = opensPorts
         self.agents = agents

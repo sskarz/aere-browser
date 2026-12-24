@@ -76,10 +76,9 @@ public final class RemoteDirectLine {
         guard !isOver else { return }
         let wasOpen = secure.isOpen
         do {
-            let (answer, frames) = try secure.receive(data)
-            if let answer { socket.send(answer) }
+            if let answer = try secure.take(data) { socket.send(answer) }
             if !wasOpen, secure.isOpen { onOpen?() }
-            for frame in frames where !isOver { hear(frame) }
+            while !isOver, let frame = try secure.next() { hear(frame) }
         } catch let problem as RemoteSecureLine.Problem {
             socket.close()
             end(.problem(problem))

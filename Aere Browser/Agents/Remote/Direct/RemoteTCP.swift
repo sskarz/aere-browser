@@ -1,0 +1,266 @@
+//
+//  RemoteTCP.swift
+//  Aere Browser
+//
+//  (Your Machines, simpler, 2026-12-23) The network under a direct connection: one TCP connection as `RemoteDirectSocket`, and
+//  `RemoteDialer`, which tries every place a Mac may be at once and takes the first that really is that Mac.
+//
+
+import AereAgentKit
+import Foundation
+import Network
+
+@MainActor
+final class RemoteTCP: RemoteDirectSocket {
+    var onData: ((Data) -> Void)?
+    var onEnd: (() -> Void)?
+    private let connection: NWConnection
+    private var isOver = false
+
+    /// `connection` is started and ready, or was just accepted.
+    init(_ connection: NWConnection) { self.connection = connection }
+
+    /// A dead line is noticed by the system itself within about half a minute, also by the side that only listens.
+    nonisolated static var parameters: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 3
+        tcp.connectionDropTime = 30
+        tcp.connectionTimeout = 8
+        let parameters = NWParameters(tls: nil, tcp: tcp)
+        parameters.includePeerToPeer = false
+        // The person's own networks: never through a proxy that sees which Mac talks to which.
+        parameters.preferNoProxies = true
+        return parameters
+    }
+
+    /// After `onData` and `onEnd` are set.
+    func begin() {
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                switch state {
+                case .failed, .cancelled: self?.end()
+                default: break
+                }
+            }
+        }
+        read()
+    }
+
+    private func read() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, isComplete, error in
+            MainActor.assumeIsolated {
+                guard let self, !self.isOver else { return }
+                if let data, !data.isEmpty { self.onData?(data) }
+                if isComplete || error != nil { return self.end() }
+                if !self.isOver { self.read() }
+            }
+        }
+    }
+
+    func send(_ data: Data) {
+        guard !isOver else { return }
+        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard error != nil else { return }
+            MainActor.assumeIsolated { self?.end() }
+        })
+    }
+
+    private func end() {
+        guard !isOver else { return }
+        isOver = true
+        connection.cancel()
+        onEnd?()
+    }
+
+    func close() {
+        guard !isOver else { return }
+        isOver = true
+        let connection = connection
+        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+        // The other side may never take the rest.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { connection.cancel() }
+    }
+}
+
+/// Reaches for one Mac in every place it may be.
+@MainActor
+final class RemoteDialer {
+    /// Bonjour's own word for "macOS doesn't let this app look at the local network".
+    nonisolated static let policyDenied: DNSServiceErrorType = -65_570
+    static var seconds: TimeInterval = 10
+    /// (Tests) Instead of the network.
+    static var override: ((RemoteDirectRoute, String?) async -> Result<RemoteDirectLine, RemoteTrouble>)?
+
+    private var attempts: [Attempt] = []
+    private var troubles: [RemoteTrouble] = []
+    private var left = 0
+    private var done: ((Result<RemoteDirectLine, RemoteTrouble>) -> Void)?
+    private let sign: String?
+
+    private init(sign: String?) { self.sign = sign }
+
+    /// `sign`: only the Mac with that one will do (`RemoteDirect.sign`), wherever it answers. Nil: whichever Aere answers first.
+    static func line(to route: RemoteDirectRoute, sign: String?, bonjour: NWEndpoint? = nil) async -> Result<RemoteDirectLine, RemoteTrouble> {
+        if let override { return await override(route, sign) }
+        // Found anew on the network, whatever address it has today, then the addresses it had.
+        var places: [NWEndpoint] = []
+        if let bonjour { places.append(bonjour) } else if let sign { places.append(.service(name: sign, type: RemoteDirect.service, domain: "local.", interface: nil)) }
+        for address in route.addresses.prefix(RemoteDirect.maxAddresses) {
+            guard let port = NWEndpoint.Port(rawValue: route.port) else { continue }
+            places.append(.hostPort(host: .init(address), port: port))
+        }
+        guard !places.isEmpty else { return .failure(.unreachable) }
+        let dialer = RemoteDialer(sign: sign)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                dialer.start(places) { continuation.resume(returning: $0) }
+            }
+        } onCancel: {
+            Task { @MainActor in dialer.finish(.failure(.unreachable)) }
+        }
+    }
+
+    private func start(_ places: [NWEndpoint], done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
+        self.done = done
+        left = places.count
+        for place in places {
+            let attempt = Attempt(place, sign: sign)
+            attempts.append(attempt)
+            attempt.onDone = { [weak self, weak attempt] result in
+                guard let self, let attempt else { return }
+                switch result {
+                case .success(let line):
+                    self.attempts.removeAll { $0 === attempt }
+                    self.finish(.success(line))
+                case .failure(let why):
+                    self.troubles.append(why)
+                    self.left -= 1
+                    if self.left == 0 { self.finish(.failure(Self.best(self.troubles))) }
+                }
+            }
+            attempt.start()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.done != nil else { return }
+                self.finish(.failure(Self.best(self.troubles + self.attempts.compactMap(\.soFar))))
+            }
+        }
+    }
+
+    private func finish(_ result: Result<RemoteDirectLine, RemoteTrouble>) {
+        guard let done else {
+            if case .success(let line) = result { line.close() }
+            return
+        }
+        self.done = nil
+        attempts.forEach { $0.cancel() }
+        attempts = []
+        done(result)
+    }
+
+    /// The reason that says the most: what a Mac answered, before what the network says, before silence.
+    static func best(_ troubles: [RemoteTrouble]) -> RemoteTrouble {
+        let order: [RemoteTrouble] = [.thisMacNeedsUpdate, .hostNeedsUpdate, .nothingAnswers, .localNetworkOff, .offline]
+        return order.first(where: troubles.contains) ?? .unreachable
+    }
+
+    /// One place.
+    @MainActor
+    private final class Attempt {
+        var onDone: ((Result<RemoteDirectLine, RemoteTrouble>) -> Void)?
+        /// Why it isn't there yet.
+        private(set) var soFar: RemoteTrouble?
+        private let connection: NWConnection
+        private let sign: String?
+        private var line: RemoteDirectLine?
+
+        init(_ place: NWEndpoint, sign: String?) {
+            connection = NWConnection(to: place, using: RemoteTCP.parameters)
+            self.sign = sign
+        }
+
+        func start() {
+            connection.stateUpdateHandler = { [weak self] state in MainActor.assumeIsolated { self?.changed(state) } }
+            connection.start(queue: .main)
+        }
+
+        private func changed(_ state: NWConnection.State) {
+            switch state {
+            case .ready: meet()
+            case .waiting(let error):
+                let why = Self.trouble(error, connection.currentPath)
+                soFar = why
+                // The question whether Aere may look at the network may be on screen now, and a name on this network is still asked for.
+                // Everything else has said no.
+                if why == .nothingAnswers { fail(why) }
+            case .failed(let error): fail(Self.trouble(error, connection.currentPath))
+            default: break
+            }
+        }
+
+        private static func trouble(_ error: NWError, _ path: NWPath?) -> RemoteTrouble {
+            if path?.unsatisfiedReason == .localNetworkDenied { return .localNetworkOff }
+            switch error {
+            case .dns(let code) where code == RemoteDialer.policyDenied: return .localNetworkOff
+            case .posix(.ECONNREFUSED), .posix(.ECONNRESET): return .nothingAnswers
+            case .posix(.ENETDOWN), .posix(.ENETUNREACH): return path?.status == .satisfied ? .unreachable : .offline
+            default: return .unreachable
+            }
+        }
+
+        /// Something answers: is it Aere, and the right one?
+        private func meet() {
+            let socket = RemoteTCP(connection), line = RemoteDirectLine(.dials, socket: socket)
+            self.line = line
+            line.onEnd = { [weak self] end in
+                let trouble: RemoteTrouble = switch end {
+                case .problem(.otherVersion(let theirs)): theirs > RemoteSecureLine.spoken ? .thisMacNeedsUpdate : .hostNeedsUpdate
+                case .problem, .closed: .nothingAnswers
+                }
+                self?.fail(trouble)
+            }
+            line.onOpen = { [weak self, weak line] in
+                guard let self, let line else { return }
+                guard let sign = self.sign else { return self.win() }
+                line.say(.areYou(sign: sign))
+            }
+            line.onWord = { [weak self] word in
+                guard case .itsMe(let isIt) = word else { return }
+                // Another Mac has that address now.
+                if isIt { self?.win() } else { self?.fail(.unreachable) }
+            }
+            line.start()
+            socket.begin()
+        }
+
+        private func win() {
+            guard let line, let onDone else { return }
+            self.onDone = nil
+            line.onOpen = nil
+            line.onWord = nil
+            line.onEnd = nil
+            self.line = nil
+            onDone(.success(line))
+        }
+
+        private func fail(_ why: RemoteTrouble) {
+            guard let onDone else { return }
+            self.onDone = nil
+            cancel()
+            onDone(.failure(why))
+        }
+
+        func cancel() {
+            onDone = nil
+            connection.stateUpdateHandler = nil
+            if let line { line.close() }
+            line = nil
+            connection.cancel()
+        }
+    }
+}

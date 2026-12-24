@@ -65,6 +65,8 @@ nonisolated public enum RemoteRefusal: String, Codable, Equatable, Sendable {
     case wrongProof
     /// (Direct connection) It doesn't know the device, and its Your Machines page isn't open, so nobody is asked.
     case notLooking
+    /// (Direct connection) Nobody answered the question there in time.
+    case unanswered
 }
 
 /// `aere devices allow`, between the helper and the Aere on the same Mac: who asks, what the person typed, what came of it.

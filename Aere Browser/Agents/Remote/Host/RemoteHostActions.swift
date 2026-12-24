@@ -48,11 +48,12 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
-        // Not offered by a Mac (`RemoteProjects.agents`): its projects are made at the Mac.
-        case .project: return "That is done on \(RemoteMac.name) itself."
+        case .project(_, let change): return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.change(change)
+        case .newChat(_, let chat, let folder, let agent, let text):
+            return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
-        case .watch, .unwatch, .seen, .port, .offersBrowser, .browseWaits, .browsed, .ping: return nil
+        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .ping: return nil
         }
     }
 
@@ -76,6 +77,13 @@ enum RemoteHostActions {
         guard !text.isEmpty else { return nil }
         guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
         await ProjectChatStore.waitUntilLoaded()
+        if projectID == RemoteWire.noProject {
+            switch key.flatMap(RemoteHostChats.find) {
+            case .live(let chat) where chat.projectSpaceID == nil: return write(text, to: chat)
+            case .asleep(let saved): return await RemoteHostProjects.wake(saved, for: text)
+            default: return gone
+            }
+        }
         guard let project = AereProjects.project(projectID), !project.isArchived else { return "This project is archived, or was removed." }
         guard let key else { return await writeToCoordinator(text, of: project) }
         switch RemoteHostChats.find(key) {
@@ -85,7 +93,7 @@ enum RemoteHostActions {
         case .saved(let record):
             guard record.projectID == projectID else { return gone }
             return await wake(record, for: text)
-        case nil: return gone
+        case .asleep, nil: return gone
         }
     }
 
@@ -138,18 +146,19 @@ enum RemoteHostActions {
         return pane.startChat(picked, workplace: place, project: start, shows: false) == nil ? full : nil
     }
 
-    private static let noWindow = "Aere has no window open on that Mac."
-    private static let full = "The window there has all the chats it can hold. Close one on that Mac."
+    static let noWindow = "Aere has no window open on that Mac."
+    static let full = "The window there has all the chats it can hold. Close one on that Mac."
 
     /// The window a chat of `project` starts in: where the project's other chats are, else one of its profile, else any.
     /// With no window open one is opened (the person asked for this from afar).
-    private static func pane(for project: UUID) -> AgentPaneController? {
+    /// Nil: for a chat outside projects.
+    static func pane(for project: UUID?) -> AgentPaneController? {
         let app = AereAppController.shared
         let panes = app.browserControllers.filter { !$0.isIncognito && $0.window != nil }.map(\.agentPaneController)
-        let profile = AereProjects.project(project)?.profileID
+        let profile = project.flatMap(AereProjects.project)?.profileID ?? app.currentBrowser?.currentSpace.profileID
         let hasRoom = panes.filter { $0.chats.count < AgentPaneController.maxChats }
         for list in [hasRoom, panes] {
-            if let found = list.first(where: { $0.chats.contains { $0.projectSpaceID == project } })
+            if let found = list.first(where: { project != nil && $0.chats.contains { $0.projectSpaceID == project } })
                 ?? list.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? list.first { return found }
         }
         return app.openBrowserWindow()?.agentPaneController

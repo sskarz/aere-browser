@@ -191,7 +191,7 @@ nonisolated public enum RemoteSSH {
 
 // MARK: - Why it didn't work
 
-nonisolated public enum RemoteTrouble: Equatable, Sendable {
+nonisolated public enum RemoteTrouble: Error, Equatable, Sendable {
     /// No answer: asleep, off, or on another network.
     case unreachable
     /// No machine has that name.
@@ -218,6 +218,8 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
     case sharingOff
     case agentsOff
     case denied
+    /// (Direct connection) Nobody pressed Allow in time.
+    case unanswered
     case tryLater
     case removed
     /// (Direct connection) Its Your Machines page has to be open to connect a new Mac.
@@ -254,6 +256,7 @@ nonisolated public enum RemoteTrouble: Equatable, Sendable {
         case .deviceIsOlder: .thisMacNeedsUpdate
         case .notOpen: .aereNotOpen
         case .notLooking: .notLooking
+        case .unanswered: .unanswered
         case .notForAgents, .wrongProof: .other(nil)
         }
     }

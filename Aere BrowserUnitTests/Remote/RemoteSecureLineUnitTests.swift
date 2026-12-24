@@ -114,6 +114,18 @@ final class RemoteSecureLineUnitTests: XCTestCase {
         XCTAssertEqual(problem { _ = try b.receive(Data([0xFF, 0xFF, 0xFF, 0xFF])) }, .tooLong)
     }
 
+    /// "Welcome" and a long list right after it come in one piece.
+    func testAFrameCanMakeTheLineTrustedForTheNext() throws {
+        var (a, b) = try pair()
+        let long = Frame(.asks, .line, Data(count: Line.strangerBytes * 2))
+        _ = try b.take(XCTUnwrap(a.seal(text("welcome"))) + XCTUnwrap(a.seal(long)) + XCTUnwrap(a.seal(text("after"))))
+        XCTAssertEqual(try b.next(), text("welcome"))
+        b.isTrusted = true
+        XCTAssertEqual(try b.next(), long)
+        XCTAssertEqual(try b.next(), text("after"))
+        XCTAssertNil(try b.next())
+    }
+
     // MARK: Two uses of one line
 
     @MainActor private final class Wire: RemoteDirectSocket {

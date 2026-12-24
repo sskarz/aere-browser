@@ -151,14 +151,16 @@ extension BrowserWindowController {
     private func machinePressed(_ id: UUID) {
         guard let machine = RemoteMachines.shared.machine(id), let link = RemoteMachines.shared.link(id) else { return }
         guard case .trouble(let trouble) = link.state else { return RemoteSettings.open() }
-        helpMachine(id, RemoteTroubleText(trouble, name: machine.name, usesOwnKey: machine.ownKey != nil, isLinux: machine.isLinux == true).help)
+        // Without a button it comes back by itself: trying now does no harm.
+        helpMachine(id, RemoteTroubleText(trouble, machine: machine).help ?? .tryAgain)
     }
 
     private func helpMachine(_ id: UUID, _ help: RemoteTroubleText.Help) {
         switch help {
-        case .tryAgain: RemoteMachines.shared.link(id)?.connect()
+        case .tryAgain, .askAgain: RemoteMachines.shared.link(id)?.connect()
         case .guide: RemoteJoinGuide.show(in: window, again: RemoteMachines.shared.machine(id))
         case .open(let url): openTab(url: url, inBackground: false)
+        case .connect, .update, .localNetwork, .tailscale: RemoteSettings.help(help, in: window)
         }
     }
 

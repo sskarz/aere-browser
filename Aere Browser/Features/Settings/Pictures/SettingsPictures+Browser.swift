@@ -14,6 +14,7 @@ extension PictureKit {
         let length: TimeInterval = switch tutorial {
         case .tabSleep: 6.5
         case .agentTab: 7
+        case .yourMachines: 9
         case .reduceMotion, .smoothScrolling: 4
         default: 6
         }
@@ -48,6 +49,7 @@ extension PictureKit {
         case .developerBar: developerBar()
         case .spotlight: spotlight()
         case .handoff: handoff()
+        case .yourMachines: yourMachines()
         case .reduceMotion: lessMotion()
         case .smoothScrolling: smoothScrolling()
         case .cueTips: cueTips(isAsleep: AereSettings.shared.tipsMode == .off)

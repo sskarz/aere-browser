@@ -28,6 +28,7 @@
 //
 
 import AereAgentKit
+import CryptoKit
 import Foundation
 
 /// One row of the transcript.
@@ -147,6 +148,18 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     /// (PR 3 review) The profile it belongs to: the Agents side lists only its window profile's chats (records from
     /// before have none and are not listed there).
     var profileID: UUID?
+    /// (Your Machines, 2026-12-23) What it is called on the person's other machines, which keep showing it when it is opened again.
+    var key: UUID?
+
+    /// One from before has a key made of its session.
+    var wireKey: UUID {
+        if let key { return key }
+        var bytes = Array(SHA256.hash(data: Data("\(kind.rawValue) \(sessionID)".utf8)).prefix(16))
+        bytes[6] = bytes[6] & 0x0F | 0x80
+        bytes[8] = bytes[8] & 0x3F | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+                           bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
 
     init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
         self.kind = kind
@@ -2006,6 +2019,7 @@ final class AgentPaneChat {
                 var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: title)
                 last.spaceID = projectSpaceID
                 last.profileID = profileID
+                last.key = projectKey
                 if reopened, !isSetAside { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.

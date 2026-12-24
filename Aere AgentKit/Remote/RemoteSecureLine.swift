@@ -68,7 +68,8 @@ nonisolated public struct RemoteSecureLine: Sendable {
         case tooLong
     }
 
-    static let version: UInt8 = 1
+    /// The line's own version, apart from `RemoteWire.version`: how the keys are made and what a frame looks like.
+    public static let spoken: UInt8 = 1
     private static let magic = Data("AEREDIRECT".utf8)
     private static let openingBytes = magic.count + 1 + 32
     private static let tagBytes = 16
@@ -79,7 +80,9 @@ nonisolated public struct RemoteSecureLine: Sendable {
     private let own = Curve25519.KeyAgreement.PrivateKey()
     private var keys: (send: SymmetricKey, receive: SymmetricKey)?
     private var sent: UInt64 = 0, received: UInt64 = 0
+    /// Starts at index 0 always. The frames before `at` were read.
     private var buffer = Data()
+    private var at = 0
     private var problem: Problem?
     /// The other side is known by now: whole chats may come.
     public var isTrusted = false
@@ -91,22 +94,46 @@ nonisolated public struct RemoteSecureLine: Sendable {
     public var isOpen: Bool { keys != nil && problem == nil }
 
     /// The one that dials sends this first.
-    public var opening: Data { Self.magic + [Self.version] + own.publicKey.rawRepresentation }
+    public var opening: Data { Self.magic + [Self.spoken] + own.publicKey.rawRepresentation }
 
-    /// What came in. `answer`: to be sent at once. After a problem nothing more is read or sealed.
-    public mutating func receive(_ data: Data) throws -> (answer: Data?, frames: [Frame]) {
-        if let problem { throw problem }
-        buffer.append(data)
-        do {
-            var answer: Data?
-            if keys == nil {
-                guard try agree() else { return (nil, []) }
-                if side == .listens { answer = opening }
+    /// What came in, and all the frames in it. `answer`: to be sent at once.
+    mutating func receive(_ data: Data) throws -> (answer: Data?, frames: [Frame]) {
+        let answer = try take(data)
+        var frames: [Frame] = []
+        while let frame = try next() { frames.append(frame) }
+        return (answer, frames)
+    }
+
+    /// What came in. The answer is to be sent at once, before the frames are read with `next()`. After a problem nothing more is read
+    /// or sealed.
+    public mutating func take(_ data: Data) throws -> Data? {
+        try noting { line in
+            line.buffer.append(data)
+            guard line.keys == nil, try line.agree() else { return nil }
+            return line.side == .listens ? line.opening : nil
+        }
+    }
+
+    /// The next frame, one at a time: what one of them says may make the line trusted for the one after it. Nil: not all of it is here.
+    public mutating func next() throws -> Frame? {
+        try noting { line in
+            while true {
+                switch try line.read() {
+                case .none: return nil
+                // A channel or a kind this version doesn't know is from a newer Aere: skipped, as everywhere on this wire.
+                case .some(nil): continue
+                case .some(let frame): return frame
+                }
             }
-            return (answer, try frames())
-        } catch let found as Problem {
+        }
+    }
+
+    private mutating func noting<T>(_ work: (inout Self) throws -> T) throws -> T {
+        if let problem { throw problem }
+        do { return try work(&self) } catch let found as Problem {
             problem = found
             buffer = Data()
+            at = 0
             throw found
         }
     }
@@ -129,8 +156,8 @@ nonisolated public struct RemoteSecureLine: Sendable {
         let start = buffer.prefix(Self.magic.count)
         guard start == Self.magic.prefix(start.count) else { throw Problem.notAere }
         if buffer.count > Self.magic.count {
-            let theirs = buffer[buffer.startIndex + Self.magic.count]
-            guard theirs == Self.version else { throw Problem.otherVersion(theirs) }
+            let theirs = buffer[Self.magic.count]
+            guard theirs == Self.spoken else { throw Problem.otherVersion(theirs) }
         }
         guard buffer.count >= Self.openingBytes else { return false }
         let theirs = Data(buffer.prefix(Self.openingBytes))
@@ -150,29 +177,37 @@ nonisolated public struct RemoteSecureLine: Sendable {
 
     // MARK: Frames
 
-    private mutating func frames() throws -> [Frame] {
-        guard let keys else { return [] }
-        var found: [Frame] = []
-        var at = buffer.startIndex
-        while buffer.endIndex - at >= 4 {
-            let head = Data(buffer[at..<at + 4])
-            let count = head.reduce(0) { $0 << 8 | Int($1) }
-            guard count >= Self.tagBytes + 2 else { throw Problem.broken }
-            guard count <= (isTrusted ? RemoteWire.maxLineBytes + 2 : Self.strangerBytes) + Self.tagBytes else { throw Problem.tooLong }
-            guard buffer.endIndex - at >= 4 + count else { break }
-            let from = at + 4, end = from + count
-            guard let nonce = Self.nonce(received),
-                  let box = try? ChaChaPoly.SealedBox(nonce: nonce, ciphertext: buffer[from..<end - Self.tagBytes], tag: buffer[end - Self.tagBytes..<end]),
-                  let plain = try? ChaChaPoly.open(box, using: keys.receive, authenticating: head) else { throw Problem.broken }
-            received += 1
-            at = end
-            // A channel or a kind this version doesn't know is from a newer Aere: skipped, as everywhere on this wire.
-            if let channel = Channel(rawValue: plain[plain.startIndex]), let kind = Kind(rawValue: plain[plain.startIndex + 1]) {
-                found.append(Frame(channel, kind, Data(plain.dropFirst(2))))
-            }
+    /// Outer nil: not all of it is here yet. Inner nil: nothing this version knows.
+    private mutating func read() throws -> Frame?? {
+        guard let keys else { return .none }
+        guard buffer.count - at >= 4 else {
+            shorten(always: true)
+            return .none
         }
-        if at > buffer.startIndex { buffer = Data(buffer[at...]) }
-        return found
+        let head = Data(buffer[at..<at + 4])
+        let count = head.reduce(0) { $0 << 8 | Int($1) }
+        guard count >= Self.tagBytes + 2 else { throw Problem.broken }
+        guard count <= (isTrusted ? RemoteWire.maxLineBytes + 2 : Self.strangerBytes) + Self.tagBytes else { throw Problem.tooLong }
+        guard buffer.count - at >= 4 + count else {
+            shorten(always: true)
+            return .none
+        }
+        let from = at + 4, end = from + count
+        guard let nonce = Self.nonce(received),
+              let box = try? ChaChaPoly.SealedBox(nonce: nonce, ciphertext: buffer[from..<end - Self.tagBytes], tag: buffer[end - Self.tagBytes..<end]),
+              let plain = try? ChaChaPoly.open(box, using: keys.receive, authenticating: head) else { throw Problem.broken }
+        received += 1
+        at = end
+        shorten(always: false)
+        guard let channel = Channel(rawValue: plain[plain.startIndex]), let kind = Kind(rawValue: plain[plain.startIndex + 1]) else { return .some(nil) }
+        return Frame(channel, kind, Data(plain.dropFirst(2)))
+    }
+
+    /// Lets go of what was read. Not after every small frame: the rest would be copied each time.
+    private mutating func shorten(always: Bool) {
+        guard at > 0, always || at == buffer.count || at > 1024 * 1024 else { return }
+        buffer = Data(buffer.dropFirst(at))
+        at = 0
     }
 
     private static func length(_ count: Int) -> Data { withUnsafeBytes(of: UInt32(count).bigEndian) { Data($0) } }

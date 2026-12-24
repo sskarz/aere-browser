@@ -362,7 +362,7 @@ final class RemoteBannerView: FlippedDrawnView {
         case .waiting(let code): text = "\(name) asks its person to allow this Mac. Both show \(code)."
         case .connecting(let isAgain): text = (isAgain ? "Connecting to \(name) again\u{2026}" : "Connecting to \(name)\u{2026}") + since
         case .trouble(let trouble):
-            let words = RemoteTroubleText(trouble, name: name, usesOwnKey: machine?.ownKey != nil, isLinux: machine?.isLinux == true)
+            let words = machine.map { RemoteTroubleText(trouble, machine: $0) } ?? RemoteTroubleText(trouble, name: name, usesOwnKey: false)
             // Agents work inside Aere: none of them goes on where it isn't open.
             let mayStillWork = trouble.triesAgain && trouble != .aereNotOpen
             text = words.title + "." + since + (since.isEmpty ? " " + words.detail : mayStillWork ? " Its agents may still be working." : " " + words.detail)
