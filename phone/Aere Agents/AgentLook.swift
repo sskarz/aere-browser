@@ -55,6 +55,56 @@ struct ProjectMark: View {
     }
 }
 
+/// A page with a box to write in, above buttons that stay. iOS brings only the line with the cursor into sight, and the next one then
+/// goes in behind the buttons: `keptInSight` brings the whole box.
+struct WritingPage<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollViewReader { page in
+            ScrollView { content }
+                .environment(\.writingPage, WritingPlace(height: height, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
+                // Without what the keyboard and the buttons take: they are safe area, which this ends at.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+    }
+}
+
+struct WritingPlace {
+    static let box = "box"
+    var height: CGFloat = 0
+    var show: () -> Void = {}
+}
+
+extension EnvironmentValues { @Entry var writingPage = WritingPlace() }
+
+extension View {
+    /// The one box of a `WritingPage`.
+    func keptInSight(while isWriting: Bool) -> some View { modifier(KeptInSight(isWriting: isWriting)) }
+}
+
+private struct KeptInSight: ViewModifier {
+    let isWriting: Bool
+    @Environment(\.writingPage) private var page
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.id(WritingPlace.box)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
+                height = new
+                // It grows with what is written, which is at its end.
+                if isWriting, new > old { page.show() }
+            }
+            .onChange(of: isWriting) { showWhole() }
+            // The keyboard came.
+            .onChange(of: page.height) { showWhole() }
+    }
+
+    /// One that is higher than the page can't be seen whole: then iOS's own way is better, which shows where the cursor is.
+    private func showWhole() { if isWriting, height <= page.height { page.show() } }
+}
+
 /// Nothing to show, and why.
 struct GoneView: View {
     let text: String

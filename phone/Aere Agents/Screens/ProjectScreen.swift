@@ -55,15 +55,17 @@ struct StopButton: View {
             Button("Stop") { isAsking = true }
                 .disabled(isSending || !link.isOn)
                 .confirmationDialog("Stop what it is doing?", isPresented: $isAsking, titleVisibility: .visible) {
-                    Button("Stop", role: .destructive) {
+                    Button("Stop") {
                         isSending = true
                         Task {
                             problem = await link.press { .stop(id: $0, chat: chat) }
                             isSending = false
                         }
                     }
-                } message: { Text("It keeps what it did so far. You can write to it again.") }
+                } message: { Text("It keeps what it did so far. You can write to it again.").foregroundStyle(Color.ink) }
                 .alert("It may still be running", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(problem ?? "") }
+                // (Red on iOS's grey can hardly be read, and nothing is lost by it.)
+                .tint(.ink)
         }
     }
 }

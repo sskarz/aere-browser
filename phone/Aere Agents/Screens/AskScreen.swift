@@ -79,7 +79,7 @@ struct AskScreen: View {
                 if let question = shown.question {
                     QuestionView(question: question, options: shown.options, who: who, goesOn: shown.holdsTurn == false, isOff: isOff,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
-                                 answer: { option, words in answer(option, words, "It goes on with your answer.") },
+                                 answer: { option, words in answer(option, words, option == AgentChatQuestion.skipID ? "It goes on without your answer." : "It goes on with your answer.") },
                                  move: { back in send("", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                         .id(shown.id)
                 } else {
@@ -247,6 +247,8 @@ private struct QuestionView: View {
     let move: (_ back: Bool) -> Void
     @State private var picked: Set<Int> = []
     @State private var words = ""
+    @FocusState private var isWriting: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.
@@ -260,7 +262,7 @@ private struct QuestionView: View {
     }
 
     var body: some View {
-        ScrollView {
+        WritingPage {
             VStack(alignment: .leading, spacing: 13) {
                 if let position = question.position { Text("Question \(position.index + 1) of \(position.count)").font(.small).soft() }
                 Text(verbatim: question.text).font(question.text.count < 90 ? .display : .title3.bold()).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
@@ -271,11 +273,16 @@ private struct QuestionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if !question.options.isEmpty { Text("Or say it your way").font(.subheadline).soft() }
                         Group {
-                            if question.isSecret { SecureField("Your answer", text: typed) } else { TextField("Your answer", text: typed, axis: .vertical).lineLimit(3...8) }
+                            let hint = Text("Your answer").foregroundStyle(Color.inkSoft)
+                            if question.isSecret { SecureField("Your answer", text: typed, prompt: hint) } else {
+                                TextField("Your answer", text: typed, prompt: hint, axis: .vertical).lineLimit((textSize.isAccessibilitySize ? 1 : 3)...8)
+                            }
                         }
+                        .focused($isWriting)
                         .padding(13)
                         .opacity(wordsCount ? 1 : 0.45)
                         .paperCard(corner: 14)
+                        .keptInSight(while: isWriting)
                     }
                     .padding(.top, 4)
                 }

@@ -103,12 +103,13 @@ private struct Caption: View {
 private struct NeedRow: View {
     let need: PhoneNeed
     let isShown: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 12) {
             ProjectMark(stored: need.project.icon, side: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text([need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", ")).fontWeight(.semibold).lineLimit(1)
+                Text([need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", ")).fontWeight(.semibold).lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                 Text(need.thread.line.isEmpty ? need.project.name : need.thread.line).font(.subheadline).soft().lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -207,14 +208,22 @@ private struct ProjectRow: View {
     let project: RemoteProject
     let isFresh: Bool
     let isShown: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        // Large letters: what it does goes below its name, both whole.
+        let isLarge = textSize.isAccessibilitySize
+        let words = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 12))
         HStack(spacing: 12) {
             ProjectMark(stored: project.icon, side: 28)
-            Text(project.name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(project.shortLine).font(.subheadline).foregroundStyle(isFresh && project.shortLine == "needs you" ? Color.signal : .inkSoft).lineLimit(1)
+            words {
+                Text(project.name).fontWeight(.semibold).lineLimit(isLarge ? 2 : 1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(project.shortLine).font(.subheadline).foregroundStyle(isFresh && project.shortLine == "needs you" ? Color.signal : .inkSoft).lineLimit(isLarge ? 2 : 1)
+            }
         }
+        .multilineTextAlignment(.leading)
         .padding(.horizontal, 12)
+        .padding(.vertical, isLarge ? 6 : 0)
         .frame(minHeight: 46)
         .background { if isShown { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }
         .contentShape(.rect)
@@ -223,12 +232,16 @@ private struct ProjectRow: View {
 
 private struct DemoNote: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             Text("You\u{2019}re looking around with a pretend Mac. Nothing here leaves your iPhone.").font(.footnote).soft().frame(maxWidth: .infinity, alignment: .leading)
             Button("Connect Your Mac") { AgentsFirstRun.shared.connect(app) }.buttonStyle(.inkSmall)
         }
+        // Not at the largest sizes: the list below it is what people came for.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .padding(.horizontal, 12)
         .padding(.top, 8)
     }

@@ -11,57 +11,77 @@ import Foundation
 import SwiftUI
 
 struct WriteScreen: View {
-    @State var to: ProjectID?
+    /// Nil: the person picks it, or picked it before.
+    var to: ProjectID?
+    @State private var isLeaving = false
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    private var isEmpty: Bool { app.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
     var body: some View {
         @Bindable var app = app
         NavigationStack {
-            ScrollView {
+            WritingPage {
                 VStack(alignment: .leading, spacing: 15) {
                     ForEach(app.shown.links.filter { !$0.projects.isEmpty }) { link in
                         Text(app.shown.links.count > 1 ? "On \(link.name)" : "Which project?").font(.small).soft()
                         FlowRow(spacing: 8) {
                             ForEach(link.projects) { project in
                                 let id = ProjectID(mac: link.id, project: project.id)
-                                Button { to = id } label: {
+                                Button { app.message.to = id } label: {
                                     HStack(spacing: 8) { ProjectMark(stored: project.icon, side: 24); Text(project.name).font(.subheadline.bold()) }
-                                        .padding(.horizontal, 11).frame(minHeight: 44).paperCard(to == id ? .ink : nil, corner: 14).contentShape(.rect)
+                                        .padding(.horizontal, 11).frame(minHeight: 44).paperCard(app.message.to == id ? .ink : nil, corner: 14).contentShape(.rect)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityAddTraits(to == id ? .isSelected : [])
+                                .accessibilityAddTraits(app.message.to == id ? .isSelected : [])
                             }
                         }
                     }
-                    TextField("What should they work on? The microphone on your keyboard works here too.", text: $app.message, axis: .vertical)
-                        .lineLimit(7...20).padding(15).paperCard().focused($isWriting)
+                    TextField(Self.hint, text: $app.message.text, prompt: Text(Self.hint).foregroundStyle(Color.inkSoft), axis: .vertical)
+                        .lineLimit(7...20).padding(15).paperCard().focused($isWriting).keptInSight(while: isWriting)
                     Text("Agents keep working on the Mac after you lock your phone.").font(.subheadline).soft()
                 }
                 .padding(18)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { Button("Send", action: send).buttonStyle(.inkPrimary).disabled(to == nil || isEmpty) } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { Button("Send", action: send).buttonStyle(.inkPrimary).disabled(app.message.to == nil || app.message.isEmpty) } }
             .onPaper()
             .navigationTitle("New Message")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { app.message = ""; dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if app.message.isEmpty { leave(keeping: false) } else { isLeaving = true } }.tint(.signal)
+                        .confirmationDialog("Keep what you wrote?", isPresented: $isLeaving, titleVisibility: .visible) {
+                            Button("Keep It") { leave(keeping: true) }
+                            Button("Delete It", role: .destructive) { leave(keeping: false) }
+                        } message: { Text("It will be here the next time you press New Message.").foregroundStyle(Color.ink) }
+                        // The question's own buttons: red on iOS's grey can hardly be read.
+                        .tint(.ink)
+                }
+            }
         }
-        .interactiveDismissDisabled(!isEmpty)
+        .interactiveDismissDisabled(!app.message.isEmpty)
         .onAppear {
+            app.bringMessageBack()
+            if let to { app.message.to = to }
             // The only one there is needs no choice.
             let all = app.shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } }
-            if to == nil, all.count == 1 { to = all.first }
+            if let picked = app.message.to, !all.contains(picked) { app.message.to = nil }
+            if app.message.to == nil, all.count == 1 { app.message.to = all.first }
             isWriting = true
         }
     }
 
+    private static let hint = "What should they work on? The microphone on your keyboard works here too."
+
+    private func leave(keeping: Bool) {
+        if !keeping { app.message = NewMessage() }
+        dismiss()
+    }
+
     private func send() {
-        guard let to, let link = app.shown[to.mac] else { return }
-        link.send(app.message, project: to.project, chat: link.project(to.project)?.coordinator?.id)
-        app.message = ""
+        guard let to = app.message.to, let link = app.shown[to.mac] else { return }
+        link.send(app.message.text, project: to.project, chat: link.project(to.project)?.coordinator?.id)
+        app.message = NewMessage()
         app.path = [.project(mac: to.mac, to.project)]
         dismiss()
     }

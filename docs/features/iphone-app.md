@@ -100,6 +100,8 @@ And in the app:
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are
   kept for as long as the question may come back, but never in the file, and none that must not be seen again (`hidesAnswer`).
+  New Message isn't any one Mac's: what is written there is kept by the app (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
+  What is written to the pretend Mac is kept nowhere.
 - **Addresses change.** After each start the Mac says where it is now (`RemoteProjects.addresses`), so Tailscale turned on later, or another
   network, needs no new setup. A Mac without Tailscale just then doesn't take its Tailscale names away.
 - **What is wrong is said by its cause** (`PhoneTroubleText`): no network, iOS's Local Network switch off for this app, Remote Login probably off

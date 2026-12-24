@@ -115,9 +115,10 @@ struct FloatingBar<Content: View>: View {
 /// A symbol in it.
 struct BarMark: View {
     let symbol: String
+    var height = Floating.height
     @Environment(\.isEnabled) private var isEnabled
     var body: some View {
-        Image(systemName: symbol).font(.body.weight(.bold)).foregroundStyle(Color.ink).opacity(isEnabled ? 1 : 0.35).frame(width: 48, height: Floating.height).contentShape(.rect)
+        Image(systemName: symbol).font(.body.weight(.bold)).foregroundStyle(Color.ink).opacity(isEnabled ? 1 : 0.35).frame(width: 48, height: height).contentShape(.rect)
     }
 }
 
@@ -196,9 +197,11 @@ struct TitleLine<Trailing: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            trailing.buttonStyle(.word)
+            trailing.buttonStyle(.word).lineLimit(1).fixedSize()
         }
         .font(.subheadline)
+        // As iOS's own title bars: it stays one line, and the page below has the room.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 20)
         .padding(row?.isLeading == true ? .leading : .trailing, max(0, (row?.taken ?? 0) - 12))
         .frame(minHeight: Self.height)
@@ -211,10 +214,11 @@ struct TitleLine<Trailing: View>: View {
 
 /// Back, in the bar at the bottom.
 struct BackMark: View {
+    var height = Floating.height
     @Environment(\.hidesBack) private var hidesBack
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        if !hidesBack { Button { dismiss() } label: { BarMark(symbol: "chevron.left") }.buttonStyle(.plain).accessibilityLabel("Back") }
+        if !hidesBack { Button { dismiss() } label: { BarMark(symbol: "chevron.left", height: height) }.buttonStyle(.plain).accessibilityLabel("Back") }
     }
 }
 

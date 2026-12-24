@@ -153,20 +153,23 @@ private struct WriteBox: View {
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.hidesBack) private var hidesBack
+    /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
+    @ScaledMetric(relativeTo: .body) private var line = 22.0
+    private var tall: CGFloat { max(Floating.height, line + 22) }
 
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         FloatingBar(isWriting: isWriting) {
-            BackMark()
-            TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
+            BackMark(height: tall)
+            TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
             Button {
                 send(draft)
                 draft = ""
             } label: {
-                if isEmpty { BarMark(symbol: "arrow.up") } else {
-                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle).frame(width: 48, height: Floating.height).contentShape(.rect)
+                if isEmpty { BarMark(symbol: "arrow.up", height: tall) } else {
+                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle).frame(width: 48, height: tall).contentShape(.rect)
                 }
             }
             .buttonStyle(.plain)
