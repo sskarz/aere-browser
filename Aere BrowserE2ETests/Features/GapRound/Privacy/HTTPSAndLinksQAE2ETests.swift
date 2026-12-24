@@ -381,31 +381,32 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             raws.append(hang)
             upgrade(to: hang.port)
             let httpRequestsBefore = fixtureServer.requestCount(matchingPath: "/qa/article")
-            let tab = try await typeAddress("\(http)/qa/article?id=33", newTab: true, in: browser)
-            let attempting = await waitUntil(timeout: 5) { self.navigation(of: tab).upgradeAttempts == 1 && hang.acceptedConnections > 0 }
-            XCTAssertTrue(attempting)
-            tab.stopLoading()
-            try? await Task.sleep(for: .milliseconds(1800))
-            XCTAssertFalse(tab.state.isLoading, navigation(of: tab).events.joined(separator: " | "))
-            XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, navigation(of: tab).events.joined(separator: " | "))
-            XCTAssertNil(tab.state.navigationFailure)
-            XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), httpRequestsBefore)
-            XCTAssertEqual(HTTPSUpgradePolicy.fallbackHosts(profileID: tab.profile.id), [])
-
-            // The same at other moments: before the https load is decided, before it starts, and after.
-            var stopped: [(delay: Int, tab: WebKitTab)] = []
-            for delay in [0, 2, 5, 10, 20, 50] {
-                let tab = try await typeAddress("\(http)/qa/article?id=\(340 + delay)\(delay == 5 ? "#part" : "")", newTab: true, in: browser)
-                let started = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) { self.navigation(of: tab).upgradeAttempts == 1 }
-                XCTAssertTrue(started, "\(delay) ms")
-                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+            // When to stop: as soon as the https load is asked for, once the server has a connection (WebKit connects before
+            // the load starts, so this is mostly in between, where it loses a stop), and once the load has started.
+            enum Moment { case attempt, connection, start }
+            var stopped: [(moment: String, tab: WebKitTab)] = []
+            for (index, moment) in [Moment.connection, .attempt, .connection, .connection, .connection, .start].enumerated() {
+                let connections = hang.acceptedConnections
+                let tab = try await typeAddress("\(http)/qa/article?id=\(330 + index)\(index == 3 ? "#part" : "")", newTab: true, in: browser)
+                let isThere = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) {
+                    guard self.navigation(of: tab).upgradeAttempts == 1 else { return false }
+                    return switch moment {
+                    case .attempt: true
+                    case .connection: hang.acceptedConnections > connections
+                    case .start: self.navigation(of: tab).events.last == "start"
+                    }
+                }
+                XCTAssertTrue(isThere, "\(index) \(moment): " + navigation(of: tab).events.joined(separator: " | "))
                 tab.stopLoading()
-                stopped.append((delay, try XCTUnwrap(tab as? WebKitTab)))
+                stopped.append(("\(index) \(moment)", try XCTUnwrap(tab as? WebKitTab)))
             }
             try? await Task.sleep(for: .milliseconds(1800))
-            for (delay, tab) in stopped {
-                XCTAssertFalse(tab.state.isLoading, "Stopped after \(delay) ms: " + navigation(of: tab).events.joined(separator: " | "))
-                XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, "\(delay) ms")
+            for (moment, tab) in stopped {
+                let events = "\(moment): " + navigation(of: tab).events.joined(separator: " | ")
+                XCTAssertFalse(tab.state.isLoading, events)
+                XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, events)
+                XCTAssertNil(tab.state.navigationFailure, events)
+                XCTAssertEqual(HTTPSUpgradePolicy.fallbackHosts(profileID: tab.profile.id), [])
             }
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), httpRequestsBefore)
 

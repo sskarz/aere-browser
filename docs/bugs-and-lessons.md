@@ -6466,7 +6466,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Root Cause:** The second half of #96, read in WebKit's source. After Aere allows a load, WebKit first asks its network process (`addAllowedFirstPartyForCookies`), or starts another web process, and only then tells the page's process. A `stopLoading()` in between drops the waiting check; the answer that follows is ignored, and nothing takes back "loading". The test hit it because WebKit connects to the server before that, so "the server has a connection" didn't mean that the load had begun.
 - **Files / Symbols:** `WebKitTab.stopLoading`, `allowedLoadWaitsSince`, `didStartProvisionalNavigation`, `forgetStopIfNothingLoads`.
 - **Fix / Mitigation:** A stop in that moment waits for the start and stops the load there. If no start comes within 2 s, WebKit is told to stop then. The end of the page before no longer makes Aere forget a stop. Known limit, as before: a stop while a redirect to another site changes the web process can still be lost, and no callback marks that moment. Lesson: a test that fails now and then can be right about the app; compare the logs of a passing and a failing run before listing it.
-- **Verification:** The same test, now also stopping 0, 2, 5, 10, 20 and 50 ms after the attempt began.
+- **Verification:** The same test, now stopping six tabs: when the https load is asked for, when the server has a connection and when the load has started. With the old stop it failed in all of 11 runs.
 
 ### 2382. Reload did nothing in a new tab whose first page was stopped (2026-12-23)
 - **Area:** Reload (⌘R), Stop
