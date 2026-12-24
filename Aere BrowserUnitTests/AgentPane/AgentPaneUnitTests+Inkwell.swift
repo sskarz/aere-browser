@@ -385,7 +385,7 @@ extension AgentPaneUnitTests {
         /// Only the model's name may be cut, and never under 64 pt.
         func assertWhole(_ width: CGFloat, _ message: String) {
             for pill in pills where !pill.isHidden {
-                let natural = pill.width(short: pill.isShort)
+                let natural = pill.width(short: pill.isShort, tight: pill.isTight)
                 let least = pill === box.modelButton ? min(64, natural) : natural
                 XCTAssertGreaterThanOrEqual(pill.frame.width, least - 0.5, "\(message), \(pill.title) at \(width)")
             }
@@ -406,6 +406,16 @@ extension AgentPaneUnitTests {
             offer(agent, model, "Auto", thinking: thinking)
             XCTAssertEqual(shown(340).lines, 1, "\(agent), \(thinking)")
         }
+        // Asking each time is an everyday choice too.
+        offer("Claude Code", "Default (recommended)", "Manual", thinking: "default")
+        XCTAssertEqual(shown(340).lines, 1)
+        box.isTurnRunning = true
+        box.offersSendWhileRunning = true
+        XCTAssertEqual(shown(340).lines, 1, "with Send beside Stop they stand closer together")
+        assertWhole(340, "with Send")
+        XCTAssertTrue(box.modelButton.isTight)
+        box.offersSendWhileRunning = false
+        box.isTurnRunning = false
         let long = "OpenCode / MiMo-V2.6-Flash Preview"
         XCTAssertEqual(AgentPaneController.shortModel(long), "MiMo-V2.6-Flash Preview")
         offer("OpenCode", long, "Build", thinking: nil)
@@ -414,6 +424,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(shown(620).short, [false, false, false], "with room, all the words")
 
         let offers: [(String, String, String, String?)] = [("Claude Code", "Opus 4.5", "Auto", "high"), ("Codex", "GPT-6.3-Astra", "Auto", "medium"),
+                                                           ("Claude Code", "Default (recommended)", "Manual", "default"),
                                                            ("OpenCode", long, "Build", nil), ("OpenCode", long, "Ask first", "high")]
         for (agent, model, permission, thinking) in offers {
             offer(agent, model, permission, thinking: thinking)
