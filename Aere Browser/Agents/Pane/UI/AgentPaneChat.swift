@@ -28,7 +28,6 @@
 //
 
 import AereAgentKit
-import CryptoKit
 import Foundation
 
 /// One row of the transcript.
@@ -151,15 +150,8 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     /// (Your Machines, 2026-12-23) What it is called on the person's other machines, which keep showing it when it is opened again.
     var key: UUID?
 
-    /// One from before has a key made of its session.
-    var wireKey: UUID {
-        if let key { return key }
-        var bytes = Array(SHA256.hash(data: Data("\(kind.rawValue) \(sessionID)".utf8)).prefix(16))
-        bytes[6] = bytes[6] & 0x0F | 0x80
-        bytes[8] = bytes[8] & 0x3F | 0x80
-        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
-                           bytes[12], bytes[13], bytes[14], bytes[15]))
-    }
+    /// One from before has the key of its session, as its artifacts do.
+    var wireKey: UUID { key ?? ArtifactCards.chatKey(kind, sessionID: sessionID) }
 
     init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
         self.kind = kind
@@ -1696,8 +1688,18 @@ final class AgentPaneChat {
     private func keepKey(of sessionID: String) {
         guard projectSpaceID == nil, !hasSessionKey else { return }
         hasSessionKey = true
-        projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID)
+        // One that another machine started kept the key it got there, and has it again when it is opened again.
+        if let savedKey, sessionID == resume?.id { projectKey = savedKey } else { projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID) }
     }
+
+    /// The person's other machine started this chat and shows it under `key`: that one stays, whatever its session is called.
+    func keepGivenKey(_ key: UUID) {
+        projectKey = key
+        hasSessionKey = true
+    }
+
+    /// The key it was saved with. Its own again once its session is loaded.
+    var savedKey: UUID? { didSet { if let savedKey { projectKey = savedKey } } }
 
     private var hasSessionKey = false
 

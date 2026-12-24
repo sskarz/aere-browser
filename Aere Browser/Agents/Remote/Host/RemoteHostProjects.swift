@@ -138,7 +138,7 @@ enum RemoteHostProjects {
         }
         guard let chat = pane.startChat(choice, workplace: place, firstMessage: (text, nil), shows: false) else { return RemoteHostActions.full }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
-        chat.projectKey = key
+        chat.keepGivenKey(key)
         ProjectSpaces.changed()
         return nil
     }
