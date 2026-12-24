@@ -213,11 +213,15 @@ public enum PhoneCornerScript {
         const isAtEdge = each => { const box = each.getBoundingClientRect(); return corner.isLeft ? box.left <= area.slack : box.right >= area.page - area.slack; };
         return color(corner.isLeft ? area.slack * 2 : area.page - area.slack * 2, y, each => !isAtEdge(each) || each.matches("input, select, textarea, button"));
       }
+      /** Lines that a height of its own cuts off, or lets run on over what is below. */
+      function outgrown(element) {
+        return [element, ...element.querySelectorAll("*")].filter(each => each.clientHeight > 0 && each.scrollHeight > each.clientHeight + 4 && !["auto", "scroll"].includes(getComputedStyle(each).overflowY));
+      }
       const isSame = (one, other) => one === other || (!!one && !!other && one.every((part, i) => Math.abs(part - other[i]) < 14));
       function pad(element, area) {
         const side = corner.isLeft ? "left" : "right", style = getComputedStyle(element), old = element.getBoundingClientRect();
         const earlier = changed.get(element) && element.style.getPropertyValue(`padding-${side}`);
-        const crowded = crowding(element, area), shade = edgeColor(element, area);
+        const crowded = crowding(element, area), shade = edgeColor(element, area), outgrew = outgrown(element);
         // What was moved beside the clock already stands there: this row ends before that.
         let edge = corner.isLeft ? area.right : area.left;
         for (const [mover, before] of changed) {
@@ -230,9 +234,13 @@ public enum PhoneCornerScript {
         if (need <= parseFloat(style.getPropertyValue(`padding-${side}`))) return false;
         set(element, { [`padding-${side}`]: `${need}px` });
         if (element.getBoundingClientRect().width > old.width + 1) set(element, { "box-sizing": "border-box", width: `${old.width}px`, "min-width": "0" });
+        // A line of text became two: its row gets higher with it.
+        const grown = outgrown(element).filter(each => !outgrew.includes(each) && !changed.get(each)?.height);
+        for (const each of grown) set(each, { height: "auto", "max-height": "none", "min-height": getComputedStyle(each).height });
         const box = element.getBoundingClientRect();
         if (Math.abs(box.width - old.width) <= 2 && box.height <= old.height * 1.5 + 24 && crowding(element, area) <= crowded && !isCut(element, area) &&
             isSame(shade, edgeColor(element, area))) return true;
+        for (const each of grown) undo(each);
         undo(element);
         if (earlier) set(element, { [`padding-${side}`]: earlier });
         return false;
