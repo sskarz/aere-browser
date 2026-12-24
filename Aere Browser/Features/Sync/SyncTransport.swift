@@ -68,10 +68,23 @@ protocol SyncTransportOwner: AnyObject {
     func transportFoundNewer(_ records: [SyncCloudRecord])
     /// iCloud doesn't have these any more.
     func transportMissing(_ names: [String])
+    /// What is in iCloud as far as this Mac knows.
+    var savedNames: Set<String> { get }
+    /// The record that puts this Mac on the list of Macs.
+    var macRecord: String { get }
     /// To keep with the records received so far, for the next `start`.
     func transportState(_ state: Data)
     func transportProblem(_ problem: SyncProblem?)
     /// Someone signed in or out, or it isn't sure who is there. Nothing more may come or go until the owner starts it again.
     func transportAccountChanged()
     func transportCloudIsGone(_ how: SyncCloudGone)
+}
+
+extension SyncTransportOwner {
+    /// All of iCloud was read and there are only `names`, but before that this Mac took `saved` for saved: the copy was deleted
+    /// and another Mac made a new one. Its records can be the same things under other names, so this Mac has to join it
+    /// (`SyncJoin`) and not go on.
+    func isAnotherCopy(_ names: Set<String>, saved: Set<String>) -> Bool {
+        saved.contains(macRecord) ? !names.contains(macRecord) : !saved.isEmpty && saved.isDisjoint(with: names)
+    }
 }

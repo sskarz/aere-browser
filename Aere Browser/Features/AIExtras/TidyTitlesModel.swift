@@ -106,7 +106,11 @@ final class TabTitleCenter {
         if let old = stored[id], old.profileID != item.profileID { markDirty(old.profileID) }
         stored[id] = override.map { Stored(profileID: item.profileID, override: $0) }
         markDirty(item.profileID)
+        NotificationCenter.default.post(name: Self.didSetNameNotification, object: self)
     }
+
+    /// (Sync) The person named a tab, or gave it its page's title back.
+    static let didSetNameNotification = Notification.Name("AereTabTitleCenterDidSetName")
 
     /// Sets (or, with nil, clears) the short title of a tab item: on its handle, in memory, and (debounced) on disk. A name
     /// the person gave is never touched.

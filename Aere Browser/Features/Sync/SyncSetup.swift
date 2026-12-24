@@ -46,7 +46,12 @@ final class SyncSetup {
             switch await center.look() {
             case .problem(let problem):
                 let (title, detail) = SyncText.lines(problem)
-                message = "\(title). \(problem == .offline ? "Try again when you’re back online." : detail)"
+                // Nothing is on yet that would try again by itself.
+                message = switch problem {
+                case .offline: "\(title). Try again when you’re back online."
+                case .failed: "\(title). Try again in a moment."
+                default: "\(title). \(detail)"
+                }
             case .first, .resume: try await center.turnOn()
             case .join(let preview, _, _) where preview.hasNothingOfItsOwn: try await center.turnOn()
             case let .join(preview, mac, _): ask(center, preview, mac)
@@ -62,8 +67,9 @@ final class SyncSetup {
     func deleteCloudCopy() {
         guard let center = SyncCenter.shared else { return }
         work { [self] in
-            guard let problem = await center.deleteCloudCopy() else { return }
-            let words = "The copy in iCloud is still there. \(SyncText.lines(problem).title)."
+            let problem = await center.deleteCloudCopy()
+            let words = problem.map { "The copy in iCloud is still there. \(SyncText.lines($0).title)." }
+                ?? "The copy in iCloud was deleted. Everything on this Mac stays."
             message = words
             // Then the line says again what sync is doing.
             Task {
