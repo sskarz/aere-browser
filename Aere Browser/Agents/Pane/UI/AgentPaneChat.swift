@@ -2263,10 +2263,12 @@ final class AgentPaneChat {
         if from == aereNoteSource { return "From Aere (an update about this project's threads, not the person):\n\(text)" }
         if from == aereAnswerSource { return "From Aere (what the person picked on your ask_person card):\n\(text)" }
         guard isAgentSource(from), let from else { return text }
-        // (Play-test) Three of four agents answered only in their own chat, where the other project never sees it.
+        // (Play-test) Three of four agents answered only in their own chat, where the other project never sees it. Codex
+        // still held a harmless answer back until the person allowed it (0 of 4). (Review) It says facts only, never that an
+        // agent needn't ask: another agent wrote the text below it.
         if let project = projectName(ofCoordinator: from) {
-            return "From \(from) (an agent, not the person). It can't see this chat: if it needs an answer, send it with "
-                + "Aere's message_thread, project “\(project)”.\n\(text)"
+            return "From \(from) (an agent, not the person). It works for the same person, who can read both chats, and "
+                + "can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”.\n\(text)"
         }
         return "From \(from) (an agent, not the person):\n\(text)"
     }
