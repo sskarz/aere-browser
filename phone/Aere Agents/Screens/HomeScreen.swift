@@ -16,52 +16,98 @@ struct HomeScreen: View {
     var body: some View {
         Group { if app.shown.links.isEmpty { WelcomeView() } else { list } }
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) { BackToBrowser() }
     }
 
     private var list: some View {
         let macs = app.shown
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Text("Agents").font(.display).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if app.demo == nil {
-                        Button { app.sheet = .macs } label: { Image(systemName: "gearshape").font(.title3.bold()).frame(width: 44, height: 44).contentShape(.rect) }
-                            .buttonStyle(.plain).accessibilityLabel("Your Macs")
-                    }
-                }
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if app.demo != nil { DemoNote() }
                 AlertOffer()
+                if !macs.needs.isEmpty { Caption(text: "Needs you") }
                 ForEach(macs.needs) { need in
-                    NeedCard(caption: need.thread.question == nil ? "\(need.project.name), needs you" : "\(need.project.name), asks you",
-                             title: [need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", "), line: need.thread.line) { app.open(need) }
+                    Button { app.open(need) } label: { NeedRow(need: need, isShown: app.isShowing(need.thread.id)) }.buttonStyle(.plain).accessibilityHint("Shows exactly what it asks")
                 }
-                if macs.needs.isEmpty, macs.links.contains(where: \.isFresh) { Text("Nothing needs you right now.").padding(.bottom, 4) }
                 ForEach(macs.links) { MacSection(link: $0) }
             }
-            .padding(18)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 12)
         }
         .refreshable { macs.wake(); try? await Task.sleep(for: .seconds(1)) }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomBar(color: .moss) {
-                Button("New Message") { app.sheet = .write(to: nil) }.buttonStyle(.inkPrimary).disabled(!macs.links.contains { !$0.projects.isEmpty })
-            }
-        }
-        .onPaper(.moss)
+        .overlay(alignment: .top) { ClockFade() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { HomeBar() }
+        .onPaper()
     }
 }
 
-private struct BackToBrowser: View {
+/// Back to the page, a message, and the Macs.
+private struct HomeBar: View {
+    @Environment(AppModel.self) private var app
     @Environment(BrowserModel.self) private var browser
-    @Environment(\.barEdge) private var edge
+
     var body: some View {
-        Button { browser.isShowingAgents = false } label: { Label("Browser", systemImage: "chevron.left").bold().frame(minHeight: 44).contentShape(.rect) }
-            .buttonStyle(.plain).foregroundStyle(Color.ink)
-            .padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
-            // With no bar above it, the screen's round corner is right there.
-            .padding(.top, edge == nil ? 0 : 14)
-            .background(Color.moss.ignoresSafeArea())
+        FloatingBar {
+            Button { browser.isShowingAgents = false } label: { TabsMark(url: browser.page?.url) }.buttonStyle(.plain).accessibilityLabel("Back to the browser")
+            let canWrite = app.shown.links.contains { !$0.projects.isEmpty }
+            Button { app.sheet = .write(to: nil) } label: {
+                Text("New Message").font(.subheadline.bold()).foregroundStyle(Color.ink).opacity(canWrite ? 1 : 0.35).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, minHeight: Floating.height).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canWrite)
+            Menu {
+                if app.demo == nil { Button("Your Macs", systemImage: "macbook.and.iphone") { app.sheet = .macs } } else {
+                    Button("Set Up Your Mac", systemImage: "macbook.and.iphone") { app.stopLookingAround(); app.sheet = .setUp }
+                }
+            } label: { BarMark(symbol: "ellipsis") }
+            .accessibilityLabel("More")
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
+private struct Caption: View {
+    let text: String
+    var note = ""
+    var body: some View {
+        HStack {
+            Text(text).bold().accessibilityAddTraits(.isHeader)
+            Spacer()
+            Text(note)
+        }
+        .font(.footnote)
+        .soft()
+        .padding(.horizontal, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 3)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One line for what is asked, one for whose it is.
+private struct NeedRow: View {
+    let need: PhoneNeed
+    let isShown: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProjectMark(stored: need.project.icon, side: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text([need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", ")).fontWeight(.semibold).lineLimit(1)
+                Text(need.thread.line.isEmpty ? need.project.name : need.thread.line).font(.subheadline).soft().lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            NeedDot()
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(minHeight: 54)
+        .background { if isShown { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\([need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", ")) in \(need.project.name), \(need.thread.question == nil ? "needs you" : "asks you"). \(need.thread.line)")
+        .accessibilityAddTraits(isShown ? .isSelected : [])
     }
 }
 
@@ -70,37 +116,25 @@ private struct MacSection: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "macbook.and.iphone").font(.subheadline.bold()).accessibilityHidden(true)
-                Text(link.name).font(.subheadline.bold())
-                Spacer()
-                Text(status).font(.small)
-                Circle().fill(link.isFresh ? Color.good : .clear).strokeBorder(Color.ink, lineWidth: 1.7).frame(width: 11, height: 11).accessibilityHidden(true)
+        Caption(text: link.name, note: link.isFresh ? "" : link.trouble == nil ? "Connecting" : "Away")
+        if let trouble = link.troubleText {
+            TroubleView(text: trouble) { link.wake() }.padding(.horizontal, 4)
+            if let seen = link.mac.seen, !link.projects.isEmpty {
+                Text("This is how it looked \(seen, format: .relative(presentation: .named)). Agents there may still be working.").font(.subheadline).soft().padding(.horizontal, 12).padding(.vertical, 6)
             }
-            .accessibilityElement(children: .combine)
-            .padding(.top, 12)
-            if let trouble = link.troubleText {
-                TroubleView(text: trouble) { link.wake() }
-                if let seen = link.mac.seen, !link.projects.isEmpty {
-                    Text("This is how it looked \(seen, format: .relative(presentation: .named)). Agents there may still be working.").font(.subheadline)
-                }
-            }
-            ForEach(link.projects) { project in
-                Button { app.path = [.project(mac: link.id, project.id)] } label: { ProjectRow(project: project, isFresh: link.isFresh, isShown: isShown(project)) }.buttonStyle(.plain)
-                    .accessibilityAddTraits(isShown(project) ? .isSelected : [])
-            }
-            .opacity(link.isFresh ? 1 : 0.75)
-            if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name).").font(.subheadline) }
         }
+        ForEach(link.projects) { project in
+            Button { app.path = [.project(mac: link.id, project.id)] } label: { ProjectRow(project: project, isFresh: link.isFresh, isShown: isShown(project)) }.buttonStyle(.plain)
+                .accessibilityAddTraits(isShown(project) ? .isSelected : [])
+        }
+        .opacity(link.isFresh ? 1 : 0.7)
+        if link.isFresh, link.projects.isEmpty { Text("No projects yet. Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 12) }
     }
 
-    /// Its page is beside this list, on an open iPhone Duo.
-    private func isShown(_ project: RemoteProject) -> Bool { app.path.first.map { $0.mac == link.id && $0.project == project.id } ?? false }
-
-    private var status: String {
-        if link.isFresh { return "" }
-        return link.trouble == nil ? "connecting" : "away"
+    /// Its page is beside this list, on an open iPhone Duo. A question of one of its threads is marked in the rows above.
+    private func isShown(_ project: RemoteProject) -> Bool {
+        guard let page = app.path.first, page.mac == link.id, page.project == project.id else { return false }
+        return !app.shown.needs.contains { app.isShowing($0.thread.id) }
     }
 }
 
@@ -110,33 +144,27 @@ private struct ProjectRow: View {
     let isShown: Bool
 
     var body: some View {
-        HStack(spacing: 11) {
-            ProjectMark(stored: project.icon)
-            Text(project.name).bold().frame(maxWidth: .infinity, alignment: .leading)
-            Text(project.shortLine).font(.subheadline).foregroundStyle(isFresh && project.shortLine == "needs you" ? Color.signal : .inkSoft)
+        HStack(spacing: 12) {
+            ProjectMark(stored: project.icon, side: 28)
+            Text(project.name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(project.shortLine).font(.subheadline).foregroundStyle(isFresh && project.shortLine == "needs you" ? Color.signal : .inkSoft).lineLimit(1)
         }
-        .padding(.horizontal, 13)
-        .frame(minHeight: 54)
-        .paperCard(isShown ? .signal : .ink, width: 1.7, corner: 14)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 46)
+        .background { if isShown { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }
         .contentShape(.rect)
     }
 }
 
 private struct DemoNote: View {
-    @Environment(AppModel.self) private var app
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("You\u{2019}re looking around with a pretend Mac. Nothing here leaves your iPhone.").font(.subheadline)
-            Button("Set Up Your Mac") { app.stopLookingAround(); app.sheet = .setUp }.buttonStyle(.inkSmall)
-        }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .paperCard(.line)
+        Text("You\u{2019}re looking around with a pretend Mac. Nothing here leaves your iPhone.").font(.footnote).soft().padding(.horizontal, 12).padding(.top, 8)
     }
 }
 
 private struct WelcomeView: View {
     @Environment(AppModel.self) private var app
+    @Environment(BrowserModel.self) private var browser
 
     var body: some View {
         ScrollView {
@@ -148,15 +176,18 @@ private struct WelcomeView: View {
                 Label("Lasting permissions stay on the Mac", systemImage: "checkmark")
             }
             .padding(24)
-            .padding(.top, 50)
+            .padding(.top, 30)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+            Button { browser.isShowingAgents = false } label: { TabsMark(url: browser.page?.url) }.buttonStyle(.plain).accessibilityLabel("Back to the browser").padding(.leading, 12)
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomBar(color: .moss) {
+            BottomBar {
                 Button("Set Up Your Mac") { app.sheet = .setUp }.buttonStyle(.inkPrimary)
                 Button("Look Around First") { app.lookAround() }.buttonStyle(.ink)
             }
         }
-        .onPaper(.moss)
+        .onPaper()
     }
 }

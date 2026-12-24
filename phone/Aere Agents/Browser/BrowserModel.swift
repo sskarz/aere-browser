@@ -63,12 +63,14 @@ final class BrowserModel {
 
     /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
     private(set) var isWide = false
-    /// There, the whole width is for the page.
-    private(set) var hidesSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(hidesSidebar, forKey: Self.sidebarKey) } } }
+    /// There, the whole width is the page's until the person asks for the tabs.
+    private(set) var showsSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(showsSidebar, forKey: Self.sidebarKey) } } }
+    /// With no page there is nothing to make room for.
+    var isBesideTabs: Bool { isWide && (showsSidebar || page == nil) }
     /// The tabs are all there is on screen.
     var isOnTabs: Bool { screen == .tabs && !isWide }
     /// What the button for them does.
-    var tabsName: String { !isWide ? "Spaces and Tabs" : hidesSidebar ? "Show Spaces and Tabs" : "Hide Spaces and Tabs" }
+    var tabsName: String { !isWide ? "Spaces and Tabs" : showsSidebar ? "Hide Spaces and Tabs" : "Show Spaces and Tabs" }
 
     /// Where a page was that isn't kept ready any more: how far it was scrolled, and what is behind Back.
     @ObservationIgnored private var resting: [UUID: Any] = [:]
@@ -76,7 +78,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let agentsKey = "browser.showsAgents", askedKey = "browser.lookedForSync", sidebarKey = "browser.hidesSidebar"
+    private static let agentsKey = "browser.showsAgents", askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -92,7 +94,7 @@ final class BrowserModel {
         browser = Self.own()
         #endif
         isShowingAgents = !isDemo && UserDefaults.standard.bool(forKey: Self.agentsKey)
-        hidesSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
+        showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
         downloads.model = self
@@ -168,13 +170,13 @@ final class BrowserModel {
         guard isWide != self.isWide else { return }
         self.isWide = isWide
         guard isWide, screen == .tabs else { return }
-        hidesSidebar = false
+        showsSidebar = true
         if page != nil { screen = .page }
     }
 
-    func showTabs() { if isWide { hidesSidebar = false } else { screen = .tabs } }
+    func showTabs() { if isWide { showsSidebar = true } else { screen = .tabs } }
 
-    func pressTabs() { if isWide { hidesSidebar.toggle() } else { screen = .tabs } }
+    func pressTabs() { if isWide { showsSidebar.toggle() } else { screen = .tabs } }
 
     func perform(_ action: PhoneSearchRow.Action) {
         switch action {
@@ -213,7 +215,7 @@ final class BrowserModel {
         screen = .search
     }
 
-    /// The address at the bottom of a page was pressed.
+    /// The address in the bar was pressed.
     func search() {
         searchesIn = page?.id
         screen = .search
@@ -228,7 +230,7 @@ final class BrowserModel {
         if isWide { screen = page == nil ? .tabs : .page }
     }
 
-    /// The bar's Back: in the page, then to the page that opened this one.
+    /// Back: in the page, then to the page that opened this one.
     func back() {
         guard let page else { return }
         if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {

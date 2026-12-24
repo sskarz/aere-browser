@@ -2,7 +2,7 @@
 //  SearchScreen.swift
 //  Aere Agents
 //
-//  (iPhone browser) Where to? The best answer is right above the keyboard.
+//  (iPhone browser) Where to? Over the page, with the best answer right above the field and the keyboard.
 //
 
 import AereBrowserKit
@@ -12,57 +12,55 @@ import SwiftUI
 
 struct SearchScreen: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(\.barEdge) private var edge
     @State private var text = ""
     @State private var rows: [PhoneSearchRow] = []
     @State private var suggestions: [String] = []
     @FocusState private var isWriting: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let note = model.note { NoteView(note: note).padding(.top, 10).transition(.opacity) }
+            AsHighAsNeeded { answers }
+            field
+        }
+        .rising(on: Color.paper)
+        .onAppear { isWriting = true }
+        .task(id: text) { await look() }
+    }
+
+    private var answers: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 0) {
                 // Read from the best on, whatever the eye sees first.
                 ForEach(Array(rows.enumerated().reversed()), id: \.element.id) { index, row in
                     RowView(row: row, isFirst: index == 0 && !text.isEmpty) { model.perform(row.action) }.accessibilitySortPriority(Double(rows.count - index))
                 }
             }
             .accessibilityElement(children: .contain)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
         }
         .defaultScrollAnchor(.bottom)
+        .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.never)
-        .background(Color.paper.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) { field }
-        .onAppear { isWriting = true }
-        .task(id: text) { await look() }
     }
 
     private var field: some View {
-        HStack(spacing: 4) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass").font(.body.bold()).accessibilityHidden(true)
-                TextField("Search or enter an address", text: $text)
-                    .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
-                    .focused($isWriting)
-                    .onSubmit { Task { await go() } }
-                    .frame(minHeight: 46)
-                if !text.isEmpty {
-                    Button { text = "" } label: { Image(systemName: "xmark.circle.fill").soft().frame(width: 36, height: 46).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Clear")
-                } else if model.searchesIn != nil, let url = model.page?.url {
-                    Button("Edit Address") { text = url.absoluteString }.font(.small).foregroundStyle(Color.ink).frame(minHeight: 46).contentShape(.rect)
-                }
+        HStack(spacing: 9) {
+            TextField("Search or enter an address", text: $text)
+                .font(.title3.weight(.semibold))
+                .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
+                .focused($isWriting)
+                .onSubmit { Task { await go() } }
+                .frame(minHeight: 52)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").soft().frame(width: 40, height: 52).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Clear")
+            } else if model.searchesIn != nil, let url = model.page?.url {
+                Button("Edit Address") { text = url.absoluteString }.buttonStyle(.plain).font(.small).foregroundStyle(Color.ink).frame(minHeight: 52).contentShape(.rect)
             }
-            .padding(.horizontal, 12)
-            .paperCard(corner: 16)
-            // Beside the page where iOS has the buttons (`SideBar`).
-            if edge == nil { BarButton(name: "Close", symbol: "xmark") { model.leaveSearch() } }
         }
-        .padding(10)
-        // From edge to edge, also under the clock beside it.
-        .background {
-            SpacePaper(look: model.sidebar.space.look).overlay(alignment: .top) { Rectangle().fill(Color.ink).frame(height: 2) }.ignoresSafeArea(edges: [.horizontal, .bottom])
-        }
+        .padding(.leading, 22)
+        .padding(.trailing, 14)
     }
 
     private func look() async {
@@ -94,6 +92,7 @@ private struct RowView: View {
     let isFirst: Bool
     let action: () -> Void
     @ScaledMetric private var side = 28.0
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         Button(action: action) {
@@ -102,23 +101,20 @@ private struct RowView: View {
                     switch row.kind {
                     case .search, .suggestion: Image(systemName: "magnifyingglass").font(.body.bold()).soft()
                     case .history: Image(systemName: "clock").font(.body.bold()).soft()
-                    case .address, .site, .tab: SiteMark(url: row.page, title: row.title)
+                    case .address, .site, .tab: SiteMark(url: row.page, title: row.title, paper: .line)
                     }
                 }
                 .frame(width: side)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.title).bold().lineLimit(1)
-                    Text(row.detail).font(.footnote).soft().lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.title).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+                // What is only one more way to say it needs no words.
+                if row.kind != .suggestion, !textSize.isAccessibilitySize { Text(row.detail).font(.footnote).soft().lineLimit(1).truncationMode(.head).frame(maxWidth: 150, alignment: .trailing) }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .frame(minHeight: 56)
-            .background { if isFirst { UnevenRoundedRectangle.drawn(14).fill(Color.card) } }
-            .overlay { if isFirst { UnevenRoundedRectangle.drawn(14).strokeBorder(Color.ink, lineWidth: 2) } }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .background { if isFirst { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(row.kind == .suggestion ? row.title : "\(row.title), \(row.detail)")
     }
 }

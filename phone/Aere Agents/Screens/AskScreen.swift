@@ -40,9 +40,11 @@ struct AskScreen: View {
             case .asking: asking
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            TitleLine(title: link.project(project)?.name ?? link.name, place: link.project(project)?.coordinator?.id == chat ? link.name : link.thread(chat)?.title ?? link.name, hasBack: true) {}
+        }
         .onPaper()
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .principal) { PageTitle(title: link.project(project)?.name ?? "", line: link.project(project)?.coordinator?.id == chat ? "On \(link.name)" : link.thread(chat)?.title ?? link.name) } }
+        .toolbar(.hidden, for: .navigationBar)
         .watching(chat, on: link)
         .onChange(of: current, initial: true) { _, new in
             guard let new else { return }
@@ -89,7 +91,7 @@ struct AskScreen: View {
                         Text(current == nil ? "This was answered, or isn\u{2019}t needed any more." : "It asks something else now.").bold()
                         if let current { Button("Show It") { show(current) }.buttonStyle(.inkSmall) }
                     }
-                    .padding(15).frame(maxWidth: .infinity, alignment: .leading).paperCard(.signal).padding(18).background(Color.paper)
+                    .padding(15).frame(maxWidth: .infinity, alignment: .leading).paperCard(.signal).padding(.horizontal, 18).padding(.bottom, 8).background(Color.paper)
                 }
             }
         } else if link.chats[chat] != nil || link.gone.contains(chat) {
@@ -239,7 +241,7 @@ private struct QuestionView: View {
                             if question.isSecret { SecureField("Your answer", text: $words) } else { TextField("Your answer", text: $words, axis: .vertical).lineLimit(3...8) }
                         }
                         .padding(13)
-                        .paperCard(.line, width: 1.7, corner: 14)
+                        .paperCard(corner: 14)
                     }
                     .padding(.top, 4)
                 }
@@ -281,7 +283,7 @@ private struct QuestionView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(13)
-            .paperCard(isOn ? .ink : .line, width: isOn ? 2 : 1.7, corner: 15)
+            .paperCard(isOn ? .ink : nil, corner: 15)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

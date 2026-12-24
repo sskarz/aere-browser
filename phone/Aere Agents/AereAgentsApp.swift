@@ -44,11 +44,14 @@ struct RootView: View {
         @Bindable var app = app
         // Beside the page only where there is something to pick: the first pages of all explain the app.
         let hasList = width == .regular && !app.shown.links.isEmpty
-        Panes(showsSide: hasList) { HomeScreen() } main: {
+        Panes(showsSide: hasList) {
+            HomeScreen().overlay(alignment: .trailing) { Rectangle().fill(Color.line).frame(width: 1).ignoresSafeArea() }
+        } main: {
             NavigationStack(path: $app.path) {
                 Group {
-                    if hasList { GoneView(text: "Pick a project to read and write to its agents.").toolbar(.hidden, for: .navigationBar) } else { HomeScreen() }
+                    if hasList { GoneView(text: "Pick a project to read and write to its agents.").environment(\.hidesBack, true) } else { HomeScreen() }
                 }
+                .withoutSideBar()
                 .navigationDestination(for: Page.self) { page in
                     Group {
                         if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
@@ -56,7 +59,8 @@ struct RootView: View {
                     // What was written for one project never ends up in another.
                     .id(page)
                     // Back would lead to the empty page: what was picked is beside it.
-                    .navigationBarBackButtonHidden(hasList && app.path.first == page)
+                    .environment(\.hidesBack, hasList && app.path.first == page)
+                    .withoutSideBar()
                 }
             }
         }

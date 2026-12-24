@@ -14,6 +14,7 @@ struct Panes<Side: View, Main: View>: View {
     let showsSide: Bool
     @ViewBuilder let side: Side
     @ViewBuilder let main: Main
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         GeometryReader { space in
@@ -21,7 +22,7 @@ struct Panes<Side: View, Main: View>: View {
             let fold = showsSide ? space.upright : nil
             HStack(spacing: 0) {
                 if showsSide {
-                    side.frame(width: fold?.minX ?? min(340, space.size.width * 0.42))
+                    side.frame(width: fold?.minX ?? min(textSize.isAccessibilitySize ? 340 : 272, space.size.width * 0.42))
                         .padding(.trailing, fold?.width ?? 0)
                         // What is written is on the other side.
                         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -41,19 +42,9 @@ private extension GeometryProxy {
     }
 }
 
-extension EnvironmentValues {
-    /// Where iOS puts an app's buttons one below the other: closed or open on its side, an iPhone Duo has them beside the page. Nil: above and below it.
-    @Entry var barEdge: HorizontalEdge?
-}
-
 extension View {
-    @ViewBuilder func findsBarEdge() -> some View {
-        if #available(iOS 27.1, *) { modifier(BarEdge()) } else { self }
+    /// No strip of buttons beside the page, as iOS has it on a closed iPhone Duo: the width is the page's. Everything to press is in a `FloatingBar`.
+    @ViewBuilder func withoutSideBar() -> some View {
+        if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
     }
-}
-
-@available(iOS 27.1, *)
-private struct BarEdge: ViewModifier {
-    @Environment(\.toolbarVerticalEdge) private var edge
-    func body(content: Content) -> some View { content.environment(\.barEdge, edge) }
 }

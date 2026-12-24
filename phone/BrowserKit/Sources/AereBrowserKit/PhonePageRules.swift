@@ -51,6 +51,21 @@ public nonisolated enum PhonePageRules {
         let site = labels.suffix(URLDisplay.registrableLabelCount(labels)).first ?? title
         return (site + title).first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "\u{2022}"
     }
+    /// The marks of tabs that stand side by side without their names. Two that share a letter get two: "Gm" and "Gi".
+    public static func marks(for tabs: [(url: URL?, title: String)]) -> [String] {
+        let letters = tabs.map { letter(for: $0.url, title: $0.title) }
+        return zip(tabs, letters).map { tab, letter in
+            guard letters.filter({ $0 == letter }).count > 1 else { return letter }
+            let start = String(title(tab.title).filter { $0.isLetter || $0.isNumber }.prefix(2))
+            return start.isEmpty ? letter : start.prefix(1).uppercased() + start.dropFirst().lowercased()
+        }
+    }
+    /// Whether white reads better on a page of this color than black: what WCAG calls contrast, 0 to 1 a channel.
+    public static func isDark(red: Double, green: Double, blue: Double) -> Bool {
+        func light(_ channel: Double) -> Double { channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4) }
+        let all: Double = 0.2126 * light(red) + 0.7152 * light(green) + 0.0722 * light(blue)
+        return all < 0.179
+    }
     public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
     public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }

@@ -292,3 +292,50 @@ struct PageRulesTests {
         #expect(PhonePageRules.handOff(" ", page: url("https://shop.example/")) == nil)
     }
 }
+
+struct ReadingTests {
+    private func moved(_ way: [Double], end: Double = 2000, isTouched: Bool = true) -> PhoneReading {
+        var reading = PhoneReading()
+        for offset in way { reading.moved(to: offset, end: end, isTouched: isTouched) }
+        return reading
+    }
+
+    @Test func theBarGivesWayOnTheWayDownOnly() {
+        #expect(!moved([0, 10, 20]).isReading)
+        #expect(moved([0, 10, 20, 40, 60]).isReading)
+        // A finger that trembles changes nothing.
+        #expect(moved([0, 40, 80, 70, 75, 65]).isReading)
+        #expect(!moved([0, 100, 200, 190, 170]).isReading)
+        #expect(!moved([0, 100, 200, 5]).isReading)
+    }
+
+    @Test func aShortPageOrOneThatMovesItselfKeepsTheBar() {
+        #expect(!moved([0, 40, 80, 120], end: 130).isReading)
+        #expect(!moved([0, 100, 500, 900], isTouched: false).isReading)
+    }
+
+    @Test func springingBackAtTheEndIsNotTurningAround() {
+        #expect(moved([1800, 1900, 2000, 2060, 2100, 2040, 2000]).isReading)
+    }
+
+    @Test func pressingTheNameBringsTheBarBack() {
+        var reading = moved([0, 100, 300])
+        reading.show()
+        #expect(!reading.isReading)
+        reading.moved(to: 310, end: 2000, isTouched: true)
+        #expect(!reading.isReading)
+        reading.moved(to: 330, end: 2000, isTouched: true)
+        #expect(reading.isReading)
+    }
+
+    @Test func favoritesThatShareALetterCanBeToldApart() {
+        let tabs = [("https://mail.example", "Mail"), ("https://github.com", "GitHub"), ("https://gmail.com", "gmail"), ("https://g.example", "")].map { (url: URL(string: $0.0), title: $0.1) }
+        #expect(PhonePageRules.marks(for: tabs) == ["M", "Gi", "Gm", "G"])
+    }
+
+    @Test func aDarkPageIsDark() {
+        #expect(PhonePageRules.isDark(red: 0.1, green: 0.1, blue: 0.12))
+        #expect(!PhonePageRules.isDark(red: 1, green: 1, blue: 1))
+        #expect(!PhonePageRules.isDark(red: 0.92, green: 0.58, blue: 0.46))
+    }
+}

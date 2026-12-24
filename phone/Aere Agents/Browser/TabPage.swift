@@ -8,6 +8,7 @@
 import AereBrowserKit
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -29,6 +30,11 @@ final class TabPage: NSObject {
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var problem: PhonePageRules.Problem?
+    /// What is behind the page, in its own color.
+    private(set) var ground = Color.card
+    private(set) var isDark = false
+    /// The person reads down: the bar gives way.
+    private(set) var isReading = false
     /// What the page asks with a box of its own.
     private(set) var question: Question?
 
@@ -45,6 +51,9 @@ final class TabPage: NSObject {
     }
 
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
+    @ObservationIgnored private var reading = PhoneReading()
+    /// WebKit's own swipe goes back inside the page. This one goes on to the page that opened it.
+    @ObservationIgnored private let edge = UIScreenEdgePanGestureRecognizer()
     /// A page was asked for and hasn't answered yet: until then the old one is on screen.
     @ObservationIgnored private var isOnItsWay = false
     @ObservationIgnored private var failed: URL?
@@ -84,12 +93,19 @@ final class TabPage: NSObject {
         let pull = UIRefreshControl()
         pull.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
         web.scrollView.refreshControl = pull
+        web.scrollView.delegate = self
+        // What is in front of the page is said by `keepClear`.
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        edge.edges = web.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+        edge.addTarget(self, action: #selector(swiped))
+        web.addGestureRecognizer(edge)
         watch(\.url)
         watch(\.title)
         watch(\.isLoading)
         watch(\.estimatedProgress)
         watch(\.canGoBack)
         watch(\.canGoForward)
+        watch(\.underPageBackgroundColor)
     }
 
     private func watch<Value>(_ path: KeyPath<WKWebView, Value>) {
@@ -101,6 +117,8 @@ final class TabPage: NSObject {
         progress = web.estimatedProgress
         canGoBack = web.canGoBack
         canGoForward = web.canGoForward
+        edge.isEnabled = !canGoBack && opener != nil
+        paint()
         if !isLoading { web.scrollView.refreshControl?.endRefreshing() }
         // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
         // otherwise show itself under an address that never answers.
@@ -116,6 +134,41 @@ final class TabPage: NSObject {
         } else if visited == url {
             model.browser.store.name(url, title, profile: profile)
         }
+    }
+
+    // MARK: The whole screen
+
+    /// The page runs on behind what is in front of it, and what it pins to its edges stays clear of that. `least` and `most`: with the site's
+    /// name only and with the whole bar, for pages that ask how high the screen is at least (`svh`) and at most (`lvh`).
+    func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets) {
+        let scroll = web.scrollView
+        guard web.obscuredContentInsets != insets else { return }
+        let isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top
+        web.setMinimumViewportInset(least, maximumViewportInset: most)
+        web.obscuredContentInsets = insets
+        scroll.contentInset = insets
+        scroll.verticalScrollIndicatorInsets = insets
+        if isAtTop { scroll.contentOffset.y = -insets.top }
+    }
+
+    func stopReading() {
+        reading.show()
+        if isReading { isReading = false }
+    }
+
+    private func paint() {
+        let color = web.underPageBackgroundColor ?? .systemBackground
+        var red: CGFloat = 1, green: CGFloat = 1, blue: CGFloat = 1
+        color.resolvedColor(with: web.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: nil)
+        let new = Color(.sRGB, red: red, green: green, blue: blue)
+        guard new != ground else { return }
+        ground = new
+        isDark = PhonePageRules.isDark(red: red, green: green, blue: blue)
+    }
+
+    @objc private func swiped() {
+        guard edge.state == .ended, abs(edge.translation(in: web).x) > 60, let model, model.page === self else { return }
+        model.back()
     }
 
     // MARK: Going
@@ -155,6 +208,7 @@ final class TabPage: NSObject {
 
     /// It is on screen again. iOS may have ended it meanwhile.
     func showAgain() {
+        stopReading()
         guard hasCrashed else { return }
         hasCrashed = false
         reload()
@@ -227,6 +281,18 @@ final class TabPage: NSObject {
     }
 }
 
+// MARK: - Reading
+
+extension TabPage: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scroll: UIScrollView) {
+        // Who can't see the page finds the bar where it always is.
+        guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
+        let inset = scroll.contentInset
+        reading.moved(to: scroll.contentOffset.y + inset.top, end: scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height, isTouched: scroll.isTracking || scroll.isDecelerating)
+        if isReading != reading.isReading { isReading = reading.isReading }
+    }
+}
+
 // MARK: - Where it goes
 
 extension TabPage: WKNavigationDelegate {
@@ -272,6 +338,8 @@ extension TabPage: WKNavigationDelegate {
         isOnItsWay = false
         failed = nil
         problem = nil
+        // Another page: where the person is now has to be plain to see.
+        stopReading()
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()

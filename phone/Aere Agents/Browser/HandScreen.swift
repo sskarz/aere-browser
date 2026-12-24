@@ -51,7 +51,7 @@ struct HandScreen: View {
                             let id = ProjectID(mac: link.id, project: project.id)
                             Button { to = id } label: {
                                 HStack(spacing: 8) { ProjectMark(stored: project.icon, side: 24); Text(project.name).font(.subheadline.bold()) }
-                                    .padding(.horizontal, 11).frame(minHeight: 44).paperCard(to == id ? .ink : .line, width: to == id ? 2 : 1.6, corner: 14).contentShape(.rect)
+                                    .padding(.horizontal, 11).frame(minHeight: 44).paperCard(to == id ? .ink : nil, corner: 14).contentShape(.rect)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(to == id ? .isSelected : [])

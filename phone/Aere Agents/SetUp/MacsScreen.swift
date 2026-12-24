@@ -31,7 +31,7 @@ struct MacsScreen: View {
                             AlertSwitch(link: link)
                         }
                         .padding(14)
-                        .paperCard(.line)
+                        .paperCard()
                     }
                     Text("If you lose this iPhone, take it off the list on each Mac: Aere, Settings, Your Machines. It is shut out at once.").font(.subheadline).soft().padding(.top, 6)
                     Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()

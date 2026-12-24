@@ -33,13 +33,17 @@ struct ChatView: View {
                 }
                 ForEach(link.outgoing(project: project, chat: chat)) { OutgoingView(link: link, message: $0) }
             }
-            .padding(18)
+            // On a wide screen lines stay as long as they are good to read.
+            .frame(maxWidth: 700)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let closed = shown?.state.closed { BottomBar { Text(closed).font(.subheadline).soft() } }
+            if let closed = shown?.state.closed { FloatingBar { BackMark(); Text(closed).font(.subheadline).soft().padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) } }
             else { WriteBox(placeholder: placeholder) { link.send($0, project: project, chat: chat) } }
         }
         .onPaper()
@@ -59,7 +63,7 @@ struct ChatView: View {
             Text("Waits until the agent is free").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
         }
         if let ask = shown.state.ask {
-            NeedCard(caption: ask.holdsTurn == false ? "Asks you" : "Waiting for you", title: ask.question?.text ?? PhoneText.step(ask.tool), line: "Tap to see exactly what it asks") {
+            NeedCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: ask.holdsTurn == false ? "Asks you, and works on meanwhile" : "Waits for your answer") {
                 app.path.append(.ask(mac: link.id, project: project, chat))
             }
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
@@ -99,26 +103,28 @@ private struct WriteBox: View {
     let placeholder: String
     let send: (String) -> Void
     @State private var draft = ""
+    @FocusState private var isWriting: Bool
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.hidesBack) private var hidesBack
 
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        BottomBar {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).padding(.vertical, 11).padding(.leading, 14)
-                Button {
-                    send(draft)
-                    draft = ""
-                } label: {
-                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 44, height: 44).background(Color.ink, in: .circle)
+        FloatingBar(isWriting: isWriting) {
+            BackMark()
+            TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
+                .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
+            Button {
+                send(draft)
+                draft = ""
+            } label: {
+                if isEmpty { BarMark(symbol: "arrow.up") } else {
+                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle).frame(width: 48, height: Floating.height).contentShape(.rect)
                 }
-                .disabled(isEmpty)
-                .opacity(isEmpty ? 0.35 : 1)
-                .accessibilityLabel("Send")
             }
-            .padding(4)
-            .paperCard(corner: 20)
+            .buttonStyle(.plain)
+            .disabled(isEmpty)
+            .accessibilityLabel("Send")
         }
     }
 }

@@ -49,8 +49,7 @@ struct Bubble: View {
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
-        .background(Color.card, in: shape)
-        .overlay { shape.strokeBorder(Color.ink, lineWidth: 1.8) }
+        .background(Color.line.opacity(0.7), in: shape)
         .padding(.leading, 50)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }

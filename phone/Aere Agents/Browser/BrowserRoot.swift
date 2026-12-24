@@ -20,7 +20,8 @@ struct BrowserRoot<Agents: View>: View {
             if model.isShowingAgents { agents.transition(.opacity) } else { BrowserView().transition(.opacity) }
         }
         .environment(model)
-        .findsBarEdge()
+        .withoutSideBar()
+        .findsHomeRoom()
         .motion(value: model.isShowingAgents)
         // A Mac changed something, or the person did. Also while the agents are on screen.
         .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
@@ -42,14 +43,9 @@ private struct BrowserView: View {
 
     var body: some View {
         @Bindable var model = model
-        // For the bar iOS puts beside the page. There is nowhere to go in it.
-        NavigationStack {
-            BrowserPanes()
-                .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
-                .browserSideBar()
-                .findsBarEdge()
-        }
-        .modifier(SpaceInk(look: model.sidebar.space.look))
+        BrowserPanes()
+        // Seen where no page is open, and in the bend of a half open phone.
+        .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
         .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
         .confirmationDialog("Delete \u{201C}\(model.deleting?.shownTitle ?? "")\u{201D}?", isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
                             titleVisibility: .visible, presenting: model.deleting) { item in
@@ -89,21 +85,23 @@ private struct Renaming: ViewModifier {
     }
 }
 
-/// One screen at a time, or the tabs beside the other two where there is room.
+/// The page, with the tabs and the search coming up over it. Where there is room, the tabs stand beside it.
 private struct BrowserPanes: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(\.barEdge) private var barEdge
 
     var body: some View {
-        Panes(showsSide: model.isWide && !model.hidesSidebar) { TabsScreen() } main: {
+        let isCovered = model.screen == .search || model.isOnTabs
+        Panes(showsSide: model.isBesideTabs) { TabsScreen() } main: {
             ZStack {
-                if model.screen == .search { SearchScreen().transition(.opacity) } else if model.isOnTabs { TabsScreen().transition(.opacity) } else { PageScreen().transition(.opacity) }
+                PageScreen().accessibilityHidden(isCovered)
+                if isCovered, model.page != nil { PageShade { model.leaveSearch() }.transition(.opacity) }
+                if model.isOnTabs { TabsPanel().transition(.move(edge: .bottom)) }
+                if model.screen == .search { SearchScreen().transition(.move(edge: .bottom)) }
             }
             .motion(value: model.screen)
+            .accessibilityAction(.escape) { if isCovered { model.leaveSearch() } }
         }
-        .motion(value: model.hidesSidebar)
-        .toolbar(barEdge == nil ? .hidden : .automatic, for: .navigationBar)
-        .toolbarTitleDisplayMode(.inline)
+        .motion(value: model.isBesideTabs)
     }
 }
 
@@ -125,7 +123,7 @@ struct SpacePaper: View {
 }
 
 /// A Space can be dark while the phone is light, and the other way round. What is drawn on its color follows it.
-private struct SpaceInk: ViewModifier {
+struct SpaceInk: ViewModifier {
     let look: PhoneLook
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View { content.environment(\.colorScheme, look.isDark(scheme == .dark) ? .dark : .light) }
@@ -136,7 +134,7 @@ struct SpaceDot: View {
     var side: CGFloat = 22
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Circle().fill(look.dot(dark: scheme == .dark).color).strokeBorder(Color.ink, lineWidth: 2).frame(width: side, height: side).accessibilityHidden(true)
+        Circle().fill(look.dot(dark: scheme == .dark).color).strokeBorder(Color.ink, lineWidth: 1.7).frame(width: side, height: side).accessibilityHidden(true)
     }
 }
 
@@ -144,11 +142,15 @@ struct SpaceDot: View {
 struct SiteMark: View {
     let url: URL?
     var title = ""
-    @ScaledMetric private var side = 26.0
+    /// Where it stands without its name.
+    var mark: String?
+    /// On paper of its own color it needs another one.
+    var paper = Color.card
+    @ScaledMetric private var side = 28.0
 
     var body: some View {
-        Text(PhonePageRules.letter(for: url, title: title)).font(.system(size: side * 0.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
-            .frame(width: side, height: side).background(Color.card, in: .circle).overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.7) }
+        Text(mark ?? PhonePageRules.letter(for: url, title: title)).font(.system(size: side * 0.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink).lineLimit(1).fixedSize()
+            .frame(width: side, height: side).background(paper, in: .rect(cornerRadius: side * 0.32, style: .continuous))
             .accessibilityHidden(true)
     }
 }

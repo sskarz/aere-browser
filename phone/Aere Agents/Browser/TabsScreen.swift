@@ -2,7 +2,8 @@
 //  TabsScreen.swift
 //  Aere Agents
 //
-//  (iPhone browser) The Mac's sidebar as a page of its own, or beside the page on an open iPhone Duo: Favorites, pinned tabs, Today, and the Spaces at the bottom.
+//  (iPhone browser) The Mac's sidebar, coming up over the page or beside it on an open iPhone Duo: Favorites, pinned tabs, Today, and at the
+//  bottom the Space, the other Spaces, the agents and a new tab.
 //
 
 import AereBrowserKit
@@ -10,147 +11,133 @@ import AerePhoneKit
 import Foundation
 import SwiftUI
 
+/// Over the page, only as high as the tabs are.
+struct TabsPanel: View {
+    @Environment(BrowserModel.self) private var model
+    @State private var scrolls = false
+
+    var body: some View {
+        TabsList(scrolls: $scrolls)
+            .rising(on: SpacePaper(look: model.sidebar.space.look))
+            .modifier(SpaceInk(look: model.sidebar.space.look))
+            // A list that scrolls keeps the finger for itself.
+            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                if !scrolls, model.page != nil, drag.translation.height > 80, drag.translation.height > abs(drag.translation.width) * 2 { model.leaveSearch() }
+            })
+    }
+}
+
+/// Beside the page. The last tabs are where the thumb is, as in the panel.
 struct TabsScreen: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(AppModel.self) private var agents
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.barEdge) private var barEdge
+    @State private var scrolls = false
 
-    /// iOS shows Settings and New Tab beside this page (`SideBar`).
-    private var hasSideBar: Bool { barEdge != nil && model.isOnTabs }
+    var body: some View {
+        TabsList(scrolls: $scrolls)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
+            .modifier(SpaceInk(look: model.sidebar.space.look))
+    }
+}
+
+private struct TabsList: View {
+    @Binding var scrolls: Bool
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.homeRoom) private var room
 
     var body: some View {
         let sidebar = model.sidebar, space = sidebar.space
         let favorites = sidebar.favorites(of: space.profile), pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(space.name).font(.display).lineLimit(2).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if !hasSideBar { BarButton(name: "Settings", symbol: "gearshape") { model.sheet = .settings } }
-                }
-                .padding(.leading, 6)
-                AgentsRow(needs: agents.shown.needs.count)
-                SyncCard()
-                if !favorites.isEmpty {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: textSize.isAccessibilitySize ? 2 : 4), spacing: 9) {
-                        ForEach(favorites) { FavoriteTile(item: $0, isShown: space.selected == $0.id) }
+        VStack(spacing: 0) {
+            AsHighAsNeeded {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        SyncNote()
+                        if !favorites.isEmpty { FavoritesRow(items: favorites, shown: space.selected) }
+                        PinnedList(items: pinned, space: space.id)
+                        if !today.isEmpty {
+                            TodayLine()
+                            ForEach(today) { TabRow(item: $0) }
+                        } else if favorites.isEmpty, pinned.isEmpty {
+                            Text("Nothing is open.").soft().padding(.horizontal, 10).frame(minHeight: 44)
+                        }
                     }
+                    .padding(.horizontal, 10)
                     .padding(.top, 12)
                 }
-                if !pinned.isEmpty {
-                    Heading("Pinned")
-                    PinnedList(items: pinned, space: space.id)
-                }
-                HStack {
-                    Heading("Today")
-                    Spacer()
-                    if !today.isEmpty { Button("Clear") { model.clearToday() }.font(.subheadline.bold()).foregroundStyle(Color.ink).frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing).padding(.trailing, 8) }
-                }
-                ForEach(today) { TabRow(item: $0) }
-                if today.isEmpty { Text("Nothing is open.").padding(.horizontal, 12).frame(minHeight: 48) }
+                .scrollBounceBehavior(.basedOnSize)
+                .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            // Beside a page, the page has it.
+            if model.isOnTabs, let note = model.note { NoteView(note: note).padding(.top, 6).transition(.opacity) }
+            SpaceRow().padding(.bottom, Floating.below(room) - room)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                // Beside a page, the page has it. A search has none.
-                if let note = model.note, model.isOnTabs || model.screen == .search { NoteView(note: note).padding(.horizontal, 10).transition(.opacity) }
-                SpacesBar(hasNewTab: !hasSideBar)
-            }
-            .motion(value: model.note)
-        }
+        .motion(value: model.note)
     }
 }
 
-private struct Heading: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        // (The design twice: at this size the app's own `fontDesign(.rounded)` wins over the font's.)
-        Text(text).font(.system(.title3, design: .serif, weight: .bold)).italic().fontDesign(.serif)
-            .padding(.bottom, 2)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.signal).frame(height: 2.4) }
-            .padding(.top, 17).padding(.leading, 6).padding(.bottom, 6)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-private struct AgentsRow: View {
-    let needs: Int
-    @ScaledMetric private var side = 26.0
+/// Between what stays and what is only open. No word above it: the line and what can be done with it say enough.
+private struct TodayLine: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var textSize
-
     var body: some View {
-        // Side by side, "Agents" would break in the middle of the word at the largest sizes.
-        let words = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 11))
-        Button { model.isShowingAgents = true } label: {
-            HStack(spacing: 11) {
-                Image(systemName: "cursorarrow").font(.body.bold()).frame(width: side)
-                words {
-                    Text("Agents").bold().frame(maxWidth: .infinity, alignment: .leading)
-                    if needs > 0 { Text(needs == 1 ? "1 needs you" : "\(needs) need you").font(.small).foregroundStyle(Color.signal) }
-                }
-                Image(systemName: "chevron.right").font(.footnote.bold()).soft()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(minHeight: 50)
-            .paperCard(corner: 14)
-            .contentShape(.rect)
+        HStack(spacing: 10) {
+            Rectangle().fill(Color.ink.opacity(0.25)).frame(height: 1.5).accessibilityElement().accessibilityLabel("Today").accessibilityAddTraits(.isHeader)
+            Button("Clear") { model.clearToday() }.font(.footnote.bold()).foregroundStyle(Color.ink).frame(minWidth: 44, minHeight: 34).contentShape(.rect).buttonStyle(.plain)
+                .accessibilityLabel("Clear Today")
         }
-        .buttonStyle(.plain)
+        .padding(.leading, 10)
+        .padding(.trailing, 2)
     }
 }
 
 /// Only when there is something to do about it.
-private struct SyncCard: View {
+private struct SyncNote: View {
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
-            card(trouble.words.title, "Sync Settings", .settings)
+            line(trouble.words.title, "Sync Settings", .settings)
         } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 {
-            card(sync.stopped?.words ?? "Bring your Spaces and pinned tabs from your Mac.", "Bring Them Over", .join)
+            line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join)
         }
     }
 
-    private func card(_ text: String, _ button: String, _ sheet: BrowserModel.Sheet) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(text).font(.subheadline)
+    private func line(_ text: String, _ button: String, _ sheet: BrowserModel.Sheet) -> some View {
+        HStack(spacing: 12) {
+            Text(text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
             Button(button) { model.sheet = sheet }.buttonStyle(.inkSmall)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .paperCard(.line)
-        .padding(.top, 8)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
     }
 }
 
-private struct FavoriteTile: View {
-    let item: PhoneItem
-    let isShown: Bool
+private struct FavoritesRow: View {
+    let items: [PhoneItem]
+    let shown: UUID?
     @Environment(BrowserModel.self) private var model
+    @ScaledMetric private var side = 42.0
 
     var body: some View {
-        Button { model.show(item.id) } label: {
-            VStack(spacing: 3) {
-                SiteMark(url: item.url, title: item.shownTitle)
-                Text(item.shownTitle).font(.caption2.bold()).lineLimit(1)
+        let marks = PhonePageRules.marks(for: items.map { (url: $0.url, title: $0.shownTitle) })
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: side + 12), spacing: 0)], spacing: 6) {
+            ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
+                Button { model.show(item.id) } label: {
+                    Text(mark).font(.system(size: side * 0.42, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+                        .frame(width: side, height: side)
+                        .background(Color.card, in: .rect(cornerRadius: 13, style: .continuous))
+                        .overlay { if item.id == shown { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.ink, lineWidth: 2) } }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { TabActions(item: item) }
+                .accessibilityLabel(item.shownTitle)
+                .accessibilityAddTraits(item.id == shown ? .isSelected : [])
             }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 60)
-            .paperCard(isShown ? .signal : .ink, corner: 15)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .contextMenu { TabActions(item: item) }
-        .accessibilityAddTraits(isShown ? .isSelected : [])
+        .padding(.bottom, 4)
     }
 }
 
@@ -172,24 +159,23 @@ private struct PinnedList: View {
         }
     }
 
-    private var inset: CGFloat { CGFloat(min(depth, 4)) * 16 }
+    private var inset: CGFloat { CGFloat(min(depth, 4)) * 14 }
 }
 
 private struct FolderRow: View {
     let item: PhoneItem
     /// As wide as a tab's mark, at every text size.
-    @ScaledMetric private var side = 26.0
+    @ScaledMetric private var side = 28.0
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
         Button { model.browser.change { $0.expand(item.id, !item.isExpanded) } } label: {
             HStack(spacing: 11) {
                 Image(systemName: item.isExpanded ? "folder" : "folder.fill").font(.body.weight(.semibold)).frame(width: side)
-                Text(item.shownTitle).bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .frame(minHeight: 48)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -210,29 +196,27 @@ private struct TabRow: View {
         HStack(spacing: 0) {
             Button { model.show(item.id) } label: {
                 HStack(spacing: 11) {
-                    SiteMark(url: item.address, title: item.shownTitle)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(item.shownTitle).bold().lineLimit(1)
-                        if item.isAway { Text("Away from its pinned page").font(.caption).soft() }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    SiteMark(url: item.address, title: item.shownTitle, paper: isShown ? .line : .card)
+                    Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, 12)
-                .padding(.vertical, 4)
-                .frame(minHeight: 48)
+                .padding(.leading, 10)
+                .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isShown ? .isSelected : [])
+            if item.isAway { small("arrow.uturn.backward", "Back to its pinned page") { model.goHome(item.id) } }
             // A pinned tab has one only while its page is open: closing it puts it back to its own address.
             if item.section == .today || model.pages[item.id] != nil {
-                Button { model.close(item.id) } label: { Image(systemName: "xmark").font(.footnote.bold()).soft().frame(width: 44, height: 48).contentShape(.rect) }
-                    .buttonStyle(.plain).accessibilityLabel("Close \(item.shownTitle)")
+                small("xmark", "Close \(item.shownTitle)") { model.close(item.id) }
             }
         }
-        .background { if isShown { UnevenRoundedRectangle.drawn(14).fill(Color.card).shadow(color: .black.opacity(0.35), radius: 0, x: 4, y: 4) } }
-        .overlay { if isShown { UnevenRoundedRectangle.drawn(14).strokeBorder(Color.ink, lineWidth: 2) } }
+        .background { if isShown { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }
         .contextMenu { TabActions(item: item) }
+    }
+
+    private func small(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.footnote.bold()).soft().frame(width: 42, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name)
     }
 }
 
@@ -266,37 +250,52 @@ struct TabActions: View {
     }
 }
 
-private struct SpacesBar: View {
-    let hasNewTab: Bool
+/// The Space, the other Spaces, the agents and a new tab. The Space's name has the few things that are needed once a month.
+private struct SpaceRow: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(AppModel.self) private var agents
 
     var body: some View {
-        HStack(spacing: 6) {
+        let sidebar = model.sidebar, needs = agents.shown.needs.count
+        HStack(spacing: 0) {
+            Menu {
+                Picker("Space", selection: Binding { sidebar.current } set: { model.go(to: $0) }) { ForEach(sidebar.spaces) { Text($0.name).tag($0.id) } }.pickerStyle(.inline)
+                Button("History", systemImage: "clock") { model.sheet = .history }
+                Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(sidebar.space.name).font(.system(.title3, design: .serif, weight: .bold)).italic().fontDesign(.serif).lineLimit(1)
+                    Image(systemName: "chevron.up").font(.caption2.bold()).soft()
+                }
+                .foregroundStyle(Color.ink)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 48)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel("\(sidebar.space.name), Space")
+            .accessibilityHint("Other Spaces, History and Settings")
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    ForEach(model.sidebar.spaces) { space in
-                        let isCurrent = space.id == model.sidebar.current
-                        Button { model.go(to: space.id) } label: {
-                            SpaceMark(look: space.look).padding(5).overlay { if isCurrent { Circle().strokeBorder(Color.signal, lineWidth: 2.4) } }
-                                .frame(width: 44, height: 48).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(space.name)
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    ForEach(sidebar.spaces.filter { $0.id != sidebar.current }) { space in
+                        Button { model.go(to: space.id) } label: { SpaceMark(look: space.look).frame(width: 36, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(space.name)
                     }
                 }
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            if hasNewTab { Button { model.newTab() } label: {
-                    // Beside a page the largest letters would leave no room for the Spaces.
-                    if model.isWide, textSize.isAccessibilitySize { Image(systemName: "plus").accessibilityLabel("New Tab") } else { Label("New Tab", systemImage: "plus").fixedSize() }
-                }.buttonStyle(InkButton(isPrimary: true, isWide: false)) }
+            Button { model.isShowingAgents = true } label: { BarMark(symbol: "cursorarrow").overlay(alignment: .topTrailing) { if needs > 0 { NeedDot().padding(9) } } }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Agents")
+                .accessibilityValue(needs == 0 ? "" : needs == 1 ? "1 needs you" : "\(needs) need you")
+            Button { model.newTab() } label: {
+                Image(systemName: "plus").font(.body.bold()).foregroundStyle(Color.card).frame(width: 44, height: 44).background(Color.ink, in: .circle).contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New Tab")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
 
@@ -305,9 +304,9 @@ private struct SpaceMark: View {
     let look: PhoneLook
     var body: some View {
         switch look.icon {
-        case .symbol(let name): Image(systemName: name).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink).frame(width: 24, height: 24)
-        case .emoji(let text): Text(text).font(.system(size: 18)).frame(width: 24, height: 24)
-        case nil: SpaceDot(look: look).padding(1)
+        case .symbol(let name): Image(systemName: name).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.ink)
+        case .emoji(let text): Text(text).font(.system(size: 17))
+        case nil: SpaceDot(look: look, side: 18)
         }
     }
 }
