@@ -347,6 +347,10 @@ final class RemoteSettingsView: SettingsFormView {
     private static func note(_ one: RemoteNearbyFinder.Found) -> String {
         guard let sign = one.sign else { return "On your Tailscale. Open Aere there, then Settings, Your Machines." }
         let hosts = RemoteMachines.shared.list.compactMap(\.host) + RemoteHost.shared.devices.map(\.id)
+        let pairing = RemotePairing.shared, host = RemoteHost.shared
+        if pairing.isRunning && pairing.target?.sign == sign || [host.asking?.device, host.unconfirmed?.device].contains(where: { $0.map(RemoteDirect.sign) == sign }) {
+            return "Connecting\u{2026}"
+        }
         if RemoteMachines.shared.list.contains(where: { $0.host.map(RemoteDirect.sign) == sign && Self.hasToBeConnectedAgain($0) }) { return "Ready to connect again" }
         if hosts.contains(where: { RemoteDirect.sign(of: $0) == sign }) { return "Opens only one way until now. Connect opens both." }
         return one.isOverTailscale ? "Ready to connect, over Tailscale" : "Ready to connect"

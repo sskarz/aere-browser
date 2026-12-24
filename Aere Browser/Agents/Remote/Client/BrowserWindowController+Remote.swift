@@ -282,9 +282,11 @@ extension BrowserWindowController {
     }
 
     private func removeRemoteProject(_ project: UUID, on id: UUID) {
-        guard let link = RemoteMachines.shared.link(id), let name = link.project(project)?.name else { return }
+        guard let link = RemoteMachines.shared.link(id), let known = link.project(project) else { return }
         let section = rootView.sidebar.projectSection
-        ItemDeleteConfirm.ask("Remove \(name)? Its chats go from \(link.name). The folder, its branches and copies with unsaved work stay.",
+        // Words from that Mac (`AgentPaneController.folderLine`).
+        let stays = known.folderLine.hasPrefix("No folder") ? "" : " The folder, its branches and copies with unsaved work stay."
+        ItemDeleteConfirm.ask("Remove \(known.name)? Its chats go from \(link.name).\(stays)",
                               identifier: "aere.remote.removeConfirm", deleteTitle: "Remove", at: section.remoteProjectRow(project, on: id) ?? section) { [weak self] in
             self?.changeRemoteProject(.remove(project: project), on: link)
         }

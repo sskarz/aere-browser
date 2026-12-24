@@ -227,6 +227,7 @@ final class RemoteFolderChoice: FlippedView {
             }
         }
         rows.forEach { $0.isChosen = $0.folder.path == picked?.path }
+        otherButton.title = rows.isEmpty ? "Choose a Folder\u{2026}" : "Choose Another Folder\u{2026}"
         spinner.isHidden = !looker.isLooking || !rows.isEmpty
         words.stringValue = looker.isLooking && rows.isEmpty ? "Looking at its folders\u{2026}" : looker.problem ?? ""
         words.isHidden = words.stringValue.isEmpty
@@ -373,7 +374,10 @@ final class RemoteFolderSheet: FlippedDrawnView {
         if let wanted, let made = folders.first(where: { $0.path == wanted }) {
             self.wanted = nil
             pick(made)
-            rows.first { $0.folder.path == made.path }.map { _ = $0.scrollToVisible($0.bounds) }
+            if let row = rows.first(where: { $0.folder.path == made.path }) {
+                _ = row.scrollToVisible(row.bounds)
+                if list.focusedItem != nil { window?.makeFirstResponder(row) }
+            }
         }
         refreshCrumbs()
         document.alphaValue = looker.isLooking ? 0.5 : 1

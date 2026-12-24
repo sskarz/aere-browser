@@ -198,7 +198,11 @@ final class RemoteMachineLink {
         pipe.onEnd = { [weak self] code, text in self?.ended(code, text, current) }
         if let direct = pipe as? RemoteDirectPipe {
             // Which line it is belongs to what both sides sign.
-            direct.onOpen = { [weak self] binding in if self?.generation == current { greet(binding) } }
+            direct.onOpen = { [weak self] binding in
+                guard let self, self.generation == current else { return }
+                self.watchForSilence(current, seconds: 40)
+                greet(binding)
+            }
             direct.onTrouble = { [weak self] why in
                 guard let self, self.generation == current else { return }
                 guard !self.isOn, self.pairing == nil, [.unreachable, .nothingAnswers].contains(why), let target = self.machine.address.flatMap({ RemoteTarget($0) }),
@@ -208,8 +212,8 @@ final class RemoteMachineLink {
                 self.pipe = nil
                 self.run(RemoteSSHPipe(arguments: arguments), current)
             }
-            // Before `start`, which may find a line at once.
-            watchForSilence(current, seconds: 40)
+            // Before `start`, which may find a line at once. macOS may ask the person first.
+            watchForSilence(current, seconds: pairing == nil ? 40 : RemoteDialer.patience + 20)
             return direct.start()
         }
         pipe.start()
@@ -359,6 +363,7 @@ final class RemoteMachineLink {
 
     private func settle(_ why: RemoteTrouble) {
         if projects != nil, staleSince == nil { staleSince = Date() }
+        if isOn { RemoteMachines.shared.update(id) { $0.lastSeen = lastHeard } }
         state = .trouble(why)
         guard triesAgain(why) else { return finishPresses(Self.unsureProblem) }
         guard setupKey == nil, RemoteMachines.shared.machine(id) != nil else { return }
@@ -646,7 +651,7 @@ final class RemoteMachineLink {
 /// Which addresses take a connection to SSH's port right now, those that answered first in front.
 enum RemoteKnock {
     static func answering(_ addresses: [String], seconds: TimeInterval = 4) async -> [String] {
-        guard await RemoteDirectCenter.mayUseTheNetwork else { return [] }
+        guard RemoteDirectCenter.mayUseTheNetwork else { return [] }
         return await withTaskGroup(of: String?.self) { group in
             for address in addresses { group.addTask { await answers(address, seconds: seconds) ? address : nil } }
             var found: [String] = []

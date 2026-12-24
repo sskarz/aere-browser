@@ -7,7 +7,7 @@
 //
 
 import AereAgentKit
-import Foundation
+import AppKit
 import Network
 
 @MainActor
@@ -119,15 +119,55 @@ final class RemoteDialer {
         let dialer = RemoteDialer(sign: sign, host: host)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                dialer.start(places) { continuation.resume(returning: $0) }
+                dialer.start(places, mayBeAsked: bonjour != nil) { continuation.resume(returning: $0) }
             }
         } onCancel: {
             Task { @MainActor in dialer.finish(.failure(.unreachable)) }
         }
     }
 
-    private func start(_ places: [NWEndpoint], done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
+    /// `mayBeAsked`: the person just pressed Connect, and macOS may ask them now whether Aere may look at the network.
+    private func start(_ places: [NWEndpoint], mayBeAsked: Bool, done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
         self.done = done
+        reach(places)
+        if mayBeAsked { return follow(places, asked: false, silent: 0, waited: 0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.seconds) { [weak self] in
+            MainActor.assumeIsolated { self?.giveUp() }
+        }
+    }
+
+    /// How long macOS' question may stay open.
+    static let patience: TimeInterval = 60
+    /// Nothing says that macOS asks but this: its question takes the keyboard from every window of Aere.
+    private static var macOSAsks: Bool { NSApp.keyWindow == nil }
+
+    /// While macOS asks, nothing gets through, and that says nothing about the other Mac: its time starts with the answer.
+    private func follow(_ places: [NWEndpoint], asked: Bool, silent: TimeInterval, waited: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.done != nil else { return }
+                let waited = waited + 0.5
+                if Self.macOSAsks, waited < Self.patience { return self.follow(places, asked: true, silent: 0, waited: waited) }
+                if asked, !Self.macOSAsks {
+                    self.attempts.forEach { $0.cancel() }
+                    self.attempts = []
+                    self.reach(places)
+                } else if silent + 0.5 >= Self.seconds || Self.macOSAsks {
+                    return self.giveUp(unanswered: Self.macOSAsks)
+                }
+                self.follow(places, asked: false, silent: silent + 0.5, waited: waited)
+            }
+        }
+    }
+
+    private func giveUp(unanswered: Bool = false) {
+        guard done != nil else { return }
+        let why = Self.best(troubles + attempts.compactMap(\.soFar))
+        finish(.failure(why == .unreachable && (unanswered || RemoteNearbyFinder.shared.isDenied) ? .localNetworkOff : why))
+    }
+
+    private func reach(_ places: [NWEndpoint]) {
+        troubles = []
         left = places.count
         for place in places {
             let attempt = Attempt(place, sign: sign, host: host)
@@ -145,12 +185,6 @@ final class RemoteDialer {
                 }
             }
             attempt.start()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.seconds) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.done != nil else { return }
-                self.finish(.failure(Self.best(self.troubles + self.attempts.compactMap(\.soFar))))
-            }
         }
     }
 
