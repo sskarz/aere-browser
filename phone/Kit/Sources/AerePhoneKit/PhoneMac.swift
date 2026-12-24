@@ -54,7 +54,7 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
         guard var route else { return }
         let new = addresses.prefix(RemoteSetupLink.maxAddresses).filter { RemoteTarget(route.user + "@" + $0).map { $0.port == nil } ?? false }
         guard !new.isEmpty else { return }
-        let old = new.contains(where: RemoteSetupLink.isTailscale) ? [] : route.addresses.filter(RemoteSetupLink.isTailscale)
+        let old = new.contains(where: RemoteWhere.isTailscale) ? [] : route.addresses.filter(RemoteWhere.isTailscale)
         route.addresses = Array((new + old).prefix(RemoteSetupLink.maxAddresses))
         self.route = route
     }
