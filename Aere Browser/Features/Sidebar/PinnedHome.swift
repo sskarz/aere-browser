@@ -6,7 +6,7 @@
 //  navigated away, its row shows a hand-drawn "/" after the icon; clicking the icon (or "Back to Pinned URL" in
 //  the row's menu or the Command Bar) loads the home URL again in the same tab.
 //
-//  What counts as "navigated away" (docs/features/m13a-sidebar-and-layout.md):
+//  What counts as "navigated away" (docs/features/pinned-tabs-and-mute.md):
 //    • URLs are compared as scheme + host (lower-cased) + port (80/443 dropped) + path + query. The fragment, the
 //      user and password, an empty path vs "/", and one trailing "/" don't count.
 //    • A page reached by server redirects from the home URL is still home: the current back/forward entry's

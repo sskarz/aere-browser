@@ -1,7 +1,7 @@
 # Many-tab idle: background-tab budget and glanced-at tabs
 
 Owner's report: with 30 to 100 tabs open Aere idles at a higher CPU % and more wakeups/s than Chrome. Measured cause
-(`perf-and-dead-code-2026-12-06.md`, Round 2): every tab that was shown once keeps its own WebContent process while
+(`m17-performance.md`, "Where idle CPU goes"): every tab that was shown once keeps its own WebContent process while
 hidden, about 0.03 % CPU and 1.6 wakeups/s each, plus a little GPU-process growth. Pages never shown cost nothing and the
 app process does not grow with tabs. Until now a background tab slept only after 30 minutes idle (the hibernation sweep)
 or under memory pressure. Owner's decision: both of (a) a budget of loaded background tabs and (b) glanced-at tabs
@@ -263,8 +263,7 @@ POST result page (wake never sends the form again: 1 POST in the fixture's log a
 
 ## Benchmark harness fixes (browserbench.py, 2026-12-07 rerun findings)
 
-The verified rerun (`/tmp/aere-bench-results/2026-12-07-browserbench`, see `perf-and-dead-code-2026-12-06.md` "Rerun
-results") threw out good runs and let a saturated Multiply through. Files: `tools/bench/browserbench.py`,
+The verified rerun (`/tmp/aere-bench-results/2026-12-07-browserbench`, its log is in Git) threw out good runs and let a saturated Multiply through. Files: `tools/bench/browserbench.py`,
 `tools/bench/fixtures/*.jpg` (four crops of that run's screenshots, ~215 KB, used by `--self-test`); `bbtool.swift`
 unchanged. No browser was launched for any of this.
 

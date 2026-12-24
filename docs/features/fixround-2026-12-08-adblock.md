@@ -27,6 +27,12 @@ Sections are written by their own stream: `## Stream engine-audit` (below) and `
 
 ## Stream real-and-visible`.
 
+## Lists
+
+On by default: uBlock filters, uBlock Quick Fixes (daily; the others weekly), EasyList, EasyPrivacy, Peter Lowe's List. Off by default:
+AdGuard Base, Fanboy Annoyances. Up to 20 more https addresses of the person's own. The lists are on in the app and off under XCTest. SafariConverterLib converts
+them in batches of 40,000 lines (#860); switching a site off compiles nothing again. Raw `#%#` JavaScript rules are always refused.
+
 ## Summary (area)
 
 - **Blocking worked in the Release build, but nothing showed it.** The owner's install had all five default lists

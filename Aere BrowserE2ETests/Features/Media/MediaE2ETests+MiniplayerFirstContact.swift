@@ -7,7 +7,7 @@ import QuartzCore
 import WebKit
 import XCTest
 
-/// (PiP build 2026-12-08, lessons #964–#969; docs/features/pip-zen-2026-12-08.md "Build") The owner's two reports,
+/// (PiP build 2026-12-08, lessons #964–#969; docs/features/miniplayer.md) The owner's two reports,
 /// driven the way macOS delivers them:
 ///
 /// - "The two-finger gesture doesn't work unless the mouse hovers first": the window server addresses a scroll or a
@@ -18,7 +18,7 @@ import XCTest
 /// - "YouTube's search bar / history shows in the PiP": the panel must hold only WebKit's video, never the page.
 ///
 /// These tests use only API that existed before the build (they were run against the old controller to show that
-/// they fail there; see the doc's "Evidence").
+/// they fail there).
 extension MediaE2ETests {
     // MARK: - First contact: scroll
 

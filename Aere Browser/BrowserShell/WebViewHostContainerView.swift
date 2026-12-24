@@ -308,7 +308,7 @@ final class WebViewHostContainerView: NSView {
             outlineView.frame = bounds
             dropZone.frame = clipView.frame
             // The page panes always fill the card, also on every frame of a sidebar collapse: the page's moving edge
-            // is the card's moving edge (page-edge-collapse.md).
+            // is the card's moving edge (ui-fixes-sidebar-layout.md).
             let content = clipView.bounds
             if primaryPane.frame.size != content.size {
                 landSplitCollapse()

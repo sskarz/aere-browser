@@ -8,7 +8,7 @@ import XCTest
 /// (original class comment)
 /// (Round 3, #680-#689) Spaces wrap around at the ends like Zen's, and the switch is Zen's full-width push: the target's
 /// page crosses the whole card beside the page that leaves, following the swipe (1:1 with the fingers, and the sidebar's contents), or running the 0.18 s slide token for a click / command.
-/// `SPACE-PUSH-METRIC` lines carry the per-frame cost (docs/features/instant-space-switch.md).
+/// `SPACE-PUSH-METRIC` lines carry the per-frame cost (docs/features/zen-space-swipe.md).
 @MainActor
 extension SpaceSwitchE2ETests {
 

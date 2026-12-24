@@ -42,7 +42,7 @@ New here? Read [`start-here.md`](start-here.md) first. This page keeps only what
 - Google's publisher signature is not required for extensions.
 
 **Video**
-- The miniplayer is Aere's own panel and never changes the page's DOM or styles. Apple's picture in picture opens from the media card's button or the page's own.
+- The miniplayer is Aere's own panel and never changes the page's DOM or styles. Apple's picture in picture opens only when the page itself asks for it.
 
 **Tests on real things**
 - Real sites, filter lists, extension stores and Apple's model: only in opt-in tests. Real browser data: read-only copies, Dev build, counts only.

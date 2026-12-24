@@ -4,7 +4,7 @@
 //
 //  Coordinates floating MiniplayerPanel presentation for a background WebKitTab.
 //
-//  (PiP build 2026-12-08, #964–#969; docs/features/pip-zen-2026-12-08.md) The panel shows ONLY the video:
+//  (PiP build 2026-12-08, #964–#969; docs/features/miniplayer.md) The panel shows ONLY the video:
 //  - A (default): WebKit's own video-only container (`VideoOnlyPresentation`): the page's chosen video enters
 //    WebKit's picture-in-picture presentation and the container WebKit builds lands in the panel. The web view never
 //    moves (it stays in its tab host), so no page content can appear in the panel.

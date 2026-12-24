@@ -4,7 +4,7 @@ import Foundation
 import WebKit
 import XCTest
 
-/// (2026-12-09, docs/features/miniplayer-extensions-pill-2026-12-09.md) Arc's gesture mode: while the pointer is hidden
+/// (2026-12-09, docs/features/miniplayer.md) Arc's gesture mode: while the pointer is hidden
 /// over the panel, two-finger moves keep driving the panel wherever it goes (the hidden pointer is carried
 /// with it), a normal mouse move ends the mode; (2026-12-12) a pinch over the panel does nothing; Minimize keeps the
 /// video playing, × pauses it; the three top buttons are a natural size and never overlap.

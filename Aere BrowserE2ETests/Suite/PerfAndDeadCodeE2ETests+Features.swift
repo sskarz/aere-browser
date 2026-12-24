@@ -436,7 +436,7 @@ extension PerfAndDeadCodeE2ETests {
 /// dropped unreferenced extension helpers. These tests pin "no visible change" against what the base commit (cf8d5e4)
 /// did: expected values are re-derived here from the base code's own formulas, not read back from the new code.
 ///
-/// Lessons: see docs/features/overnight-perf-features.md (#1040+).
+/// Lessons: see docs/bugs-and-lessons.md (#1040 to #1052).
 extension PerfAndDeadCodeE2ETests {
     // MARK: Reference copies of the base code
 

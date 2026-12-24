@@ -17,7 +17,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 **Shell and design**
 [logo and design system](features/logo-and-design-system.md) ·
 [browser shell](features/browser-shell.md) ·
-[sidebar layout](features/ui-fixes-sidebar-layout.md) ·
+[sidebar: collapse, floating, width, side](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
 [settings tabs](features/settings-tabs.md) ·
 [Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
@@ -30,11 +30,9 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [separate profiles](features/separate-profiles.md) ·
 [Space colour](features/space-colour.md) ·
 [Space colour fixes](features/ui-fixes-space-colour.md) ·
-[sidebar and layout (M13a)](features/m13a-sidebar-and-layout.md) ·
-[Space swipe](features/interactive-space-swipe.md) ·
+[pinned tabs' home, muting a tab](features/pinned-tabs-and-mute.md) ·
+[switching Spaces: swipe, wheel, click](features/zen-space-swipe.md) ·
 [back / forward swipe (Ink Nudge)](features/history-swipe.md) ·
-[Zen-style swipe](features/zen-space-swipe.md) ·
-[instant Space switch](features/instant-space-switch.md) ·
 [Space keys, archive time, pinned-tab Peek](features/space-keys-archive-pinned-peek.md) ·
 [Delete Folder deletes what is inside](features/folder-delete.md)
 
@@ -65,18 +63,13 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Sign-in Slip: other apps' sign-ins](features/sign-in-slip-2026-12-14.md)
 
 **Ad blocking, media, extensions**
-[2026-12-08 round](features/adblock-miniplayer-extensions.md) ·
 [ad block fixes](features/fixround-2026-12-08-adblock.md) ·
-[miniplayer fixes](features/fixround-2026-12-08-miniplayer.md) ·
+[miniplayer and media controls](features/miniplayer.md) ·
 [extension fixes](features/fixround-2026-12-08-extensions.md) ·
 [floating sidebar hide](features/fixround-2026-12-08-sidebar.md) ·
-[Zen-style PiP](features/pip-zen-2026-12-08.md) ·
-[media controls: skip, scrub, tracks, system PiP](features/media-controls-2026-12-13.md) ·
-[miniplayer gestures, removing extensions, address pill](features/miniplayer-extensions-pill-2026-12-09.md) ·
 [download activity + tooltips](features/download-activity-2026-12-10.md) ·
 [download pause, resume, try again](features/download-pause-retry-2026-12-13.md) ·
-[download notice](features/download-notice-2026-12-11.md) ·
-[back / forward cache, miniplayer corners and pinch](features/backforward-miniplayer-2026-12-11.md)
+[download notice](features/download-notice-2026-12-11.md)
 
 **On-device AI**
 [rules and decisions](features/m16-ai-draft.md) ·
@@ -88,8 +81,6 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Cue voice control (experimental)](features/cue-voice.md)
 
 **Motion**
-[smooth sidebar collapse](features/smooth-sidebar-collapse.md) ·
-[page edge on collapse](features/page-edge-collapse.md) ·
 [state blending](features/state-blending-transitions.md) ·
 [faster motion](features/faster-motion.md) ·
 [smoothness demo video](features/smoothness-demo-video.md) ·
@@ -146,13 +137,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [old model: the Lead](features/project-lead.md)
 
 **Performance**
-[benchmarks vs Safari / Chrome / Zen](features/m17-performance.md) ·
+[performance: rules, how it works, how to measure](features/m17-performance.md) ·
 [many-tab idle](features/many-tab-idle.md) ·
-[perf and dead code](features/perf-and-dead-code-2026-12-06.md) ·
-[core](features/overnight-perf-core.md) ·
-[shell](features/overnight-perf-shell.md) ·
-[features](features/overnight-perf-features.md) ·
-[overnight run, 2026-12-12](features/overnight-perf-2026-12-12.md) ·
 [benchmark against five browsers: plan](features/benchmark-2026-12-18-plan.md) ·
 [its results](features/benchmark-2026-12-18-results/README.md) ·
 [speed and power, 2026-12-22](features/speed-and-power-2026-12-22/README.md) ·

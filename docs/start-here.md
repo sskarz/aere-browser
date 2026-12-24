@@ -36,12 +36,12 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Writing tests | `unit-tier.md`; `development.md` "Non-Intrusive E2E Testing Conventions" |
 | Window, tabs, engine | `browser-shell.md`; Arch 3, 6 |
 | Store, profiles, Spaces | `persistence-profiles-spaces.md`, `separate-profiles.md`; Arch 7 |
-| Sidebar, collapse | `ui-fixes-sidebar-layout.md`, `page-edge-collapse.md` |
-| Swipes | `zen-space-swipe.md` (Spaces), `history-swipe.md` (back / forward) |
+| Sidebar, collapse | `ui-fixes-sidebar-layout.md`; pinned tabs, mute: `pinned-tabs-and-mute.md` |
+| Swipes, switching Spaces | `zen-space-swipe.md` (Spaces), `history-swipe.md` (back / forward) |
 | Look, motion | `logo-and-design-system.md`, `faster-motion.md` |
 | Command Bar, shortcuts | `m13b-shortcuts-search-pip.md` |
 | Split View, Peek, Little Arc | `split-peek-littlearc-chrome-media.md`, `m15a-split-dnd-colour-littlearc.md` |
-| Video, miniplayer | `fixround-2026-12-08-miniplayer.md`, `media-controls-2026-12-13.md` |
+| Video, miniplayer | `miniplayer.md` |
 | Ad blocking | `fixround-2026-12-08-adblock.md` |
 | Extensions | `m15b-extensions-easels-atc.md`, `fixround-2026-12-08-extensions.md` |
 | Sketchbooks ("Easel" in code), Notes, Library | `easel-canvas.md`, `m14-notes.md`, `library-drawer-2026-12-14.md` |
@@ -64,7 +64,7 @@ Anything else: [the index](README.md) names every feature page. Settled decision
 Never read `bugs-and-lessons.md`, `development.md` or `architecture.md` whole. Search, then read only those lines. `#1603` in a comment is a lesson number.
 
 ```bash
-# Lessons of an area; one lesson by number (nothing found: grep '#1603')
+# Lessons of an area; one lesson by number (nothing found: grep -rn '#1603' docs; some are only in a feature page)
 grep -nE '^(###|- [*]*#).*[Mm]iniplayer' docs/bugs-and-lessons.md | cut -c1-150
 grep -nE '^(### |- [*]*#)1603\b' docs/bugs-and-lessons.md
 # Where a type is explained

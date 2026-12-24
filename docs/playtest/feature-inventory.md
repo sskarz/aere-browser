@@ -89,11 +89,11 @@ Rules for every tester
 |---|---|---|
 | D1 | Play a YouTube video, switch tab | Miniplayer appears; controls play/pause/skip work; click returns to tab |
 | D2 | PiP button, auto PiP on window hide/minimise | Video pops out |
-| D3 | Miniplayer: drag, corner resize, pinch, Minimize | Smooth; stays on screen |
+| D3 | Miniplayer: drag, corner resize, Minimize; pinch over it | Smooth; stays on screen; a pinch does nothing |
 | D4 | Mute tab from sidebar speaker icon | Mutes only that tab |
 | D5 | Now Playing (media keys / Control Center) | Shows the video, keys control it |
 | D6 | Media card / miniplayer / Control Center: skip ±10 s, drag the timeline, previous / next on YouTube or Spotify | Moves 10 s; seeks; times follow; track buttons only where the page has tracks; a live stream shows "Live" |
-| D7 | Media card's PiP button with the miniplayer showing the video | Apple's PiP window opens with the video still playing; audio has no PiP button |
+| D7 | Media card's PiP button with the miniplayer showing the video | The button closes the miniplayer and the video goes back into its page, still playing; without the miniplayer it opens Aere's panel, not Apple's window; audio has no PiP button |
 | D8 | Miniplayer: drag an edge (not a corner), or a corner from a little inside it | Resizes; buttons near the edge still click |
 | Edge | Two videos playing in two tabs; close the tab while miniplayer shows; audio-only page (podcast) | One miniplayer, no orphan panel |
 

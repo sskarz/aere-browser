@@ -2,7 +2,7 @@
 //  VideoOnlyPresentation.swift
 //  Aere Browser
 //
-//  (PiP research 2026-12-08, lessons #950–#969; docs/features/pip-zen-2026-12-08.md) Two ways to show ONLY a page's
+//  (PiP research 2026-12-08, lessons #950–#969; docs/features/miniplayer.md) Two ways to show ONLY a page's
 //  video in Aere's own floating panel — never the page around it (YouTube's search suggestions, masthead, overlays).
 //
 //  A. `VideoOnlyPresentation` (chosen): WebKit's own video presentation. The page's video is put into picture in
