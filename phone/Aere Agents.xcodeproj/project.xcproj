@@ -14,6 +14,9 @@
     {
       "kind": "local",
       "path": "Kit",
+    }, {
+      "kind": "local",
+      "path": "BrowserKit",
     },
   ],
   "files": [
@@ -77,6 +80,10 @@
       ],
       "package-product-members": [
         {
+          "package": "BrowserKit",
+          "product-name": "AereBrowserKit",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "Kit",
           "product-name": "AerePhoneKit",
           "build-phase": { "build-phase": "frameworks" },
@@ -92,14 +99,16 @@
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "Aere Agents/Info.plist",
-        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Agents",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Browser",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
-        "INFOPLIST_KEY_NSCameraUsageDescription": "To scan the setup code that Aere shows on your Mac.",
+        "INFOPLIST_KEY_NSCameraUsageDescription": "To scan the setup code that Aere shows on your Mac, and for sites you allow to use it.",
         "INFOPLIST_KEY_NSFaceIDUsageDescription": "To make sure it is you who allows something on your Mac.",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "To reach your Mac when both are on the same Wi-Fi.",
+        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "For sites you allow to use it, and for a video you record for one.",
+        "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": "To save a picture from a page to your photos.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
-        "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait",
+        "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/Frameworks",
@@ -143,7 +152,7 @@
         "DEVELOPMENT_TEAM": "UK7W47N4TX",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "Aere Alert/Info.plist",
-        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Agents",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Aere Browser",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/Frameworks",

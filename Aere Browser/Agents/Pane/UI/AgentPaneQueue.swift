@@ -310,8 +310,8 @@ final class AgentPaneQueueView: FlippedDrawnView {
     }
 
     private final class QueuedMessageRowView: NSView {
-        let badge = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10, weight: .semibold), swatch: .inkFaint, selectable: false)
-        let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
+        let badge = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
+        let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13, weight: .medium), selectable: false)
         let sendNow = AgentPaneLinkButton(frame: .zero)
         let edit = AgentPaneLinkButton(frame: .zero)
         let remove = AgentPaneLinkButton(frame: .zero)
@@ -329,6 +329,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
             sendNow.title = "Send now"
             edit.title = "Edit"
             remove.title = "×"
+            [sendNow, edit, remove].forEach { $0.textSize = 12.5 }
             ScribbleLabels.identify(sendNow, "aere.agentPane.queue.\(index).sendNow", label: "Send this queued message now")
             ScribbleLabels.identify(edit, "aere.agentPane.queue.\(index).edit", label: "Put this queued message back in the box")
             ScribbleLabels.identify(remove, "aere.agentPane.queue.\(index).remove", label: "Remove this queued message")
@@ -353,17 +354,17 @@ final class AgentPaneQueueView: FlippedDrawnView {
         override func layout() {
             super.layout()
             let tagWidth = ceil((badge.stringValue as NSString).size(withAttributes: [.font: badge.font as Any]).width) + 6
-            badge.frame = NSRect(x: 0, y: 4, width: tagWidth, height: 15)
+            badge.frame = NSRect(x: 0, y: 6, width: tagWidth, height: 16)
             var right = bounds.width
             if row.held {
                 for button in [remove, edit, sendNow] {
                     let w = button.textWidth + 4
                     right -= w
-                    button.frame = NSRect(x: right, y: 2, width: w, height: 18)
+                    button.frame = NSRect(x: right, y: 4, width: w, height: 20)
                     right -= 8
                 }
             }
-            text.frame = NSRect(x: tagWidth + 4, y: 3, width: max(0, right - tagWidth - 4), height: 16)
+            text.frame = NSRect(x: tagWidth + 4, y: 5, width: max(0, right - tagWidth - 8), height: 18)
         }
     }
 
@@ -372,7 +373,8 @@ final class AgentPaneQueueView: FlippedDrawnView {
     var onSendNow: ((Int) -> Void)?
     var onEdit: ((Int) -> Void)?
     var onRemove: ((Int) -> Void)?
-    static let rowHeight: CGFloat = 22
+    static let rowHeight: CGFloat = 28
+    private static let pad: CGFloat = 14
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -420,24 +422,13 @@ final class AgentPaneQueueView: FlippedDrawnView {
     override func layout() {
         super.layout()
         for (index, view) in rowViews.enumerated() {
-            view.frame = NSRect(x: 10, y: 5 + CGFloat(index) * Self.rowHeight, width: max(0, bounds.width - 20), height: Self.rowHeight)
+            view.frame = NSRect(x: Self.pad, y: 5 + CGFloat(index) * Self.rowHeight, width: max(0, bounds.width - 2 * Self.pad), height: Self.rowHeight)
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard !rows.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let box = bounds.insetBy(dx: 1, dy: 1)
-        let shape = ScribblePen.roughRoundedRect(box, radius: 8, seed: AereTheme.seed(for: "aere.agentPane.queue"),
-                                                 wobble: 0.4, outline: true).cgPath
-        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 8, cornerHeight: 8, transform: nil))
-        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-        ctx.fillPath()
-        ctx.addPath(shape)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1)
-        ctx.setLineDash(phase: 0, lengths: [4, 3])
-        ctx.strokePath()
+        AgentPaneStyle.drawField(ctx, bounds, radius: 12, dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 
     /// The rows for a chat's queue, in its harness's words.

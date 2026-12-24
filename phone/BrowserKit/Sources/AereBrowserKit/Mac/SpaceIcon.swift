@@ -1,0 +1,1 @@
+../../../../../Aere Browser/Features/Workspace/SpaceIcon.swift

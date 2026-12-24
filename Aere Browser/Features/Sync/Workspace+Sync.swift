@@ -76,6 +76,12 @@ extension Workspace {
         return result
     }
 
+    /// What a Space has that no other Mac knows of: it doesn't sync, so whoever deletes the Space elsewhere doesn't see it.
+    func syncOnlyHere(in spaceID: UUID) -> (notes: Int, sketchbooks: Int, liveFolders: Int) {
+        let held = items.values.filter { $0.spaceID == spaceID }
+        return (held.count { $0.kind == .note }, held.count { $0.kind == .easel }, held.count { $0.kind == .folder && liveFolders.isLiveFolder($0.id) })
+    }
+
     /// Carries out what a plan says about the sidebar, as one change for the windows.
     func applySync(_ plan: SyncPlan) {
         func ids(_ list: String) -> [UUID] { (plan.lists[list] ?? []).compactMap(UUID.init(uuidString:)) }

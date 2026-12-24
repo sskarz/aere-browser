@@ -57,8 +57,8 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertNil(RemoteIn.row(odd, isSelected: false).branch)
     }
 
-    func testAMacSetUpWithALinkIsSetUpAgainWithOne() {
-        XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: true).help, .guide)
+    func testAMacSetUpWithALinkIsConnectedAgain() {
+        XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: true).help, .connect)
         XCTAssertEqual(RemoteTroubleText(.removed, name: "mini", usesOwnKey: false).help, .tryAgain, "the person's own key still gets there: it asks again")
     }
 

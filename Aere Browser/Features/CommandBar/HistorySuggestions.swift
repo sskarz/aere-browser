@@ -32,7 +32,7 @@ nonisolated enum HistorySuggestions {
     /// (Review) Only the site is compared case-insensitively: a path or query can be case-sensitive (`?v=AbC`).
     static func pageKey(_ url: URL) -> String {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.host != nil else {
-            return CommandBarSuggestion.key(url)
+            return key(url)
         }
         components.fragment = nil
         if components.query?.isEmpty == true { components.query = nil }
@@ -48,6 +48,14 @@ nonisolated enum HistorySuggestions {
         if host.hasPrefix("www.") { host.removeFirst(4) }
         if let port = url.port { host += ":\(port)" }
         return host
+    }
+
+    /// URLs compared without fragment / trailing slash.
+    static func key(_ url: URL) -> String {
+        var string = url.absoluteString
+        if let hash = string.firstIndex(of: "#") { string = String(string[..<hash]) }
+        if string.hasSuffix("/") { string.removeLast() }
+        return string.lowercased()
     }
 
     // MARK: Pass-through pages

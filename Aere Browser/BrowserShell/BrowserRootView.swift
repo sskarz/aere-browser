@@ -41,6 +41,7 @@ final class BrowserRootView: NSView {
     private(set) var findBar: FindBarView?
     /// (M16c) The Ask on Page answer card, under the find bar while it is open.
     private(set) var askCard: AskCardView?
+    private var askCardMotion: InkSettle?
 
     private(set) var isSidebarCollapsed = false
     /// (ui-fixes) The sidebar's width in this window as set (the shared setting or a drag in progress); the layout
@@ -211,6 +212,7 @@ final class BrowserRootView: NSView {
         bezel.theme = .paper
         floatingShadow.isHidden = true
         floatingOutline.isHidden = true
+        sidebar.settlesChanges = true
         [sidebar, floatingOutline, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, cue, resizeHandle, bezel, downloadTag].forEach(addSubview)
         agentPaneDivider.isHidden = true
         setAccessibilityValue(layoutDescription)
@@ -305,11 +307,24 @@ final class BrowserRootView: NSView {
         addSubview(card, positioned: .below, relativeTo: floatsSidebar ? floatingShadow : bezel)
         needsLayout = true
         layoutSubtreeIfNeeded()
+        askCardMotion?.finish()
+        guard let run = InkSettle(in: self) else { return }
+        run.arrive(card, from: CGVector(dx: 0, dy: -InkSettle.T.rise))
+        askCardMotion = run
+        run.start()
     }
 
     func hideAskCard() {
-        askCard?.removeFromSuperview()
+        guard let card = askCard else { return }
         askCard = nil
+        askCardMotion?.finish()
+        if let run = InkSettle(in: self), let ghost = InkPicture(of: card)?.ghost(card.bounds, frame: card.frame) {
+            addSubview(ghost, positioned: .below, relativeTo: card)
+            run.leave(ghost, by: CGVector(dx: 0, dy: -InkSettle.T.rise))
+            askCardMotion = run
+            run.start()
+        }
+        card.removeFromSuperview()
     }
 
     func hideFindBar() {

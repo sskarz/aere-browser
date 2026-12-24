@@ -34,6 +34,7 @@ extension BrowserWindowController {
                                  userInitiated: Bool) {
         let sidebar = rootView.sidebar
         let wasHidden = sidebar.updateCard.isHidden
+        if phase == .hidden { sidebar.willHide(sidebar.updateCard) }
         sidebar.updateCard.apply(phase: phase, offer: offer, currentName: AereUpdateCenter.shared.currentName,
                                  celebrationRequest: request)
         if wasHidden != sidebar.updateCard.isHidden || !sidebar.updateCard.isHidden { sidebar.needsLayout = true }

@@ -25,12 +25,13 @@ enum SyncText {
             case .copyDeleted: "The copy in iCloud was deleted. Everything on this Mac stays."
             case .backupRestored: "Off because you restored a backup. Turn it on again when you like what you see."
             case .movedToNewMac: "Your things moved to a new Mac. Turn sync on to go on here."
-            case nil: "Your Spaces, pinned tabs and choices, the same on all your Macs. Only you can read them."
+            case nil: "Your Spaces, pinned tabs and choices, the same on all your Macs. They’re encrypted in iCloud."
             }
         }
         let waiting = center.waitingCount
         // The line under it says what is the matter.
         if center.problem != nil { return "" }
+        if let mac = center.macAhead { return "Your \(mac) is still sending its things. This Mac goes next." }
         if !center.isUpToDate { return "Asking iCloud what’s new…" }
         if waiting > 0 { return "Sending \(count(waiting, "change"))…" }
         guard let last = center.lastChange else { return "Up to date." }
@@ -56,6 +57,16 @@ enum SyncText {
         if calendar.isDate(date, inSameDayAs: now) { return "Last here today at \(time)" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Last here yesterday at \(time)" }
         return "Last here on \(date.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    /// Another Mac deleted a Space that had this here (nil: nothing).
+    static func deletedSpace(tabs: Int, notes: Int, sketchbooks: Int, liveFolders: Int) -> String? {
+        let kept = [(tabs, "pinned tab"), (notes, "note"), (sketchbooks, "Sketchbook")].filter { $0.0 > 0 }.map { count($0.0, $0.1) }
+        let gone = liveFolders == 0 ? nil : "\(count(liveFolders, "Live Folder")) went with it."
+        guard let last = kept.last else { return gone }
+        let list = kept.count == 1 ? last : "\(kept.dropLast().joined(separator: ", ")) and \(last)"
+        let words = "That Space had \(list) here. Aere keeps \(tabs + notes + sketchbooks == 1 ? "it" : "them") for 30 days in the Library."
+        return gone.map { "\(words) \($0)" } ?? words
     }
 
     /// Under "What you’ll have on both Macs".

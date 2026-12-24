@@ -1310,8 +1310,19 @@ final class FavoritesGridView: NSView {
         return CGFloat(rows) * (Self.tileHeight + 8) - 8
     }
 
-    func setTiles(_ tabs: [BrowserTabHandle], selectedID: UUID?) {
+    private var motion: InkSettle?
+
+    /// `settles`: tiles that stay glide to their new places.
+    func setTiles(_ tabs: [BrowserTabHandle], selectedID: UUID?, settles: Bool = false) {
         if tiles.map({ ObjectIdentifier($0.tab) }) != tabs.map({ ObjectIdentifier($0) }) {
+            let moving = settles ? InkPlaces(tiles.map { ($0.tab.id, $0) }, in: self, next: tabs.map(\.id), earlier: motion) : nil
+            defer {
+                if let moving {
+                    needsLayout = true
+                    layoutSubtreeIfNeeded()
+                    motion = moving.settle(tiles.map { ($0.tab.id, $0) })
+                }
+            }
             tiles.forEach { $0.invalidate(); $0.removeFromSuperview() }
             tiles = tabs.enumerated().map { index, tab in
                 let tile = FavoriteTileView(tab: tab, index: index)

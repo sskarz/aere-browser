@@ -147,6 +147,11 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     /// (PR 3 review) The profile it belongs to: the Agents side lists only its window profile's chats (records from
     /// before have none and are not listed there).
     var profileID: UUID?
+    /// (Your Machines, 2026-12-23) What it is called on the person's other machines, which keep showing it when it is opened again.
+    var key: UUID?
+
+    /// One from before has the key of its session, as its artifacts do.
+    var wireKey: UUID { key ?? ArtifactCards.chatKey(kind, sessionID: sessionID) }
 
     init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
         self.kind = kind
@@ -1683,8 +1688,18 @@ final class AgentPaneChat {
     private func keepKey(of sessionID: String) {
         guard projectSpaceID == nil, !hasSessionKey else { return }
         hasSessionKey = true
-        projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID)
+        // One that another machine started kept the key it got there, and has it again when it is opened again.
+        if let savedKey, sessionID == resume?.id { projectKey = savedKey } else { projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID) }
     }
+
+    /// The person's other machine started this chat and shows it under `key`: that one stays, whatever its session is called.
+    func keepGivenKey(_ key: UUID) {
+        projectKey = key
+        hasSessionKey = true
+    }
+
+    /// The key it was saved with. Its own again once its session is loaded.
+    var savedKey: UUID? { didSet { if let savedKey { projectKey = savedKey } } }
 
     private var hasSessionKey = false
 
@@ -2006,6 +2021,7 @@ final class AgentPaneChat {
                 var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: title)
                 last.spaceID = projectSpaceID
                 last.profileID = profileID
+                last.key = projectKey
                 if reopened, !isSetAside { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.

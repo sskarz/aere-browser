@@ -344,6 +344,9 @@ enum ProjectChatStore {
         }
     }
 
+    /// What the line of a saved tool trail starts with.
+    static let savedStepsPrefix = "Earlier: "
+
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
     static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)] {
         stored.compactMap { entry in
@@ -351,7 +354,7 @@ enum ProjectChatStore {
             case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note, entry.typed)
             case "agent": return (.agent(text: entry.text), nil, nil, nil)
             case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil)
-            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "Earlier: \(entry.text)", isProblem: false), nil, nil, nil)
+            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil)
             case "card": return entry.card.map { (.card($0), nil, nil, nil) }
             default: return nil
             }

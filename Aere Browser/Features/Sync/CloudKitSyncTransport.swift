@@ -11,7 +11,11 @@
 //  (docs/development.md, "Sync"), so `isAvailable` is asked before anything here is touched.
 //
 
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import CloudKit
 import CryptoKit
 import Foundation
@@ -26,6 +30,7 @@ final class CloudKitSyncTransport: SyncTransport {
     nonisolated private static let payloadKey = "payload"
     nonisolated private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync")
 
+    #if os(macOS)
     /// This copy of Aere was signed for iCloud.
     static let isAvailable: Bool = {
         guard let task = SecTaskCreateFromSelf(nil),
@@ -33,6 +38,7 @@ final class CloudKitSyncTransport: SyncTransport {
         else { return false }
         return containers.contains(containerID)
     }()
+    #endif
 
     weak var owner: (any SyncTransportOwner)?
     private let container: CKContainer
@@ -159,7 +165,11 @@ final class CloudKitSyncTransport: SyncTransport {
         if kept.engine == nil { engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))]) }
         // iCloud's word that another Mac changed something comes as a push, and an app has to ask macOS for those itself (Apple's
         // QA1917). They are silent, so nobody is asked for permission. The Mac that made a change doesn't get one.
+        #if os(macOS)
         NSApp?.registerForRemoteNotifications()
+        #else
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
         listWaiting()
         let network = NWPathMonitor()
         network.pathUpdateHandler = { [weak self] path in
@@ -232,6 +242,8 @@ final class CloudKitSyncTransport: SyncTransport {
             asksAgain = true
             return await round.value
         }
+        // What was refused is tried once in a row of rounds. In the next one it would take its whole batch with it again.
+        held = []
         // Not part of the task that asks: the engine may not be asked for anything from inside one of its own events.
         let number = roundNumber
         let round = Task.detached { @MainActor [weak self] in
@@ -248,8 +260,7 @@ final class CloudKitSyncTransport: SyncTransport {
 
     private func goRound() async {
         guard let engine else { return }
-        refusal = nil
-        held = []
+        if held.isEmpty { refusal = nil }
         var failure: (any Error)?
         isAsking = true
         didRead = false
@@ -343,7 +354,7 @@ final class CloudKitSyncTransport: SyncTransport {
         if let end { return zoneIsGone(end, owner) }
         // Before anything of it is taken in.
         if isWhole, !isMissing, owner.isAnotherCopy(names, saved: saved) { return zoneIsGone(.deleted, owner) }
-        if isWhole, !isMissing { gone = saved.subtracting(names).sorted() }
+        if isWhole, !isMissing { gone = saved.union([SyncTurn.name]).subtracting(names).sorted() }
         if !isMissing {
             if !records.isEmpty { owner.transportReceived(records) }
             if !gone.isEmpty { owner.transportMissing(gone) }
@@ -431,9 +442,18 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             if stale.count < pending.count, !isAsking, failures == 0 { syncSoon() }
             return nil
         }
+        // Not when nothing else can go: the engine asks for batches until there is none.
+        let sendable = Set(owner.recordsToSend().map(\.name)).subtracting(held).subtracting([SyncTurn.name])
+        if syncEngine.state.pendingRecordZoneChanges.contains(where: { if case .saveRecord(let id) = $0 { sendable.contains(id.recordName) } else { false } }) {
+            owner.transportWillSend()
+        }
         let waiting = Dictionary(owner.recordsToSend().enumerated().map { ($1.name, (place: $0, record: $1)) }, uniquingKeysWith: { a, _ in a })
         var changes: [(place: Int, change: CKSyncEngine.PendingRecordZoneChange)] = []
         var stale: [CKSyncEngine.PendingRecordZoneChange] = []
+        let isInTurn = waiting[SyncTurn.name] != nil
+        // iCloud wouldn't take that this Mac has the turn, so nothing else goes either.
+        if isInTurn, held.contains(SyncTurn.name) { return nil }
+        if isInTurn { syncEngine.state.add(pendingRecordZoneChanges: [.saveRecord(recordID(SyncTurn.name))]) }
         for change in syncEngine.state.pendingRecordZoneChanges where context.options.scope.contains(change) {
             guard case .saveRecord(let id) = change, !held.contains(id.recordName), let place = waiting[id.recordName]?.place else {
                 stale.append(change)
@@ -443,9 +463,11 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
         }
         syncEngine.state.remove(pendingRecordZoneChanges: stale)
         // The owner's order: a Space before its tabs, a deleted Space after them.
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes.sorted { $0.place < $1.place }.map(\.change)) { id in
+        var batch = await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes.sorted { $0.place < $1.place }.map(\.change)) { id in
             waiting[id.recordName].flatMap { Self.write($0.record, id: id) }
         }
+        batch?.atomicByZone = isInTurn
+        return batch
     }
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
@@ -501,8 +523,10 @@ extension CloudKitSyncTransport: CKSyncEngineDelegate {
             owner.transportSaved(sent.savedRecords.map(Self.read))
         }
         var newer: [SyncCloudRecord] = [], missing: [String] = []
+        let isFull = sent.failedRecordSaves.contains { $0.error.code == .quotaExceeded }
         for failure in sent.failedRecordSaves {
             switch failure.error.code {
+            case .batchRequestFailed where isFull: held.insert(failure.record.recordID.recordName)
             case .serverRecordChanged:
                 if let record = failure.error.serverRecord { newer.append(Self.read(record)) } else { missing.append(failure.record.recordID.recordName) }
             case .zoneNotFound, .userDeletedZone:

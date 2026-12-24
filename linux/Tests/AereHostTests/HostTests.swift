@@ -1,0 +1,306 @@
+//
+//  HostTests.swift
+//
+//  (Linux host, 2026-12-23) The whole of it from outside: the real program, stand-in agents, and a Mac on the line.
+//
+
+import AereAgentKit
+import Foundation
+import XCTest
+
+final class HostTests: XCTestCase {
+    private var machine: Machine!
+    private var macs: [Mac] = []
+
+    override func tearDown() {
+        macs.forEach { $0.close() }
+        macs = []
+        machine?.end()
+        machine = nil
+    }
+
+    /// A Mac that was let in before.
+    private func allowedMac(_ identity: RemoteIdentity = RemoteIdentity(), file: StaticString = #filePath, line: UInt = #line) throws -> Mac {
+        XCTAssertEqual(machine.run(["devices", "add", identity.id, "Laptop"]).status, 0, file: file, line: line)
+        return try connect(identity, file: file, line: line)
+    }
+    private func connect(_ identity: RemoteIdentity, file: StaticString = #filePath, line: UInt = #line) throws -> Mac {
+        let mac = try Mac(machine, identity: identity)
+        macs.append(mac)
+        guard case .welcome = mac.greet() else { XCTFail("not let in", file: file, line: line); return mac }
+        mac.until { mac.projects?.agents?.isEmpty == false }
+        return mac
+    }
+
+    /// A project whose coordinator was just told `text`; its chat is on the Mac's screen.
+    private func start(_ mac: Mac, _ text: String, git: Bool = false, agent: String? = nil) throws -> (project: UUID, chat: UUID) {
+        let folder = try machine.folder("app", git: git)
+        XCTAssertNil(mac.press { .project(id: $0, .add(folder: folder, name: nil, agent: agent)) })
+        mac.until { mac.first != nil }
+        let project = try XCTUnwrap(mac.first).id
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: nil, text: text) })
+        mac.until { mac.first?.coordinator != nil }
+        let chat = try XCTUnwrap(mac.first?.coordinator).id
+        _ = mac.watch(chat)
+        return (project, chat)
+    }
+
+    func testANewMacWaitsForItsNumberAndIsKnownAfterwards() throws {
+        machine = try Machine()
+        let identity = RemoteIdentity()
+        let mac = try Mac(machine, identity: identity)
+        macs.append(mac)
+        var shown = "", asked = ""
+        let step = mac.greet { code in
+            shown = code
+            asked = self.machine.run(["devices", "asking"]).text
+            XCTAssertEqual(self.machine.run(["devices", "answer", "000 000x", "yes"]).status, 1, "another number lets nobody in")
+            XCTAssertEqual(self.machine.run(["devices", "answer", code, "yes"]).status, 0)
+        }
+        guard case .welcome = step else { return XCTFail("\(String(describing: step))") }
+        XCTAssertEqual(RemoteWire.read(RemoteDeviceQuestion.self, from: Data(asked.utf8)), RemoteDeviceQuestion(name: "Laptop", code: shown))
+        // Known now, also by the program after a restart.
+        mac.close()
+        machine.restart()
+        let again = try connect(identity)
+        // Taken off the list it is out at once, and has to ask.
+        XCTAssertEqual(machine.run(["devices", "remove", "laptop"]).status, 0)
+        XCTAssertTrue(again.until { again.ended == .removed })
+        let third = try Mac(machine, identity: identity)
+        macs.append(third)
+        guard case .showCode = third.greet() else { return XCTFail("it came in without asking") }
+        XCTAssertEqual(machine.run(["devices", "allow"]).status, 2, "only in a terminal")
+    }
+
+    func testADeviceListAnotherProgramWroteLetsNobodyIn() throws {
+        machine = try Machine()
+        XCTAssertEqual(machine.run(["projects"]).status, 0)
+        machine.run(["stop"])
+        usleep(500_000)
+        let identity = RemoteIdentity()
+        let list = "[{\"id\":\"\(identity.id)\",\"name\":\"Laptop\",\"allowedAt\":0,\"voucher\":\"\(RemoteIdentity().voucher(for: identity.id))\"}]"
+        try list.write(toFile: machine.environment["AERE_HOME"]! + "/devices.json", atomically: true, encoding: .utf8)
+        machine.run(["start"])
+        let mac = try Mac(machine, identity: identity)
+        macs.append(mac)
+        guard case .showCode = mac.greet() else { return XCTFail("it came in") }
+    }
+
+    func testProjectsAreMadeRenamedAndRemovedFromTheMac() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        XCTAssertEqual(mac.projects?.agents?.map(\.kind), ["claude", "opencode"])
+        XCTAssertEqual(mac.projects?.opensPorts, true)
+        XCTAssertEqual(mac.press { .project(id: $0, .add(folder: "~/nothing", name: nil, agent: nil)) }, "There is no folder ~/nothing on this machine.")
+        _ = try machine.folder("site")
+        XCTAssertNil(mac.press { .project(id: $0, .add(folder: "~/site", name: nil, agent: "opencode")) })
+        XCTAssertTrue(mac.until { mac.first?.name == "site" })
+        XCTAssertEqual(mac.first?.folderLine, "~/site")
+        XCTAssertEqual(mac.press { .project(id: $0, .add(folder: "site/", name: nil, agent: nil)) }, "~/site is a project already: site.")
+        let id = try XCTUnwrap(mac.first).id
+        XCTAssertNil(mac.press { .project(id: $0, .rename(project: id, name: " My\nsite ")) })
+        XCTAssertTrue(mac.until { mac.first?.name == "My site" })
+        XCTAssertNil(mac.press { .send(id: $0, project: id, chat: nil, text: "say hello") })
+        XCTAssertTrue(mac.until { mac.first?.coordinator?.agent == "opencode" })
+        let chat = try XCTUnwrap(mac.first?.coordinator).id
+        _ = mac.watch(chat)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) })
+        XCTAssertNil(mac.press { .project(id: $0, .remove(project: id)) })
+        XCTAssertTrue(mac.until { mac.projects?.projects.isEmpty == true && mac.gone.contains(chat) })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: machine.home.appendingPathComponent("site").path), "the folder stays")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: machine.environment["AERE_HOME"]! + "/chats"), [])
+    }
+
+    func testAChatStreamsAndSurvivesARestart() throws {
+        machine = try Machine(keepsSessions: true)
+        let identity = RemoteIdentity()
+        var mac = try allowedMac(identity)
+        let (project, chat) = try start(mac, "say hello there")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat) == ["hello there"] })
+        XCTAssertEqual(mac.texts(chat, "user"), ["say hello there"])
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "run pwd") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 2 })
+        XCTAssertEqual(mac.texts(chat).last, URL(fileURLWithPath: machine.home.path + "/app").resolvingSymlinksInPath().path)
+        let row = mac.chats[chat]?.entries.first { $0.kind == "activity" }
+        XCTAssertEqual(row?.text, "1 step")
+        XCTAssertEqual(row?.activity?.tools.first?.status, "completed")
+        // One that is sent twice is done once.
+        let id = UUID().uuidString
+        for _ in 0..<2 { mac.ask(.send(id: id, project: project, chat: chat, text: "say once")) }
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "once" && mac.isIdle(chat) })
+        XCTAssertEqual(mac.texts(chat, "user").filter { $0 == "say once" }.count, 1)
+        // A Mac that was away gets only what it missed.
+        let mark = try XCTUnwrap(mac.chats[chat]).mark
+        let kept = mac.chats[chat]
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say more") })
+        mac.close()
+        mac = try connect(identity)
+        mac.hold(kept)
+        mac.ask(.watch(chat: chat, have: mark))
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "more" && mac.isIdle(chat) })
+        XCTAssertEqual(mac.wholes, 0)
+        // The program is started anew: the chat is there, and goes on in its session without showing it twice.
+        mac.close()
+        machine.restart(now: true)
+        mac = try connect(identity)
+        XCTAssertEqual(mac.watch(chat)?.state.status, "resting")
+        XCTAssertEqual(mac.texts(chat).last, "more")
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say back") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "back" && mac.isIdle(chat) })
+        XCTAssertFalse(mac.texts(chat).contains { $0.contains("REPLAYED") })
+        XCTAssertEqual(mac.texts(chat, "user").last, "say back")
+    }
+
+    func testAnAgentWithoutItsOldSessionIsToldWhatWasSaid() throws {
+        machine = try Machine()
+        let identity = RemoteIdentity()
+        var mac = try allowedMac(identity)
+        let (project, chat) = try start(mac, "say the word is plum")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 1 })
+        mac.close()
+        machine.restart()
+        mac = try connect(identity)
+        _ = mac.watch(chat)
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "what did I say?") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 2 })
+        XCTAssertTrue(mac.texts(chat)[1].contains("You: the word is plum"), mac.texts(chat)[1])
+    }
+
+    func testPermissionStopAndAnAgentThatDies() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "ask rm -rf build")
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask != nil })
+        let ask = try XCTUnwrap(mac.chats[chat]?.state.ask)
+        XCTAssertEqual(ask.tool.title, "rm -rf build")
+        XCTAssertTrue(mac.until { mac.first?.needsYou == 1 })
+        XCTAssertEqual(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "maybe", words: nil) }, "That question was already answered, or the agent moved on.")
+        XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: ask.options.first { $0.kind == "allow_once" }?.id, words: nil) })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "allowed" && mac.isIdle(chat) && mac.first?.needsYou == 0 })
+        XCTAssertNotNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: ask.options.first?.id, words: nil) })
+
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "wait") })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.entries.last?.activity?.thought == "thinking" })
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say after") })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.waiting == ["say after"] })
+        XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "after" && mac.isIdle(chat) })
+        XCTAssertEqual(mac.chats[chat]?.state.waiting, [])
+
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "die") })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.status == "failed" })
+        XCTAssertEqual(mac.chats[chat]?.entries.last?.isProblem, true)
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say alive") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last?.hasSuffix("alive") == true && mac.isIdle(chat) })
+    }
+
+    func testTheCoordinatorStartsAThreadInItsOwnCopyAndHearsItsReport() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "tool names", git: true)
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && !mac.texts(chat).isEmpty })
+        XCTAssertEqual(mac.texts(chat).last, "list_threads read_thread start_thread message_thread resolve_thread")
+        let task = #"tool start_thread {"agent":"opencode","title":"Fix it","pass_on":"none","task":"run echo two > b.txt; git add .; git commit -qm two; git branch --show-current; pwd"}"#
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: task) })
+        XCTAssertTrue(mac.until { mac.first?.threads.first?.group == "review" })
+        let thread = try XCTUnwrap(mac.first?.threads.first)
+        XCTAssertEqual([thread.label, thread.title, thread.agent, thread.branch], ["t1", "Fix it", "opencode", "aere/t1-fix-it"])
+        _ = mac.watch(thread.id)
+        XCTAssertEqual(mac.chats[thread.id]?.entries.first?.from, "the coordinator")
+        let said = try XCTUnwrap(mac.texts(thread.id).last).split(separator: "\n")
+        XCTAssertEqual(said.first, "aere/t1-fix-it")
+        let copy = String(try XCTUnwrap(said.last))
+        XCTAssertTrue(copy.hasSuffix("/t1"), copy)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: machine.home.path + "/app/b.txt"), "the project's own folder is as it was")
+        // Its turn ended without a report: the coordinator has a card and was told.
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).contains { $0.contains("its turn ended without a report") } })
+        let cards = mac.chats[chat]?.entries.compactMap(\.card) ?? []
+        XCTAssertTrue(cards.contains { $0.contains("\"threadStarted\"") } && cards.contains { $0.contains("\"ended\"") }, "\(cards)")
+        // Work that isn't committed keeps it from being done.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread.id, text: "run echo x > c.txt") })
+        XCTAssertTrue(mac.until { mac.texts(thread.id).last == "nothing" && mac.isIdle(thread.id) })
+        let done = #"tool report {"text":"All done","done":true}"#
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread.id, text: done) })
+        XCTAssertTrue(mac.until { mac.texts(thread.id).last?.hasPrefix("Not reported yet") == true && mac.isIdle(thread.id) })
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread.id, text: "run rm c.txt") })
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread.id, text: done) })
+        XCTAssertTrue(mac.until { mac.first?.threads.first?.group == "resolved" })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.entries.contains { $0.card?.contains("\"report\"") == true && $0.text == "t1 · Fix it: All done" } == true })
+        for _ in 0..<50 where FileManager.default.fileExists(atPath: copy) { usleep(100_000) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy), "its copy goes once all is committed")
+        XCTAssertEqual(machine.run(["show", "aere/t1-fix-it:b.txt"], program: "/usr/bin/git", in: machine.home.path + "/app").text, "two", "its work is on the branch")
+        // A message opens it again, with its copy.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: thread.id, text: "run cat b.txt; pwd") })
+        XCTAssertTrue(mac.until { mac.texts(thread.id).last?.hasPrefix("two\n") == true })
+        XCTAssertTrue(mac.until { mac.first?.threads.first?.group != "resolved" })
+    }
+
+    func testAThreadsQuestionIsAnsweredOnTheCoordinatorsCard() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, #"tool start_thread {"agent":"opencode","title":"Risky","pass_on":"none","task":"ask push it"}"#)
+        func card() -> RemoteEntry? { mac.chats[chat]?.entries.last { $0.card?.contains("\"permission\"") == true } }
+        XCTAssertTrue(mac.until { card() != nil })
+        XCTAssertEqual(card()?.text, "t1 · Risky asks: push it")
+        let json = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(card()?.card).utf8)) as? [String: Any]
+        let id = try XCTUnwrap((json?["id"] as? String).flatMap(UUID.init))
+        XCTAssertNotNil(mac.press { .card(id: $0, chat: chat, card: id, action: "allowAlways", words: nil) })
+        XCTAssertNil(mac.press { .card(id: $0, chat: chat, card: id, action: "deny", words: nil) })
+        XCTAssertTrue(mac.until { card()?.text == "t1 · Risky asks: push it · Denied" })
+        XCTAssertEqual(mac.press { .card(id: $0, chat: chat, card: id, action: "deny", words: nil) }, "That question was already answered, or the agent moved on.")
+        let thread = try XCTUnwrap(mac.first?.threads.first).id
+        _ = mac.watch(thread)
+        XCTAssertTrue(mac.until { mac.texts(thread).last == "refused" })
+    }
+
+    func testAsksThePersonAndGetsTheAnswerAsAMessage() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, #"tool ask_person {"question":"Which colour?","options":["Red","Blue"],"header":"Colour"}"#, agent: "opencode")
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask != nil && !mac.texts(chat).isEmpty && mac.chats[chat]?.state.turn == nil }, "\(String(describing: mac.chats[chat]))")
+        let ask = try XCTUnwrap(mac.chats[chat]?.state.ask, "it stays after the turn")
+        XCTAssertEqual(ask.question?.options.map(\.label), ["Red", "Blue"])
+        XCTAssertEqual(ask.holdsTurn, false)
+        XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: nil, words: ["Green"]) })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "The person's answer to your question \"Which colour?\": Green" })
+        XCTAssertTrue(mac.chats[chat]?.entries.contains { $0.text == "Colour: Green" } == true)
+    }
+
+    func testASiteThatRunsThereOpens() throws {
+        machine = try Machine()
+        let site = try machine.folder("site")
+        let big = Data((0..<900_000).map { UInt8($0 % 251) })
+        try big.write(to: URL(fileURLWithPath: site + "/big"))
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        server.arguments = ["python3", "-m", "http.server", "48231", "--bind", "127.0.0.1"]
+        server.currentDirectoryURL = URL(fileURLWithPath: site)
+        server.standardError = FileHandle.nullDevice
+        server.standardOutput = FileHandle.nullDevice
+        try server.run()
+        defer { server.terminate() }
+        sleep(1)
+        let mac = try allowedMac()
+        mac.ask(.port(stream: 1, .open(port: 48231)))
+        mac.ask(.port(stream: 1, .bytes(Data("GET /big HTTP/1.0\r\n\r\n".utf8))))
+        XCTAssertTrue(mac.until { mac.ports[1]?.shut == true })
+        XCTAssertEqual(mac.ports[1]?.problem, nil)
+        XCTAssertEqual(mac.ports[1]?.bytes.suffix(big.count), big)
+        mac.ask(.port(stream: 2, .open(port: 48232)))
+        mac.ask(.port(stream: 3, .open(port: 22)))
+        XCTAssertTrue(mac.until { mac.ports[2]?.shut == true && mac.ports[3]?.shut == true })
+        XCTAssertEqual(mac.ports[2]?.problem, .nothingThere)
+        XCTAssertEqual(mac.ports[3]?.problem, .refused)
+    }
+
+    func testAnAgentCantOpenTheDoorForItself() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "run \(Machine.program) devices add \(RemoteIdentity().id) Me")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && !mac.texts(chat).isEmpty })
+        XCTAssertEqual(mac.texts(chat).last, "Only you can use this, not an agent.")
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "run \(Machine.program) attach < /dev/null") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 2 })
+        XCTAssertTrue(mac.texts(chat).last?.contains("notForAgents") == true, mac.texts(chat).last ?? "")
+    }
+}

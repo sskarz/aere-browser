@@ -39,7 +39,7 @@ struct SetUpScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Set up your Mac").font(.display).accessibilityAddTraits(.isHeader)
-                SetUpStep(mark: .number(1), title: "Open Aere on your Mac", line: "Settings, Your Machines, Set Up This Mac. It shows a code.")
+                SetUpStep(mark: .number(1), title: "Open Aere on your Mac", line: "Settings, Your Machines, Connect an iPhone. It shows a code.")
                 SetUpStep(mark: .number(2), title: "Scan the code with this iPhone", line: "At home, both on the same Wi-Fi is enough.")
                 SetUpStep(mark: .number(3), title: "Press Allow on the Mac", line: "Both show the same six digits.")
                 SetUpStep(mark: .none, title: "For away from home", line: "Tailscale, a free app, connects your own devices from anywhere. Have it on the Mac and on this iPhone.")
@@ -59,7 +59,6 @@ struct SetUpScreen: View {
         VStack(spacing: 16) {
             CodeScanner { read($0) }
                 .clipShape(.drawn(18))
-                .overlay { UnevenRoundedRectangle.drawn(18).strokeBorder(Color.ink, lineWidth: 2) }
             Text("Point it at the code Aere shows on your Mac.").soft()
         }
         .padding(18)
@@ -159,7 +158,7 @@ struct DigitsView: View {
         HStack(spacing: 7) {
             ForEach(Array(code.enumerated()), id: \.offset) { _, digit in
                 if digit == " " { Spacer().frame(width: 8) } else {
-                    Text(String(digit)).font(.digits).minimumScaleFactor(0.5).frame(maxWidth: 46, minHeight: 58).paperCard(width: 1.8, corner: 12)
+                    Text(String(digit)).font(.digits).minimumScaleFactor(0.5).frame(maxWidth: 46, minHeight: 58).paperCard(corner: 12)
                 }
             }
         }

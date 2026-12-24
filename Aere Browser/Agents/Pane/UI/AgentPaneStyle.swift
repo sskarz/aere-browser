@@ -2,43 +2,48 @@
 //  AgentPaneStyle.swift
 //  Aere Browser
 //
-//  (2026-12-22, roomier project page) How a chat is drawn. Beside a page and in its own tab a chat is `compact`: every
-//  point counts there. On a project's page (`page`) and for a thread in its panel (`panel`) it has room: larger text, clear
-//  space between one exchange and the next with little inside one, answers no wider than reads well, and no outlines but
-//  the message box's.
+//  How a chat is drawn. Every chat has the one look: large text, clear space between one exchange and the next with little
+//  inside one, answers no wider than reads well, and no outlines but the message box's. Only the measures differ with the
+//  room there is: a chat that fills the page (`page`: a project's coordinator, any chat in its own tab), a thread in the
+//  project's panel (`panel`), and a chat beside a web page (`side`). (2026-12-23) Until then the look was a project page's
+//  alone and every other chat was small, tight and outlined.
 //
 
 import AppKit
 
 struct AgentPaneStyle: Equatable {
-    nonisolated enum Kind { case compact, page, panel }
+    nonisolated enum Kind { case page, panel, side }
 
-    var kind = Kind.compact
-    /// The project's stamp colour, behind the person's own messages (nil: a project with a picture).
+    var kind = Kind.side
+    /// The project's stamp colour, behind the person's own messages (nil: a project with a picture, or no project).
     var tint: ProjectStampColor?
 
-    nonisolated static let compact = AgentPaneStyle()
+    nonisolated static let side = AgentPaneStyle()
 
-    nonisolated var isRoomy: Bool { kind != .compact }
+    nonisolated private var isSide: Bool { kind == .side }
+
+    /// What the chat lies on.
+    var ground: AereTheme.Swatch { kind == .page ? .paper : .card }
 
     // MARK: Text
 
-    var bodySize: CGFloat { isRoomy ? 15 : 13.5 }
+    var bodySize: CGFloat { isSide ? 14 : 15 }
     var bodyFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
-    nonisolated var codeFont: NSFont { .monospacedSystemFont(ofSize: isRoomy ? 13 : 11.5, weight: .regular) }
-    /// Tables.
-    var tableSize: CGFloat { isRoomy ? 14 : 12.5 }
+    nonisolated var codeFont: NSFont { .monospacedSystemFont(ofSize: isSide ? 12.5 : 13, weight: .regular) }
+    /// Tables, and the words in cards.
+    var tableSize: CGFloat { isSide ? 13 : 14 }
+    /// The agent's steps.
+    var stepSize: CGFloat { isSide ? 13 : 13.5 }
     /// What Aere says around the messages ("Stopped.", who sent it).
-    var noteSize: CGFloat { isRoomy ? 13 : 11.5 }
+    var noteSize: CGFloat { isSide ? 12.5 : 13 }
     /// Between the lines of one paragraph.
-    var lineSpacing: CGFloat { isRoomy ? 5 : 2.5 }
-    var paragraphSpacing: CGFloat { isRoomy ? 12 : 8 }
-    var listItemSpacing: CGFloat { isRoomy ? 8 : 3 }
+    var lineSpacing: CGFloat { isSide ? 4 : 5 }
+    var paragraphSpacing: CGFloat { isSide ? 10 : 12 }
+    var listItemSpacing: CGFloat { isSide ? 6 : 8 }
     /// Between an answer's text and its code, tables and rules.
-    var blockGap: CGFloat { isRoomy ? 14 : 8 }
+    var blockGap: CGFloat { isSide ? 12 : 14 }
     /// Answers are never wider than this: a longer line is hard to follow back.
-    var readingWidth: CGFloat { isRoomy ? 760 : .greatestFiniteMagnitude }
-    var linkUnderline: NSColor { (isRoomy ? AereTheme.Swatch.inkFaint : .accent).nsColor }
+    var readingWidth: CGFloat { 760 }
 
     /// `text` as the person's message draws it.
     func plain(_ text: String) -> NSAttributedString {
@@ -52,20 +57,32 @@ struct AgentPaneStyle: Equatable {
     // MARK: The person's bubble
 
     /// The most of the column's width a message takes.
-    var bubbleFraction: CGFloat {
-        switch kind {
-        case .compact: AgentPaneUserRow.maxBubbleFraction
-        case .page: 0.78
-        case .panel: 0.88
-        }
-    }
-    var bubblePad: NSSize { isRoomy ? NSSize(width: 18, height: 12) : NSSize(width: AgentPaneUserRow.pad, height: 9) }
-    /// Room for the hard shadow.
-    var bubbleShadow: CGFloat { isRoomy ? 0 : AereTheme.compactShadowOffset }
+    var bubbleFraction: CGFloat { kind == .page ? 0.78 : 0.88 }
+    var bubblePad: NSSize { isSide ? NSSize(width: 14, height: 10) : NSSize(width: 18, height: 12) }
+    var bubbleRadius: CGFloat { isSide ? 16 : 18 }
 
     func bubbleFill(dark: Bool) -> CGColor {
         guard let tint else { return AereTheme.Swatch.ink.resolved(dark: dark).withAlphaComponent(dark ? 0.12 : 0.07).cgColor }
         return tint.swatch.resolved(dark: dark).withAlphaComponent(dark ? 0.2 : 0.09).cgColor
+    }
+
+    // MARK: The message box
+
+    var composerFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
+    /// Its four choices.
+    var pillFont: NSFont { AereTheme.nsBodyFont(size: kind == .page ? 13.5 : 13, weight: .medium) }
+    var pillHeight: CGFloat { isSide ? 30 : 32 }
+    /// The most the box of a new chat takes: centred under its heading.
+    static let newChatWidth: CGFloat = 640
+
+    // MARK: Cards
+
+    /// A card that only says something (a plan, what waits to be sent, what happened) is a soft field; one that waits for the
+    /// person has the message box's outline.
+    static func drawField(_ ctx: CGContext, _ rect: NSRect, radius: CGFloat = 14, dark: Bool) {
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(radius, rect.width / 2), cornerHeight: min(radius, rect.height / 2), transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: dark))
+        ctx.fillPath()
     }
 
     // MARK: The transcript
@@ -73,14 +90,20 @@ struct AgentPaneStyle: Equatable {
     /// Above the first row, and under the last.
     var topInset: CGFloat {
         switch kind {
-        case .compact: AgentPaneTranscriptView.inset
         case .page: 36
         case .panel: 26
+        case .side: 20
         }
     }
-    var bottomInset: CGFloat { isRoomy ? 28 : AgentPaneTranscriptView.inset }
+    var bottomInset: CGFloat { isSide ? 22 : 28 }
     /// Between one exchange and the next.
-    var turnGap: CGFloat { kind == .panel ? 30 : 36 }
+    var turnGap: CGFloat {
+        switch kind {
+        case .page: 36
+        case .panel: 30
+        case .side: 28
+        }
+    }
 
     /// What a row is, for the space above it.
     enum Part {
@@ -96,16 +119,15 @@ struct AgentPaneStyle: Equatable {
         case divider
     }
 
-    /// The space between a row and the one above it. Compact: always the same.
+    /// The space between a row and the one above it.
     func gap(from above: Part, to part: Part) -> CGFloat {
-        guard isRoomy else { return AgentPaneTranscriptView.rowGap }
         switch (above, part) {
         case (.person, .person), (.person, .small): return 8
         case (.divider, _), (_, .divider), (.person, _), (_, .person): return turnGap
         case (.line, .line): return 4
         case (.line, _): return 8
         // The agent goes on after some words: more steps, then the rest of the answer.
-        case (_, .line): return 24
+        case (_, .line): return isSide ? 20 : 24
         case (_, .small), (.answer, .answer): return 12
         default: return 16
         }

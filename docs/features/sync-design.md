@@ -20,7 +20,7 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 - **Two Macs changed the same thing:** the later one stays.
 - **One deleted what the other changed:** the change wins and it comes back. Dragging something else past it is not a change of it.
 - **A pinned tab deleted elsewhere while it is open here** drops to Today instead of closing.
-- **A Space deleted elsewhere** goes, with a card that says so and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
+- **A Space deleted elsewhere** goes, with a card that says so, what else was in it on this Mac (notes, Sketchbooks and Live Folders don't sync), and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
 - **No connection, iCloud full, signed out:** everything goes on working, the page says what waits, and it goes out later. Another Apple Account signed in: sync stops until the person chooses, and nothing of one account goes to the other.
 - **A restored backup** turns sync off on that Mac. Otherwise iCloud would undo the restore, or the restore would bring back what was deleted since.
 - **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. "Use what's in iCloud" replaces this Mac's. A backup is made first either way, and also when sync is turned on again later; without one, nothing starts. The first one stays for 30 days: later backups of the same day or week don't take its place.
@@ -36,6 +36,7 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 | `SyncJoin` | Matches a Mac's own things with iCloud's when it joins. Matched things keep this Mac's ids, so a profile keeps its sign-ins |
 | `Workspace+Sync`, `SyncChoices` | The sidebar and the settings as records, and a plan carried out through the same functions the person's own actions use |
 | `SyncTransport` | The line between the rules and iCloud. `CloudKitSyncTransport` is the real one (`CKSyncEngine`, the private database), `PracticeSyncTransport` the pretend one |
+| `SyncTurn` | Whose turn it is to join |
 | `SyncCenter` | Runs a round: notes changes two seconds after they happen, sends, takes in, carries out when no mouse button is down |
 | `SyncSetup`, `SyncCard`, `SyncSettingsView`, `SyncText` | What the person sees |
 
@@ -48,6 +49,8 @@ The agreed state is in the tables `sync_records` and `sync_state` (schema 33), w
 **What comes from iCloud is checked like a shared Space from a stranger:** addresses, names, colours, icons, shortcuts and search templates go through the checks their own import has, and sizes are limited.
 
 **Deleted things** leave a small mark in iCloud for good, so a Mac that was off for a year doesn't bring them back. Their addresses and names stay with it for 30 days, as long as the Library keeps them, and are then removed.
+
+**Macs join in turn** (`SyncTurn`, 2026-12-24). Two Macs turned on right after each other would each find an iCloud that is empty or half full, and send everything: every Space and tab twice. So a Mac that was just turned on first writes one record, `turn`, that says it is its turn; iCloud takes that from one Mac only. Then it reads iCloud again, lets go of what it never sent, matches its things once more (`SyncJoin`), sends, and frees the turn. Every batch carries the `turn` record and is taken whole or not at all, so a Mac that slept in the middle and lost its turn can't go on. Nothing heard of a Mac for 150 seconds: the next one goes ahead, and the first joins again when it is back. The page says "Your MacBook is still sending its things. This Mac goes next.", and somebody who turns sync on in that moment is asked only once the other Mac is done.
 
 **Accounts:** the transport runs only after the account that is signed in was found to be the one this Mac syncs with, and stops at once when CloudKit says that somebody signed in or out.
 

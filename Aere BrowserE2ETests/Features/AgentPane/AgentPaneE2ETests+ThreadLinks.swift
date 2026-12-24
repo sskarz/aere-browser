@@ -9,6 +9,8 @@ import XCTest
 /// the PR. The threads panel's PR chips show the same state.
 extension AgentPaneE2ETests {
     private func linksRig() {
+        // An earlier test's chip can still ask the real `gh` after its test ("no such PR"): no answer from before counts.
+        AerePullRequests.resetForTests()
         let repo = AereInlineRefs.Repo(owner: "acme", name: "app")
         AereFolderRepos.testRepo = { _ in repo }
         AerePullRequests.testAnswer = { pull in

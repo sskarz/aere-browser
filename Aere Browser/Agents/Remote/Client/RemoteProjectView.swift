@@ -6,7 +6,10 @@
 //  "On Mac mini", its coordinator's chat, and its threads beside it; a thread opens in the list's place. While that Mac can't
 //  be reached everything stays readable under a line that says how old it is.
 //
-//    `aere.remote.page`, `.machine` ("On Mac mini"), `.needsYou`, `.threads` (narrow windows), `.threadList`,
+//  (2026-12-23) Also a chat there outside projects, alone on the page (`Shown.isPlain`), and a new one: its folder is picked beside its
+//  name, its agent in its box, and it starts there with the first message.
+//
+//    `aere.remote.page`, `.folder` (a new chat's), `.machine` ("On Mac mini"), `.needsYou`, `.threads` (narrow windows), `.threadList`,
 //    `.row.<n>`, `.back`, `.banner`, `.banner.help`
 //
 
@@ -20,6 +23,10 @@ final class RemoteProjectView: FlippedDrawnView {
         var project: UUID
         /// The thread open in the list's place.
         var thread: UUID?
+        /// `thread` is a chat that starts with its first message.
+        var isNew = false
+        /// A chat outside projects: `thread` is all there is.
+        var isPlain: Bool { project == RemoteWire.noProject }
     }
 
     private(set) var shown: Shown?
@@ -29,7 +36,12 @@ final class RemoteProjectView: FlippedDrawnView {
     let banner = RemoteBannerView(frame: .zero)
     private let stamp = ProjectIconView(frame: .zero)
     private let nameLabel = NSTextField(labelWithString: "")
-    let machineLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary, weight: .medium)
+    let machineChip = RemoteMachineChip()
+    var machineLabel: NSTextField { machineChip.label }
+    private let chatLogo = AgentBrandLogoView(logo: nil, size: 20)
+    /// A new chat's folder there.
+    let folderButton = ScribbleMenuButton.flat(identifier: "aere.remote.page.folder", title: "No Folder")
+    private var looker: RemoteFolderLooker?
     private let threadLabel = NSTextField(labelWithString: "")
     private let threadLogo = AgentBrandLogoView(logo: nil, size: 18)
     let backButton = ScribbleIconButton(glyph: .back, identifier: "aere.remote.back", label: "Back to the threads")
@@ -55,8 +67,15 @@ final class RemoteProjectView: FlippedDrawnView {
         nameLabel.textColor = AereTheme.Swatch.ink.nsColor
         nameLabel.lineBreakMode = .byTruncatingMiddle
         ScribbleLabels.identify(nameLabel, "aere.remote.page.name")
-        ScribbleLabels.identify(machineLabel, "aere.remote.page.machine")
-        machineLabel.lineBreakMode = .byTruncatingTail
+        folderButton.usePopUpLook()
+        folderButton.menuProvider = { [weak self] in self?.folderMenu() ?? NSMenu() }
+        coordinator.onStarted = { [weak self] chat in
+            guard let self, var next = self.shown, next.isNew, next.thread == chat else { return }
+            next.isNew = false
+            self.shown = next
+            self.refresh()
+            self.onThread?()
+        }
         threadLabel.font = AereTheme.nsBodyFont(size: 14, weight: .semibold)
         threadLabel.textColor = AereTheme.Swatch.ink.nsColor
         threadLabel.lineBreakMode = .byTruncatingTail
@@ -76,7 +95,7 @@ final class RemoteProjectView: FlippedDrawnView {
             guard let self, let machine = self.shown?.machine else { return }
             self.onHelp?(help, machine)
         }
-        [coordinator, list, thread, banner, stamp, nameLabel, machineLabel, threadsButton, backButton, threadLogo, threadLabel].forEach(addSubview)
+        [coordinator, list, thread, banner, stamp, chatLogo, nameLabel, machineChip, folderButton, threadsButton, backButton, threadLogo, threadLabel].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -85,6 +104,14 @@ final class RemoteProjectView: FlippedDrawnView {
 
     func show(_ new: Shown?) {
         if new?.project != shown?.project { showsPanelInNarrow = false }
+        if new?.isNew == true, new?.thread != shown?.thread, let machine = new?.machine {
+            coordinator.folder = nil
+            let looker = RemoteFolderLooker(machine: machine)
+            looker.look(nil)
+            self.looker = looker
+        } else if new?.isNew != true {
+            looker = nil
+        }
         shown = new
         refresh()
     }
@@ -97,16 +124,19 @@ final class RemoteProjectView: FlippedDrawnView {
             thread.show(nil, link: nil)
             return
         }
-        let link = link, machine = RemoteMachines.shared.machine(shown.machine), project = link?.project(shown.project)
+        let link = link, machine = RemoteMachines.shared.machine(shown.machine)
         let name = machine?.name ?? "that Mac"
+        machineChip.show(machine?.shownKind ?? .mac, "On \(name)")
+        guard !shown.isPlain else { return refreshPlain(shown, link: link, name: name, machine: machine) }
+        chatLogo.logo = nil
+        let project = link?.project(shown.project)
         let icon = RemoteIn.icon(project?.icon)
         stamp.icon = icon
         let tint: ProjectStampColor? = if case .stamp(_, let color) = icon { color } else { nil }
         coordinator.tint = tint
         thread.tint = tint
         nameLabel.stringValue = project?.name ?? "This project isn\u{2019}t there any more"
-        machineLabel.stringValue = "On \(name)"
-        machineLabel.toolTip = "This project\u{2019}s agents and files are on \(name)."
+        machineChip.toolTip = "This project\u{2019}s agents and files are on \(name)."
         setAccessibilityLabel("\(nameLabel.stringValue), on \(name)")
         coordinator.show(project == nil ? nil : .init(machine: shown.machine, project: shown.project, chat: project?.coordinator?.id, isCoordinator: true), link: link)
         let open = shown.thread.flatMap { id in project?.threads.first { $0.id == id } }
@@ -116,12 +146,56 @@ final class RemoteProjectView: FlippedDrawnView {
         list.show(project?.threads ?? [])
         let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
         threadsButton.title = waiting > 0 ? "Threads \u{00B7} \(waiting) need you" : "Threads"
-        banner.show(link: link, name: name, usesOwnKey: machine?.ownKey != nil)
+        banner.show(link: link, name: name, machine: machine)
         needsLayout = true
         needsDisplay = true
     }
 
+    /// A chat outside projects.
+    private func refreshPlain(_ shown: Shown, link: RemoteMachineLink?, name: String, machine: RemoteMachine?) {
+        let row = link?.chatList?.first { $0.id == shown.thread }, chat = shown.thread.flatMap { link?.chats[$0] }
+        // What it was called stays while that machine is away.
+        let title = row?.title ?? chat?.state.title ?? (shown.isNew ? "New chat" : nameLabel.stringValue.isEmpty || nameLabel.stringValue == "New chat" ? "Chat" : nameLabel.stringValue)
+        nameLabel.stringValue = title
+        chatLogo.logo = (row?.agent ?? chat?.state.agent).flatMap { AgentBrandLogo.forAgent($0) }
+        machineChip.toolTip = "This chat\u{2019}s agent and files are on \(name)."
+        setAccessibilityLabel("\(title), on \(name)")
+        coordinator.tint = nil
+        coordinator.show(.init(machine: shown.machine, project: shown.project, chat: shown.thread, isCoordinator: false, isNew: shown.isNew), link: link)
+        thread.show(nil, link: nil)
+        list.show([])
+        folderButton.title = coordinator.folder?.name ?? "No Folder"
+        banner.show(link: link, name: name, machine: machine)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    /// Where a new chat works: a folder used there last, any other, or none.
+    func folderMenu() -> NSMenu {
+        let menu = NSMenu(), picked = coordinator.folder
+        func pick(_ folder: RemoteFolders.Folder?) {
+            coordinator.folder = folder
+            refresh()
+            focus()
+        }
+        menu.addAction("No Folder", "aere.menu.remote.folder.none") { pick(nil) }.state = picked == nil ? .on : .off
+        var folders = Array((looker?.folders?.recent ?? []).prefix(6))
+        if let picked, !folders.contains(where: { $0.path == picked.path }) { folders.insert(picked, at: 0) }
+        for (index, folder) in folders.enumerated() {
+            let item = menu.addAction(folder.name, "aere.menu.remote.folder.\(index)") { pick(folder) }
+            item.state = folder.path == picked?.path ? .on : .off
+            item.toolTip = looker?.short(folder.path) ?? folder.path
+        }
+        menu.addItem(.separator())
+        menu.addAction("Choose Another Folder\u{2026}", "aere.menu.remote.folder.other") { [weak self] in
+            guard let self, let window = self.window, let machine = self.shown?.machine else { return }
+            RemoteFolderSheet.show(for: machine, in: window, at: picked.map { ($0.path as NSString).deletingLastPathComponent }) { pick($0) }
+        }
+        return menu
+    }
+
     func openThread(_ id: UUID?) {
+        guard shown?.isPlain != true else { return }
         guard var next = shown, next.thread != id else {
             if id != nil { showsPanelInNarrow = true; needsLayout = true }
             return
@@ -164,6 +238,7 @@ final class RemoteProjectView: FlippedDrawnView {
 
     /// Esc, ⌘[: the innermost thing closes. False: nothing was open.
     func back() -> Bool {
+        if shown?.isPlain == true { return false }
         if shown?.thread != nil { openThread(nil); return true }
         if isNarrow, showsPanelInNarrow { threadsPressed(); return true }
         return false
@@ -180,27 +255,34 @@ final class RemoteProjectView: FlippedDrawnView {
     /// "Field Notes, on Mac mini", for the window.
     var title: String { nameLabel.stringValue.isEmpty ? "Aere" : "\(nameLabel.stringValue), \(machineLabel.stringValue.replacingOccurrences(of: "On ", with: "on ", options: .anchored))" }
 
-    func focus() { shown?.thread != nil && !thread.isHidden ? thread.focus() : coordinator.focus() }
+    func focus() { shown?.isPlain != true && shown?.thread != nil && !thread.isHidden ? thread.focus() : coordinator.focus() }
 
     // MARK: Layout
 
+    private var isPlain: Bool { shown?.isPlain == true }
     private var isNarrow: Bool { bounds.width < Self.narrow }
-    private var panelX: CGFloat { isNarrow ? 0 : bounds.width - Self.panelWidth }
+    private var panelX: CGFloat { isPlain ? bounds.width : isNarrow ? 0 : bounds.width - Self.panelWidth }
 
     override func layout() {
         super.layout()
         let header = Self.headerHeight
-        let showsPanel = !isNarrow || showsPanelInNarrow, showsChat = !isNarrow || !showsPanelInNarrow
+        let showsPanel = !isPlain && (!isNarrow || showsPanelInNarrow), showsChat = isPlain || !isNarrow || !showsPanelInNarrow
         let chatRight = isNarrow ? bounds.width : panelX
         stamp.frame = NSRect(x: 20, y: 17, width: 22, height: 22)
-        threadsButton.isHidden = !isNarrow || showsPanelInNarrow
-        let buttonWidth = threadsButton.isHidden ? 0 : ceil(threadsButton.intrinsicContentSize.width)
+        chatLogo.frame = NSRect(x: 21, y: 18, width: 20, height: 20)
+        threadsButton.isHidden = isPlain || !isNarrow || showsPanelInNarrow
+        folderButton.isHidden = shown?.isNew != true
+        let folderWidth = folderButton.isHidden ? 0 : min(220, ceil(folderButton.intrinsicContentSize.width))
+        if !folderButton.isHidden { folderButton.frame = NSRect(x: chatRight - 16 - folderWidth, y: 14, width: folderWidth, height: 28) }
+        let buttonWidth = threadsButton.isHidden ? folderWidth : ceil(threadsButton.intrinsicContentSize.width)
         if !threadsButton.isHidden { threadsButton.frame = NSRect(x: chatRight - 16 - buttonWidth, y: 15, width: buttonWidth, height: 26) }
         let room = max(40, chatRight - 52 - 20 - buttonWidth)
         let nameWidth = min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
         nameLabel.frame = NSRect(x: 52, y: 16, width: nameWidth, height: 24)
-        machineLabel.frame = NSRect(x: 52 + nameWidth + 10, y: 21, width: max(0, room - nameWidth - 10), height: 16)
-        for view in [stamp, nameLabel, machineLabel] as [NSView] { view.isHidden = !showsChat }
+        machineChip.frame = NSRect(x: 52 + nameWidth + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, room - nameWidth - 10)), height: RemoteMachineChip.height)
+        for view in [nameLabel, machineChip] as [NSView] { view.isHidden = !showsChat }
+        stamp.isHidden = !showsChat || isPlain
+        chatLogo.isHidden = !showsChat || !isPlain || chatLogo.logo == nil
         var top = header
         banner.isHidden = !banner.hasText
         if banner.hasText {
@@ -210,7 +292,7 @@ final class RemoteProjectView: FlippedDrawnView {
         }
         coordinator.isHidden = !showsChat
         coordinator.frame = NSRect(x: 0, y: top, width: chatRight, height: max(0, bounds.height - top))
-        let isThreadOpen = shown?.thread != nil
+        let isThreadOpen = !isPlain && shown?.thread != nil
         backButton.isHidden = !showsPanel || (!isThreadOpen && !isNarrow)
         threadLogo.isHidden = !showsPanel || threadLogo.logo == nil
         threadLabel.isHidden = !showsPanel
@@ -233,7 +315,7 @@ final class RemoteProjectView: FlippedDrawnView {
         ctx.fill(bounds)
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1)
-        if !isNarrow {
+        if !isNarrow, !isPlain {
             ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
             ctx.fill(NSRect(x: panelX, y: 0, width: bounds.width - panelX, height: bounds.height))
             ctx.move(to: CGPoint(x: panelX + 0.5, y: 0))
@@ -242,6 +324,45 @@ final class RemoteProjectView: FlippedDrawnView {
         ctx.move(to: CGPoint(x: 0, y: Self.headerHeight - 0.5))
         ctx.addLine(to: CGPoint(x: bounds.width, y: Self.headerHeight - 0.5))
         ctx.strokePath()
+    }
+}
+
+/// "On Mac mini", with that machine's picture.
+final class RemoteMachineChip: FlippedDrawnView {
+    let label = ScribbleLabels.body("", size: 12, swatch: .ink, weight: .medium)
+    private let icon = RemoteMachineIconView(.mac, width: 20)
+    static let height: CGFloat = 26
+
+    init() {
+        super.init(frame: .zero)
+        label.lineBreakMode = .byTruncatingTail
+        ScribbleLabels.identify(label, "aere.remote.page.machine")
+        [icon, label].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(_ kind: RemoteMachineKind, _ text: String) {
+        icon.kind = kind
+        label.stringValue = text
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: ceil(label.attributedStringValue.size().width) + 48, height: Self.height) }
+
+    override func layout() {
+        super.layout()
+        icon.frame = NSRect(x: 9, y: 4, width: 20, height: 17)
+        label.frame = NSRect(x: 34, y: 5, width: max(0, bounds.width - 34 - 8), height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 30, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 12, cornerHeight: 12, transform: nil)
+        ScribbleFlat.fill(ctx, face, .card, dark: dark)
+        ScribbleFlat.stroke(ctx, face, .inkFaint, width: 1.3, dark: dark)
     }
 }
 
@@ -359,7 +480,7 @@ final class RemoteBannerView: FlippedDrawnView {
     var hasText: Bool { !label.stringValue.isEmpty }
     var text: String { label.stringValue }
 
-    func show(link: RemoteMachineLink?, name: String, usesOwnKey: Bool) {
+    func show(link: RemoteMachineLink?, name: String, machine: RemoteMachine?) {
         var text = "", next: RemoteTroubleText.Help?
         let since = link?.staleSince.map { " This is how it looked at \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))." } ?? ""
         switch link?.state {
@@ -367,7 +488,7 @@ final class RemoteBannerView: FlippedDrawnView {
         case .waiting(let code): text = "\(name) asks its person to allow this Mac. Both show \(code)."
         case .connecting(let isAgain): text = (isAgain ? "Connecting to \(name) again\u{2026}" : "Connecting to \(name)\u{2026}") + since
         case .trouble(let trouble):
-            let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesOwnKey)
+            let words = machine.map { RemoteTroubleText(trouble, machine: $0) } ?? RemoteTroubleText(trouble, name: name, usesOwnKey: false)
             // Agents work inside Aere: none of them goes on where it isn't open.
             let mayStillWork = trouble.triesAgain && trouble != .aereNotOpen
             text = words.title + "." + since + (since.isEmpty ? " " + words.detail : mayStillWork ? " Its agents may still be working." : " " + words.detail)

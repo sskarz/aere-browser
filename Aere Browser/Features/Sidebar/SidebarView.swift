@@ -570,9 +570,10 @@ final class SidebarView: FlippedDrawnView {
         let leavesSpace = self.content.currentSpaceID.map { old in
             old != content.currentSpaceID && content.spaces.contains { $0.id == old }
         } ?? false
+        let side = sideLeaving(for: content)
         self.content = content
-        favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID)
-        projectSection.apply(content.project)
+        favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
+        projectSection.apply(content.project, settles: sameSpace && settlesChanges)
 
         // Rows are reused by tab identity, so their ObservationLoops survive unrelated changes.
         var existingTabs: [ObjectIdentifier: TabRowView] = [:]
@@ -664,6 +665,8 @@ final class SidebarView: FlippedDrawnView {
             }
         }
 
+        let goneRows = sameSpace && side == nil
+            ? ghosts(of: (pinnedRows + todayRows).filter { !used.contains(ObjectIdentifier($0)) }) : []
         let pointer = window?.mouseLocationOutsideOfEventStream
         for row in rows where !used.contains(ObjectIdentifier(row)) {
             // (#1023) Parked: still bound to its tab, out of the window. Never the row under the pointer (its hover
@@ -686,7 +689,7 @@ final class SidebarView: FlippedDrawnView {
         pinnedPlaceholder.isHidden = !content.pinned.isEmpty
         let goneStaples = syncStapleViews()
 
-        setSpaces(content.spaces, current: content.currentSpaceID)
+        setSpaces(content.spaces, current: content.currentSpaceID, settles: sameSpace && settlesChanges)
         incognitoTag.isHidden = !content.isIncognito || content.isPractice
         agentButton.isHidden = content.isIncognito
         newSpaceButton.isHidden = content.isIncognito
@@ -694,7 +697,8 @@ final class SidebarView: FlippedDrawnView {
         newEaselButton.isHidden = content.isIncognito || !showsEaselButton
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if sameSpace { blendRows(from: before) }
+        if let side { settleSide(side) } else if sameSpace { blendRows(from: before) }
+        fadeGoneRows(goneRows)
         keepTidyThreadsOnTop()
         tidyThreads.sidebarDidApply()
         keyboard.rowsDidChange()
@@ -707,8 +711,17 @@ final class SidebarView: FlippedDrawnView {
         }
     }
 
-    private func setSpaces(_ spaces: [SidebarContent.SpaceEntry], current: UUID?) {
+    private func setSpaces(_ spaces: [SidebarContent.SpaceEntry], current: UUID?, settles: Bool) {
         if spaceDots.map(\.entry) != spaces {
+            // (A Space made or deleted: the others make room. Before a first layout there is nothing to move.)
+            let moving = settles ? InkPlaces(spaceDots.map { ($0.entry.id, $0) }, in: spaceSwitcher, next: spaces.map(\.id), earlier: dotMotion) : nil
+            defer {
+                if let moving {
+                    needsLayout = true
+                    layoutSubtreeIfNeeded()
+                    dotMotion = moving.settle(spaceDots.map { ($0.entry.id, $0) }, rise: .zero)
+                }
+            }
             spaceDots.forEach { $0.removeFromSuperview() }
             spaceDots = spaces.map { entry in
                 let dot = SpaceDotButton(entry: entry)
@@ -868,6 +881,7 @@ final class SidebarView: FlippedDrawnView {
     /// is "hidden" or "offered".
     func setAIButton(offered: Bool) {
         guard offered != aiOffered else { return }
+        if !offered { willHide(aiButton) }
         aiOffered = offered
         aiButton.isHidden = !offered
         aiButton.setAccessibilityValue(offered ? "offered" : "hidden")
@@ -879,6 +893,7 @@ final class SidebarView: FlippedDrawnView {
     func setReaderAvailable(_ available: Bool) {
         readerModeButton.isEnabled = available
         guard available != readerAvailable else { return }
+        if !available { willHide(readerModeButton) }
         readerAvailable = available
         readerModeButton.isHidden = !available
         updateToolInsets()
@@ -898,6 +913,7 @@ final class SidebarView: FlippedDrawnView {
     func setTranslation(offered: Bool, phase: PageTranslationState.Phase) {
         let value = !offered ? "hidden" : phase == .translated ? "translated" : phase == .translating ? "translating" : "offered"
         guard translateButton.accessibilityValue() as? String != value else { return }
+        if !offered { willHide(translateButton) }
         translateButton.isHidden = !offered
         translateButton.glyphColor = phase == .translated || phase == .translating ? .accent : .ink
         translateButton.toolTip = phase == .translated ? "Translated — Show Original" : "Translate Page"
@@ -913,6 +929,7 @@ final class SidebarView: FlippedDrawnView {
         let port = active ? RemotePages.shared.site(of: url)?.port ?? DevMode.port(of: url) : nil
         devModeBar.portBadge.setPort(port)
         if devModeBar.isHidden == active {
+            if !active { willHide(devModeBar) }
             devModeBar.isHidden = !active
             needsLayout = true
         }
@@ -993,7 +1010,21 @@ final class SidebarView: FlippedDrawnView {
         if swipeOffset != 0 {
             for view in shiftedSubviews { view.frame.origin.x += swipeOffset }
         }
+        settleChrome()
     }
+
+    // MARK: Motion (SidebarMotion.swift)
+
+    /// The window's own sidebar: what comes and goes moves (not a Space slide's preview, which shows a Space as it will be).
+    var settlesChanges = false
+    var lastChrome = Chrome()
+    var leavingParts: [(part: NSView, ghost: InkGhostView)] = []
+    var chromeMotion: InkSettle?
+    var sideMotion: InkSettle?
+    var goneMotion: InkSettle?
+    var dotMotion: InkSettle?
+    /// When the Space shown came in.
+    var spaceShownAt: TimeInterval = 0
 
     // MARK: Row blends (#487)
 
@@ -1002,6 +1033,7 @@ final class SidebarView: FlippedDrawnView {
         var rows: [ObjectIdentifier: (y: CGFloat, opacity: Float)] = [:]
         /// (#489) Strong, so a row removed by this change cannot free its address for a new row to be mistaken for it.
         var views: [NSView] = []
+        var pinnedSectionY: CGFloat = 0
         var todaySectionY: CGFloat = 0
         var isEmpty: Bool { rows.isEmpty }
     }
@@ -1023,6 +1055,7 @@ final class SidebarView: FlippedDrawnView {
             result.rows[ObjectIdentifier(view)] = (view.frame.minY + state.dy, state.opacity)
             result.views.append(view)
         }
+        result.pinnedSectionY = pinnedSection.frame.minY + drawn(pinnedSection).dy
         result.todaySectionY = todaySection.frame.minY + drawn(todaySection).dy
         return result
     }
@@ -1038,11 +1071,12 @@ final class SidebarView: FlippedDrawnView {
         var steps: [AereMotion.Step] = []
         func translation(_ dy: CGFloat) -> NSValue { NSValue(caTransform3D: CATransform3DMakeTranslation(0, dy, 0)) }
         if !plan.reduced {
-            let sectionDelta = before.todaySectionY - todaySection.frame.minY
-            if abs(sectionDelta) > 0.5 {
-                todaySection.wantsLayer = true
-                if let layer = todaySection.layer {
-                    steps.append(.init(layer: layer, keyPath: "transform", from: translation(sectionDelta), to: AereMotion.identityTransform))
+            for (section, y) in [(pinnedSection, before.pinnedSectionY), (todaySection, before.todaySectionY)] {
+                let delta = y - section.frame.minY
+                guard abs(delta) > 0.5 else { continue }
+                section.wantsLayer = true
+                if let layer = section.layer {
+                    steps.append(.init(layer: layer, keyPath: "transform", from: translation(delta), to: AereMotion.identityTransform))
                 }
             }
         }
