@@ -1,0 +1,148 @@
+//
+//  EntryView.swift
+//  Aere Agents
+//
+//  One entry of a chat: a message, an answer, the steps an agent took, one of Aere's cards.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct EntryView: View {
+    let entry: RemoteEntry
+    let link: PhoneLink
+    let project: UUID
+    let chat: UUID
+
+    var body: some View {
+        switch entry.kind {
+        case "user":
+            if let from = entry.from {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("From \(from)").font(.small).soft()
+                    BlocksView(text: entry.text)
+                }
+            } else {
+                Bubble(text: entry.text, note: ([entry.context].compactMap { $0 } + (entry.files ?? [])).joined(separator: ", "))
+            }
+        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false)
+        case "activity": ActivityView(entry: entry)
+        case "card":
+            if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
+        // A notice, and anything a newer Aere adds: its words.
+        default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false)
+        }
+    }
+}
+
+/// What the person wrote.
+struct Bubble: View {
+    let text: String
+    var note = ""
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            Text(verbatim: text).textSelection(.enabled)
+            if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+        .background(Color.card, in: shape)
+        .overlay { shape.strokeBorder(Color.ink, lineWidth: 1.8) }
+        .padding(.leading, 50)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 17, bottomLeadingRadius: 17, bottomTrailingRadius: 5, topTrailingRadius: 16, style: .continuous)
+    }
+}
+
+struct NoticeView: View {
+    let text: String
+    var isProblem = false
+    var body: some View {
+        Text(verbatim: text).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The steps in one line; a press shows each.
+private struct ActivityView: View {
+    let entry: RemoteEntry
+    @State private var isOpen = false
+
+    private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
+    private var isRunning: Bool { entry.activity?.isRunning ?? false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.snappy) { isOpen.toggle() } } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if isRunning { ProgressView().controlSize(.mini) } else { Image(systemName: "checkmark").font(.caption.bold()).accessibilityHidden(true) }
+                    Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2)
+                    if !tools.isEmpty { Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(isOpen ? 90 : 0)).accessibilityHidden(true) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(tools.isEmpty)
+            .accessibilityHint(tools.isEmpty ? "" : isOpen ? "Hides the steps" : "Shows the steps")
+            if isOpen {
+                VStack(alignment: .leading, spacing: 9) {
+                    if let dropped = entry.activity?.dropped, dropped > 0 { Text("\(dropped) earlier steps are on the Mac") }
+                    ForEach(tools) { StepView(tool: $0) }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 2) }
+            }
+        }
+        .font(.subheadline)
+        .soft()
+    }
+}
+
+private struct StepView: View {
+    let tool: RemoteTool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(PhoneText.step(tool)).foregroundStyle(tool.status == "failed" ? Color.signal : .inkSoft)
+            if tool.title != PhoneText.step(tool), !tool.title.isEmpty {
+                Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
+            }
+            ForEach(Array((tool.changes ?? []).enumerated()), id: \.offset) { _, change in
+                DiffView(path: change.path, lines: PhoneDiffLine.lines(old: change.old, new: change.new), most: 30)
+            }
+        }
+    }
+}
+
+/// `most`: only so many lines, for a step that is over. Nil: all of it.
+struct DiffView: View {
+    let path: String
+    let lines: [PhoneDiffLine]
+    var most: Int?
+
+    var body: some View {
+        let shown = lines.prefix(most ?? .max)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: path).font(.system(.caption, design: .monospaced, weight: .bold)).fontDesign(.monospaced)
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ").accessibilityLabel(line.kind == .added ? "Added" : line.kind == .removed ? "Removed" : "")
+                        Text(verbatim: line.text.isEmpty ? " " : line.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .foregroundStyle(line.kind == .added ? Color.good : line.kind == .removed ? .signal : .inkSoft)
+                }
+                if shown.count < lines.count { Text("\(lines.count - shown.count) more lines on the Mac").font(.small) }
+            }
+            .font(.system(.caption, design: .monospaced)).fontDesign(.monospaced)
+            .padding(11)
+            .background(Color.codeBack, in: .rect(cornerRadius: 11))
+        }
+    }
+}

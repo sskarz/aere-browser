@@ -6141,7 +6141,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Agent pane, Markdown answers (every agent; chats, threads and artifact documents share the parser)
 - **Symptom:** Under an answer: a code box with only "Copy" in it, no language and no text. Above it, half of the prompt the agent had put in a "markdown" box was drawn outside the box as normal text.
 - **Root Cause:** The agent put a Markdown text with a ```` ```json ```` block in it inside a ```` ```markdown ```` block, three backticks for both. Read by the book, the inner block's closing fence ends the outer one, and the outer block's own closing fence then opens a new block that runs to the end: empty. Its label was blank, not "code", because `AgentPaneCodeBlockView.show` skips an empty block (nothing differs from a new view).
-- **Files / Symbols:** `AgentPaneCodeFence` (new, `AgentPaneMarkdown.swift`), `AgentPaneMarkdownParser.parse`, `AgentPaneStreamingMarkdown.openFence`.
+- **Files / Symbols:** `AgentPaneCodeFence` (new, now in `AgentPaneMarkdownParser.swift`), `AgentPaneMarkdownParser.parse`, `AgentPaneStreamingMarkdown.openFence`.
 - **Fix / Mitigation:** In a block marked `markdown`, `md`, `mdx`, `text`, `txt`, `plaintext` or nothing, a fence with a language opens a block inside it and the next bare fence closes that one. If the fences don't pair up that way by the end of the finished answer, it is read by the book from that block on, so a stray fence can't swallow the rest (while it streams, it may show in one box until the end). A code block with nothing in it is not drawn. The parser and the streaming pass share one fence reader. Still read by the book: an inner block without a language (its opening fence can't be told from the outer one's end).
 - **Verification:** `AgentPaneCodeFenceUnitTests` (the reported shape, whole and at every streamed prefix), `AgentPaneMarkdownIncrementalUnitTests` (nested fences added).
 ### 2342. What was typed to an agent and not sent was gone after a look at the Tabs side (2026-12-22)
@@ -6475,3 +6475,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `WebKitTab.reload`.
 - **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
 - **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
+
+### 2390. A late answer could have met another question of the same agent (2026-12-23)
+- **Area:** Agents' questions, Your Machines
+- **Symptom:** None seen; found while planning the iPhone app. A question's id was `perm-1`, `perm-2` … and began again with every start of the agent.
+- **Root Cause:** The home Mac compares an answer with the chat, the question's id and the option's id. After a restart of the agent all three can be the same for a new question, so an answer pressed on another device before that could allow something else.
+- **Files / Symbols:** `ACPClient`, `CodexAppServerClient` (`askRun`), `RemoteHostActions`.
+- **Fix / Mitigation:** `perm-<run>-<number>`, with a random run. Lesson: an id that leaves the process has to be unique beyond it.
+- **Verification:** By reading; the case was not reproduced and has no test of its own.
+
+### 2391. The iPhone's SSH line died after a while, or crashed (2026-12-23)
+- **Area:** iPhone app, `PhoneSSHPipe`
+- **Symptom:** Against a real OpenSSH server the line ended at every change of session keys, and once ended the program with "Fatal access conflict".
+- **Root Cause:** swift-nio-ssh asks for the host key again at each change of keys; the code took the second time for another machine that came too late. And it opened the channel from inside that very question, while the handler was still working.
+- **Files / Symbols:** `PhoneSSHPipe.met`, `phone/SSHTest`.
+- **Fix / Mitigation:** The same machine with the same key may answer again; the channel is opened in the next round of the event loop. Lesson: a fake pipe finds neither, only a real server that changes keys early (`RekeyLimit`).
+- **Verification:** `phone/SSHTest/run.sh` with a change of keys every megabyte.

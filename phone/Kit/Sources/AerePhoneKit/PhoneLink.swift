@@ -1,0 +1,552 @@
+//
+//  PhoneLink.swift
+//  AerePhoneKit
+//
+//  (iPhone, 2026-12-23) One Mac, as the phone has it: the line to it, what it says, and what the person does there
+//  (docs/features/iphone-app.md). The counterpart of `RemoteMachineLink` on a Mac, with the same rules: the Mac keeps
+//  everything, a press is done once however often it is sent, and it counts only when that Mac says so.
+//
+//  Different on a phone: iOS stops the app soon after it leaves the screen, so the line is closed then (`sleep`) and made anew
+//  when the app is back (`wake`), and changes of network are the normal case (`check`). A press made while the line is being
+//  made waits for it.
+//
+
+import AereAgentKit
+import AereAlertKit
+import Foundation
+import Observation
+
+/// What a link is made with. The tests have their own.
+public struct PhoneWorld: Sendable {
+    public var keys: any PhoneKeys
+    /// How this phone is called on the Macs.
+    public var name: String
+    /// What alerts open with. Apart from `keys`: the part of the app that reads alerts gets these only.
+    public var alertKeys: any PhoneKeys
+    public var pipe: @Sendable (PhoneRoute, Data) -> any PhonePipe
+    /// How long a second of waiting takes.
+    public var second: Double
+
+    public init(keys: any PhoneKeys, alertKeys: any PhoneKeys = InMemoryPhoneKeys(), name: String, second: Double = 1,
+                pipe: @escaping @Sendable (PhoneRoute, Data) -> any PhonePipe = { PhoneSSHPipe($0, key: $1) }) {
+        self.keys = keys
+        self.alertKeys = alertKeys
+        self.name = name
+        self.second = second
+        self.pipe = pipe
+    }
+}
+
+@MainActor @Observable
+public final class PhoneLink: Identifiable {
+    public enum State: Equatable, Sendable {
+        case off
+        case connecting
+        /// That Mac asks its person: both show these digits.
+        case waiting(code: String)
+        case on
+        case trouble(RemoteTrouble)
+    }
+
+    /// A message on its way.
+    public struct Outgoing: Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public let project: UUID
+        /// Nil: the project's coordinator, which it may not have yet.
+        public let chat: UUID?
+        public let text: String
+        /// Why it isn't there. Nil: on its way.
+        public var problem: String?
+    }
+
+    /// What pages know it by. It stays when the Mac is set up again, though `mac` is a new one then.
+    public nonisolated let id: UUID
+    public internal(set) var mac: PhoneMac
+    public private(set) var state: State = .off {
+        didSet {
+            switch state {
+            case .trouble(let why): trouble = why
+            case .on, .waiting: trouble = nil
+            case .off, .connecting: break
+            }
+        }
+    }
+    /// Why it isn't on, also while it tries again by itself: the words on screen don't come and go with each try.
+    public private(set) var trouble: RemoteTrouble?
+    /// This connection has said what there is. Until then `mac.projects` is from the last time.
+    public private(set) var isFresh = false
+    /// The chats on screen.
+    public private(set) var chats: [UUID: RemoteChat] = [:]
+    /// Not there any more.
+    public private(set) var gone: Set<UUID> = []
+    public private(set) var outgoing: [Outgoing] = []
+    /// That Mac took this phone's own key: from now on it is one of the person's Macs. False only while it is being set up.
+    public private(set) var isAdded: Bool
+
+    /// Whether that Mac can tell this phone when an agent needs the person. Nil: it hasn't said (an Aere from before that).
+    public var canAlert: Bool? { offer?.isPossible }
+    private var offer: RemoteAlertOffer?
+    public var hasAlerts: Bool { mac.alertKey != nil }
+
+    /// Something worth keeping changed (`mac`).
+    @ObservationIgnored var onKeep: (() -> Void)?
+    @ObservationIgnored var onAdded: (() -> Void)?
+
+    @ObservationIgnored private let world: PhoneWorld
+    /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
+    @ObservationIgnored private var setupKey: Data?
+    @ObservationIgnored private let newKey: RemoteSSHKey?
+    /// The Mac may have taken the new key though its answer got lost.
+    @ObservationIgnored private var isKeySent = false
+    @ObservationIgnored private var triesNewKey = false
+
+    @ObservationIgnored private var pipe: (any PhonePipe)?
+    @ObservationIgnored private var handshake: RemoteDeviceHandshake?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var isAwake = false
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var clock: Task<Void, Never>?
+    @ObservationIgnored private var heard = 0
+    @ObservationIgnored private var expected = 1
+
+    @ObservationIgnored private var watching: [UUID: Int] = [:]
+    /// How many of a chat's newest entries are asked for.
+    @ObservationIgnored private var most: [UUID: Int] = [:]
+    public static let firstEntries = RemoteWire.endingEntries
+
+    private struct Press {
+        var request: RemoteRequest
+        var at: Date
+        var wasSent = false
+        var done: (String?) -> Void
+    }
+    @ObservationIgnored private var presses: [String: Press] = [:]
+    @ObservationIgnored private var order: [String] = []
+    /// Not sent again after this long: the person has moved on, and so may that chat have.
+    private static let pressLifetime: TimeInterval = 120
+
+    /// A Mac this phone was let in by.
+    public init(_ mac: PhoneMac, world: PhoneWorld) {
+        id = mac.id
+        self.mac = mac
+        self.world = world
+        newKey = nil
+        isAdded = true
+    }
+
+    /// One that is being set up. `known`: the id it has here already.
+    public init(setUp link: RemoteSetupLink, known: UUID? = nil, world: PhoneWorld) {
+        let mac = PhoneMac(link)
+        id = known ?? mac.id
+        self.mac = mac
+        self.world = world
+        setupKey = link.secret
+        newKey = RemoteSSHKey()
+        isAdded = false
+    }
+
+    public var isOn: Bool { state == .on }
+    public var name: String { mac.name }
+    public var projects: [RemoteProject] { mac.projects }
+    public func project(_ id: UUID) -> RemoteProject? { projects.first { $0.id == id } }
+    public func thread(_ id: UUID) -> RemoteThread? { projects.lazy.flatMap(\.chats).first { $0.id == id } }
+
+    /// What waits for the person there. Nothing while it can't be asked: it may have been answered at the Mac.
+    public var needs: [PhoneNeed] {
+        guard isFresh else { return [] }
+        return projects.flatMap { project in
+            project.chats.filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: project, thread: $0) }
+        }
+    }
+
+    public var troubleText: PhoneTroubleText? {
+        trouble.map { PhoneTroubleText($0, name: name) }
+    }
+
+    // MARK: Connecting
+
+    /// The app is on screen, or the person wants it now.
+    public func wake() {
+        isAwake = true
+        attempt = 0
+        if isOn { return check() }
+        connect()
+    }
+
+    /// The app left the screen. A press that still has no answer is told so.
+    public func sleep() {
+        isAwake = false
+        retry?.cancel()
+        retry = nil
+        letGo()
+        state = .off
+        finishPresses()
+    }
+
+    private func connect() {
+        guard pipe == nil, isAwake else { return }
+        retry?.cancel()
+        retry = nil
+        generation += 1
+        state = .connecting
+        guard let identity = identity() else { return stop(.other("This iPhone\u{2019}s keychain couldn\u{2019}t be read. Unlock the phone and try again.")) }
+        let key: Data
+        if let setupKey, let newKey { key = triesNewKey ? newKey.secret : setupKey } else {
+            switch world.keys.secret(mac.keyName) {
+            case .success(let secret?): key = secret
+            // This phone was restored from a backup, say: only a new code helps.
+            case .success(nil): return stop(.keyRefused)
+            case .failure: return stop(.other("This iPhone\u{2019}s keychain couldn\u{2019}t be read. Unlock the phone and try again."))
+            }
+        }
+        let handshake = RemoteDeviceHandshake(identity: identity, name: world.name, kind: .phone, knownHost: mac.host)
+        self.handshake = handshake
+        expected = 1
+        let pipe = world.pipe(PhoneRoute(mac.route), key)
+        self.pipe = pipe
+        pipe.send(RemoteWire.line(handshake.hello))
+        let current = generation
+        Task { [weak self] in
+            for await event in pipe.events {
+                guard let self, self.generation == current else { break }
+                self.take(event)
+            }
+        }
+        // `ssh` got in, and then nothing answers.
+        after(25) { link in if link.state == .connecting { link.stop(.unreachable) } }
+    }
+
+    private func identity() -> RemoteIdentity? {
+        switch world.keys.secret(PhoneMac.identityKey) {
+        case .success(let secret?): return RemoteIdentity(secret: secret)
+        case .success(nil):
+            let new = RemoteIdentity()
+            return world.keys.save(new.secret, as: PhoneMac.identityKey) ? new : nil
+        case .failure: return nil
+        }
+    }
+
+    private func take(_ event: PhonePipeEvent) {
+        switch event {
+        case .opened: break
+        case .line(let line):
+            heard += 1
+            if isOn { hear(line) } else { greet(line) }
+        case .ended(let why): ended(why)
+        }
+    }
+
+    private func greet(_ line: Data) {
+        // What a shell's start-up files print comes first: only a line of the handshake counts.
+        guard let greeting = RemoteWire.read(RemoteGreeting.self, from: line), let step = handshake?.receive(greeting) else { return }
+        switch step {
+        case .send(let greeting): pipe?.send(RemoteWire.line(greeting))
+        case .showCode(let code):
+            state = .waiting(code: code)
+            // That Mac gives up asking long before.
+            after(15 * 60) { $0.stop(.lost) }
+        case .refused(let why): stop(.init(why))
+        case .otherHost(let name): stop(.otherMachine(name: name))
+        case .welcome(_, let hostName, _):
+            attempt = 0
+            mac.name = hostName
+            state = .on
+            if !isAdded { register() }
+            for key in watching.keys { ask(.watch(chat: key, have: chats[key]?.mark, most: most[key])) }
+            sendWaitingPresses()
+            beat()
+        }
+    }
+
+    private func ended(_ why: PhoneSSHEnd) {
+        // The setup link's key is taken out there as soon as the new one is in: its answer may have got lost.
+        if !isAdded, isKeySent, why == .keyRefused, !triesNewKey {
+            triesNewKey = true
+            letGo()
+            return connect()
+        }
+        let wasOn = isOn
+        let trouble: RemoteTrouble = switch why {
+        case .unreachable: .unreachable
+        case .refused: .remoteLoginOff
+        case .hostKeyChanged: .hostKeyChanged
+        case .keyRefused: .keyRefused
+        case .exited(let code, let said): RemoteTrouble(exitCode: Int32(truncatingIfNeeded: code), errorText: said, wasConnected: wasOn)
+        case .lost: .lost
+        }
+        stop(trouble)
+    }
+
+    /// Ends this try and says why; tries again later where that can help.
+    private func stop(_ why: RemoteTrouble) {
+        letGo()
+        state = .trouble(why)
+        guard isAwake, triesAgain(why) else { return finishPresses() }
+        // At once the first time, then 2, 4, 8 … seconds, at most a minute: the person is looking.
+        let wait = attempt == 0 ? 0.3 : min(60, pow(2, Double(min(attempt, 6))))
+        attempt += 1
+        let seconds = wait * world.second
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.connect()
+        }
+        dropOldPresses()
+    }
+
+    private func triesAgain(_ why: RemoteTrouble) -> Bool {
+        // The person is at the setup page and has a button.
+        guard isAdded || isKeySent else { return false }
+        return switch why {
+        // On another network a stranger may have its address, and a Mac that was busy or closing is soon back.
+        case .hostKeyChanged, .remoteLoginOff, .tryLater: mac.seen != nil
+        default: why.triesAgain
+        }
+    }
+
+    private func letGo() {
+        generation += 1
+        clock?.cancel()
+        clock = nil
+        pipe?.close()
+        pipe = nil
+        handshake = nil
+        guard isFresh else { return }
+        isFresh = false
+        mac.seen = Date()
+        onKeep?()
+    }
+
+    private func after(_ seconds: Double, _ body: @escaping @MainActor (PhoneLink) -> Void) {
+        clock?.cancel()
+        let current = generation, seconds = seconds * world.second
+        clock = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, self.generation == current else { return }
+            body(self)
+        }
+    }
+
+    /// Every half minute: a line that died without a word is noticed.
+    private func beat() { after(30) { $0.knock(grace: 10) } }
+
+    private func knock(grace: Double) {
+        let before = heard
+        ask(.ping)
+        after(grace) { link in if link.heard == before { link.stop(.lost) } else { link.beat() } }
+    }
+
+    /// The app is back, or the phone is on another network: is the line still there?
+    public func check() {
+        guard isAwake else { return }
+        if isOn { return knock(grace: 5) }
+        guard case .trouble(let why) = state, triesAgain(why) else { return }
+        attempt = 0
+        connect()
+    }
+
+    // MARK: Being set up
+
+    private func register() {
+        guard let newKey else { return }
+        // It got in with the new key: that Mac has it.
+        if triesNewKey { return keepKey() }
+        // Asked before the connection dropped: that press is sent again by itself.
+        guard !order.contains(where: { if case .register = presses[$0]?.request { true } else { false } }) else { return }
+        isKeySent = true
+        press({ .register(id: $0, key: newKey.publicLine) }) { [weak self] problem in
+            guard let self, !self.isAdded else { return }
+            guard let problem else { return self.keepKey() }
+            // No answer: the next connection finds out.
+            if self.isOn { self.stopSettingUp(problem) }
+        }
+    }
+
+    private func keepKey() {
+        guard let newKey, !isAdded else { return }
+        guard world.keys.save(newKey.secret, as: mac.keyName) else {
+            return stopSettingUp("This iPhone\u{2019}s keychain couldn\u{2019}t be written to. Unlock the phone and scan a new code.")
+        }
+        setupKey = nil
+        isAdded = true
+        drop { if case .register = $0 { true } else { false } }
+        onAdded?()
+        if let offer { take(offer) }
+    }
+
+    private func stopSettingUp(_ problem: String) {
+        isKeySent = false
+        letGo()
+        state = .trouble(.other(problem))
+    }
+
+    // MARK: What that Mac says
+
+    private func hear(_ line: Data) {
+        guard let numbered = RemoteWire.read(RemoteNumbered.self, from: line) else { return }
+        // None can go missing over one connection; if one did, everything on screen is asked for again.
+        if numbered.n != expected { for key in watching.keys { ask(.watch(chat: key, have: nil, most: most[key])) } }
+        expected = numbered.n + 1
+        guard let event = numbered.event else { return }
+        switch event {
+        case .projects(let new):
+            var projects = new.projects
+            for index in projects.indices where projects[index].icon == nil { projects[index].icon = project(projects[index].id)?.icon }
+            mac.projects = projects
+            mac.seen = Date()
+            isFresh = true
+            onKeep?()
+        case .chat(let chat):
+            guard watching[chat.id] != nil else { return }
+            gone.remove(chat.id)
+            chats[chat.id] = chat
+        case .changed(let change):
+            guard watching[change.chat] != nil else { return }
+            guard var chat = chats[change.chat], chat.apply(change) else {
+                return ask(.watch(chat: change.chat, have: nil, most: most[change.chat]))
+            }
+            chats[change.chat] = chat
+        case .gone(let key):
+            chats[key] = nil
+            gone.insert(key)
+        case .done(let id, let problem): finish(id, problem)
+        case .alerts(let offer): take(offer)
+        // For Macs only.
+        case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
+        case .ended(let why): stop(.init(why))
+        }
+    }
+
+    private func ask(_ request: RemoteRequest) { if isOn { pipe?.send(RemoteWire.line(request)) } }
+
+    // MARK: Chats on screen
+
+    /// Every `watch` has its `unwatch`: a thread and its question are two pages of the same chat.
+    public func watch(_ chat: UUID) {
+        watching[chat, default: 0] += 1
+        guard watching[chat] == 1 else { return }
+        most[chat] = Self.firstEntries
+        ask(.watch(chat: chat, have: nil, most: Self.firstEntries))
+    }
+
+    public func unwatch(_ chat: UUID) {
+        guard let count = watching[chat] else { return }
+        if count > 1 { watching[chat] = count - 1; return }
+        watching[chat] = nil
+        most[chat] = nil
+        chats[chat] = nil
+        gone.remove(chat)
+        ask(.unwatch(chat: chat))
+    }
+
+    /// Earlier entries, as far as that Mac has them.
+    public func showMore(_ chat: UUID) {
+        guard isOn, let now = most[chat], (chats[chat]?.hidden ?? 0) > 0 else { return }
+        most[chat] = max(now, chats[chat]?.entries.count ?? 0) + Self.firstEntries * 2
+        ask(.watch(chat: chat, have: nil, most: most[chat]))
+    }
+
+    /// The person looked at what it did last.
+    public func saySeen(_ chat: UUID) { if chats[chat]?.state.isUnseen == true { ask(.seen(chat: chat)) } }
+
+    // MARK: Alerts
+
+    private func take(_ offer: RemoteAlertOffer) {
+        self.offer = offer
+        // While it is being set up nothing of it is kept (`keepKey`).
+        guard isAdded else { return }
+        let key = offer.isPossible ? offer.key : nil
+        if let key, !world.alertKeys.save(key.secret, as: key.name) { return }
+        guard key?.name != mac.alertKey else { return }
+        forgetAlerts()
+        mac.alertKey = key?.name
+        onKeep?()
+    }
+
+    func forgetAlerts() {
+        if let old = mac.alertKey { world.alertKeys.remove(old) }
+        mac.alertKey = nil
+    }
+
+    /// `account`: whose iCloud this phone uses (`RemoteAlertAccount.word`). Returns why not, in words.
+    public func setAlerts(_ on: Bool, account: String?) async -> String? { await press { .alerts(id: $0, on: on, account: account) } }
+    /// One alert in a few seconds.
+    public func tryAlert() async -> String? { await press { .tryAlert(id: $0) } }
+
+    // MARK: Presses
+
+    /// Sends what the person did. Returns the problem in plain words; nil: that Mac did it.
+    public func press(_ make: (_ id: String) -> RemoteRequest) async -> String? {
+        await withCheckedContinuation { continuation in press(make) { continuation.resume(returning: $0) } }
+    }
+
+    private func press(_ make: (_ id: String) -> RemoteRequest, done: @escaping (String?) -> Void) {
+        let id = UUID().uuidString
+        let request = make(id)
+        guard isOn || state == .connecting || retry != nil else { return done(unsent) }
+        presses[id] = Press(request: request, at: Date(), wasSent: isOn, done: done)
+        order.append(id)
+        ask(request)
+    }
+
+    private var unsent: String { "It wasn\u{2019}t sent: \(name) can\u{2019}t be reached now." }
+    private var unsure: String { "The connection dropped, so it may not have arrived. Look at the chat before you try again." }
+    public var hasPresses: Bool { !order.isEmpty }
+
+    private func finish(_ id: String, _ problem: String?) {
+        order.removeAll { $0 == id }
+        presses.removeValue(forKey: id)?.done(problem)
+    }
+
+    private func finishPresses() { for id in order { finish(id, presses[id]?.wasSent == true ? unsure : unsent) } }
+
+    private func drop(where isOne: (RemoteRequest) -> Bool) {
+        for id in order where presses[id].map({ isOne($0.request) }) ?? true { finish(id, nil) }
+    }
+
+    private func sendWaitingPresses() {
+        dropOldPresses()
+        for id in order {
+            guard let request = presses[id]?.request else { continue }
+            presses[id]?.wasSent = true
+            ask(request)
+        }
+    }
+
+    private func dropOldPresses() {
+        let lifetime = Self.pressLifetime * world.second
+        for id in order where presses[id].map({ Date().timeIntervalSince($0.at) >= lifetime }) ?? true {
+            finish(id, presses[id]?.wasSent == true ? unsure : unsent)
+        }
+    }
+
+    // MARK: Messages
+
+    public func send(_ text: String, project: UUID, chat: UUID?) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let message = Outgoing(id: UUID(), project: project, chat: chat, text: text)
+        outgoing.append(message)
+        guard text.count <= RemoteWire.maxMessageCharacters else { return note("It\u{2019}s too long for one message.", for: message.id) }
+        press({ .send(id: $0, project: project, chat: chat, text: text) }) { [weak self] problem in
+            if let problem { self?.note(problem, for: message.id) } else { self?.discard(message.id) }
+        }
+    }
+
+    public func sendAgain(_ message: UUID) {
+        guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
+        discard(message)
+        send(old.text, project: old.project, chat: old.chat)
+    }
+
+    public func discard(_ message: UUID) { outgoing.removeAll { $0.id == message } }
+
+    private func note(_ problem: String, for message: UUID) {
+        if let index = outgoing.firstIndex(where: { $0.id == message }) { outgoing[index].problem = problem }
+    }
+
+    public func outgoing(project: UUID, chat: UUID?) -> [Outgoing] {
+        outgoing.filter { $0.project == project && $0.chat == chat }
+    }
+}

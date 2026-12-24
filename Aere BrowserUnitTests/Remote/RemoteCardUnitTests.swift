@@ -1,0 +1,49 @@
+//
+//  RemoteCardUnitTests.swift
+//  Aere BrowserUnitTests
+//
+
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// Bug class: a card changes in the Mac app and the iPhone app shows nothing in its place, or its buttons do nothing.
+final class RemoteCardUnitTests: XCTestCase {
+    private let thread = UUID()
+
+    /// As a card travels: the app's own type in JSON.
+    private func read(_ kind: AgentPaneCard.Kind) throws -> RemoteCard.Kind {
+        let card = AgentPaneCard(kind: kind)
+        var entry = RemoteEntry(id: 1, kind: "card", text: "words")
+        entry.card = String(decoding: try JSONEncoder().encode(card), as: UTF8.self)
+        let read = try XCTUnwrap(RemoteCard(entry))
+        XCTAssertEqual(read.id, card.id)
+        return read.kind
+    }
+
+    func testAPhoneReadsTheCardsItDraws() throws {
+        XCTAssertEqual(try read(.threadStarted(thread: thread, label: "t3", agent: .claude, title: "Photos")), .started(thread: thread, label: "t3", title: "Photos"))
+        XCTAssertEqual(try read(.report(thread: thread, from: "t3", text: "Done")), .report(thread: thread, from: "t3", text: "Done", how: nil))
+        XCTAssertEqual(try read(.report(thread: nil, from: "t3", text: "Done")), .report(thread: nil, from: "t3", text: "Done", how: nil))
+        XCTAssertEqual(try read(.ended(thread: thread, from: "t3", text: "Last words", how: "Failed")), .report(thread: thread, from: "t3", text: "Last words", how: "Failed"))
+        for answer in [nil, "Allowed once"] {
+            XCTAssertEqual(try read(.permission(thread: thread, threadTitle: "Photos", requestID: "perm-1-1", tool: "npm install", toolKind: "execute", offersAlways: true, answer: answer)),
+                           .permission(thread: thread, title: "Photos", tool: "npm install", answer: answer))
+        }
+        let question = AgentChatQuestion(text: "Which one?", options: [.init(label: "A"), .init(label: "B")])
+        XCTAssertEqual(try read(.question(thread: thread, threadTitle: "Photos", requestID: "perm-1-2", question: question, answer: nil)),
+                       .question(thread: thread, title: "Photos", question: question, answer: nil))
+        XCTAssertEqual(try read(.plan(items: [.init(agent: .claude, title: "Photos", task: "Make them small", started: "t3"), .init(agent: .claude, title: "Text", task: "Shorter")])),
+                       .plan([.init(title: "Photos", task: "Make them small", started: "t3"), .init(title: "Text", task: "Shorter", started: nil)]))
+        XCTAssertEqual(try read(.answered(agent: "Claude", answers: [.init(topic: "Size", words: ["Small"], isSkipped: false)])),
+                       .answered([.init(topic: "Size", words: ["Small"], isSkipped: false)]))
+    }
+
+    /// The entry's words stand in for these.
+    func testACardAPhoneDoesNotKnowIsStillThere() throws {
+        XCTAssertEqual(try read(.forwarded(thread: thread, name: "t3")), .other)
+        XCTAssertEqual(try read(.reportedBack(at: Date())), .other)
+        XCTAssertEqual(try read(.projectServers(folder: "site", servers: [], answer: nil)), .other)
+    }
+}

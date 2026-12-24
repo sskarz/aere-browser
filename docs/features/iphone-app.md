@@ -1,0 +1,121 @@
+# Aere Agents: the iPhone app (2026-12-23)
+
+The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. Only the agents: no
+browser, no tabs. The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
+line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
+
+**State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`
+until the app is on TestFlight. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
+
+## What the person sees
+
+| Screen | What |
+|---|---|
+| Agents (`HomeScreen`) | What needs them first, then each Mac with its projects, or what is wrong and how old this is |
+| A project (`ProjectScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
+| A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
+| A question (`AskScreen`) | The exact command or change, who asks and why. Allow Once needs Face ID or the passcode |
+| An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
+| Set up (`SetUpScreen`) | Scan the code on the Mac, or paste its setup link; six digits; Allow on the Mac |
+
+"Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
+
+## What a phone may do
+
+The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
+
+- It reads and writes in project chats, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- "Always allow", a rule for a whole project, tools an agent didn't have, sign-ins and letting devices in: only at the Mac.
+- A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
+- It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
+- It is no browser for the Mac's agents (`RemoteHostBrowsers.macs`), also when it offers one.
+
+And in the app:
+
+- **Nothing cut is allowed.** The Mac shortens long inputs and changes, and says so where it does (`RemoteTool.isCut`; `input` has
+  what `detail` left out). When something isn't there, or a command is only in the title, which has no line breaks, the page
+  says so and has no Allow (`PhoneAsk.isCut`).
+- **What is on screen is what is answered.** When the agent asks something else meanwhile, the page says so and doesn't change under
+  the finger. A press counts half a second after the page came, and is looked at again after Face ID.
+- **All of it was on screen.** Until the end of a long command was, the button says Show the Rest. With very large letters the buttons
+  come after the text.
+- **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
+- Letters that hide or reorder text in a command are shown as their codes (`PhoneText.visible`).
+
+## How it works
+
+    iPhone: Aere Agents ─ its own SSH ─▶ Mac: sshd ─ aere attach ─▶ Aere
+
+- **SSH** is `swift-nio-ssh` (`PhoneSSHPipe`): iOS has no `ssh`. All addresses are tried at once. The first whose host key is the
+  Mac's gets the phone's key; any other machine at such an address never does.
+- **Keys** are in the iPhone's keychain, on this device only, never in a backup of another (`KeychainPhoneKeys`).
+- **One Mac is a `PhoneLink`**, all of them `PhoneMacs`. iOS stops an app that isn't on screen, so the line is there only while it is:
+  open it and it connects and asks for what it missed; leave it and presses under way get up to 20 seconds.
+- **Only the end of a chat travels** (`RemoteRequest.watch(most:)`, `RemoteTranscript.ending`), "Show earlier" asks for more. A project's
+  picture travels once per connection.
+- **Aere's cards** come as JSON of the Mac app's own type; `RemoteCard` reads the kinds a phone draws, and the words stand in for
+  any other.
+
+## Alerts
+
+    Mac: an agent waits ─▶ sealed record in the person's own iCloud ─▶ Apple's push ─▶ the phone's extension opens it
+
+- **When** (`RemoteAlertPlan`): a question in a project waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
+  another device. Once for each question, at most 40 an hour, none from a muted project. One that doesn't get out is tried again each minute.
+- **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
+  over its own line (`RemoteAlertKey`), and addressed to that key, so each phone rings for its own only. iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
+  extension puts the words in, and without them those stay. A command is shown itself; a title is in quotes, since an agent writes it.
+- **From whom**: the key that opened an alert says which Mac it is from, not the alert.
+- **Over**: the Mac deletes the record when the question is answered. The phone hears that quietly, when iOS lets it, and takes the alert
+  away; opening the app does the same. At its next start Aere deletes what a quit left behind.
+- **Don't Allow** works from the lock screen: the app gets about 20 seconds in the background to reach the Mac, and says so when it
+  couldn't. Allow never does: it opens the app, which shows all of it and asks for Face ID.
+- **Both must use the same Apple Account.** They compare a word made from it before alerts are turned on, since otherwise none would
+  ever arrive.
+- **On**: per Mac in Your Macs on the phone, with "Try It". The Mac lists it under Settings, Your Machines.
+- The keys for alerts are in a keychain group of their own. The extension can read those, not the keys to the Macs.
+
+It uses Sync's iCloud container (`iCloud.com.sanskarthapa.Aere-Browser`, a zone `Alerts`), because that one is set up and its entitlement is
+in the Mac app already; Sync passes over that zone. A build without it (docs/development.md, "Sync") tells the phone that it can't send any.
+
+Before a release:
+
+1. The App IDs `com.sanskarthapa.Aere-Agents` and `com.sanskarthapa.Aere-Agents.Alert` get iCloud with that container; the first one Push Notifications too.
+2. A Dev Mac and a phone built from Xcode turn alerts on once, and "Try It" arrives. That makes the record type `AereAlert` and both subscriptions in Development.
+   Production refuses subscriptions that were never in Development.
+3. Look whether the pushes also show up on the person's Macs under Aere's name, "An agent needs you": an app that uses the same container
+   [is reported](https://developer.apple.com/forums/thread/853420) to get them too. If so, alerts get a container of their own (`RemoteAlertAccount.container`,
+   the Mac's Sync entitlements and both of the phone's), before the next step.
+4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
+   adds what is new in Development. Until step 3 is settled `AereAlert` stays out of Production.
+
+Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
+Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
+relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
+
+## Code
+
+| Part | Where |
+|---|---|
+| The screens | `phone/Aere Agents/`, project `phone/Aere Agents.xcodeproj` |
+| The words of an alert | `phone/Aere Alert/` (an extension), `phone/Kit/Sources/AereAlertKit/` |
+| Sending alerts, on the Mac | `RemoteHostAlerts`, `RemoteAlertCloud` in `Aere Browser/Agents/Remote/Host/` |
+| The line, the state, the texts (no screens; builds on Linux) | `phone/Kit/Sources/AerePhoneKit/` |
+| Protocol and handshake, shared with the Mac | `Aere AgentKit/Remote/` and `AgentChatQuestion.swift`, linked into `phone/Kit/Sources/AereAgentKit/` |
+| Markdown of a chat, shared | `Aere Browser/Agents/Pane/UI/AgentPaneMarkdownParser.swift`, linked too |
+
+A file is shared by a relative link in `phone/Kit/Sources`, never by a copy. A shared file may import only Foundation and
+CryptoKit (`Crypto` on Linux).
+
+## Tests
+
+    cd phone/Kit && swift test          # Mac or Linux: the protocol, the link, questions, the pretend Mac
+    phone/SSHTest/run.sh                # only in a throwaway Linux container, as root: a real OpenSSH server
+    xcodebuild -project "phone/Aere Agents.xcodeproj" -scheme "Aere Agents" -destination 'generic/platform=iOS Simulator' build
+
+`SSHTest` sets a phone up against real `sshd` with Aere's own kinds of key lines and a stand-in for `aere attach`: setup and
+digits, a wrong machine at the Mac's address, large chats, new session keys in the middle, broken and silent lines, used and expired
+setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
+
+Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
+ask`; also `project`, `chat`, `question`, `write`, `setUp`, `macs`.

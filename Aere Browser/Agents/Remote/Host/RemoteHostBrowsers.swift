@@ -37,11 +37,14 @@ final class RemoteHostBrowsers {
 
     private var isOpen: Bool { AereSettings.shared.agentsEnabled && RemoteHost.shared.isSharing }
 
+    /// The Macs that were let in. A phone has no browser for the agents.
+    var macs: [RemoteAllowedDevice] { RemoteHost.shared.devices.filter { !$0.isPhone } }
+
     /// What the tools of a chat offer (`AgentMCPServer.toolDefinitions`): the names of the Macs that were let in, connected now or
     /// not, because a chat keeps the tools it got first. Only a project's chats: only those are known over there.
     func names(for session: AgentSessionID?) -> [String] {
         guard isOpen, let session, ProjectSpaces.chat(withSession: session)?.projectSpaceID != nil else { return [] }
-        return RemoteHost.shared.devices.map(\.name)
+        return macs.map(\.name)
     }
 
     private func connection(of device: String) -> RemoteHostConnection? {
@@ -56,7 +59,7 @@ final class RemoteHostBrowsers {
         guard isOpen, let chat = ProjectSpaces.chat(withSession: own.id), chat.projectSpaceID != nil else {
             throw AgentError.make(.unsupported, "This chat can't use another Mac's browser.", "Leave out \"on\" to use your own.")
         }
-        let devices = RemoteHost.shared.devices
+        let devices = macs
         let fitting = devices.filter { isCalled($0.name) }
         let near = fitting.isEmpty ? devices.filter { $0.name.localizedCaseInsensitiveContains(name) } : fitting
         let ready = devices.filter { connection(of: $0.id) != nil }

@@ -1,0 +1,396 @@
+//
+//  AgentPaneMarkdownParser.swift
+//  Aere Browser
+//
+//  An agent's answer as blocks: headings, paragraphs, lists, quotes, code, tables. How they are drawn is in
+//  AgentPaneMarkdown.swift. In a file of its own because the iPhone app reads answers the same way
+//  (docs/features/iphone-app.md): nothing of the Mac app here.
+//
+
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
+import Foundation
+
+#if !canImport(AppKit) && !canImport(UIKit)
+/// (Linux, for the iPhone app's tests)
+nonisolated enum NSTextAlignment { case left, center, right }
+#endif
+
+// MARK: - Blocks
+
+nonisolated struct AgentPaneMarkdownListItem: Equatable {
+    /// "1." for an ordered item, nil for a bullet.
+    var number: String?
+    /// Nesting depth (0 = top).
+    var depth: Int
+    /// nil = no checkbox; true / false = a task item.
+    var checked: Bool?
+    var text: String
+}
+
+nonisolated enum AgentPaneMarkdownBlock: Equatable {
+    case heading(level: Int, text: String)
+    case paragraph(String)
+    case list([AgentPaneMarkdownListItem])
+    case quote(String)
+    case code(language: String, text: String)
+    case table(header: [String], rows: [[String]], alignments: [NSTextAlignment])
+    case rule
+
+    var isText: Bool {
+        switch self {
+        case .heading, .paragraph, .list, .quote: return true
+        case .code, .table, .rule: return false
+        }
+    }
+}
+
+/// An open code block's fences, read line by line (the parser and `AgentPaneStreamingMarkdown` read them the same way).
+///
+/// (2026-12-22) Agents often put a Markdown text with its own code blocks in a ```markdown block, with three backticks for
+/// both. Read by the book, the inner block's closing fence ends the outer one: the rest of the text is drawn outside the
+/// box, and the outer block's own closing fence opens a new, empty one. So in a block of Markdown, plain text or no named
+/// language, a fence with a language opens a block inside it, and the next bare fence closes that one. When the fences
+/// don't pair up that way by the end of a finished answer, the answer is read by the book from that block on.
+nonisolated struct AgentPaneCodeFence {
+    let language: String
+    private var levels: [(run: String, nests: Bool)]
+    /// A block was opened inside this one.
+    private(set) var hasInner = false
+
+    /// The character the fences are made of.
+    var mark: Character { levels[0].run.first ?? "`" }
+
+    /// The block `trimmed` (a line without the spaces around it) opens; nil when it isn't a fence.
+    /// `byTheBook`: no block opens inside it (CommonMark).
+    init?(opening trimmed: String, byTheBook: Bool = false) {
+        guard trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~"), let mark = trimmed.first else { return nil }
+        let run = String(trimmed.prefix { $0 == mark })
+        language = Self.language(trimmed.dropFirst(run.count))
+        levels = [(run, !byTheBook && Self.nests(language))]
+    }
+
+    /// Reads the block's next line; true when it closes the block.
+    mutating func closes(_ trimmed: String) -> Bool {
+        guard let level = levels.last, trimmed.hasPrefix(level.run) else { return false }
+        let mark = mark
+        let info = trimmed.drop { $0 == mark }
+        if info.isEmpty {
+            levels.removeLast()
+            return levels.isEmpty
+        }
+        // "```json" opens a block in this one; "```npm i``` first" and "``` ends it" are words.
+        if level.nests, info.first?.isLetter == true, !info.contains(mark) {
+            hasInner = true
+            levels.append((String(trimmed.prefix { $0 == mark }), Self.nests(Self.language(info))))
+        }
+        return false
+    }
+
+    private static func language(_ info: Substring) -> String {
+        info.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+    }
+
+    private static func nests(_ language: String) -> Bool {
+        ["", "markdown", "md", "mdx", "text", "txt", "plaintext"].contains(language.lowercased())
+    }
+}
+
+nonisolated enum AgentPaneMarkdownParser {
+    /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists). `wholeTables` (an artifact's
+    /// doc): every column and row is kept, and a short row stays short; else a table stops at 12 columns and 200 rows.
+    /// `finished`: no more text is coming, so a block whose inner blocks never paired up is read by the book.
+    static func parse(_ text: String, wholeTables: Bool = false, finished: Bool = true) -> [AgentPaneMarkdownBlock] {
+        parse(lines: text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"), wholeTables: wholeTables,
+              finished: finished)
+    }
+
+    /// (Perf, n6) A place to start parsing again: at the line starting at `start` (UTF-8 offset in the text, "\r\n" made
+    /// "\n"), with nothing open and `blocks` blocks before it. The blocks before it depend only on the text before `end`
+    /// (the line and its line break: a blank line and a table's end look at the line after them).
+    struct Restart: Equatable {
+        var start: Int
+        var end: Int
+        var blocks: Int
+    }
+
+    /// (Perf, n6) Parses an answer that grows (a streaming one, drawn again on every reveal frame): the blocks before the
+    /// last place where nothing was open and the text is still the same are kept, and only the text from there is
+    /// parsed again. The blocks are always `parse(text, finished: false)`'s: parsing from a line where no paragraph, list
+    /// or quote is open only reads that line and the ones after it.
+    struct Incremental {
+        private var text = ""
+        private var blocks: [AgentPaneMarkdownBlock] = []
+        private var restarts: [Restart] = []
+
+        /// Blocks parsed from the text so far (tests).
+        private(set) var parsedBlocks = 0
+
+        mutating func parse(_ newText: String) -> [AgentPaneMarkdownBlock] {
+            let normalized = newText.utf8.contains(13) ? newText.replacingOccurrences(of: "\r\n", with: "\n") : newText
+            // How much of the start is the same as last time.
+            var same = 0
+            if !restarts.isEmpty {
+                let limit = restarts.last!.end
+                var old = text.utf8.makeIterator(), new = normalized.utf8.makeIterator()
+                while same < limit, let a = old.next(), let b = new.next(), a == b { same += 1 }
+            }
+            // (Restarts are in the text's order.) The kept one is heard of again from the new parse, which starts there.
+            let keptIndex = restarts.lastIndex { $0.end <= same }
+            let from = keptIndex.map { restarts[$0].start } ?? 0
+            var next = Array(blocks.prefix(keptIndex.map { restarts[$0].blocks } ?? 0))
+            var nextRestarts = keptIndex.map { Array(restarts[..<$0]) } ?? []
+            let utf8 = normalized.utf8
+            let lines = normalized[utf8.index(utf8.startIndex, offsetBy: from)...].components(separatedBy: "\n")
+            let base = next.count
+            let parsed = AgentPaneMarkdownParser.parse(lines: lines, wholeTables: false, finished: false) { restart in
+                nextRestarts.append(Restart(start: from + restart.start, end: from + restart.end, blocks: base + restart.blocks))
+            }
+            parsedBlocks += parsed.count
+            next += parsed
+            text = normalized
+            blocks = next
+            restarts = nextRestarts
+            return next
+        }
+    }
+
+    /// `lines` (the text split at "\n"); `restart` hears of each place parsing could start again (offsets from the
+    /// first line).
+    static func parse(lines: [String], wholeTables: Bool, finished: Bool,
+                      restart: ((Restart) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
+        var blocks: [AgentPaneMarkdownBlock] = []
+        var lineStart = 0
+        var lineStartIndex = 0
+        var paragraph: [String] = []
+        var list: [AgentPaneMarkdownListItem] = []
+        var quote: [String] = []
+        var index = 0
+        var byTheBook = false
+
+        func flushParagraph() {
+            guard !paragraph.isEmpty else { return }
+            blocks.append(.paragraph(joinSoftBreaks(paragraph)))
+            paragraph = []
+        }
+        func flushList() {
+            guard !list.isEmpty else { return }
+            blocks.append(.list(list))
+            list = []
+        }
+        func flushQuote() {
+            guard !quote.isEmpty else { return }
+            blocks.append(.quote(joinSoftBreaks(quote)))
+            quote = []
+        }
+        func flushAll() { flushParagraph(); flushList(); flushQuote() }
+
+        while index < lines.count {
+            let line = lines[index]
+            if let restart {
+                // Where line `index` starts.
+                while lineStartIndex < index { lineStart += lines[lineStartIndex].utf8.count + 1; lineStartIndex += 1 }
+                if paragraph.isEmpty, list.isEmpty, quote.isEmpty, index + 1 < lines.count {
+                    restart(Restart(start: lineStart, end: lineStart + line.utf8.count + 1, blocks: blocks.count))
+                }
+            }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            // Fenced code (``` or ~~~); an unclosed fence runs to the end (still streaming).
+            if var fence = AgentPaneCodeFence(opening: trimmed, byTheBook: byTheBook) {
+                flushAll()
+                var body: [String] = []
+                index += 1
+                while index < lines.count {
+                    if fence.closes(lines[index].trimmingCharacters(in: .whitespaces)) { break }
+                    body.append(lines[index])
+                    index += 1
+                }
+                if finished, fence.hasInner, index >= lines.count {
+                    // Not a block with blocks inside after all. From here on every fence is read by the book, so a
+                    // text is read again once at most.
+                    byTheBook = true
+                    index -= body.count + 1
+                    continue
+                }
+                // A block with nothing in it (a fence left over at the end of an answer) would be an empty box.
+                if body.contains(where: { !$0.allSatisfy(\.isWhitespace) }) {
+                    blocks.append(.code(language: String(fence.language.prefix(24)), text: body.joined(separator: "\n")))
+                }
+                index += 1
+                continue
+            }
+            if trimmed.isEmpty {
+                flushParagraph()
+                flushQuote()
+                // A blank line inside a list keeps the list open only if the next line is an item.
+                if !list.isEmpty, index + 1 < lines.count, listItem(lines[index + 1]) != nil {
+                    index += 1
+                    continue
+                }
+                flushList()
+                index += 1
+                continue
+            }
+            if let heading = heading(trimmed) {
+                flushAll()
+                blocks.append(heading)
+                index += 1
+                continue
+            }
+            if isRule(trimmed) {
+                flushAll()
+                blocks.append(.rule)
+                index += 1
+                continue
+            }
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                flushList()
+                var rest = trimmed.dropFirst()
+                if rest.first == " " { rest = rest.dropFirst() }
+                quote.append(String(rest))
+                index += 1
+                continue
+            }
+            // A table: a row with pipes followed by a separator row.
+            // A table: a header row and a separator with the same number of cells, and a pipe in the separator unless
+            // the header has several cells (so "a | b" text followed by a `---` rule stays a paragraph and a rule).
+            if trimmed.contains("|"), index + 1 < lines.count, isTableSeparator(lines[index + 1]),
+               cells(trimmed).count == cells(lines[index + 1]).count,
+               lines[index + 1].contains("|") || cells(trimmed).count > 1 {
+                flushAll()
+                let header = cells(trimmed)
+                let alignments = cells(lines[index + 1]).map { cell -> NSTextAlignment in
+                    let c = cell.trimmingCharacters(in: .whitespaces)
+                    if c.hasPrefix(":") && c.hasSuffix(":") { return .center }
+                    if c.hasSuffix(":") { return .right }
+                    return .left
+                }
+                var rows: [[String]] = []
+                index += 2
+                while index < lines.count {
+                    let row = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard row.contains("|"), !row.isEmpty else { break }
+                    rows.append(cells(row))
+                    index += 1
+                    if rows.count >= 200, !wholeTables { break }
+                }
+                let width = wholeTables ? header.count : max(1, min(12, header.count))
+                func fit(_ row: [String]) -> [String] {
+                    if wholeTables { return Array(row.prefix(width)) }
+                    return Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
+                }
+                let aligned = Array((alignments + Array(repeating: NSTextAlignment.left, count: max(0, width - alignments.count))).prefix(width))
+                blocks.append(.table(header: fit(header), rows: rows.map(fit), alignments: aligned))
+                continue
+            }
+            if let item = listItem(line) {
+                flushParagraph()
+                flushQuote()
+                list.append(item)
+                index += 1
+                continue
+            }
+            // A line indented under a list item continues it.
+            if !list.isEmpty, line.hasPrefix("  ") || line.hasPrefix("\t") {
+                list[list.count - 1].text += " " + trimmed
+                index += 1
+                continue
+            }
+            if !quote.isEmpty {
+                quote.append(trimmed)  // lazy continuation
+                index += 1
+                continue
+            }
+            flushList()
+            paragraph.append(line)
+            index += 1
+        }
+        flushAll()
+        return blocks
+    }
+
+    /// Soft line breaks become spaces; a hard break (two trailing spaces or a backslash) stays a new line.
+    private static func joinSoftBreaks(_ lines: [String]) -> String {
+        var out = ""
+        for (i, raw) in lines.enumerated() {
+            var line = raw
+            var hard = false
+            if line.hasSuffix("  ") { hard = true }
+            if line.hasSuffix("\\") { hard = true; line.removeLast() }
+            out += line.trimmingCharacters(in: .whitespaces)
+            if i < lines.count - 1 { out += hard ? "\n" : " " }
+        }
+        return out
+    }
+
+    private static func heading(_ trimmed: String) -> AgentPaneMarkdownBlock? {
+        let hashes = trimmed.prefix { $0 == "#" }
+        guard (1...6).contains(hashes.count) else { return nil }
+        let rest = trimmed.dropFirst(hashes.count)
+        guard rest.isEmpty || rest.first == " " else { return nil }
+        var text = rest.trimmingCharacters(in: .whitespaces)
+        while text.hasSuffix("#") { text.removeLast() }
+        return .heading(level: hashes.count, text: text.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isRule(_ trimmed: String) -> Bool {
+        let compact = trimmed.replacingOccurrences(of: " ", with: "")
+        guard compact.count >= 3, let first = compact.first, "-*_".contains(first) else { return false }
+        return compact.allSatisfy { $0 == first }
+    }
+
+    static func listItem(_ line: String) -> AgentPaneMarkdownListItem? {
+        let indent = line.prefix { $0 == " " || $0 == "\t" }
+        let width = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+        let body = line.dropFirst(indent.count)
+        var number: String?
+        var rest: Substring
+        if let first = body.first, "-*+".contains(first), body.dropFirst().first == " " {
+            rest = body.dropFirst(2)
+        } else {
+            let digits = body.prefix { $0.isNumber }
+            guard !digits.isEmpty, digits.count <= 9 else { return nil }
+            let after = body.dropFirst(digits.count)
+            guard let mark = after.first, mark == "." || mark == ")", after.dropFirst().first == " " else { return nil }
+            number = "\(digits)."
+            rest = after.dropFirst(2)
+        }
+        var checked: Bool?
+        if rest.hasPrefix("[ ] ") { checked = false; rest = rest.dropFirst(4) }
+        else if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") { checked = true; rest = rest.dropFirst(4) }
+        return AgentPaneMarkdownListItem(number: number, depth: min(4, width / 2), checked: checked,
+                                         text: rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isTableSeparator(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("-"), trimmed.contains("|") || trimmed.hasPrefix(":") || trimmed.hasPrefix("-") else { return false }
+        return trimmed.allSatisfy { "|:- ".contains($0) }
+    }
+
+    private static func cells(_ row: String) -> [String] {
+        var trimmed = row.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+        // Split on pipes that aren't escaped.
+        var out: [String] = []
+        var current = ""
+        var previous: Character?
+        for character in trimmed {
+            if character == "|" && previous != "\\" {
+                out.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(character)
+            }
+            previous = character
+        }
+        out.append(current.trimmingCharacters(in: .whitespaces))
+        return out.map { $0.replacingOccurrences(of: "\\|", with: "|") }
+    }
+}

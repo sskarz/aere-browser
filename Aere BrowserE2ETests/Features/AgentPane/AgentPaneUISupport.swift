@@ -12,6 +12,7 @@ import XCTest
 ///   `[slow]`   streams "tick " until cancelled (stop reason `cancelled`);
 ///   `[tools]`  thinks, runs three tools (one with input and output), sends a plan, then answers;
 ///   `[ask]`    asks permission (allow_once / reject_once) and answers with the option chosen (or ends `cancelled`);
+///              `[ask always]` has an allow_always too;
 ///   `[exit]`   the "process" exits with code 3;
 ///   `[lines]`  answers a line (~70 characters) per chunk every `lineDelay`, like Antigravity, with one tool call
 ///              between two lines (smooth reveal);
@@ -442,12 +443,13 @@ final class FakePaneChatClient: AgentChatClient {
                 }
             }
         }
-        if message.contains("[ask]") {
+        if message.contains("[ask]") || message.contains("[ask always]") {
             emit(.permissionRequest(AgentChatPermissionRequest(
                 id: "p1", toolCall: AgentChatToolCall(id: "t9", title: "Run `ls` in the project", kind: "execute",
                                                       status: .pending, detail: #"{"command":"ls -la"}"#),
                 options: [.init(id: "allow", name: "Allow once", kind: "allow_once"),
-                          .init(id: "reject", name: "Reject", kind: "reject_once")])))
+                          .init(id: "reject", name: "Reject", kind: "reject_once")]
+                    + (message.contains("[ask always]") ? [.init(id: "always", name: "Always allow", kind: "allow_always")] : []))))
             let answer = await withCheckedContinuation { self.permissionWaiter = $0 }
             answers.append(answer)
             switch answer {
