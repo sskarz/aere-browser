@@ -79,9 +79,10 @@ private struct TabsList: View {
             }
             // Beside a page, the page has it.
             if model.isOnTabs, let note = model.note { NoteView(note: note).padding(.top, 6).transition(.opacity) }
-            SpaceRow().padding(.bottom, Floating.below(room) - room)
+            SpaceRow().padding(.bottom, isBeside && model.isFinding ? 4 : Floating.below(room) - room)
         }
         .motion(value: model.note)
+        .motion(value: model.isFinding)
     }
 }
 
@@ -258,12 +259,12 @@ private struct TabRow: View {
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
-        let isShown = model.sidebar.space.selected == item.id
+        let isShown = model.sidebar.space.selected == item.id, name = model.name(of: item)
         HStack(spacing: 0) {
             Button { model.show(item.id) } label: {
                 HStack(spacing: 11) {
-                    SiteMark(url: item.address, title: item.shownTitle, paper: isShown ? .line : .card)
-                    Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card)
+                    Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11) }
                 }
                 .padding(.leading, 10)
@@ -276,7 +277,7 @@ private struct TabRow: View {
             if item.isAway { small("arrow.uturn.backward", "Back to its pinned page") { model.goHome(item.id) } }
             // A pinned tab has one only while its page is open: closing it puts it back to its own address.
             if item.section == .today || model.pages[item.id] != nil {
-                small("xmark", "Close \(item.shownTitle)") { model.close(item.id) }
+                small("xmark", "Close \(name)") { model.close(item.id) }
             }
         }
         .background { if isShown { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }

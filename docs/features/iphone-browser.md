@@ -61,6 +61,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   itself, and the one above it stays beside the clock. Rows are tried first, then single buttons, and at the end the header must have no more things on top of
   each other than before. A new page keeps the old one's place and colors until its script has said something, because the old one is still to be seen then. WebKit has no word for such a corner (checked 2026-12-23), so this is a script, in a world of its own that the page can't reach.
   The app's own lists and titles use the row beside the clock too (`TopRow` in `phone/Shared/Panes.swift`).
+- **The line that is read stays where it is** when an iPhone Duo is folded or unfolded, an iPhone turned, or the tabs come beside the page (`PhonePlaceScript`). WebKit keeps the distance from the top, which is another part
+  of a text that has fewer lines now. Until the person goes on, the script keeps the line it had first, so folding back finds the exact place.
 - **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
 - **The clock follows the page.** iOS draws it for a light or dark phone. When the page is the other way round, an empty window over the app asks for the other
   one (`ClockWindow.swift`), because SwiftUI has no say in it.
@@ -69,6 +71,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **A box for a name and password** (routers, office pages) comes only for the site that is open, names it, and says when the way there isn't private. Aere doesn't write the answer down; WebKit has it until the app is closed.
 - **Another app opens only after the person's press and a question**, also when a hidden frame asks for it, as many "Join" buttons do.
 - **In iOS's own question boxes what matters is in the title.** The words below it are always iOS's grey and a destructive button is always red, both hard to read on dark glass, so buttons there have no such role and are ink (`inkButtons`).
+- What stays as iOS has it: "Save Password?" comes over the second box after a wrong password, since iOS offers it as soon as the first box is gone and doesn't ask the app; and with the largest text a box scrolls inside, because an app can't set its text size.
+- iOS's box for Find in Page starts empty each time: with the old word in it, iOS writes the new one behind it.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 
 ## How it works

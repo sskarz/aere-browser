@@ -38,9 +38,15 @@ public nonisolated enum PhonePageRules {
         case "maps": "Maps"
         default: "another app"
         }
-        // (Only what is behind the colon: a number or address to check, never a whole hidden text.)
-        let who = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased()) ? PageText.singleLine(String(url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }).removingPercentEncoding ?? "", limit: 60) : ""
-        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to use \(who).")
+        // Only the number or address behind the colon: whatever else a page writes there would read like Aere's own words.
+        let behind = url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }.removingPercentEncoding ?? ""
+        let who = switch url.scheme?.lowercased() {
+        case "mailto": PageText.singleLine(String(behind.prefix { !$0.isWhitespace }), limit: 60)
+        case "tel", "sms": PageText.singleLine(String(behind.prefix { $0.isASCII && $0.isNumber || "+-.()*# ".contains($0) }), limit: 60)
+        default: ""
+        }
+        let does = app == "Phone" ? "call" : "write to"
+        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to \(does) \(who).")
     }
 
     // MARK: Signing in the old way
@@ -86,6 +92,14 @@ public nonisolated enum PhonePageRules {
         func light(_ channel: Double) -> Double { channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4) }
         let all: Double = 0.2126 * light(red) + 0.7152 * light(green) + 0.0722 * light(blue)
         return all < 0.179
+    }
+    /// (WebKit writes an address with a slash at its end that was kept without one.)
+    public static func isSamePage(_ one: URL?, _ other: URL?) -> Bool {
+        func plain(_ url: URL?) -> String {
+            let text = (url?.absoluteString ?? "").prefix { $0 != "#" }
+            return String(text.hasSuffix("/") ? text.dropLast() : text)
+        }
+        return plain(one) == plain(other)
     }
     public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }

@@ -48,7 +48,7 @@ public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable 
     public internal(set) var url: URL?
     var title: String
     /// The name the person gave it.
-    var name: String?
+    public internal(set) var name: String?
     /// Where a pinned tab or Favorite is now, when it is open.
     var page: URL?
     var pageTitle: String?
