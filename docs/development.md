@@ -33,12 +33,12 @@ browser/
 ├── LICENSE                          # GNU GPL v3
 ├── THIRD_PARTY_NOTICES.md           # Licences of the Swift packages and runtime-downloaded data
 ├── CONTRIBUTING.md                  # How to build, test and send changes (DCO sign-off)
-├── README.md                        # Public overview: banner, GIFs, features, build, licence
+├── README.md                        # Public overview: banner, still, features, build, licence
 ├── SECURITY.md / TRADEMARKS.md      # Reporting vulnerabilities / the name and logo aren't GPL
 ├── .gitignore                       # Ignores xcuserdata/, *.xcuserstate, .DS_Store, DerivedData/, build/
 ├── docs/
 │   ├── README.md                    # Index of every document
-│   ├── media/                       # README banner (SVG), hero stills, GIFs (generated)
+│   ├── media/                       # README banner (SVG), hero stills (generated)
 │   ├── development.md               # This file: rules, repo layout, build/test commands, conventions, architecture by milestone
 │   ├── current-state.md             # START HERE for a hand-off: snapshot (head, build, tests, schema, lessons), how rounds are run, what is built, latest round, verified benchmarks, owner decisions already made, open items, commands
 │   ├── roadmap.md                   # M12+ plan: every missing Arc/Zen/Safari feature by milestone, how milestones are run (build → review → QA), M17 performance benchmarking
@@ -72,7 +72,7 @@ browser/
 │       ├── interactive-space-swipe.md # (Smoothness) Two-finger Space swipe that follows the fingers: causes with numbers, tracker thresholds, SpaceSlideController (preview sidebar + colour overlays), click/command slide, tests
 │       ├── state-blending-transitions.md # (Smoothness) Audit table + AereMotion: tab-switch crossfade, overlay cards, Peek, Command Bar, sidebar rows, find bar; what was left and why
 │       ├── settings-tabs.md         # (Smoothness) Settings in six tabs (table of every setting → tab / id / key), AppKit-owned Settings window, animated resize, remembered tab
-│       ├── readme-media.md          # (2026-12-09) README clips: invented sites on `<name>.localhost`, staged frames + camera zooms, ReadmeMediaE2ETests → dist/readme-media → tools/make-readme-media.sh → docs/media GIFs; banner generator
+│       ├── readme-media.md          # (2026-12-09, no GIFs since 2026-12-23) README stills and optional clips: invented sites on `<name>.localhost`, ReadmeMediaE2ETests → dist/readme-media → tools/make-readme-media.sh → docs/media stills; banner generator
 │       ├── smoothness-demo-video.md # (Smoothness) Opt-in recorder of every transition at real speed and 4× slower → dist/smoothness-demo.mp4; which frames are composed approximations
 │       ├── history-swipe.md         # (2026-12-13) Ink Nudge: Aere's own back / forward swipe (who gets a gesture, motion table, tests, limits)
 │       ├── faster-motion.md         # (Smoothness 2) Every transition length / curve as AereMotion.Timing / Curve tokens: old → new table with reasons, input never waits for a transition (#510), QA findings
@@ -160,7 +160,7 @@ browser/
 │   ├── bump-version.sh              # bump-version.sh <major|minor|patch|x.y.z>: edits VERSION only, commits nothing
 │   ├── make-aere-browser-icon.sh    # Regenerates AppIcon set + brand/ (compiles the generator + geometry)
 │   ├── make-aere-browser-icon.swift # @main generator (adapted from Aere's tools/make-icon.swift)
-│   ├── make-readme-media.sh         # dist/readme-media/*.mp4 + hero PNGs → docs/media/*.gif (ffmpeg palette, 720 px, 15 fps) + stills
+│   ├── make-readme-media.sh         # dist/readme-media/hero-*.png → docs/media/ (1600 px)
 │   ├── make-readme-banner.py        # Draws docs/media/banner-light.svg / banner-dark.svg (paper, logo mark, title, red underline, checker shadow)
 │   └── bench/                       # (M17) Cross-browser benchmark — never part of the E2E suite:
 │       ├── bench.py                 # Driver: per run and browser: cold start, 10 / 30 tabs memory + 45 s idle CPU / wakeups / energy, JS+DOM workload (Aere, "aerebase", Safari, Chrome, Zen)
@@ -327,7 +327,7 @@ browser/
 │   │   ├── OnboardingTestSupport.swift   # (M8) launchOnboarding, settle, completeExit, press, sendKey, waitForImport, pinnedTitles, countPixels
 │   │   ├── E2EPaths.swift                # Per-slot paths: snapshot folder (/tmp/aere-e2e-snapshots[-slotN]), demo video name
 │   │   ├── OnboardingDemoRecorder.swift  # (M8; moved here from Features/Onboarding on 2026-12-08/09, −381 app lines) Off-screen H.264 recorder; only the opt-in OnboardingDemoVideoE2ETests uses it
-│   │   ├── ReadmeClipRecorder.swift      # (2026-12-09) README clips: window frames staged on dot paper with a checker shadow, eased camera zooms, 1600×1000 30 fps H.264; PNG stills
+│   │   ├── ReadmeClipRecorder.swift      # (2026-12-09) README stills and optional clips: window frames staged on dot paper with a checker shadow, eased camera zooms, 1600×1000 30 fps H.264; PNG stills
 │   │   ├── SmoothnessDemoRecorder.swift  # (Smoothness) Composes window frames (layer tree + web view snapshots, presentation values) + Scribble captions → AVAssetWriter 60 fps
 │   │   ├── CaptureTestSupport.swift      # (M14) Capture helpers: coloured-block fixture pages, private capture pasteboard, picker drags
 │   │   ├── LiveFolderFixtures.swift      # (M14) Fixture feeds (RSS, Atom, 304/ETag, hostile XML, oversized, slow) for the Live Folder tests
@@ -525,7 +525,7 @@ A later release without `AERE_SYNC_PROFILE` hides Sync again for everyone. What 
 - **AI under tests (M16):** the XCTest host always uses `FakeAIEngine` (scriptable through `app.aiService`) and `FakePageEmbedder`; the real model only runs with `tools/e2e.sh --real-ai` (env `AERE_REAL_AI=1`) in a session launched with `--ai-engine=apple`. Power flags: `--ai-on-battery`, `--ai-battery-percent=N`, `--ai-low-power`, `--ai-thermal=nominal|fair|serious|critical`; `--ai-model-ready-after=N` (play-tests: fake model ready N s after launch); `--history-dwell-seconds=N` shortens the 20 s page-text wait. Link previews refuse loopback unless a test switches on `LinkSafety`'s test-only allowance; `LinkSafety.setResolverForTests` stubs DNS. Never call `requestAssets` for embeddings.
 - **Audits (M10):** `ShortcutsAuditE2ETests` sends real key events (`driver.pressKey`/`typeKeys` from `Harness/RealInputSupport.swift`) from a focused page field; `SettingsAuditE2ETests` presses each Settings control, relaunches with the same storage and checks the value stuck, and walks every card's labels in Light and Dark (`layoutProblems`); `ControlsAuditE2ETests` presses the controls nothing else did. Esc from a focused field must be a real key press (`pressKey("\u{1b}", keyCode: 53, …)`), not `sendKeyEquivalent` (#103).
 - **Demo video (M8, opt-in):** `TEST_RUNNER_AERE_RECORD_ONBOARDING_DEMO=1 xcodebuild test … -only-testing:"Aere BrowserE2ETests/OnboardingDemoVideoE2ETests"` writes `dist/onboarding-demo.mp4` (gitignored; never commit `dist/`) and frames to `/tmp/aere-e2e-snapshots/m8-video-frame-*.png`. Skipped in normal runs.
-- **README media (opt-in):** `TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests"` (~4 min) writes `dist/readme-media/` (7 clips + `hero-light.png` / `hero-dark.png`); `tools/make-readme-media.sh` turns them into `docs/media/`. Invented sites only (`/readme/site/<slug>` on `<name>.localhost`), never real pages; see `docs/features/readme-media.md`.
+- **README stills (opt-in):** `TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests/testHeroStills"` writes `hero-light.png` / `hero-dark.png` to `dist/readme-media/`; `tools/make-readme-media.sh` puts them into `docs/media/`. The README shows no recordings; the class can still make clips of the app for other uses. Invented sites only (`/readme/site/<slug>` on `<name>.localhost`), never real pages; see `docs/features/readme-media.md`.
 - **Smoothness demo video (opt-in):** `TEST_RUNNER_AERE_RECORD_SMOOTHNESS_DEMO=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/SmoothnessDemoVideoE2ETests"` (~3 min; `TEST_RUNNER_AERE_DEMO_SECTIONS=a,c` for some sections) writes `dist/smoothness-demo.mp4` (1920×1180, 60 fps): every transition of the smoothness round at real speed and 4× slower, driven through the held clocks frame by frame. Frames are composed in process (web views as snapshots), not render-server output; see `docs/features/smoothness-demo-video.md`.
 - **Animated paths under tests (smoothness round):** transitions are instant under the XCTest host unless a hook is set: `BrowserRootView.sidebarAnimationOverride` / `holdsTransitionClock` / `advanceTransition(toFraction:)` (sidebar collapse), `SpaceSlideController.animationOverride` / `holdsClock` / `advance(toFraction:)` (Space swipe and switch), `AereMotion.durationOverride` / `holdsClock` / `advanceAll(toFraction:)` / `finishAll()` (tab switch, overlays, Peek, Command Bar, rows, find bar), `AereSettingsTabsView.transitionDuration` (Settings). Reset every static hook in `tearDownWithError` (a leaked hook breaks later classes in the full suite). `TestDriver.findView` / `findWebView` skip accessibility-hidden subtrees (fading ghosts).
 - **No new private API without a decision.** `tools/unit.sh` starts with `tools/check-private-api.py`, which fails on a private WebKit or macOS name that isn't in `tools/private-api.txt`. A new one needs the owner's yes, a `responds(to:)` guard and a fallback. Names built from pieces at run time aren't seen.

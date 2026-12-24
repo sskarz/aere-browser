@@ -1,13 +1,15 @@
 # README media (2026-12-09)
 
-The README's banner, two stills and seven GIFs are made from the real app, recorded by an opt-in test against invented local pages. Nothing is hand-edited.
+The README's banner and two stills are made from the real app, by an opt-in test against invented local pages. Nothing is hand-edited.
+
+**No recordings in the README** (the owner's call, 2026-12-23): its seven GIFs were removed because the interface changes too often for them to stay true. The test class can still make the clips below for other uses, as MP4s in `dist/readme-media/`; `docs/features/history-swipe.md` uses one.
 
 ## Pipeline
 
 ```bash
-# 1. Record (~4 min, behind your windows): dist/readme-media/*.mp4 + hero-light.png / hero-dark.png
-TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests"
-# 2. GIFs + stills into docs/media/ (ffmpeg; WIDTH / FPS override 720 px / 15 fps)
+# 1. Take the stills (behind your windows): dist/readme-media/hero-light.png / hero-dark.png
+TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests/testHeroStills"
+# 2. Into docs/media/, at 1600 px
 tools/make-readme-media.sh
 # 3. Banner (only when the logo or wording changes)
 python3 tools/make-readme-banner.py
@@ -27,7 +29,7 @@ Without `TEST_RUNNER_AERE_RECORD_README=1` every test in the class skips, so the
 
 The six sites (Field Notes, Tidewater, Kettle & Crumb, Orbit Weekly, Paperworks, Trailhead) are invented pages served by the fixture server at `/readme/site/<slug>`, each under its own `<name>.localhost` host (#1090), with a small gradient icon at `/readme/icon/<slug>.png`. No real site, brand or person appears. The Command Bar's search row names the app's default engine, not the fixture server (#1093).
 
-## Recording
+## Recording a clip
 
 `Harness/ReadmeClipRecorder.swift` drives `SmoothnessDemoRecorder.capture(window:panels:)` (the window's own layer tree, web views as snapshots) at `captureScale` 2.5, and stages each frame on dot-grid paper with a 10 pt checker shadow and a 2.2 pt ink outline (`drawStage`). A camera rectangle eases between targets (cubic in-out) for the zoom-ins: `camera(focus:zoom:seconds:)`. Output is 1600 × 1000 H.264 at 30 fps.
 
@@ -42,10 +44,6 @@ Transitions are driven through the existing held-clock hooks, one frame at a tim
 | `peek` | A Peek card over Field Notes |
 | `sidebar` | Collapse, a floating reveal from the edge and hide, expand |
 | `easel` | Clipping Tidewater to a new Easel ("Ferry trip", selected by the test, #1092), circling the clip, an arrow, a note |
-
-## GIFs
-
-`tools/make-readme-media.sh` runs one ffmpeg pass per clip: `fps=15, scale=720:-1:lanczos`, then `palettegen` (128 colours, `stats_mode=diff`) and `paletteuse` (`sierra2_4a` dither, `diff_mode=rectangle`). The seven GIFs total about 21 MB (2.3–4.3 MB each); the stills are downscaled to 1600 px. GitHub's README renders GIFs but not MP4s committed to the repo, which is why the clips are GIFs.
 
 ## Banner
 
