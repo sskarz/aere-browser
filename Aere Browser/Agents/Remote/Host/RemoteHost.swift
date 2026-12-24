@@ -58,7 +58,7 @@ final class RemoteHost {
 
         /// What an Allow lets it do.
         @MainActor var powers: String {
-            isPhone ? "It can then read chats, send messages, stop agents and answer their questions. What always holds is still only allowed here."
+            isPhone ? "It can then read chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
                 : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
                 : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
