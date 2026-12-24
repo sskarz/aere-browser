@@ -468,7 +468,9 @@ extension MotionE2ETests {
         XCTAssertEqual(SleepPictures.shared.count, 0)
         hasMoved.withLock { $0 = false }
         browser.selectTab(id: sleeper.id)
-        _ = await waitUntil(timeout: 8) { pane.wakeCover == nil }
+        // It loaded out of sight: left before it has painted, it would have no picture to give.
+        let hasPainted = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+        XCTAssertTrue(hasPainted)
         AereMotion.finishAll()
 
         // A site is forgotten: so are the pictures.
