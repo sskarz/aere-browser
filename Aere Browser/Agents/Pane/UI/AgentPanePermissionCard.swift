@@ -58,9 +58,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.maximumNumberOfLines = 3
-        // (Review R3-1) The whole title, when the card shows less of it (a long command).
+        // (Review R3-1) The whole title: the card may show less of it (a long command, or three lines of it).
         let fullTitle = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 4000)
-        if !fullTitle.isEmpty, !title.contains(fullTitle) { titleLabel.toolTip = fullTitle }
+        titleLabel.toolTip = fullTitle.isEmpty || title.contains(fullTitle) ? title : fullTitle
         detailLabel.stringValue = shown.detail
         detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
@@ -71,7 +71,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
         // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.
         let fullDetail = AgentAttentionCaption.singleLine(request.toolCall.detail ?? "", limit: 4000)
-        if fullDetail != detailLabel.stringValue { detailLabel.toolTip = fullDetail }
+        detailLabel.toolTip = fullDetail.isEmpty ? shown.detail : fullDetail
         [titleLabel, detailLabel].forEach(addSubview)
         var used: [String: Int] = [:]
         for option in request.options.prefix(6) {
