@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.49)</title>
+            <pubDate>Thu, 24 Dec 2026 23:19:12 +0000</pubDate>
+            <sparkle:version>1414</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.49</link>
+            <description sparkle:format="markdown"><![CDATA[Agents' private keys are out of their settings files, the whole plan shows before you approve it, and a reopened chat keeps its mode.
+
+Projects can write to each other, older chats open right after launch, and a sleeping tab shows its page while it wakes.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.49/Aere-Browser-1.0.0-1414.dmg" length="38610008" type="application/octet-stream" sparkle:edSignature="yVRDy3iqc+kjw4/Uguli6uKvBXWMo0DFeO7mTH/EcU0EjpxVWAU0tqi+GS5uPbvrVf+zSoL3WwTR/hTWTEQwCA=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.48)</title>
             <pubDate>Thu, 24 Dec 2026 15:07:39 +0000</pubDate>
             <sparkle:version>1187</sparkle:version>
@@ -106,17 +119,6 @@ With Your Machines, agents can keep working while Aere is closed, and another Ma
             <description sparkle:format="markdown"><![CDATA[First Ink, a new first-launch welcome: on a fresh install, paper blooms over the screen, redraws your windows in ink and folds into the setup guide. Updating doesn't show it.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.40/Aere-Browser-1.0.0-986.dmg" length="29050015" type="application/octet-stream" sparkle:edSignature="iNhtqky4mHHXLGOO6tW9Q7OpsbiSizXDoAsuAtTetCLflVmbWB6fMrTh6eYtRzdrGdmWzPEr+dYLW6TSykEOBQ=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.39)</title>
-            <pubDate>Fri, 18 Dec 2026 23:25:49 +0000</pubDate>
-            <sparkle:version>984</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.39</link>
-            <description sparkle:format="markdown"><![CDATA[Cue, experimental voice control (Settings ▸ AI ▸ Experimental); Group Tabs ties your tabs with ink threads as it works; let an agent use one of your tabs from the sidebar's right-click menu; agent chats scroll over long tables again; a cleaner floating sidebar.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.39/Aere-Browser-1.0.0-984.dmg" length="29013772" type="application/octet-stream" sparkle:edSignature="uWXs3PSzPu9CjTfSKdeGbrvrzfQRjDZHOPUITtnehcx4vHhrUfphQrNVdDe6C26OaH/30tsuHJsIJA96FXNCBg=="/>
         </item>
     </channel>
 </rss>
