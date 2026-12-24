@@ -243,6 +243,8 @@ cmd_start() {
     args+=("--ui-testing" "--ui-testing-storage-id=$sid")
   fi
   if (( onboarding )); then args+=("--show-onboarding"); else args+=("--skip-onboarding"); fi
+  # macOS asks whoever sits here about the local network anew for each build. In a virtual Mac nobody minds.
+  [[ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] || args+=("--no-local-network")
   args+=("${extra[@]}")
 
   local out pid
