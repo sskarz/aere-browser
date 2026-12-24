@@ -895,6 +895,9 @@ extension ExtensionsE2ETests {
 
         // Favorite tab must NOT become pinned and must NOT emit a spurious pinned property change.
         workspace.addToFavorites(wkTarget.id)
+        // `sentEvents` holds every tab's events: the duplicate from step 4 has to be done loading.
+        let settled = await waitUntil(timeout: 8) { browser.extensionTabs.allSatisfy { !$0.state.isLoading } }
+        XCTAssertTrue(settled, "every tab is done loading")
         try await Task.sleep(for: .milliseconds(50))
         let eventsBeforeFavPin = manager.sentEvents.count
         let favPinErr = await setPinnedDirect(true, on: wkTarget)

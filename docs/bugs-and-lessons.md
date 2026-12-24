@@ -6499,7 +6499,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Root Cause:** WebKit gives the next address before the page is there, so when the untitled page arrived the address hadn't changed, and the title was kept as for a reload.
 - **Files / Symbols:** `syncState` in `WebKitTab.swift`.
 - **Fix / Mitigation:** The tab remembers which page its title is from; once another page has loaded without one, it has none. While it loads the old title stays, so nothing flickers.
-- **Verification:** `testAPageWithoutATitleDoesNotKeepTheLastOne`.
+- **Second part (2026-12-24, found in the play-test):** The second page of a new tab still kept the first one's name. "Can go back" turns on there while the list is already at the new page and WebKit still gives the old title, so the title was noted for the wrong page. The title a loading tab had before isn't noted any more. The first test went to a `#` address before the file, which turned "can go back" on early and hid it.
+- **Verification:** `testAPageWithoutATitleDoesNotKeepTheLastOne`, `testTheSecondPageOfATabWithoutATitleDoesNotKeepTheFirstOnes`.
 - **Lesson:** Keep a value together with what it is about, not with the state it was seen in.
 
 ### 2386. A name could press a longer-named button (2026-12-23)
