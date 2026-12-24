@@ -947,6 +947,14 @@ enum ProjectCoordinator {
         return project.folders.first { AgentWorkplaceMemory.isFolder($0.path) }.map { .sameFolder($0.url) }
     }
 
+    /// (2026-12-24) The project whose coordinator chat `key` is, open or saved; nil: a thread's, or none.
+    static func projectCoordinated(by key: UUID) -> UUID? {
+        if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) {
+            return chat.isCoordinator ? chat.projectSpaceID : nil
+        }
+        return ProjectChatStore.record(key).flatMap { $0.role == .coordinator ? $0.projectID : nil }
+    }
+
     static func resetForTests() {
         permissionCards = [:]
         answers = [:]
@@ -970,11 +978,16 @@ enum ProjectMessageGuard {
     private static var received: [UUID: [Date]] = [:]
     private static var last: [String: String] = [:]
     private static var exchanges: [UUID: Int] = [:]
+    /// (2026-12-24) Messages between two projects' coordinators, both ways together, since the person last wrote in either.
+    private static var across: [Set<UUID>: Int] = [:]
 
     enum Verdict: Equatable { case ok, duplicate, tooMany(String), stopped }
 
-    static func check(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, now: Date = Date()) -> Verdict {
+    static func check(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
+                      now: Date = Date()) -> Verdict {
         if last["\(sender.projectKey)>\(target)"] == text { return .duplicate }
+        // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
+        if let otherProject, exchanges(between: project, and: otherProject) >= maxExchanges { return .stopped }
         if !sender.isCoordinator, (exchanges[project] ?? 0) >= maxExchanges { return .stopped }
         let recent = { (list: [Date]?) in (list ?? []).filter { now.timeIntervalSince($0) < 60 }.count }
         if recent(sent[sender.projectKey]) >= perMinute { return .tooMany("you've sent \(perMinute) messages in the last minute") }
@@ -982,7 +995,9 @@ enum ProjectMessageGuard {
         return .ok
     }
 
-    static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, now: Date = Date()) {
+    static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
+                       now: Date = Date()) {
+        if let otherProject { across[[project, otherProject], default: 0] += 1 }
         last["\(sender.projectKey)>\(target)"] = text
         sent[sender.projectKey, default: []].append(now)
         received[target, default: []].append(now)
@@ -992,6 +1007,7 @@ enum ProjectMessageGuard {
     }
 
     static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
+    static func exchanges(between project: UUID, and other: UUID) -> Int { across[[project, other]] ?? 0 }
 
     /// A message that didn't get through may be sent again (it still counted against the limits).
     static func forgetLast(from sender: AgentPaneChat, to target: UUID) { last["\(sender.projectKey)>\(target)"] = nil }
@@ -1019,6 +1035,7 @@ enum ProjectMessageGuard {
     /// The person wrote in one of the project's chats: threads may talk again.
     static func personWrote(in project: UUID) {
         exchanges[project] = 0
+        across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
     }
 
@@ -1027,6 +1044,7 @@ enum ProjectMessageGuard {
         received = [:]
         last = [:]
         exchanges = [:]
+        across = [:]
         reports = [:]
         lastReport = [:]
         perMinute = 3

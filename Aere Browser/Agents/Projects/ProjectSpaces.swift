@@ -15,7 +15,8 @@
 //  what the project itself remembers (muted projects, reports sent by threads, the hand-off privacy line).
 //
 //  Rules (owner): Aere provides only UI, skill and MCP; it never changes how a harness behaves, injects no prompts and
-//  hard-codes no model names. Threads only see what they're given; a thread never sees another project.
+//  hard-codes no model names. Threads only see what they're given; a thread never sees another project. (2026-12-24)
+//  A coordinator can write to another project's coordinator, no more (`ProjectMCPTools+OtherProjects.swift`).
 //
 
 import AereAgentKit

@@ -46,6 +46,7 @@ nonisolated enum AgentSkillVersions {
             "2ebd5937c84446530291b535f8b7a514588803e6b7fe9961641b4c58cb74ddcc",  // SEC-G3: a memory rule is the quote itself
             "3a4497975b921394e9b8725933002f392e6c7af1c3f037f8d56696b12bfe244e",  // resolve_thread + SEC-G3
             "cb434120b2feeed32f6e681aec465a14efe4d6704097de957b23f58971d98c9b",  // Thread safety PR 1: own copy, shared folders, stash
+            "a75b814e4b570738d4d2d4804d1a1f0cde9b45f289e6308e2b07349e9b026900",  // Coordinators write to other projects' coordinators
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",

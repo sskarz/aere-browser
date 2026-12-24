@@ -2189,7 +2189,12 @@ final class AgentPaneChat {
     static func isAgentSource(_ from: String?) -> Bool {
         guard let from else { return false }
         return from == "the coordinator" || from == "the coordinator's plan" || from.hasPrefix("thread ")
+            || from.hasPrefix(otherCoordinatorStart)
     }
+
+    /// (2026-12-24) Another project's coordinator, as the sender of a message: "the coordinator of “Aere Keyboard”".
+    static func otherCoordinatorSource(_ project: String) -> String { otherCoordinatorStart + project + "”" }
+    private static let otherCoordinatorStart = "the coordinator of “"
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
     static let aereNoteSource = "Aere · thread updates"

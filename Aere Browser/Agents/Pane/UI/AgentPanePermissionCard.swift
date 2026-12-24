@@ -203,7 +203,7 @@ enum AgentPanePermissionText {
         var all: [String: Set<String>] = [:]
         for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool, ProjectMemoryTool.name]
             + ProjectMemoryTidy.chatTools {
-            all[name] = keys(ProjectMCPTools.definition(name))
+            all[name] = keys(ProjectMCPTools.definition(name, forCoordinator: true))
         }
         for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
             all[name] = keys(ArtifactMCPTools.definition(name))
@@ -430,7 +430,12 @@ enum AgentPanePermissionText {
         case ProjectMCPTools.askTool: return "wants to ask you something"
         case "start_thread": return "wants to start a thread"
         case "propose_threads": return "wants to suggest threads for you to start"
-        case "message_thread": return "wants to message thread\(thread)"
+        case "message_thread":
+            // (2026-12-24) Another project's coordinator.
+            if let project = (arguments["project"] as? String).map({ AgentAttentionCaption.singleLine($0, limit: 60) }), !project.isEmpty {
+                return "wants to message the project “\(project)”"
+            }
+            return "wants to message thread\(thread)"
         case "read_thread": return "wants to read thread\(thread)"
         case "list_threads": return "wants to see the project's threads"
         case "read_reports": return "wants to read the threads' reports"

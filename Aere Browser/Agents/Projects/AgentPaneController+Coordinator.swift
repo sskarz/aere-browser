@@ -309,13 +309,24 @@ extension AgentPaneController {
     func cardAction(_ card: AgentPaneCard, _ action: String) {
         cardActions += 1
         func openThread(_ key: UUID?) {
+            // (2026-12-24) "Asked <project>: …": another project's coordinator, so that project's page.
+            if let key, let project = ProjectCoordinator.projectCoordinated(by: key), project != chat?.projectSpaceID {
+                guard AereProjects.project(project) != nil else {
+                    browser?.rootView.pageNotice.show("That project isn't there any more.", kind: .info)
+                    return
+                }
+                browser?.openProjectPage(project)
+                return
+            }
             guard let key, let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) else {
                 // (2026-12-16) Asleep since a restart, or resolved: its row in the panel opens it, so does its name here.
                 if let key, let project = chat?.projectSpaceID, ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == key }) {
                     browser?.openThreadsPanelRow(.saved(key))
                     return
                 }
-                browser?.rootView.pageNotice.show("That thread has ended.", kind: .info)
+                // (2026-12-24) Another project's coordinator that got a new agent since is another chat.
+                let isCoordinators = if case .asked = card.kind { true } else { false }
+                browser?.rootView.pageNotice.show(isCoordinators ? "That chat has ended." : "That thread has ended.", kind: .info)
                 return
             }
             browser?.openProjectThread(ObjectIdentifier(thread))
