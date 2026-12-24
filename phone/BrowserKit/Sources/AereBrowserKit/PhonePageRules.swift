@@ -38,9 +38,15 @@ public nonisolated enum PhonePageRules {
         case "maps": "Maps"
         default: "another app"
         }
-        // (Only what is behind the colon: a number or address to check, never a whole hidden text.)
-        let who = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased()) ? PageText.singleLine(String(url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }).removingPercentEncoding ?? "", limit: 60) : ""
-        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to use \(who).")
+        // Only the number or address behind the colon: whatever else a page writes there would read like Aere's own words.
+        let behind = url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }.removingPercentEncoding ?? ""
+        let who = switch url.scheme?.lowercased() {
+        case "mailto": PageText.singleLine(String(behind.prefix { !$0.isWhitespace }), limit: 60)
+        case "tel", "sms": PageText.singleLine(String(behind.prefix { $0.isASCII && $0.isNumber || "+-.()*# ".contains($0) }), limit: 60)
+        default: ""
+        }
+        let does = app == "Phone" ? "call" : "write to"
+        return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to \(does) \(who).")
     }
 
     // MARK: Signing in the old way

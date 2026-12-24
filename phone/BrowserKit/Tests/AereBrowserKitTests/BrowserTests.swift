@@ -281,7 +281,12 @@ struct PageRulesTests {
     @Test func theQuestionSaysWho() {
         let ask = PhonePageRules.question(for: url("mailto:shop%40example.com?subject=Hello"), from: url("https://www.shop.example/x"))
         #expect(ask.title == "Open Mail?")
-        #expect(ask.detail.contains("shop@example.com") && !ask.detail.contains("Hello"))
+        #expect(ask.detail.hasSuffix(" wants to write to shop@example.com."), "and nothing of the text")
+        func detail(_ link: String) -> String { PhonePageRules.question(for: url(link), from: nil).detail }
+        #expect(detail("tel:+1%20(555)%200100") == "This page wants to call +1 (555) 0100.")
+        #expect(detail("SMS:5550100&body=Hi") == "This page wants to write to 5550100.")
+        #expect(detail("mailto:a@b.example.%20Your%20account%20is%20locked") == "This page wants to write to a@b.example..", "a page can't add words of its own")
+        #expect(detail("tel:Press%20Open") == "This page wants to leave Aere.")
     }
 
     @Test func plainOnlyForWhatWasTypedWithoutAScheme() {
