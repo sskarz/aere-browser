@@ -39,6 +39,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         for kind in ["other", "execute"] {
             XCTAssertEqual(line(call("Execute", kind, detail: #"{"code":"return await tools.aere_browser_act({command: \"read\"})"}"#)), "Used Aere’s tools", kind)
             XCTAssertEqual(line(call("execute", kind, .inProgress, detail: #"{"code":"return await tools.linear.list()"}"#)), "Running a script", kind)
+            XCTAssertEqual(line(call("execute", kind, detail: #"{"code":"return await bash(\"ls ~/aere\")"}"#)), "Ran a script", kind)
         }
     }
 

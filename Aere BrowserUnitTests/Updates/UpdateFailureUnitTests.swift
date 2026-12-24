@@ -76,6 +76,22 @@ final class UpdateFailureUnitTests: AereUnitTestCase {
         XCTAssertEqual(checks, 0)
     }
 
+    func testCancelJustBeforeTheRetryBeginsEndsItToo() {
+        center.checkAgain = { true }
+        center.showChecking {}
+        center.showFailure(fetchFailure()) {}
+        center.dismissInstallation()
+        center.runRetry()
+        center.cancel()
+        var cancelled = 0
+        center.showChecking { cancelled += 1 }
+        XCTAssertEqual(cancelled, 1)
+        XCTAssertEqual(center.phase, .hidden)
+        center.dismissInstallation()
+        center.showChecking {}
+        XCTAssertEqual(center.phase, .checking, "the next check is an ordinary one")
+    }
+
     func testAFailureNobodyAskedAboutIsNotRetried() {
         var checks = 0
         center.checkAgain = { checks += 1; return true }

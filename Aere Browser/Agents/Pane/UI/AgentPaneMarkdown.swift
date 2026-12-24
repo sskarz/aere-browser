@@ -299,6 +299,7 @@ enum AgentPaneSyntax {
 // MARK: - Views
 
 /// Shades inline code behind its words only. By itself the shade of code that wraps runs on to the end of the line.
+@MainActor
 final class AgentPaneLayoutManager: NSLayoutManager {
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
                                           forCharacterRange charRange: NSRange, color: NSColor) {

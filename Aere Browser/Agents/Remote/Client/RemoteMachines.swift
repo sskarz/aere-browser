@@ -173,7 +173,10 @@ final class RemoteMachines {
             links.values.forEach { $0.close() }
             let hadAny = !links.isEmpty
             links = [:]
-            observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+            observers.forEach {
+                NSWorkspace.shared.notificationCenter.removeObserver($0)
+                NotificationCenter.default.removeObserver($0)
+            }
             observers = []
             network?.cancel()
             network = nil

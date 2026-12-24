@@ -408,15 +408,18 @@ nonisolated enum AgentPaneMarkdownParser {
 
     /// Soft line breaks become spaces; a hard break (two trailing spaces or a backslash) stays a new line.
     /// `keepsLines` (an agent's answer): so does a break nobody needed. Agents put lists without bullets on lines of
-    /// their own, as a terminal shows them; a text wrapped at some width only breaks where the next word had no room.
+    /// their own, as a terminal shows them; a text wrapped at some width breaks where the next word had little or no room.
     private static func joinSoftBreaks(_ lines: [String], keepsLines: Bool) -> String {
         var out = ""
         let widths = keepsLines ? lines.map { $0.trimmingCharacters(in: .whitespaces).count } : []
         let widest = widths.max() ?? 0
         func isMeant(after i: Int) -> Bool {
             guard keepsLines, widths[i] > 0, widths[i + 1] > 0 else { return false }
+            guard widest >= shortestWrap else { return true }
             let next = lines[i + 1].trimmingCharacters(in: .whitespaces).prefix { !$0.isWhitespace }.count
-            return widest < shortestWrap || widths[i] + 1 + next <= widest || lines[i].trimmingCharacters(in: .whitespaces).hasSuffix(":")
+            let room = widest - widths[i] - 1 - next
+            // (Models wrap by feel, some words short of the widest line.)
+            return room >= 16 || lines[i].trimmingCharacters(in: .whitespaces).hasSuffix(":")
         }
         for (i, raw) in lines.enumerated() {
             var line = raw

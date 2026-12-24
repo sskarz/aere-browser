@@ -1223,7 +1223,8 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
-                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false) -> AgentPaneChat? {
+                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false,
+                   profileID: UUID? = nil) -> AgentPaneChat? {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
@@ -1335,7 +1336,7 @@ final class AgentPaneController {
                 var place = AgentChatWorkplace.sameFolder(folder)
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
                 self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows,
-                               isNewChatBox: isNewChatBox)
+                               isNewChatBox: isNewChatBox, profileID: profileID)
             }
             return nil
         }
@@ -1354,9 +1355,10 @@ final class AgentPaneController {
             AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
         } : nil
         if let saved { chat.savedKey = saved.wireKey }
-        // (#2415) A project's chat has its project's profile and a saved one its own, whatever Space the window shows when it wakes: its
-        // agent would get the logins of the wrong profile.
-        chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? saved?.profileID ?? browser?.currentSpace.profileID
+        // (#2415) A project's chat has its project's profile, one that goes on from another (`profileID`) that one's, and a saved one its
+        // own, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
+        chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? profileID ?? saved?.profileID
+            ?? browser?.currentSpace.profileID
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
         // So has one left again while it waited for the agents (`chatOnItsWay`).
         if let resume {
@@ -1533,7 +1535,8 @@ final class AgentPaneController {
             guard let self, let chat else { return }
             let title = chat.title.map { "Fork of " + $0 }
             AgentChatModes.set(chat.permissionOption?.currentValue, of: session, kind: chat.choice.kind)
-            self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title))
+            self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title),
+                           profileID: chat.profileID)
         }
     }
 
@@ -2978,7 +2981,7 @@ final class AgentPaneController {
                                       project: AgentProjectStart(spaceID: spaceID, startedByCoordinator: chat.startedByCoordinator,
                                                                  origin: chat.threadOrigin, firstMessage: (note, from)))
             } else {
-                next = self.startChat(choice, workplace: place, firstMessage: (note, from))
+                next = self.startChat(choice, workplace: place, firstMessage: (note, from), profileID: chat.profileID)
             }
             if let typed { self.giveDraft(typed, to: next ?? chat) }
         }
@@ -3038,8 +3041,6 @@ final class AgentPaneController {
         let next = startAgain(failed, words: "", shows: false)
         keepsPanel = false
         if let next {
-            // Its window may be in another Space by now.
-            next.profileID = failed.profileID
             // The device goes on showing it under the same key.
             if next.projectSpaceID == nil { next.keepGivenKey(key) }
         }
@@ -3110,7 +3111,8 @@ final class AgentPaneController {
         } else {
             // (Play-test) It starts now, not when written: the reopened session's replay comes first, and the words go
             // after it (a resting chat woken by them drew the replay into their bubble).
-            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows)
+            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
+                             profileID: failed.profileID)
         }
         isTryingAgain = false
         guard let next else {

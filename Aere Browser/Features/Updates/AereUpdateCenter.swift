@@ -175,6 +175,8 @@ final class AereUpdateCenter {
     @ObservationIgnored private var retry: (error: Error, timer: Timer)?
     /// The check under way is that retry: a second failure is shown.
     @ObservationIgnored private var isRetrying = false
+    /// × was pressed after the retry was asked for and before Sparkle said that it had begun: it ends as it begins.
+    @ObservationIgnored private var isRetryCancelled = false
     /// How long the retry waits.
     static let retrySeconds: TimeInterval = 2
 
@@ -184,8 +186,12 @@ final class AereUpdateCenter {
     // MARK: Driver input
 
     func showChecking(cancellation: @escaping () -> Void) {
-        let isRetry = isRetrying
+        let isRetry = isRetrying, isCancelled = isRetryCancelled
         reset()
+        if isCancelled {
+            cancellation()
+            return set(.hidden)
+        }
         isRetrying = isRetry
         isUserInitiated = true
         self.cancellation = cancellation
@@ -321,6 +327,7 @@ final class AereUpdateCenter {
         installWhenReady = false
         guard retry == nil else { return }
         isRetrying = false
+        isRetryCancelled = false
         switch phase {
         case .upToDate, .failed: break
         default: set(.hidden)
@@ -370,6 +377,8 @@ final class AereUpdateCenter {
         record("cancel:\(phase.id)")
         previewTimer?.invalidate()
         stopRetry()
+        isRetryCancelled = isRetrying && cancellation == nil
+        isRetrying = false
         if !isSimulated, let cancel = cancellation {
             cancellation = nil
             cancel()
@@ -467,6 +476,7 @@ final class AereUpdateCenter {
         previewTimer = nil
         stopRetry()
         isRetrying = false
+        isRetryCancelled = false
         if !isSimulated { finishPending(choice: .dismiss) }
         choiceReply = nil; replyRelaunches = false
         cancellation = nil

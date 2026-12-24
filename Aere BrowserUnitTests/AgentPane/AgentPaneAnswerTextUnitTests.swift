@@ -22,6 +22,15 @@ final class AgentPaneAnswerTextUnitTests: AereUnitTestCase {
         XCTAssertEqual(parse(wrapped), [.paragraph(wrapped.replacingOccurrences(of: "\n", with: " "))])
     }
 
+    func testATextWrappedByFeelIsOneParagraphToo() {
+        let wrapped = """
+        Models don't count the characters of a line, so this one goes on for a little longer than
+        the next one does, although the first word below would have fitted here
+        easily, and all three belong to one sentence.
+        """
+        XCTAssertEqual(parse(wrapped), [.paragraph(wrapped.replacingOccurrences(of: "\n", with: " "))])
+    }
+
     func testAnAlertStartsWithItsName() {
         XCTAssertEqual(parse("> [!WARNING]\n> Back up first."), [.quote("**Warning**\nBack up first.")])
         XCTAssertEqual(parse("> [!note]"), [.quote("**Note**")])

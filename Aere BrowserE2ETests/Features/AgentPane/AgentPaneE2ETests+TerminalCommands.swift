@@ -177,12 +177,14 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(first.phase, .ready)
         client.emitForTests(.background(tasks: 0, inTurn: false))
         first.rename("Plan")
+        first.profileID = UUID()  // as when the window went to another profile's Space meanwhile
         // What CodexAppServerClient sends after `thread/fork`.
         client.emitForTests(.forkedSession("fake-claude-new-fork1"))
         let opened = await waitUntil(timeout: 5) { panes.chat !== first && panes.chat?.phase == .ready }
         XCTAssertTrue(opened)
         XCTAssertEqual(rig.launcher.clients.last?.loaded, ["fake-claude-new-fork1"], "the copy is reopened")
         XCTAssertEqual(panes.chat?.title, "Fork of Plan")
+        XCTAssertEqual(panes.chat?.profileID, first.profileID, "(#2415) not the window's logins")
         XCTAssertTrue(panes.chats.contains { $0 === first })
         // Codex opens a thread in one process at a time: the first chat let its agent go (it wakes when used again).
         XCTAssertEqual(first.phase, .resting)

@@ -248,6 +248,7 @@ extension AgentPaneE2ETests {
         first.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "model" }?.currentValue == "opus" }
         XCTAssertEqual(first.shownPicks["mode"], "plan")
+        first.profileID = UUID()  // as when the window went to another profile's Space meanwhile
         XCTAssertTrue(first.rest())
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
@@ -261,6 +262,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { again.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
         XCTAssertEqual(again.configOptions.first { $0.id == "mode" }?.currentValue, "plan", "still in Plan mode")
         XCTAssertEqual(again.configOptions.first { $0.id == "model" }?.currentValue, "opus", "on its model")
+        XCTAssertEqual(again.profileID, first.profileID, "(#2415) not the window's logins")
         XCTAssertTrue(client.optionChanges.contains { $0.0 == "mode" && $0.1 == "plan" }, "\(client.optionChanges)")
     }
 

@@ -559,14 +559,14 @@ final class AgentPaneChat {
     var isBeingDeleted = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
-    /// The person said no to the plan the agent asked about in this turn: the transcript's last row then.
-    private var planDeclinedAt: Int?
+    /// The person said no to the plan the agent asked about in this turn: the transcript's last row then, and how many steps it had.
+    private var planDeclinedAt: (row: Int, steps: Int)?
     /// The turn is over (or as good as over) because the person declined its plan: nothing was done after that.
     var endedOnDeclinedPlan: Bool {
         guard let planDeclinedAt else { return false }
         return !entries.contains { entry in
-            guard entry.id > planDeclinedAt, case .activity(let activity) = entry.kind else { return false }
-            return !activity.tools.isEmpty
+            guard entry.id >= planDeclinedAt.row, case .activity(let activity) = entry.kind else { return false }
+            return activity.tools.count > (entry.id == planDeclinedAt.row ? planDeclinedAt.steps : 0)
         }
     }
     /// (PR agent commands) The turn that runs is one of the agent's own slash commands the person typed ("/compact"):
@@ -2702,7 +2702,11 @@ final class AgentPaneChat {
         var kind: String? = nil
         var said: String? = nil
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
-        if request.toolCall.plan != nil, kind?.hasPrefix("reject") == true { planDeclinedAt = entries.last?.id ?? 0 }
+        if request.toolCall.plan != nil {
+            var steps = 0
+            if case .activity(let activity)? = entries.last?.kind { steps = activity.tools.count }
+            planDeclinedAt = kind?.hasPrefix("reject") == true ? (entries.last?.id ?? 0, steps) : nil
+        }
         if let question = request.question {
             let labels = question.labels(for: answer)
             // (Questions that hold no turn: the next one is in the queue already.)
@@ -3192,7 +3196,8 @@ final class AgentPaneChat {
         // mode shown before stays until the whole list comes, so its button doesn't go and come back.
         if phase == .starting, AgentPanePermissionDefault.option(in: list) == nil,
            var mode = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind)) {
-            if let reopened = reopenedMode(in: [mode]) { mode.currentValue = reopened.value }
+            let own = reopenedMode(in: [mode])?.value ?? writtenSessionID.flatMap { AgentChatModes.mode(of: $0, kind: choice.kind) }
+            if let own, mode.choices.contains(where: { $0.value == own }) { mode.currentValue = own }
             list.append(mode)
         }
         return AgentPaneOptionsMemory.applying(pendingPicks, to: list)
@@ -4583,7 +4588,7 @@ final class AgentPaneChat {
                 if let unused {
                     // An agent that doesn't answer is closed anyway, which ends the question too.
                     let limit = Task {
-                        try? await Task.sleep(for: .seconds(3))
+                        try? await Task.sleep(for: .seconds(1))
                         if !Task.isCancelled { await client.close() }
                     }
                     try? await client.deleteSession(unused)

@@ -1839,8 +1839,11 @@ final class Workspace {
                 switch taken[record.id] {
                 case .tab:
                     break  // the snapshot's record has its pinned address and back/forward list
-                case .easel(_, let stored):
+                case .easel(_, var stored):
+                    // (Review) Saved with its Space again: its row lost it in the archive.
+                    stored.spaceID = record.spaceID
                     easels[record.id] = stored
+                    store?.saveEasel(stored)
                     if stored.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
                 case .note(_, let stored):
                     noteStored[record.id] = stored
@@ -1851,8 +1854,10 @@ final class Workspace {
                 }
             } else if archivedSince.contains(record.id) {
                 continue
-            } else if let easel = row.easel {
+            } else if var easel = row.easel {
+                easel.spaceID = record.spaceID
                 easels[record.id] = easel
+                store?.saveEasel(easel)
             } else if let note = row.note {
                 noteStored[record.id] = note
             }

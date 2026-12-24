@@ -123,8 +123,8 @@ final class InstallUnitTests: AereUnitTestCase {
         try Data("old".utf8).write(to: destination.appendingPathComponent("old"))
 
         var trashed: [URL] = []
-        try InstallMover.copy(source, to: destination, trash: { trashed.append($0); try fileManager.removeItem(at: $0); return nil })
-        XCTAssertEqual(trashed, [destination], "The older copy goes to the Trash (a stand-in here: no real Trash in tests)")
+        try InstallMover.copy(source, to: destination, trash: { trashed.append($0); try fileManager.removeItem(at: $0) })
+        XCTAssertEqual(trashed.map(\.lastPathComponent), [destination.lastPathComponent], "The older copy goes to the Trash (a stand-in here: no real Trash in tests)")
         let leftovers = try fileManager.contentsOfDirectory(atPath: applications.path).filter { $0.hasPrefix(".") }
         XCTAssertEqual(leftovers, [], "No temporary copy left behind")
 
@@ -161,7 +161,7 @@ final class InstallUnitTests: AereUnitTestCase {
         let destination = applications.appendingPathComponent("Aere Browser.app", isDirectory: true)
         try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
         let missing = root.appendingPathComponent("gone/Aere Browser.app", isDirectory: true)
-        XCTAssertThrowsError(try InstallMover.copy(missing, to: destination, trash: { _ in XCTFail("Nothing is trashed"); return nil }))
+        XCTAssertThrowsError(try InstallMover.copy(missing, to: destination, trash: { _ in XCTFail("Nothing is trashed") }))
         XCTAssertTrue(fileManager.fileExists(atPath: destination.path))
         XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: applications.path), ["Aere Browser.app"])
         // A copy already open from Applications is never replaced.
@@ -170,27 +170,24 @@ final class InstallUnitTests: AereUnitTestCase {
         }
     }
 
-    /// (#2413) The new copy can't take its place once the older one is in the Trash: the older one comes back.
-    func testTheOlderAppComesBackWhenTheNewOneCantTakeItsPlace() throws {
-        let fileManager = FileManager.default
-        let root = fileManager.temporaryDirectory.appendingPathComponent("aere-install-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fileManager.removeItem(at: root) }
-        let applications = root.appendingPathComponent("Applications", isDirectory: true)
-        let destination = applications.appendingPathComponent("Aere Browser.app", isDirectory: true)
-        let source = root.appendingPathComponent("image/Aere Browser.app", isDirectory: true)
-        for app in [destination, source] { try fileManager.createDirectory(at: app, withIntermediateDirectories: true) }
-        try Data("old".utf8).write(to: destination.appendingPathComponent("old"))
-        let bin = root.appendingPathComponent("Aere Browser.app", isDirectory: true)
-        XCTAssertThrowsError(try InstallMover.copy(source, to: destination, trash: { app in
-            try fileManager.moveItem(at: app, to: bin)
-            // The new copy goes away under it.
-            for name in try fileManager.contentsOfDirectory(atPath: applications.path) {
-                try fileManager.removeItem(at: applications.appendingPathComponent(name))
-            }
-            return bin
-        }))
-        XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: applications.path), ["Aere Browser.app"])
-        XCTAssertTrue(fileManager.fileExists(atPath: destination.appendingPathComponent("old").path), "The older Aere is back")
+    /// Bug class (#2413): the older Aere was in the Trash already when the new one couldn't take its place.
+    func testTheOlderAppComesBackWhenTheSwapFails() throws {
+        for failsAtTheTrash in [false, true] {
+            let fileManager = failsAtTheTrash ? FileManager() : RefusingFileManager()
+            let root = fileManager.temporaryDirectory.appendingPathComponent("aere-install-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fileManager.removeItem(at: root) }
+            let applications = root.appendingPathComponent("Applications", isDirectory: true)
+            let destination = applications.appendingPathComponent("Aere Browser.app", isDirectory: true)
+            let source = root.appendingPathComponent("image/Aere Browser.app", isDirectory: true)
+            for app in [destination, source] { try fileManager.createDirectory(at: app, withIntermediateDirectories: true) }
+            try Data("old".utf8).write(to: destination.appendingPathComponent("old"))
+            XCTAssertThrowsError(try InstallMover.copy(source, to: destination, fileManager: fileManager, trash: { _ in
+                XCTAssertTrue(failsAtTheTrash, "nothing is trashed before the new app is there")
+                throw CocoaError(.fileWriteUnknown)
+            }))
+            XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: applications.path), ["Aere Browser.app"], "nothing else is left")
+            XCTAssertTrue(fileManager.fileExists(atPath: destination.appendingPathComponent("old").path), "the older Aere is back")
+        }
     }
 
     /// (Review 2026-12-16) An old disk image opened after Aere updated itself never trades the newer app for its own.
@@ -231,7 +228,7 @@ final class InstallUnitTests: AereUnitTestCase {
         let source = try app("image/Slack.app", id: "com.sanskarthapa.Aere-Browser")
         let other = try app("Applications/Slack.app", id: "com.tinyspeck.slackmacgap")
         XCTAssertEqual(InstallMover.bundleIdentifier(at: other), "com.tinyspeck.slackmacgap")
-        XCTAssertThrowsError(try InstallMover.copy(source, to: other, trash: { _ in XCTFail("Another app is never trashed"); return nil })) {
+        XCTAssertThrowsError(try InstallMover.copy(source, to: other, trash: { _ in XCTFail("Another app is never trashed") })) {
             XCTAssertEqual($0 as? InstallMover.Failure, .anotherApp("Slack.app"))
         }
         XCTAssertThrowsError(try InstallMover.copy(source, to: other, isRunning: { _ in true })) {
@@ -241,8 +238,8 @@ final class InstallUnitTests: AereUnitTestCase {
         // An older Aere (same identifier) is still replaced.
         let older = try app("Applications/Aere Browser.app", id: "com.sanskarthapa.Aere-Browser")
         var trashed: [URL] = []
-        try InstallMover.copy(source, to: older, trash: { trashed.append($0); try fileManager.removeItem(at: $0); return nil })
-        XCTAssertEqual(trashed, [older])
+        try InstallMover.copy(source, to: older, trash: { trashed.append($0); try fileManager.removeItem(at: $0) })
+        XCTAssertEqual(trashed.map(\.lastPathComponent), ["Aere Browser.app"])
     }
 
     func testHandOverScriptTakesItsPathsAsArguments() {
@@ -250,5 +247,13 @@ final class InstallUnitTests: AereUnitTestCase {
         XCTAssertTrue(script.contains("\"$1\"") && script.contains("\"$2\"") && script.contains("\"$3\""))
         XCTAssertTrue(script.contains(InstallMover.installedArgument))
         XCTAssertFalse(script.contains("/Volumes"), "No path is written into the script")
+    }
+}
+
+/// Refuses to put the new app in its place.
+private nonisolated final class RefusingFileManager: FileManager, @unchecked Sendable {
+    override func moveItem(at source: URL, to destination: URL) throws {
+        if source.lastPathComponent.contains("aere-moving") { throw CocoaError(.fileWriteUnknown) }
+        try super.moveItem(at: source, to: destination)
     }
 }

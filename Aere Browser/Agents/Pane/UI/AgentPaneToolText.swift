@@ -140,7 +140,7 @@ enum AgentPaneToolText {
         func input() -> [String: Any] { call.detail.flatMap { AgentPanePermissionText.jsonObject(in: $0) } ?? [:] }
         // (OpenCode) It calls MCP tools from code of its own, all under one name: the code says whose they are.
         if title.lowercased() == "execute", let code = string(input(), ["code"]) {
-            return code.range(of: #"\baere\b|\baere_"#, options: [.regularExpression, .caseInsensitive]) == nil
+            return code.range(of: #"\baere[_.]\w+\s*\("#, options: .regularExpression) == nil
                 ? Phrase(verb: verb("run"), rest: "a script") : Phrase(verb: verb("use"), rest: "Aere’s tools")
         }
         switch call.kind {
