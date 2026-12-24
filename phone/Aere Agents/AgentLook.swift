@@ -55,8 +55,7 @@ struct ProjectMark: View {
     }
 }
 
-/// A page with a box to write in, above buttons that stay. iOS brings only the line with the cursor into sight, and the next one then
-/// goes in behind the buttons: `keptInSight` brings the whole box.
+/// A page with one box to write in (`WritingBox`), above buttons that stay.
 struct WritingPage<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var height: CGFloat = 0
@@ -79,32 +78,48 @@ struct WritingPlace {
 
 extension EnvironmentValues { @Entry var writingPage = WritingPlace() }
 
-extension View {
-    /// The one box of a `WritingPage`.
-    func keptInSight(while isWriting: Bool) -> some View { modifier(KeptInSight(isWriting: isWriting)) }
+/// It is never higher than the page has room for, and whole in sight while it is written in: then what doesn't fit scrolls inside it, and iOS
+/// keeps the cursor in sight there. In a box that is higher than its page iOS loses it behind the buttons.
+struct WritingBox: View {
+    let hint: String
+    @Binding var text: String
+    let lines: ClosedRange<Int>
+    var isSecret = false
+    let isWriting: FocusState<Bool>.Binding
+    @Environment(\.writingPage) private var page
+    /// One line of it, a little more than it takes.
+    @ScaledMetric(relativeTo: .body) private var line = 22.0
+    private static let padding: CGFloat = 14
+
+    /// As many as there is room for, and always one.
+    private var fitting: ClosedRange<Int> {
+        guard page.height > 0 else { return lines }
+        let most = min(lines.upperBound, max(1, Int((page.height - 2 * Self.padding - 8) / line)))
+        return min(lines.lowerBound, most)...most
+    }
+
+    var body: some View {
+        let prompt = Text(hint).foregroundStyle(Color.inkSoft)
+        Group {
+            if isSecret { SecureField(hint, text: $text, prompt: prompt) } else { TextField(hint, text: $text, prompt: prompt, axis: .vertical).lineLimit(fitting) }
+        }
+        .focused(isWriting)
+        .padding(Self.padding)
+        .paperCard(corner: 14)
+        .id(WritingPlace.box)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
+        .onChange(of: isWriting.wrappedValue) { show() }
+        // The keyboard came, or the phone was turned.
+        .onChange(of: page.height) { show() }
+    }
+
+    private func show() { if isWriting.wrappedValue { page.show() } }
 }
 
 extension View {
     /// The buttons of a question iOS asks for the app (`confirmationDialog`, `alert`), and of all that is inside. Red on iOS's grey can hardly
     /// be read (contrast 2.3): so none of them has the destructive role, whose red no tint changes.
     func inkQuestion() -> some View { tint(.ink) }
-}
-
-private struct KeptInSight: ViewModifier {
-    let isWriting: Bool
-    @Environment(\.writingPage) private var page
-    @State private var height: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content.id(WritingPlace.box)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0; showWhole() }
-            .onChange(of: isWriting) { showWhole() }
-            // The keyboard came.
-            .onChange(of: page.height) { showWhole() }
-    }
-
-    /// One that is higher than the page can't be seen whole: then iOS's own way is better, which shows where the cursor is.
-    private func showWhole() { if isWriting, height <= page.height { page.show() } }
 }
 
 /// Nothing to show, and why.

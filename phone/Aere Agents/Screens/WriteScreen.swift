@@ -17,6 +17,8 @@ struct WriteScreen: View {
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         @Bindable var app = app
@@ -28,7 +30,7 @@ struct WriteScreen: View {
                         FlowRow(spacing: 8) {
                             ForEach(link.projects) { project in
                                 let id = ProjectID(mac: link.id, project: project.id)
-                                Button { app.message.to = id } label: {
+                                Button { app.message.to = id; isWriting = true } label: {
                                     HStack(spacing: 8) { ProjectMark(stored: project.icon, side: 24); Text(project.name).font(.subheadline.bold()) }
                                         .padding(.horizontal, 11).frame(minHeight: 44).paperCard(app.message.to == id ? .ink : nil, corner: 14).contentShape(.rect)
                                 }
@@ -37,8 +39,7 @@ struct WriteScreen: View {
                             }
                         }
                     }
-                    TextField(Self.hint, text: $app.message.text, prompt: Text(Self.hint).foregroundStyle(Color.inkSoft), axis: .vertical)
-                        .lineLimit(7...20).padding(15).paperCard().focused($isWriting).keptInSight(while: isWriting)
+                    WritingBox(hint: "What should they work on? The microphone on your keyboard works here too.", text: $app.message.text, lines: 7...20, isWriting: $isWriting)
                     Text("Agents keep working on the Mac after you lock your phone.").font(.subheadline).soft()
                 }
                 .padding(18)
@@ -66,11 +67,10 @@ struct WriteScreen: View {
             if let picked = app.message.to, !all.contains(picked) { app.message.to = nil }
             // The only one there is needs no choice. What is written already may have been for one that is gone: that one isn't swapped.
             if app.message.to == nil, app.message.isEmpty, all.count == 1 { app.message.to = all.first }
-            isWriting = true
+            // With little room the box would push the projects out of sight, one of which has to be picked first.
+            isWriting = app.message.to != nil || !(textSize.isAccessibilitySize || height == .compact)
         }
     }
-
-    private static let hint = "What should they work on? The microphone on your keyboard works here too."
 
     private func leave(keeping: Bool) {
         if !keeping { app.message = NewMessage() }

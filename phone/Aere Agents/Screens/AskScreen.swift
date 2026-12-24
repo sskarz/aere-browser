@@ -248,6 +248,8 @@ private struct QuestionView: View {
     @State private var picked: Set<Int> = []
     @State private var words = ""
     @FocusState private var isWriting: Bool
+    /// Around the number of a choice.
+    @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -272,17 +274,8 @@ private struct QuestionView: View {
                 if question.allowsOther {
                     VStack(alignment: .leading, spacing: 6) {
                         if !question.options.isEmpty { Text("Or say it your way").font(.subheadline).soft() }
-                        Group {
-                            let hint = Text("Your answer").foregroundStyle(Color.inkSoft)
-                            if question.isSecret { SecureField("Your answer", text: typed, prompt: hint) } else {
-                                TextField("Your answer", text: typed, prompt: hint, axis: .vertical).lineLimit((textSize.isAccessibilitySize ? 1 : 3)...8)
-                            }
-                        }
-                        .focused($isWriting)
-                        .padding(13)
-                        .opacity(wordsCount ? 1 : 0.45)
-                        .paperCard(corner: 14)
-                        .keptInSight(while: isWriting)
+                        WritingBox(hint: "Your answer", text: typed, lines: (textSize.isAccessibilitySize ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting)
+                            .opacity(wordsCount ? 1 : 0.7)
                     }
                     .padding(.top, 4)
                 }
@@ -322,7 +315,7 @@ private struct QuestionView: View {
             if question.multiSelect { picked.formSymmetricDifference([index]) } else { picked = isOn ? [] : [index] }
         } label: {
             HStack(spacing: 13) {
-                Text("\(index + 1)").font(.small).foregroundStyle(isOn ? Color.card : .ink).frame(width: 28, height: 28)
+                Text("\(index + 1)").font(.small).foregroundStyle(isOn ? Color.card : .ink).frame(width: markSide, height: markSide)
                     .background(isOn ? Color.ink : .clear, in: .rect(cornerRadius: 9))
                     .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(isOn ? Color.ink : .line, lineWidth: 1.6) }
                 VStack(alignment: .leading, spacing: 2) {
