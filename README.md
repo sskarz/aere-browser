@@ -83,7 +83,7 @@ Aere offers to bring your things over when you first open it, and any time later
 
 | From | What comes over |
 |---|---|
-| **Arc** | Your Spaces with their pinned tabs and folders, Favorites and history. It works **after you have deleted the Arc app** too, as long as its data folder is still on your Mac. (Favorites, and importing without the app, are new in beta 48.) |
+| **Arc** | Your Spaces with their pinned tabs and folders, bookmarks and history. |
 | **Zen** | Workspaces with their pinned tabs, bookmarks and history. |
 | **Chrome, Brave, Edge, Vivaldi, Opera, Firefox** | Bookmarks, history, and the open tabs, pinned tabs and tab groups. What a browser keeps encrypted stays behind, and Aere tells you so. |
 | **Dia** | Bookmarks, history and open tabs. |
