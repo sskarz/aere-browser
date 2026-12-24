@@ -111,9 +111,7 @@ struct SiteMark: View {
     @ScaledMetric private var side = 26.0
 
     var body: some View {
-        let host = PhonePageRules.shownHost(url)
-        let letter = (host.isEmpty ? title : host).first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "\u{2022}"
-        Text(letter).font(.system(size: side * 0.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+        Text(PhonePageRules.letter(for: url, title: title)).font(.system(size: side * 0.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
             .frame(width: side, height: side).background(Color.card, in: .circle).overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.7) }
             .accessibilityHidden(true)
     }

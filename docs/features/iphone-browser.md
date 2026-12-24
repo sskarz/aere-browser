@@ -3,7 +3,8 @@
 The Mac's Spaces, pinned tabs and Favorites on an iPhone, with the web pages in them. It is in the same app as
 [the agents](iphone-app.md): the browser is what opens, the agents are one press away, and a page can be handed to one of them.
 
-**State:** a first version, written and not released. The parts without screens are tested on Linux; the screens need a Mac to compile.
+**State:** a first version, not released. It compiles and every screen opens in a simulator ([pictures](../pr-screenshots/iphone-browser/)); nobody
+has used it by hand yet, and real iCloud and a real iPhone are untried.
 [Sync](sync-design.md) has to be on in Aere on the Mac.
 
 ## What the person sees

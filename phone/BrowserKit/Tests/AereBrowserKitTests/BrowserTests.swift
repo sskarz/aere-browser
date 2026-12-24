@@ -272,6 +272,14 @@ struct PageRulesTests {
         #expect(!PhonePageRules.isLeft(to: url("mailto:a@b.example"), from: url("https://news.example/")))
     }
 
+    @Test func aSiteIsKnownByItsOwnLetter() {
+        #expect(PhonePageRules.letter(for: url("https://en.wikipedia.org/wiki/Tide")) == "W")
+        #expect(PhonePageRules.letter(for: url("https://news.bbc.co.uk/")) == "B")
+        #expect(PhonePageRules.letter(for: url("http://localhost:3000/")) == "L")
+        #expect(PhonePageRules.letter(for: nil, title: "music") == "M")
+        #expect(PhonePageRules.letter(for: nil) == "\u{2022}")
+    }
+
     @Test func problemsInWords() {
         #expect(PhonePageRules.problem(code: NSURLErrorCancelled, host: "a.example") == nil)
         #expect(PhonePageRules.problem(code: NSURLErrorCannotFindHost, host: "a.example")?.title == "There is no a.example")

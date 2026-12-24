@@ -45,6 +45,12 @@ public nonisolated enum PhonePageRules {
 
     /// As the bar at the bottom shows it.
     public static func shownHost(_ url: URL?) -> String { url.map { URLDisplay.host(of: $0) } ?? "" }
+    /// The letter a site is known by: W for en.wikipedia.org.
+    public static func letter(for url: URL?, title: String = "") -> String {
+        let labels = shownHost(url).split(separator: ".").map(String.init)
+        let site = labels.suffix(URLDisplay.registrableLabelCount(labels)).first ?? title
+        return (site + title).first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "\u{2022}"
+    }
     public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
     public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }
