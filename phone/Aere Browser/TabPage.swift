@@ -107,6 +107,7 @@ final class TabPage: NSObject {
     /// How often this page asked, since a page of another site was here.
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var isSilenced = false
+    @ObservationIgnored private var isAboutToAsk = false
     /// The person said no to another app.
     @ObservationIgnored private var isStaying = false
     /// How many pages were here.
@@ -315,7 +316,7 @@ final class TabPage: NSObject {
         return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil, isRow: corner.isRow)
     }
 
-    fileprivate func heard(isFree: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
+    fileprivate func heard(isFree: Bool, isAtTop: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
         // Said about the page before, or before the phone was folded.
         let url = web.backForwardList.currentItem?.url, name = crowdedName(of: url)
         guard let corner, abs(corner.page - width) < 1, let there = URL(string: address), pageName(of: there) == pageName(of: url) else { return }
@@ -330,7 +331,7 @@ final class TabPage: NSObject {
             cornerDepth = depth
         } else {
             // (Scrolled on, its beginning can't be asked for its color.)
-            let kept = new ?? Self.crowded[name] ?? nil
+            let kept = isAtTop ? new : new ?? Self.crowded[name] ?? nil
             // (One that only changed its address was never tried under the new one.)
             if isCornerFree || wasArriving || Self.crowded[name] != nil { Self.crowded[name] = .some(kept) }
             if isCornerFree { isCornerFree = false }
@@ -443,14 +444,22 @@ final class TabPage: NSObject {
     private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
-        guard mayAsk else { return nil }
+        guard mayAsk, !isAboutToAsk else { return nil }
+        // A menu is open, or the box before this one is still leaving: another one wouldn't come up, or with the old one's words.
+        isAboutToAsk = true
+        let commit = commits
+        for _ in 0..<50 where BrowserModel.isPresenting && commit == commits { try? await Task.sleep(for: .milliseconds(200)) }
+        isAboutToAsk = false
+        guard mayAsk, commit == commits, !BrowserModel.isPresenting else { return nil }
         asked += 1
         return await withCheckedContinuation { done in
             question = Question(kind: kind, title: title, text: text, canSilence: asked > 2) { done.resume(returning: $0) }
         }
     }
 
-    func answer(_ text: String?) {
+    /// `id`: of the box that was answered. Another one may be there by now.
+    func answer(_ text: String?, to id: UUID? = nil) {
+        guard id == nil || id == question?.id else { return }
         let asked = question
         question = nil
         asked?.answer(text)
@@ -461,14 +470,16 @@ final class TabPage: NSObject {
         Task { if question?.id == gone { answer(nil) } }
     }
 
-    func logIn(_ name: String, _ password: String) {
+    func logIn(_ name: String, _ password: String, to id: UUID) {
+        guard id == question?.id else { return }
         typed = (name, password)
-        answer("")
+        answer("", to: id)
     }
 
-    func silence() {
+    func silence(_ id: UUID) {
+        guard id == question?.id else { return }
         isSilenced = true
-        answer(nil)
+        answer(nil, to: id)
     }
 
     private func host(of frame: WKFrameInfo) -> String {
@@ -527,7 +538,7 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard let page, message.frameInfo.isMainFrame else { return (nil, nil) }
         if let news = message.body as? [String: Any] {
-            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1,
+            page.heard(isFree: news["isFree"] as? Bool ?? false, isAtTop: news["isAtTop"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1,
                        address: news["address"] as? String ?? "", width: news["page"] as? Double ?? 0)
             return (nil, nil)
         }
@@ -599,10 +610,10 @@ extension TabPage: WKNavigationDelegate {
     }
 
     /// The person's own press, or what a script does right after it, often in a hidden frame. (VoiceOver's press is no touch. One "Stay Here" ends the
-    /// questions there too, but an ad's frame has to wait for a real one.)
+    /// questions there too, but an ad's frame has to wait for a real one: its script can press its own link.)
     private func isTouched(_ action: WKNavigationAction) -> Bool {
-        if action.navigationType == .linkActivated || Date().timeIntervalSince(tapped) < 3 { return true }
-        return action.targetFrame?.isMainFrame != false && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
+        if Date().timeIntervalSince(tapped) < 3 { return true }
+        return action.sourceFrame.isMainFrame && action.targetFrame?.isMainFrame != false && (action.navigationType == .linkActivated || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
     }
 
     private func leave(to url: URL) async {

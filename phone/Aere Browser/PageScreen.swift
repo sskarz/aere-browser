@@ -195,24 +195,24 @@ private struct Questions: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             Color.clear.alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
-                if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence() } }
+                if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence(question.id) } }
                 switch question.kind {
-                case .alert: Button("OK") { page.answer("") }
+                case .alert: Button("OK") { page.answer("", to: question.id) }
                 case .confirm:
-                    Button("OK") { page.answer("") }
-                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                    Button("OK") { page.answer("", to: question.id) }
+                    Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 case .prompt:
                     TextField("", text: $text)
-                    Button("OK") { page.answer(text) }
-                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                    Button("OK") { page.answer(text, to: question.id) }
+                    Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 case .leave:
-                    Button("Open") { page.answer("") }
-                    Button("Stay Here", role: .cancel) { page.answer(nil) }
+                    Button("Open") { page.answer("", to: question.id) }
+                    Button("Stay Here", role: .cancel) { page.answer(nil, to: question.id) }
                 case .login:
                     TextField("Name", text: $text).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Password", text: $password).textContentType(.password)
-                    Button("Log In") { page.logIn(text, password) }
-                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                    Button("Log In") { page.logIn(text, password, to: question.id) }
+                    Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 }
             } message: { Text($0.text).inBox() }
             .inkButtons()

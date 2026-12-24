@@ -278,6 +278,14 @@ struct Dice: RandomNumberGenerator {
         sidebar.putSpace(work)
         sidebar.removeSpace(work.id)
         #expect(sidebar.selected?.id == read)
+        // With other sign-ins it waits in the list.
+        let other = UUID(), away = PhoneSpace(id: UUID(), name: "Away", profile: other)
+        sidebar.putProfile(other, name: "Other")
+        sidebar.putSpace(away)
+        sidebar.go(to: away.id)
+        sidebar.open(URL(string: "https://away.example/"), title: "Away")
+        sidebar.removeSpace(away.id)
+        #expect(sidebar.selected?.id == read && sidebar.isSound)
     }
 
     /// "From Desk Mac", also when this phone was the last one to change something.

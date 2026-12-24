@@ -429,10 +429,14 @@ public enum PhoneCornerScript {
       }
       /** What the page starts with, from side to side: a logo in the middle says nothing. */
       function edges(area) {
+        let isPicture = false;
         for (const x of [area.slack * 2, area.page - area.slack * 2, area.page / 2]) {
           const found = color(x, area.slack);
           if (found) return found;
+          isPicture ||= document.elementsFromPoint(x, area.slack).some(each => ["IMG", "VIDEO", "CANVAS"].includes(each.tagName) || getComputedStyle(each).backgroundImage !== "none");
         }
+        // (Nothing is drawn there: that is the page's own ground, which the app knows.)
+        if (!isPicture) return null;
         // A picture or something that fades: what the page itself says for the browser around it.
         const said = [...document.querySelectorAll("meta[name=theme-color]")].find(each => !each.media || matchMedia(each.media).matches)?.content;
         return said && CSS.supports("color", said) ? rgb(said) : null;
@@ -491,7 +495,7 @@ public enum PhoneCornerScript {
         const middle = (here.left + here.right) / 2;
         // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
         if (isFree) shade = color(middle, here.bottom / 2); else if (isAtTop) shade = corner.isRow ? edges(here) : color(middle, here.slack);
-        const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
+        const news = { isFree, isAtTop: isFree || isAtTop, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
         if (text !== told) { told = text; tell(news); }
       }
       function lookIn(milliseconds) {

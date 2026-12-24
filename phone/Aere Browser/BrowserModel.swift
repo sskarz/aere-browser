@@ -228,7 +228,7 @@ final class BrowserModel {
 
     /// In the tab the address was written for, or a new one.
     func open(_ url: URL, behind: Bool = false) {
-        switch PhonePageRules.answer(for: url, isMainFrame: true, isTouched: true) {
+        switch PhonePageRules.answer(for: url, isTouched: true) {
         case .load: break
         case .refuse: return say("Aere can\u{2019}t open this address")
         case .ask:
@@ -431,7 +431,7 @@ final class BrowserModel {
         }
     }
 
-    private static var isPresenting: Bool {
+    static var isPresenting: Bool {
         UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.windows.contains { $0.rootViewController?.presentedViewController != nil } == true }
     }
 
@@ -536,6 +536,7 @@ final class BrowserModel {
         let website = sidebar.profile(sidebar.space.profile)?.website
         guard let website else { return }
         let shown = pages.values.filter { $0.website == website }
+        dismissNote()
         await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         forgetPlaces(of: website)
         shown.forEach { $0.reloadByItself() }

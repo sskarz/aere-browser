@@ -567,8 +567,8 @@ extension PhoneSidebar {
         for index in items.indices where items[index].space == id { items[index].space = heir.id }
         guard current == id else { return }
         current = heir.id
-        // What the person was reading stays on the screen.
-        if let shown = self[space.selected], shown.space == heir.id || (shown.section == .favorite && shown.profile == heir.profile),
+        // What the person was reading stays on the screen, unless it would be loaded with other sign-ins.
+        if heir.profile == space.profile, let shown = self[space.selected], shown.space == heir.id || shown.section == .favorite,
            let index = spaces.firstIndex(where: { $0.id == heir.id }) { spaces[index].selected = shown.id }
     }
 
