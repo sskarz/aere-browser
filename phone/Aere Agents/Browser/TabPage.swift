@@ -52,7 +52,8 @@ final class TabPage: NSObject {
 
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
-    /// Below the page's end with the whole bar there. The same while the person reads: an end that moved with the bar would move the bar again.
+    /// Below the page's end with only the site's name there. The same while the whole bar is there: an end that moved with the bar would move the
+    /// bar again, and a page that springs back to the nearer end would look like the person turning around.
     @ObservationIgnored private var belowEnd: CGFloat = 0
     /// WebKit's own swipe goes back inside the page. This one goes on to the page that opened it.
     @ObservationIgnored private let edge = UIScreenEdgePanGestureRecognizer()
@@ -147,7 +148,7 @@ final class TabPage: NSObject {
         let scroll = web.scrollView
         guard web.obscuredContentInsets != insets, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
         let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top, isAtSide = scroll.contentOffset.x <= -old.left
-        belowEnd = most.bottom
+        belowEnd = least.bottom
         web.setMinimumViewportInset(least, maximumViewportInset: most)
         web.obscuredContentInsets = insets
         scroll.contentInset = insets

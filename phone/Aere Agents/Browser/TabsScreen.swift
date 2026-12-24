@@ -287,8 +287,8 @@ private struct SpaceRow: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            // A long name leaves some of them to see.
-            .frame(minWidth: CGFloat(min(others.count, 2)) * 36)
+            // A long name leaves one of them to see: beside the page there is no room for more.
+            .frame(minWidth: CGFloat(min(others.count, 1)) * 36)
             Button { model.isShowingAgents = true } label: { BarMark(symbol: "cursorarrow").overlay(alignment: .topTrailing) { if needs > 0 { NeedDot().padding(9) } } }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Agents")
