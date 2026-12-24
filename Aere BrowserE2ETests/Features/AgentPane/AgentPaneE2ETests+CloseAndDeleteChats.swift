@@ -556,6 +556,7 @@ extension AgentPaneE2ETests {
         let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
         let panes = controller.agentPaneController
         controller.openSidebarChat(row)
+        panes.forgetChatOnItsWay("another")
         XCTAssertNotNil(panes.chatOnItsWay)
         controller.newPlainChat()
         XCTAssertNil(panes.chatOnItsWay)
@@ -578,6 +579,15 @@ extension AgentPaneE2ETests {
         XCTAssertNil(panes.chatOnItsWay)
         let said = controller.rootView.pageNotice.message ?? ""
         XCTAssertTrue(said.contains("isn't set up on this Mac"), said)
+
+        // Closed while it waits: it doesn't open after all.
+        panes.close(animated: false)
+        panes.forgetChoicesForTests()
+        rig.launcher.holdsChoices = true
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        controller.closeSidebarChat(row)
+        XCTAssertNil(panes.chatOnItsWay)
     }
 
     /// The launch sweep leaves the folders of a deleted chat alone while its Undo shows.

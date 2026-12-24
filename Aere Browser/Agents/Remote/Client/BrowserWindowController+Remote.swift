@@ -84,6 +84,7 @@ extension BrowserWindowController {
     func openRemote(_ shown: RemoteProjectView.Shown) {
         guard projectSide != nil, RemoteMachines.shared.machine(shown.machine) != nil else { return }
         commandBar.dismiss()
+        if hasAgentPaneController { agentPaneController.forgetChatOnItsWay() }
         // First nothing is open, so that bringing the Agents side up doesn't bring the last one back.
         remote.open = nil
         if projectSide == .tabs || !isShowingAgentChat { setProjectSide(.agents) }

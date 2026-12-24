@@ -153,6 +153,27 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(link.isOn)
     }
 
+    /// (2026-12-24) A chat that waits for the agents doesn't open over the project picked after it.
+    func testAProjectOnAnotherMacGoesBeforeAChatOnItsWay() async throws {
+        let (rig, controller, _, space, _, _) = try await machinesRig()
+        let (machine, _) = try await addMachine()
+        let panes = controller.agentPaneController
+        panes.close(animated: false)
+        panes.forgetChoicesForTests()
+        controller.setProjectSide(.tabs)
+        rig.launcher.holdsChoices = true
+        let saved = AgentPaneLastChat(kind: .claude, sessionID: "waiting", cwd: nil, title: "Plan my trip")
+        controller.openSidebarChat(.init(id: .recent(saved), kind: .claude, title: "Plan my trip", at: Date(), needsYou: false, isSelected: false))
+        XCTAssertEqual(panes.chatOnItsWay?.sessionID, "waiting")
+        controller.openRemoteProject(space, on: machine.id)
+        XCTAssertNil(panes.chatOnItsWay)
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 1) { panes.chat?.agentSessionID == "waiting" }
+        XCTAssertNotEqual(panes.chat?.agentSessionID, "waiting")
+        XCTAssertTrue(controller.isShowingRemoteProject)
+    }
+
     func testAQuestionThereIsAnsweredFromHere() async throws {
         let (_, controller, window, space, coordinator, _) = try await machinesRig()
         let (machine, _) = try await addMachine()

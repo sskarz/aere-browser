@@ -359,10 +359,10 @@ extension MotionE2ETests {
         defer { SleepPictures.shared.dropAll() }
         let visits = OSAllocatedUnfairLock(initialState: 0)
         fixtureServer.registerRoute("/wake/slow") { _ in
-            let isFirst = visits.withLock { count in count += 1; return count == 1 }
+            let visit = visits.withLock { count in count += 1; return count }
             return .init(headers: ["Cache-Control": "no-store"],
                          body: Data("<!doctype html><title>Slow</title><body style='margin:0;background:#20a020'><p>Slow".utf8),
-                         delay: isFirst ? 0 : 1.2)
+                         delay: visit == 1 ? 0 : visit == 2 ? 1.2 : 3)
         }
         let browser = try browser
         let container = browser.rootView.container, pane = container.primaryPane
@@ -393,9 +393,48 @@ extension MotionE2ETests {
         XCTAssertEqual(SleepPictures.shared.count, 0, "and isn't kept")
         XCTAssertFalse(pane.hitTest(middle) === pane)
 
-        // Memory runs short, or the tab closes: no picture stays.
+        // Left again before anything arrived: the picture goes along (the page under it is blank), and comes back with it.
+        // Force Dark's look on the page (in a light Aere) is no reason not to show it.
         browser.selectTab(id: other.id)
         AereMotion.finishAll()
+        try webView(of: sleeper).appearance = NSAppearance(named: .darkAqua)
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        sleeper.hibernate()
+        browser.selectTab(id: sleeper.id)
+        AereMotion.finishAll()
+        let left = try XCTUnwrap(pane.wakeCover)
+        XCTAssertTrue(left.hasPicture)
+        browser.selectTab(id: other.id)
+        XCTAssertNil(pane.wakeCover)
+        XCTAssertNotNil(left.view.superview, "it fades with its page")
+        XCTAssertTrue(left.view.superview === container.blendGhostWebView?.superview)
+        AereMotion.finishAll()
+        XCTAssertNil(left.view.superview)
+        browser.selectTab(id: sleeper.id)
+        AereMotion.finishAll()
+        XCTAssertEqual(pane.wakeCover?.hasPicture, true)
+        // Stopped: no page is coming, so nothing stands for one.
+        _ = await waitUntil(timeout: 2) { sleeper.state.isLoading }
+        sleeper.stopLoading()
+        let stopped = await waitUntil(timeout: 2.8) { pane.wakeCover == nil }
+        XCTAssertTrue(stopped, "a picture isn't left over a page that was stopped")
+        try webView(of: sleeper).appearance = nil
+        sleeper.reload()
+        let stoppedPage = try XCTUnwrap(webView(of: sleeper) as? AereWebView)
+        let reloaded = await waitUntil(timeout: 8) { stoppedPage.hasCommittedPage && !sleeper.state.isLoading }
+        XCTAssertTrue(reloaded)
+
+        // A site is forgotten: so are the pictures.
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        XCTAssertEqual(SleepPictures.shared.count, 1)
+        _ = await browser.workspace.deleteHistory(profileID: UUID(), host: "example.com")
+        XCTAssertEqual(SleepPictures.shared.count, 0)
+
+        // Memory runs short, or the tab closes: no picture stays.
         _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
         _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
         (AereAppController.shared.memoryPressure.source as? SimulatedMemoryPressureSource)?.simulate(.warning)

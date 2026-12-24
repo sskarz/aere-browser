@@ -21,6 +21,7 @@ extension AgentPaneController {
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
         coordinatorBlock = nil
+        forgetChatOnItsWay()
         if let live = ProjectSpaces.coordinator(in: project.id) {
             if chats.contains(where: { $0 === live }) {
                 show(live)

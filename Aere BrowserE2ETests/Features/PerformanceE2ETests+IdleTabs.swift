@@ -29,7 +29,7 @@ extension PerformanceE2ETests {
     /// there is no signal that the answer came, and on a loaded machine it takes longer than 0.2 s.
     private var glanceQuietSeconds: TimeInterval {
         let hidden = BackgroundTabBudget.shared.configuration.glanceHiddenSeconds
-        return hidden + min(2, max(0.05, hidden * 0.1)) + 0.5
+        return hidden + min(2, max(0.05, hidden * 0.1)) + 0.5 + SleepPictures.wait  // (and its picture)
     }
 
     private func loadedBackgroundTabs(_ workspace: Workspace) -> [SidebarItem] {

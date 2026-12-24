@@ -2543,6 +2543,7 @@ final class Workspace {
 
     @discardableResult
     func deleteHistory(profileID: UUID, host: String) async -> Int {
+        SleepPictures.shared.dropAll()
         guard !isIncognito, let store else { return 0 }
         forgetTakenPages(of: profileID) { AereStore.host(of: $0.hit.url, isWithin: host) }
         return await store.deleteHistory(profileID: profileID, host: host)
@@ -2825,6 +2826,11 @@ final class Workspace {
                 guard let self, let item, let tab = item.tab, tab.isLoaded,
                       !self.selectedItemIDs.contains(item.id), !self.previewedItemIDs.contains(item.id) else { return }
                 guard allowed else { return TabSleepLog.kept(item.id, .pageBusy, rule: "idle") }
+                // (The page took a moment to answer: sound, a prompt or an agent may have come since.)
+                if let reason = self.awakeReason(item, tab, loadingGrace: self.hibernationThreshold, now: now) {
+                    SleepPictures.shared.drop(item.id)
+                    return TabSleepLog.kept(item.id, reason, rule: "idle")
+                }
                 self.hibernate(item, tab)
                 TabSleepLog.slept(item.id, rule: "idle")
             }
@@ -2910,7 +2916,10 @@ final class Workspace {
                 TabSleepLog.kept(item.id, .pageBusy, rule: rule)
                 return completion(false)
             }
-            guard isWanted(), let tab = mayStillSleep(item) else { return completion(false) }
+            guard isWanted(), let tab = mayStillSleep(item) else {
+                SleepPictures.shared.drop(item.id)  // taken for this sleep, and old by the next
+                return completion(false)
+            }
             self.hibernate(item, tab)
             if !self.isIncognito { AereMoveLog.note(.sleep) }
             TabSleepLog.slept(item.id, rule: rule)

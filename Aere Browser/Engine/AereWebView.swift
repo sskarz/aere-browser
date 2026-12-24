@@ -79,6 +79,11 @@ final class AereWebView: WKWebView {
         if isKeptReady { removeFromSuperview() }
     }
 
+    /// What stands over the page of a tab just woken, and whether the page still waits behind one (also on its way from one
+    /// pane to another).
+    weak var wakeCover: WakeCover?
+    var waitsBehindCover = false
+
     /// The page leaves the window before it ever painted there: its next view is still a first one.
     func pageLeavesUnpainted() { pageWasInWindow = false }
 

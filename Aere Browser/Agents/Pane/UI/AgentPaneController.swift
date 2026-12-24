@@ -3191,7 +3191,10 @@ final class AgentPaneController {
             browser?.rootView.pageNotice.show("\(name) isn't set up on this Mac. Set it up in \(AgentPaneChat.settingsPlace) to open this chat.", kind: .problem)
             return
         }
-        if chat != nil { select(nil) }
+        if let current = chat {
+            if current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
+            select(nil)
+        }
         chatOnItsWay = saved
         // (Leaving the chat above can have asked for them, and had the answer.)
         guard isLookingForAgents else { return openChatOnItsWay() }
@@ -3201,6 +3204,12 @@ final class AgentPaneController {
         browser?.agentChatTabTitleChanged()
         refreshPhase()
         refreshEmpty()
+    }
+
+    /// Something else was picked, or the chat was closed or deleted (`sessionID`: only when it is that one).
+    func forgetChatOnItsWay(_ sessionID: String? = nil) {
+        guard let saved = chatOnItsWay, sessionID == nil || saved.sessionID == sessionID else { return }
+        select(nil)
     }
 
     /// The agents are known: the saved chat that waited for them opens, with what was typed for it meanwhile.

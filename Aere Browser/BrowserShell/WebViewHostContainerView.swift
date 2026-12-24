@@ -108,13 +108,14 @@ final class WebViewHostContainerView: NSView {
             outgoing = covering === tab?.contentView ? nil : covering
         }
         // Between a page and the start page, or away from what isn't a page (a chat, a Sketchbook, a note).
+        let cover = outgoing.flatMap(coverLeaving)
         let changesKind = hostedEasel != nil || (tab == nil) != (primaryPane.hostedTab == nil)
         let leaving = outgoing == nil && changesKind ? contentLeaving() : nil
         removeEasel()
         showPrimary(tab)
         if tab == nil { dropKeptPage() }
         if isTransitioning { paintBackdrop() }
-        if let outgoing, let tab { beginTabBlend(from: outgoing, to: tab, page: page) }
+        if let outgoing, let tab { beginTabBlend(from: outgoing, under: cover, to: tab, page: page) }
         if let leaving {
             let isThere = if tab == nil || primaryPane.wakeCover?.hasPicture == true { true } else if case .seen = page { true } else { false }
             fadeOut(leaving, after: isThere ? 0 : Self.blendPaintGrace)
@@ -126,8 +127,8 @@ final class WebViewHostContainerView: NSView {
     private(set) var cardFade: InkSettle?
 
     private enum Leaving {
-        /// The live page (a web page can't be pictured).
-        case page(WKWebView)
+        /// The live page (a web page can't be pictured), and what covers it while it wakes.
+        case page(WKWebView, cover: InkGhostView?)
         case picture(InkGhostView)
     }
 
@@ -136,7 +137,7 @@ final class WebViewHostContainerView: NSView {
     private func contentLeaving() -> Leaving? {
         cardFade?.finish()
         guard !suppressNextTabBlend, !hasSpacePush, !isTransitioning, !isShowingSplit, InkSettle(in: clipView) != nil else { return nil }
-        if let page = pageToFade() { return Leaving.page(page) }
+        if let page = pageToFade() { return Leaving.page(page, cover: coverLeaving(with: page)) }
         let shown = hostedEasel ?? primaryPane
         guard shown === primaryPane ? primaryPane.hostedTab == nil : shown.superview === clipView else { return nil }
         // (An artifact open beside the chat is a web page too: a picture would show it blank.)
@@ -153,11 +154,12 @@ final class WebViewHostContainerView: NSView {
         let ghost: InkGhostView
         switch leaving {
         case .picture(let picture): ghost = picture
-        case .page(let page):
+        case .page(let page, let cover):
             // Shown somewhere else by now (its tab went to another window).
             guard page.superview == nil else { return }
             let mask = page.autoresizingMask
             ghost = InkGhostView(keeping: page, frame: clipView.bounds)
+            cover.map(ghost.addSubview)
             run.then {
                 guard page.superview === ghost else { return }
                 page.removeFromSuperview()
@@ -576,6 +578,8 @@ final class WebViewHostContainerView: NSView {
     private struct TabBlend {
         var outgoing: WKWebView
         var outgoingMask: NSView.AutoresizingMask
+        /// Over it, when it was woken and hasn't painted (`WakeCover`).
+        var cover: InkGhostView?
         /// The old page is already leaving the ghost for another host: the blend must not touch it any more.
         var outgoingIsLeaving = false
         weak var incoming: BrowserTabHandle?
@@ -655,7 +659,14 @@ final class WebViewHostContainerView: NSView {
         return old
     }
 
-    private func beginTabBlend(from old: WKWebView, to tab: BrowserTabHandle, page: FirstView) {
+    /// The card is left before a woken page has painted: what covers it goes along, or the page would leave as a blank one.
+    private func coverLeaving(with page: WKWebView) -> InkGhostView? {
+        guard let cover = primaryPane.wakeCover, primaryPane.hostedWebView === page else { return nil }
+        (page as? AereWebView)?.pageLeavesUnpainted()
+        return cover.view
+    }
+
+    private func beginTabBlend(from old: WKWebView, under cover: InkGhostView?, to tab: BrowserTabHandle, page: FirstView) {
         guard let plan = AereMotion.plan(.tabSwitch, window: window) else { return }
         primaryPane.wantsLayer = true
         guard let layer = primaryPane.layer else { return }
@@ -666,11 +677,15 @@ final class WebViewHostContainerView: NSView {
         old.frame = blendGhost.bounds
         old.autoresizingMask = [.width, .height]
         blendGhost.addSubview(old)
+        if let cover {
+            cover.frame = blendGhost.bounds
+            blendGhost.addSubview(cover)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.opacity = 0
         CATransaction.commit()
-        tabBlend = TabBlend(outgoing: old, outgoingMask: oldMask, incoming: tab, run: nil, plan: plan)
+        tabBlend = TabBlend(outgoing: old, outgoingMask: oldMask, cover: cover, incoming: tab, run: nil, plan: plan)
         tabBlendsStarted += 1
         switch page {
         case .seen:
@@ -773,6 +788,7 @@ final class WebViewHostContainerView: NSView {
     private func endTabBlend() {
         guard let blend = tabBlend else { return }
         tabBlend = nil
+        blend.cover?.removeFromSuperview()
         // (2026-12-12) The leaving page is out of sight only now: the agent monitor may come back for it.
         defer { AgentMonitorController.shared.selectionDidChange() }
         blend.waiting?.cancel()
@@ -1106,6 +1122,8 @@ final class TabPaneView: FlippedView {
         if drawsOwnHistorySwipe { (view as? WKWebView)?.allowsBackForwardNavigationGestures = false }
         if let web = view as? AereWebView, let tab = hostedTab as? WebKitTab {
             wakeCover = WakeCover(over: web, of: tab, in: self) { [weak self] in self?.wakeCover = nil }
+            // The page is there: a picture of it, taken for a sleep that didn't come, is old.
+            if wakeCover == nil { SleepPictures.shared.drop(tab.id) }
         }
     }
 

@@ -420,7 +420,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                 guard (value as? NSNumber)?.boolValue != true else { return completion(false) }
                 guard let self, let web = self.webView as? AereWebView else { return completion(true) }
                 // What the card shows when the tab wakes, until its page is there.
-                SleepPictures.shared.take(of: web, for: self.id, url: self.state.url) { completion(true) }
+                SleepPictures.shared.take(of: web, for: self.id, url: self.state.url) { [weak self] in completion(self?.hasDownloadInProgress != true) }
             }
         }
     }
@@ -2152,6 +2152,11 @@ extension WebKitTab: WKNavigationDelegate {
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
         (webView as? AereWebView)?.pageDidCommit()  // before the commit's waiters run
+        if let web = webView as? AereWebView, web.wakeCover == nil {
+            // Out of sight: a picture of it from before is old now.
+            web.waitsBehindCover = false
+            SleepPictures.shared.drop(id)
+        }
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.
         abandonHTTPAuth()
