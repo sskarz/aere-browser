@@ -311,7 +311,7 @@ extension AgentPaneController {
     func cardAction(_ card: AgentPaneCard, _ action: String) {
         cardActions += 1
         func openThread(_ key: UUID?) {
-            // (2026-12-24) "Asked <project>: …": another project's coordinator, so that project's page.
+            // (2026-12-24) "Wrote to <project>: …": another project's coordinator, so that project's page.
             if let key, let project = ProjectCoordinator.projectCoordinated(by: key), project != chat?.projectSpaceID {
                 guard AereProjects.project(project) != nil else {
                     browser?.rootView.pageNotice.show("That project isn't there any more.", kind: .info)
@@ -326,9 +326,16 @@ extension AgentPaneController {
                     browser?.openThreadsPanelRow(.saved(key))
                     return
                 }
-                // (2026-12-24) Another project's coordinator that got a new agent since is another chat.
-                let isCoordinators = if case .asked = card.kind { true } else { false }
-                browser?.rootView.pageNotice.show(isCoordinators ? "That chat has ended." : "That thread has ended.", kind: .info)
+                // (2026-12-24) Another project's coordinator: its project was deleted, or got a new agent (another chat) since.
+                var ended = "That thread has ended."
+                if case .asked(_, let name, _) = card.kind, ProjectNoteLine.Thread(entry: 0, card: nil, named: name, words: "").label.isEmpty {
+                    let profile = chat?.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID
+                    let isThere = profile.map { id in
+                        [false, true].contains { AereProjects.list(profileID: id, archived: $0).contains { $0.name == name } }
+                    } ?? false
+                    ended = isThere ? "That chat has ended. Open “\(name)” to see its new one." : "The project “\(name)” isn't there any more."
+                }
+                browser?.rootView.pageNotice.show(ended, kind: .info)
                 return
             }
             browser?.openProjectThread(ObjectIdentifier(thread))

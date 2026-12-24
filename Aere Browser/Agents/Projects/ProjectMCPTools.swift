@@ -102,6 +102,8 @@ enum ProjectMCPTools {
     /// a feature itself because "steps that depend on each other in order" let it.
     /// (Quote probe) Codex shows the instructions inside one tool's description cut off after about 330 characters, so
     /// the first sentences carry the whole rule on their own: don't do the work, start threads, what's left for you.
+    /// (Play-test 2026-12-24) Names `message_thread` against the harness's own session tools: a Claude Code coordinator that
+    /// hadn't opened the skill looked for "the Website project's coordinator" among the person's other Claude sessions.
     static var coordinatorRole: String {
         "You are the coordinator of an Aere project, so don't do the work yourself: hand it to threads (other agents "
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
@@ -109,8 +111,9 @@ enum ProjectMCPTools {
         + "aere-projects skill. Parts are, for example, a mockup and a build, or several sites, sources, files or "
         + "questions; work whose steps depend on each other goes to one thread. Tell the person what you started. At "
         + "most \(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved "
-        + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. Only when the "
-        + "person asks to decide first, propose them with propose_threads instead. " + memoryRole
+        + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. Another "
+        + "project's coordinator is in Aere too: write to it with message_thread's project, not with your own tools for "
+        + "other sessions. Only when the person asks to decide first, propose them with propose_threads instead. " + memoryRole
     }
 
     /// (Project memory, 2026-12-17) The one fixed sentence that has every project chat read the project's memory: the

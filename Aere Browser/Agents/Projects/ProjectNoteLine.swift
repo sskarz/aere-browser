@@ -179,7 +179,7 @@ struct ProjectNoteLine: Equatable {
             return [.text("Started "), .thread(threads[0], full: true)]
         case .asked:
             let words = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
-            return [.text("Asked ")] + names() + (words.isEmpty ? [] : [.text(": \(words)")])
+            return [.text(askedVerb)] + names() + (words.isEmpty ? [] : [.text(": \(words)")])
         case .forwarded:
             return [.text("Forwarded your message to ")] + names()
         case .reported:
@@ -195,6 +195,10 @@ struct ProjectNoteLine: Equatable {
             return threads.isEmpty ? [.text("Caught up on its threads")] : [.text("Caught up on ")] + names()
         }
     }
+
+    /// (2026-12-24, play-test) An answer goes to another project's coordinator the same way as a question, so that isn't
+    /// "Asked". A thread always has its label ("t3").
+    private var askedVerb: String { threads.allSatisfy(\.label.isEmpty) ? "Wrote to " : "Asked " }
 
     /// "t3 · Title" alone; "t3 and t4"; "t1, t2 and t3".
     private func names() -> [Piece] {
@@ -216,7 +220,7 @@ struct ProjectNoteLine: Equatable {
         case .started: return [.text("Started ")] + named
         case .asked:
             let words = threads.count == 1 ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
-            return [.text("Asked ")] + named + (words.isEmpty ? [] : [.text(": \(words)")])
+            return [.text(askedVerb)] + named + (words.isEmpty ? [] : [.text(": \(words)")])
         case .forwarded, .reported: return named
         case .ended: return named + (pieces.last.map { [$0] } ?? [])
         case .caughtUp: return threads.isEmpty ? pieces : [.text("Caught up on ")] + named
