@@ -397,7 +397,7 @@ final class SyncCenter {
     private func comeIn() {
         let gone = ledger.dropUnsent()
         let here = entities()
-        let removals = SyncJoin.match(here, in: &ledger, way: .keepBoth)
+        let removals = SyncJoin.match(here, in: &ledger, way: .keepBoth, now: now())
         ledger.renameReferences(to: gone, now: now())
         // What only this Mac has counts before anything is carried out: a Space that was deleted meanwhile stays for the tabs in it.
         let going = Set(removals.map { $0.kind.recordName($0.id) })
@@ -563,7 +563,7 @@ final class SyncCenter {
     }
 
     private func join(_ way: SyncJoin.Way) {
-        let removals = SyncJoin.match(entities(), in: &ledger, way: way)
+        let removals = SyncJoin.match(entities(), in: &ledger, way: way, now: now())
         // iCloud's things first, so that there is a Space left when this Mac's go.
         ledger.settle(now: now())
         apply(ledger.plan(parts))

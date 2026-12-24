@@ -31,7 +31,7 @@ nonisolated enum SyncJoin {
     }
 
     /// Matches this Mac's things with `ledger`, which holds what is in iCloud. Answers what has to go from this Mac.
-    static func match(_ entities: [SyncEntity], in ledger: inout SyncLedger, way: Way) -> [SyncPlan.Removal] {
+    static func match(_ entities: [SyncEntity], in ledger: inout SyncLedger, way: Way, now: Date) -> [SyncPlan.Removal] {
         var left: [SyncEntity] = []
 
         func shared(_ kind: SyncKind, _ localID: String?) -> String? {
@@ -66,7 +66,7 @@ nonisolated enum SyncJoin {
             left.removeAll { entity in
                 guard entity.kind == kind, let mine = key(entity), let index = places[mine]?.firstIndex(where: { isSame(entity, $0) }),
                       let record = places[mine]?.remove(at: index) else { return false }
-                ledger.match(entity, with: record.name)
+                ledger.match(entity, with: record.name, addingOwn: way == .keepBoth ? now : nil)
                 taken.insert(record.name)
                 return true
             }
@@ -126,7 +126,7 @@ nonisolated enum SyncJoin {
         preview.tabsHere = entities.count { $0.kind == .item && $0["type"] == "tab" }
         let spaces = ledger.records.values.filter { $0.kind == .space && $0.isAlive }
         preview.spacesInCloud = spaces.sorted { ($0.payload["order"] ?? "", $0.name) < ($1.payload["order"] ?? "", $1.name) }.compactMap { $0.payload["name"] }
-        _ = match(entities, in: &copy, way: .keepBoth)
+        _ = match(entities, in: &copy, way: .keepBoth, now: .now)
         preview.tabsOnBoth = copy.records.values.count { isTab($0) && $0.isHere }
         preview.spacesOnlyHere = entities.filter { $0.kind == .space && !$0.isShipped && copy.record(.space, id: $0.id)?.isHere != true }.compactMap { $0["name"] }
         return preview

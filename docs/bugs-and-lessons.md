@@ -6473,7 +6473,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** New tab, a slow address, ⌘., then ⌘R: no request, a white page, though the address and the Reload button were there. Found by hand while testing #2381.
 - **Root Cause:** Nothing had arrived in that tab, so `WKWebView.reload()` has nothing to reload.
 - **Files / Symbols:** `WebKitTab.reload`.
-- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
+- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows. (2026-12-24) By going to the back/forward list's current entry when that is the same address: a new load would have thrown the pages ahead away.
 - **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
 
 ### 2383. A long text field was cut, whatever the agent asked for (2026-12-23)
@@ -6549,3 +6549,17 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `RemoteDirectCenter.listener`, `RemoteDirectCenter.take`.
 - **Fix / Mitigation:** No limit there. `take` keeps at most 32 lines of machines that haven't said who they are, and for one more another goes, a silent one first. Each may ask eight things.
 - **Verification:** `RemoteConnectUnitTests.testItGoesOnListeningAfterManyConnections`, `AgentPaneE2ETests.testSilentLinesKeepNobodyOut`, `.testAStrangerMayAskOnlySoMuch`.
+
+### 2395. A step of an agent's batch could press the button of another row (2026-12-24)
+- **Symptom:** None seen; found by reading. In a list that reuses its rows, "Delete Ann" twice in one batch would delete the person below as well.
+- **Root Cause:** Every name in a batch is looked up before the first step. The element found then stays the same one when the page draws another row into it.
+- **Files / Symbols:** `AgentSession+Naming.naming`, `AgentDriver+Naming`.
+- **Fix / Mitigation:** Before each later step the name must still fit the element that was found; if not, the batch stops there and says so. A second element of the same name stops nothing.
+- **Verification:** `AgentBridgeE2ETests.testABatchNeverActsOnARowThatChangedUnderIt`.
+
+### 2396. A name only one Mac had given was lost when that Mac joined sync (2026-12-24)
+- **Symptom:** None reported; found by reading. "Keep everything from both" dropped a tab's name or a Space's icon when iCloud had the same tab or Space without one.
+- **Root Cause:** For two matched things iCloud's version won as a whole, also where it had nothing to say.
+- **Files / Symbols:** `SyncLedger.match(_:with:addingOwn:)`, `SyncJoin.match`.
+- **Fix / Mitigation:** With "keep both", a name or icon iCloud doesn't have is taken from this Mac and sent. Not for a thing that is matched by its id: there it may have been taken away on the other Mac.
+- **Verification:** `SyncMacsUnitTests.testNamesAndIconsOnlyThisMacGaveAreKeptWhenItJoins`.

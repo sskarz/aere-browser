@@ -18,7 +18,7 @@ import Foundation
 /// Files on their way into a page's file field.
 nonisolated struct AgentArmedUpload {
     var files: [AgentUploadPolicy.File]
-    /// The site the user allowed the files outside the shared folders for (nil: there are none).
+    /// The site of the file field, the one the user was asked about (nil: Aere can't tell, only for a shared folder's files).
     var site: String?
     var armedAt = Date()
 }

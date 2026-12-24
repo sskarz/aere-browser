@@ -187,7 +187,7 @@ public final class PhoneSync {
         stopped = nil
         ledger = Self.ledger(id, found.records)
         var sidebar = self.sidebar()
-        let removals = SyncJoin.match(sidebar.syncEntities(), in: &ledger, way: .keepBoth)
+        let removals = SyncJoin.match(sidebar.syncEntities(), in: &ledger, way: .keepBoth, now: now())
         ledger.settle(now: now())
         sidebar.apply(ledger.plan(Self.parts))
         // Its own untouched "Home" goes, once there is another Space.
