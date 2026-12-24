@@ -14,7 +14,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's letter on its Space's color), the address, and "…" with Back, Forward, Reload, Share, Copy Address, Pin. Reading down leaves only the site's name, turning around brings the bar back |
 | Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Last row: the Space (a press has all Spaces, History and Settings), the other Spaces, New Tab |
 | Search (`SearchScreen`) | Over the page: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
-| Your Spaces are already here (`JoinScreen`) | What is in the person's iCloud, before anything changes. Comes by itself the first time there is something |
+| The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
 
 On an open iPhone Duo, and on a large iPhone on its side, the page has the whole screen too, and the tabs' button puts them beside it ([the rules](iphone-app.md#iphone-duo)).

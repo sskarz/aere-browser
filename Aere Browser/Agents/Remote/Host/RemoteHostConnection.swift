@@ -112,7 +112,7 @@ final class RemoteHostConnection {
             guard let device, let host, isDirect || host.devices.contains(where: { $0.id == device && $0.isDirect == true }) else { return }
             if host.unconfirmed?.connection === self { host.leaves(self, isSaid: true) } else { host.remove(device) }
         case .askAgain:
-            guard isDirect, !isPhone, let device else { return }
+            guard isDirect, let device else { return }
             host?.askAgain(device, on: self)
         case .folders(let id, let path):
             // A phone makes no projects.
@@ -265,7 +265,8 @@ final class RemoteHostConnection {
         addresses = nil
         light.agents = nil
         light.chats = nil
-        light.about = nil
+        // One that comes directly has to find this Mac again, also from elsewhere.
+        if !isDirect { light.about = nil }
         for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }
         send(.projects(light))
     }

@@ -23,6 +23,7 @@ struct PageScreen: View {
             ZStack(alignment: .bottom) {
                 if let page = model.page { OpenPage(page: page, room: room).id(page.id) } else if model.isWide { NothingOpen() } else { Color.clear }
                 VStack(spacing: 10) {
+                    if let page = model.page { TipLine(.tabs, waits: model.tipWaits(on: page)) }
                     // Over a search or the tabs, those have it.
                     if model.screen != .search, !model.isOnTabs, let note = model.note { NoteView(note: note).transition(.move(edge: .bottom).combined(with: .opacity)) }
                     // (A bar of its own for each page: after another tab, VoiceOver was told that the address is as wide as the whole bar.)
@@ -267,6 +268,7 @@ private struct PageBar: View {
                     Button { model.pressTabs() } label: { TabsMark(url: page.url) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(model.tabsName)
+                        .looped(by: .tabs, waits: model.tipWaits(on: page))
                     Button { model.search() } label: {
                         PageAddress(page: page).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: Floating.height).contentShape(.rect)
                     }
@@ -285,6 +287,11 @@ private struct PageBar: View {
         // The address has to fit between two buttons. Its whole text is in the search, as large as the person likes.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
+}
+
+private extension BrowserModel {
+    /// The page, a question or a word at the bottom comes first. Beside the tabs there is nothing to say.
+    func tipWaits(on page: TabPage) -> Bool { page.isReading || page.isLoading || page.question != nil || note != nil || isBesideTabs || !canAsk }
 }
 
 /// Where the person is. Always the page that is there, and always on screen (docs/features/iphone-browser.md, "Rules").

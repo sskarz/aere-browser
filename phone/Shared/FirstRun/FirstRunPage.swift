@@ -1,0 +1,233 @@
+//
+//  FirstRunPage.swift
+//  Aere for iPhone, both apps
+//
+//  (First run, 2026-12-24) One page of a first run: the drawing, a line of words, and at most two buttons where a thumb is
+//  (docs/features/iphone-first-run.md). The same view stays from the first page to the last, so everything on it moves on instead of
+//  coming anew.
+//
+
+import Foundation
+import SwiftUI
+import UIKit
+
+struct FirstRunText: Equatable {
+    var title: String
+    var detail = ""
+    var checks: [String] = []
+    /// Nil: there is nothing to do but wait.
+    var button: String?
+    var other: String?
+    /// What the drawing shows, in words.
+    var picture: String
+    /// The app's own name, large.
+    var isName = false
+}
+
+/// What such a page shows.
+struct FirstRunContent: Equatable {
+    var scene: FirstRunScene
+    var text: FirstRunText
+    /// Another one is another page: its words are written anew. The same one only changes them.
+    var page: String
+}
+
+/// `below`: under the words, such as the six digits. `instead`: in place of the drawing, the camera.
+struct FirstRunPage<Below: View, Instead: View>: View {
+    /// Nil: the run is over, and the last page stays as it is while it goes.
+    let content: FirstRunContent?
+    var isBusy = false
+    /// The second button works, also while the first one is busy.
+    var canLeave = true
+    var hidesDrawing = false
+    let press: () -> Void
+    let pressOther: () -> Void
+    @ViewBuilder var below: Below
+    @ViewBuilder var instead: Instead
+
+    @State private var last: FirstRunContent?
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.dynamicTypeSize) private var size
+    /// The page whose title has it: the next page's title is another one.
+    @AccessibilityFocusState private var titleInFocus: String?
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 36.0
+
+    private var shown: FirstRunContent { content ?? last ?? FirstRunContent(scene: FirstRunScene(), text: FirstRunText(title: "", picture: ""), page: "") }
+    private var text: FirstRunText { shown.text }
+    private var page: String { shown.page }
+
+    var body: some View {
+        GeometryReader { space in
+            let isWide = space.size.width >= 600 && space.size.width > space.size.height * 1.15
+            Group {
+                if isWide { wide(space.size) } else if size.isAccessibilitySize { long(space.size) } else { tall(space.size) }
+            }
+            .frame(width: space.size.width, height: space.size.height)
+        }
+        .background { DottedPaper().ignoresSafeArea() }
+        .animation(isCalm ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.45), value: page)
+        .animation(.easeInOut(duration: 0.25), value: text)
+        // Each page is read from its title on.
+        .onChange(of: page) { titleInFocus = page }
+        .onChange(of: content, initial: true) { if let content { last = content } }
+        .allowsHitTesting(content != nil)
+    }
+
+    // MARK: Layouts
+
+    private func tall(_ space: CGSize) -> some View {
+        VStack(spacing: 0) {
+            drawing.padding(.top, 8).padding(.horizontal, 15)
+            // The same height on each page: the drawing doesn't jump.
+            asHighAsNeeded(alignment: .top).frame(height: min(space.height * 0.32, 236), alignment: .top)
+            buttons(keepsRoom: true).padding(.bottom, 8)
+        }
+        .padding(.horizontal, 11)
+        .frame(maxWidth: 560)
+    }
+
+    /// Very large letters: the page scrolls, and the buttons stay.
+    private func long(_ space: CGSize) -> some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                drawing.frame(height: hidesDrawing ? space.height * 0.4 : min(220, space.height * 0.28))
+                words
+            }
+            .padding(.horizontal, 11)
+            .padding(.bottom, 16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicatorsFlash(onAppear: true)
+        .scrollIndicatorsFlash(trigger: page)
+        .safeAreaInset(edge: .bottom, spacing: 0) { buttons(keepsRoom: false).padding(.horizontal, 11).padding(.vertical, 8).background(Color.paper.ignoresSafeArea()) }
+        .frame(maxWidth: 700)
+    }
+
+    /// Each side of an open iPhone Duo has its own half, and nothing stands in the bend.
+    private func wide(_ space: CGSize) -> some View {
+        HStack(spacing: 0) {
+            drawing.padding(min(34, space.height * 0.06)).frame(width: space.width / 2)
+            VStack(spacing: space.height < 500 ? 12 : 24) {
+                asHighAsNeeded(alignment: .leading)
+                buttons(keepsRoom: false)
+            }
+            .frame(maxWidth: 380, alignment: .leading)
+            .padding(.leading, space.height < 500 ? 12 : 30)
+            .padding(.trailing, 20)
+            .frame(width: space.width / 2, height: space.height, alignment: .leading)
+        }
+    }
+
+    private func asHighAsNeeded(alignment: Alignment) -> some View {
+        ViewThatFits(in: .vertical) {
+            words
+            ScrollView { words }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true).scrollIndicatorsFlash(trigger: page)
+        }
+        .frame(maxWidth: .infinity, alignment: alignment)
+    }
+
+    // MARK: Parts
+
+    private var drawing: some View {
+        ZStack {
+            FirstRunDrawing(scene: shown.scene, words: text.picture, page: page).opacity(hidesDrawing ? 0 : 1).accessibilityHidden(hidesDrawing)
+            if hidesDrawing { instead.clipShape(.drawn(24)).padding(6).transition(.opacity) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var words: some View {
+        // On top of each other while one goes and the next is written.
+        ZStack(alignment: .top) {
+            VStack(alignment: text.isName ? .center : .leading, spacing: 11) {
+                title
+                Group {
+                    if !text.detail.isEmpty { Text(text.detail).soft().fontWeight(.medium).contentTransition(.opacity) }
+                    if !text.checks.isEmpty {
+                        VStack(alignment: .leading, spacing: 9) {
+                            ForEach(text.checks, id: \.self) { check in
+                                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                                    Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(Color.signal).accessibilityHidden(true)
+                                    Text(check).fontWeight(.semibold)
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                    below.padding(.top, 6)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(text.isName ? .center : .leading)
+            .frame(maxWidth: .infinity, alignment: text.isName ? .center : .leading)
+            .id(page)
+            .transition(.asymmetric(insertion: isCalm ? .opacity : AnyTransition(Written()), removal: .opacity.animation(.easeOut(duration: 0.12))))
+        }
+        .padding(.horizontal, 15)
+    }
+
+    private var title: some View {
+        let height = text.isName ? min(66, titleSize * 1.8) : min(titleSize, 58)
+        return Text("\(text.title)\u{2060}\(Text(Self.cursor(height)).foregroundStyle(Color.signal).baselineOffset(-height * 0.12))")
+            .font(.system(size: height, weight: .bold, design: .serif).italic())
+            .lineSpacing(-height * 0.08)
+            .minimumScaleFactor(0.6)
+            .lineLimit(size.isAccessibilitySize ? 6 : 3)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentTransition(.opacity)
+            .accessibilityLabel(text.title)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($titleInFocus, equals: page)
+    }
+
+    /// The red one of Aere's mark, after the last word: it never stands alone on a line.
+    private static func cursor(_ height: CGFloat) -> Image {
+        let size = CGSize(width: height * 0.24, height: height * 0.84)
+        let picture = UIGraphicsImageRenderer(size: size).image { _ in UIBezierPath(rect: CGRect(x: height * 0.13, y: 0, width: height * 0.095, height: size.height)).fill() }
+        return Image(uiImage: picture.withRenderingMode(.alwaysTemplate))
+    }
+
+    /// `keepsRoom`: a button stands at the same place on each page.
+    private func buttons(keepsRoom: Bool) -> some View {
+        VStack(spacing: 2) {
+            if let button = text.button { Button(action: press) { Text(button).contentTransition(.opacity).frame(minHeight: 26) }.buttonStyle(.inkPrimary).disabled(isBusy).transition(.opacity) }
+            if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).multilineTextAlignment(.center).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
+        }
+        // Larger ones would leave no room for the words, or be cut themselves.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .frame(minHeight: keepsRoom ? 108 : 0, alignment: text.button == nil ? .bottom : .top)
+        .padding(.horizontal, 15)
+    }
+}
+
+extension FirstRunPage where Instead == EmptyView {
+    init(_ content: FirstRunContent?, isBusy: Bool = false, canLeave: Bool = true, press: @escaping () -> Void, pressOther: @escaping () -> Void) where Below == EmptyView {
+        self.init(content: content, isBusy: isBusy, canLeave: canLeave, press: press, pressOther: pressOther) { EmptyView() } instead: { EmptyView() }
+    }
+}
+
+/// From the left, as a hand writes.
+private struct Written: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .mask(alignment: .leading) {
+                GeometryReader { space in Rectangle().frame(width: phase == .willAppear ? 0 : space.size.width + 40, height: space.size.height + 40).offset(x: -20, y: -20) }
+            }
+            .opacity(phase == .didDisappear ? 0 : 1)
+    }
+}
+
+/// Aere's paper with its dots, as on the Mac's first pages.
+struct DottedPaper: View {
+    var body: some View {
+        Canvas { canvas, size in
+            var dots = Path()
+            for x in stride(from: 10, to: size.width, by: 20) {
+                for y in stride(from: 10, to: size.height, by: 20) { dots.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2)) }
+            }
+            canvas.fill(dots, with: .color(.paperDot))
+        }
+        .background(Color.paper)
+        .accessibilityHidden(true)
+    }
+}

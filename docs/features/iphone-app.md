@@ -31,7 +31,7 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
 | A question (`AskScreen`) | The exact command or change, who asks and why. Allow Once needs Face ID or the passcode |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
-| Set up (`SetUpScreen`) | Scan the code on the Mac, or paste its setup link; six digits; Allow on the Mac |
+| The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
 "Look Around First" shows a pretend Mac (`PhoneDemo`), for people without one at hand and for Apple's review.
 

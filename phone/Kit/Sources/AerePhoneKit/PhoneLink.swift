@@ -24,16 +24,28 @@ public struct PhoneWorld: Sendable {
     /// What alerts open with. Apart from `keys`: the part of the app that reads alerts gets these only.
     public var alertKeys: any PhoneKeys
     public var pipe: @Sendable (PhoneRoute, Data) -> any PhonePipe
+    /// To a Mac without SSH.
+    public var direct: @MainActor @Sendable (PhoneDirectPlace) -> any PhonePipe
     /// How long a second of waiting takes.
     public var second: Double
 
     public init(keys: any PhoneKeys, alertKeys: any PhoneKeys = InMemoryPhoneKeys(), name: String, second: Double = 1,
-                pipe: @escaping @Sendable (PhoneRoute, Data) -> any PhonePipe = { PhoneSSHPipe($0, key: $1) }) {
+                pipe: @escaping @Sendable (PhoneRoute, Data) -> any PhonePipe = { PhoneSSHPipe($0, key: $1) },
+                direct: @escaping @MainActor @Sendable (PhoneDirectPlace) -> any PhonePipe = PhoneWorld.dial) {
         self.keys = keys
         self.alertKeys = alertKeys
         self.name = name
         self.second = second
         self.pipe = pipe
+        self.direct = direct
+    }
+
+    public static let dial: @MainActor @Sendable (PhoneDirectPlace) -> any PhonePipe = { place in
+        #if canImport(Network)
+        PhoneDirectPipe { await PhoneDialer.line(to: place) }
+        #else
+        PhoneDirectPipe { .failure(.unreachable) }
+        #endif
     }
 }
 
@@ -126,6 +138,23 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var isKeySent = false
     @ObservationIgnored private var triesNewKey = false
 
+    /// A Mac that was found and is being connected. Both people see the same digits and both say yes, in whatever order: a Mac that lets
+    /// this phone in could still be another one than the person means.
+    private struct Meeting {
+        var sign: String
+        /// The key it had when this phone knew it already: then no digits are needed.
+        var known: String?
+        var askedAgain = false
+        /// It was told to ask its person, and a new line follows.
+        var isLeaving = false
+    }
+    @ObservationIgnored private var meeting: Meeting?
+    /// The digits both show, until it is added or over. Unlike `state`, also when that Mac's person was faster.
+    public private(set) var digits: String?
+    /// The person here pressed Yes. Now it is that Mac's turn.
+    public private(set) var saidYes = false
+    public var isDirect: Bool { mac.direct != nil }
+
     @ObservationIgnored private var pipe: (any PhonePipe)?
     @ObservationIgnored private var handshake: RemoteDeviceHandshake?
     @ObservationIgnored private var generation = 0
@@ -186,6 +215,19 @@ public final class PhoneLink: Identifiable {
         isAdded = false
     }
 
+    /// One that was found on this network. `known`: as it is kept here already.
+    init(meet found: PhoneFoundMac, known: PhoneMac?, world: PhoneWorld) {
+        let mac = PhoneMac(found, host: known?.host)
+        id = known?.id ?? mac.id
+        self.mac = mac
+        self.world = world
+        drafts = [:]
+        outgoing = []
+        newKey = nil
+        meeting = Meeting(sign: found.sign, known: known?.host)
+        isAdded = false
+    }
+
     public var isOn: Bool { state == .on }
     public var name: String { mac.name }
     public var projects: [RemoteProject] { mac.projects }
@@ -236,6 +278,8 @@ public final class PhoneLink: Identifiable {
 
     /// The app left the screen. A press that still has no answer is told so.
     public func sleep() {
+        // That Mac's person may have said yes already, and the one here hasn't: it doesn't keep this phone.
+        if meeting != nil, !isAdded { ask(.forgetMe) }
         isAwake = false
         retry?.cancel()
         retry = nil
@@ -251,6 +295,12 @@ public final class PhoneLink: Identifiable {
         generation += 1
         state = .connecting
         guard let identity = identity() else { return stop(.other("This iPhone\u{2019}s keychain couldn\u{2019}t be read. Unlock the phone and try again.")) }
+        expected = 1
+        if let direct = mac.direct {
+            let host = mac.host.isEmpty ? nil : mac.host
+            return open(world.direct(PhoneDirectPlace(route: direct, sign: meeting?.sign ?? RemoteDirect.sign(of: mac.host), host: host)), as: identity, sayNow: false)
+        }
+        guard let route = mac.route else { return stop(.other(nil)) }
         let key: Data
         if let setupKey, let newKey { key = triesNewKey ? newKey.secret : setupKey } else {
             switch world.keys.secret(mac.keyName) {
@@ -260,21 +310,30 @@ public final class PhoneLink: Identifiable {
             case .failure: return stop(.other("This iPhone\u{2019}s keychain couldn\u{2019}t be read. Unlock the phone and try again."))
             }
         }
-        let handshake = RemoteDeviceHandshake(identity: identity, name: world.name, kind: .phone, knownHost: mac.host)
-        self.handshake = handshake
-        expected = 1
-        let pipe = world.pipe(PhoneRoute(mac.route), key)
+        open(world.pipe(PhoneRoute(route), key), as: identity, sayNow: true)
+    }
+
+    /// `sayNow`: over SSH what is said waits until it is open. On a direct line the first word depends on the line.
+    private func open(_ pipe: any PhonePipe, as identity: RemoteIdentity, sayNow: Bool) {
         self.pipe = pipe
-        pipe.send(RemoteWire.line(handshake.hello))
+        if sayNow { greet(as: identity, on: nil) }
         let current = generation
         Task { [weak self] in
             for await event in pipe.events {
                 guard let self, self.generation == current else { break }
-                self.take(event)
+                guard case .opened(let binding?) = event else { self.take(event); continue }
+                if self.meeting != nil { (pipe as? PhoneDirectPipe)?.saysConnect() }
+                self.greet(as: identity, on: binding)
             }
         }
         // `ssh` got in, and then nothing answers.
         after(25) { link in if link.state == .connecting { link.hint = nil; link.stop(.unreachable) } }
+    }
+
+    private func greet(as identity: RemoteIdentity, on binding: String?) {
+        let handshake = RemoteDeviceHandshake(identity: identity, name: world.name, kind: .phone, knownHost: mac.host.isEmpty ? nil : mac.host, binding: binding)
+        self.handshake = handshake
+        pipe?.send(RemoteWire.line(handshake.hello))
     }
 
     private func identity() -> RemoteIdentity? {
@@ -302,22 +361,27 @@ public final class PhoneLink: Identifiable {
         // What a shell's start-up files print comes first: only a line of the handshake counts.
         guard let greeting = RemoteWire.read(RemoteGreeting.self, from: line), let step = handshake?.receive(greeting) else { return }
         switch step {
-        case .send(let greeting): pipe?.send(RemoteWire.line(greeting))
+        case .send(let answer):
+            if case .challenge(_, let host, _, _, _) = greeting { (pipe as? PhoneDirectPipe)?.isProved(by: host) }
+            pipe?.send(RemoteWire.line(answer))
         case .showCode(let code):
             state = .waiting(code: code)
+            if meeting != nil { digits = code }
             // That Mac gives up asking long before.
             after(15 * 60) { $0.stop(.lost) }
+        // It asks nobody about a device it doesn't know: this phone was taken off its list.
+        case .refused(.notLooking) where isAdded: stop(.removed)
         case .refused(let why): stop(.init(why))
         case .otherHost(let name): stop(.otherMachine(name: name))
-        case .welcome(_, let hostName, _):
+        case .welcome(let host, let hostName, _):
             attempt = 0
             mac.name = hostName
             state = .on
-            if !isAdded { register() }
+            if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
             for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) ? nil : chats[key]?.mark, most: most[key])) }
             sendWaitingPresses()
-            beat()
+            if digits == nil || isAdded { beat() }
         }
     }
 
@@ -336,8 +400,10 @@ public final class PhoneLink: Identifiable {
         case .keyRefused: .keyRefused
         case .exited(let code, let said): RemoteTrouble(exitCode: Int32(truncatingIfNeeded: code), errorText: said, wasConnected: wasOn)
         case .lost: .lost
+        case .other(let why): why
         }
         hint = why == .maybeRefused ? .maybeLoginOff : why == .localNetworkOff ? .localNetworkOff : nil
+        if meeting?.isLeaving == true { return comeBack() }
         stop(trouble)
     }
 
@@ -375,6 +441,8 @@ public final class PhoneLink: Identifiable {
         pipe?.close()
         pipe = nil
         handshake = nil
+        digits = nil
+        saidYes = false
         guard isFresh else { return }
         isFresh = false
         mac.seen = Date()
@@ -407,6 +475,57 @@ public final class PhoneLink: Identifiable {
         guard case .trouble(let why) = state, triesAgain(why) else { return }
         attempt = 0
         connect()
+    }
+
+    // MARK: Being connected
+
+    /// That Mac let this phone in.
+    private func meet(_ host: String) {
+        guard let meeting, !isAdded else { return }
+        mac.host = host
+        if meeting.known == host || saidYes { return keepMac() }
+        // Its person was faster: the digits stay until the one here has compared them.
+        guard digits == nil else {
+            // They don't stay for good: a phone put away here must not say yes an hour later. Two Macs give each other as long.
+            return after(300) { link in
+                link.ask(.forgetMe)
+                link.stop(.unanswered)
+            }
+        }
+        // It knows this phone from before, but not the other way round. It could be any Mac, so both are asked.
+        guard !meeting.askedAgain else { return stopSettingUp("Remove this iPhone there, then try again.") }
+        self.meeting?.askedAgain = true
+        self.meeting?.isLeaving = true
+        ask(.askAgain)
+        after(5) { $0.comeBack() }
+    }
+
+    private func comeBack() {
+        meeting?.isLeaving = false
+        letGo()
+        connect()
+    }
+
+    /// The person here compared the digits. `code`: those that were on screen when they pressed.
+    public func allow(_ code: String) {
+        guard meeting != nil, !isAdded, digits == code, !saidYes else { return }
+        saidYes = true
+        if isOn { keepMac() }
+    }
+
+    /// No, Cancel, or the page was left.
+    public func refuse() {
+        guard meeting != nil, !isAdded else { return }
+        sleep()
+    }
+
+    private func keepMac() {
+        isAdded = true
+        if isOn { beat() }
+        meeting = nil
+        onAdded?()
+        if let offer { take(offer) }
+        digits = nil
     }
 
     // MARK: Being set up
@@ -458,6 +577,10 @@ public final class PhoneLink: Identifiable {
             for index in projects.indices where projects[index].icon == nil { projects[index].icon = project(projects[index].id)?.icon }
             mac.projects = projects
             if let addresses = new.addresses { mac.take(addresses: addresses) }
+            if let about = new.about, mac.direct != nil {
+                mac.kind = RemoteMachineKind(said: about.kind).rawValue
+                if let route = about.route?.cleaned { mac.direct = route }
+            }
             mac.seen = Date()
             isFresh = true
             onKeep?()
@@ -481,7 +604,7 @@ public final class PhoneLink: Identifiable {
         case .alerts(let offer): take(offer)
         // For Macs only.
         case .folders, .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
-        case .ended(let why): stop(.init(why))
+        case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
         }
     }
 

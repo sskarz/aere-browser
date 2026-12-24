@@ -109,6 +109,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [a Linux machine as the home of projects](features/linux-host.md) ·
 [Aere Agents for iPhone](features/iphone-app.md) ·
 [Aere Browser for iPhone](features/iphone-browser.md) ·
+[the first runs of both iPhone apps](features/iphone-first-run.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

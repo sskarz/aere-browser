@@ -327,19 +327,19 @@ final class PhoneLinkTests: XCTestCase {
         let mac = FakeMac(), link = known(mac)
         link.wake()
         await wait("on") { link.isFresh }
-        XCTAssertEqual(link.mac.route.addresses, ["mini.local"])
+        XCTAssertEqual(link.mac.route?.addresses, ["mini.local"])
         func say(_ addresses: [String]?) { mac.send(.projects(RemoteProjects([site()], addresses: addresses))) }
         say(["mini.local", "10.0.0.7", "mini.tail1.ts.net", "-oProxyCommand=x"])
-        await wait("Tailscale too") { link.mac.route.addresses == ["mini.local", "10.0.0.7", "mini.tail1.ts.net"] }
+        await wait("Tailscale too") { link.mac.route?.addresses == ["mini.local", "10.0.0.7", "mini.tail1.ts.net"] }
         // Tailscale is off there for a moment, and the network is another one.
         say(["mini.local", "10.0.0.9"])
-        await wait("both") { link.mac.route.addresses == ["mini.local", "10.0.0.9", "mini.tail1.ts.net"] }
+        await wait("both") { link.mac.route?.addresses == ["mini.local", "10.0.0.9", "mini.tail1.ts.net"] }
         say([])
         say(nil)
         mac.send(.gone(chat: chat))
         link.watch(chat)
         await wait("heard") { link.chats[self.chat] != nil }
-        XCTAssertEqual(link.mac.route.addresses.count, 3)
+        XCTAssertEqual(link.mac.route?.addresses.count, 3)
     }
 
     @MainActor func testItSaysWhyTheMacCantBeReached() async {

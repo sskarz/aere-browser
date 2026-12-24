@@ -13,7 +13,12 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     /// Its id (`RemoteIdentity.id`): no other Mac is taken for it.
     public var host: String
-    public var route: RemoteOwnKeyRoute
+    /// Over SSH, with a key of this phone's own. Nil: it is reached directly.
+    public var route: RemoteOwnKeyRoute?
+    /// Where it is reached directly.
+    public var direct: RemoteDirectRoute?
+    /// What it looks like (`RemoteMachineKind`). Nil: it hasn't said.
+    public var kind: String?
     /// As it last said, to show while it can't be reached.
     public var projects: [RemoteProject]
     /// When that was last true.
@@ -25,11 +30,14 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     /// Messages that aren't on that Mac.
     var unsent: [PhoneLink.Outgoing]?
 
-    public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute, projects: [RemoteProject] = [], seen: Date? = nil) {
+    public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute? = nil, direct: RemoteDirectRoute? = nil, kind: RemoteMachineKind? = nil,
+                projects: [RemoteProject] = [], seen: Date? = nil) {
         self.id = id
         self.name = name
         self.host = host
         self.route = route
+        self.direct = direct
+        self.kind = kind?.rawValue
         self.projects = projects
         self.seen = seen
     }
@@ -39,15 +47,24 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// The same Mac and the same person's account on it: its Aere may have a new id after a reset.
-    func isSame(as setup: RemoteSetupLink) -> Bool { host == setup.host || (route.hostKey == setup.hostKey && route.user == setup.user) }
+    func isSame(as setup: RemoteSetupLink) -> Bool { host == setup.host || (route != nil && route?.hostKey == setup.hostKey && route?.user == setup.user) }
 
     /// It said where it can be reached now. Names on Tailscale stay while it has none, since it may only be off for the moment.
     mutating func take(addresses: [String]) {
+        guard var route else { return }
         let new = addresses.prefix(RemoteSetupLink.maxAddresses).filter { RemoteTarget(route.user + "@" + $0).map { $0.port == nil } ?? false }
         guard !new.isEmpty else { return }
         let old = new.contains(where: RemoteWhere.isTailscale) ? [] : route.addresses.filter(RemoteWhere.isTailscale)
         route.addresses = Array((new + old).prefix(RemoteSetupLink.maxAddresses))
+        self.route = route
     }
+
+    /// One that was just found. Its key is known once it was asked.
+    init(_ found: PhoneFoundMac, host: String?) {
+        self.init(name: found.name, host: host ?? "", direct: RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound), kind: found.kind)
+    }
+
+    public var picture: RemoteMachineKind { RemoteMachineKind(said: kind) }
 
     static let identityKey = "identity"
     /// The name its SSH key is kept under.

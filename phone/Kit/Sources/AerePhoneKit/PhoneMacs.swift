@@ -97,7 +97,7 @@ public final class PhoneMacs {
     /// Before the app leaves: up to `seconds` for what the person just pressed to arrive.
     public func finishPresses(within seconds: Double) async {
         let end = Date().addingTimeInterval(seconds)
-        while !Task.isCancelled, links.contains(where: \.hasPresses) || isBeingAsked, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
+        while !Task.isCancelled, all.contains(where: { $0.hasPresses || $0.digits != nil }) || isBeingAsked, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     /// That Mac asks its person about this phone right now: with the line gone the question would go too.
@@ -124,6 +124,20 @@ public final class PhoneMacs {
             return link
         }
     }
+
+    /// Connects one that was found. It joins `links` once both people said yes, or at once when this phone knows it.
+    public func connect(_ found: PhoneFoundMac) -> PhoneLink {
+        newcomer?.refuse()
+        let link = PhoneLink(meet: found, known: known(found.sign)?.mac, world: world)
+        link.isOffline = isOffline
+        link.onAdded = { [weak self, weak link] in if let link { self?.add(link) } }
+        newcomer = link
+        link.wake()
+        return link
+    }
+
+    /// The one with this mark, if it is connected already.
+    public func known(_ sign: String) -> PhoneLink? { links.first { RemoteDirect.sign(of: $0.mac.host) == sign } }
 
     private func add(_ link: PhoneLink) {
         readAgain()

@@ -44,6 +44,8 @@ public final class RemoteDirectLine {
 
     public var onOpen: (() -> Void)?
     public var onWord: ((RemoteDirectWord) -> Void)?
+    /// Something came in, also when it is only a part of a long line.
+    public var onData: (() -> Void)?
     /// What the other Mac asks of this one.
     public var onTheirs: ((Said) -> Void)?
     /// Once, when the line is over for any reason but `close()`; after each use was told.
@@ -78,6 +80,7 @@ public final class RemoteDirectLine {
 
     private func take(_ data: Data) {
         guard !isOver else { return }
+        onData?()
         let wasOpen = secure.isOpen
         do {
             if let answer = try secure.take(data) { socket.send(answer) }
