@@ -148,12 +148,15 @@ final class TabPage: NSObject {
         let scroll = web.scrollView
         guard web.obscuredContentInsets != insets, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
         let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top, isAtSide = scroll.contentOffset.x <= -old.left
+        let isAtEnd = scroll.contentOffset.y >= scroll.contentSize.height + old.bottom - scroll.bounds.height - 1
         belowEnd = least.bottom
         web.setMinimumViewportInset(least, maximumViewportInset: most)
         web.obscuredContentInsets = insets
         scroll.contentInset = insets
         scroll.verticalScrollIndicatorInsets = insets
         if isAtTop, old.top != insets.top { scroll.contentOffset.y = -insets.top }
+        // The bar comes back over the last line: that goes up with it.
+        if isAtEnd, !isAtTop, insets.bottom > old.bottom { scroll.contentOffset.y += insets.bottom - old.bottom }
         if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
     }
 
