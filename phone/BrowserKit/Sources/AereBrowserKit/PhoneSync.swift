@@ -199,7 +199,9 @@ public final class PhoneSync {
         found = (account, records)
         own = things(notIn: ledger)
         let tabs = ledger.records.values.filter { $0.kind == .item && $0.isAlive && $0.payload["type"] == "tab" }
-        let last = ledger.records.values.filter { $0.kind != .mac && $0.name != SyncTurn.name }.map(\.payload.lastStamp).max()
+        // Whoever wrote last and is still there. Not this phone, from when sync was on here before.
+        let others = Set(ledger.records.values.filter { $0.kind == .mac && $0.isAlive && $0.payload["name"] != phoneName }.map(\.name))
+        let last = ledger.records.values.filter { $0.kind != .mac && $0.name != SyncTurn.name }.map(\.payload.lastStamp).filter { others.contains(SyncKind.mac.recordName($0.mac)) }.max()
         let mac = last.flatMap { ledger.records[SyncKind.mac.recordName($0.mac)]?.payload["name"] }.map { SharedSpaceText.line($0, limit: 60) }
         return .found(spaces: spaces.map { space in
             FoundSpace(id: space.name, name: PhoneSidebar.unique(space.payload["name"], or: "Space", taken: []), tabs: tabs.count { $0.payload["space"] == space.syncID },

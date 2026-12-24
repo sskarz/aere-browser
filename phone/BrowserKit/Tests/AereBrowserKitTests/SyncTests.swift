@@ -265,6 +265,17 @@ struct Dice: RandomNumberGenerator {
         #expect(!other.browser.sidebar.items.contains { $0.shownTitle == "News" || $0.shownTitle == "Board" }, "\(other.browser.sidebar.items.map(\.shownTitle))")
     }
 
+    /// "From Desk Mac", also when this phone was the last one to change something.
+    @Test func theSpacesArentFromThisPhone() async {
+        let phone = Device(cloudWithAMac(), "My iPhone")
+        await phone.join()
+        phone.pin("Mine", "https://mine.example.com/")
+        await phone.sync()
+        await phone.browser.sync.turnOff()
+        guard case .found(_, _, let mac) = await phone.browser.sync.look() else { return #expect(Bool(false)) }
+        #expect(mac == "Desk Mac")
+    }
+
     /// Without what is pinned here: every profile keeps its sign-ins, and an open tab stays with its own.
     @Test func startingOverKeepsEveryProfilesSignIns() async {
         let cloud = cloudWithAMac(), other = Device(cloud), phone = Device(cloud)
