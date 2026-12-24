@@ -48,7 +48,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   needs a second model that the phone app doesn't have.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
-- **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), one question for each press. A link to
+- **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), one question for each press. (A link pressed with a hardware keyboard is no touch, and looks like a script's: that one doesn't open another app.) A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.

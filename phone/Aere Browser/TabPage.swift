@@ -108,9 +108,8 @@ final class TabPage: NSObject {
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var isSilenced = false
     @ObservationIgnored private var isAboutToAsk = false
-    /// The person said no to another app.
-    /// When the person last said no to another app.
-    @ObservationIgnored private var stayed = Date.distantPast
+    /// When the person last answered whether another app may open.
+    @ObservationIgnored private var answered = Date.distantPast
     /// How many pages were here.
     @ObservationIgnored private var commits = 0
     /// A page is drawn, also when the next one didn't open.
@@ -619,15 +618,16 @@ extension TabPage: WKNavigationDelegate {
 
     private func leave(to url: URL) async {
         let words = PhonePageRules.question(for: url, from: web.url)
-        // One press asks once. After a no it takes another press, or with VoiceOver a few seconds.
-        guard tapped > stayed || Date().timeIntervalSince(stayed) > 5, mayAsk else { return }
+        // One press asks once. After the answer it takes another press, or with VoiceOver a few seconds.
+        guard tapped > answered || Date().timeIntervalSince(answered) > 5, mayAsk else { return }
         let commit = commits
         guard await ask(.leave(url), title: words.title, text: words.detail) != nil else {
             // (Unless the box went because another page came.)
-            if commit == commits { stayed = Date() }
+            if commit == commits { answered = Date() }
             return
         }
-        if await !UIApplication.shared.open(url) { model?.say("No app on this iPhone opens that") }
+        // (Not there: the site may offer the shop's page for it next.)
+        if await UIApplication.shared.open(url) { answered = Date() } else { model?.say("No app on this iPhone opens that") }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
@@ -687,7 +687,6 @@ extension TabPage: WKNavigationDelegate {
             committedHost = host
             asked = 0
             isSilenced = false
-            stayed = .distantPast
         }
         refresh()
     }
