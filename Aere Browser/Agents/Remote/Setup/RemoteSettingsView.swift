@@ -334,16 +334,25 @@ final class RemoteSettingsView: SettingsFormView {
         return Array(others.prefix(8))
     }
 
+    /// It is in the list, and only connecting it again helps: that Mac removed this one, or was set up anew.
+    static func hasToBeConnectedAgain(_ machine: RemoteMachine) -> Bool {
+        switch RemoteMachines.shared.link(machine.id)?.state {
+        case .trouble(.removed), .trouble(.notLooking), .trouble(.otherMachine): true
+        default: false
+        }
+    }
+
     private static func note(_ one: RemoteNearbyFinder.Found) -> String {
         guard let sign = one.sign else { return "On your Tailscale. Open Aere there, then Settings, Your Machines." }
         let hosts = RemoteMachines.shared.list.compactMap(\.host) + RemoteHost.shared.devices.map(\.id)
+        if RemoteMachines.shared.list.contains(where: { $0.host.map(RemoteDirect.sign) == sign && Self.hasToBeConnectedAgain($0) }) { return "Ready to connect again" }
         if hosts.contains(where: { RemoteDirect.sign(of: $0) == sign }) { return "Opens only one way until now. Connect opens both." }
         return one.isOverTailscale ? "Ready to connect, over Tailscale" : "Ready to connect"
     }
 
     private func refreshFound() {
         let finder = RemoteNearbyFinder.shared, isOn = AereSettings.shared.agentsEnabled
-        let list = isOn ? Self.connectable(finder.found, machines: RemoteMachines.shared.list) : []
+        let list = isOn ? Self.connectable(finder.found, machines: RemoteMachines.shared.list.filter { !Self.hasToBeConnectedAgain($0) }) : []
         if list != found || foundRows.count != list.count {
             found = list
             foundRows = list.enumerated().map { index, one in

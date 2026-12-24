@@ -71,10 +71,11 @@ extension AgentPaneE2ETests {
             guard case .project(let id, let change)? = RemoteWire.read(RemoteRequest.self, from: line) else { return }
             there.changes.append(change)
             switch change {
-            case .add("~/nothing", _, _): return say(.done(id: id, problem: "There is no folder ~/nothing on this machine."))
-            case .add(let folder, _, _): there.projects.append(RemoteProject(id: UUID(), name: String(folder.split(separator: "/").last ?? "")))
+            case .add("~/nothing", _, _, _): return say(.done(id: id, problem: "There is no folder ~/nothing on this machine."))
+            case .add(let folder, let name, _, _): there.projects.append(RemoteProject(id: UUID(), name: name ?? String(folder.split(separator: "/").last ?? "")))
             case .rename(let project, let name): there.projects = there.projects.map { old in var new = old; if old.id == project { new.name = name }; return new }
             case .remove(let project): there.projects.removeAll { $0.id == project }
+            case .makeFolder: break
             case .lookForAgents:
                 there.agents += there.installedSince
                 sayProjects()
@@ -106,7 +107,6 @@ extension AgentPaneE2ETests {
             let sheet = try XCTUnwrap(guide.view.window)
             try XCTUnwrap(driver.findView(identifier: id, in: sheet) as? NSButton, id).performClick(nil)
         }
-        guide.pick(.ssh)
         let field = try XCTUnwrap(guide.view.window.flatMap { driver.findView(identifier: "aere.guide.join.address", in: $0) } as? NSTextField)
         field.stringValue = "me@workbox"
         try press("aere.guide.join.connect")
@@ -129,18 +129,25 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(machine.name, "workbox")
         XCTAssertEqual(machine.isLinux, true)
 
-        // The sidebar offers a project there; a refusal comes in that machine's words.
+        // The sidebar offers a project there, and no chat outside one; a refusal comes in that machine's words.
         window.layoutIfNeeded()
         let section = controller.rootView.sidebar.projectSection
-        XCTAssertNotNil(driver.findView(identifier: "aere.agents.machine.0.newProject", in: window))
-        controller.makeRemoteProject(folder: "~/nothing", agent: "codex", on: machine.id)
-        _ = await waitUntil(timeout: 5) { window.attachedSheet.flatMap { self.driver.findView(identifier: "aere.remote.new.folder", in: $0) } != nil }
-        let sheet = try XCTUnwrap(window.attachedSheet, "it asks again")
-        XCTAssertEqual((driver.findView(identifier: "aere.remote.new.folder", in: sheet) as? NSTextField)?.stringValue, "~/nothing")
-        window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
-        controller.makeRemoteProject(folder: " ~/code/site ", agent: "codex", on: machine.id)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.machine.0.plus", in: window))
+        XCTAssertEqual(controller.machinePlusMenu(machine.id).items.map(\.title), ["New Project\u{2026}"])
+        func make(_ folder: String) async -> String? {
+            await withCheckedContinuation { continuation in
+                controller.makeRemoteProject(ProjectSheetResult(name: "Site", icon: .stamp(.leaf, .moss), folders: [], coordinator: .codex, machine: machine.id, remoteFolder: folder)) {
+                    continuation.resume(returning: $0)
+                }
+            }
+        }
+        let refused = await make("~/nothing")
+        XCTAssertEqual(refused, "There is no folder ~/nothing on this machine.")
+        XCTAssertFalse(controller.isShowingRemoteProject)
+        let made = await make("~/code/site")
+        XCTAssertNil(made)
         _ = await waitUntil(timeout: 5) { controller.isShowingRemoteProject }
-        XCTAssertEqual(there.changes.last, .add(folder: "~/code/site", name: nil, agent: "codex"))
+        XCTAssertEqual(there.changes.last, .add(folder: "~/code/site", name: "Site", agent: "codex", icon: RemoteOut.icon(.stamp(.leaf, .moss))))
         let project = try XCTUnwrap(there.projects.first)
         XCTAssertEqual(controller.remote.open?.project, project.id, "the new one opens")
 
@@ -161,7 +168,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(RemoteSettingsView.status(machine).contains("Update Aere There"))
         let settings = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
         XCTAssertEqual(settings.machineRows.map(\.name), ["workbox"])
-        XCTAssertNil(settings.machineSet.menus["aere.settings.machines.browser.0"])
+        XCTAssertNil(settings.menu(machine.id, at: nil)?.items.first { $0.identifier?.rawValue == "aere.menu.machine.browser" })
     }
 
     /// (Review) A Linux machine that another Mac set up, and that has no agent yet. It can't say what it is before it let this Mac
@@ -178,7 +185,6 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated { RemoteLinuxInstaller.runsLinuxOverride = nil } }
         RemoteJoinGuide.show(in: window)
         let guide = try XCTUnwrap(RemoteJoinGuide.shown)
-        guide.pick(.ssh)
         let sheet = try XCTUnwrap(guide.view.window)
         try XCTUnwrap(driver.findView(identifier: "aere.guide.join.address", in: sheet) as? NSTextField).stringValue = "me@workbox"
         try XCTUnwrap(driver.findView(identifier: "aere.guide.join.connect", in: sheet) as? NSButton).performClick(nil)
@@ -201,10 +207,10 @@ extension AgentPaneE2ETests {
         there.pipe?.sayProjects()
         let id = try XCTUnwrap(RemoteMachines.shared.list.first).id
         _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(id)?.agents == [] }
-        controller.newRemoteProject(on: id)
-        _ = await waitUntil(timeout: 5) { window.attachedSheet.flatMap { self.driver.findView(identifier: "aere.remote.new.folder", in: $0) } != nil }
-        let form = try XCTUnwrap(window.attachedSheet, "it looked again and found one")
-        window.endSheet(form, returnCode: .alertSecondButtonReturn)
+        RemotePlaces.lookForAgents(on: id)
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(id)?.agents?.isEmpty == false }
+        XCTAssertNil(RemotePlaces.place(try XCTUnwrap(RemoteMachines.shared.machine(id))).problem, "it looked again and found one")
+        XCTAssertTrue(RemotePlaces.place(try XCTUnwrap(RemoteMachines.shared.machine(id))).needsFolder)
     }
 
     /// (Review) Closing the guide while the program is on its way ends that.
@@ -222,7 +228,6 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated { RemoteLinuxInstaller.override = nil } }
         RemoteJoinGuide.show(in: window)
         let guide = try XCTUnwrap(RemoteJoinGuide.shown)
-        guide.pick(.ssh)
         let sheet = try XCTUnwrap(guide.view.window)
         try XCTUnwrap(driver.findView(identifier: "aere.guide.join.address", in: sheet) as? NSTextField).stringValue = "me@workbox"
         try XCTUnwrap(driver.findView(identifier: "aere.guide.join.connect", in: sheet) as? NSButton).performClick(nil)

@@ -93,8 +93,6 @@ final class RemoteMachines {
         save(list)
     }
 
-    /// Adds it and keeps the connection that was made for it in the guide. One that is here already is replaced: the person
-    /// set it up again.
     /// That Mac's person allowed this one too, over a direct line: it is in the list from now on.
     func isMutual(_ host: String, name: String, about: RemoteAbout) {
         let route = about.route?.cleaned, kind = RemoteMachineKind(said: about.kind).rawValue
@@ -115,6 +113,7 @@ final class RemoteMachines {
         for machine in list where machine.host == host && machine.direct != nil { links[machine.id]?.isThere() }
     }
 
+    /// Adds it and keeps the connection that was made for it. One that is here already is replaced: the person set it up again.
     func add(_ machine: RemoteMachine, link: RemoteMachineLink?) {
         let replaced = list.filter { $0.id != machine.id && $0.host != nil && $0.host == machine.host }
         for old in replaced {

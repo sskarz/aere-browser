@@ -54,8 +54,9 @@ final class RemoteHost {
         var usedSetupLink: Bool
 
         /// What an Allow lets it do.
-        var powers: String {
+        @MainActor var powers: String {
             isPhone ? "It can then read chats, send messages, stop agents and answer their questions. What always holds is still only allowed here."
+                : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
                 : "It can then read chats, send messages, answer questions from agents and open sites and servers that run here."
         }
         var itself: String { isPhone ? "iPhone" : "other Mac" }
@@ -468,6 +469,7 @@ final class RemoteHost {
         presses = [:]
         work = [:]
         mayRegister = []
+        RemoteHostProjects.resetForTests()
         refusals = 0
         unconfirmed = nil
         quietUntil = .distantPast
