@@ -64,10 +64,10 @@ public struct PhoneTroubleText: Equatable, Sendable {
             title = "Another Mac answers there"
             detail = "\(other) answers where \(name) did. Nothing was sent to it. If it is yours, make a new code there and scan it."
             help = .setUp
-        case .aereMissing:
+        case .aereMissing, .aereMissingOnLinux:
             title = "Aere isn\u{2019}t on \(name)"
             detail = "Install Aere there, in the Applications folder, and open it."
-        case .aereNotOpen:
+        case .aereNotOpen, .nothingAnswers:
             title = "Aere isn\u{2019}t open on \(name)"
             detail = "Open it there. If it is open, turn agents on: Settings, AI Agents. Settings, Your Machines can keep them working when it\u{2019}s closed."
         case .hostNeedsUpdate:
@@ -82,7 +82,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
         case .agentsOff:
             title = "Agents are off on \(name)"
             detail = "Turn them on there: Settings, AI Agents."
-        case .denied:
+        case .denied, .unanswered, .notLooking:
             title = "\(name) said no"
             detail = "Nobody pressed Allow there."
         case .tryLater:
@@ -92,6 +92,12 @@ public struct PhoneTroubleText: Equatable, Sendable {
             title = "\(name) removed this iPhone"
             detail = "Somebody took it off the list there. If that was a mistake, make a new code there and scan it."
             help = .setUp
+        case .localNetworkOff:
+            title = "iOS doesn\u{2019}t let Aere look for your Mac"
+            detail = "Turn on Local Network for Aere Agents in the Settings app."
+        case .offline:
+            title = "This iPhone is offline"
+            detail = "It connects again by itself."
         case .other(let line):
             title = "\(name) couldn\u{2019}t be opened"
             detail = line ?? "Aere there said no and didn\u{2019}t say why."
@@ -103,7 +109,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
         switch problem {
         case .unreadable:
             title = "That isn\u{2019}t a setup code"
-            detail = "On your Mac: Aere, Settings, Your Machines, Set Up This Mac."
+            detail = "On your Mac: Aere, Settings, Your Machines, Connect an iPhone."
         case .expired:
             title = "That code ran out"
             detail = "Each one works for 10 minutes. Make a new one on your Mac."

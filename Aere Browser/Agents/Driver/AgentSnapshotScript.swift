@@ -464,7 +464,7 @@ const FOLD_SHOW = 8;         // items kept before the fold line
 const TEXT_CUT = 280;        // longer text is cut ...
 const TEXT_KEEP = 200;       // ... to this many characters plus a "more" ref
 const NAME_CAP = 150;
-const VALUE_CAP = 120;
+const VALUE_CAP = 120, EDITOR_CAP = 400, FULL_VALUE_CAP = 2000, FIELD_CAP = 20000;
 const FIND_CAP = 40;
 const WHOLE_PAGE = 8000;     // a page this short (characters) isn't cut anywhere
 
@@ -499,9 +499,11 @@ let lastFrameText = null;
 let lastTouched = null;           // WeakRef of the element the last action targeted (a fold keeps its item shown)
 const disarmHandlers = [];
 
-function bump(floor) {
+// The number of the newest ref; `floor`: no ref given out from here on is that low.
+function count(floor) {
   if (typeof floor === 'number' && floor > counter)
     counter = floor;
+  return counter;
 }
 
 function newRef(letter, element, map) {
@@ -761,12 +763,20 @@ function stateText(node) {
   return out.join(' ');
 }
 
+// (2026-12-23) How much of a field's text a read shows: all of it when the field is read by itself, more of it in a full read and
+// where people write paragraphs. Cut at a line's length, a text that was to be edited took three more calls to see.
+function valueCap(el, ctx) {
+  if (ctx.searched || (el && el === ctx.only)) return FIELD_CAP;
+  if (!ctx.cut) return FULL_VALUE_CAP;
+  return el && (el.localName === 'textarea' || el.isContentEditable) ? EDITOR_CAP : VALUE_CAP;
+}
+
 function valueText(node, ctx) {
   const el = node.el;
   if (node.value && typeof node.value === 'object')
     return '= (hidden, ' + node.value.secret + ' chars)';
   if (typeof node.value === 'string' && node.value !== '')
-    return '= ' + quote(node.value, ctx.uncapped ? 0 : VALUE_CAP);
+    return '= ' + quote(node.value, ctx.uncapped ? 0 : valueCap(el, ctx));
   return '';
 }
 
@@ -1219,6 +1229,8 @@ function makeContext(options) {
     plain: options.plain === true,  // text mode
     uncapped: options.uncapped === true,  // a script's read: names, values and addresses in full too
     bare: options.bare === true,  // rows: values without the marks of headings and list items
+    only: null,  // the one element this read is of
+    searched: options.searched === true,  // find: it looks in the whole text of a field and shows a part
     leftOut: null,  // text mode: what stands around the main part, by role and name
     frames: [],
     path: framePath(),
@@ -1314,7 +1326,6 @@ function shownText(el) {
 
 function snapshot(options) {
   options = options || {};
-  bump(options.floor);
   const ctx = makeContext(Object.assign({}, options, { wholeLists: options.cut === false }));
   const doc = document;
   const file = filePre();
@@ -1335,6 +1346,7 @@ function snapshot(options) {
       return { text: cleanLine(words.slice(0, cap)) + (words.length > cap ? '\n(text cut at ' + cap + ' characters)' : ''), counter, path: ctx.path, frames: [] };
     }
     if (el.localName === 'select') ctx.wholeLists = true;
+    ctx.only = el;
     lines = renderRoot(el, ctx, false);
   } else {
     const modal = openModal(doc);
@@ -1642,7 +1654,6 @@ function fileRows(pre) {
 
 function rows(options) {
   options = options || {};
-  bump(options.floor);
   const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false, plain: true, bare: true, uncapped: true });
   const frames = [];
   let notes = [];
@@ -1714,7 +1725,6 @@ function rows(options) {
 
 function find(query, options) {
   options = options || {};
-  bump(options.floor);
   let test;
   const m = /^\/(.+)\/([a-z]*)$/s.exec(String(query));
   if (m) {
@@ -1726,7 +1736,7 @@ function find(query, options) {
     if (!needle) return { error: 'empty query', counter };
     test = s => s.toLowerCase().includes(needle);
   }
-  const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false });
+  const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false, searched: true });
   const root = D.body(document) || D.documentElement(document);
   const file = filePre();
   const lines = file ? fileLines(file, FILE_CAP).map(s => ({ d: 0, s, el: file, text: true })) : root ? renderRoot(root, ctx, false) : [];
@@ -1748,8 +1758,15 @@ function find(query, options) {
       const ref = line.el ? moreRef(line.el) : null;
       const context = line.el ? contextHint(line.el) : '';
       s = (ref ? ctx.prefix + ref + ' text ' : 'text ') + quote(s) + (context ? ' in:' + quote(context, 40) : '');
-    } else if (line.s.startsWith('- ')) {
-      s = line.s.slice(2);
+    } else {
+      // (2026-12-23) Words deep in a long field are found too, and shown with what stands around them.
+      if (s.length > 320) {
+        let at = 0;
+        try { at = m ? s.search(new RegExp(m[1], m[2].replace(/[^imsu]/g, '') || 'i')) : s.toLowerCase().indexOf(normalizeWhiteSpace(String(query)).toLowerCase()); } catch {}
+        const start = Math.max(120, at - 60);
+        s = s.slice(0, 120) + '…' + (at + 20 > 120 ? s.slice(start, start + 160) + (start + 160 < s.length ? '…' : '') : '');
+      }
+      if (s.startsWith('- ')) s = s.slice(2);
     }
     hits.push(s);
   }
@@ -1801,6 +1818,7 @@ function find(query, options) {
         total++;
         if (hits.length >= 12) continue;
         let text = line.s.startsWith('- ') ? line.s.slice(2) : line.s;
+        if (!line.text && text.length > 320) text = text.slice(0, 319) + '…';
         if (line.text) text = (line.el ? ctx.prefix + moreRef(line.el) + ' ' : '') + 'text ' + quote(text, 160);
         hits.push(text + (context && !own.includes(context.toLowerCase()) && !/ in:"/.test(text) ? ' in:' + quote(context, 40) : ''));
       }
@@ -1841,6 +1859,11 @@ function parseNaming(query) {
     return Object.prototype.hasOwnProperty.call(ROLE_WORDS, w) || LETTERS[w] || CONTROL_ROLES.has(w) || w === 'listitem' ||
       w === 'article' || w === 'editable' || w === 'row';
   };
+  // (2026-12-23) button /load more/: a pattern, as find takes it.
+  const pattern = /^(?:([a-z]+)\s*)?\/(.+)\/i?$/i.exec(text);
+  if (pattern && (!pattern[1] || known(pattern[1]))) {
+    try { return { within, options: [{ role: null, name: text }], pattern: { role: pattern[1] ? pattern[1].toLowerCase() : null, re: new RegExp(pattern[2], 'i') } }; } catch {}
+  }
   const quoted = /^(?:([a-z]+)\s*)?["“](.+)["”]$/i.exec(text);
   if (quoted && (!quoted[1] || known(quoted[1])))
     return { within, options: [{ role: quoted[1] ? quoted[1].toLowerCase() : null, name: quoted[2].replace(/\\(["\\])/g, '$1') }] };
@@ -1851,12 +1874,26 @@ function parseNaming(query) {
   return { within, options };
 }
 
+// "in" that belongs to the word before it: Log in, Sign in.
+const VERB_IN = /(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i;
+
 function locate(query, options) {
   const answer = locateOnce(String(query), options || {});
   if (answer.matches.length) return answer;
   // A shell or a command line takes the quotes off: button Edit in Order 1042. Not the "in" of Log in, Sign in, Check in.
   const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
-  const again = bare && !/(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
+  const again = bare && !VERB_IN.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
+  // (2026-12-23) button "Close" in dialog, Save in form "Address": a part of the page by its kind, as a read names it. Only an
+  // open dialog without its name: "Delete in main" can mean the row called main, and quotes get lost on the way here.
+  const part = /^(.+?)\s+in:?\s+([a-z]+)(?:\s+["“]([^"”]+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
+  if (part && PART_ROLES.has(part[2].toLowerCase()) && (part[3] || /dialog$/i.test(part[2])) && (/["”]$/.test(part[1]) || !VERB_IN.test(part[1]))) {
+    const there = locateOnce(part[1], Object.assign({}, options, { area: false, part: { role: part[2].toLowerCase(), name: part[3] || '' } }));
+    if (there.matches.length) {
+      // Both ways to read it find something, and not the same: what there is to choose from.
+      const other = again ? again.matches.filter(m => !there.matches.some(t => t.ref === m.ref)) : [];
+      return other.length ? { matches: there.matches.concat(other).slice(0, 8), total: there.total + other.length, loose: there.loose, counter } : there;
+    }
+  }
   return again && again.matches.length ? again : answer;
 }
 
@@ -1892,6 +1929,8 @@ function hasWords(text, words) {
 }
 const PLACE_TAGS = new Set(['li', 'tr', 'article', 'option', 'dd', 'details']);
 const PLACE_ROLES = new Set(['listitem', 'row', 'article', 'option', 'treeitem', 'menuitem']);
+// The rows of a list or a table (a dd is one fact about a card, not a row).
+const ROWS = [...PLACE_TAGS, ...Array.from(PLACE_ROLES, r => '[role=' + r + ']')].filter(s => s !== 'dd').join(',');
 function isPlaceItem(el) { return el.nodeType === 1 && (PLACE_TAGS.has(el.localName) || PLACE_ROLES.has(el.getAttribute('role') || '')); }
 const HEADING_SELECTOR = 'h1,h2,h3,h4,h5,h6,legend,caption,summary,[role=heading]';
 // (A form's own fields can hide its methods, form.querySelector say: taken from the prototype.)
@@ -1903,8 +1942,13 @@ function headingIn(node) {
 // The smallest thing around el that belongs to the words: the row, card or section that shows them itself. Climbing out of
 // el's own row into the list finds every other row's words too, so there only the heading above el counts, and never a
 // neighbour of the same kind. In doubt there is no home: the answer then lists what there is instead of taking one.
-function homeFor(el, words, root, textOf) {
-  const shows = (node) => textOf(node).some(t => hasWords(t, words));
+// `known`: what was already found out about places and their children (a table's rows, asked for by every row's button).
+function homeFor(el, words, root, textOf, known) {
+  const shows = (node) => {
+    let answer = known.shows.get(node);
+    if (answer === undefined) known.shows.set(node, answer = textOf(node).some(t => hasWords(t, words)));
+    return answer;
+  };
   const labelled = (node) => hasWords(normalizeWhiteSpace(node.getAttribute('aria-label') || '').toLowerCase(), words);
   if (el !== root && labelled(el)) return null;
   const sameKind = (a, b) => {
@@ -1929,21 +1973,28 @@ function homeFor(el, words, root, textOf) {
     if (labelled(home)) return home;
     if (shows(home)) {
       const inShadow = home.shadowRoot && branch.parentNode === home.shadowRoot;
-      const kids = Array.from((inShadow ? home.shadowRoot : home).childNodes)
-        .filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
-      const at = kids.indexOf(branch);
-      const having = kids.map((n, i) => i).filter(i => i !== at && shows(kids[i]));
+      const holder = inShadow ? home.shadowRoot : home;
+      let of = known.kids.get(holder);
+      if (!of || !of.kids.includes(branch) || of.kids.some(n => n !== branch && !textOf(n)[0])) {
+        const kids = Array.from(holder.childNodes).filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
+        known.kids.set(holder, of = { kids, showing: kids.map((n, i) => i).filter(i => shows(kids[i])) });
+      }
+      const kids = of.kids, at = kids.indexOf(branch);
+      const having = of.showing.filter(i => i !== at);
       const above = having.filter(i => i < at).pop();
       const s = above !== undefined ? above : having[0];
       if (s === undefined) return isPlaceItem(home) ? home : null;  // the words run across several of its parts
       const place = kids[s];
-      const heading = headingIn(place);
-      if (heading && shows(heading) && s < at && !isPlaceItem(place)) {
+      const heading = headingIn(place), row = heading && closestIn(heading, ROWS);
+      if (heading && shows(heading) && s < at && !isPlaceItem(place) && !(row && row !== place && place.contains(row))) {
         // The section's own title, unless another title stands between it and el.
         const between = kids.slice(s + 1, at);
         return between.some(n => { const h = headingIn(n); return h && h.localName <= heading.localName; }) || (sameKind(place, branch) && speaks(branch)) ? null : home;
       }
       if (leftItem || isPlaceItem(place)) return null;
+      // The words are those of one row of a list or table beside el: el isn't in that row. The list can also be a card's facts,
+      // so what is further out doesn't win over el without a word either (`doubt`).
+      if (place.nodeType === 1 && within(place, ROWS).some(shows)) { known.doubt.push({ el, home }); return null; }
       if (branch !== el && sameKind(place, branch) && speaks(branch)) return null;
       if (isPlaceItem(home)) return home;
       const others = s < at ? kids.slice(s + 1, at) : kids.slice(0, at);
@@ -1954,8 +2005,50 @@ function homeFor(el, words, root, textOf) {
   return null;
 }
 
+// A name that goes on after these words (not in the middle of one).
+function beginsWith(name, words) { return name.length > words.length && name.startsWith(words) && !/^[\p{L}\p{N}]/u.test(name.slice(words.length)); }
+// What follows a name without changing what it names: a time. Never a count, a price, a sign or another word.
+function isAside(rest) {
+  return /^[\s·•|,(–—-]*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s*[–—-]\s*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?)?\)?$/i.test(rest);
+}
+// Picking one of these does nothing but pick it.
+const CHOICE_ROLES = new Set(['option', 'radio', 'treeitem']);
+const TIMED_ROLES = new Set(['option', 'radio', 'treeitem', 'tab']);
+// Whether what is shown in `box` (or its label) begins with exactly these words as a line of their own, with everything else
+// that is in its name below them. Words that are only marked in the middle of a line (the letters typed so far, in bold), or
+// that something other than text goes on (a picture's words, a field), are a part of a longer name.
+function hasOwnLine(box, words, name) {
+  const fold = (s) => normalizeWhiteSpace(s).toLowerCase().replace(/[\s:*…]+$/, '');
+  const tight = (s) => fold(s).replace(/\s+/g, '');
+  return [box, ...Array.from(box.labels || [])].some(shown => {
+    const text = shown.innerText || '';
+    if (fold(text.split('\n').find(line => /\S/.test(line)) || '') !== words || tight(text) !== tight(name)) return false;
+    const walker = D.createTreeWalker(document, shown, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let line = '', under = 0;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!/\S/.test(n.nodeValue || '')) continue;
+      range.selectNodeContents(n);
+      const at = range.getBoundingClientRect();
+      if (!at.height) continue;
+      if (tight(line).length < tight(words).length) { line += n.nodeValue; under = Math.max(under, at.bottom); }
+      else if (at.top < under - 2) return false;
+    }
+    return fold(line) === words || tight(line) === tight(words);
+  });
+}
+// What acts when something in it is pressed, and of those the ones whose first line may stand for the whole.
+const ACTS = 'button,a[href],summary,label,option,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],' +
+  '[role=option],[role=radio],[role=checkbox],[role=switch],[role=tab],[role=treeitem]';
+const LINED = 'a[href],label,[role=link],[role=option],[role=radio],[role=treeitem]';
+function pressable(el) { return getComputedStyle(el).cursor === 'pointer' || !!closestIn(el, ACTS + ',[onclick],[tabindex]:not([tabindex="-1"])'); }
+function closestIn(el, selector) {
+  // Through the slot of a web component too: its button can be in there.
+  for (let node = el; node; node = node.assignedSlot || parentElementOrShadowHost(node)) if (Element.prototype.matches.call(node, selector)) return node;
+  return null;
+}
+
 function locateOnce(query, options) {
-  bump(options.floor);
   const root = openModal(document) || D.body(document);
   const wanted = parseNaming(query);
   if (!root || !wanted.options[0].name) return { matches: [], total: 0, counter };
@@ -1981,7 +2074,20 @@ function locateOnce(query, options) {
     }
   };
   const tree = treeFor(root);
-  collect(tree.root);
+  if (options.part) {
+    // Only what is in the parts of that kind (and that name), outermost first so nothing is taken twice.
+    const wantedPart = options.part, parts = [];
+    const seek = (node) => {
+      for (const child of node.children) {
+        if (typeof child === 'string') continue;
+        const fits = child.role === wantedPart.role || (wantedPart.role === 'dialog' && child.role === 'alertdialog');
+        if (fits && (!wantedPart.name || fold(child.name || '') === fold(wantedPart.name))) parts.push(child); else seek(child);
+      }
+    };
+    seek(tree.root);
+    if (!parts.length) return { matches: [], total: 0, counter };
+    parts.forEach(collect);
+  } else collect(tree.root);
 
   const roleFits = (c, role) => {
     if (!role) return true;
@@ -1996,8 +2102,11 @@ function locateOnce(query, options) {
   const inside = (list) => {
     if (!words) return list;
     if (!onPage) return [];
-    const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf) })).filter(h => h.home);
-    return homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home))).map(a => a.c);
+    const known = { shows: new Map(), kids: new Map(), doubt: [] };
+    const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf, known) })).filter(h => h.home);
+    const won = homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home)));
+    const doubted = known.doubt.filter(d => won.some(w => w.home !== d.home && w.home.contains(d.home)));
+    return won.map(a => a.c).concat(list.filter(c => doubted.some(d => d.el === c.el)));
   };
   const narrow = (list) => {
     if (options.field) { const fields = list.filter(c => NAMED_FIELDS.has(c.role)); if (fields.length) list = fields; }
@@ -2011,7 +2120,7 @@ function locateOnce(query, options) {
     }
     return list;
   };
-  const answer = (list) => ({
+  const answer = (list, loose) => ({ loose: loose === true,
     matches: list.slice(0, 8).map(c => {
       const ref = refFor(c.el, c.node);
       if (c.node) describeRef(ref, c.node);
@@ -2032,10 +2141,17 @@ function locateOnce(query, options) {
 
   // Only the whole name counts: Send isn't Don't send, Delete isn't Undelete. What merely contains it is offered below.
   let elsewhere = [];
+  // (2026-12-23) A picture or a heading in a button that says more: Delete, then "3 files".
+  const isInside = (c, name) => {
+    const acts = c.role === 'img' || c.role === 'heading' ? closestIn(c.el, ACTS) : null;
+    if (!acts || acts === c.el || Element.prototype.matches.call(acts, LINED)) return false;
+    const holder = all.find(o => o.el === acts);
+    return !(holder && holder.names.includes(name)) && !textOf(acts).some(t => fold(t) === name);
+  };
   for (const option of wanted.options) {
     const name = fold(option.name);
     if (!name) continue;
-    const named = all.filter(c => roleFits(c, option.role) && c.names.includes(name));
+    const named = all.filter(c => roleFits(c, option.role) && c.names.includes(name) && (option.role || !isInside(c, name)));
     const found = narrow(named);
     if (found.length) return answer(found);
     if (!elsewhere.length) elsewhere = named;
@@ -2053,17 +2169,49 @@ function locateOnce(query, options) {
       c.names.some(n => isCut(option.name) ? n.startsWith(name) : n !== name && uncounted(n) === name)));
     if (found.length === 1) return answer(found);
   }
+  // (2026-12-23) A pattern: what the agent itself says is only a part of the name. Several are listed, as always.
+  if (wanted.pattern && !options.strict) {
+    const found = narrow(all.filter(c => roleFits(c, wanted.pattern.role) && c.names.some(n => wanted.pattern.re.test(n.slice(0, 300)))));
+    if (found.length) return answer(found, true);
+  }
+  // (2026-12-23) What a thing is called, without what only goes with it: a time (Board prep · 09:00), a tab's count, the lines
+  // under the name of a choice (Priya Raman, then an address). Only when nothing else begins like that, and never on something
+  // that acts: on a button the time says whose appointment it cancels.
+  let begins = false;
+  for (const option of options.strict ? [] : wanted.options) {
+    const name = fold(option.name);
+    if (name.length < 3) continue;
+    const list = narrow(all.filter(c => roleFits(c, option.role) && c.names.some(n => beginsWith(n, name))));
+    begins = begins || list.length > 0;
+    if (list.length !== 1) continue;
+    const c = list[0], rests = c.names.filter(n => beginsWith(n, name)).map(n => n.slice(name.length));
+    if ((TIMED_ROLES.has(c.role) && rests.every(isAside)) || (c.role === 'tab' && rests.every(t => /^\s*\(?\d{1,5}\)?$/.test(t))) ||
+        (CHOICE_ROLES.has(c.role) && hasOwnLine(c.el, name, c.names.find(n => beginsWith(n, name))))) return answer(list, true);
+  }
   // main is the whole page where it has none.
   if (area === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
   // Words on the page that belong to no control: the smallest element showing exactly them can still be pointed at.
-  if (!options.field) {
+  if (!options.field && !options.part && !wanted.pattern) {
     const name = fold(wanted.options[0].name);
     const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
     const texts = [];
+    let isPart = false;
+    // Words in something that acts count only when they are all it says (Cancel isn't "Cancel 09:00" with the time in bold);
+    // the first line of a link or a choice does when nothing else has the name. Null: they don't count.
+    const standing = (el, text) => {
+      const acts = closestIn(text.assignedSlot || el, ACTS);
+      if (!acts) return 'whole';
+      const known = all.find(c => c.el === acts || (acts.control && c.el === acts.control));
+      // (All it shows counts too where the page gives it another name for screen readers.)
+      const says = !known ? textOf(acts) : acts.hasAttribute('aria-label') ? known.names.concat(textOf(acts)) : known.names;
+      if (says.some(t => cut ? t.startsWith(name) : fold(t) === name)) return 'whole';
+      return !cut && known && Element.prototype.matches.call(acts, LINED) && known.names.some(n => hasOwnLine(known.el, name, n)) ? 'part' : null;
+    };
+    const lines = (el) => (el.innerText || '').split('\n').map(fold);
     // text "…" is how find writes them. Its words may stand in several parts of one line (Pipeline review, then 10:00).
     const isText = !wanted.options[0].role || wanted.options[0].role === 'text';
     const cut = isCut(wanted.options[0].name);
-    const says = (el) => textOf(el).some(t => cut ? t.startsWith(name) : fold(t) === name);
+    const says = (el) => textOf(el).some(t => cut ? t.startsWith(name) : t.length <= name.length + 40 && fold(t) === name);
     for (let n = walker.nextNode(); isText && n && texts.length < 40; n = walker.nextNode()) {
       const own = fold(n.nodeValue || '');
       if (!own || !(cut ? own.startsWith(name) || name.startsWith(own) : name.startsWith(own))) continue;
@@ -2071,10 +2219,26 @@ function locateOnce(query, options) {
       for (let up = 0; el && own !== name && !says(el); up++, el = el.parentElement) {
         if (el === root || up === 4 || textOf(el)[0].length > name.length + 40) { el = null; break; }
       }
-      if (el && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
+      // In something that can be pressed, a line with more in it is another text: Cancel, then 09:00 in bold.
+      if (el && pressable(el) && !says(el) && !(own === name && lines(el).includes(name))) continue;
+      const stands = el && isElementVisible(el) && !texts.some(t => t.el === el) ? standing(el, n) : null;
+      if (!stands || (stands === 'part' && options.strict)) continue;
+      isPart = isPart || stands === 'part';
+      texts.push({ el, role: 'text', names: [name] });
     }
     const found = isText ? narrow(texts) : [];
-    if (found.length) return answer(found);
+    if (found.length) return answer(found, isPart);
+    // One word may be all a plain element that acts says (Cancel 09:00): only longer names go without their time.
+    if (isText && !options.strict && !begins && name.includes(' ')) {
+      const longer = [];
+      const again = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
+      for (let n = again.nextNode(); n && longer.length < 2; n = again.nextNode()) {
+        const own = fold(n.nodeValue || ''), el = n.parentElement;
+        if (el && beginsWith(own, name) && isElementVisible(el) && !pressable(el) && !longer.some(t => t.el === el)) longer.push({ el, role: 'text', names: [own] });
+      }
+      const one = narrow(longer);
+      if (longer.length === 1 && one.length === 1 && isAside(longer[0].names[0].slice(name.length))) return answer(one, true);
+    }
   }
   // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
   const names = wanted.options.map(o => fold(o.name)).filter(Boolean);
@@ -2258,9 +2422,9 @@ function inspect(ref) {
   if (el === D.activeElement(document)) states.push('focused');
   lines.push('cursor=' + style.cursor + ' display=' + style.display + ' visibility=' + style.visibility + (states.length ? ' ' + states.join(' ') : ''));
   const secret = isSecretField(el);
-  if ('value' in el && typeof el.value === 'string') lines.push(secret ? 'value=(hidden, ' + el.value.length + ' chars)' : 'value=' + quote(el.value, 200));
+  if ('value' in el && typeof el.value === 'string') lines.push(secret ? 'value=(hidden, ' + el.value.length + ' chars)' : 'value=' + quote(el.value, FULL_VALUE_CAP));
   const text = normalizeWhiteSpace(el.innerText || '');
-  if (text) lines.push(secret ? 'text=(hidden, ' + text.length + ' chars)' : 'text=' + quote(text, 200));
+  if (text) lines.push(secret ? 'text=(hidden, ' + text.length + ' chars)' : 'text=' + quote(text, el.isContentEditable ? FULL_VALUE_CAP : 200));
   return lines.join('\n');
 }
 
@@ -2314,6 +2478,7 @@ async function hello() {
 }
 
 const api = Object.freeze({
+  count,
   version: 1,
   get frameId() { return stub ? stub.frameId : frameId; },
   get armed() { return armed; },

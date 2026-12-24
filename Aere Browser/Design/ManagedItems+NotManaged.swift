@@ -22,6 +22,8 @@ nonisolated extension ManagedItems {
         .init(source: .row("ProjectMovableToolRowView"), reason: "An agent’s own server in the “Add a tool” card, to move into the project. The server itself is the agent’s (Agent's MCP server)."),
         .init(source: .row("SettingsRowView"), reason: "A line of Settings: a setting with its switch, menu or button."),
         .init(source: .row("ProjectModelsView.Row"), reason: "A setting of the project: the coordinator’s model or the threads’, changed from its button’s menu."),
+        .init(source: .row("RemoteFolderRow"), reason: "A folder on another machine, to work in. The folder is that machine’s own."),
+        .init(source: .row("RemotePlaceTile"), reason: "A choice of the New project sheet: which machine. The machine has its own entry (Another Mac)."),
         .init(source: .row("AgentPaneRowView"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneUserRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneAgentRow"), reason: "A part of a chat’s transcript. It goes with the chat."),

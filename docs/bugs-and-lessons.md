@@ -6476,6 +6476,43 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
 - **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
 
+### 2383. A long text field was cut, whatever the agent asked for (2026-12-23)
+- **Area:** Agent driver, command line
+- **Symptom:** A brief of 200 characters came back with 120. `read t61 full` and `inspect` cut it too, and `read main text` was answered with "Nothing on the page is called main text". Three calls for one field, in both benchmark tries of that task.
+- **Root Cause:** One length for every value in every read, and the mode word was only understood without anything before it: behind a ref it was dropped without a word.
+- **Files / Symbols:** `valueCap` in `AgentSnapshotScript.swift`, `AgentBridgeCLI.parse`.
+- **Fix / Mitigation:** A field read by itself has all of its text, a full read and `inspect` up to 2,000 characters, editors 400 elsewhere. The mode word works behind a ref or a part of the page. `find` looks in the whole text.
+- **Verification:** `testALongFieldIsReadInFull`, `testNewerActionsAndOptions`.
+- **Lesson:** An argument that isn't used has to be an error or do what it says.
+
+### 2384. A script ran in the tab the agent had left (2026-12-23)
+- **Area:** Agent sessions
+- **Symptom:** An agent opened a CSV in a second tab, went back to the first by its id, and its next script, without an id, ran on the CSV: "Nothing on the page is called tab Kanban". A ref from the first tab could also have hit another control that had the same number in the second.
+- **Root Cause:** A call without a tab went to the newest tab. Every tab counted its refs from 1.
+- **Files / Symbols:** `AgentSession.defaultTab`, `AgentDriver.refFloor(of:)`, `AgentDriver+Naming.swift`.
+- **Fix / Mitigation:** It goes to the tab used or opened last. A session's tabs share one count, a ref used on the wrong tab says which one it is from, and a name that isn't found says where it was looked for.
+- **Verification:** `testACallWithoutATabGoesWhereTheAgentWorksNow`, `testRefsBelongToTheirTab`.
+- **Lesson:** A default has to be what the caller did last, and an error has to say what it looked at.
+
+### 2385. A tab kept the last page's title when a file has none (2026-12-23)
+- **Area:** Web engine, tab titles
+- **Symptom:** After a page, a JSON or CSV address in the same tab was still called like the page, in the sidebar and in what agents read.
+- **Root Cause:** WebKit gives the next address before the page is there, so when the untitled page arrived the address hadn't changed, and the title was kept as for a reload.
+- **Files / Symbols:** `syncState` in `WebKitTab.swift`.
+- **Fix / Mitigation:** The tab remembers which page its title is from; once another page has loaded without one, it has none. While it loads the old title stays, so nothing flickers.
+- **Second part (2026-12-24, found in the play-test):** The second page of a new tab still kept the first one's name. "Can go back" turns on there while the list is already at the new page and WebKit still gives the old title, so the title was noted for the wrong page. The title a loading tab had before isn't noted any more. The first test went to a `#` address before the file, which turned "can go back" on early and hid it.
+- **Verification:** `testAPageWithoutATitleDoesNotKeepTheLastOne`, `testTheSecondPageOfATabWithoutATitleDoesNotKeepTheFirstOnes`.
+- **Lesson:** Keep a value together with what it is about, not with the state it was seen in.
+
+### 2386. A name could press a longer-named button (2026-12-23)
+- **Area:** Agent driver, names
+- **Symptom:** `click Cancel` pressed "Cancel **09:00**" when the time was in bold, and `click Delete in main` pressed a Delete beside a table that had a row called main. Found in review, not reported.
+- **Root Cause:** Words that belong to no control may be pointed at, and the search for them took any one piece of text without looking at what it is a piece of. For the words after `in`, a list next to a button counted as the button's place when one of its rows had the words.
+- **Files / Symbols:** `locateOnce`, `homeFor`, `closestIn` in `AgentSnapshotScript.swift`.
+- **Fix / Mitigation:** Text inside something that acts counts only when it is the whole name, or the first line of a link or a choice. A row's words don't stand for what is outside the row.
+- **Verification:** `testAPartOfALabelIsNotTheThing`, `testShorterNamesAndPartsOfThePage`.
+- **Lesson:** Every way a name is looked up needs the same rule. The strict one was in place for controls, and the fallback behind it had none.
+
 ### 2390. A late answer could have met another question of the same agent (2026-12-23)
 - **Area:** Agents' questions, Your Machines
 - **Symptom:** None seen; found while planning the iPhone app. A question's id was `perm-1`, `perm-2` … and began again with every start of the agent.
@@ -6492,7 +6529,29 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The same machine with the same key may answer again; the channel is opened in the next round of the event loop. Lesson: a fake pipe finds neither, only a real server that changes keys early (`RekeyLimit`).
 - **Verification:** `phone/SSHTest/run.sh` with a change of keys every megabyte.
 
-### 2392. A small change in a long file couldn't be allowed from another device (2026-12-24)
+### 2392. On Linux a program that had ended was waited for without end (2026-12-24)
+- **Area:** Linux host, starting programs
+- **Symptom:** With `eval "$(ssh-agent -s)"` in a start-up file Aere on a Linux machine found no agents, and nothing written to it was answered. Of six threads started together one now and then stayed on "Starting…".
+- **Root Cause:** Foundation's `Process` on Linux learns of the end through a socket that the child gets a copy of, and so does everything the child leaves running or that is started meanwhile. `waitUntilExit` returns when the last of them is gone, also after a timeout. A second trap beside it: after `dispatchMain()` the main actor runs on Dispatch's threads, which have nearly every signal blocked, and a child started there keeps that, so SIGTERM did nothing.
+- **Files / Symbols:** `aere_spawn` in `linux/Sources/CAereLinux`, `HostRun.runNow`, `AgentChatProcess.start`.
+- **Fix / Mitigation:** Programs are started with fork and exec in C: every other file closed, no signal blocked, an own process group. Aere waits for that one program, takes the output that is there, and ends the group after the time limit.
+- **Verification:** `HostSafetyTests.testAStartUpFileThatLeavesAProgramRunning`, `.testAStartUpFileThatNeverEndsHoldsNothingUpForLong`, `.testAnAgentStartsWithNoSignalBlockedAndNoFileOfAeres`, `.testSixThreadsStartedTogetherAllWork`.
+
+### 2393. Six digits both Macs show could be tried out unseen (2026-12-24)
+- **Symptom:** None seen; found by reading. A machine between two Macs that are being connected could make both show the same six digits.
+- **Root Cause:** The Mac that asks sends a hash first and shows its random bytes last, so it knows the digits before the host asks its person. It could leave there and begin again, about a million times in minutes on a fast network, until the digits were the ones the first Mac showed. All limits counted questions to the person, and an abandoned handshake was none.
+- **Files / Symbols:** `RemoteHost.mayTry`, `RemoteHost.proved`, `RemoteHostConnection.receive`.
+- **Fix / Mitigation:** What counts is the moment the host gives its random bytes to a Mac it doesn't know: five in five minutes, over all lines and keys (first ten, but someone who begins with both Macs has the product of both counts: found in review). One that wasn't counted is never asked about. With short codes the limit belongs where a guess can be checked, not where somebody notices it.
+- **Verification:** `AgentPaneE2ETests.testTheNumberCantBeTriedOut`, `.testAMacThatIsRemovedWithTheNumberInHandIsNotAskedAbout`.
+
+### 2394. A Mac would have stopped answering after 64 connections (2026-12-24)
+- **Symptom:** None seen; found by reading. After some minutes with the Your Machines page open elsewhere, a Mac would answer nobody until Aere was opened again.
+- **Root Cause:** `NWListener.newConnectionLimit` isn't how many connections there may be at once. It counts down with each one that comes in, and at zero the listener takes no more.
+- **Files / Symbols:** `RemoteDirectCenter.listener`, `RemoteDirectCenter.take`.
+- **Fix / Mitigation:** No limit there. `take` keeps at most 32 lines of machines that haven't said who they are, and for one more another goes, a silent one first. Each may ask eight things.
+- **Verification:** `RemoteConnectUnitTests.testItGoesOnListeningAfterManyConnections`, `AgentPaneE2ETests.testSilentLinesKeepNobodyOut`, `.testAStrangerMayAskOnlySoMuch`.
+
+### 2395. A small change in a long file couldn't be allowed from another device (2026-12-24)
 - **Area:** Agents' questions, iPhone app
 - **Symptom:** An agent wanted to change one line of a long file. The iPhone said that part of it is missing and offered no Allow.
 - **Root Cause:** ACP sends the whole file before and after. Aere kept the first 16 K characters of both, so a change further down wasn't in what it kept, in its own chat either.

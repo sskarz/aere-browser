@@ -388,20 +388,17 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
 
     // MARK: Layout
 
-    /// Room in the card's frame round the sheet for its shadow; the pointer passes through it.
-    static let margins = NSEdgeInsets(top: 8, left: 10, bottom: 14, right: 10)
     private static let logoSide: CGFloat = 17
     private static let pad: CGFloat = 14
     private static let headerHeight: CGFloat = 28
     private static let footerHeight: CGFloat = 34
     private static let peekStep: CGFloat = 7
     private static let peekInset: CGFloat = 14
-    private static let radius: CGFloat = 18
 
     /// The sheets behind it: questions of the form still to come (at most two show).
     var sheetsBehind: Int { question.position.map { min(2, max(0, $0.count - $0.index - 1)) } ?? 0 }
 
-    private var sheetRect: NSRect {
+    override var sheetRect: NSRect {
         let top = Self.margins.top + CGFloat(sheetsBehind) * Self.peekStep
         return NSRect(x: Self.margins.left, y: top, width: max(1, bounds.width - Self.margins.left - Self.margins.right),
                       height: max(1, bounds.height - top - Self.margins.bottom))
@@ -459,7 +456,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         x -= skip.width + 8
         stopButton.isHidden = !standsForBox
         let side = AgentPaneRoundButton.side
-        stopButton.frame = NSRect(x: left - 2, y: footerY + 2, width: side, height: side)
+        stopButton.frame = NSRect(x: left - 2, y: footerY + 1, width: side, height: side)
         let hintX = standsForBox ? left + side + 6 : left
         let room = x - hintX
         let hint = hints.first { ceil(($0 as NSString).size(withAttributes: [.font: hintLabel.font as Any]).width) + 6 <= room }
@@ -489,9 +486,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         topicLabel.frame = NSRect(x: topicX, y: y + 6, width: max(0, end - topicX), height: 17)
     }
 
-    /// The margins belong to what is under them.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let superview, sheetRect.contains(convert(point, from: superview)) else { return nil }
         // Its plain words are the card itself, so dragging on them never moves the window.
         let hit = super.hitTest(point)
         return [logo, askerLabel, topicLabel, positionLabel, hintLabel].contains { $0 === hit } ? self : hit
@@ -502,28 +497,16 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "aere.agentPane.permissionCard")
         let sheet = sheetRect
-        // A soft shadow, picked for this card against the theme's rule. Light mode's ink in dark mode too: a shadow is
-        // never chalk.
-        let ink = AereTheme.Swatch.ink.resolved(dark: false)
-        let shape = CGPath(roundedRect: sheet, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
-        for (drop, blur, alpha) in [(CGFloat(1), CGFloat(3), dark ? CGFloat(0.4) : 0.1), (5, 12, dark ? 0.6 : 0.2)] {
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -drop), blur: blur, color: ink.withAlphaComponent(alpha).cgColor)
-            ctx.addPath(shape)
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.restoreGState()
-        }
+        drawShadow(ctx, dark: dark)
         // The questions still to come, the furthest first; the sheet covers all but their tops.
         for step in stride(from: sheetsBehind, to: 0, by: -1) {
             let behind = NSRect(x: sheet.minX + CGFloat(step) * Self.peekInset, y: sheet.minY - CGFloat(step) * Self.peekStep,
                                 width: max(1, sheet.width - 2 * CGFloat(step) * Self.peekInset), height: min(60, sheet.height))
-            ScribbleCardPainter.drawCard(ctx, rect: behind, seed: seed &+ step, dark: dark, radius: Self.radius - 2, offset: 0,
+            ScribbleCardPainter.drawCard(ctx, rect: behind, seed: Self.seed &+ step, dark: dark, radius: Self.radius - 2, offset: 0,
                                          lineWidth: 1.4, anchored: true)
         }
-        ScribbleCardPainter.drawCard(ctx, rect: sheet, seed: seed, dark: dark, radius: Self.radius, offset: 0, anchored: true)
+        ScribbleCardPainter.drawCard(ctx, rect: sheet, seed: Self.seed, dark: dark, radius: Self.radius, offset: 0, anchored: true)
     }
 
     // MARK: Motion

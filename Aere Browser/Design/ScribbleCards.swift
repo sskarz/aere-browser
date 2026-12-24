@@ -35,11 +35,21 @@ enum ScribbleCardPainter {
         ctx.strokePath()
     }
 
+    private static func underlinePath(under textFrame: CGRect, textWidth: CGFloat, seed: Int) -> CGPath {
+        let width = min(textFrame.width, textWidth + 6)
+        return ScribblePen.underline(in: CGRect(x: textFrame.minX - 2, y: textFrame.maxY - 1, width: width, height: 6), seed: seed).cgPath
+    }
+
+    /// The same underline as a layer, for one that writes itself.
+    static func underlineLayer(under textFrame: CGRect, textWidth: CGFloat, seed: Int, dark: Bool) -> CAShapeLayer {
+        let ink = ToastMotion.shapeLayer(stroke: AereTheme.Swatch.accent.cgColor(dark: dark))
+        ink.path = underlinePath(under: textFrame, textWidth: textWidth, seed: seed)
+        return ink
+    }
+
     /// The red marker underline under a title (the one accent per card).
     static func drawUnderline(_ ctx: CGContext, under textFrame: CGRect, textWidth: CGFloat, seed: Int, dark: Bool) {
-        let width = min(textFrame.width, textWidth + 6)
-        ctx.addPath(ScribblePen.underline(in: CGRect(x: textFrame.minX - 2, y: textFrame.maxY - 1, width: width, height: 6),
-                                          seed: seed).cgPath)
+        ctx.addPath(underlinePath(under: textFrame, textWidth: textWidth, seed: seed))
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.marker)
         ctx.setLineCap(.round)

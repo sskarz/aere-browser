@@ -480,7 +480,7 @@ public final class PhoneLink: Identifiable {
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
         // For Macs only.
-        case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
+        case .folders, .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): stop(.init(why))
         }
     }

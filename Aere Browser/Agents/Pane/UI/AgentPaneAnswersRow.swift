@@ -74,10 +74,12 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
     }
 
     @objc private func foldPressed() {
-        isFolded.toggle()
-        if isFolded { memory?.foldedAnswers.insert(entry.id) } else { memory?.foldedAnswers.remove(entry.id) }
-        apply()
-        onHeightChange?()
+        unfolding {
+            isFolded.toggle()
+            if isFolded { memory?.foldedAnswers.insert(entry.id) } else { memory?.foldedAnswers.remove(entry.id) }
+            apply()
+            onHeightChange?()
+        }
     }
 
     // MARK: Layout

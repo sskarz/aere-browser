@@ -21,6 +21,7 @@ final class RemoteWireUnitTests: XCTestCase {
             .port(stream: 3, .shut(problem: nil)), .port(stream: 3, .shut(problem: .nothingThere)),
             .offersBrowser(true), .browseWaits(id: "s", true), .browsed(id: "s", result: "{\"tabs\":[]}", error: nil, mayRead: true),
             .browsed(id: "s", result: nil, error: "{}", mayRead: false),
+            .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -562,6 +563,7 @@ final class RemoteSSHUnitTests: XCTestCase {
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", command]
             process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
             try process.run()
             let output = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()

@@ -50,8 +50,9 @@ chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new p
 
 ## In a narrow header
 
-The title comes first. A quiet status ("ready", "resting") gives way to the ring; while the agent works, its status stays
-and the ring drops its words (`AgentPaneView.usageFit`). The menu is as tall as its rows need, up to the pane's height.
+In a tab a long title is cut; the state and the ring stay whole. Beside a page the ring is on the second line, after the folder
+and the state, and drops its words when those need the room (`AgentPaneView.layOutTwoLineHeader`).
+The menu is as tall as its rows need, up to the pane's height.
 
 ## Code
 

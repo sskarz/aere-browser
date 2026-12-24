@@ -15,8 +15,9 @@
 //
 //  Both signatures and the six digits are made from everything said before them (`digest`), so a message changed on the way
 //  gives other digits. Each side fixes its random bytes before it knows the other's: the device by the hash, the host by
-//  answering it. So someone in between, who meets each Mac separately, can't try bytes until both show the same digits: they
-//  have one chance in a million each time the person is asked, and the host asks about one device at a time.
+//  answering it. So someone in between, who meets each Mac separately, can't choose bytes that make both show the same digits.
+//  But a device knows the digits from `challenge` on, before anybody is asked, and can leave and begin again: each `challenge` is
+//  one chance in a million. So whoever takes the host's side on an open network counts them (`RemoteHost.mayTry`), not the questions.
 //
 
 #if canImport(CryptoKit)
@@ -63,6 +64,10 @@ nonisolated public enum RemoteRefusal: String, Codable, Equatable, Sendable {
     case notForAgents
     /// The signature or the order of messages was wrong.
     case wrongProof
+    /// (Direct connection) It doesn't know the device, and its Your Machines page isn't open, so nobody is asked.
+    case notLooking
+    /// (Direct connection) Nobody answered the question there in time.
+    case unanswered
 }
 
 /// `aere devices allow`, between the helper and the Aere on the same Mac: who asks, what the person typed, what came of it.
@@ -111,6 +116,12 @@ nonisolated public struct RemoteIdentity: Sendable {
         Data((kind == .mac ? "aere-allowed \(device)" : "aere-allowed \(kind.rawValue) \(device)").utf8)
     }
 
+    /// "I am here", on the direct line with this `binding` and no other (`RemoteDirectWord.itsMe`).
+    public func presence(on binding: String) -> String { sign(Self.here(binding)) }
+    /// Whether the machine with the key `id` said so.
+    public static func isPresence(_ proof: String, of id: String, on binding: String) -> Bool { isSigned(here(binding), by: id, proof) }
+    private static func here(_ binding: String) -> Data { Data("aere-direct here \(binding)".utf8) }
+
     /// For the Keychain only.
     public var secret: Data { key.rawRepresentation }
 
@@ -128,9 +139,13 @@ nonisolated struct RemoteTranscriptDigest {
     private let bytes: Data
 
     /// `kind`: as the device said it. An Aere that speaks version 1 doesn't know of it, so it isn't in that one's.
-    init(version: Int, device: String, deviceName: String, deviceSealed: String, kind: String?, host: String, hostName: String, hostNonce: String) {
+    /// `binding`: of the direct line this is said on (`RemoteSecureLine.binding`); nil over SSH. Someone in between has another
+    /// one with each side.
+    init(version: Int, device: String, deviceName: String, deviceSealed: String, kind: String?, host: String, hostName: String, hostNonce: String,
+         binding: String? = nil) {
         var hash = SHA256()
-        for part in ["aere-attach", String(version), device, deviceName, deviceSealed, host, hostName, hostNonce] + (version >= 2 ? [kind ?? ""] : []) {
+        for part in ["aere-attach", String(version), device, deviceName, deviceSealed, host, hostName, hostNonce] + (version >= 2 ? [kind ?? ""] : [])
+            + (binding.map { ["direct", $0] } ?? []) {
             // Its length first: "ab" + "c" is not "a" + "bc".
             var length = UInt32(part.utf8.count).bigEndian
             withUnsafeBytes(of: &length) { hash.update(bufferPointer: $0) }
@@ -177,11 +192,13 @@ nonisolated public struct RemoteDeviceHandshake: Sendable {
     private let nonce = RemoteNonce.make()
     /// The host this machine was the last time. Nil: the first time.
     private let knownHost: String?
+    private let binding: String?
     private var host: (id: String, name: String)?
     private var code: String?
 
-    public init(identity: RemoteIdentity, name: String, kind: RemoteDeviceKind = .mac, knownHost: String?) {
+    public init(identity: RemoteIdentity, name: String, kind: RemoteDeviceKind = .mac, knownHost: String?, binding: String? = nil) {
         self.identity = identity
+        self.binding = binding
         self.kind = kind
         self.name = RemoteNames.cleaned(name)
         self.knownHost = knownHost
@@ -203,7 +220,7 @@ nonisolated public struct RemoteDeviceHandshake: Sendable {
             guard version >= oldest else { return .refused(.hostIsOlder) }
             guard version <= RemoteWire.version else { return .refused(.deviceIsOlder) }
             let digest = RemoteTranscriptDigest(version: version, device: identity.id, deviceName: name, deviceSealed: RemoteNonce.sealed(nonce),
-                                                kind: kind.rawValue, host: id, hostName: hostName, hostNonce: hostNonce)
+                                                kind: kind.rawValue, host: id, hostName: hostName, hostNonce: hostNonce, binding: binding)
             guard RemoteIdentity.isSigned(digest.signed(by: .host), by: id, signature) else { return .refused(.wrongProof) }
             if let knownHost, knownHost != id { return .otherHost(name: RemoteNames.cleaned(hostName)) }
             host = (id, RemoteNames.cleaned(hostName))
@@ -233,12 +250,14 @@ nonisolated public struct RemoteHostHandshake: Sendable {
 
     private let identity: RemoteIdentity
     private let name: String
+    private let binding: String?
     private let nonce = RemoteNonce.make()
     private var device: (id: String, name: String, kind: RemoteDeviceKind, sealed: String, digest: RemoteTranscriptDigest)?
     private var isDone = false
 
-    public init(identity: RemoteIdentity, name: String) {
+    public init(identity: RemoteIdentity, name: String, binding: String? = nil) {
         self.identity = identity
+        self.binding = binding
         self.name = RemoteNames.cleaned(name)
     }
 
@@ -251,7 +270,7 @@ nonisolated public struct RemoteHostHandshake: Sendable {
             else { return .refuse(.wrongProof) }
             let spoken = min(version, RemoteWire.version)
             let digest = RemoteTranscriptDigest(version: spoken, device: id, deviceName: deviceName, deviceSealed: sealed,
-                                                kind: kind, host: identity.id, hostName: name, hostNonce: nonce)
+                                                kind: kind, host: identity.id, hostName: name, hostNonce: nonce, binding: binding)
             device = (id, deviceName, RemoteDeviceKind(said: kind), sealed, digest)
             return .send(.challenge(version: spoken, host: identity.id, name: name, nonce: nonce,
                                     signature: identity.sign(digest.signed(by: .host))))

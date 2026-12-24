@@ -40,6 +40,10 @@ extension BrowserWindowController {
             return
         }
         let desk = projectDesk
+        desk.settling { showArtifact(artifact, version: version, on: desk) }
+    }
+
+    private func showArtifact(_ artifact: AereArtifact, version: Int?, on desk: ProjectDeskView) {
         let viewer = desk.showViewer()
         viewer.profileID = artifact.profileID
         viewer.onClose = { [weak self] in self?.closeArtifactViewer() }
@@ -48,7 +52,7 @@ extension BrowserWindowController {
             self?.openArtifactTab(id)
         }
         desk.layoutSubtreeIfNeeded()
-        viewer.show(id, version: version)
+        viewer.show(artifact.id, version: version)
         refreshProjectDesk()
     }
 
@@ -76,8 +80,10 @@ extension BrowserWindowController {
     func closeArtifactViewer() {
         guard let desk = projectDeskStorage, desk.viewer != nil else { return }
         let hadFocus = (window?.firstResponder as? NSView).map { $0.isDescendant(of: desk.viewer!) } ?? false
-        desk.closeViewer()
-        refreshProjectDesk()
+        desk.settling {
+            desk.closeViewer()
+            refreshProjectDesk()
+        }
         if hadFocus, hasAgentPaneController { agentPaneController.focusLastComposer() }
     }
 

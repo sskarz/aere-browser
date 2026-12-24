@@ -84,7 +84,8 @@ protocol AgentDriving: AnyObject {
     /// (2026-12-22) The ref of the one element called `name` ("Save", `button "Save"`, `"Edit" in "Order 1042"`), looked
     /// for only in frames whose origin is in `allowedFrameOrigins`, as something `use` can work with.
     /// Throws `.invalidArguments` saying what matches when it isn't exactly one, `.staleRef` when nothing does.
-    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef
+    /// `strict`: whole names only (a batch step looked up before the steps in front of it have run).
+    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?, strict: Bool) async throws -> AgentRef
     /// Runs `js` in the `aere-agent` world (never the page world); the result as JSON text.
     func run(_ tab: AgentTabID, js: String) async throws -> String
     /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] =
@@ -157,8 +158,12 @@ extension AgentDriving {
         try await batch(tab, steps: steps, allowedFrameOrigins: allowedFrameOrigins)
     }
 
-    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
+    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?, strict: Bool) async throws -> AgentRef {
         AgentRef(rawValue: name)  // a driver that can't look names up judges it as it is
+    }
+
+    func named(_ name: String, as use: AgentNameUse, in tab: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
+        try await named(name, as: use, in: tab, allowedFrameOrigins: allowedFrameOrigins, strict: false)
     }
 
     private static func unsupported(_ what: String) -> AgentError {

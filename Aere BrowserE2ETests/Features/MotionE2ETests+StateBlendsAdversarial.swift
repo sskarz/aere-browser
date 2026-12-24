@@ -106,7 +106,8 @@ extension MotionE2ETests {
         browser.closeTab(id: a.id)
         XCTAssertFalse(container.hasTabBlend, "nothing is left to fade over: the new page lands at once")
         XCTAssertEqual(opacity(container.incomingPageLayer), 1)
-        XCTAssertEqual(AereMotion.activeCount, 0)
+        // (Smooth transitions) The closed tab's row fades in the sidebar meanwhile; the page's blend is over.
+        XCTAssertEqual(AereMotion.active.count, 0)
         XCTAssertEqual(browser.selectedTab?.id, b.id)
         let released = await waitUntil(timeout: 5) { weakWeb == nil }
         XCTAssertTrue(released, "the closed tab's web view is not kept alive by the ghost")
@@ -528,7 +529,9 @@ extension MotionE2ETests {
                 let hit = content.hitTest(content.superview.map { content.convert(center, to: $0) } ?? center)
                 XCTAssertTrue(hit === row || hit?.isDescendant(of: row) == true, "row \(n): hit testing follows the model frame (\(String(describing: hit)))")
             }
-            XCTAssertLessThanOrEqual(AereMotion.activeCount, 1, "one row run at a time (\(n))")
+            XCTAssertLessThanOrEqual(AereMotion.active.count, 1, "one row run at a time (\(n))")
+            // (Smooth transitions) A closed tab's row fading, a Favorite or a card making room, and the page card: one of each.
+            XCTAssertLessThanOrEqual(AereMotion.choreographies.count, 3, "and nothing piles up (\(n))")
         }
         let before = frames(browser)
         AereMotion.finishAll()

@@ -655,6 +655,7 @@ final class AereAppController {
         AgentChatRemoval.finishAllForQuit()
         RemoteHost.shared.endAll(.quitting)
         RemoteMachines.shared.endAll()
+        RemoteDirectCenter.shared.closeAll()
         KeepWorking.shared.takeQuestionsBack()
         endAgentsForTermination()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
