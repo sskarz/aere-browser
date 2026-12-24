@@ -131,6 +131,31 @@ nonisolated enum ScribbleGlyph: String {
         return parts.joined(separator: " ")
     }
 
+    /// A folder with its tab. Returns the folder's body.
+    @discardableResult
+    private static func addFolder(to path: CGMutablePath, in r: CGRect, seed: Int) -> CGRect {
+        let w = r.width * 0.66, h = r.height * 0.46
+        let body = CGRect(x: r.midX - w / 2, y: r.midY - h / 2 + r.height * 0.06, width: w, height: h)
+        path.addPath(ScribblePen.roughRoundedRect(body, radius: 1.8, seed: seed, wobble: 0.3, outline: true).cgPath)
+        let tabTop = body.minY - r.height * 0.1
+        path.move(to: CGPoint(x: body.minX + 0.5, y: body.minY + 1))
+        path.addLine(to: CGPoint(x: body.minX + 0.5, y: tabTop))
+        path.addLine(to: CGPoint(x: body.minX + w * 0.36, y: tabTop))
+        path.addLine(to: CGPoint(x: body.minX + w * 0.46, y: body.minY))
+        return body
+    }
+
+    /// Four corner brackets around `box`, their arms `arm` long.
+    private static func addCornerBrackets(to path: CGMutablePath, around box: CGRect, arm: CGFloat, seed: Int) {
+        let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(box.minX, box.minY, 1, 1), (box.maxX, box.minY, -1, 1),
+                                                                (box.minX, box.maxY, 1, -1), (box.maxX, box.maxY, -1, -1)]
+        for (i, corner) in corners.enumerated() {
+            let p = CGPoint(x: corner.0, y: corner.1)
+            ScribblePen.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
+            ScribblePen.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
+        }
+    }
+
     /// The glyph's path inside `rect` (y-down).
     func path(in rect: CGRect, seed: Int) -> CGPath {
         let path = CGMutablePath()
@@ -207,14 +232,7 @@ nonisolated enum ScribbleGlyph: String {
             let slotY = box.minY + h * 0.32
             ScribblePen.stroke(path, CGPoint(x: box.midX - w * 0.16, y: slotY), CGPoint(x: box.midX + w * 0.16, y: slotY), seed: seed &+ 2, wobble: 0.2)
         case .folder:
-            let w = r.width * 0.66, h = r.height * 0.46
-            let body = CGRect(x: r.midX - w / 2, y: r.midY - h / 2 + r.height * 0.06, width: w, height: h)
-            path.addPath(ScribblePen.roughRoundedRect(body, radius: 1.8, seed: seed, wobble: 0.3, outline: true).cgPath)
-            let tabTop = body.minY - r.height * 0.1
-            path.move(to: CGPoint(x: body.minX + 0.5, y: body.minY + 1))
-            path.addLine(to: CGPoint(x: body.minX + 0.5, y: tabTop))
-            path.addLine(to: CGPoint(x: body.minX + w * 0.36, y: tabTop))
-            path.addLine(to: CGPoint(x: body.minX + w * 0.46, y: body.minY))
+            Self.addFolder(to: path, in: r, seed: seed)
         case .sparkle:
             func star(_ center: CGPoint, _ radius: CGFloat, _ k: Int) {
                 let tips = [CGPoint(x: center.x, y: center.y - radius), CGPoint(x: center.x + radius, y: center.y),
@@ -249,14 +267,8 @@ nonisolated enum ScribbleGlyph: String {
                                                              y: center.y + (tips[i].y + next.y - 2 * center.y) * 0.16))
             }
         case .feed:
-            let w = r.width * 0.66, h = r.height * 0.46
-            let body = CGRect(x: r.midX - w / 2, y: r.midY - h / 2 + r.height * 0.06, width: w, height: h)
-            path.addPath(ScribblePen.roughRoundedRect(body, radius: 1.8, seed: seed, wobble: 0.3, outline: true).cgPath)
-            let tabTop = body.minY - r.height * 0.1
-            path.move(to: CGPoint(x: body.minX + 0.5, y: body.minY + 1))
-            path.addLine(to: CGPoint(x: body.minX + 0.5, y: tabTop))
-            path.addLine(to: CGPoint(x: body.minX + w * 0.36, y: tabTop))
-            path.addLine(to: CGPoint(x: body.minX + w * 0.46, y: body.minY))
+            let body = Self.addFolder(to: path, in: r, seed: seed)
+            let w = body.width, h = body.height
             // A wave running through the folder: items arriving.
             var wave: [CGPoint] = []
             for i in 0...14 {
@@ -582,14 +594,7 @@ nonisolated enum ScribbleGlyph: String {
             // Four corner brackets around a small dot (what's on screen now).
             let s = min(r.width, r.height)
             let box = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.28, width: s * 0.68, height: s * 0.56)
-            let arm = s * 0.16
-            let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(box.minX, box.minY, 1, 1), (box.maxX, box.minY, -1, 1),
-                                                                    (box.minX, box.maxY, 1, -1), (box.maxX, box.maxY, -1, -1)]
-            for (i, corner) in corners.enumerated() {
-                let p = CGPoint(x: corner.0, y: corner.1)
-                ScribblePen.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
-                ScribblePen.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
-            }
+            Self.addCornerBrackets(to: path, around: box, arm: s * 0.16, seed: seed)
             let dot = s * 0.12
             path.addEllipse(in: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot))
         case .library:
@@ -636,14 +641,7 @@ nonisolated enum ScribbleGlyph: String {
             // Four corner brackets round a small circle (a capture's frame and its subject).
             let s = min(r.width, r.height)
             let box = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.3, width: s * 0.68, height: s * 0.6)
-            let arm = s * 0.15
-            let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(box.minX, box.minY, 1, 1), (box.maxX, box.minY, -1, 1),
-                                                                    (box.minX, box.maxY, 1, -1), (box.maxX, box.maxY, -1, -1)]
-            for (i, corner) in corners.enumerated() {
-                let p = CGPoint(x: corner.0, y: corner.1)
-                ScribblePen.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
-                ScribblePen.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
-            }
+            Self.addCornerBrackets(to: path, around: box, arm: s * 0.15, seed: seed)
             let radius = s * 0.13
             var points: [CGPoint] = []
             for i in 0...24 {

@@ -149,7 +149,7 @@ extension AgentSettingsE2ETests {
             XCTAssertNotNil(AgentAccountCatalog.problem(withKey: "sk-ant-0123456789\u{00e9}abcdef", for: .anthropic))
             XCTAssertNil(AgentAccountCatalog.problem(withKey: "  sk-ant-0123456789abcdef \n", for: .anthropic))
             XCTAssertNil(AgentAccountCatalog.problem(withKey: "AIzaFakeGeminiKey0123456789", for: .gemini))
-            XCTAssertEqual(AgentAccountCatalog.masked(hint: AgentAccountCatalog.hint(forKey: "sk-ant-0123456789abcdef")), "••••cdef")
+            XCTAssertEqual(AgentAccountCatalog.hint(forKey: "sk-ant-0123456789abcdef"), "cdef")
             XCTAssertEqual(AgentAccountCatalog.normalizedLocalURL(" http://127.0.0.1:11434/ ")?.absoluteString, "http://127.0.0.1:11434")
             XCTAssertEqual(AgentAccountCatalog.normalizedLocalURL("https://models.lan/v1/")?.absoluteString, "https://models.lan/v1")
             for bad in ["", "ftp://x", "file:///etc/passwd", "http://", "http://user:pw@host", "http://h/x?token=1", "javascript:alert(1)", "localhost:11434"] {

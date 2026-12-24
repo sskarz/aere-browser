@@ -24,7 +24,7 @@ On-device only (Apple's model through the M16a foundation, nothing leaves the Ma
 - Cancelled by Stop, closing the card or the bar, a navigation, a tab change or a closing window.
 
 ## Keys, flags, ids
-`BrowserShortcut.summarisePage` (⌥⌘S; `ShortcutBindings` id `summarisePage`), `AppCommand.summarisePage`. Test counters on `BrowserWindowController.pageAI`: `summaryRuns`, `summaryCacheHits`, `summariesCancelled`, `asksCancelled`, `refusedSummariseRequests`; `AskSession.lastContextTurns`, `lastUsedRetrieval`, `contextResets`, `lastResult`, `lastRaw`, `lastHighlight`. No new defaults keys and no launch flags.
+`BrowserShortcut.summarisePage` (⌥⌘S; `ShortcutBindings` id `summarisePage`), `AppCommand.summarisePage`. Test counters on `BrowserWindowController.pageAI`: `summaryRuns`, `summaryCacheHits`, `summariesCancelled`; `AskSession.lastContextTurns`, `lastUsedRetrieval`, `contextResets`, `lastResult`, `lastRaw`, `lastHighlight`. No new defaults keys and no launch flags.
 
 ## Real-model timings (this Mac, `RealPageAIE2ETests`, 3 runs)
 | Case | Result |

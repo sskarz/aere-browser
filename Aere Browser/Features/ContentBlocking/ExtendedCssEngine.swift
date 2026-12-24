@@ -354,17 +354,7 @@ nonisolated enum ExtendedCssEngine {
           'use strict';
           const rules = \(payloadJSON);
           const currentHost = (location.hostname || '').toLowerCase();
-          const hostMatches = (d) => {
-            if (!d) return false;
-            if (d.startsWith('/') && d.endsWith('/') && d.length > 2) {
-              try { return new RegExp(d.slice(1, -1), 'i').test(currentHost); } catch (e) { return false; }
-            }
-            if (d.endsWith('.*')) {
-              const prefix = d.slice(0, -1);
-              return currentHost === prefix.slice(0, -1) || currentHost.startsWith(prefix) || currentHost.includes('.' + prefix);
-            }
-            return currentHost === d || currentHost.endsWith('.' + d);
-          };
+        \(ScriptletCatalog.hostMatchesJS)
           const matchesRule = (r) => {
             for (let i = 0; i < r.restricted.length; i++) {
               if (hostMatches(r.restricted[i])) return false;

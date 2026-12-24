@@ -676,12 +676,11 @@ nonisolated enum FilterListConverter {
         )
     }
 
-    /// The JSON list for a shard plus an optional trailing rule.
-    static func source(_ rules: [String], trailer: String?) -> String {
+    /// The JSON list for a shard.
+    static func source(_ rules: [String]) -> String {
         var text = "["
-        text.reserveCapacity(rules.reduce(2) { $0 + $1.utf8.count + 1 } + (trailer?.utf8.count ?? 0))
+        text.reserveCapacity(rules.reduce(2) { $0 + $1.utf8.count + 1 })
         text += rules.joined(separator: ",")
-        if let trailer { text += (rules.isEmpty ? "" : ",") + trailer }
         text += "]"
         return text
     }

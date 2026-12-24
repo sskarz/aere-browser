@@ -86,8 +86,6 @@ final class AgentsConnectSection: AgentsSectionView {
     let refreshButton: ScribbleNSButton
     /// (Agents redesign PR 1) How many services "Your own keys" holds, for OpenCode's line (nil: not read yet).
     var openCodeServices: Int? { didSet { if openCodeServices != oldValue { render() } } }
-    /// Agents this page connected by itself (tests).
-    private(set) var autoConnectCount = 0
     let unavailableLabel = ScribbleLabels.body("Connecting agents isn't available in this build.", size: 12, swatch: .settingsInkSecondary)
     let messageLabel = AgentsLayout.valueLabel()
     let noteLabel = ScribbleLabels.body("Connect sets Aere up inside the agent and teaches it how to browse. "
@@ -112,9 +110,8 @@ final class AgentsConnectSection: AgentsSectionView {
     /// Agents whose missing skill was already installed (or tried) by this page: tried once per launch.
     private var autoSkillTried: Set<AgentConnectTarget> = []
     private var hasConnector: Bool { AgentServices.shared.connectors != nil }
-    /// Counts of the calls made (tests).
+    /// Count of the calls made (tests).
     private(set) var applyCount = 0
-    private(set) var autoSkillCount = 0
 
     init() {
         refreshButton = ScribbleNSButton.flat("Check again", identifier: "aere.settings.agents.detectRefresh", target: nil, action: nil)
@@ -266,7 +263,6 @@ final class AgentsConnectSection: AgentsSectionView {
             guard agentsOn, AgentServices.shared.connectors === connectors, !AgentConnectFlow.disconnected.contains(target) else { continue }
             let present = await connectors.hasSkill(for: target)
             guard !present else { continue }
-            autoSkillCount += 1
             do {
                 _ = try await connectors.installSkill(for: target)
             } catch {
@@ -307,15 +303,12 @@ final class AgentsConnectSection: AgentsSectionView {
         // agent being connected was the go-ahead). The Set up button stays for a retry after a failure.
         for agent in AereAgent.allCases where needed.contains(agent) && !Self.autoChatSetupTried.contains(agent) {
             guard working == nil else { break }
-            autoChatSetupCount += 1
             startChatSetup(agent)
         }
     }
 
     /// Connected agents whose chat setup this launch already started by itself (tried once per launch).
     private static var autoChatSetupTried: Set<AereAgent> = []
-    /// How many setups this page started by itself (tests).
-    private(set) var autoChatSetupCount = 0
     static func resetAutoChatSetupForTests() { autoChatSetupTried = [] }
 
     /// Runs `agent`'s setup (its missing chat part, or the agent itself when it isn't on this Mac) with its progress in
@@ -539,7 +532,6 @@ final class AgentsConnectSection: AgentsSectionView {
             AereAgent(target: target).map { listing($0).isHere } ?? false
         }), let agent = AereAgent(target: next) else { return }
         AgentConnectFlow.autoTried.insert(next)
-        autoConnectCount += 1
         connect(agent, automatically: true) { [weak self] in self?.connectFoundAgents() }
     }
 

@@ -2245,7 +2245,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **What happened (M15b QA).** About four of these lines were logged per relaunch in the E2E logs. `WebContentServices.rebuildBlocking` prepares rule JSON off the main actor and then compiles into `WKContentRuleListStore(url: <storage root>/ContentRules)`. When a session was torn down mid-rebuild, the `/tmp/aere-uitest-<uuid>/` storage root was already deleted by the time the compile ran, and WebKit couldn't create its temporary file there.
 - **Fix.**
   - `ContentBlocker.shutDown()` (called first in `WebContentServices.shutDown()`) sets `isShutDown`.
-  - `list(source:hash:)` and `filterShard` throw `CancellationError` once it is set (counted in `compilesSkippedAfterShutDown`).
+  - `list(source:hash:)` and `filterShard` throw `CancellationError` once it is set.
   - The rebuild loop checks `isShutDown` after its detached prepare.
   - The AdversarialM15b runs now log 0 of these lines. The full suite logs 14 over 402 tests: 4 from `testReadOnlyFolderStillLaunches` (read-only storage, expected), and single lines in 9 other tests, most likely compiles already inside WebKit when teardown began (they can't be cancelled from outside).
 - **Lesson:** async work that writes under a folder must check that its owner is still alive after every suspension point, not only when it starts.
@@ -3903,7 +3903,7 @@ Details: `docs/features/overnight-perf-core.md` (#1000–#1019), `overnight-perf
   is fetched and the file overwritten; an undecodable file seen by a lookup counts as a disk miss.
 - **#1008** `ContentBlocker.list()` and `filterShard()` checked `isShutDown` only before suspending, so a `shutDown()`
   landing in that suspension still compiled into a folder about to be deleted (the #348 symptom). Fix: check again after
-  those awaits (throws `CancellationError`, counted in `compilesSkippedAfterShutDown`). A shutdown flag checked only
+  those awaits (throws `CancellationError`). A shutdown flag checked only
   before an await doesn't cover the work after it.
 - **#1009** A pending prompt is answered exactly once with "no" on close, crash, commit and new address; the commit
   cancel list is permission, notification permission and form resubmission only (a JS dialog survives a commit), and a

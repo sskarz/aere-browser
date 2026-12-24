@@ -20,13 +20,6 @@ import AppKit
 import Foundation
 import WebKit
 
-/// A session that wants to know about tabs a page opened (pop-ups / `target=_blank`). Sessions may adopt it; safety
-/// calls it through `as?` so the contract file stays as it is.
-@MainActor
-protocol AgentSessionChildTabTracking: AnyObject {
-    func sessionDidOpenChildTab(_ child: WebKitTab, from parent: WebKitTab)
-}
-
 @MainActor
 final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEditing, AgentAuditReading {
     // MARK: Entry points
@@ -779,7 +772,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         // or key in it, `AgentSessionManager.userDidInput`).
         let byPerson = personOpenedPopups.remove(parent.id) != nil && isPersonBrowsing(parent)
         if child.state.agentControl?.personHasControl != byPerson { child.state.agentControl?.personHasControl = byPerson }
-        (context as? AgentSessionChildTabTracking)?.sessionDidOpenChildTab(child, from: parent)
+        (context as? AgentSession)?.sessionDidOpenChildTab(child, from: parent)
         strict.attach(child, session: context.id)
     }
 }

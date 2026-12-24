@@ -12,7 +12,7 @@
 
 import AppKit
 
-final class LiveFolderCard: OverlayCardView {
+final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
     let urlBox: ScribbleFieldBox
     let hintLabel = ScribbleLabels.body("An RSS or Atom address. New items appear as rows, newest first.", size: 11.5,
                                         swatch: .inkSecondary)
@@ -91,12 +91,6 @@ final class LiveFolderCard: OverlayCardView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func showError(_ message: String) {
-        errorLabel.stringValue = message
-        errorLabel.isHidden = false
-        needsLayout = true
-    }
 
     @objc private func createClicked() {
         let address = urlBox.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)

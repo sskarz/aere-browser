@@ -104,13 +104,6 @@ extension AgentBridgeE2ETests {
         let tab = try await realAgentTab()
         func saved() -> [String] { fixtureServer.recordedRequests.filter { $0.path == RealAgentPages.stepsSaved }.map(\.query) }
 
-        // The schema says what a step is.
-        // (2026-12-17) batch is no longer listed (browser_script took its place) but still answers: its own definition.
-        let batchTool = try XCTUnwrap(AgentMCPTools.definitions([.batch]).first)
-        XCTAssertTrue((batchTool["description"] as? String ?? "").contains(#"{"tool":"click","ref":"b7"}"#))
-        let items = (((batchTool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])?["steps"] as? [String: Any])?["items"] as? [String: Any]
-        XCTAssertEqual(items?["required"] as? [String], ["tool"])
-
         // A bad step refuses the whole batch with its number and the shape, before anything runs.
         let unknown = await client.request("tools/call", ["name": "batch", "arguments": ["steps": [
             ["tool": "type", "ref": first, "text": "Nope"], ["tool": "fill", "bogus": 1]]]])

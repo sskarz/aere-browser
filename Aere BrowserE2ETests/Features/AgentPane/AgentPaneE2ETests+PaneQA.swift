@@ -233,7 +233,6 @@ extension AgentPaneE2ETests {
     func testQAChipsNeverLeakAndAHungPageDoesNotLockTheComposer() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()
-        AgentPaneContext.readDeadline = 1.0
         // Addresses: user name, password and fragment never go; other tabs and history lose their query too.
         XCTAssertEqual(AgentPaneContext.cleaned(URL(string: "https://bob:hunter2@bank.example/acct?id=7#token=abc"), dropQuery: false),
                        "https://bank.example/acct?id=7")
@@ -263,7 +262,7 @@ extension AgentPaneE2ETests {
         }
         XCTAssertTrue(typed, "typed into the shadow field by real keys")
         _ = try await evaluateJavaScript("document.execCommand('selectAll'); 0", in: shadowWeb)
-        let shadowSelection = await AgentPaneContext.selection(in: try XCTUnwrap(shadow as? WebKitTab))
+        let shadowSelection = await AgentUserContext.selection(in: try XCTUnwrap(shadow as? WebKitTab))
         XCTAssertNil(shadowSelection, "a selection while the focus is in a shadow-root field is not read (#1742)")
 
         // A page that hangs (an endless script): a send never reads the page any more (the agent asks through its

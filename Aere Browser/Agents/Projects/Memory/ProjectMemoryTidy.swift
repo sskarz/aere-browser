@@ -606,17 +606,10 @@ enum ProjectMemoryTidy {
     /// Undo of the last tidy: the memory as it was before it (what the tidy made is kept as a snapshot too).
     static func undoLast(_ project: UUID) async -> String? {
         guard current?.project != project else { return "Wait until the tidy finishes." }
-        let folder = tidyFolder(project), memory = ProjectMemoryTool.folder(for: project)
         guard let snapshot = tallies[project]?.last?.snapshot else { return "There's no tidy to undo." }
-        let result = await Task.detached(priority: .userInitiated) { () -> String? in
-            do {
-                try ProjectMemoryTidyStore.putBack(snapshot, memory: memory, in: folder)
-            } catch {
-                return (error as? ProjectMemoryRefusal)?.text ?? error.localizedDescription
-            }
-            return nil
-        }.value
+        let result = await restore(snapshot, in: project)
         if result == nil {
+            let folder = tidyFolder(project)
             tallies[project] = await Task.detached(priority: .utility) {
                 ProjectMemoryTidyStore.updateTally(in: folder) { tally in
                     tally.last?.undone = true
@@ -636,8 +629,15 @@ enum ProjectMemoryTidy {
 
     static func putBack(_ name: String, in project: UUID) async -> String? {
         guard current?.project != project else { return "Wait until the tidy finishes." }
+        let result = await restore(name, in: project)
+        if result == nil { ProjectMemoryTool.changed(project) }
+        return result
+    }
+
+    /// Makes the kept set `name` the project's memory; nil when it worked, else why not.
+    private static func restore(_ name: String, in project: UUID) async -> String? {
         let folder = tidyFolder(project), memory = ProjectMemoryTool.folder(for: project)
-        let result = await Task.detached(priority: .userInitiated) { () -> String? in
+        return await Task.detached(priority: .userInitiated) { () -> String? in
             do {
                 try ProjectMemoryTidyStore.putBack(name, memory: memory, in: folder)
             } catch {
@@ -645,8 +645,6 @@ enum ProjectMemoryTidy {
             }
             return nil
         }.value
-        if result == nil { ProjectMemoryTool.changed(project) }
-        return result
     }
 
     /// The person pressed Allow on "needs your OK": the project's rule, then a tidy at once.

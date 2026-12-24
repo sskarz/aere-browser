@@ -25,6 +25,20 @@ protocol OverlayChoreography: AnyObject {
     func landMotion()
 }
 
+/// A card with a line for what went wrong; nil hides the line.
+@MainActor
+protocol ErrorLabelCard: NSView {
+    var errorLabel: NSTextField { get }
+}
+
+extension ErrorLabelCard {
+    func showError(_ message: String?) {
+        errorLabel.stringValue = message ?? ""
+        errorLabel.isHidden = message == nil
+        needsLayout = true
+    }
+}
+
 /// The card itself. Subclasses add controls and lay them out inside `contentRect`.
 class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     let titleLabel: NSTextField

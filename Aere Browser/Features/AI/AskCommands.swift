@@ -38,7 +38,6 @@ final class AskSession {
     private var task: Task<Void, Never>?
     private var model = AskCardView.Model()
     private let isIncognito: Bool
-    private weak var state: PageAIWindowState?
 
     /// The turns sent as context, oldest first.
     private(set) var history: [(question: String, answer: String)] = []
@@ -59,10 +58,9 @@ final class AskSession {
     private var askedURL: URL?
     private var urlWatch: ObservationLoop?
 
-    init(tab: WebKitTab, isIncognito: Bool, state: PageAIWindowState) {
+    init(tab: WebKitTab, isIncognito: Bool) {
         self.tab = tab
         self.isIncognito = isIncognito
-        self.state = state
         view.onStop = { [weak self] in self?.stop() }
         view.onQuote = { [weak self] index in self?.highlight(index) }
     }
@@ -81,7 +79,6 @@ final class AskSession {
             self.tab = tab
             resetConversation()
         }
-        if model.phase == .working { state?.asksCancelled += 1 }
         task?.cancel()
         watchAddress(of: tab)
         model = AskCardView.Model(question: question, phase: .working, progress: "Reading the page…")
@@ -105,7 +102,6 @@ final class AskSession {
         guard model.phase == .working else { return }
         task?.cancel()
         task = nil
-        state?.asksCancelled += 1
         model.phase = .failed(failure)
         publish()
     }
@@ -114,14 +110,12 @@ final class AskSession {
         guard model.phase == .working else { return }
         task?.cancel()
         task = nil
-        state?.asksCancelled += 1
         model.phase = .stopped
         publish()
     }
 
     /// The find bar closed or the page changed: cancel and forget.
     func end() {
-        if model.phase == .working { state?.asksCancelled += 1 }
         task?.cancel()
         task = nil
         urlWatch?.cancel()
@@ -298,7 +292,7 @@ extension BrowserWindowController {
     }
 
     private func makeAskSession(for tab: WebKitTab) -> AskSession {
-        let session = AskSession(tab: tab, isIncognito: isIncognito, state: pageAI)
+        let session = AskSession(tab: tab, isIncognito: isIncognito)
         session.view.onClose = { [weak self] in
             self?.endAskSession()
             _ = self.map { $0.window?.makeFirstResponder($0.findSession.bar.inputBox.field) }

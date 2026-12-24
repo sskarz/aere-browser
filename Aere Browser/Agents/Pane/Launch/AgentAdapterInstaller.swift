@@ -57,15 +57,12 @@ nonisolated enum AgentAdapterInstaller {
 
     enum Failure: LocalizedError, Equatable {
         case noNode
-        case oldNode(String)
         case installFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .noNode:
                 "Aere couldn't get Node.js \(AgentAdapterInstaller.minimumNodeMajor) or newer ready for the agent. Press again to retry."
-            case .oldNode(let version):
-                "Aere couldn't use Node.js \(version) for the agent. Press again to retry."
             case .installFailed(let why):
                 "The setup didn't finish: \(why)"
             }

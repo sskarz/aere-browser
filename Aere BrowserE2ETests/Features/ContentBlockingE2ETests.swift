@@ -588,19 +588,18 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         XCTAssertTrue(plan.shards.allSatisfy { $0.count < 50 }, "Room for each profile's trailing rule")
         XCTAssertTrue(plan.shards.prefix(3).allSatisfy { $0.last == big.exceptions[0] })
 
-        // Every rule the fixture list produced compiles in WebKit (as one shard, with a per-site trailer).
+        // Every rule the fixture list produced compiles in WebKit (as one shard).
         let services = try services()
         let fixturePlan = FilterListConverter.plan(output)
-        let trailer = WebContentServices.filterTrailer(disabledOrigins: ["http://127.0.0.1:8080"])
         for (index, shard) in fixturePlan.shards.enumerated() {
-            _ = try await services.blocker.filterShard(rules: shard, trailer: trailer, hash: "ftest\(index)")
+            _ = try await services.blocker.filterShard(rules: shard, hash: "ftest\(index)")
         }
         XCTAssertEqual(services.blocker.rejectedFilterRules, 0, "Nothing needed bisection")
 
         // A rule WebKit refuses is isolated by bisection, the rest still compiles.
         let bad = "{\"trigger\":{\"url-filter\":\"a|b\"},\"action\":{\"type\":\"block\"}}"
         let mixed = Array(big.blocking.prefix(20)) + [bad] + Array(big.blocking.suffix(20))
-        _ = try await services.blocker.filterShard(rules: mixed, trailer: nil, hash: "fbisect")
+        _ = try await services.blocker.filterShard(rules: mixed, hash: "fbisect")
         XCTAssertEqual(services.blocker.rejectedFilterRules, 1)
         XCTAssertGreaterThan(services.blocker.probeCompiles, 0)
     }

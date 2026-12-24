@@ -3,12 +3,11 @@
 //  Aere Browser
 //
 //  (M18 Phase 3, socket-mcp) The tool list the bridge offers (MCP `tools/list`, the command line's commands): the 12
-//  browser tools named like Anthropic's browser toolset, then batch, console, network, inspect, handoff and run. One-line
-//  descriptions and terse JSON Schemas whose property names are exactly `AgentStep`'s coding keys (plus the bridge's
-//  `inline` on read / screenshot), so a call's arguments decode straight into an `AgentStep`. (2026-12-12) Then the
-//  user-context tools browser, page and history: the agent looks up what the user has open, reads or visited instead
-//  of the Agent pane sending it with a message. Budget (docs): the 12 ≤ 1,500 tokens, all 21 ≤ 2,300 (they measured
-//  ≈ 1,808), tokens estimated as compact JSON bytes / 3.5.
+//  browser tools named like Anthropic's browser toolset, then batch, console, network, inspect, handoff and run. Terse JSON
+//  Schemas whose property names are exactly `AgentStep`'s coding keys (plus the bridge's `inline` on read / screenshot),
+//  so a call's arguments decode straight into an `AgentStep`. (2026-12-12) Then the user-context tools
+//  browser, page and history: the agent looks up what the user has open, reads or visited instead of the Agent pane
+//  sending it with a message.
 //  (2026-12-17, lean agent tools PR 2) `tools/list` offers only two browser tools, like Ardia's: `browser_script` (a
 //  script whose `aere.*` calls are the commands, run by `aere script`) and `browser_act` (one command in the command
 //  line's grammar, parsed by `AgentBridgeCLI.parse`, so MCP and the CLI can't drift apart). The 21 tools above are no
@@ -150,34 +149,6 @@ nonisolated enum AgentMCPTools {
     private static let number: [String: Any] = ["type": "number"]
     private static let integer: [String: Any] = ["type": "integer"]
 
-    static func description(_ tool: AgentTool) -> String {
-        switch tool {
-        case .navigate: "Open a URL in your tab (newTab for another)."
-        case .read: "Snapshot the page as text with refs like b7; ref narrows (an L ref unfolds a list), mode picks detail."
-        case .find: "Find elements matching words; returns refs, or the collapsed toggle hiding a match."
-        case .click: "Click an element by ref; double clicks twice."
-        case .hover: "Rest the pointer on an element."
-        case .drag: "Drag an element (ref) onto another (to), or before / after it (place)."
-        case .type: "Type text into a field; submit presses Enter, append adds to the end, replace names the words to change."
-        case .fill: "Fill several fields at once."
-        case .select: "Choose options (or files) of a select / file input."
-        case .key: "Press a key, e.g. Enter, Escape, Meta+A."
-        case .scroll: "Scroll the page or an element."
-        case .wait: "Wait for navigation, quiet, text, ref or time."
-        case .tabs: "List your tabs."
-        case .screenshot: "Picture of the page or an element; boxes numbers refs."
-        case .batch: #"Run steps in order on one tab; one diff back. A step is a tool's arguments plus "tool", e.g. {"tool":"click","ref":"b7"}."#
-        case .console: "Console log since a sequence number."
-        case .network: "Network log since a sequence number."
-        case .inspect: "Developer details of an element."
-        case .handoff: "Ask the user to take over (log in, CAPTCHA), then continue."
-        case .run: "Run JavaScript in Aere's agent world (needs the user's permission)."
-        case .browser: "What the user has open: their front tab, its window's other tabs and any selected text."
-        case .page: "Text of the page the user is looking at (Aere asks the user first)."
-        case .history: "Search the user's browsing history by words (Aere asks the user first)."
-        }
-    }
-
     /// `properties`, `required` of a tool's input schema.
     static func schema(_ tool: AgentTool) -> (properties: [String: Any], required: [String]) {
         switch tool {
@@ -209,21 +180,6 @@ nonisolated enum AgentMCPTools {
         case .history: (["query": string, "limit": integer], [])
         }
     }
-
-    static func definition(_ tool: AgentTool) -> [String: Any] {
-        let (properties, required) = schema(tool)
-        var input: [String: Any] = ["type": "object", "properties": properties]
-        if !required.isEmpty { input["required"] = required }
-        return [
-            "name": tool.rawValue,
-            "description": description(tool),
-            "inputSchema": input,
-            "annotations": ["readOnlyHint": tool.isReadOnly, "destructiveHint": !tool.isReadOnly, "openWorldHint": true],
-        ]
-    }
-
-    /// The old one-tool-per-command definitions (no longer listed; tests and the permission card's words use them).
-    static func definitions(_ tools: [AgentTool]) -> [[String: Any]] { tools.map(definition) }
 
     /// Compact JSON bytes / 3.5, rounded up (the budget's estimate).
     static func estimatedTokens(_ object: Any) -> (bytes: Int, tokens: Int) {

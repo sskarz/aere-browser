@@ -215,9 +215,6 @@ final class AgentPaneSkillWatch {
         core.start()
     }
 
-    /// Reads every folder again now (tests).
-    func rescan() { core.rescan() }
-
     func stop() {
         guard !stopped else { return }
         stopped = true
@@ -361,13 +358,6 @@ final class AgentPaneSkillWatch {
             let order = plan.streamed.map(AgentPaneSkillWatch.realPath)
             let found = AgentPaneSkillWatch.merge(order.map { byFolder[$0] ?? [] }).filter { !startedWith.contains($0.name.lowercased()) }
             deliver?(found)
-        }
-
-        func rescan() {
-            queue.async { [self] in
-                dirty = Set(byFolder.keys)
-                scan()
-            }
         }
 
         /// Ends the watch on its queue; after it no callback comes and nothing is handed on.

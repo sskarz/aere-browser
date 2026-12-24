@@ -29,6 +29,27 @@ import Foundation
 final class AppSignInPanel: NSPanel {
     var onCancel: (() -> Void)?
 
+    convenience init(size: NSSize, minSize: NSSize, identifier: String, isTesting: Bool, contentView: NSView) {
+        self.init(contentRect: NSRect(origin: .zero, size: size),
+                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                  backing: .buffered, defer: false)
+        self.identifier = NSUserInterfaceItemIdentifier(identifier)
+        setAccessibilityIdentifier(identifier)
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        isRestorable = false
+        self.minSize = minSize
+        backgroundColor = AereTheme.Swatch.paper.nsColor
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(kind)?.isHidden = true
+        }
+        if isTesting { animationBehavior = .none }
+        self.contentView = contentView
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -115,24 +136,8 @@ final class AppSignInWindowController: NSWindowController, NSWindowDelegate, Tab
         tab = workspace.engine.makeTab(id: UUID(), profile: profile, spaceID: space.id, url: nil, title: "",
                                        interactionState: nil, load: false)
 
-        let panel = AppSignInPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 680),
-                                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-                                   backing: .buffered, defer: false)
-        panel.identifier = NSUserInterfaceItemIdentifier("aere.appSignInWindow")
-        panel.setAccessibilityIdentifier("aere.appSignInWindow")
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.isRestorable = false
-        panel.minSize = NSSize(width: 400, height: 420)
-        panel.backgroundColor = AereTheme.Swatch.paper.nsColor
-        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(kind)?.isHidden = true
-        }
-        if options.isXCTestHost { panel.animationBehavior = .none }
-        panel.contentView = rootView
+        let panel = AppSignInPanel(size: NSSize(width: 520, height: 680), minSize: NSSize(width: 400, height: 420),
+                                   identifier: "aere.appSignInWindow", isTesting: isTesting, contentView: rootView)
         super.init(window: panel)
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.cancelByPerson() }
@@ -281,24 +286,8 @@ final class AppSignInPopupController: NSWindowController, NSWindowDelegate {
     init(tab: BrowserTabHandle, isTesting: Bool) {
         self.tab = tab
         self.isTesting = isTesting
-        let panel = AppSignInPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 600),
-                                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-                                   backing: .buffered, defer: false)
-        panel.identifier = NSUserInterfaceItemIdentifier("aere.appSignInPopup")
-        panel.setAccessibilityIdentifier("aere.appSignInPopup")
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.isRestorable = false
-        panel.minSize = NSSize(width: 360, height: 360)
-        panel.backgroundColor = AereTheme.Swatch.paper.nsColor
-        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(kind)?.isHidden = true
-        }
-        if isTesting { panel.animationBehavior = .none }
-        panel.contentView = rootView
+        let panel = AppSignInPanel(size: NSSize(width: 480, height: 600), minSize: NSSize(width: 360, height: 360),
+                                   identifier: "aere.appSignInPopup", isTesting: isTesting, contentView: rootView)
         super.init(window: panel)
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.window?.close() }

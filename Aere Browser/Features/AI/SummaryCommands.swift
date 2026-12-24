@@ -36,11 +36,9 @@ final class PageAIWindowState {
     private var cacheOrder: [String] = []
 
     // Counters and hooks for tests.
-    var refusedSummariseRequests = 0
     var summaryRuns = 0
     var summaryCacheHits = 0
     var summariesCancelled = 0
-    var asksCancelled = 0
     static let cacheLimit = 16
 
     func cached(_ key: String) -> SummaryCache.Entry? { cache[key] }
@@ -158,7 +156,6 @@ final class SummarySession {
         guard let tab else { return }
         let service = AereAppController.shared.aiService
         if let refusal = service.refusal(for: .summarise, isIncognito: isIncognito) {
-            state?.refusedSummariseRequests += 1
             fail(refusal)
             return
         }
@@ -174,7 +171,6 @@ final class SummarySession {
         }
         guard !Task.isCancelled, !isEnded, !tab.isClosed else { return }
         if let refusal = service.refusal(for: .summarise, isIncognito: isIncognito, language: page.language) {
-            state?.refusedSummariseRequests += 1
             fail(refusal)
             return
         }
@@ -295,7 +291,6 @@ extension BrowserWindowController {
     func summarisePage() {
         commandBar.dismiss()
         guard let tab = tabForAI, tab.isLoaded, tab.state.url != nil else {
-            pageAI.refusedSummariseRequests += 1
             rootView.pageNotice.show("There's no page to summarise here.", kind: .problem)
             return
         }

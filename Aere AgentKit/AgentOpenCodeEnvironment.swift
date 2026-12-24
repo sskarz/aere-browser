@@ -25,7 +25,7 @@
 //      turned off for the project in its `mcp.servers`.
 //
 //  The keys are in OpenCode's environment, so the commands it runs can read them too, exactly like a key exported in
-//  the person's shell profile; Settings says so (`AgentAccountCatalog.openCodeNote`).
+//  the person's shell profile.
 //
 //  Never a flag, a model name or a prompt of Aere's own: the owner's rule (Aere is only the UI) holds. The instructions are
 //  the person's own words for the project, unchanged (Sanskar's pick, 2026-12-22).

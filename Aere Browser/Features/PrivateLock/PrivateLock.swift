@@ -138,7 +138,6 @@ final class PrivateLockController {
     private(set) var ignoredTriggers = 0
     private(set) var authRequests = 0
     private(set) var ignoredUnlockPresses = 0
-    private(set) var unlocks = 0
 
     private struct WeakBrowser { weak var browser: BrowserWindowController? }
 
@@ -239,7 +238,6 @@ final class PrivateLockController {
         for window in locked { window.privateLock.view.setWaiting(false) }
         switch result {
         case .success where generation == lockGeneration:
-            unlocks += 1
             for window in locked { window.unlockPrivateWindow() }
         case .success:
             browser.privateLock.view.setNote("Locked again while unlocking. Try again.")
@@ -259,7 +257,6 @@ final class PrivateLockController {
         ignoredTriggers = 0
         authRequests = 0
         ignoredUnlockPresses = 0
-        unlocks = 0
         isAuthenticating = false
     }
 }

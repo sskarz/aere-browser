@@ -22,12 +22,6 @@ enum AgentPaneChipKind: String, CaseIterable {
     var identifier: String { "aere.agentPane.chip.\(rawValue)" }
 }
 
-/// A flag set once (a deadline race's winner).
-@MainActor
-final class AgentPaneOnce {
-    var done = false
-}
-
 /// Text the person picked on a page with the selection popup's agent button, waiting for the next message.
 struct AgentPanePickedSelection: Equatable {
     var text: String
@@ -43,8 +37,6 @@ struct AgentPaneGatheredContext {
     var bytes: [(AgentPaneChipKind, Int)] = []
     /// The page's origin (the audit row's), nil for a non-web page.
     var origin: String?
-    /// Chips that had nothing to give and why ("Selection: nothing selected").
-    var skipped: [String] = []
 
     var names: String? {
         var sent: [String] = []
@@ -92,64 +84,10 @@ enum AgentPaneContext {
         return out
     }
 
-    /// (#1741) How long one page read may take. A page whose web process hangs (a script in an endless loop) never
-    /// answers `callAsyncJavaScript`, and the composer used to stay locked (`isSending`) for the rest of the window's
-    /// life; now the chip is skipped and the message goes without it.
-    static var readDeadline: TimeInterval = 3
-    /// Page reads that hit the deadline (tests).
-    private(set) static var timedOutReads = 0
-
-    /// `work`'s value, or nil when it takes longer than `readDeadline` (its late answer is dropped).
-    static func withDeadline<T>(_ work: @escaping @MainActor () async -> T?) async -> T? {
-        let once = AgentPaneOnce()
-        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-            Task { @MainActor in
-                let value = await work()
-                guard !once.done else { return }
-                once.done = true
-                continuation.resume(returning: value)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + readDeadline) {
-                MainActor.assumeIsolated {
-                    guard !once.done else { return }
-                    once.done = true
-                    timedOutReads += 1
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
-    }
-
     private static func add(_ kind: AgentPaneChipKind, _ block: AgentChatContent, text: String,
                             to out: inout AgentPaneGatheredContext) {
         out.blocks.append(block)
         out.bytes.append((kind, text.utf8.count))
-    }
-
-    /// The page's selected text, from the aere world. Nil while the focus is in a form field (a selection there could
-    /// be a typed password or address) or nothing is selected; main frame only.
-    static let selectionScript = """
-        let active = document.activeElement;
-        // (#1742) A field inside a shadow root shows as its host here: look inside.
-        while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
-        if (active) {
-          const tag = (active.tagName || '').toLowerCase();
-          if (tag === 'input' || tag === 'textarea' || tag === 'select' || active.isContentEditable) return null;
-        }
-        const sel = window.getSelection ? window.getSelection() : null;
-        if (!sel || sel.isCollapsed) return null;
-        for (let i = 0; i < sel.rangeCount; i++) {
-          let node = sel.getRangeAt(i).commonAncestorContainer;
-          if (node && node.nodeType !== 1) node = node.parentElement;
-          if (node && node.closest && node.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return null;
-        }
-        return String(sel.toString()).slice(0, 20000);
-        """
-
-    static func selection(in tab: WebKitTab) async -> String? {
-        guard tab.isLoaded, !tab.isClosed else { return nil }
-        let value = await tab.evaluateInAereWorld(selectionScript) as? String
-        return value?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: Audit
@@ -169,7 +107,5 @@ enum AgentPaneContext {
     private(set) static var auditedRows: [AgentAuditEntry] = []
     static func resetForTests() {
         auditedRows = []
-        timedOutReads = 0
-        readDeadline = 3
     }
 }

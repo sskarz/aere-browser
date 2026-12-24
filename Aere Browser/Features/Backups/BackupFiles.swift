@@ -434,26 +434,22 @@ nonisolated enum BackupFiles {
         for listing in listings where !keep.contains(listing.name) {
             if takenOff.deleteFolder(at: listing.url) { removed.append(listing.name) }
         }
-        for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasSuffix(".partial") {
+        func removeLeftovers(olderThan seconds: TimeInterval, undated: Date = .distantPast, where matches: (String) -> Bool) {
+            for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] where matches(name) {
+                let url = root.appendingPathComponent(name)
+                let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? undated
+                if now.timeIntervalSince(modified) > seconds { try? fileManager.removeItem(at: url) }
+            }
+        }
+        removeLeftovers(olderThan: 3600) { name in
             let base = String(name.dropLast(".partial".count))
-            guard isBackupFolderName(base), !protected.contains(base) else { continue }
-            let url = root.appendingPathComponent(name)
-            let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? .distantPast
-            if now.timeIntervalSince(modified) > 3600 { try? fileManager.removeItem(at: url) }
+            return name.hasSuffix(".partial") && isBackupFolderName(base) && !protected.contains(base)
         }
         // (#1222) A restore that crashed leaves its staging copy behind; nothing else ever removed it.
-        for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(stagingPrefix) {
-            let url = root.appendingPathComponent(name)
-            let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? .distantPast
-            if now.timeIntervalSince(modified) > 3600 { try? fileManager.removeItem(at: url) }
-        }
+        removeLeftovers(olderThan: 3600) { $0.hasPrefix(stagingPrefix) }
         // (Security audit 2026-12-12, DA-1) What a restore set aside is kept 30 days, then removed: it holds the whole
         // history, notes and captures of that moment and nothing else ever deleted it (Clear History never reached it).
-        for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(replacedPrefix) {
-            let url = root.appendingPathComponent(name)
-            let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? now
-            if now.timeIntervalSince(modified) > replacedKeepSeconds { try? fileManager.removeItem(at: url) }
-        }
+        removeLeftovers(olderThan: replacedKeepSeconds, undated: now) { $0.hasPrefix(replacedPrefix) }
         return removed
     }
 

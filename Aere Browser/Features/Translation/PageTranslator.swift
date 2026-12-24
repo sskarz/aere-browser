@@ -267,7 +267,6 @@ nonisolated final class FakePageTranslator: PageTranslator, @unchecked Sendable 
         var characters = 0
         var strings = 0
         var failedBatches = 0
-        var statusChecks = 0
         var downloadRequests: [String] = []
         /// The largest batch seen (strings).
         var largestBatch = 0
@@ -290,7 +289,6 @@ nonisolated final class FakePageTranslator: PageTranslator, @unchecked Sendable 
 
     func status(from source: String, to target: String) async -> TranslationAvailability {
         state.withLock { box in
-            box.counters.statusChecks += 1
             if source == target { return .unsupported }
             return box.configuration.statuses["\(source)>\(target)"] ?? box.configuration.defaultStatus
         }

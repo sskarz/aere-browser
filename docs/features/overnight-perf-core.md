@@ -198,8 +198,7 @@ changed, and no test file was touched. No performance change (hot paths kept the
 Dead code removed (0 uses left in "Aere Browser/", "Aere BrowserE2ETests/", "Aere BrowserUITests/"):
 `ContentBlockingRuntimeHook`, `WebContentServices.blockingRuntime`, `profileFilterLists` and the per-profile trailer
 branch of `compileFilterLists`, the `WebContentConfigurator` default implementations (the only conformer implements all
-seven), `BrowserTabHandle.checkCanSleep`'s default (the only conformer has its own). `WebContentServices.filterTrailer`
-stays (tests use it).
+seven), `BrowserTabHandle.checkCanSleep`'s default (the only conformer has its own).
 
 Tests: the area classes plus BrowserShell, Windows, PageRobustness, History, CrossFeature: 149 tests, 139 pass,
 10 opt-in skips, 0 fail, 0 data stores left. NotificationsE2ETests 10 / 10 on a rerun (see the area run below).
@@ -230,8 +229,7 @@ with zero shard recompiles on site / Space switches, and shutdown mid-compile. O
 
 #1008 - `ContentBlocker.list()` and `filterShard()` checked `isShutDown` only before suspending (the store lookup, the
 detached rules-to-text step), so a `shutDown()` landing in that suspension still compiled into a folder about to be
-deleted (the #348 symptom). Fix: check again after those awaits (throws `CancellationError`, counted in
-`compilesSkippedAfterShutDown`). A shutdown flag checked only before an await doesn't cover the work after it.
+deleted (the #348 symptom). Fix: check again after those awaits (throws `CancellationError`). A shutdown flag checked only before an await doesn't cover the work after it.
 (Its commit message says #1019; the number was reassigned when the lessons were collected.)
 
 #1009 - A pending prompt is answered exactly once with "no" on close, crash, commit and new address; the commit cancel
