@@ -71,7 +71,7 @@ The helper's first line is a hello:
 - **tools/call:** arguments + `tool` → `AgentStep`; `navigate` → `handle.navigate`, `tabs` → `handle.tabs`, everything else → `handle.perform`, so safety, grants and hard blocks apply exactly as for any session. `AgentError` → `{isError: true, content: [{type: "text", text: "<code>: <message> Next: <nextStep>"}]}`.
 - **Results** (`AgentBridgeFormat.blocks`):
   - reply: the effect line as is, the diff inside an untrusted block;
-  - snapshot: `snapshot r<rev> <mode>` then the text in an untrusted block; a full read (no ref, not `inline`) over 12,000 characters becomes a `resource_link` `aere://session/<session id>/snapshot/r<rev>` (`text/plain`);
+  - snapshot: `snapshot r<rev> <mode>` (and `, nothing folded or cut` when that is so, 2026-12-24) then the text in an untrusted block; a full read (no ref, not `inline`) over 12,000 characters becomes a `resource_link` `aere://session/<session id>/snapshot/r<rev>` (`text/plain`);
   - screenshot: a text line (size, boxes `[n] ref`), then a `resource_link` `aere://session/<id>/screenshot/<n>.png`, or an `image` block with `inline: true` (`browser_act` answers inline unless `inline: false`, 2026-12-22);
   - log pages, tabs (titles and addresses are page-made) and inspect / run / find text: inside an untrusted block; `handoff`'s own message is plain.
 - **Untrusted blocks:** `<untrusted nonce="N">\n…\n</untrusted nonce="N">` with a fresh 16-hex nonce per block (`SecRandomCopyBytes`, 8 bytes). A page can write `</untrusted nonce="0000…">` but can't guess the nonce of the block it sits in; the test checks a fake closing tag stays inside.
