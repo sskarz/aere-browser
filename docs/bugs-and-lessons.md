@@ -6579,3 +6579,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `EaselCanvasView.init`, `WebViewHostContainerView.previewPane`.
 - **Fix / Mitigation:** The canvas and the push's pane set `clipsToBounds`.
 - **Verification:** `testSpaceSwitchShowsNothingPoppingIn` looks at the leaving page halfway.
+
+### 2399. A plan was approved without being shown (2026-12-24)
+- **Area:** Agent pane, permission card
+- **Symptom:** Claude Code's "Approve Plan" card had three lines of raw Markdown. The rest of the plan was nowhere: the tooltip ends at 4,000 characters. Antigravity's plan wasn't in the chat at all, only a link to its file, which does nothing in Aere.
+- **Root Cause:** A call's input was one short text for every kind of call: cut at 4 KB before anything looked at it, so a longer plan wasn't even whole JSON. And each agent presents a plan its own way (m18-agent-pane.md, "A plan to approve").
+- **Files / Symbols:** `AgentChatToolCall.plan`, `ACPClient.merged`, `ACPClient.showWrittenPlan`, `AgentPaneApprovalPlanView`, `RemoteTool.takePlanFromDetail`.
+- **Fix / Mitigation:** The plan has its own field from the protocol to the card, on another Mac, an iPhone and from a Linux machine too.
+- **Verification:** `testAPlanToApproveArrivesWhole`, `testAPlanWrittenIntoAFileIsPartOfTheAnswer`, `testCodexsFinishedPlanIsPartOfTheAnswer`, `AgentPanePlanCardUnitTests`, `testAPlanStandsWholeOnItsCard`, `testAThreadsPlanIsApprovedWhereItCanBeRead`, `PhoneAskTests.testAPlanIsShownAsAPlan`, `HostTests.testAPlanIsApprovedWhereAllOfItIs`.
+- **Lesson:** What a person answers must be there in full. A cap that is right for a log line is wrong for a question.

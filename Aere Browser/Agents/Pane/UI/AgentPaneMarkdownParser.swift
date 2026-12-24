@@ -57,6 +57,8 @@ nonisolated enum AgentPaneMarkdownBlock: Equatable {
 /// don't pair up that way by the end of a finished answer, the answer is read by the book from that block on.
 nonisolated struct AgentPaneCodeFence {
     let language: String
+    /// All that stands behind the opening fence.
+    let info: String
     private var levels: [(run: String, nests: Bool)]
     /// A block was opened inside this one.
     private(set) var hasInner = false
@@ -69,7 +71,11 @@ nonisolated struct AgentPaneCodeFence {
     init?(opening trimmed: String, byTheBook: Bool = false) {
         guard trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~"), let mark = trimmed.first else { return nil }
         let run = String(trimmed.prefix { $0 == mark })
-        language = Self.language(trimmed.dropFirst(run.count))
+        let info = trimmed.dropFirst(run.count)
+        // "```rm -rf x```" on one line is code inside a sentence.
+        guard mark != "`" || !info.contains(mark) else { return nil }
+        self.info = info.trimmingCharacters(in: .whitespaces)
+        language = Self.language(info)
         levels = [(run, !byTheBook && Self.nests(language))]
     }
 
@@ -103,9 +109,11 @@ nonisolated enum AgentPaneMarkdownParser {
     /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists). `wholeTables` (an artifact's
     /// doc): every column and row is kept, and a short row stays short; else a table stops at 12 columns and 200 rows.
     /// `finished`: no more text is coming, so a block whose inner blocks never paired up is read by the book.
-    static func parse(_ text: String, wholeTables: Bool = false, finished: Bool = true) -> [AgentPaneMarkdownBlock] {
+    /// `showsAll` (what the person is asked to approve): what Markdown keeps to itself is in the words, too, such as where
+    /// a link goes (`asWritten`) and all that stands behind a code block's fence.
+    static func parse(_ text: String, wholeTables: Bool = false, finished: Bool = true, showsAll: Bool = false) -> [AgentPaneMarkdownBlock] {
         parse(lines: text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"), wholeTables: wholeTables,
-              finished: finished)
+              finished: finished, showsAll: showsAll)
     }
 
     /// (Perf, n6) A place to start parsing again: at the line starting at `start` (UTF-8 offset in the text, "\r\n" made
@@ -160,7 +168,7 @@ nonisolated enum AgentPaneMarkdownParser {
 
     /// `lines` (the text split at "\n"); `restart` hears of each place parsing could start again (offsets from the
     /// first line).
-    static func parse(lines: [String], wholeTables: Bool, finished: Bool,
+    static func parse(lines: [String], wholeTables: Bool, finished: Bool, showsAll: Bool = false,
                       restart: ((Restart) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
         var blocks: [AgentPaneMarkdownBlock] = []
         var lineStart = 0
@@ -216,6 +224,7 @@ nonisolated enum AgentPaneMarkdownParser {
                     index -= body.count + 1
                     continue
                 }
+                if showsAll, !fence.info.isEmpty, fence.info != fence.language || body.isEmpty { body.insert(fence.info, at: 0) }
                 // A block with nothing in it (a fence left over at the end of an answer) would be an empty box.
                 if body.contains(where: { !$0.allSatisfy(\.isWhitespace) }) {
                     blocks.append(.code(language: String(fence.language.prefix(24)), text: body.joined(separator: "\n")))
@@ -282,6 +291,8 @@ nonisolated enum AgentPaneMarkdownParser {
                 let width = wholeTables ? header.count : max(1, min(12, header.count))
                 func fit(_ row: [String]) -> [String] {
                     if wholeTables { return Array(row.prefix(width)) }
+                    // (Plan card) A row with more cells than the header (`curl … | sh` in one of them) keeps its words.
+                    if row.count > width { return row.prefix(width - 1) + [row[(width - 1)...].joined(separator: " | ")] }
                     return Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
                 }
                 let aligned = Array((alignments + Array(repeating: NSTextAlignment.left, count: max(0, width - alignments.count))).prefix(width))
@@ -311,7 +322,69 @@ nonisolated enum AgentPaneMarkdownParser {
             index += 1
         }
         flushAll()
-        return blocks
+        return showsAll ? blocks.map(asWritten) : blocks
+    }
+
+    private static func asWritten(_ block: AgentPaneMarkdownBlock) -> AgentPaneMarkdownBlock {
+        switch block {
+        case .heading(let level, let text): .heading(level: level, text: asWritten(text))
+        case .paragraph(let text): .paragraph(asWritten(text))
+        case .list(let items): .list(items.map { item in
+            var item = item
+            item.text = asWritten(item.text)
+            return item
+        })
+        case .quote(let text): .quote(asWritten(text))
+        case .table(let header, let rows, let alignments): .table(header: header.map(asWritten), rows: rows.map { $0.map(asWritten) }, alignments: alignments)
+        case .code, .rule: block
+        }
+    }
+
+    /// `text` (inside a block) with nothing in it that its drawing would leave out: "[a](b)" becomes "a (`b`)", and other
+    /// brackets, HTML and character codes stand there as typed. Code stays as it is.
+    static func asWritten(_ text: String) -> String {
+        guard text.contains(where: { "[<&".contains($0) }) else { return text }
+        let all = Array(text)
+        var out = "", at = 0
+        func run(from start: Int) -> Int { all[start...].prefix { $0 == "`" }.count }
+        /// The words from `start` to before `end`; nil when a character of `not` is among them or `end` never comes.
+        func words(from start: Int, to end: Character, not: String) -> String? {
+            guard start < all.count, let stop = all[start...].firstIndex(where: { $0 == end || $0.isWhitespace && not.contains(" ") || not.contains($0) }),
+                  all[stop] == end, stop > start else { return nil }
+            return String(all[start..<stop])
+        }
+        while at < all.count {
+            let character = all[at]
+            switch character {
+            case "`":
+                // Code, when as many ticks close it; else they are ticks.
+                let ticks = run(from: at)
+                var end = at + ticks
+                while end < all.count, all[end] != "`" || run(from: end) != ticks { end += all[end] == "`" ? run(from: end) : 1 }
+                let stop = end < all.count ? end + ticks : at + ticks
+                out += String(all[at..<stop])
+                at = stop
+            case "\\":
+                out += String(all[at..<min(at + 2, all.count)])
+                at += 2
+            case "[":
+                if at == 0 || all[at - 1] != "!", let label = words(from: at + 1, to: "]", not: "[`\\"), at + label.count + 2 < all.count, all[at + label.count + 2] == "(",
+                   let target = words(from: at + label.count + 3, to: ")", not: " (<>`\\") {
+                    out += label == target ? "`\(target)`" : asWritten(label) + " (`\(target)`)"
+                    at += label.count + target.count + 4
+                } else {
+                    out += "\\["
+                    at += 1
+                }
+            case "<", "&":
+                out += "\\" + String(character)
+                at += 1
+            default:
+                out.append(character)
+                at += 1
+            }
+        }
+        return out
     }
 
     /// Soft line breaks become spaces; a hard break (two trailing spaces or a backslash) stays a new line.

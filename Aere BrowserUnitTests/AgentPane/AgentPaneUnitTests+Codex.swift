@@ -43,6 +43,18 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// The plan of Codex's Plan mode is an item of its own, in no message.
+    func testCodexsFinishedPlanIsPartOfTheAnswer() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        try await ask(client, "finalplan")
+        _ = await waitUntil { log.turnEnds.count == 1 }
+        XCTAssertEqual(log.chunks, ["Here it is.", "# Add hello.txt\n\n1. Create it"])
+        let plan = try XCTUnwrap(log.events.firstIndex(of: .messageChunk("# Add hello.txt\n\n1. Create it")))
+        XCTAssertEqual([log.events[plan - 1], log.events[plan + 1]], [.messageEnded, .messageEnded], "a message of its own")
+        await client.close()
+    }
+
     func testCodexApprovalsBecomePermissionRequests() async throws {
         let scratch = try makeScratch()
         let (client, log, _) = try await startFake(codex: true, scratch: scratch)

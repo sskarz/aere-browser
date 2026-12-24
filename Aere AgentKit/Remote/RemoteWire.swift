@@ -504,6 +504,8 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var input: String?
     /// Only on what is asked: part of what it would do is not in here.
     public var isCut: Bool?
+    /// The plan it asks to approve (Markdown).
+    public var plan: String?
 
     public init(id: String, title: String, kind: String, status: String) {
         self.id = id

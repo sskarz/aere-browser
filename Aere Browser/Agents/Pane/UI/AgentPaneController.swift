@@ -2146,6 +2146,7 @@ final class AgentPaneController {
             card = asked
         } else {
             card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder)
+            card.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
         }
         // (#1739) The answer names its own question: a card that was replaced never answers the next one.
         let requestID = request.id

@@ -493,6 +493,7 @@ enum ProjectCoordinator {
         case "search": "Search files"
         case "fetch": "Fetch from the web"
         case "mcp": "Use tools"
+        case RemoteHostCard.planKind: "Approve its plan"
         case memoryRule: "Use the project’s memory"
         case "", "other": "Other actions"
         default: kind.prefix(1).uppercased() + kind.dropFirst()
@@ -638,7 +639,7 @@ enum ProjectCoordinator {
         let prefix = thread.projectKey.uuidString + "|"
         // (Away mode) A new question notifies at once while Aere is in the background; an answered one's goes.
         for request in thread.permissionQueue {
-            ProjectInbox.questionWaiting(thread, requestID: request.id, what: request.toolCall.title)
+            ProjectInbox.questionWaiting(thread, requestID: request.id, what: AgentPanePlanText.asked(request.toolCall))
         }
         for key in ProjectInbox.notifiedQuestions(of: thread) where !waiting.contains(key) {
             ProjectInbox.questionDone(thread, requestID: String(key.dropFirst(prefix.count)))
@@ -674,7 +675,7 @@ enum ProjectCoordinator {
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: needsYouTool(request.toolCall),
-                toolKind: request.toolCall.kind,
+                toolKind: request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
@@ -687,7 +688,9 @@ enum ProjectCoordinator {
     /// ("Run commands: “Wants to …”").
     static func needsYouTool(_ call: AgentChatToolCall) -> String {
         if let summary = AgentPanePermissionText.aereSummary(call) { return AgentAttentionCaption.singleLine(summary, limit: 200) }
-        let raw = AgentAttentionCaption.singleLine(call.title, limit: 196)
+        // (Plan card) The plan itself is on the thread's own card.
+        if let plan = call.plan, AgentPanePlanText.title(plan) == nil { return "Wants to show you its plan" }
+        let raw = AgentAttentionCaption.singleLine(call.plan.flatMap { AgentPanePlanText.title($0, limit: 160) } ?? call.title, limit: 196)
         return raw.lowercased().hasPrefix("wants to") ? "“\(raw)”" : raw
     }
 
@@ -742,7 +745,7 @@ enum ProjectCoordinator {
     static func answer(_ answer: Answer, thread key: UUID, requestID: String) -> Bool {
         guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
               let request = thread.permissionQueue.first(where: { $0.id == requestID }),
-              thread.pendingPermission?.id == requestID else { return false }
+              thread.pendingPermission?.id == requestID, request.toolCall.plan == nil || answer == .deny else { return false }
         // (Review) Exactly what was pressed: Allow once never picks the agent's allow-always. (PR 97 review) Always
         // allow in this project answers allow once too: the project-wide rule is Aere's alone, so it can be taken back.
         let wanted: [String] = switch answer {

@@ -135,7 +135,7 @@ extension AgentPaneUnitTests {
         let scratch = try makeScratch()
         let store = scratch.folder.appendingPathComponent("sessions.json").path
         let turns: [[String: Any]] = [["user": "Ask me", "agent": ["I'll ask.", "Sun or rain?\n\n- Sun\n- Rain", "OK"]],
-                                      ["user": "Thanks", "agent": "Bye"]]
+                                      ["user": "Thanks", "agent": "Bye", "plan": "# Go out"]]
         try JSONSerialization.data(withJSONObject: ["sessions": [["id": "thr-1", "cwd": "/tmp", "title": "Weather", "updatedAt": 1_700_000_000,
                                                                   "turns": turns] as [String: Any]]]).write(to: URL(fileURLWithPath: store))
         let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--sessions", store], scratch: scratch))
@@ -144,7 +144,8 @@ extension AgentPaneUnitTests {
         _ = try await client.loadSession("thr-1", cwd: nil, options: AgentChatSessionOptions(
             mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:])))
         _ = await waitUntil { log.events.contains(.historyLoaded) }
-        XCTAssertEqual(log.text, "I'll ask.\n\nSun or rain?\n\n- Sun\n- Rain\n\nOKBye", "the person's words stand between OK and Bye")
+        XCTAssertEqual(log.text, "I'll ask.\n\nSun or rain?\n\n- Sun\n- Rain\n\nOKBye\n\n# Go out",
+                       "the person's words stand between OK and Bye; a plan made in Plan mode is there too")
         await client.close()
     }
 

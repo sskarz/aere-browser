@@ -105,6 +105,7 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 | `Agents/Pane/UI/AgentPaneTranscript.swift` | Transcript rows (user, reply, notice, condensed activity), plan checklist. |
 | `Agents/Pane/UI/AgentPaneContext.swift` | Context chips: what is gathered, what is refused, audit row, history switch per agent. |
 | `Agents/Pane/UI/AgentPanePermissionCard.swift` | The agent's permission question as a guarded card. |
+| `Agents/Pane/UI/AgentPaneApprovalPlan.swift` | The plan on that card, and the words about it. |
 | `Agents/Pane/UI/AgentPaneQuestionCard.swift`, `AgentQuestionParts.swift`, `AgentPaneAnswersRow.swift` | The agent's own question in the message box's place, its rows, and "You answered" afterwards (`coordinator-inbox.md` §4). |
 | `Agents/Pane/UI/AgentPaneDivider.swift` | `AgentPaneWidth` (default 360, 280–720 pt), `aere.agentPane.width`, the divider. |
 | `Agents/Settings/AgentsPaneSection.swift` | Settings ▸ Agents ▸ "Agent pane". |
@@ -155,6 +156,26 @@ Private windows are never context (the pane is refused there). Passwords, addres
 ### Permission card
 
 `aere.agentPane.permissionCard`, one button per option `aere.agentPane.permission.<kind>` (e.g. `allow_once`, `reject_once`). Guarded like `AgentGrantCardView`: never first responder, no Return / Esc default, presses in the first 0.5 s after it appears or moves are ignored (`answerGuardDelay`, `ignoredEarlyPresses`). Esc cancels the turn and answers the question `.cancelled`.
+
+**A plan to approve (2026-12-24).** All of a plan can be read, drawn like an answer, before it is approved. How each agent presents one,
+checked live over the protocol with the versions named:
+
+| Agent | Where the plan is | How it is approved | What Aere does |
+|---|---|---|---|
+| Claude Code (`claude-agent-acp` 0.117.1) | In its question: a `switch_mode` call, `rawInput.plan` | `session/request_permission`: manually approve edits, auto mode, bypass permissions, keep planning | `AgentChatToolCall.plan` (at most 200,000 characters, apart from the 4 KB `detail`). The card shows it in `AgentPaneApprovalPlanView`, which scrolls; the card ends at the top of the chat and the answers always show |
+| Codex | An item of its own, `plan`, only in its experimental Plan mode, which Aere doesn't offer (not checked live, read from the 0.180.0 schema) | No request: the person writes back | Part of the answer, in a turn and when a chat from Terminal is opened |
+| Antigravity (`agy` 1.6.1) | A file of its own (`implementation_plan.md`, a write with `ArtifactMetadata.RequestFeedback`); the answer only links to it | No request: the person writes back | The file's text is part of the answer (`ACPClient.showWrittenPlan`) |
+| OpenCode (2.6.6) | The answer | No request: the person writes back | Nothing to do |
+
+- What such a call sends besides its plan stands above it on the card. The step in the chat ("Plan: Add hello.txt") has the plan until
+  Aere quits, like every step's details.
+- A beta 46 to 48 on another Mac gets the plan in the call's input, as before. A plan that such an Aere cut can't be answered from here.
+- A thread's plan is approved in the thread. The coordinator chat's card names it and has one button, "Read the plan": its "Allow once"
+  would pick one of the agent's ways to go on without showing which.
+- Nothing of a plan stays out of sight (`AgentPaneMarkdownParser.parse`, `showsAll`): a link's target stands behind its words, HTML and
+  link definitions stand there as typed, and code wraps and has its whole height. A plan above 200,000 characters can only be refused.
+- The iPhone draws it too (`PhoneAsk.Part.plan`), with every character that wouldn't show written out, and gives the agent's own words
+  on its buttons: only "manually approve edits" and "keep planning", the rest is for the Mac. A Linux machine sends plans the same way.
 
 ### Watch mode
 

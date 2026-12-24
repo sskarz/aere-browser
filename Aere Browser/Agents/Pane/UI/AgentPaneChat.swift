@@ -3612,6 +3612,7 @@ final class AgentPaneChat {
         if !call.diffs.isEmpty { merged.diffs = call.diffs }
         if !call.paths.isEmpty { merged.paths = call.paths }
         if call.summary != nil { merged.summary = call.summary }
+        if call.plan != nil { merged.plan = call.plan }
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 
