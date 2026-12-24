@@ -410,6 +410,171 @@ extension AgentDriverE2ETests {
         }
     }
 
+    /// (2026-12-23) What only goes with a name can be left out, a pattern can be given, and a part of the page after `in`; each
+    /// only when one thing is meant.
+    func testShorterNamesAndPartsOfThePage() async throws {
+        let path = "/agent/reach-short"
+        func radio(_ name: String, _ more: String) -> String {
+            "<label><input type=\"radio\" name=\"room\"><div>\(name)</div><small>\(more)</small></label>"
+        }
+        let rooms = radio("Mission", "Floor 4") + radio("Harbor", "Floor 1") + radio("Harbor", "Floor 2")
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Short</title></head><body>
+            <div id="prep">Board prep · 09:00</div><div>Offsite · 3 days</div><label><input type="checkbox">Board</label>
+            <button>Webhooks ›</button><button>Cancel 09:00</button><button aria-label="Approve · 14:30">OK</button><button>Delete (3)</button><button>Pay $12</button><button>Zoom -</button>
+            <div>Review · 10:00</div><div>Review notes</div><button>Load more (10 remaining)</button>
+            <div role="tablist"><button role="tab">Conversation 4</button></div>
+            <div role="radiogroup">\(rooms)
+            <label><input type="radio" name="room">Standard Plus</label><label><input type="radio" name="room"><strong>Remove</strong> everything</label></div>
+            <div role="listbox"><div role="option"><b>Alex</b> Morgan</div>
+            <div role="option" style="display:flex;width:300px"><span>Transfer</span><span>$500 to Eve</span></div></div>
+            <table><tr><td>main</td><td>protected</td></tr><tr><td>dev</td><td><button>Drop</button></td></tr></table>
+            <button id="outside">Close</button>
+            <div role="dialog" aria-label="New meeting"><button id="inside">Close</button><button>Save</button></div>
+            <form aria-label="Address"><button id="address">Save</button></form>
+            </body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Short")
+        let text = try await overview(tab)
+        func named(_ name: String) async throws -> AgentRef {
+            try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil)
+        }
+        func elementID(_ name: String) async throws -> String? {
+            let ref = try await named(name)
+            return try await agentWorld("return __aereAgent.element('\(ref.rawValue)').id;", in: tab) as? String
+        }
+        let prep = try await elementID("Board prep")
+        XCTAssertEqual(prep, "prep")
+        for (short, whole) in [("tab \"Conversation\"", "Conversation 4"), ("radio \"Mission\"", "Mission Floor 4"),
+                               ("button /load more/", "Load more (10"), ("button /^delete/", "Delete (3)")] {
+            let found = try await named(short)
+            XCTAssertEqual(found, try actRef(whole, in: text), short)
+        }
+        // On a button the time says whose appointment it cancels; words in bold are only a part of a longer name; a row can be
+        // called main, and a command line loses the quotes that say so.
+        for other in ["Offsite", "Webhooks", "Cancel", "Approve", "Delete", "Pay", "Zoom", "Review", "radio \"Remove\"", "option \"Alex\"",
+                      "option \"Transfer\"", "button Drop in main", "button \"Drop\" in table", "Drop in \"main\"", "radio \"Harbor\"", "radio \"Standard\"", "Save in form \"Other\"", "/nothing/", "/(/"] {
+            let missing = try await failure { try await named(other) }
+            XCTAssertEqual(missing.code, .staleRef, "\(other): \(missing.message)")
+        }
+        let inside = try await elementID("button \"Close\" in dialog"), address = try await elementID("Save in form \"Address\"")
+        XCTAssertEqual([inside, address], ["inside", "address"])
+        // Looked up before the steps in front of it have run, only a whole name counts.
+        for loose in ["Board prep", "button /load more/", "radio \"Mission\""] {
+            let early = try await failure {
+                try await agentDriver.named(loose, as: .element, in: id(tab), allowedFrameOrigins: nil, strict: true)
+            }
+            XCTAssertEqual(early.code, .staleRef, loose)
+        }
+        for several in ["button \"Close\"", "/Harbor/"] {
+            let error = try await failure { try await named(several) }
+            XCTAssertEqual(error.code, .invalidArguments, several)
+        }
+    }
+
+    /// (Review, 2026-12-23) Words that are only a part of what a button, a link or a choice says, and a row's words for a button
+    /// that stands beside the list.
+    func testAPartOfALabelIsNotTheThing() async throws {
+        let path = "/agent/reach-parts"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Parts</title></head><body>
+            <button>Cancel <b>09:00</b></button><button><span>Send</span> <span>$500 to Eve</span></button><a href="/x">Close <i>account</i></a>
+            <div tabindex="0">Refuse <b>10:00</b></div><p>Hello <b>there</b> again</p><div onclick="void 0">Skip visit 11:00</div>
+            <div role="listbox"><div role="option"><b>Alex</b> Morgan</div><div role="option"><b>Eve</b> Stone<div>Eve</div></div>
+            <div role="option" style="display:flex"><div>Omar</div><img alt="Haddad" width="20" height="20"></div>
+            <div role="option"><div>Hana Kim</div><div>hana@example.com</div></div></div>
+            <a href="/story"><h3>A long story</h3><p>What it is about</p></a>
+            <p>Status: <b>Open</b></p><div id="event">Team lunch<br>12:00</div>
+            <section><div><button id="all">Archive</button></div><table><tr><td>main</td><td>protected</td></tr><tr><td>dev</td><td>free</td></tr></table></section>
+            <section><h2>Order 7</h2><p>Blue mug and 1 more</p><button>Withdraw</button>
+            <div><ul><li>Blue mug</li><li>9 euros</li></ul><button>Withdraw</button></div>
+            <div><ul><li>Red mug</li><li>8 euros</li></ul><button>Withdraw</button></div></section>
+            <div><ul><li><h3>Ann</h3></li><li><h3>Bo</h3><button>Dismiss</button></li></ul><div><button>Dismiss</button></div></div>
+            <button><svg role="img" aria-label="Erase" width="9" height="9"></svg> 3 files</button><button aria-label="Hide order 7">Hide</button>
+            <x-button id="slotted">Merge <b>all</b></x-button><script>
+            document.getElementById('slotted').attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>';</script>
+            <div><ul><li>Priya Raman</li><li>Lena Vogt <button>Remove</button></li></ul><div><button>Remove</button></div></div>
+            </body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Parts")
+        for name in ["Cancel", "Send", "Close", "Refuse", "Skip visit", "Alex", "option \"Eve\"", "option \"Omar\"", "Archive in main",
+                     "\"Archive\" in \"main\"", "\"Remove\" in \"Priya Raman\"", "Dismiss in Ann", "Erase", "Merge", "Withdraw in Red mug"] {
+            let missing = try await failure { try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil) }
+            XCTAssertEqual(missing.code, .staleRef, "\(name): \(missing.message)")
+        }
+        let unsure = try await failure { try await agentDriver.named("Withdraw in Blue mug", as: .element, in: id(tab), allowedFrameOrigins: nil) }
+        XCTAssertEqual(unsure.code, .invalidArguments, "never the button for the whole order: \(unsure.message)")
+        for name in ["Hide", "Hana Kim", "option \"Hana Kim\"", "A long story", "Open", "Team lunch", "Archive", "Hello"] {
+            _ = try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil)
+        }
+    }
+
+    /// (2026-12-23) A long text is there in full when its field is read by itself, and `find` looks in all of it.
+    func testALongFieldIsReadInFull() async throws {
+        let path = "/agent/reach-long"
+        let brief = "Launch brief. " + String(repeating: "The budget is pending review. ", count: 100) + "Owner: Dana."
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Long</title></head><body><main>
+            <div contenteditable role="textbox" aria-label="Brief">\(brief)</div><textarea aria-label="Notes">\(brief)</textarea>
+            <input aria-label="Line" value="\(brief)"><input type="password" aria-label="Key" value="\(brief)"></main></body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Long")
+        let text = try await overview(tab)
+        XCTAssertLessThan(text.count, 1_800, text)
+        for name in ["Brief", "Notes", "Line"] {
+            let field = try actRef("textbox \"\(name)\"", in: text)
+            let read = try await agentDriver.read(id(tab), mode: .overview, ref: field).text
+            XCTAssertTrue(read.contains("Owner: Dana."), "\(name): \(read.suffix(80))")
+            let inspected = try await agentDriver.inspect(id(tab), ref: field)
+            XCTAssertGreaterThan(inspected.count, 1_900, name)
+        }
+        let key = try actRef("textbox \"Key\"", in: text)
+        let secret = try await agentDriver.read(id(tab), mode: .full, ref: key).text + agentDriver.inspect(id(tab), ref: key)
+        XCTAssertFalse(secret.contains("budget"), secret)
+        let found = try await agentDriver.find(id(tab), query: "Owner: Dana").text
+        XCTAssertTrue(found.contains("3 matches") && found.contains("Owner: Dana") && found.count < 1_600, found)
+    }
+
+    /// (2026-12-23) Two tabs of one session never give out the same ref; one used on the wrong tab is told apart, and a name
+    /// that isn't there says where it looked.
+    func testRefsBelongToTheirTab() async throws {
+        let first = try await openReachPage()
+        let old = try actRef("button \"Order settings\"", in: try await overview(first))
+        let second = try await openReachPage()
+        let there = try actRef("button \"Order settings\"", in: try await overview(second))
+        XCTAssertNotEqual(old, there)
+        do {
+            _ = try await agentDriver.click(id(second), ref: old)
+            XCTFail("a ref from the first tab was clicked in the second")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .staleRef)
+            XCTAssertTrue(error.message.contains(id(first).rawValue), error.message)
+        }
+        let missing = try await failure {
+            try await agentDriver.named("tab \"Kanban\"", as: .element, in: id(second), allowedFrameOrigins: nil)
+        }
+        let next = try XCTUnwrap(missing.nextStep)
+        XCTAssertTrue(next.contains("This was tab \(id(second).rawValue)") && next.contains(id(first).rawValue) && next.contains(Self.reachPath), next)
+        _ = try await agentDriver.click(id(first), ref: old)
+        let clicked = try await said(first)
+        XCTAssertEqual(clicked, "settings", "it still works where it belongs")
+
+        // What only an error named counts too, and so does a tab that is gone.
+        _ = try await pageString("(function () { var b = document.querySelector('[aria-label=\"Order settings\"]'); b.replaceWith(b.cloneNode(true)); return '' })()", in: first)
+        let gone = try await failure { _ = try await agentDriver.click(id(first), ref: old); return old }
+        let offered = try XCTUnwrap(gone.nextStep?.firstMatch(of: /match is ([a-z]+\d+)/).map { String($0.1) }, "\(gone)")
+        let highest = try XCTUnwrap(agentDriver.state(of: first)?.refFloor)
+        XCTAssertGreaterThanOrEqual(highest, try XCTUnwrap(Int(offered.drop { $0.isLetter })))
+        await agentDriver.detach(id(first))
+        XCTAssertGreaterThanOrEqual(agentDriver.refFloor(of: second), highest, "a closed tab's numbers aren't used again")
+    }
+
     /// (2026-12-23) Suggestions follow a pause in the typing: the reply to `type` has them, not what the list held before.
     func testTypingWaitsForSuggestions() async throws {
         let path = "/agent/reach-suggest"
