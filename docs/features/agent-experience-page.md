@@ -14,22 +14,32 @@ view is the whole chat side, so the wheel works in the margins and the scroller 
 and the composer keep one centred column of at most 880 pt with 48 pt margins (`AgentPaneView.PageColumn`). The panel is
 a sheet of card paper, and one rule runs under both headers.
 
-### How the page is drawn (2026-12-22, the roomier page)
+### How a chat is drawn (the roomier page 2026-12-22, every chat 2026-12-23)
 
-The page has room, so its chat isn't drawn as the one beside a web page is. `AgentPaneStyle` holds every number:
-`compact` (beside a page, a chat in its own tab: as it always was), `page` (the coordinator's chat) and `panel` (a thread
-in the panel). `AgentPaneView.refreshStyle` picks one, and a chat that moves is drawn anew in place.
+Every agent chat has the project page's look: the coordinator, threads, a plain chat in its own tab or beside a web page,
+and a chat on another Mac. `AgentPaneStyle` holds every number, and only the measures differ with the room there is:
+`page` (a chat that fills the page), `panel` (a thread in the panel) and `side` (beside a web page).
+`AgentPaneView.refreshStyle` picks one, and a chat that moves is drawn anew in place. Change a number or a drawing there and
+every chat gets it: don't add a look for one kind of chat.
 
-- **Space says what belongs together**: 36 pt between the person's message and the next thing (30 in the panel), 8 pt
-  between an answer and its own grey line, 12 to 24 inside a long answer. There is no longer one gap for everything.
-- **Text**: 15 pt with 5 pt between lines, code 13 pt, and answers never wider than 760 pt, though the column may be 880.
+- **Space says what belongs together**: 36 pt between the person's message and the next thing (30 in the panel, 28 beside a
+  page), 8 pt between an answer and its own grey line, 12 to 24 inside a long answer.
+- **Text**: 15 pt with 5 pt between lines, code 13 pt (14, 4 and 12.5 beside a page), and answers never wider than 760 pt,
+  though the column may be 880.
 - **One grey line per answer**: the steps next to a passing note open from the note's line ("Fix the footer · 2 steps").
   Steps without a note keep a line of their own.
-- **Outlines** are for the message box only. The person's messages are a flat tint of the project's stamp colour, and
-  the four choices in the message box, files and artifact cards have none.
+- **Outlines** are for the message box and for a card that waits for the person. Everything that only says something (code,
+  the plan, queued messages, files, artifact cards) is a soft field (`AgentPaneStyle.drawField`). The person's messages are a
+  flat tint: the project's stamp colour, or neutral outside a project.
+- **The message box**: the four choices are plain words. Beside a page they say less before they take a second line: first
+  the thinking level alone ("High"), then the agent's logo alone. The whole words are in the tooltip and for VoiceOver.
 - **"Stopped."** stands right under the message it stopped, at its right edge.
+- **A plain chat's header** (`AgentPaneView`): in a tab one 56 pt row like the project's (name, folder · state, usage ring,
+  history, to the side, +, ×); beside a page, or in a tab under 620 pt, the folder, state and ring have a second line.
+- **A new chat** in a tab: the heading, a 640 pt box and Recent, centred.
 
-The why, measured against another app's project page, and the mockups are in the "roomier project page" canvas.
+The why, measured against another app's project page, is in the "roomier project page" canvas; the other chats are in
+"New look for every agent chat".
 
 `ProjectDeskView` (`ProjectSides.swift`) lays it out:
 
