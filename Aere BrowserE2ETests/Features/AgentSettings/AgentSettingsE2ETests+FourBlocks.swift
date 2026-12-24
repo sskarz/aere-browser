@@ -21,6 +21,18 @@ extension AgentSettingsE2ETests {
         let (window, tabs) = openAgentsSettingsAsIs()
         let page = try page(in: window)
 
+        ProjectAnswers.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectAnswers.resetForTests() } }
+        try scenario("the person lets their projects answer each other") {
+            let answers = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.projectAnswers", in: window) as? ScribbleToggle)
+            XCTAssertFalse(answers.isOn)
+            answers.performClick(nil)
+            XCTAssertTrue(ProjectAnswers.isAllowed)
+            XCTAssertTrue(answers.isOn)
+            answers.performClick(nil)
+            XCTAssertFalse(ProjectAnswers.isAllowed)
+        }
+
         try scenario("the four blocks, top to bottom, with their titles and words") {
             let blocks = ["connect", "keys", "permissions", "moreToggle"].map { "aere.settings.agents.\($0)" }
             var lastY: CGFloat = -1

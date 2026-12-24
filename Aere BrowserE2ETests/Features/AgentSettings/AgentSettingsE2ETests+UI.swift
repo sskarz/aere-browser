@@ -101,6 +101,10 @@ extension AgentSettingsE2ETests {
         for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit", "copies"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is folded by default")
         }
+        // (2026-12-24) Answering other projects without asking is the person's to turn on.
+        XCTAssertFalse(ProjectAnswers.isAllowed)
+        let answers = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.projectAnswers", in: window) as? ScribbleToggle)
+        XCTAssertFalse(answers.isOn)
         // Developer tools and "Agent programs on this Mac" are gone; so are "Other AI services" and the old account rows.
         for id in ["console", "consoleCapture", "installed", "advancedToggle", "apiKeys", "accounts.caption", "detectStatus"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is gone")

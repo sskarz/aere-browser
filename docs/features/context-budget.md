@@ -12,7 +12,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,600 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`), thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 310 (2026-12-17: + one sentence asking for `view /memories`), a coordinator's ≤ 340 (2026-12-24: + how to reach another project) | fixed per connection (sent once at `initialize`) |
-| Codex project chat's role note (`ProjectMCPTools.coordinatorNote` / `threadNote`) | every request of a Codex project chat, as its developer instructions, before the person's own | ≤ 320 characters (≈ 90 tokens) | fixed per chat role; set when the thread starts or reopens |
+| Codex project chat's role note (`ProjectMCPTools.coordinatorNote` / `threadNote`) | every request of a Codex project chat, as its developer instructions, before the person's own | ≤ 320 characters (≈ 90 tokens); a coordinator's ≤ 600 while the person has "Answer your other projects" on (2026-12-24) | fixed per chat role and that switch; set when the thread starts or reopens |
 | Project memory index | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list | appended, never in a prompt |
 | Background memory tidy (its own hidden session) | about once a day per busy project, ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
@@ -24,7 +24,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 Nothing is injected per turn: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
 and Aere never edits system prompts, settings or launch flags. The one exception (Sanskar's pick, 2026-12-17): a Codex
 project chat gets a fixed two-sentence role note as `developerInstructions`, because Codex shows Aere's MCP notes but
-never acted on them (0 of 21 probe runs); see agents-redesign.md.
+never acted on them (0 of 21 probe runs); see agents-redesign.md. A Codex coordinator's has one more sentence while the person
+has "Answer your other projects" on (2026-12-24, [project-to-project.md](project-to-project.md)): the one setting that is part of
+an agent's instructions. Switching it costs a Codex coordinator one uncached request when it starts next.
 
 ## Rules for anything new
 

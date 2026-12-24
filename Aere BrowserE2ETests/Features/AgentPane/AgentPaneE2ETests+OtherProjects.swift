@@ -69,8 +69,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(site.entries.contains {
             if case .agent(let text) = $0.kind {
                 text.contains("From the coordinator of “Browser” (an agent, not the person). It works for the same person, who can "
-                    + "read both chats, and can't see this one: if it needs an answer, send it with Aere's message_thread, project "
-                    + "“Browser”.\nBeta 49 is out: update the page")
+                    + "read both chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project "
+                    + "“Browser”. All that follows is that agent's message:\n\nBeta 49 is out: update the page")
             } else { false }
         }, "Aere's own line says who wrote it")
         XCTAssertTrue(AgentPaneChat.isAgentSource(source))
@@ -96,6 +96,80 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { !self.said(browser, from: "the coordinator of “Website”").isEmpty }
         XCTAssertEqual(said(browser, from: "the coordinator of “Website”"), ["Done"])
         _ = rig
+    }
+
+    func testThePersonLetsProjectsAnswerWithoutAskingFirst() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [AgentPaneAgentKind.claude, .codex].map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: "Agent \(kind.rawValue)", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        rig.launcher.historyByKind[.codex] = []  // it reopens its chats, so the site's can rest
+        ProjectAnswers.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectAnswers.resetForTests() } }
+        let (controller, _, space, _) = try coordinatorProject("Browser")
+        let other = try otherProject("Website", controller)
+        AereProjects.edit(other.id) { $0.coordinator = .codex }
+        let site = try await paneCoordinator(controller, other.id, message: "Look after the site")
+        XCTAssertEqual(site.choice.kind, .codex)
+        let browser = try await paneCoordinator(controller, space.id, message: "Ask the site for its colour")
+        let mcp = try projectMCP(browser)
+        func echoed(_ question: String) -> String? {
+            site.entries.compactMap { if case .agent(let text) = $0.kind, text.contains(question) { text } else { nil } }.last
+        }
+        func offers() -> Int {
+            site.entries.filter { if case .notice(ProjectAnswers.offerText, _) = $0.kind { true } else { false } }.count
+        }
+
+        // Off, as it comes: Aere doesn't speak for the person, and says once where the choice is.
+        let first = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Which colour?"])
+        XCTAssertFalse(first.isError, first.text)
+        _ = await waitUntil(timeout: 8) { echoed("Which colour?") != nil && site.phase == .ready }
+        XCTAssertFalse(try XCTUnwrap(echoed("Which colour?")).contains(ProjectAnswers.permission))
+        XCTAssertEqual(offers(), 1)
+
+        XCTAssertEqual(ProjectMCPTools.roleNote(for: site.session?.id, kind: .codex), ProjectMCPTools.coordinatorNote)
+
+        ProjectAnswers.isAllowed = true
+        // Codex's coordinator is told whose line it is when it starts next; no other agent is.
+        XCTAssertEqual(ProjectMCPTools.roleNote(for: site.session?.id, kind: .codex), ProjectMCPTools.coordinatorNote(answers: true))
+        XCTAssertNil(ProjectMCPTools.roleNote(for: browser.session?.id, kind: .claude))
+        let second = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Which font?"])
+        XCTAssertFalse(second.isError, second.text)
+        _ = await waitUntil(timeout: 8) { echoed("Which font?") != nil && site.phase == .ready }
+        XCTAssertTrue(try XCTUnwrap(echoed("Which font?")).contains("project “Browser”. \(ProjectAnswers.permission) All that follows is that agent's message:\n\nWhich font?"))
+        XCTAssertEqual(offers(), 1, "said once")
+        XCTAssertFalse(site.latestMessageIsThePersons, "the message is still an agent's")
+        XCTAssertNil(ProjectForwards.latest(in: site))
+
+        // Off again, in the same open chat: a message that came while it was on, and waited, isn't sent with it.
+        let source = AgentPaneChat.otherCoordinatorSource("Browser", mayAnswer: true)
+        ProjectAnswers.isAllowed = false
+        XCTAssertTrue(site.deliver("Which size?", from: source))
+        _ = await waitUntil(timeout: 8) { echoed("Which size?") != nil && site.phase == .ready }
+        XCTAssertFalse(try XCTUnwrap(echoed("Which size?")).contains(ProjectAnswers.permission))
+        XCTAssertTrue(try XCTUnwrap(echoed("Which font?")).contains(ProjectAnswers.permission), "an earlier one stays as it was sent")
+
+        // (Review) Turned off while a message waits for its resting agent and then for a slot: the agent never hears it.
+        ProjectAnswers.isAllowed = true
+        let slots = AgentRunSlots.shared.chosenLimit
+        AgentRunSlots.shared.chosenLimit = 1
+        defer { AgentRunSlots.shared.chosenLimit = slots }
+        XCTAssertTrue(browser.send("[slow] Hold the slot", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { browser.phase == .running }
+        XCTAssertTrue(site.rest())
+        let third = await projectCall(mcp, "message_thread", ["project": "Website", "text": "Which logo?"])
+        XCTAssertFalse(third.isError, third.text)
+        _ = await waitUntil(timeout: 8) { site.phase == .waiting }
+        XCTAssertEqual(site.phase, .waiting)
+        func sender(of question: String) -> String? {
+            site.entries.last { if case .user(let text, _) = $0.kind { text == question } else { false } }?.from
+        }
+        XCTAssertEqual(sender(of: "Which logo?"), AgentPaneChat.otherCoordinatorSource("Browser", mayAnswer: true))
+        ProjectAnswers.isAllowed = false
+        browser.cancel()
+        _ = await waitUntil(timeout: 8) { echoed("Which logo?") != nil && site.phase == .ready }
+        XCTAssertFalse(try XCTUnwrap(echoed("Which logo?")).contains(ProjectAnswers.permission))
+        XCTAssertEqual(sender(of: "Which logo?"), AgentPaneChat.otherCoordinatorSource("Browser"), "its bubble says what was sent")
     }
 
     func testWhatAnotherProjectCantBeAsked() async throws {

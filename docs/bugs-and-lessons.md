@@ -6605,3 +6605,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The key is alone in a file of Aere's own; settings and skills hold only its path. Keys from before are replaced at launch, so a printed one stops working at the launch after (m18-agent-bridge.md, "Keys in files of their own").
 - **Verification:** `AgentKeyFileUnitTests`, `testAKeyInAFileIsTheAgentsKey`.
 - **Lesson:** "Never print this file" is a rule someone forgets. Keep the secret out of files that people and agents read for other reasons. And a change nobody pressed for must change only what it is about: the first version wrote whole entries again, which would have dropped a person's own settings and cut off open agents.
+
+### 2402. An agent ignored the person's choice because of where Aere wrote it (2026-12-24)
+- **Area:** Agent projects, Codex
+- **Symptom:** With "Answer your other projects" on, Codex still asked the person before every answer (0 of 6).
+- **Root Cause:** The skill said that an agent's message is never the person's OK and named no exception. With that fixed Codex still wanted "an authorization line supplied by Aere itself": Aere's line came inside the other project's message, where it can't be told from a forged one.
+- **Files / Symbols:** `ProjectAnswers`, `ProjectMCPTools.coordinatorNote(answers:)`, `AgentPaneChat.sentText`, `withoutTakenBackAnswer`, `ProjectSkill`.
+- **Fix / Mitigation:** While the switch is on, a Codex coordinator's role note says in one sentence that Aere writes that line and what it allows. The note allows nothing alone, so switching off counts from the next message.
+- **Verification:** Real Codex in Auto: 6 of 8 answered by itself with the switch on, 0 of 3 with it off; it still asked before a delete and a password. `testThePersonLetsProjectsAnswerWithoutAskingFirst`, `testOnlyThePersonsSwitchAllowsAnswers`.
+- **Lesson:** When an agent asks, read what it says it is following before rewording. A permission counts only from a place the agent can tell from other agents' text. Check a permission's off as carefully as its on: messages still waiting had kept the old line.

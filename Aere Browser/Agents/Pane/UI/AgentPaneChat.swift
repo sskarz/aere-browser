@@ -2227,11 +2227,23 @@ final class AgentPaneChat {
     }
 
     /// (2026-12-24) Another project's coordinator, as the sender of a message: "the coordinator of “Aere Keyboard”".
-    static func otherCoordinatorSource(_ project: String) -> String { otherCoordinatorStart + project + "”" }
+    /// `mayAnswer`: the person had `ProjectAnswers.isAllowed` on when it went to the agent (`send` sets it). Part of the
+    /// saved sender, so a message goes on showing what its agent was told after the switch changes or Aere restarts.
+    static func otherCoordinatorSource(_ project: String, mayAnswer: Bool = false) -> String {
+        otherCoordinatorStart + project + "”" + (mayAnswer ? answersAllowed : "")
+    }
     private static let otherCoordinatorStart = "the coordinator of “"
+    private static let answersAllowed = " (answers allowed)"
     /// The project in it; nil: another sender.
-    private static func projectName(ofCoordinator source: String) -> String? {
-        source.hasPrefix(otherCoordinatorStart) ? String(source.dropFirst(otherCoordinatorStart.count).dropLast()) : nil
+    private static func otherCoordinator(in source: String) -> (project: String, mayAnswer: Bool)? {
+        guard source.hasPrefix(otherCoordinatorStart) else { return nil }
+        let mayAnswer = source.hasSuffix("”" + answersAllowed)
+        return (String(source.dropFirst(otherCoordinatorStart.count).dropLast(1 + (mayAnswer ? answersAllowed.count : 0))), mayAnswer)
+    }
+
+    /// (Review) The sender without what its message allowed: that holds for the one message, not wherever it is quoted.
+    static func plainSource(_ from: String) -> String {
+        otherCoordinator(in: from).map { otherCoordinatorSource($0.project) } ?? from
     }
 
     /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
@@ -2282,11 +2294,14 @@ final class AgentPaneChat {
         if from == aereAnswerSource { return "From Aere (what the person picked on your ask_person card):\n\(text)" }
         guard isAgentSource(from), let from else { return text }
         // (Play-test) Three of four agents answered only in their own chat, where the other project never sees it. Codex
-        // still held a harmless answer back until the person allowed it (0 of 4). (Review) It says facts only, never that an
-        // agent needn't ask: another agent wrote the text below it.
-        if let project = projectName(ofCoordinator: from) {
-            return "From \(from) (an agent, not the person). It works for the same person, who can read both chats, and "
-                + "can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”.\n\(text)"
+        // still held a harmless answer back until the person allowed it (0 of 4). (Review) It says facts only: another agent
+        // wrote the text below it. That the agent needn't ask is said only when the person chose so (`ProjectAnswers`).
+        if let (project, mayAnswer) = otherCoordinator(in: from) {
+            return "From \(otherCoordinatorSource(project)) (an agent, not the person). It works for the same person, who can read both "
+                + "chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”."
+                + (mayAnswer ? " " + ProjectAnswers.permission : "")
+                // (Review) Where Aere's words end, or a message could open with a sentence that reads as Aere's.
+                + " All that follows is that agent's message:\n\n\(text)"
         }
         return "From \(from) (an agent, not the person):\n\(text)"
     }
@@ -2306,6 +2321,9 @@ final class AgentPaneChat {
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
         turnProblem = nil
+        // (Review) The person's switch as it is now, not when a message that waited came.
+        let otherProject = from.flatMap(Self.otherCoordinator(in:))?.project
+        let from = otherProject.map { Self.otherCoordinatorSource($0, mayAnswer: ProjectAnswers.isAllowed) } ?? from
         let isForwarded = from == Self.forwardedSource
         // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
@@ -2353,6 +2371,7 @@ final class AgentPaneChat {
             entries[entries.count - 1].note = forward?.note.flatMap { $0.isEmpty ? nil : $0 }
             entries[entries.count - 1].forwardKey = forward?.key
         }
+        if let otherProject { ProjectAnswers.offer(in: self, project: otherProject) }
         // (PR 97 review) What the agent gets starts with exactly what the bubble shows (`sentText`). (2026-12-17) A
         // forwarded message then has Aere's line and the coordinator's note, which the person's chat doesn't show
         // (Sanskar: like Claude Projects, only the person's own words in the thread).
@@ -2485,7 +2504,7 @@ final class AgentPaneChat {
                 }
                 chat.sessionOnDisk = true
                 chat.keepMode()
-                let reason = try await client.prompt(content)
+                let reason = try await client.prompt(chat.withoutTakenBackAnswer(content))
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
                 // a stopped turn shows what's waiting at once (`endTurn`).
@@ -2496,6 +2515,19 @@ final class AgentPaneChat {
                 self?.turnFailed(error)
             }
         }
+    }
+
+    /// (Review) A message that waited for a slot or for its agent to wake, while the person turned "Answer your other projects"
+    /// off: it goes without it, and its bubble says so too.
+    private func withoutTakenBackAnswer(_ content: [AgentChatContent]) -> [AgentChatContent] {
+        guard !ProjectAnswers.isAllowed, case .text(let words)? = content.first,
+              let index = entries.lastIndex(where: { if case .user = $0.kind { true } else { false } }),
+              case .user(let text, _) = entries[index].kind, let from = entries[index].from, Self.plainSource(from) != from,
+              words == Self.sentText(text, from: from) else { return content }
+        entries[index].from = Self.plainSource(from)
+        markDirty(index)
+        ProjectCoordinator.persist(self)
+        return [.text(Self.sentText(text, from: Self.plainSource(from)))] + content.dropFirst()
     }
 
     /// Gives the slot back (a turn ended, failed or was taken back).
