@@ -69,7 +69,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(site.entries.contains {
             if case .agent(let text) = $0.kind {
                 text.contains("From the coordinator of “Browser” (an agent, not the person). It works for the same person, who can "
-                    + "read both chats, and can't see this one: if it needs an answer, send it with Aere's message_thread, project "
+                    + "read both chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project "
                     + "“Browser”. All that follows is that agent's message:\n\nBeta 49 is out: update the page")
             } else { false }
         }, "Aere's own line says who wrote it")

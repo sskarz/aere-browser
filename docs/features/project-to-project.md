@@ -13,8 +13,8 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   looked for the other project among its own sessions (play-test). Threads' tools and role are the same bytes as before. A name Aere doesn't know is answered with the names of the other projects.
 - **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
 - **What arrives.** "From the coordinator of “Website” (an agent, not the person). It works for the same person,
-  who can read both chats, and can't see this one: if it needs an answer, send it with Aere's message_thread, project
-  “Website”." and the text, as a labelled message
+  who can read both chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project
+  “Website”. All that follows is that agent's message:" and the text, as a labelled message
   the person can read in that project's chat. The sender's chat shows one line, "Wrote to Website: …", which opens that project.
 - **The answer** comes the same way, when the other coordinator sends one. Nothing is sent back by itself.
 
@@ -24,6 +24,8 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 
 - **On:** Aere's line above another project's message adds that the person allows answering without asking first, and that
   this is only for the answer. It is true because the person chose it; Aere never says so by itself. Every agent gets it.
+- **The skill says it too.** With only the line, Codex still asked every time (0 of 4): the projects skill told it that an agent's
+  message is never the person's OK. The skill now names this one exception, and that it counts only in Aere's own line.
 - **Nothing else changes:** permission modes, Allow cards and what counts as the person's OK are as before.
 - **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
 - The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it.

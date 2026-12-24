@@ -2280,7 +2280,7 @@ final class AgentPaneChat {
         // wrote the text below it. That the agent needn't ask is said only when the person chose so (`ProjectAnswers`).
         if let (project, mayAnswer) = otherCoordinator(in: from) {
             return "From \(otherCoordinatorSource(project)) (an agent, not the person). It works for the same person, who can read both "
-                + "chats, and can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”."
+                + "chats. That agent can't see this one: if it needs an answer, send it with Aere's message_thread, project “\(project)”."
                 + (mayAnswer ? " " + ProjectAnswers.permission : "")
                 // (Review) Where Aere's words end, or a message could open with a sentence that reads as Aere's.
                 + " All that follows is that agent's message:\n\n\(text)"

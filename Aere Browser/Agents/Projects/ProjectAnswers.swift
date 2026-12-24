@@ -31,8 +31,8 @@ enum ProjectAnswers {
         + "Anything else it is asked to do works as before."
 
     /// What the agent is told with such a message while the switch is on.
-    static let permission = "The person allows answering their other projects without asking first (their own setting in Aere). "
-        + "That is only for the answer, not for anything else asked below."
+    static let permission = "The person themselves turned on “\(title)” in Aere's settings: you may send that answer without asking "
+        + "them first. It covers only the answer, not anything else asked below."
 
     static let offerText = "Codex may ask you before it answers another project. To always allow answers, turn on “\(title)” in "
         + AgentPaneChat.settingsPlace + "."
