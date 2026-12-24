@@ -103,7 +103,8 @@ final class RemoteSettingsView: SettingsFormView {
 
     /// Another window over this one changes nothing: the person may be looking at the other Mac's screen.
     private func followWindow(isClosing: Bool = false) {
-        let now = !isClosing && window.map { $0.isVisible && !$0.isMiniaturized } == true && !isHiddenOrHasHiddenAncestor
+        // While agents are off there is nothing to find, and macOS shouldn't ask about the local network yet.
+        let now = !isClosing && AereSettings.shared.agentsEnabled && window.map { $0.isVisible && !$0.isMiniaturized } == true && !isHiddenOrHasHiddenAncestor
         guard now != isLooking else { return }
         isLooking = now
         lookingChanged()
@@ -148,6 +149,7 @@ final class RemoteSettingsView: SettingsFormView {
     // MARK: State
 
     override func refresh() {
+        followWindow()
         rowSet.refresh()
         let wasAsking = !pairingGroup.isHidden
         refreshPairing()
@@ -409,6 +411,7 @@ final class RemoteSettingsView: SettingsFormView {
     @objc private func notTherePressed() {
         helpGroup.isHidden.toggle()
         notThereButton.title = helpGroup.isHidden ? "It Doesn\u{2019}t Show Up\u{2026}" : "Hide Help"
+        foundGroup.needsLayout = true
         settingsHeightChanged()
         guard !helpGroup.isHidden else { return }
         fadeIn(helpGroup)

@@ -422,7 +422,7 @@ class SettingsFormView: FlippedDrawnView, AereSettingsPage {
     func refresh() {}
 
     func pageHeight(forWidth width: CGFloat) -> CGFloat? {
-        let heights = groups.map { $0.height(forWidth: width - 2 * SettingsMetrics.inset) }.filter { $0 > 0 }
+        let heights = groups.filter { !$0.isHidden }.map { $0.height(forWidth: width - 2 * SettingsMetrics.inset) }.filter { $0 > 0 }
         return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * SettingsMetrics.groupGap + SettingsMetrics.pageBottom
     }
 
@@ -430,7 +430,7 @@ class SettingsFormView: FlippedDrawnView, AereSettingsPage {
         super.layout()
         let width = bounds.width - 2 * SettingsMetrics.inset
         var y: CGFloat = 0
-        for group in groups {
+        for group in groups where !group.isHidden {
             let height = group.height(forWidth: width)
             group.frame = NSRect(x: SettingsMetrics.inset, y: y, width: width, height: height)
             if height > 0 { y += height + SettingsMetrics.groupGap }
