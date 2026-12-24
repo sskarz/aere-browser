@@ -137,7 +137,7 @@ final class RemoteMachineLink {
             if self.machine.ownKey != nil, RemoteMachines.pipeOverride == nil { await self.startWithOwnKey(current) } else { self.start(current) }
         }
     }
-    private var identity: RemoteIdentity?
+    private(set) var identity: RemoteIdentity?
 
     private func start(_ current: Int) {
         if let make = RemoteMachines.pipeOverride { return run(make(machine), current) }
@@ -201,7 +201,12 @@ final class RemoteMachineLink {
             direct.onOpen = { [weak self] binding in if self?.generation == current { greet(binding) } }
             direct.onTrouble = { [weak self] why in
                 guard let self, self.generation == current else { return }
-                self.stop(self.isOn ? .lost : why)
+                guard !self.isOn, self.pairing == nil, [.unreachable, .nothingAnswers].contains(why), let target = self.machine.address.flatMap({ RemoteTarget($0) }),
+                      let arguments = RemoteSSH.arguments(for: target, helperPath: self.machine.helperPath) else { return self.stop(self.isOn ? .lost : why) }
+                // It was opened over the person's own SSH before, which may know a way from here that a direct line doesn't (a VPN, a jump host).
+                self.firstTrouble = why
+                self.pipe = nil
+                self.run(RemoteSSHPipe(arguments: arguments), current)
             }
             // Before `start`, which may find a line at once.
             watchForSilence(current, seconds: 40)
@@ -303,15 +308,38 @@ final class RemoteMachineLink {
 
     /// Is it still there? Known within seconds, not with the next beat.
     private func checkNow() {
-        let current = generation, asked = Date()
+        let current = generation
+        checkIsThere { [weak self] isThere in
+            guard let self, !isThere, self.generation == current, self.isOn else { return }
+            self.attempt = 0
+            self.isSilent()
+        }
+    }
+
+    /// Asks that Mac for a sign of life. `done` with false after six seconds without one, and at once when the connection ends.
+    func checkIsThere(_ done: @escaping (Bool) -> Void) {
+        guard isOn else { return done(false) }
+        checks.append(done)
+        guard checks.count == 1 else { return }
+        let current = generation
         ask(.ping)
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.generation == current, self.isOn, self.lastHeard < asked else { return }
-                self.attempt = 0
-                self.stop(.lost)
-            }
+            MainActor.assumeIsolated { if let self, self.generation == current { self.isThereNow(false) } }
         }
+    }
+    private var checks: [(Bool) -> Void] = []
+
+    private func isThereNow(_ isThere: Bool) {
+        let waiting = checks
+        checks = []
+        waiting.forEach { $0(isThere) }
+    }
+
+    /// Nothing comes any more. The line under it counts as open until the system gives up on it: no try after this one gets it again.
+    private func isSilent() {
+        let line = (pipe as? RemoteDirectPipe)?.line
+        stop(.lost)
+        if let line { RemoteDirectCenter.shared.isDead(line) }
     }
 
     /// Ends this try and says why; tries again later where that can help.
@@ -357,6 +385,10 @@ final class RemoteMachineLink {
         stall = nil
         let asked = lookings
         lookings = [:]
+        // After whatever ended it was said: that is the better reason.
+        let checks = checks
+        self.checks = []
+        if !checks.isEmpty { DispatchQueue.main.async { checks.forEach { $0(false) } } }
         asked.values.forEach { $0(.failure(.lost)) }
         let old = pipe
         pipe = nil
@@ -413,7 +445,7 @@ final class RemoteMachineLink {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == current, self.isOn else { return }
-                if self.lastHeard < asked { return self.stop(.lost) }
+                if self.lastHeard < asked { return self.isSilent() }
                 self.beat(current)
             }
         }
@@ -511,7 +543,8 @@ final class RemoteMachineLink {
         case .browsingDone(let chat): RemoteGuests.shared.chatEnded(chat, on: id)
         case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
         // For phones only.
-        case .alerts, .pong: break
+        case .alerts: break
+        case .pong: isThereNow(true)
         case .ended(let why):
             if whenForgotten != nil { return isForgotten() }
             stop(.init(why))

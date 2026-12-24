@@ -121,6 +121,11 @@ final class RemoteMachines {
             successors[old.id] = machine.id
         }
         var machine = machine
+        if let old = replaced.first {
+            if old.isRenamed == true, machine.isRenamed != true { (machine.name, machine.isRenamed) = (old.name, true) }
+            machine.projects = machine.projects ?? old.projects
+            if machine.direct != nil, machine.address == nil { (machine.address, machine.helperPath) = (old.address, old.helperPath) }
+        }
         machine.browserUse = machine.browserUse ?? (list.first { $0.id == machine.id } ?? replaced.first)?.browserUse
         let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }
         if let link { links[machine.id] = link }

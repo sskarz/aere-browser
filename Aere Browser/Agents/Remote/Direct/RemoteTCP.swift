@@ -99,12 +99,13 @@ final class RemoteDialer {
     private var troubles: [RemoteTrouble] = []
     private var left = 0
     private var done: ((Result<RemoteDirectLine, RemoteTrouble>) -> Void)?
-    private let sign: String?
+    private let sign: String?, host: String?
 
-    private init(sign: String?) { self.sign = sign }
+    private init(sign: String?, host: String?) { (self.sign, self.host) = (sign, host) }
 
     /// `sign`: only the Mac with that one will do (`RemoteDirect.sign`), wherever it answers. Nil: whichever Aere answers first.
-    static func line(to route: RemoteDirectRoute, sign: String?, bonjour: NWEndpoint? = nil) async -> Result<RemoteDirectLine, RemoteTrouble> {
+    /// `host`: its key, once it is known: then it proves that it is the one, before this Mac says anything of itself.
+    static func line(to route: RemoteDirectRoute, sign: String?, host: String? = nil, bonjour: NWEndpoint? = nil) async -> Result<RemoteDirectLine, RemoteTrouble> {
         if let override { return await override(route, sign) }
         // Found anew on the network, whatever address it has today, then the addresses it had.
         var places: [NWEndpoint] = []
@@ -114,7 +115,7 @@ final class RemoteDialer {
             places.append(.hostPort(host: .init(address), port: port))
         }
         guard !places.isEmpty else { return .failure(.unreachable) }
-        let dialer = RemoteDialer(sign: sign)
+        let dialer = RemoteDialer(sign: sign, host: host)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 dialer.start(places) { continuation.resume(returning: $0) }
@@ -128,7 +129,7 @@ final class RemoteDialer {
         self.done = done
         left = places.count
         for place in places {
-            let attempt = Attempt(place, sign: sign)
+            let attempt = Attempt(place, sign: sign, host: host)
             attempts.append(attempt)
             attempt.onDone = { [weak self, weak attempt] result in
                 guard let self, let attempt else { return }
@@ -176,10 +177,11 @@ final class RemoteDialer {
         /// Why it isn't there yet.
         private(set) var soFar: RemoteTrouble?
         private let connection: NWConnection
-        private let sign: String?
+        private let sign: String?, host: String?
         private var line: RemoteDirectLine?
 
-        init(_ place: NWEndpoint, sign: String?) {
+        init(_ place: NWEndpoint, sign: String?, host: String?) {
+            self.host = host
             connection = NWConnection(to: place, using: RemoteTCP.parameters)
             self.sign = sign
         }
@@ -229,10 +231,13 @@ final class RemoteDialer {
                 guard let sign = self.sign else { return self.win() }
                 line.say(.areYou(sign: sign))
             }
-            line.onWord = { [weak self] word in
-                guard case .itsMe(let isIt) = word else { return }
-                // Another Mac has that address now.
-                if isIt { self?.win() } else { self?.fail(.unreachable) }
+            line.onWord = { [weak self, weak line] word in
+                guard let self, case .itsMe(let proof) = word else { return }
+                // Another Mac has that address now, or says it is this one.
+                guard let proof, let binding = line?.binding, self.host.map({ RemoteIdentity.isPresence(proof, of: $0, on: binding) }) ?? true else {
+                    return self.fail(.unreachable)
+                }
+                self.win()
             }
             line.start()
             socket.begin()

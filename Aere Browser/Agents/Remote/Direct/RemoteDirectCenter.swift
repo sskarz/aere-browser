@@ -74,6 +74,7 @@ final class RemoteDirectCenter {
 
     /// Called at launch, and whenever the page, the devices or the agents switch changed.
     func follow() {
+        RemoteHost.shared.forgetUnconfirmed()
         guard isWanted, mayListen else {
             tryAgain?.cancel()
             tryAgain = nil
@@ -97,6 +98,7 @@ final class RemoteDirectCenter {
     private func listen() {
         guard let number = portsLeft.first, let port = NWEndpoint.Port(rawValue: number) else {
             // All taken, or no network at all: again in a while.
+            tryAgain?.cancel()
             let work = DispatchWorkItem { MainActor.assumeIsolated { RemoteDirectCenter.shared.follow() } }
             tryAgain = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
@@ -155,6 +157,8 @@ final class RemoteDirectCenter {
     // MARK: Lines
 
     private func accept(_ connection: NWConnection) {
+        // Only from another machine: a program here, a chat's agent say, has no business on this line.
+        if case .hostPort(let host, _) = connection.endpoint, RemoteMac.isOwn(host) { return connection.cancel() }
         guard lines.filter({ $0.peer == nil }).count < Self.maxStrangers else { return connection.cancel() }
         connection.start(queue: .main)
         let socket = RemoteTCP(connection)
@@ -190,7 +194,7 @@ final class RemoteDirectCenter {
             guard let identity = await RemoteMac.identity(), let self, let line else { return }
             switch word {
             case .whoAreYou: line.say(.me(self.isLooking ? self.nearby(identity) : nil))
-            case .areYou(let sign): line.say(.itsMe(sign == RemoteDirect.sign(of: identity.id)))
+            case .areYou(let sign): line.say(.itsMe(proof: sign == RemoteDirect.sign(of: identity.id) ? line.binding.map(identity.presence) : nil))
             case .me, .itsMe: break
             }
         }
@@ -250,6 +254,9 @@ final class RemoteDirectCenter {
         }
     }
 
+    /// Nothing comes from there any more, though nobody said so: no use of it goes on, and none begins.
+    func isDead(_ line: RemoteDirectLine) { drop(line) }
+
     private func drop(_ line: RemoteDirectLine) {
         guard lines.contains(where: { $0 === line }) else { return }
         line.close()
@@ -262,10 +269,13 @@ final class RemoteDirectCenter {
     }
 
     /// The Mac goes to sleep, or Aere quits: the others needn't find out by themselves.
-    func closeAll() { for line in lines { drop(line) } }
+    func closeAll() {
+        RemotePairing.shared.lineIsGone()
+        for line in lines { drop(line) }
+    }
 
     func resetForTests() {
-        closeAll()
+        for line in lines { drop(line) }
         lines = []
         hosts = [:]
         looking = 0
@@ -311,8 +321,8 @@ final class RemoteDirectPipe: RemotePipe {
 
     func start() {
         if let line = RemoteDirectCenter.shared.free(to: host) { return use(line) }
-        dialing = Task { @MainActor [weak self, route, sign, place] in
-            let result = await RemoteDialer.line(to: route, sign: sign, bonjour: place)
+        dialing = Task { @MainActor [weak self, route, sign, host, place] in
+            let result = await RemoteDialer.line(to: route, sign: sign, host: host, bonjour: place)
             guard let self, !self.isOver else {
                 if case .success(let line) = result { line.close() }
                 return

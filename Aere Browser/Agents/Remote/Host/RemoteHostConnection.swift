@@ -152,7 +152,10 @@ final class RemoteHostConnection {
             let earlier = host.work[device], isPhone = isPhone
             host.work[device] = Task { @MainActor [weak self] in
                 await earlier?.value
-                guard host.isStillAllowed(device) else { return }
+                guard host.isStillAllowed(device) else {
+                    self?.send(.done(id: id, problem: "That Mac doesn\u{2019}t let this one in any more."))
+                    return
+                }
                 // Sent twice while the first was still on its way.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
                 let problem = await RemoteHostActions.perform(request, device: device, isPhone: isPhone)
@@ -243,5 +246,5 @@ final class RemoteHostConnection {
 }
 
 extension RemoteHost {
-    func isStillAllowed(_ device: String) -> Bool { isSharing && devices.contains { $0.id == device } }
+    func isStillAllowed(_ device: String) -> Bool { (isSharing || unconfirmed?.device == device) && devices.contains { $0.id == device } }
 }

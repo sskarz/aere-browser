@@ -243,7 +243,7 @@ final class RemoteSecureLineUnitTests: XCTestCase {
             let pair = Pair()
             var heard: [RemoteDirectWord] = []
             pair.listens.onWord = { [weak listens = pair.listens] word in
-                if word == .areYou(sign: "a") { listens?.say(.itsMe(true)) } else { listens?.say(.me(nil)) }
+                if word == .areYou(sign: "a") { listens?.say(.itsMe(proof: "p")) } else { listens?.say(.me(nil)) }
             }
             pair.dials.onWord = { heard.append($0) }
             pair.dials.start()
@@ -252,7 +252,7 @@ final class RemoteSecureLineUnitTests: XCTestCase {
             pair.dials.say(.areYou(sign: "a"))
             pair.dials.say(.whoAreYou)
             pair.flow()
-            XCTAssertEqual(heard, [.itsMe(true), .me(nil)])
+            XCTAssertEqual(heard, [.itsMe(proof: "p"), .me(nil)])
         }
     }
 

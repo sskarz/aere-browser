@@ -440,6 +440,58 @@ extension AgentPaneE2ETests {
         XCTAssertNil(RemoteHost.shared.asking)
     }
 
+    /// The person here said yes, the other one hasn't: nothing here is switched on yet, and if Aere ends now it is as if nobody had asked.
+    func testAnAllowThatIsNotAnsweredThereIsNotKept() async throws {
+        let (_, _, page, other) = try await connectRig()
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        try press(page.pairingView.allowButton)
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.unconfirmed != nil && other.isWelcome }
+        let saved = RemoteHost.shared.devices
+        XCTAssertEqual(saved.map(\.isUnconfirmed), [true])
+        XCTAssertFalse(RemoteHost.shared.isSharing)
+        XCTAssertFalse(RemoteReach.isOn)
+        // Cancel here while the other one still thinks about it.
+        try press(page.pairingView.denyButton)
+        _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
+        XCTAssertEqual(other.hasEnded, .removed)
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+        XCTAssertNil(page.problemRow, "whoever pressed it knows")
+        // What a crash would have left in the settings.
+        RemoteHost.shared.setDevices(saved)
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    /// The other person said yes and then Cancel, while this one still looked at the number.
+    func testTheOtherMacStopsWhileThisOneIsAsked() async throws {
+        let (_, _, page, other) = try await connectRig()
+        try pressConnect(page)
+        _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
+        other.letIn()
+        other.say(.ended(.removed))
+        _ = await waitUntil(timeout: 5) { page.problemRow != nil }
+        XCTAssertEqual(page.problemRow?.name, "Studio stopped connecting")
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+        XCTAssertEqual(RemoteMachines.shared.list, [])
+    }
+
+    /// It said yes and fell asleep before this one did: nothing is kept here that isn't kept there.
+    func testAMacThatIsGoneWhenThisOneSaysYesIsNotKept() async throws {
+        let (_, _, page, other) = try await connectRig()
+        try pressConnect(page)
+        _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
+        other.letIn()
+        // Its welcome is here.
+        _ = await waitUntil(timeout: 5) { RemoteDirectCenter.shared.lines.contains { $0.peer == other.identity.id } }
+        let wire = try XCTUnwrap(other.wires.last)
+        (wire.here.isSilent, wire.there.isSilent) = (true, true)
+        try press(page.pairingView.allowButton)
+        _ = await waitUntil(timeout: 12) { page.problemRow != nil }
+        XCTAssertEqual(page.problemRow?.name, "The connection to Studio dropped")
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+        XCTAssertEqual(RemoteMachines.shared.list, [])
+    }
+
     /// Which of two requests goes on depends on the keys.
     private func key(lowerThanThisMacs isLower: Bool) async throws -> RemoteIdentity {
         let mine = await RemoteMac.identity()
@@ -689,12 +741,14 @@ extension AgentPaneE2ETests {
         let dials = other.dials
         _ = await waitUntil(timeout: 3) { other.dials != dials }
         XCTAssertEqual(other.dials, dials, "a no is a no: it isn't asked again and again")
-        // Connect is there again, and what was made here for that Mac goes on.
+        // Connect is there again, and what was made here for that Mac goes on, its name too.
+        RemoteMachines.shared.update(machine.id) { $0.name = "Big one"; $0.isRenamed = true }
         XCTAssertEqual(page.foundRows.map(\.name), ["Studio"])
         other.answer = .asks
         let (again, _) = try await connected(page, other)
         XCTAssertNotEqual(again.id, machine.id)
         XCTAssertEqual(RemoteMachines.shared.successors[machine.id], again.id)
+        XCTAssertEqual(RemoteMachines.shared.list.map(\.name), ["Big one"])
         XCTAssertEqual(page.foundRows.count, 0)
     }
 

@@ -9,6 +9,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import Foundation
+import Network
 import XCTest
 
 final class RemoteConnectUnitTests: XCTestCase {
@@ -28,6 +29,25 @@ final class RemoteConnectUnitTests: XCTestCase {
         XCTAssertEqual(list.first?.route.addresses, ["100.64.0.2"], "its Tailscale address is kept for later")
         XCTAssertFalse(list.first?.isOverTailscale ?? true, "but it is reached here")
         XCTAssertEqual(list.map(\.isReady), [true, true, false])
+    }
+
+    /// Which Mac answers at an address is proven, for this one line only: its mark can be read off the network by anybody.
+    func testOnlyTheMacItselfCanSayItIsThere() {
+        let mac = RemoteIdentity(), other = RemoteIdentity(), proof = mac.presence(on: "line")
+        XCTAssertTrue(RemoteIdentity.isPresence(proof, of: mac.id, on: "line"))
+        XCTAssertFalse(RemoteIdentity.isPresence(proof, of: mac.id, on: "another line"))
+        XCTAssertFalse(RemoteIdentity.isPresence(other.presence(on: "line"), of: mac.id, on: "line"))
+        XCTAssertFalse(RemoteIdentity.isPresence("", of: mac.id, on: "line"))
+        XCTAssertFalse(RemoteIdentity.isPresence(proof, of: "no key", on: "line"))
+    }
+
+    /// A program on this Mac can't come in as if it were another one.
+    @MainActor
+    func testThisMacKnowsItsOwnAddresses() {
+        for own in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1"] + RemoteMac.localAddresses().dropFirst() {
+            XCTAssertTrue(RemoteMac.isOwn(.init(own)), own)
+        }
+        for other in ["192.0.2.1", "2001:db8::1", "fe80::ffff:1", "mini.local"] { XCTAssertFalse(RemoteMac.isOwn(.init(other)), other) }
     }
 
     /// Two Macs of the same name are two Macs.
