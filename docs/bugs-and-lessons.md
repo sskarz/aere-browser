@@ -6491,3 +6491,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `PhoneSSHPipe.met`, `phone/SSHTest`.
 - **Fix / Mitigation:** The same machine with the same key may answer again; the channel is opened in the next round of the event loop. Lesson: a fake pipe finds neither, only a real server that changes keys early (`RekeyLimit`).
 - **Verification:** `phone/SSHTest/run.sh` with a change of keys every megabyte.
+
+### 2392. A small change in a long file couldn't be allowed from another device (2026-12-24)
+- **Area:** Agents' questions, iPhone app
+- **Symptom:** An agent wanted to change one line of a long file. The iPhone said that part of it is missing and offered no Allow.
+- **Root Cause:** ACP sends the whole file before and after. Aere kept the first 16 K characters of both, so a change further down wasn't in what it kept, in its own chat either.
+- **Files / Symbols:** `AgentChatDiff.fitting`, `ACPClient.diffs`.
+- **Fix / Mitigation:** Of files that are too long, only the lines that change are kept, with three around them. Lesson: cut what is the same first, and only then by length.
+- **Verification:** `testALongFileKeepsThePartThatChanges`.

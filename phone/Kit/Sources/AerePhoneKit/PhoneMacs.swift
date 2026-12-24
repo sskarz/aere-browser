@@ -43,6 +43,7 @@ public final class PhoneMacs {
         let macs = read?.compactMap(\.mac) ?? []
         isUnread = isLocked || (data != nil && macs.count != read?.count)
         links = macs.map { PhoneLink($0, world: world) }
+        links.forEach { $0.isOffline = isOffline }
         links.forEach(follow)
     }
 
@@ -96,18 +97,27 @@ public final class PhoneMacs {
     /// Before the app leaves: up to `seconds` for what the person just pressed to arrive.
     public func finishPresses(within seconds: Double) async {
         let end = Date().addingTimeInterval(seconds)
-        while !Task.isCancelled, links.contains(where: \.hasPresses), Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
+        while !Task.isCancelled, links.contains(where: \.hasPresses) || isBeingAsked, Date() < end { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
-    /// The phone is on another network.
-    public func check() { if isAwake { all.forEach { $0.check() } } }
+    /// That Mac asks its person about this phone right now: with the line gone the question would go too.
+    private var isBeingAsked: Bool { if case .waiting? = newcomer?.state { true } else { false } }
+
+    /// The phone is on another network, or on none.
+    public func networkChanged(isOffline: Bool) {
+        self.isOffline = isOffline
+        all.forEach { $0.isOffline = isOffline }
+        if isAwake { all.forEach { $0.check() } }
+    }
+    @ObservationIgnored private var isOffline = false
 
     // MARK: Adding and removing
 
     /// Starts connecting with what was scanned or pasted. The Mac joins `links` once it took this phone's key.
     public func setUp(_ text: String) -> Result<PhoneLink, RemoteSetupLink.Problem> {
         RemoteSetupLink.read(text).map { setup in
-            let link = PhoneLink(setUp: setup, known: links.first { $0.mac.host == setup.host }?.id, world: world)
+            let link = PhoneLink(setUp: setup, known: links.first { $0.mac.isSame(as: setup) }?.id, world: world)
+            link.isOffline = isOffline
             link.onAdded = { [weak self, weak link] in if let link { self?.add(link) } }
             newcomer = link
             link.wake()
@@ -118,8 +128,12 @@ public final class PhoneMacs {
     private func add(_ link: PhoneLink) {
         readAgain()
         // Set up a second time: it stays where it was in the list.
-        let place = links.firstIndex { $0.mac.host == link.mac.host } ?? links.count
-        if place < links.count { forget(links.remove(at: place)) }
+        let place = links.firstIndex { $0.id == link.id || $0.mac.host == link.mac.host } ?? links.count
+        if place < links.count {
+            let old = links.remove(at: place)
+            link.takeOver(old)
+            forget(old)
+        }
         links.insert(link, at: place)
         newcomer = nil
         isUnread = false
@@ -199,7 +213,7 @@ public final class PhoneMacs {
     private func saveNow() {
         saving?.cancel()
         saving = nil
-        guard !isUnread, let file, let data = try? Self.encoder.encode(links.map(\.mac)) else { return }
+        guard !isUnread, let file, let data = try? Self.encoder.encode(links.map(\.kept)) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(iOS)
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

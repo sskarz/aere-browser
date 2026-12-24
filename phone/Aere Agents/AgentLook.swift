@@ -73,17 +73,21 @@ private struct FloatingBack: View {
 
 /// "Can't reach Mac mini", with what to do about it.
 struct TroubleView: View {
+    let link: PhoneLink
     let text: PhoneTroubleText
-    let again: () -> Void
     @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
+        // It also tries by itself: then there is nothing to press.
+        let isTrying = link.state == .connecting
         VStack(alignment: .leading, spacing: 8) {
             Text(text.title).font(.headline)
             Text(text.detail).font(.subheadline).soft()
             switch text.help {
-            case .tryAgain: Button("Try Again", action: again).buttonStyle(.inkSmall)
+            case .tryAgain: Button(isTrying ? "Trying" : "Try Again") { link.wake() }.buttonStyle(.inkSmall).disabled(isTrying)
             case .setUp: Button("Scan a New Code") { app.sheet = .setUp }.buttonStyle(.inkSmall)
+            case .settings: Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.buttonStyle(.inkSmall)
             }
         }
         .padding(15)

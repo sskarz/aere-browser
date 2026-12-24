@@ -73,6 +73,9 @@ final class Alerts: NSObject {
         UserDefaults.standard.set(kept != now, forKey: Self.otherAccountKey)
     }
 
+    /// The person switched them off in iOS's Settings since.
+    func areForbidden() async -> Bool { await center.notificationSettings().authorizationStatus == .denied }
+
     func turnOn(for link: PhoneLink) async -> Outcome {
         let isAllowed: Bool
         do { isAllowed = try await center.requestAuthorization(options: [.alert, .sound]) } catch { return .problem("iOS didn\u{2019}t allow notifications: \(error.localizedDescription)") }
@@ -250,7 +253,7 @@ extension Alerts: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let chat = PhoneAlert(in: notification.request.content.userInfo)?.alert.chat
         let answer = Answer<UNNotificationPresentationOptions> { completionHandler($0) }
-        Task { @MainActor in answer.give(chat != nil && AppModel.shared.isShowing(chat) ? [] : [.banner, .list]) }
+        Task { @MainActor in answer.give(chat != nil && BrowserModel.shared.isShowingAgents && AppModel.shared.isShowing(chat) ? [] : [.banner, .list]) }
     }
 }
 

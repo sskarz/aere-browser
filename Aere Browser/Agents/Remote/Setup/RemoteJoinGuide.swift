@@ -176,7 +176,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         case .failure(.expired): showOther(problem: "This link ran out. Press Make a New Link on the other Mac.")
         case .failure(.newer): showOther(problem: "The other Mac has a newer Aere. Update this one: Aere, Check for Updates.")
         case .success(let link):
-            if way == .away, !link.addresses.contains(where: RemoteGuideLinks.isTailscale) {
+            if way == .away, !link.addresses.contains(where: RemoteSetupLink.isTailscale) {
                 homeOnly = link
                 return showOther(problem: "This link only works at home: Tailscale isn\u{2019}t on yet on the other Mac. Turn it on there and copy the link again.")
             }
@@ -419,13 +419,6 @@ enum RemoteGuideLinks {
 
     static func openRemoteLogin() {
         URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin").map(open)
-    }
-
-    /// A name or number of a Tailscale network (100.64.0.0/10).
-    nonisolated static func isTailscale(_ address: String) -> Bool {
-        if address.hasSuffix(".ts.net") { return true }
-        let parts = address.split(separator: ".").compactMap { Int($0) }
-        return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
     }
 
     /// The names in the person's `~/.ssh/config`. Off the main thread, so the caller checks for a UI test session.

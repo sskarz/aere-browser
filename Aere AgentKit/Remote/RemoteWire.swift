@@ -174,9 +174,12 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
     /// Sites that run there can be opened from here (`RemoteRequest.port`). Nil: an Aere from before that.
     public var opensPorts: Bool?
-    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil) {
+    /// (To a phone) Where this Mac can be reached now, as in its setup link: Tailscale may have come on since, or its network changed.
+    public var addresses: [String]?
+    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, addresses: [String]? = nil) {
         self.projects = projects
         self.opensPorts = opensPorts
+        self.addresses = addresses
     }
 }
 

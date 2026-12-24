@@ -20,6 +20,10 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.
     public var alertKey: String?
+    /// What the person wrote and didn't send yet, by chat (`PhoneLink.draft`).
+    var drafts: [String: String]?
+    /// Messages that aren't on that Mac.
+    var unsent: [PhoneLink.Outgoing]?
 
     public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute, projects: [RemoteProject] = [], seen: Date? = nil) {
         self.id = id
@@ -34,6 +38,17 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
         self.init(name: link.name, host: link.host, route: RemoteOwnKeyRoute(user: link.user, addresses: link.addresses, hostKey: link.hostKey))
     }
 
+    /// The same Mac and the same person's account on it: its Aere may have a new id after a reset.
+    func isSame(as setup: RemoteSetupLink) -> Bool { host == setup.host || (route.hostKey == setup.hostKey && route.user == setup.user) }
+
+    /// It said where it can be reached now. Names on Tailscale stay while it has none, since it may only be off for the moment.
+    mutating func take(addresses: [String]) {
+        let new = addresses.prefix(RemoteSetupLink.maxAddresses).filter { RemoteTarget(route.user + "@" + $0).map { $0.port == nil } ?? false }
+        guard !new.isEmpty else { return }
+        let old = new.contains(where: RemoteSetupLink.isTailscale) ? [] : route.addresses.filter(RemoteSetupLink.isTailscale)
+        route.addresses = Array((new + old).prefix(RemoteSetupLink.maxAddresses))
+    }
+
     static let identityKey = "identity"
     /// The name its SSH key is kept under.
     var keyName: String { "ssh:" + id.uuidString.lowercased() }
@@ -45,6 +60,8 @@ public struct PhoneNeed: Equatable, Identifiable, Sendable {
     public var project: RemoteProject
     public var thread: RemoteThread
     public var id: UUID { thread.id }
+    /// It has a page of its own to answer on. Otherwise (it stopped with an error, or its browser waits for a site) the chat says more.
+    public var isQuestion: Bool { thread.question != nil }
 }
 
 extension RemoteProject {

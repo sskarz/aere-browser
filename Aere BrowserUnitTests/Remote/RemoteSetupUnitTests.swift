@@ -31,6 +31,8 @@ final class RemoteSetupUnitTests: XCTestCase {
         let half = made.text.index(made.text.startIndex, offsetBy: 60)
         let pasted = "Here: \n" + made.text[..<half] + "\n  " + made.text[half...] + "\n"
         XCTAssertEqual(try RemoteSetupLink.read(pasted, now: Date(timeIntervalSince1970: 1_999_999_900)).get(), made)
+        let signed = "Here: " + made.text + "\n\nSent from my Mac"
+        XCTAssertEqual(try RemoteSetupLink.read(signed, now: Date(timeIntervalSince1970: 1_999_999_900)).get(), made)
     }
 
     func testBadLinksSayWhy() {

@@ -1029,9 +1029,9 @@ public actor ACPClient: AgentChatClient {
         }
         if let output = Self.outputText(update) { call.output = String(output.prefix(16 * 1024)) }
         let diffs = Self.diffs(update)
-        if !diffs.isEmpty {
-            call.diffs = diffs
-            call.areChangesCut = Self.cutsDiffs(update)
+        if !diffs.kept.isEmpty {
+            call.diffs = diffs.kept
+            call.areChangesCut = diffs.isCut
         }
         if let locations = update["locations"] as? [[String: Any]] {
             call.paths = locations.prefix(20).compactMap { $0["path"] as? String }.map { String($0.prefix(1024)) }
@@ -1044,19 +1044,19 @@ public actor ACPClient: AgentChatClient {
         return call
     }
 
-    private nonisolated static func cutsDiffs(_ update: [String: Any]) -> Bool {
+    private nonisolated static func diffs(_ update: [String: Any]) -> (kept: [AgentChatDiff], isCut: Bool) {
         let all = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
-        return all.count > AgentChatToolCall.maxDiffs || all.contains { diff in
-            ["oldText", "newText"].contains { ((diff[$0] as? String)?.count ?? 0) > AgentChatToolCall.maxDiffCharacters }
+        var kept: [AgentChatDiff] = [], isCut = all.count > AgentChatToolCall.maxDiffs
+        for diff in all.prefix(AgentChatToolCall.maxDiffs) {
+            guard let path = diff["path"] as? String, let new = diff["newText"] as? String else {
+                isCut = true
+                continue
+            }
+            let fitted = AgentChatDiff.fitting(path: String(path.prefix(1024)), old: diff["oldText"] as? String, new: new)
+            kept.append(fitted.diff)
+            isCut = isCut || fitted.isCut
         }
-    }
-
-    private nonisolated static func diffs(_ update: [String: Any]) -> [AgentChatDiff] {
-        (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }.prefix(8).compactMap {
-            guard let path = $0["path"] as? String, let new = $0["newText"] as? String else { return nil }
-            return AgentChatDiff(path: String(path.prefix(1024)), oldText: ($0["oldText"] as? String).map { String($0.prefix(16 * 1024)) },
-                                 newText: String(new.prefix(16 * 1024)))
-        }
+        return (kept, isCut)
     }
 
     private nonisolated static func outputText(_ update: [String: Any]) -> String? {

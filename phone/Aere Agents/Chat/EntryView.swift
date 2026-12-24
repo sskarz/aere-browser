@@ -117,6 +117,11 @@ private struct StepView: View {
             ForEach(Array((tool.changes ?? []).enumerated()), id: \.offset) { _, change in
                 DiffView(path: change.path, lines: PhoneDiffLine.lines(old: change.old, new: change.new), most: 30)
             }
+            if let output = PhoneText.output(tool) {
+                Text(verbatim: output).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(11).background(Color.codeBack, in: .rect(cornerRadius: 11))
+                    .accessibilityLabel("It printed: \(output)")
+            }
         }
     }
 }

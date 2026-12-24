@@ -85,6 +85,37 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneDiffLine.lines(old: "a\na", new: "a").map(\.kind), [.same, .removed])
     }
 
+    /// Codex sends no old text but `diff -u`'s.
+    func testACodexChangeShowsWhatGoes() {
+        let diff = "@@ -1,3 +1,3 @@\n keep\n-old line\n+new line\n end\n@@ -40,2 +40,2 @@ func b()\n--- a rule\n+x\n\n\nMoved to: b.txt\n"
+        XCTAssertEqual(PhoneDiffLine.lines(old: nil, new: diff), [
+            .init(kind: .skipped, text: "…"), .init(kind: .same, text: "keep"), .init(kind: .removed, text: "old line"), .init(kind: .added, text: "new line"), .init(kind: .same, text: "end"),
+            .init(kind: .skipped, text: "… func b()"), .init(kind: .removed, text: "-- a rule"), .init(kind: .added, text: "x"), .init(kind: .same, text: ""), .init(kind: .same, text: ""),
+            .init(kind: .skipped, text: "Moved to: b.txt"),
+        ])
+        XCTAssertEqual(PhoneDiffLine.lines(old: nil, new: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b").map(\.kind), [.skipped, .removed, .added])
+        // New files that only look a little like one: every line is there, as added.
+        for text in ["---\ntitle: x\n---\n- a", "# A\n@@ -1 +1 @@\n-a", "- a\n- b"] {
+            let lines = PhoneDiffLine.lines(old: nil, new: text)
+            XCTAssertEqual(lines.map(\.text).joined(separator: "\n"), text)
+            XCTAssertTrue(lines.allSatisfy { $0.kind == .added })
+        }
+    }
+
+    func testWindowsLineEnds() {
+        XCTAssertEqual(PhoneDiffLine.lines(old: "a\r\nb\r\nc", new: "a\r\nB\r\nc"),
+                       [.init(kind: .same, text: "a"), .init(kind: .removed, text: "b"), .init(kind: .added, text: "B"), .init(kind: .same, text: "c")])
+        // Nothing else changes: that is said.
+        XCTAssertEqual(PhoneDiffLine.lines(old: "a\nb", new: "a\r\nb").last, .init(kind: .skipped, text: "The line ends change in the whole file"))
+    }
+
+    func testAPlanIsReadAsOne() {
+        let shown = ask("Ready to code?", "switch_mode", detail: ##"{"plan":"# Grid\n\n1. Small photos","allowedPrompts":["test"]}"##)
+        XCTAssertEqual(shown.verb, "go on with this plan")
+        XCTAssertEqual(shown.parts, [.plan("# Grid\n\n1. Small photos"), .code("allowedPrompts: [\"test\"]")])
+        XCTAssertEqual(shown.allow.map(\.id), ["once"])
+    }
+
     func testBlocksAndSteps() {
         XCTAssertEqual(PhoneBlock.read("# A\n\nb **c**\n\n1. d\n   - [x] e\n\n```sh\nls\n```"), [
             .heading(level: 1, "A"), .paragraph("b **c**"),
@@ -100,6 +131,28 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.activity(entry), "List files")
         entry.activity?.isRunning = false
         XCTAssertEqual(PhoneText.activity(entry), "1 step")
+    }
+
+    func testWhatTheChatSaysWhenThereIsNoQuestion() {
+        func state(_ status: String, _ line: String, seconds: Double? = nil) -> RemoteChatState { RemoteChatState(title: "t", agent: "a", agentName: "A", status: status, line: line, turnSeconds: seconds) }
+        XCTAssertEqual(PhoneText.waitsAtTheMac(state("needsYou", "Needs you \u{00B7} This folder's MCP servers")), "This folder's MCP servers")
+        XCTAssertEqual(PhoneText.waitsAtTheMac(state("needsYou", "Needs you")), "Its browser asks about a site, a download or a sign-in.")
+        XCTAssertNil(PhoneText.waitsAtTheMac(state("working", "Working")))
+        var asks = state("needsYou", "Needs you")
+        asks.ask = RemoteAsk(id: "p", tool: RemoteTool(id: "1", title: "ls", kind: "execute", status: "pending"), options: options)
+        XCTAssertNil(PhoneText.waitsAtTheMac(asks))
+
+        XCTAssertTrue(PhoneText.canStop(state("working", "Working", seconds: 3)))
+        XCTAssertTrue(PhoneText.canStop(state("waiting", "Waiting for a free slot")))
+        XCTAssertFalse(PhoneText.canStop(state("working", "Working in the background")))
+        XCTAssertFalse(PhoneText.canStop(asks), "asked after the turn")
+
+        var tool = RemoteTool(id: "1", title: "npm test", kind: "execute", status: "completed")
+        XCTAssertNil(PhoneText.output(tool))
+        tool.output = (1...40).map { "line \($0)" }.joined(separator: "\r\n") + "\n\n"
+        XCTAssertEqual(PhoneText.output(tool, lines: 2), "\u{2026}\nline 39\nline 40")
+        tool.output = "ok"
+        XCTAssertEqual(PhoneText.output(tool), "ok")
     }
 
     func testCardsAPhoneKnowsAndOneItDoesnt() {

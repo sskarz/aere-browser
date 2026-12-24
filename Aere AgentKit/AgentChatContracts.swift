@@ -350,6 +350,43 @@ nonisolated public struct AgentChatDiff: Sendable, Equatable {
         self.oldText = oldText
         self.newText = newText
     }
+
+    /// (iPhone) An agent may send a whole long file for one changed word (OpenCode does). Then only the part that changes is kept, with
+    /// three lines around it, so that it can be read whole. `isCut`: that part alone is longer than `limit`.
+    static func fitting(path: String, old: String?, new: String, limit: Int = AgentChatToolCall.maxDiffCharacters) -> (diff: AgentChatDiff, isCut: Bool) {
+        var old = old, new = new
+        if let whole = old, whole.count > limit || new.count > limit { (old, new) = changedPart(whole, new) }
+        let isCut = (old?.count ?? 0) > limit || new.count > limit
+        return (AgentChatDiff(path: path, oldText: old.map { String($0.prefix(limit)) }, newText: String(new.prefix(limit))), isCut)
+    }
+
+    /// Whole lines, found byte by byte: a file can be long.
+    private static func changedPart(_ old: String, _ new: String, around: Int = 3) -> (String, String) {
+        let a = Array(old.utf8), b = Array(new.utf8), newline = UInt8(ascii: "\n")
+        var start = 0
+        while start < min(a.count, b.count), a[start] == b[start] { start += 1 }
+        var end = 0
+        while end < min(a.count, b.count) - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
+        // Back to the start of this line, and of those before it.
+        var lines = 0
+        while start > 0 {
+            if a[start - 1] == newline {
+                if lines == around { break }
+                lines += 1
+            }
+            start -= 1
+        }
+        // On to the end of the last one, and of those after it.
+        lines = 0
+        while end > 0 {
+            end -= 1
+            if a[a.count - 1 - end] == newline {
+                if lines == around { break }
+                lines += 1
+            }
+        }
+        return (String(decoding: a[start..<a.count - end], as: UTF8.self), String(decoding: b[start..<b.count - end], as: UTF8.self))
+    }
 }
 
 nonisolated public enum AgentChatToolStatus: String, Sendable, Equatable {

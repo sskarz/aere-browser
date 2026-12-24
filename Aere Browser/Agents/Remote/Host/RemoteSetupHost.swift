@@ -126,6 +126,16 @@ final class RemoteSetupHost {
             .flatMap { RemoteSSHKey.cleanedPublicLine($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
+    /// As in a new link. Empty in tests, which don't look at the real network.
+    static func addressesNow() async -> [String] {
+        if let addressesOverride { return addressesOverride }
+        guard !AereBuildIdentity.isTestProcess, !AereLaunchOptions.current.isUITesting else { return [] }
+        let tailscale = if case .on(let names) = await RemoteChecks.tailscale() { names } else { [String]() }
+        return localAddresses() + tailscale
+    }
+    /// (Tests)
+    static var addressesOverride: [String]?
+
     /// Its name on the local network, then its addresses there.
     private static func localAddresses() -> [String] {
         var found = (SCDynamicStoreCopyLocalHostName(nil) as String?).map { [$0 + ".local"] } ?? []

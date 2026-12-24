@@ -17,6 +17,7 @@ struct AlertSwitch: View {
     @State private var isTrying = false
     @AppStorage(Alerts.otherAccountKey) private var isOtherAccount = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         if link.canAlert == false {
@@ -39,6 +40,11 @@ struct AlertSwitch: View {
                         Button("Try It") { tryIt() }.buttonStyle(.inkSmall).disabled(isBusy || !link.isFresh)
                     }
                 }
+            }
+            // Also after a look at iOS's Settings.
+            .task(id: phase) {
+                guard phase == .active, link.hasAlerts else { return }
+                if await Alerts.shared.areForbidden() { outcome = .notAllowed } else if outcome == .notAllowed { outcome = nil }
             }
         }
     }
