@@ -43,6 +43,8 @@ final class RemoteHostConnection {
     private var isEnded = false
     private var number = 0
     private var lastProjects: RemoteProjects?
+    /// To go out with the next list.
+    private var addresses: [String]?
     /// The sites of this Mac that are open there.
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
@@ -110,7 +112,7 @@ final class RemoteHostConnection {
             guard let device, let host, isDirect || host.devices.contains(where: { $0.id == device && $0.isDirect == true }) else { return }
             if host.unconfirmed?.connection === self { host.leaves(self, isSaid: true) } else { host.remove(device) }
         case .askAgain:
-            guard isDirect, !isPhone, let device else { return }
+            guard isDirect, let device else { return }
             host?.askAgain(device, on: self)
         case .folders(let id, let path):
             // A phone makes no projects.
@@ -190,8 +192,21 @@ final class RemoteHostConnection {
         if let line { RemoteDirectCenter.shared.isKnown(line, as: device) }
         sendLine(RemoteWire.line(RemoteGreeting.welcome(app: RemoteMac.appVersion)))
         show(RemoteHostChats.projects())
-        if isPhone { offerAlerts() } else { Task { await RemoteHostProjects.lookForAgents() } }
+        if isPhone {
+            offerAlerts()
+            sayWhereThisMacIs()
+        } else { Task { await RemoteHostProjects.lookForAgents() } }
         host?.followPullStates()
+    }
+
+    /// A phone was given this Mac's addresses with its setup link. Tailscale may have come on since, or the network is another.
+    private func sayWhereThisMacIs() {
+        Task { @MainActor [weak self] in
+            let now = await RemoteSetupHost.addressesNow()
+            guard let self, !self.isEnded, !now.isEmpty else { return }
+            self.addresses = now
+            self.show(RemoteHostChats.projects())
+        }
     }
 
     /// Whether this phone gets alerts, and what it opens them with.
@@ -239,16 +254,19 @@ final class RemoteHostConnection {
     func send(chat: RemoteChat) { send(.chat(ends[chat.id].map { chat.ending($0) } ?? chat)) }
 
     func show(_ projects: RemoteProjects) {
-        guard projects != lastProjects else { return }
+        guard projects != lastProjects || addresses != nil else { return }
         let had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
         guard isPhone else { return send(.projects(projects)) }
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
         var light = projects
         light.opensPorts = nil
+        light.addresses = addresses
+        addresses = nil
         light.agents = nil
         light.chats = nil
-        light.about = nil
+        // One that comes directly has to find this Mac again, also from elsewhere.
+        if !isDirect { light.about = nil }
         for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }
         send(.projects(light))
     }

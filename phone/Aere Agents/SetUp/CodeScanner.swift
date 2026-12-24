@@ -14,28 +14,21 @@ import Vision
 import VisionKit
 
 struct CodeScanner: View {
+    /// There is none, or the app may not use it: the link can be pasted instead.
+    @Binding var hasNoCamera: Bool
     let found: (String) -> Void
-    @State private var mayLook: Bool?
-    @Environment(\.openURL) private var openURL
+    @State private var mayLook = false
 
     var body: some View {
-        Group {
-            if mayLook == true, DataScannerViewController.isSupported {
-                ScannerView(found: found)
-            } else if mayLook == nil {
-                Color.codeBack
-            } else {
-                VStack(spacing: 14) {
-                    Text(DataScannerViewController.isSupported ? "The app may not use the camera. You can change that in Settings, or paste the link instead." : "There is no camera to scan with here. Paste the link instead.")
-                        .multilineTextAlignment(.center)
-                    if DataScannerViewController.isSupported, let settings = URL(string: UIApplication.openSettingsURLString) { Button("Open Settings") { openURL(settings) }.buttonStyle(.inkSmall) }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.codeBack)
-            }
+        ZStack {
+            Color.codeBack
+            if mayLook { ScannerView(found: found) }
         }
-        .task { mayLook = await AVCaptureDevice.requestAccess(for: .video) }
+        .task {
+            let mayLook = await AVCaptureDevice.requestAccess(for: .video) && DataScannerViewController.isSupported
+            self.mayLook = mayLook
+            hasNoCamera = !mayLook
+        }
     }
 }
 

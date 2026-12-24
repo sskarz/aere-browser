@@ -1,0 +1,374 @@
+//
+//  PageScreen.swift
+//  Aere Browser (iPhone)
+//
+//  A web page on the whole screen: behind the clock, behind the bar, from edge to edge. While the person reads down, only
+//  the site's name is left of the bar (`PhoneReading`).
+//
+
+import AereBrowserKit
+import Foundation
+import SwiftUI
+import UIKit
+import WebKit
+
+struct PageScreen: View {
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.bend) private var bend
+    @Environment(\.topRow) private var row
+
+    var body: some View {
+        GeometryReader { space in
+            let room = PageRoom(safe: space.safeAreaInsets, row: row)
+            ZStack(alignment: .bottom) {
+                if let page = model.page { OpenPage(page: page, room: room).id(page.id) } else if model.isWide { NothingOpen() } else { Color.clear }
+                VStack(spacing: 10) {
+                    if let page = model.page { TipLine(.tabs, waits: model.tipWaits(on: page)) }
+                    // Over a search or the tabs, those have it.
+                    if model.screen != .search, !model.isOnTabs, let note = model.note { NoteView(note: note).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    // (A bar of its own for each page: after another tab, VoiceOver was told that the address is as wide as the whole bar.)
+                    if let page = model.page { PageBar(page: page).id(page.id) }
+                }
+                .offset(y: space.safeAreaInsets.bottom - room.belowBar)
+                // The page may run across the bend of a half open phone, but nothing to press stands in it.
+                .padding(.leading, bend?.maxX ?? 0)
+                .motion(value: model.note)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        // The page moves its own fields above the keyboard; the bar stays where it is.
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+}
+
+/// What of the page is under something else: the clock, a camera, the bar. It runs on behind them, and stops scrolling clear of them.
+private struct PageRoom {
+    let safe: EdgeInsets
+    let row: TopRow?
+    var belowBar: CGFloat { Floating.belowBar(safe.bottom) }
+
+    /// `isCornerFree`: the page starts at the top of the screen, and what its header had under the clock is beside it.
+    func insets(isReading: Bool, isCornerFree: Bool, isMirrored: Bool) -> UIEdgeInsets {
+        UIEdgeInsets(top: row != nil && isCornerFree ? 0 : safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: belowBar + (isReading ? PageName.height + 4 : Floating.height + 8),
+                     right: isMirrored ? safe.leading : safe.trailing)
+    }
+}
+
+/// Beside the tabs, where a page would be. At the top: in the middle it would stand in the bend of a half open phone.
+private struct NothingOpen: View {
+    @Environment(BrowserModel.self) private var model
+    var body: some View {
+        Button("New Tab") { model.newTab() }.buttonStyle(.inkSmall)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct OpenPage: View {
+    let page: TabPage
+    let room: PageRoom
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var direction
+
+    /// What is behind it, where it has only a corner.
+    private var shade: TabPage.Ground? { room.row == nil ? nil : page.isCornerFree ? page.cornerGround : page.isAtTop ? page.topGround : nil }
+
+    /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
+    private var clock: UIStatusBarStyle? {
+        let isDark = (shade ?? page.ground).isDark
+        guard page.problem == nil, model.sheet == nil, isDark != (scheme == .dark) else { return nil }
+        return isDark ? .lightContent : .darkContent
+    }
+
+    var body: some View {
+        let isMirrored = direction == .rightToLeft
+        let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
+        WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
+                  corner: room.row.flatMap { $0.taken > 0 ? PageCorner(width: $0.taken, height: $0.height, isLeft: $0.isLeading != isMirrored) : nil })
+            .background(page.ground.color)
+            .opacity(page.problem == nil ? 1 : 0)
+            .accessibilityHidden(page.problem != nil)
+            .ignoresSafeArea()
+            .overlay { if let problem = page.problem { ProblemView(problem: problem, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil) } }
+            .overlay(alignment: .top) {
+                if page.problem == nil, room.row == nil || !page.isCornerFree { ClockFade(color: (shade ?? page.ground).color, strength: 0.55) }
+            }
+            .overlay {
+                if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, depth: page.cornerDepth, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
+            }
+            .background { ClockInk(style: clock).accessibilityHidden(true) }
+            .modifier(Questions(page: page))
+    }
+}
+
+/// WebKit's view. The model keeps it, this only shows it.
+private struct WebHolder: UIViewRepresentable {
+    let page: TabPage
+    let insets: UIEdgeInsets
+    let least: UIEdgeInsets
+    let most: UIEdgeInsets
+    let corner: PageCorner?
+
+    func makeUIView(context: Context) -> WebRoom { WebRoom() }
+
+    func updateUIView(_ room: WebRoom, context: Context) {
+        let web = page.web
+        if web.superview !== room {
+            room.subviews.forEach { $0.removeFromSuperview() }
+            room.addSubview(web)
+        }
+        room.arrange = { [page, insets, least, most, corner] in
+            guard page.web.superview === $0 else { return }
+            page.web.frame = $0.bounds
+            page.keepClear($0.withoutFreeEnd(insets), least: $0.withoutFreeEnd(least), most: $0.withoutFreeEnd(most))
+            page.makeRoom(for: corner)
+        }
+        room.setNeedsLayout()
+    }
+}
+
+/// Only once it has its size: WebKit ends the app when more is kept clear than there is.
+private final class WebRoom: UIView {
+    var arrange: (WebRoom) -> Void = { _ in }
+    private var turning: NSKeyValueObservation?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        arrange(self)
+    }
+
+    /// Turned from one side to the other, nothing changes its size, but the camera is at the other end.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        turning = window?.windowScene?.observe(\.effectiveGeometry) { [weak self] _, _ in MainActor.assumeIsolated { self?.setNeedsLayout() } }
+    }
+
+    /// On its side an iPhone keeps both ends free, though only one has the camera. The page takes the other one.
+    func withoutFreeEnd(_ insets: UIEdgeInsets) -> UIEdgeInsets {
+        var insets = insets
+        switch window?.windowScene?.effectiveGeometry.interfaceOrientation {
+        // (Named after the side the Home button was on: the camera is at the left.)
+        case .landscapeRight: insets.right = 0
+        case .landscapeLeft: insets.left = 0
+        default: break
+        }
+        return insets
+    }
+}
+
+private struct ProblemView: View {
+    let problem: PhonePageRules.Problem
+    let again: () -> Void
+    let back: (() -> Void)?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(problem.title).font(.headline2).fontDesign(.serif).accessibilityAddTraits(.isHeader)
+                Text(problem.detail).soft()
+                HStack(spacing: 10) {
+                    if problem.canRetry { Button("Try Again", action: again).buttonStyle(.inkSmall) }
+                    if let back { Button("Go Back", action: back).buttonStyle(.inkSmall) }
+                }
+            }
+            .padding(24)
+            .padding(.top, 40)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Color.paper.ignoresSafeArea())
+    }
+}
+
+/// "example.com asks", "Open Mail?"
+private struct Questions: ViewModifier {
+    let page: TabPage
+    @State private var text = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
+                if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence() } }
+                switch question.kind {
+                case .alert: Button("OK") { page.answer("") }
+                case .confirm:
+                    Button("OK") { page.answer("") }
+                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                case .prompt:
+                    TextField("", text: $text)
+                    Button("OK") { page.answer(text) }
+                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                case .leave:
+                    Button("Open") { page.answer("") }
+                    Button("Stay Here", role: .cancel) { page.answer(nil) }
+                }
+            } message: { Text($0.text) }
+            .onChange(of: page.question?.id) { if case .prompt(let given) = page.question?.kind { text = given } }
+    }
+}
+
+struct FileSheet: View {
+    let file: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(PhonePageRules.title(file.lastPathComponent)).font(.headline2).fontDesign(.serif)
+            Text("Keep it in Files, or send it on. Aere doesn\u{2019}t keep it.").soft()
+            ShareLink(item: file) { Text("Save or Share") }.buttonStyle(.inkPrimary)
+            Button("Done") { dismiss() }.buttonStyle(.ink)
+        }
+        .padding(24)
+        .presentationDetents([.medium])
+        .onPaper()
+        .onDisappear { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    }
+}
+
+struct NoteView: View {
+    let note: BrowserModel.Note
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 11) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(note.text).font(.subheadline.bold()).lineLimit(2)
+                if let detail = note.detail { Text(detail).font(.footnote).soft() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let button = note.button {
+                Button(button) { model.dismissNote(); note.action() }.font(.subheadline.bold()).foregroundStyle(Color.ink).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 2)
+        .frame(minHeight: Floating.height)
+        .floating()
+        .frame(maxWidth: Floating.widest)
+        .padding(.horizontal, 14)
+    }
+}
+
+// MARK: - The bar
+
+/// The tabs, the address and everything else. Reading down leaves the site's name.
+private struct PageBar: View {
+    let page: TabPage
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if page.isReading, page.problem == nil {
+                Button { page.stopReading() } label: { PageName(page: page) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows the bar")
+                    .transition(.opacity)
+            } else {
+                HStack(spacing: 0) {
+                    Button { model.pressTabs() } label: { TabsMark(url: page.url) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(model.tabsName)
+                        .looped(by: .tabs, waits: model.tipWaits(on: page))
+                    Button { model.search() } label: {
+                        PageAddress(page: page).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: Floating.height).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Search or enter an address")
+                    Menu { PageActions(page: page) } label: { BarMark(symbol: "ellipsis") }.accessibilityLabel("More for this page")
+                }
+                .overlay(alignment: .bottom) { if page.isLoading { LoadingLine(progress: page.progress) } }
+                .floating()
+                .frame(maxWidth: Floating.widest)
+                .padding(.horizontal, 14)
+                .transition(.opacity)
+            }
+        }
+        .motion(value: page.isReading)
+        // The address has to fit between two buttons. Its whole text is in the search, as large as the person likes.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
+private extension BrowserModel {
+    /// The page, a question or a word at the bottom comes first. Beside the tabs there is nothing to say.
+    func tipWaits(on page: TabPage) -> Bool { page.isReading || page.isLoading || page.question != nil || note != nil || isBesideTabs || !canAsk }
+}
+
+/// Where the person is. Always the page that is there, and always on screen (docs/features/iphone-browser.md, "Rules").
+private struct PageAddress: View {
+    let page: TabPage
+
+    var body: some View {
+        let host = PhonePageRules.shownHost(page.url), isPlain = PhonePageRules.isPlain(page.url)
+        HStack(spacing: 6) {
+            // The end of an address says whose it is.
+            Text(host.isEmpty ? "Search or enter an address" : host).lineLimit(1).truncationMode(.head)
+            if isPlain { Text("Not private").foregroundStyle(Color.signal).lineLimit(1).fixedSize() }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(host.isEmpty ? "No address" : isPlain ? "\(host), not private" : host)
+    }
+}
+
+private struct PageName: View {
+    static let height: CGFloat = 24
+    let page: TabPage
+
+    var body: some View {
+        PageAddress(page: page).font(.caption.bold()).padding(.horizontal, 12).frame(minHeight: Self.height).floating()
+            .padding(.horizontal, 14)
+            // As easy to press as any button. The room for that is below it: above it is the page.
+            .padding(.bottom, 20)
+            .contentShape(.rect)
+            .padding(.bottom, -20)
+    }
+}
+
+private struct LoadingLine: View {
+    let progress: Double
+    var body: some View {
+        // Clear of the bar's round ends.
+        GeometryReader { space in Capsule().fill(Color.signal).frame(width: space.size.width * max(0.06, progress)) }
+            .frame(height: 2)
+            .padding(.horizontal, 22)
+            .motion(value: progress)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The site's letter on the Space's color: what is open, and the way to the rest.
+struct TabsMark: View {
+    let url: URL?
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let look = model.sidebar.space.look, isDark = look.isDark(scheme == .dark)
+        Text(PhonePageRules.letter(for: url)).font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+            .frame(width: 26, height: 26)
+            .background { SpacePaper(look: look).clipShape(.rect(cornerRadius: 8, style: .continuous)) }
+            .environment(\.colorScheme, isDark ? .dark : .light)
+            .frame(width: 48, height: Floating.height)
+            .contentShape(.rect)
+    }
+}
+
+struct PageActions: View {
+    let page: TabPage
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ControlGroup {
+            Button("Back", systemImage: "chevron.left") { model.back() }.disabled(!model.canGoBack)
+            Button("Forward", systemImage: "chevron.right") { page.web.goForward() }.disabled(!page.canGoForward)
+            Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
+            if let url = page.url { ShareLink(item: url) }
+        }
+        .controlGroupStyle(.compactMenu)
+        if let url = page.url { Button("Copy Address", systemImage: "link") { UIPasteboard.general.url = url; model.say("Address copied") } }
+        if let item = model.sidebar[page.id] {
+            if item.section == .today { Button("Pin", systemImage: "pin") { model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
+            Menu("This Tab", systemImage: "square.on.square") { TabActions(item: item) }
+        }
+    }
+}

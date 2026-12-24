@@ -465,7 +465,7 @@ final class HostChat {
         if let plan = call.plan { tool.plan = plan }
         if let summary = call.summary { tool.summary = HostText.line(summary, limit: AgentChatToolCall.maxSummaryCharacters) }
         if !call.paths.isEmpty { tool.paths = call.paths }
-        if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText) } }
+        if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText, isPatch: $0.isPatch ? true : nil) } }
     }
     private static func merge(_ call: AgentChatToolCall, into tool: inout RemoteTool) {
         tool.status = call.status.rawValue

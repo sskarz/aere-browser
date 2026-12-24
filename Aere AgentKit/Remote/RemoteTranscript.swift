@@ -151,7 +151,7 @@ extension RemoteTool {
         tool.paths = paths.map { Array($0.prefix(20)) }
         tool.changes = changes.map { changes in
             changes.prefix(8).map { change in
-                Change(path: change.path, old: change.old.map { RemoteWire.clipped($0, to: limit) }, new: RemoteWire.clipped(change.new, to: limit))
+                Change(path: change.path, old: change.old.map { RemoteWire.clipped($0, to: limit) }, new: RemoteWire.clipped(change.new, to: limit), isPatch: change.isPatch)
             }
         }
         return tool

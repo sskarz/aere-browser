@@ -123,3 +123,24 @@ struct NeedCard: View {
         .accessibilityHint("Needs you. Shows exactly what it asks")
     }
 }
+
+/// The same for what only the Mac can answer.
+struct NeedNote: View {
+    let title: String
+    let line: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            NeedDot()
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).fontWeight(.semibold)
+                Text(line).font(.subheadline).soft()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .paperCard()
+        .accessibilityElement(children: .combine)
+    }
+}

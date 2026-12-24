@@ -25,6 +25,7 @@ struct ProjectScreen: View {
                 case .threads: ThreadsList(link: link, project: found) { tab = .chat }
                 }
             }
+            .motion(value: tab)
             .safeAreaInset(edge: .top, spacing: 0) {
                 TitleLine(title: found.name, place: tab == .threads ? "threads" : link.name) {
                     if tab == .chat, let lead = found.coordinator?.id { StopButton(link: link, chat: lead) }
@@ -50,7 +51,7 @@ struct StopButton: View {
     @State private var problem: String?
 
     var body: some View {
-        if let status = link.chats[chat]?.state.status, ["working", "needsYou"].contains(status) {
+        if link.chats[chat].map({ PhoneText.canStop($0.state) }) == true {
             Button("Stop") { isAsking = true }
                 .disabled(isSending || !link.isOn)
                 .confirmationDialog("Stop what it is doing?", isPresented: $isAsking, titleVisibility: .visible) {
@@ -78,7 +79,7 @@ private struct ThreadsList: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
-                if let trouble = link.troubleText { TroubleView(text: trouble) { link.wake() } }
+                if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                 if project.threads.isEmpty { Text("No threads yet. The coordinator starts them for what you ask.").soft().padding(.top, 20) }
                 ForEach(Self.groups, id: \.0) { key, title in group(title, project.threads.filter { $0.group == key }, isUrgent: key == "needsYou") }
                 let resolved = project.threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }
@@ -88,6 +89,7 @@ private struct ThreadsList: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
+            .motion(value: project.threads.map { $0.group + $0.id.uuidString })
         }
         // The bar's Back leads out of the project: from here that is one page too far.
         .safeAreaInset(edge: .bottom, spacing: 0) { FloatingBar { Button { toChat() } label: { BarMark(symbol: "chevron.left") }.buttonStyle(.plain).accessibilityLabel("Back to the chat"); Spacer() } }

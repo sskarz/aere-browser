@@ -6588,3 +6588,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The plan has its own field from the protocol to the card, on another Mac, an iPhone and from a Linux machine too.
 - **Verification:** `testAPlanToApproveArrivesWhole`, `testAPlanWrittenIntoAFileIsPartOfTheAnswer`, `testCodexsFinishedPlanIsPartOfTheAnswer`, `AgentPanePlanCardUnitTests`, `testAPlanStandsWholeOnItsCard`, `testAThreadsPlanIsApprovedWhereItCanBeRead`, `PhoneAskTests.testAPlanIsShownAsAPlan`, `HostTests.testAPlanIsApprovedWhereAllOfItIs`.
 - **Lesson:** What a person answers must be there in full. A cap that is right for a log line is wrong for a question.
+
+### 2400. A small change in a long file couldn't be allowed from another device (2026-12-24)
+- **Area:** Agents' questions, iPhone app
+- **Symptom:** An agent wanted to change one line of a long file. The iPhone said that part of it is missing and offered no Allow.
+- **Root Cause:** ACP sends the whole file before and after. Aere kept the first 16 K characters of both, so a change further down wasn't in what it kept, in its own chat either.
+- **Files / Symbols:** `AgentChatDiff.fitting`, `ACPClient.diffs`.
+- **Fix / Mitigation:** Of files that are too long, only the lines that change are kept, with three around them. Lesson: cut what is the same first, and only then by length.
+- **Verification:** `testALongFileKeepsThePartThatChanges`.

@@ -46,7 +46,7 @@ browser/
 ├── Aere AgentKit/                   # Framework shared by the app and the helper: agent protocols, sign-ins, credentials
 ├── aere/                            # The `aere` helper in Contents/Helpers: MCP relay and command line
 ├── linux/                           # Swift package: the program that keeps projects on a Linux machine (features/linux-host.md)
-├── phone/                           # The iPhone apps; Kit/ and BrowserKit/ also link into the Mac app's sources, SSHTest/ is for a Linux container
+├── phone/                           # The two iPhone apps, each with its own project; Shared/ is the look of both, Kit/ and BrowserKit/ link into the Mac app's sources, SSHTest/ is for a Linux container
 ├── Aere BrowserUnitTests/<Feature>/ # Tests without a window (`tools/unit.sh`); Support/ has the base class
 ├── Aere BrowserE2ETests/            # Tests in the real app (`tools/e2e.sh`)
 │   ├── Features/                    # One class per feature, `+<Topic>` files; merged tests run named scenarios (features/test-consolidation.md)

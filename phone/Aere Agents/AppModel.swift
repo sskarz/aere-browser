@@ -55,6 +55,8 @@ final class AppModel {
     var sheet: Sheet?
     /// Counts the presses on what needs the person. The page they lead to may be on screen already, with the question before this one.
     private(set) var opened = 0
+    /// A new message that is being written (`WriteScreen`). An alert may take its page away.
+    var message = ""
 
     var shown: PhoneMacs { demo ?? macs }
 
@@ -73,12 +75,8 @@ final class AppModel {
         if let name = UserDefaults.standard.string(forKey: "page") { Task { await show(name) } }
         #endif
         Task { [weak self] in
-            var isFirst = true
-            for await _ in NWPathMonitor() {
-                // Wi-Fi to cellular, Tailscale on or off: the old lines are most likely dead.
-                if !isFirst { self?.shown.check() }
-                isFirst = false
-            }
+            // Wi-Fi to cellular, Tailscale on or off: the old lines are most likely dead.
+            for await path in NWPathMonitor() { self?.macs.networkChanged(isOffline: path.status == .unsatisfied) }
         }
     }
 
@@ -150,9 +148,8 @@ final class AppModel {
     /// A tap on an alert. The page asks the Mac itself and says so if the question is over.
     func open(_ alert: PhoneAlert?) {
         if demo != nil { stopLookingAround() }
-        BrowserModel.shared.sheet = nil
-        BrowserModel.shared.isShowingAgents = true
         sheet = nil
+        AgentsFirstRun.shared.giveWay(self)
         guard let alert, let place = macs.place(of: alert) else { path = []; return }
         opened += 1
         path = [.ask(mac: place.link.id, project: place.project, place.chat)]
@@ -168,6 +165,17 @@ final class AppModel {
     /// From the list of Macs, which on an open iPhone Duo stands beside the page this replaces.
     func open(_ need: PhoneNeed) {
         opened += 1
-        path = [.ask(mac: need.mac, project: need.project.id, need.thread.id)]
+        // What isn't a question stands in the chat: why it stopped, what its browser waits for.
+        path = [need.isQuestion ? .ask(mac: need.mac, project: need.project.id, need.thread.id) : page(of: need.thread.id, in: need.project, on: need.mac)]
+    }
+
+    /// Where a message is that didn't arrive.
+    func open(_ message: PhoneLink.Outgoing, on link: PhoneLink) {
+        if let project = link.project(message.project) { path = [message.chat.map { page(of: $0, in: project, on: link.id) } ?? .project(mac: link.id, project.id)] }
+        else if let chat = message.chat { path = [.chat(mac: link.id, project: message.project, chat)] }
+    }
+
+    private func page(of chat: UUID, in project: RemoteProject, on mac: UUID) -> Page {
+        chat == project.coordinator?.id ? .project(mac: mac, project.id) : .chat(mac: mac, project: project.id, chat)
     }
 }

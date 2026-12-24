@@ -34,18 +34,18 @@ struct MacsScreen: View {
                         .paperCard()
                     }
                     Text("If you lose this iPhone, take it off the list on each Mac: Aere, Settings, Your Machines. It is shut out at once.").font(.subheadline).soft().padding(.top, 6)
-                    Text("Aere Browser \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()
+                    Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()
                 }
                 .padding(18)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { Button("Set Up Another Mac") { app.sheet = .setUp }.buttonStyle(.inkPrimary) } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { Button("Connect Another Mac") { app.sheet = .setUp }.buttonStyle(.inkPrimary) } }
             .onPaper()
             .navigationTitle("Your Macs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { link in
                 Button("Remove", role: .destructive) { app.path = []; Alerts.shared.forget(link); app.macs.remove(link) }
-            } message: { _ in Text("Nothing on the Mac is deleted. To use it from here again, scan a new code there.") }
+            } message: { _ in Text("Nothing on the Mac is deleted. It still lists this iPhone under Your Machines until you take it off there. To use it from here again, connect it again.") }
         }
     }
 }
