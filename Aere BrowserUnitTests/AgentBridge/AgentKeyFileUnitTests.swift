@@ -105,6 +105,25 @@ final class AgentKeyFileUnitTests: XCTestCase {
 
     // MARK: Keys from before
 
+    /// (Review) An update that also brings new words for the skill.
+    func testACommandStaysTheSameAgentWhenItsSkillIsUpdated() async throws {
+        let old = try connectTheOldWay()
+        let current = AgentConnectSkill.text(commandPath: home.path + "/.agents/skills/aere/aere")
+        // (Words Aere wrote, only not today's for this folder.)
+        try write(".agents/skills/aere/SKILL.md", AgentConnectSkill.text(commandPath: "/Users/a b/.agents/skills/aere/aere"))
+        let command = try XCTUnwrap(AgentClientTokens.shared.entry(forToken: old[3]))
+        AgentBridgeConsent.shared.remember(clientID: command.clientID, displayName: command.name)
+        let connector = try connector()
+        let outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == self.helper })
+        XCTAssertEqual(outcome.skills, [.codex])
+        XCTAssertEqual(read(".agents/skills/aere/SKILL.md"), current)
+        let place = AgentKeyFile.value(for: connector.keyFile(for: .codex, via: "cli"))
+        XCTAssertEqual(AgentClientTokens.shared.entry(inSettings: place)?.clientID, command.clientID)
+        XCTAssertEqual(AgentBridgeConsent.shared.allowedClients, [command.clientID: command.name])
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old[3]), "until the next launch")
+        XCTAssertEqual(try filesWithAKey(), [])
+    }
+
     private func codexSettings(_ key: String) -> String {
         "model = \"gpt\"\n\n[mcp_servers.aere]\ncommand = \"\(helper)\" # mine\nargs = [\"mcp\"]\nenv = { A = \"1\", AERE_CLIENT_TOKEN = \"\(key)\" }\n"
     }
@@ -201,7 +220,8 @@ final class AgentKeyFileUnitTests: XCTestCase {
         try write(".gemini/config/mcp_config.json", "{\"mcpServers\": {")
         await AgentConnectRepair.dropReplacedKeys(home: home, before: .distantFuture)
         XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old[4]))
-        try write(".gemini/config/mcp_config.json", "")
+        XCTAssertNil(AgentClientTokens.shared.entry(forToken: old[2]), "another agent's still ends")
+        try write(".gemini/config/mcp_config.json", "\n")
         await AgentConnectRepair.dropReplacedKeys(home: home, before: .distantFuture)
         XCTAssertNil(AgentClientTokens.shared.entry(forToken: old[4]))
     }

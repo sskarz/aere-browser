@@ -368,6 +368,11 @@ final class AgentConnector: AgentConnecting {
         try await changingSkill(of: target) { try await self.installSkillNow(for: target) } ?? ""
     }
 
+    /// The same without a press (Aere's own update of the skill): the command stays the same agent, with its "Always".
+    func updateSkill(for target: AgentConnectTarget) async throws {
+        _ = try await changingSkill(of: target) { try await self.installSkillNow(for: target, isUpdate: true) }
+    }
+
     /// `renewKey(for:)` for the key of the `aere` command beside the skill. The skill's text stays as it is.
     func renewSkillKey(for target: AgentConnectTarget) async throws -> Bool {
         try await changingSkill(of: target) { try await self.renewSkillKeyNow(for: target) } != nil
@@ -385,7 +390,7 @@ final class AgentConnector: AgentConnecting {
         return try await task.value
     }
 
-    private func installSkillNow(for target: AgentConnectTarget) async throws -> String {
+    private func installSkillNow(for target: AgentConnectTarget, isUpdate: Bool = false) async throws -> String {
         // (Review) Disconnected while this waited its turn, or before it was asked: nothing is put back.
         guard !AgentConnectFlow.disconnected.contains(target) else { throw AgentConnectFlow.isDisconnected(target) }
         let home = self.home
@@ -399,7 +404,8 @@ final class AgentConnector: AgentConnecting {
         let wrapper = folder.appendingPathComponent("aere").path
         // Another agent's key in a shared folder (Gemini CLI's, before Antigravity took ~/.gemini/skills) is dropped
         // once the new wrapper replaces it, not left registered and unused.
-        let previous = Self.wrapperEntry(folder).flatMap { $0.target == target.rawValue ? nil : $0 }
+        let owner = Self.wrapperEntry(folder)
+        let previous = owner?.target == target.rawValue ? nil : owner
         let token = AgentClientTokens.newToken()
         let keyFile = keyFile(for: target, via: "cli")
         let text = AgentConnectSkill.text(commandPath: wrapper)
@@ -407,8 +413,12 @@ final class AgentConnector: AgentConnecting {
         let path = try await keeping(token, in: keyFile) {
             try await Self.writeSkill(text, wrapper: command, folder: folder, home: home)
         }
-        AgentClientTokens.shared.register(token: token, name: "\(target.displayName) (aere command line)",
-                                          target: target.rawValue, via: "cli", file: keyFile)
+        let name = "\(target.displayName) (aere command line)"
+        if isUpdate, owner?.target == target.rawValue {
+            AgentClientTokens.shared.renew(with: token, name: name, target: target.rawValue, via: "cli", file: keyFile)
+        } else {
+            AgentClientTokens.shared.register(token: token, name: name, target: target.rawValue, via: "cli", file: keyFile)
+        }
         if let previous { AgentClientTokens.shared.revoke(clientID: previous.clientID) }
         return path
     }

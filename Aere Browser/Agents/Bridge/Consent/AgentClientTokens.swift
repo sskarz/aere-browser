@@ -126,7 +126,8 @@ final class AgentClientTokens {
     @discardableResult
     func register(token: String, name: String, target: String, via: String, file: URL? = nil) -> Entry {
         for old in Set(entries.filter { $0.target == target && $0.via == via }.map(\.clientID)) { revoke(clientID: old) }
-        return store(token: token, name: name, target: target, via: via, file: file, agent: nil)
+        let raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
+        return store(token: token, name: name, target: target, via: via, file: file, agent: nil, in: raw)
     }
 
     /// Another key for an agent that stays who it is: Aere changed the key by itself, in the agent's settings or in its file.
@@ -135,13 +136,12 @@ final class AgentClientTokens {
         let mine = entries.filter { $0.target == target && $0.via == via }
         var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
         for old in mine where old.replacedAt == nil { raw[old.keyID]?["replacedAt"] = Date().timeIntervalSince1970 }
-        defaults.set(raw, forKey: Self.storeKey)
-        store(token: token, name: name, target: target, via: via, file: file, agent: mine.first?.clientID)
+        store(token: token, name: name, target: target, via: via, file: file, agent: mine.first?.clientID, in: raw)
     }
 
     @discardableResult
-    private func store(token: String, name: String, target: String, via: String, file: URL?, agent: String?) -> Entry {
-        var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
+    private func store(token: String, name: String, target: String, via: String, file: URL?, agent: String?, in raw: [String: [String: Any]]) -> Entry {
+        var raw = raw
         let id = Self.clientID(forToken: token)
         var stored: [String: Any] = ["name": name, "target": target, "via": via, "created": Date().timeIntervalSince1970]
         if let file { stored["file"] = file.path }
@@ -152,9 +152,10 @@ final class AgentClientTokens {
     }
 
     /// Drops the keys an earlier launch renewed, except those an agent's settings hold (`inUse`): it wrote them back.
-    func dropReplaced(before date: Date, inUse: Set<String>) {
+    /// `unread`: agents whose settings couldn't be read, so theirs stay for now.
+    func dropReplaced(before date: Date, inUse: Set<String>, exceptOf unread: Set<String>) {
         var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
-        let dropped = entries.filter { entry in entry.replacedAt.map { $0 < date } == true && !inUse.contains(entry.keyID) }
+        let dropped = entries.filter { entry in entry.replacedAt.map { $0 < date } == true && !inUse.contains(entry.keyID) && !unread.contains(entry.target) }
         guard !dropped.isEmpty else { return }
         for entry in dropped { raw[entry.keyID] = nil }
         defaults.set(raw, forKey: Self.storeKey)

@@ -521,6 +521,8 @@ Limits: any program of the same user can still read the key file, as before; wha
 accident. An agent that stays open over two launches of Aere and then reconnects with the old key meets the card at
 each connection until it is restarted. Old Gemini CLI entries and its command (`~/.gemini/settings.json`, no longer a
 target) aren't moved. After going back to an older Aere, agents ask at each connection until Connect is pressed there.
-The key Aere gives each of its own chats is unchanged: it is in no file, ends with the chat, and can be seen in `ps`.
+Claude Code's own backups (`~/.claude/backups`) keep the old key; it ends all the same. Settings that are synced
+between two Macs with different user names name one Mac's key file: the agent asks on the other. The key Aere gives
+each of its own chats is unchanged: it is in no file, ends with the chat, and can be seen in `ps`.
 
 Tests: `AgentKeyFileUnitTests`, `testAKeyInAFileIsTheAgentsKey` (the real helper).

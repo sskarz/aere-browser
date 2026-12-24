@@ -264,7 +264,7 @@ enum AgentConnectRepair {
                let owner = AgentConnector.wrapperEntry(home.appendingPathComponent(folder, isDirectory: true)),
                owner.target != target.rawValue { continue }
             do {
-                _ = try await connector.installSkill(for: target)
+                try await connector.updateSkill(for: target)
                 outcome.skills.append(target)
             } catch {
                 guard !AgentConnectFlow.disconnected.contains(target) else { continue }
@@ -297,26 +297,28 @@ enum AgentConnectRepair {
     /// Ends the old keys an earlier launch replaced, except one that an agent's settings hold (it wrote them back).
     static func dropReplacedKeys(home: URL, before date: Date) async {
         guard AgentClientTokens.shared.entries.contains(where: { $0.replacedAt.map { $0 < date } == true }) else { return }
-        guard let inUse = await keysInSettings(home: home) else { return }
-        AgentClientTokens.shared.dropReplaced(before: date, inUse: inUse)
+        let (inUse, unread) = await keysInSettings(home: home)
+        if !unread.isEmpty { log.notice("old keys kept, settings can't be read: [\(unread.sorted().joined(separator: ", "), privacy: .public)]") }
+        AgentClientTokens.shared.dropReplaced(before: date, inUse: inUse, exceptOf: unread)
     }
 
     @concurrent
-    private nonisolated static func keysInSettings(home: URL) async -> Set<String>? {
-        var keys: Set<String> = []
+    private nonisolated static func keysInSettings(home: URL) async -> (keys: Set<String>, unreadTargets: Set<String>) {
+        var keys: Set<String> = [], unread: Set<String> = []
         for target in AgentConnectTarget.allCases {
             let file = target == .claudeCode ? home.appendingPathComponent(".claude.json") : AgentConnector.file(for: target, home: home)
             do {
-                if let file, let data = try AgentConnectFiles.read(file), !data.isEmpty {
+                if let file, let data = try AgentConnectFiles.read(file),
+                   !data.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }) {
                     // (Review) Its agent may be writing it just now: what can't be read may hold a key.
                     if target != .codex { _ = try AgentConnectJSON.parse(AgentConnectJSON.scan(data)) }
                     if let key = entry(target, in: data)?.token.flatMap(AgentClientTokens.clientID(inSettings:)) { keys.insert(key) }
                 }
-            } catch { return nil }
+            } catch { unread.insert(target.rawValue) }
             if let folder = AgentConnector.skillFolder(for: target).map({ home.appendingPathComponent($0, isDirectory: true) }),
                let key = AgentConnector.wrapperToken(folder).flatMap(AgentClientTokens.clientID(inSettings:)) { keys.insert(key) }
         }
-        return keys
+        return (keys, unread)
     }
 
     /// Whether a launch repair may run now: the Release app from a lasting place, Agents on, and (review) the person's
