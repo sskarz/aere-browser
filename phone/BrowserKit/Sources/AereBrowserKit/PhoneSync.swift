@@ -387,7 +387,8 @@ extension PhoneSync: SyncTransportOwner {
         transport.changesAreWaiting()
     }
 
-    var savedNames: Set<String> { Set(ledger.records.values.filter { $0.server != nil }.map(\.name)) }
+    /// Without the Macs' turn: every copy in iCloud can have one, so it doesn't tell two copies apart.
+    var savedNames: Set<String> { Set(ledger.records.values.filter { $0.server != nil && $0.name != SyncTurn.name }.map(\.name)) }
 
     func transportState(_ state: Data) {
         guard isOn else { return }
