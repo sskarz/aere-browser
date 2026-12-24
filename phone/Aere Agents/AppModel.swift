@@ -38,9 +38,17 @@ enum Sheet: Identifiable, Hashable {
     var id: Self { self }
 }
 
-struct ProjectID: Hashable {
+struct ProjectID: Hashable, Codable {
     var mac: UUID
     var project: UUID
+}
+
+/// A message to a project's coordinator that isn't sent yet (`WriteScreen`).
+struct NewMessage: Codable, Equatable {
+    var text = ""
+    /// Nil: the person picks the project.
+    var to: ProjectID?
+    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 @Observable
@@ -55,8 +63,9 @@ final class AppModel {
     var sheet: Sheet?
     /// Counts the presses on what needs the person. The page they lead to may be on screen already, with the question before this one.
     private(set) var opened = 0
-    /// A new message that is being written (`WriteScreen`). An alert may take its page away.
-    var message = ""
+    /// An alert may take its page away, and iOS may end the app in the middle of a word. What is written to the pretend Mac isn't kept.
+    var message = NewMessage() { didSet { if demo == nil, message != oldValue { keepMessage() } } }
+    private static let messageKey = "newMessage"
 
     var shown: PhoneMacs { demo ?? macs }
 
@@ -110,17 +119,31 @@ final class AppModel {
         extraTime = .invalid
     }
 
+    // MARK: A message that is being written
+
+    private func keepMessage() {
+        UserDefaults.standard.set(message.text.isEmpty ? nil : try? JSONEncoder().encode(message), forKey: Self.messageKey)
+    }
+
+    /// When its page opens, not when the app starts: for an alert iOS can start it before anything can be read.
+    func bringMessageBack() {
+        guard demo == nil, message.text.isEmpty, let data = UserDefaults.standard.data(forKey: Self.messageKey), let kept = try? JSONDecoder().decode(NewMessage.self, from: data) else { return }
+        message = kept
+    }
+
     // MARK: Looking around first
 
     func lookAround() {
         path = []
         demo = PhoneDemo.macs()
+        message = NewMessage()
         demo?.wake()
     }
 
     func stopLookingAround() {
         path = []
         demo?.sleep()
+        message = NewMessage()
         demo = nil
         macs.wake()
     }

@@ -79,7 +79,7 @@ struct AskScreen: View {
                 if let question = shown.question {
                     QuestionView(question: question, options: shown.options, who: who, goesOn: shown.holdsTurn == false, isOff: isOff,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
-                                 answer: { option, words in answer(option, words, "It goes on with your answer.") },
+                                 answer: { option, words in answer(option, words, option == AgentChatQuestion.skipID ? "It goes on without your answer." : "It goes on with your answer.") },
                                  move: { back in send("", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                         .id(shown.id)
                 } else {
@@ -246,6 +246,10 @@ private struct QuestionView: View {
     let move: (_ back: Bool) -> Void
     @State private var picked: Set<Int> = []
     @State private var words = ""
+    @FocusState private var isWriting: Bool
+    /// Around the number of a choice.
+    @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.
@@ -259,7 +263,7 @@ private struct QuestionView: View {
     }
 
     var body: some View {
-        ScrollView {
+        WritingPage {
             VStack(alignment: .leading, spacing: 13) {
                 if let position = question.position { Text("Question \(position.index + 1) of \(position.count)").font(.small).soft() }
                 Text(verbatim: question.text).font(question.text.count < 90 ? .display : .title3.bold()).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
@@ -269,12 +273,8 @@ private struct QuestionView: View {
                 if question.allowsOther {
                     VStack(alignment: .leading, spacing: 6) {
                         if !question.options.isEmpty { Text("Or say it your way").font(.subheadline).soft() }
-                        Group {
-                            if question.isSecret { SecureField("Your answer", text: typed) } else { TextField("Your answer", text: typed, axis: .vertical).lineLimit(3...8) }
-                        }
-                        .padding(13)
-                        .opacity(wordsCount ? 1 : 0.45)
-                        .paperCard(corner: 14)
+                        WritingBox(hint: "Your answer", text: typed, lines: (textSize.isAccessibilitySize ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting)
+                            .opacity(wordsCount || ownWords.isEmpty ? 1 : 0.7)
                     }
                     .padding(.top, 4)
                 }
@@ -282,7 +282,6 @@ private struct QuestionView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomBar {
                 Button("Send Answer", action: send).buttonStyle(.inkPrimary).disabled(picked.isEmpty && ownWords.isEmpty)
@@ -314,7 +313,7 @@ private struct QuestionView: View {
             if question.multiSelect { picked.formSymmetricDifference([index]) } else { picked = isOn ? [] : [index] }
         } label: {
             HStack(spacing: 13) {
-                Text("\(index + 1)").font(.small).foregroundStyle(isOn ? Color.card : .ink).frame(width: 28, height: 28)
+                Text("\(index + 1)").font(.small).foregroundStyle(isOn ? Color.card : .ink).frame(width: markSide, height: markSide)
                     .background(isOn ? Color.ink : .clear, in: .rect(cornerRadius: 9))
                     .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(isOn ? Color.ink : .line, lineWidth: 1.6) }
                 VStack(alignment: .leading, spacing: 2) {
