@@ -467,7 +467,8 @@ final class AgentGrantPresenter {
         guard isShown || queue.contains(where: isPages) else { return }
         for index in queue.indices where isPages(queue[index]) { queue[index].from = queue[index].isGuests ? .guest : .pageInCall }
         if isShown {
-            current?.from = current?.isGuests == true ? .guest : .pageInCall
+            let isGuests = current?.isGuests == true
+            current?.from = isGuests ? .guest : .pageInCall
             startTimeout()
         }
         putFirstThingsFirst()

@@ -35,6 +35,9 @@ final class RemoteGuestShield {
                 rules.append(["trigger": ["url-filter": "^\(scheme)://localhost:\(port)/"], "action": ["type": "ignore-previous-rules"]])
             }
         }
+        // WebKit asks the rules about a new window too, by the address the page wrote ("localhost:8000" of the other Mac), and then
+        // nobody hears of it. The gate decides about windows (`guestRefusal`); what one loads is still up to the rules above.
+        rules.append(["trigger": ["url-filter": ".*", "resource-type": ["popup"]], "action": ["type": "ignore-previous-rules"]])
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: .sortedKeys) else { return "[]" }
         return String(decoding: data, as: UTF8.self)
     }

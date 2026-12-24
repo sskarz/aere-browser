@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import AppKit
+import WebKit
 import XCTest
 
 /// (Your Machines) One app plays both Macs: the line between them is a pair of functions instead of `ssh`, everything else is
@@ -913,7 +914,7 @@ extension AgentPaneE2ETests {
         let settings = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 700))
         let menu = try XCTUnwrap(settings.machineSet.menus["aere.settings.machines.browser.0"])
         func choose(_ use: RemoteGuests.Use) throws {
-            let items = menu.menuProvider?()?.items ?? []
+            let items = menu.menuProvider?().items ?? []
             let item = try XCTUnwrap(items.first { $0.title == use.title }, "\(items.map(\.title))")
             _ = (item.target as? NSObject)?.perform(try XCTUnwrap(item.action), with: item)
             XCTAssertEqual(RemoteGuests.shared.use(of: machine.id), use)
@@ -1055,6 +1056,7 @@ extension AgentPaneE2ETests {
         let window = "window.open('http://localhost:\(second)/page-b'); true"
         _ = try await tab.webView?.evaluateJavaScript(window)
         try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(tab.popupRequestCount, 1, "Aere was asked, and said no")
         XCTAssertEqual(guest.liveTabs.count, 2)
         XCTAssertNil(AgentSafety.shared?.presenter.shownCard)
         let site = try await answering("aere.agentGrant.allow") { await self.act(agent, "navigate", ["http://localhost:\(second)/page-b", "--new-tab"]) }
