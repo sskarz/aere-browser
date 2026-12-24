@@ -80,6 +80,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
             let button = ScribbleNSButton(frame: .zero)
             button.title = AgentAttentionCaption.singleLine(option.name, limit: 32)
+            // (Play-test) All of a longer one ("Yes, allow all edits in kettle-notes").
+            let fullName = AgentAttentionCaption.singleLine(option.name, limit: 4000)
+            if fullName != button.title { button.toolTip = fullName }
             button.style = option.kind.hasPrefix("allow") ? .primary : .secondary
             button.seed = AereTheme.seed(for: id)
             ScribbleLabels.identify(button, id, label: button.title)
