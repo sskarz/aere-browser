@@ -1,6 +1,6 @@
 # Developing Aere Browser
 
-How the project is laid out, how to build and test it, the conventions every change follows, and the architecture milestone by milestone. Start with [`current-state.md`](current-state.md) for where things stand.
+How the project is laid out, how to build and test it, the conventions every change follows, and the architecture milestone by milestone. Start with [`start-here.md`](start-here.md) and search this file instead of reading it whole.
 
 ## Rules for every change
 
@@ -18,7 +18,7 @@ How the project is laid out, how to build and test it, the conventions every cha
 
 ## Project Overview
 
-> **Picking the project up?** Read `docs/current-state.md` after this file: it says where things stand, what was verified, which decisions are settled and what is open.
+> **Picking the project up?** Read `docs/start-here.md`. `docs/current-state.md` has the settled decisions and what is open.
 
 Aere Browser is a **macOS-only (macOS 26.0+)** native browser built on **System WebKit** (`WKWebView`, `WKWebsiteDataStore(forIdentifier:)`, `WKContentRuleListStore`, `WKWebExtensionController`, `WKUserContentController`) combining Arc's workspace UX (Spaces, Profiles, vertical sidebar with Favorites/Pinned/Today + auto-archive, Command Bar, Split View, Peek, Little Arc, Boosts, Air Traffic Control, PiP/media controls, Web Extensions, Easels/Notes) with Safari-grade memory and battery optimization, styled after Aere's "Scribble" motion-graphic design system.
 
@@ -40,7 +40,8 @@ browser/
 │   ├── README.md                    # Index of every document
 │   ├── media/                       # README banner (SVG), hero stills, GIFs (generated)
 │   ├── development.md               # This file: rules, repo layout, build/test commands, conventions, architecture by milestone
-│   ├── current-state.md             # START HERE for a hand-off: snapshot (head, build, tests, schema, lessons), how rounds are run, what is built, latest round, verified benchmarks, owner decisions already made, open items, commands
+│   ├── start-here.md                # START HERE: the rules, what to read for which part, how to search the big files
+│   ├── current-state.md             # Settled decisions, open items, what was never tried for real
 │   ├── roadmap.md                   # M12+ plan: every missing Arc/Zen/Safari feature by milestone, how milestones are run (build → review → QA), M17 performance benchmarking
 │   ├── architecture.md              # Engine choice, WebPage vs WKWebView gaps, AppKit/SwiftUI seam, E2E harness
 │   ├── bugs-and-lessons.md          # Concrete bug root-causes, SDK quirks, and build/test lessons

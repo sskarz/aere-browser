@@ -1,6 +1,6 @@
 # Contributing to Aere Browser
 
-Thanks for helping. Aere is a native macOS browser written in Swift on system WebKit. Read [`docs/development.md`](docs/development.md) first: it covers the layout, the build, the tests and the conventions.
+Thanks for helping. Aere is a native macOS browser written in Swift on system WebKit. Read [`docs/start-here.md`](docs/start-here.md) first: the rules for every change, and which page to read for the part you touch.
 
 ## Before you start
 

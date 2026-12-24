@@ -1,11 +1,11 @@
 # Aere Browser documentation
 
-Start with these:
+Start with [`start-here.md`](start-here.md): the rules, and which page to read for the part you touch. Then, as needed:
 
 | Document | What it covers |
 |---|---|
 | [`development.md`](development.md) | Rules for every change, repository layout, build and test commands, test conventions, architecture milestone by milestone |
-| [`current-state.md`](current-state.md) | Where the project stands: what is built and verified, benchmarks, settled decisions, open items |
+| [`current-state.md`](current-state.md) | Settled decisions, open items, what was never tried for real |
 | [`architecture.md`](architecture.md) | Why system WebKit, the AppKit / SwiftUI seam, the engine seam, the E2E harness |
 | [`roadmap.md`](roadmap.md) | Milestones M12 onwards and what is still open (passkeys, sync, sharing) |
 | [`bugs-and-lessons.md`](bugs-and-lessons.md) | Numbered root causes of real bugs, WebKit / SDK quirks and test lessons (code comments cite them as `#123`) |
