@@ -550,6 +550,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !self.cards(coordinator).contains(where: \.isWaiting) }
         guard case .permission(_, _, _, _, _, _, let answer)? = coordinator.card(card.id)?.kind else { return XCTFail() }
         XCTAssertEqual(answer, "Allowed once")
+        // The agent hears it a moment after the card has gone.
+        _ = await waitUntil(timeout: 5) { rig.launcher.clients.contains { !$0.answers.isEmpty } }
         XCTAssertEqual(rig.launcher.clients.compactMap(\.answers.last), [.selected(optionID: "default")])
     }
 
