@@ -52,7 +52,8 @@ extension AgentPaneTranscriptView {
         let showed = part?.isHiddenOrHasHiddenAncestor == false
         let ghost = part.flatMap { part -> InkGhostView? in
             guard showed, let document = documentView else { return nil }
-            let seen = part.visibleRect
+            // (What shows of a view that doesn't clip can reach past its bounds.)
+            let seen = part.visibleRect.intersection(part.bounds)
             return InkPicture(of: part, rect: seen)?.ghost(seen, frame: document.convert(seen, from: part))
         }
         change()
@@ -202,7 +203,7 @@ extension AgentPaneView {
         let box = ObjectIdentifier(composerCard)
         // The box goes from the middle of a new chat to its place: as far as a panel does.
         let far = abs((before.frames[box]?.maxY ?? 0) - (now.frames[box]?.maxY ?? 0)) > 80 && before.frames[box] != nil && now.frames[box] != nil
-        guard let run = InkSettle(in: self, feel: far ? .panel : .quiet) else { return }
+        guard let run = InkSettle(in: self, feel: far ? .far : .quiet) else { return }
         if before.isNew, !transcript.isHidden { run.fadeIn(transcript) }
         for part in parts {
             guard let frame = now.frames[ObjectIdentifier(part)] else { continue }

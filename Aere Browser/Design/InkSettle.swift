@@ -25,9 +25,10 @@ final class InkSettle: AereMotion.Choreography {
     typealias Edge = SplitSpringMath.Edge
 
     /// `panel`: something as tall as the page (Split View's spring). `page`: a panel that fills the page or goes back: it
-    /// doesn't go past its mark, what is at its edges would leave the card. `quiet`: rows, cards, buttons.
+    /// doesn't go past its mark, what is at its edges would leave the card. `far`: a card that goes as far as a panel does; it
+    /// goes past its mark by less than the gap round it. `quiet`: rows, cards, buttons.
     nonisolated enum Feel {
-        case panel, page, quiet
+        case panel, page, far, quiet
 
         var length: TimeInterval { self == .quiet ? T.quietLength : T.panelLength }
 
@@ -35,6 +36,7 @@ final class InkSettle: AereMotion.Choreography {
             switch self {
             case .panel: Edge(from: from, to: to, velocity: velocity)
             case .page: Edge(from: from, to: to, velocity: velocity, damping: T.pageDamping)
+            case .far: Edge(from: from, to: to, velocity: velocity, damping: T.farDamping)
             case .quiet: Edge(from: from, to: to, velocity: velocity, damping: T.quietDamping, omega: T.quietOmega)
             }
         }
