@@ -376,21 +376,46 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
         try await scenario("⌘. during the attempt: the tab stops, no fallback, no error card, the host isn't remembered") {
             resetUpgradeState()
             HTTPSUpgradePolicy.setTestFallbackTimeout(1.0)
-            let hang = RawTCPFixture(mode: .hang)
-            try hang.start()
-            raws.append(hang)
-            upgrade(to: hang.port)
             let httpRequestsBefore = fixtureServer.requestCount(matchingPath: "/qa/article")
-            let tab = try await typeAddress("\(http)/qa/article?id=33", newTab: true, in: browser)
-            let attempting = await waitUntil(timeout: 5) { self.navigation(of: tab).upgradeAttempts == 1 && hang.acceptedConnections > 0 }
-            XCTAssertTrue(attempting)
-            tab.stopLoading()
+            // When to stop: as soon as the https load is asked for, once the server has a connection (WebKit connects before
+            // the load starts, so this is mostly in between, where it loses a stop), and once the load has started.
+            enum Moment { case attempt, connection, start }
+            var stopped: [(moment: String, tab: WebKitTab)] = []
+            for (index, moment) in [Moment.connection, .attempt, .connection, .connection, .connection, .start].enumerated() {
+                // A server for each: a stopped tab's connection may still open, and the next tab would use it.
+                let hang = RawTCPFixture(mode: .hang)
+                try hang.start()
+                raws.append(hang)
+                upgrade(to: hang.port)
+                let tab = try await typeAddress("\(http)/qa/article?id=\(330 + index)\(index == 3 ? "#part" : "")", newTab: true, in: browser)
+                let isThere = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) {
+                    guard self.navigation(of: tab).upgradeAttempts == 1 else { return false }
+                    return switch moment {
+                    case .attempt: true
+                    case .connection: hang.acceptedConnections > 0
+                    case .start: self.navigation(of: tab).events.last == "start"
+                    }
+                }
+                XCTAssertTrue(isThere, "\(index) \(moment): " + navigation(of: tab).events.joined(separator: " | "))
+                tab.stopLoading()
+                stopped.append(("\(index) \(moment)", try XCTUnwrap(tab as? WebKitTab)))
+            }
             try? await Task.sleep(for: .milliseconds(1800))
-            XCTAssertFalse(tab.state.isLoading)
-            XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, navigation(of: tab).events.joined(separator: " | "))
-            XCTAssertNil(tab.state.navigationFailure)
+            for (moment, tab) in stopped {
+                let events = "\(moment): " + navigation(of: tab).events.joined(separator: " | ")
+                XCTAssertFalse(tab.state.isLoading, events)
+                XCTAssertEqual(navigation(of: tab).fallbacks.count, 0, events)
+                XCTAssertNil(tab.state.navigationFailure, events)
+                XCTAssertEqual(HTTPSUpgradePolicy.fallbackHosts(profileID: tab.profile.id), [])
+            }
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), httpRequestsBefore)
-            XCTAssertEqual(HTTPSUpgradePolicy.fallbackHosts(profileID: tab.profile.id), [])
+
+            // Reload in a tab whose first page was stopped asks for that page again.
+            let again = stopped[0].tab
+            again.reload()
+            let reloads = await waitUntil(timeout: 5) { again.state.isLoading && self.navigation(of: again).events.last == "start" }
+            XCTAssertTrue(reloads, navigation(of: again).events.joined(separator: " | "))
+            again.stopLoading()
         }
     }
 

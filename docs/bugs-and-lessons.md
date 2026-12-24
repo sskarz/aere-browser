@@ -6425,6 +6425,57 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The page left last stays in the window in a hidden view until something else needs the place, or a minute has passed. Everything that read `webView.window` as "on screen" or "free" reads `shownWindow`. A page with an open date picker, suggestion list, colour or validation bubble isn't kept: WebKit closes those only when the page leaves the window (found by hand, the tests don't open real pickers). Known and accepted: for that minute WebKit doesn't yet hold back a video or sound element the page adds after it was left.
 - **Verification:** `MotionE2ETests.testTabSwitchGhostCrossfadesLandsAndNeverPilesUp` (the page left last stays ready); `round2.sh`, `PARTS=switch`.
 
+### 2377. Scripts added up a part of the table (2026-12-23)
+- **Area:** Agent bridge, `aere script`
+- **Symptom:** In a benchmark run a script that filtered `aere.read()` found 9 invoices of 31, and another got a list of changes in place of the page. Nothing said so.
+- **Root Cause:** The answer made for an agent to look at (folded lists, cut text, a diff when shorter) was also what a script computed with.
+- **Files / Symbols:** `AgentStep.whole`, `AgentDriver.readWhole`, `shortForm` in `HelperScript.prelude`.
+- **Fix / Mitigation:** A script's read carries everything beside the short form; the short form is only what printing it shows.
+- **Verification:** `testAReadForAScriptIsWhole`, `testScriptsWorkWithTheWholePage`.
+- **Lesson:** Text shortened for a reader must never be the input of a computation.
+
+### 2378. Text mode left the tables out (2026-12-23)
+- **Area:** Agent driver
+- **Symptom:** `read --mode text` of a pricing page had the heading "Limits by plan" and nothing under it.
+- **Root Cause:** It was the reading view's extraction, made for articles.
+- **Files / Symbols:** `plainNode` in `AgentSnapshotScript.swift`, `AgentDriver.joinedSnapshot`.
+- **Fix / Mitigation:** Text mode renders the same tree as every other read, without refs. It names what it left out around the main part.
+- **Verification:** `testTextModeKeepsTables`.
+
+### 2379. A password could be read as part of a label (2026-12-23)
+- **Area:** Agent driver, safety
+- **Symptom:** `<label><input type=checkbox> Use key <input type=password></label>` read as `checkbox "Use key hunter2"`, though the field itself said "(hidden)". Found in review; older than the change it was found in.
+- **Root Cause:** An accessible name includes the value of a field that stands inside the label. Only the field's own line was masked.
+- **Files / Symbols:** `getTextAlternativeInternal` in `AgentRoleUtilsScript.swift`.
+- **Fix / Mitigation:** A password, card or code field adds nothing to another thing's name. The same for the rest of a long text (`read x1`): it came from `innerText`, with a one-time code typed into a `contenteditable` in it (`shownText`).
+- **Verification:** `testASecretFieldInsideALabelIsNotInItsName`, `testTheRestOfATextLeavesOutASecretEditor`.
+- **Lesson:** A secret has to be left out where text is gathered, not where one line is written.
+
+### 2380. Words around a line break were read as one (2026-12-23)
+- **Area:** Agent driver
+- **Symptom:** `1 Main St<br>Oslo` was read as "1 Main StOslo", and a column named `Ship<br>date` as "Shipdate". Agents copied addresses wrong, and scripts didn't find the column. Found in review; as old as the page view itself.
+- **Root Cause:** The page view puts words next to each other when nothing stands between them. A `<br>` was an empty element without a role, which was dropped with nothing in its place.
+- **Files / Symbols:** `toAriaNode`, `generateAriaTree` in `AgentSnapshotScript.swift`.
+- **Fix / Mitigation:** A `<br>` is a space in the words around it.
+- **Verification:** `testRowsKeepTheirHeadersAndWordsApart`, `testTextModeKeepsTheLinesOfCode`.
+- **Lesson:** Compare what a page says with what a person sees between the words too, not only with the words.
+
+### 2381. ⌘. right after a load was allowed left the tab loading for good (2026-12-23)
+- **Area:** Stop (⌘.), WebKit
+- **Symptom:** `testRapidRepeatsCloseAndStopDuringAnUpgrade` failed in about half its runs, listed as unreliable since December 14: 1.8 s after the stop the tab was still loading, and no end of that load was ever reported.
+- **Root Cause:** The second half of #96, read in WebKit's source. After Aere allows a load, WebKit first asks its network process (`addAllowedFirstPartyForCookies`), or starts another web process, and only then tells the page's process. A `stopLoading()` in between drops the waiting check; the answer that follows is ignored, and nothing takes back "loading". The test hit it because WebKit connects to the server before that, so "the server has a connection" didn't mean that the load had begun.
+- **Files / Symbols:** `WebKitTab.stopLoading`, `allowedLoadWaitsSince`, `didStartProvisionalNavigation`, `forgetStopIfNothingLoads`.
+- **Fix / Mitigation:** A stop in that moment waits for the start and stops the load there. If no start comes within 2 s, WebKit is told to stop then. The end of the page before no longer makes Aere forget a stop. Known limit, as before: a stop while a redirect to another site changes the web process can still be lost, and no callback marks that moment. Lesson: a test that fails now and then can be right about the app; compare the logs of a passing and a failing run before listing it.
+- **Verification:** The same test, now stopping six tabs: when the https load is asked for, when the server has a connection and when the load has started. With the old stop it failed in all of 11 runs.
+
+### 2382. Reload did nothing in a new tab whose first page was stopped (2026-12-23)
+- **Area:** Reload (⌘R), Stop
+- **Symptom:** New tab, a slow address, ⌘., then ⌘R: no request, a white page, though the address and the Reload button were there. Found by hand while testing #2381.
+- **Root Cause:** Nothing had arrived in that tab, so `WKWebView.reload()` has nothing to reload.
+- **Files / Symbols:** `WebKitTab.reload`.
+- **Fix / Mitigation:** With no page and nothing loading, Reload loads the address the tab shows.
+- **Verification:** End of `testRapidRepeatsCloseAndStopDuringAnUpgrade`.
+
 ### 2390. A late answer could have met another question of the same agent (2026-12-23)
 - **Area:** Agents' questions, Your Machines
 - **Symptom:** None seen; found while planning the iPhone app. A question's id was `perm-1`, `perm-2` … and began again with every start of the agent.
