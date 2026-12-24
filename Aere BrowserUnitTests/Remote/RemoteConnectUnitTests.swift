@@ -117,4 +117,9 @@ final class RemoteConnectUnitTests: XCTestCase {
         XCTAssertEqual(way("/"), ["Disk"])
         XCTAssertEqual(RemoteFolderSheet.way(to: "/Users/me/code", home: "/Users/me").map(\.path), ["/Users/me", "/Users/me/code"])
     }
+
+    /// Six boxes, not a seventh for the space in the middle.
+    func testTheNumberHasOneBoxForEachDigit() {
+        XCTAssertEqual(String(RemoteDigitsView("482 913").boxes), "482913")
+    }
 }

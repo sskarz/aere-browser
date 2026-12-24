@@ -298,6 +298,7 @@ extension AgentPaneE2ETests {
         let page = RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 900))
         let settings = NSWindow(contentRect: page.frame, styleMask: [.titled], backing: .buffered, defer: false)
         settings.isReleasedWhenClosed = false
+        settings.appearance = NSAppearance(named: .aqua)
         settings.contentView = page
         settings.orderFront(nil)
         addTeardownBlock { MainActor.assumeIsolated {
@@ -319,13 +320,15 @@ extension AgentPaneE2ETests {
 
     /// Both people press Allow, this one's first or last.
     private func connected(_ page: RemoteSettingsView, _ other: ConnectingMac) async throws -> (RemoteMachine, RemoteMachineLink) {
+        // One that was removed there is still in the list until this one takes its place.
+        let before = Set(RemoteMachines.shared.list.map(\.id))
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
         XCTAssertEqual(pairingCode, other.code, "both show the same number")
         try press(page.pairingView.allowButton)
         other.letIn()
-        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.count == 1 }
-        let machine = try XCTUnwrap(RemoteMachines.shared.list.first), link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.contains { !before.contains($0.id) } }
+        let machine = try XCTUnwrap(RemoteMachines.shared.list.first { !before.contains($0.id) }), link = try XCTUnwrap(RemoteMachines.shared.link(machine.id))
         _ = await waitUntil(timeout: 5) { link.isOn && link.projects != nil }
         XCTAssertTrue(link.isOn)
         return (machine, link)
@@ -778,6 +781,7 @@ extension AgentPaneE2ETests {
         let sheet = try XCTUnwrap(window.attachedSheet), view = try XCTUnwrap(sheet.contentView as? ProjectSheetView)
         XCTAssertEqual(view.placeTiles.map(\.place.name), ["Mac mini", "Studio"])
         XCTAssertTrue(view.placeTiles[0].isChosen, "this Mac, until something else is picked")
+        sheet.appearance = NSAppearance(named: .aqua)
         saveSnapshot(window: sheet, "connect-project-here-light")
         view.placeTiles[1].onPick?()
         let choice = try XCTUnwrap(view.remoteChoice)
@@ -793,7 +797,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { folders.rows.map(\.folder.name) == ["aere", "garden"] }
         folders.rows[1].onPick?()
         XCTAssertEqual(folders.useButton.title, "Use \u{201C}garden\u{201D}")
-        if let panel = folders.window { saveSnapshot(window: panel, "connect-folders-light") }
+        if let panel = folders.window {
+            panel.appearance = NSAppearance(named: .aqua)
+            saveSnapshot(window: panel, "connect-folders-light")
+        }
         // The line drops under it: it says so, and goes on where it was.
         other.wires.last?.here.cut()
         _ = await waitUntil(timeout: 5) { !link.isOn }

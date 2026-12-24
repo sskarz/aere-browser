@@ -18,6 +18,8 @@ final class RemoteDigitsView: NSView {
             needsDisplay = true
         }
     }
+    /// "482 913" says where the wider gap is; the space gets no box.
+    var boxes: [Character] { code.filter { !$0.isWhitespace } }
     private static let box = CGSize(width: 40, height: 50), gap: CGFloat = 7, middle: CGFloat = 12
 
     init(_ code: String) {
@@ -40,7 +42,7 @@ final class RemoteDigitsView: NSView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let words: [NSAttributedString.Key: Any] = [.font: AereTheme.nsTitleFont(size: 27, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark)]
         var x = (bounds.width - intrinsicContentSize.width) / 2
-        for (index, digit) in code.enumerated() {
+        for (index, digit) in boxes.enumerated() {
             if index == 3 { x += Self.middle }
             let rect = CGRect(x: x, y: 0, width: Self.box.width, height: Self.box.height).insetBy(dx: 0.8, dy: 0.8)
             let path = CGPath(roundedRect: rect, cornerWidth: 9, cornerHeight: 9, transform: nil)
