@@ -31,7 +31,8 @@ struct ChatView: View {
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
         var top: CGFloat = 0
-        var isLoading = false
+        /// The first message there was when the page last changed its size.
+        var first: Int?
     }
 
     var body: some View {
@@ -61,8 +62,10 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                        guard seen.isLoading, new.height > old.height else { return }
-                        seen.isLoading = false
+                        // Asked here: `onChange` of the messages comes only after this.
+                        let first = entries.first?.id, was = seen.first
+                        seen.first = first
+                        guard let was, let first, first < was, new.height > old.height else { return }
                         place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
                     }
                 }
@@ -70,7 +73,6 @@ struct ChatView: View {
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
                 // Earlier ones came: what was at the top stays there.
-                .onChange(of: entries.first?.id) { old, new in if let old, let new, new < old { seen.isLoading = true } }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
                 // Sent from further up: to the new message.
                 .onChange(of: outgoing.map(\.id)) { old, new in
