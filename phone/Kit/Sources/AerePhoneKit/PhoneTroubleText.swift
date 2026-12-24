@@ -19,8 +19,13 @@ public struct PhoneTroubleText: Equatable, Sendable {
     public var detail: String
     public var help = Help.tryAgain
 
-    public init(_ trouble: RemoteTrouble, name: String) {
+    /// `isAdded`: false while the Mac is being set up.
+    public init(_ trouble: RemoteTrouble, name: String, isAdded: Bool = true) {
         switch trouble {
+        case .keyRefused where !isAdded:
+            title = "That code doesn\u{2019}t work any more"
+            detail = "Each one lets in one device, within 10 minutes. Make a new one on \(name)."
+            help = .setUp
         case .unreachable, .lost, .unknownName, .tailscaleCheck:
             title = "Can\u{2019}t reach \(name)"
             detail = "It may be asleep or off. Away from home, Tailscale has to be on, here and on the Mac."

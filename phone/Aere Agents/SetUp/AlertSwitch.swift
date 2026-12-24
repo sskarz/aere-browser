@@ -20,7 +20,7 @@ struct AlertSwitch: View {
 
     var body: some View {
         if link.canAlert == false {
-            Text("Aere on \(link.name) can\u{2019}t send alerts yet.").font(.subheadline).soft()
+            Text("Alerts travel through your own iCloud, and this version of Aere on \(link.name) can\u{2019}t use it yet. A later one will.").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Tell me when an agent needs me", isOn: Binding { link.hasAlerts } set: { set($0) })

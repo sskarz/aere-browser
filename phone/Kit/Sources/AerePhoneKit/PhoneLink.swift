@@ -161,7 +161,7 @@ public final class PhoneLink: Identifiable {
     }
 
     public var troubleText: PhoneTroubleText? {
-        trouble.map { PhoneTroubleText($0, name: name) }
+        trouble.map { PhoneTroubleText($0, name: name, isAdded: isAdded) }
     }
 
     // MARK: Connecting

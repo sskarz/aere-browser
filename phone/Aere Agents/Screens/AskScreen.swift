@@ -146,6 +146,8 @@ private struct PermissionView: View {
     let deny: (RemoteAsk.Option) -> Void
     /// The end of what it wants was on screen once: only then it can be allowed.
     @State private var isRead = false
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var place = Place()
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -153,12 +155,23 @@ private struct PermissionView: View {
         VStack(spacing: 0) {
             ScrollViewReader { page in
                 scroll
-                if !size.isAccessibilitySize { BottomBar { buttons { withAnimation { page.scrollTo(Self.end, anchor: .bottom) } } }.disabled(isOff) }
+                if !size.isAccessibilitySize { BottomBar { buttons { withAnimation { showMore(page) } } }.disabled(isOff) }
             }
         }
     }
 
     private static let end = "end"
+
+    /// Where the page is, for the next press of "Show More". Not observed: it changes with every frame of a scroll.
+    private final class Place { var geometry: ScrollGeometry? }
+
+    /// One screenful down, with two lines of the last one kept, so that nothing goes by unread.
+    private func showMore(_ page: ScrollViewProxy) {
+        guard let now = place.geometry else { return page.scrollTo(Self.end, anchor: .bottom) }
+        let step = max(80, now.containerSize.height - now.contentInsets.top - now.contentInsets.bottom - 48)
+        let last = now.contentSize.height + now.contentInsets.bottom - now.containerSize.height
+        if now.contentOffset.y + step >= last { page.scrollTo(Self.end, anchor: .bottom) } else { position.scrollTo(y: now.contentOffset.y + step) }
+    }
 
     private var scroll: some View {
         ScrollView {
@@ -195,11 +208,13 @@ private struct PermissionView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, new in place.geometry = new }
     }
 
-    @ViewBuilder private func buttons(showRest: @escaping () -> Void) -> some View {
+    @ViewBuilder private func buttons(showMore: @escaping () -> Void) -> some View {
         if !ask.allow.isEmpty, !isRead, !size.isAccessibilitySize {
-            Button("Show the Rest", action: showRest).buttonStyle(.inkPrimary)
+            Button("Show More", action: showMore).buttonStyle(.inkPrimary)
         } else {
             ForEach(ask.allow, id: \.id) { option in
                 Button { allow(option) } label: { Label(ask.allow.count == 1 ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)

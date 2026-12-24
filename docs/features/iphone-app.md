@@ -75,7 +75,7 @@ And in the app:
   says so and has no Allow (`PhoneAsk.isCut`).
 - **What is on screen is what is answered.** When the agent asks something else meanwhile, the page says so and doesn't change under
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
-- **All of it was on screen.** Until the end of a long command was, the button says Show the Rest. With very large letters the buttons
+- **All of it was on screen.** Until the end of a long command was, the button says Show More and goes on by one screenful. With very large letters the buttons
   come after the text.
 - **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
 - Letters that hide or reorder text in a command are shown as their codes (`PhoneText.visible`).

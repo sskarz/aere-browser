@@ -75,6 +75,15 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(again.links.map(\.id), [second.id])
         XCTAssertEqual(second.id, page, "an open page still finds its Mac")
         XCTAssertEqual(keys.secret(old), .success(nil))
+
+        // The code was used, so its key isn't there any more.
+        let third = try again.setUp(mac.link.text).get()
+        await wait("refused") { third.trouble == .keyRefused }
+        XCTAssertEqual(third.troubleText?.title, "That code doesn\u{2019}t work any more")
+        XCTAssertEqual(third.troubleText?.help, .setUp)
+        XCTAssertEqual(again.links.map(\.id), [second.id], "the Mac that is there stays")
+        XCTAssertEqual(PhoneTroubleText(.keyRefused, name: "Mac mini").title, "Mac mini doesn\u{2019}t let this iPhone in")
+        third.sleep()
         again.remove(second)
         XCTAssertTrue(again.links.isEmpty)
         XCTAssertEqual(keys.secret(second.mac.keyName), .success(nil))
