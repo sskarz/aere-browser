@@ -804,7 +804,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     /// When a main-frame load was allowed that hasn't started yet. WebKit still asks its network process, or starts a web
     /// process, and a `stopLoading()` in that moment is lost for good: no start, no failure, `isLoading` stays true. So the
-    /// stop waits for the start (`docs/bugs-and-lessons.md` #2377).
+    /// stop waits for the start (`docs/bugs-and-lessons.md` #2381).
     private var allowedLoadWaitsSince: Date?
 
     /// A load ended. It may be the page before, whose end is reported while the stopped load is still on its way.

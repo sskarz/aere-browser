@@ -953,6 +953,11 @@ function getTextAlternativeInternal(element, options) {
     if (!!options.embeddedInLabel || !!options.embeddedInLabelledBy || options.embeddedInTargetElement === 'descendant') {
         const isOwnLabel = [...element.labels || []].includes(element);
         const isOwnLabelledBy = (labelledBy || []).includes(element);
+        // (Aere, 2026-12-23) A password, card or code field inside another thing's label: what it holds is not part of the name.
+        if ((tagName === 'INPUT' || tagName === 'TEXTAREA' || role === 'textbox' || element.hasAttribute('contenteditable')) && isSecretField(element)) {
+            options.visitedElements.add(element);
+            return emptyCompositeString();
+        }
         if (!isOwnLabel && !isOwnLabelledBy) {
             // Searchbox is a subclass of textbox, so it is handled the same way.
             if (role === 'textbox' || role === 'searchbox') {
