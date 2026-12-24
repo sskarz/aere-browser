@@ -69,6 +69,7 @@ final class TabPage: NSObject {
     }
 
     @ObservationIgnored private var corner: PageCorner?
+    @ObservationIgnored private var isDocument = true
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
     /// Below the page's end with only the site's name there. The same while the whole bar is there: an end that moved with the bar would move the
@@ -423,6 +424,8 @@ extension TabPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        // A PDF or a picture has no header, and no script runs in it.
+        if response.isForMainFrame { isDocument = ["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "text/html") }
         let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         return isFile || !response.canShowMIMEType ? .download : .allow
     }
@@ -438,6 +441,8 @@ extension TabPage: WKNavigationDelegate {
         isOnItsWay = false
         failed = nil
         problem = nil
+        if !isDocument { Self.crowded.insert(crowdedName(of: web.backForwardList.currentItem?.url)) }
+        isDocument = true
         startCorner()
         // A box of the page that is gone.
         answer(nil)

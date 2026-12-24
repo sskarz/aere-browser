@@ -22,7 +22,7 @@ public enum PhoneCornerScript {
     public static let source = #"""
     (() => {
       const app = window.webkit?.messageHandlers?.aereCorner;
-      if (!app || window.aereCorner) return;
+      if (!app || typeof window.aereCorner?.start === "function") return;
       const pressable = "a, button, input, select, textarea, summary, label, [role=button], [role=link], [role=menuitem], [role=tab], [onclick]";
       let corner = null, isFree = true, told = "", timer = 0, due = 0;
       /** Element to the style it had: what was changed can be put back. */
@@ -30,7 +30,24 @@ public enum PhoneCornerScript {
 
       // MARK: Changing and putting back
 
+      /** Elements that slide or fade when their style changes: not now, or they would be measured where they were. */
+      const quiet = new Map();
+      function hush(element) {
+        if (quiet.has(element)) return;
+        quiet.set(element, [element.style.getPropertyValue("transition"), element.style.getPropertyPriority("transition")]);
+        element.style.setProperty("transition", "none", "important");
+      }
+      function wake() {
+        // (Once everything stands where it belongs, so that nothing slides there.)
+        if (quiet.size) document.documentElement.getBoundingClientRect();
+        for (const [element, before] of quiet) restore(element, "transition", before);
+        quiet.clear();
+      }
+      function restore(element, name, [value, priority]) {
+        if (value) element.style.setProperty(name, value, priority); else element.style.removeProperty(name);
+      }
       function set(element, values) {
+        hush(element);
         const before = changed.get(element) ?? {};
         for (const [name, value] of Object.entries(values)) {
           if (!(name in before)) before[name] = [element.style.getPropertyValue(name), element.style.getPropertyPriority(name)];
@@ -39,9 +56,8 @@ public enum PhoneCornerScript {
         changed.set(element, before);
       }
       function undo(element) {
-        for (const [name, [value, priority]] of Object.entries(changed.get(element) ?? {})) {
-          if (value) element.style.setProperty(name, value, priority); else element.style.removeProperty(name);
-        }
+        hush(element);
+        for (const [name, before] of Object.entries(changed.get(element) ?? {})) restore(element, name, before);
         changed.delete(element);
       }
       function undoAll() { for (const element of [...changed.keys()]) undo(element); }
@@ -60,12 +76,19 @@ public enum PhoneCornerScript {
       }
       const above = element => element.parentElement ?? (element.getRootNode() instanceof ShadowRoot ? element.getRootNode().host : null);
 
+      /** What can be seen there, down to the first layer that nothing shines through. */
       function under(root, x, y, found) {
         for (const element of root.elementsFromPoint(x, y)) {
-          if (found.has(element)) continue;
           found.add(element);
-          if (element.shadowRoot) under(element.shadowRoot, x, y, found);
+          if (element.shadowRoot && element.shadowRoot !== root) under(element.shadowRoot, x, y, found);
+          const style = getComputedStyle(element);
+          if (alpha(style.backgroundColor) > 0.95 && Number(style.opacity) > 0.95) return;
         }
+      }
+      /** How much a color covers. */
+      function alpha(color) {
+        const parts = color.match(/[\d.]+/g) ?? [];
+        return color === "transparent" ? 0 : color.startsWith("rgba") ? Number(parts[3]) : color.includes("/") ? Number(parts.at(-1)) : 1;
       }
       function hasTextIn(element, area) {
         for (const node of element.childNodes) {
@@ -76,10 +99,14 @@ public enum PhoneCornerScript {
         }
         return false;
       }
-      /** Stays where it is while the page scrolls. */
-      function isPinned(element) {
-        for (let each = element; each; each = above(each)) if (["fixed", "sticky"].includes(getComputedStyle(each).position)) return true;
-        return false;
+      /** It only passes by: scrolled on, it is out of there. */
+      function passesBy(element) {
+        for (let each = element; each && each !== document.body && each !== document.documentElement; each = above(each)) {
+          if (each !== element && each.scrollTop > 2) return true;
+          if (["fixed", "sticky"].includes(getComputedStyle(each).position)) return false;
+        }
+        // (A page that holds still under a dialog often does it this way.)
+        return window.scrollY > 2 || getComputedStyle(document.body).position === "fixed";
       }
       /** What has to be seen or pressed and is in the corner. A large picture or color may stay there. */
       function things(area) {
@@ -95,10 +122,12 @@ public enum PhoneCornerScript {
           if (found.has(subject) || !isIn(box, area)) continue;
           const isSmall = box.height <= area.bottom * 1.6;
           const isPicture = ["IMG", "svg", "PICTURE", "CANVAS", "VIDEO"].includes(subject.tagName) && box.width < area.page * 0.6;
-          if (!(button ? isSmall : (isPicture && isSmall) || hasTextIn(subject, area))) continue;
+          // (A button of a kind of its own. And another page in this one: nobody knows what it has there.)
+          const isLikeButton = getComputedStyle(subject).cursor === "pointer" && isSmall && box.width <= area.width;
+          const counts = button ? isSmall : (isPicture && isSmall) || isLikeButton || subject.tagName === "IFRAME" || hasTextIn(subject, area);
+          if (!counts) continue;
           if (!subject.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-          // What only passes by can be scrolled out of there.
-          if (window.scrollY > 2 && !isPinned(subject)) continue;
+          if (passesBy(subject)) continue;
           found.add(subject);
         }
         return [...found];
@@ -110,7 +139,7 @@ public enum PhoneCornerScript {
 
       function hasColor(element) {
         const style = getComputedStyle(element);
-        return style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
+        return style.backgroundImage !== "none" || alpha(style.backgroundColor) > 0;
       }
       /** The widest part of the page that is still a header around it, and has a color: that goes on to the edge, what is in it ends before the corner. */
       function row(element, area, tried) {
@@ -118,7 +147,9 @@ public enum PhoneCornerScript {
         for (let each = element; each && each !== document.body && each !== document.documentElement; each = above(each)) {
           if (tried.has(each)) continue;
           const box = each.getBoundingClientRect(), display = getComputedStyle(each).display;
-          if (box.width < area.page * 0.6 || box.height > limit(area) || !isIn(box, area)) continue;
+          // (Wider than the page: a row of slides, each as wide as the page.)
+          if (box.width < area.page * 0.6 || box.width > area.page * 1.05 || box.height > limit(area) || !isIn(box, area)) continue;
+          if (each.matches("input, select, textarea, button")) continue;
           if (display === "inline" || display === "contents" || display.startsWith("table-")) continue;
           best = each;
           if (hasColor(each)) colored = each;
@@ -136,6 +167,8 @@ public enum PhoneCornerScript {
         undo(element);
         return false;
       }
+      /** Its menu is as large as the screen now, and would be as large as itself once it is moved. */
+      function holdsFixed(element) { return [...element.querySelectorAll("*")].some(each => getComputedStyle(each).position === "fixed"); }
       /** Moved onto something else that can be pressed. (Not what lies under a menu that covers the page.) */
       function coversOthers(mover, area) {
         const box = mover.getBoundingClientRect();
@@ -151,7 +184,7 @@ public enum PhoneCornerScript {
         for (let each = element; each && each !== document.body; each = above(each)) {
           const box = each.getBoundingClientRect();
           if (box.width >= area.page * 0.6 || box.height > limit(area)) break;
-          if (!["inline", "contents"].includes(getComputedStyle(each).display) && !changed.has(each)) movers.unshift(each);
+          if (!["inline", "contents"].includes(getComputedStyle(each).display) && !changed.has(each) && !holdsFixed(each)) movers.unshift(each);
         }
         for (const mover of movers) {
           const box = mover.getBoundingClientRect(), way = corner.isLeft ? area.right - box.left + area.slack : area.left - box.right - area.slack;
@@ -163,15 +196,22 @@ public enum PhoneCornerScript {
         return false;
       }
       function makeRoom(area) {
-        const tried = new Set();
-        for (let pass = 0; pass < 12; pass++) {
+        // Moved before, and the page has moved it again.
+        for (const [element, before] of [...changed]) if ("translate" in before && isIn(element.getBoundingClientRect(), area)) undo(element);
+        const tried = new Map();
+        for (let pass = 0; pass < 24; pass++) {
           const left = things(area);
           if (!left.length) return true;
           let didMove = false;
           for (const thing of left) {
-            const header = row(thing, area, tried);
-            // (Also when it didn't help: something else around it is next.)
-            if (header) { tried.add(header); pad(header, area); didMove = true; } else if (shift(thing, area)) didMove = true;
+            if (!tried.has(thing)) tried.set(thing, new Set());
+            const header = row(thing, area, tried.get(thing));
+            if (header) {
+              // Also when it doesn't help: something else around it is next.
+              didMove = true;
+              tried.get(thing).add(header);
+              if (pad(header, area) && things(area).includes(thing)) undo(header);
+            } else if (shift(thing, area)) didMove = true;
             if (didMove) break;
           }
           if (!didMove) return false;
@@ -196,6 +236,7 @@ public enum PhoneCornerScript {
         if (window.visualViewport && visualViewport.width < pageWidth() * 0.95) return;
         const here = area();
         if (isFree && !makeRoom(here)) { isFree = false; undoAll(); }
+        wake();
         const news = { isFree, color: color(here) }, text = JSON.stringify(news);
         if (text !== told) { told = text; app.postMessage(news); }
       }
@@ -214,7 +255,9 @@ public enum PhoneCornerScript {
         isFree = true;
         told = "";
         look();
+        wake();
       }
+      function ask() { Promise.resolve(app.postMessage("corner")).then(value => { if (value || corner) start(value ?? null); }, () => {}); }
 
       window.aereCorner = { start };
       let width = innerWidth, isListening = false;
@@ -228,7 +271,9 @@ public enum PhoneCornerScript {
         addEventListener("load", () => { look(); setTimeout(look, 800); });
         new MutationObserver(() => lookIn(500)).observe(document.documentElement, { childList: true, subtree: true });
       }
-      Promise.resolve(app.postMessage("corner")).then(value => { if (value) start(value); }, () => {});
+      // Back to a page that was only put aside: the phone may have been folded since.
+      addEventListener("pageshow", event => { if (event.persisted) { told = ""; ask(); } });
+      ask();
     })();
     """#
 }

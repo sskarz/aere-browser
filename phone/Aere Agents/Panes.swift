@@ -47,7 +47,7 @@ private extension GeometryProxy {
 }
 
 /// An iPhone Duo has the clock, the battery and its camera in one corner, not in a row from side to side.
-struct ClockCorner: Equatable {
+nonisolated struct ClockCorner: Equatable {
     /// From the corner of the screen.
     let size: CGSize
     let isLeading: Bool
@@ -66,7 +66,7 @@ struct TopRow: Equatable {
     }
 }
 
-private extension GeometryProxy {
+nonisolated private extension GeometryProxy {
     /// For a view as large as the screen.
     var clockCorner: ClockCorner? {
         guard #available(iOS 27.1, *) else { return nil }
