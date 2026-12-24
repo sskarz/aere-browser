@@ -590,6 +590,27 @@ extension AgentPaneE2ETests {
         XCTAssertNil(panes.chatOnItsWay)
     }
 
+    /// Left again before the agents are known: what was typed for it is there when it is opened later.
+    func testWordsForAChatOnItsWayWaitWhenItIsLeft() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
+        let panes = controller.agentPaneController
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        try paneView(controller).composer.insertText("and the hotel", replacementRange: NSRange(location: 0, length: 0))
+        controller.newPlainChat()
+        XCTAssertNil(panes.chatOnItsWay)
+        XCTAssertEqual(try paneView(controller).composer.string, "", "they aren't the new chat's")
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        controller.openSidebarChat(row)
+        _ = await waitUntil(timeout: 8) { panes.chat?.agentSessionID == sessionID && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.agentSessionID, sessionID)
+        XCTAssertEqual(try paneView(controller).composer.string, "and the hotel")
+    }
+
     /// The launch sweep leaves the folders of a deleted chat alone while its Undo shows.
     func testASetAsideChatStillUsesItsFolder() async throws {
         let rig = paneRig()

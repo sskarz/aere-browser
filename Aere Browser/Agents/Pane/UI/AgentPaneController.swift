@@ -1349,7 +1349,11 @@ final class AgentPaneController {
         chat.profileID = browser?.currentSpace.profileID
         let kind = choice.kind
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
-        if let resume { chat.unsentDraft = AgentPaneDrafts.takeClosed(resume.id, kind: kind) }
+        // So has one left again while it waited for the agents (`chatOnItsWay`).
+        if let resume {
+            let words = [AgentPaneDrafts.takeClosed(resume.id, kind: kind), kept.take(.box(.opening(resume.id)))].compactMap { $0 }
+            chat.unsentDraft = words.isEmpty ? nil : words.joined(separator: "\n\n")
+        }
         // (Your Machines, 2026-12-23) And on the person's other machines it is the chat it was.
         if project == nil, let resume, let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == resume.id && $0.kind == kind }) {
             chat.savedKey = saved.wireKey
@@ -3220,7 +3224,13 @@ final class AgentPaneController {
         chatOnItsWay = nil
         recentPicked(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: "", target: .saved(saved)))
         if let typed {
-            if let chat { giveDraft(typed, to: chat) } else { fillBox(typed) }
+            if let chat {
+                giveDraft(typed, to: chat)
+            } else {
+                // (The new chat box is back, maybe with words of its own.)
+                let waiting = view.flatMap { AgentPaneDrafts.draft($0.composer.string) }
+                fillBox([typed, waiting].compactMap { $0 }.joined(separator: "\n\n"))
+            }
         }
         guard chat == nil, let pane = view else { return }
         pane.title = tabTitle

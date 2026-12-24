@@ -98,6 +98,7 @@ final class WebViewHostContainerView: NSView {
         // (#484) The page that is leaving stays in a ghost view under the incoming one while it fades in. While the page
         // that came in last hasn't painted yet, the one still covering it is the one to leave from.
         let covering = tabBlend.flatMap { $0.run == nil && !$0.outgoingIsLeaving ? $0.outgoing : nil }
+        let coveringCover = covering == nil ? nil : tabBlend?.cover
         if covering != nil { (tabBlend?.incoming?.contentView as? AereWebView)?.pageLeavesUnpainted() }
         finishTabBlend()
         landSplitCollapse()
@@ -108,7 +109,7 @@ final class WebViewHostContainerView: NSView {
             outgoing = covering === tab?.contentView ? nil : covering
         }
         // Between a page and the start page, or away from what isn't a page (a chat, a Sketchbook, a note).
-        let cover = outgoing.flatMap(coverLeaving)
+        let cover = outgoing.flatMap { $0 === covering ? coveringCover : coverLeaving(with: $0) }
         let changesKind = hostedEasel != nil || (tab == nil) != (primaryPane.hostedTab == nil)
         let leaving = outgoing == nil && changesKind ? contentLeaving() : nil
         removeEasel()

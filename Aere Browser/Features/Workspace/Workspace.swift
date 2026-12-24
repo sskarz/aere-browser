@@ -2917,7 +2917,8 @@ final class Workspace {
                 return completion(false)
             }
             guard isWanted(), let tab = mayStillSleep(item) else {
-                SleepPictures.shared.drop(item.id)  // taken for this sleep, and old by the next
+                // Taken for this sleep, and old by the next. (Asleep already, by another rule: it is that sleep's.)
+                if item.tab?.isLoaded == true { SleepPictures.shared.drop(item.id) }
                 return completion(false)
             }
             self.hibernate(item, tab)

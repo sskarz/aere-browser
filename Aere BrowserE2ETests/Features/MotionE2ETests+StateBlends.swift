@@ -416,8 +416,10 @@ extension MotionE2ETests {
         XCTAssertEqual(pane.wakeCover?.hasPicture, true)
         // Stopped: no page is coming, so nothing stands for one.
         _ = await waitUntil(timeout: 2) { sleeper.state.isLoading }
+        let paints = WakeCover.endedByPaint
         sleeper.stopLoading()
         let stopped = await waitUntil(timeout: 2.8) { pane.wakeCover == nil }
+        XCTAssertEqual(WakeCover.endedByPaint, paints, "the stop took it, not a page that came after all")
         XCTAssertTrue(stopped, "a picture isn't left over a page that was stopped")
         try webView(of: sleeper).appearance = nil
         sleeper.reload()
