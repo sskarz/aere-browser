@@ -34,6 +34,10 @@ final class TabPage: NSObject {
     private(set) var ground = Ground(color: .card, isDark: false)
     /// The same behind the clock, where it stands in a corner of the page. Nil: a picture, or nobody knows yet.
     private(set) var cornerGround: Ground?
+    /// How much of that corner's height has it: a header can be lower.
+    private(set) var cornerDepth = 1.0
+    /// What the page starts with where it starts below the clock: its color goes on up to the edge.
+    private(set) var topGround: Ground?
     /// The page's header makes room for that corner. Or it can't, and the page starts below it.
     private(set) var isCornerFree = true
     /// The person reads down: the bar gives way.
@@ -69,6 +73,9 @@ final class TabPage: NSObject {
     }
 
     @ObservationIgnored private var corner: PageCorner?
+    @ObservationIgnored private let band = UIView()
+    /// Another page is on its way to the screen, and the old one is still to be seen for a moment: that keeps its place and its colors until the new one says its own.
+    @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var isDocument = true
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
@@ -121,6 +128,12 @@ final class TabPage: NSObject {
         let pull = UIRefreshControl()
         pull.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
         web.scrollView.refreshControl = pull
+        // (Above the page's beginning, and it goes up with the page.)
+        band.frame = CGRect(x: 0, y: -1000, width: web.scrollView.bounds.width, height: 1000)
+        band.autoresizingMask = .flexibleWidth
+        band.isUserInteractionEnabled = false
+        band.isHidden = true
+        web.scrollView.insertSubview(band, at: 0)
         web.scrollView.delegate = self
         // What is in front of the page is said by `keepClear`.
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -179,7 +192,16 @@ final class TabPage: NSObject {
         web.obscuredContentInsets = insets
         scroll.contentInset = insets
         scroll.verticalScrollIndicatorInsets = insets
-        if isAtTop, old.top != insets.top { scroll.contentOffset.y = -insets.top }
+        if isAtTop, old.top != insets.top {
+            scroll.contentOffset.y = -insets.top
+            // A page that is still loading can put itself in between once more.
+            for delay in [0.05, 0.4] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak scroll] in
+                    guard let scroll, scroll.contentInset.top == insets.top, !scroll.isTracking, !scroll.isDecelerating else { return }
+                    if scroll.contentOffset.y > -insets.top, scroll.contentOffset.y < 0 { scroll.contentOffset.y = -insets.top }
+                }
+            }
+        }
         // The bar comes back over the last line: that goes up with it.
         if isAtEnd, !isAtTop, insets.bottom > old.bottom { scroll.contentOffset.y += insets.bottom - old.bottom }
         if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
@@ -201,7 +223,7 @@ final class TabPage: NSObject {
     // MARK: The corner
 
     /// Pages whose header couldn't make room, for as long as the app runs: they start below the corner at once.
-    private static var crowded: Set<String> = []
+    private static var crowded: [String: Ground?] = [:]
 
     private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(url?.host() ?? "")\(url?.path() ?? "")" }
 
@@ -218,20 +240,47 @@ final class TabPage: NSObject {
 
     private func startCorner() {
         cornerGround = nil
-        isCornerFree = !Self.crowded.contains(crowdedName(of: web.backForwardList.currentItem?.url))
+        cornerDepth = 1
+        isCornerFree = known == nil
+        paintTop(known ?? nil)
+    }
+
+    /// What was found out about this page before: it starts below the corner, with that color. Nil: nothing, so its script is asked.
+    private var known: Ground?? { corner == nil ? nil : Self.crowded[crowdedName(of: web.backForwardList.currentItem?.url)] }
+
+    /// The new page is there. `isLate`: and its script hasn't said anything, or it has none.
+    fileprivate func arrive(isLate: Bool = false) {
+        guard isArriving, isLate || known != nil || corner == nil else { return }
+        isArriving = false
+        startCorner()
+    }
+
+    private func paintTop(_ new: Ground?) {
+        topGround = new
+        band.backgroundColor = new.map { UIColor($0.color) }
+        band.isHidden = new == nil
     }
 
     /// Nil also where the page starts below it: there is nothing to do then.
     fileprivate var cornerForScript: [String: Any]? {
-        guard let corner, isCornerFree else { return nil }
+        guard let corner, known == nil else { return nil }
         return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page)
     }
 
-    fileprivate func heard(isFree: Bool, color: [Double]?) {
-        guard corner != nil, isCornerFree else { return }
-        if !isFree { Self.crowded.insert(crowdedName(of: web.backForwardList.currentItem?.url)) }
-        isCornerFree = isFree
-        cornerGround = color.flatMap { $0.count == 3 ? Ground(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil }
+    fileprivate func heard(isFree: Bool, color: [Double]?, depth: Double) {
+        guard corner != nil else { return }
+        let new = color.flatMap { $0.count == 3 ? Ground(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil }
+        isArriving = false
+        if isFree {
+            if !isCornerFree { isCornerFree = true }
+            if topGround != nil { paintTop(nil) }
+            cornerGround = new
+            cornerDepth = depth
+        } else {
+            Self.crowded[crowdedName(of: web.backForwardList.currentItem?.url)] = .some(new)
+            isCornerFree = false
+            paintTop(new)
+        }
     }
 
     @objc private func swiped() {
@@ -373,9 +422,10 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard let page, message.frameInfo.isMainFrame else { return (nil, nil) }
         if let news = message.body as? [String: Any] {
-            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double])
+            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1)
             return (nil, nil)
         }
+        page.arrive()
         return (page.cornerForScript, nil)
     }
 }
@@ -442,9 +492,9 @@ extension TabPage: WKNavigationDelegate {
         isOnItsWay = false
         failed = nil
         problem = nil
-        if !isDocument { Self.crowded.insert(crowdedName(of: web.backForwardList.currentItem?.url)) }
+        if !isDocument { Self.crowded[crowdedName(of: web.backForwardList.currentItem?.url)] = .some(nil) }
         isDocument = true
-        startCorner()
+        isArriving = true
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()
@@ -457,7 +507,10 @@ extension TabPage: WKNavigationDelegate {
         refresh()
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { refresh() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        arrive(isLate: true)
+        refresh()
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
 

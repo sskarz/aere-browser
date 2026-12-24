@@ -18,13 +18,14 @@ public enum PhoneCornerScript {
         ["width": width, "height": height, "isLeft": isLeft, "page": page]
     }
 
-    /// Asks the app for the corner, then tells it `{ isFree, color }` whenever one of them changed. `color`: red, green and blue behind the corner, or null.
+    /// Asks the app for the corner, then tells it `{ isFree, color, depth }` whenever one of them changed. `color`: red, green and blue behind the corner, or null.
+    /// `depth`: how much of the corner's height has it, from the top. Where the page starts below the corner, `color` is what the page starts with.
     public static let source = #"""
     (() => {
       const app = window.webkit?.messageHandlers?.aereCorner;
       if (!app || typeof window.aereCorner?.start === "function") return;
       const pressable = "a, button, input, select, textarea, summary, label, [role=button], [role=link], [role=menuitem], [role=tab], [onclick]";
-      let corner = null, isFree = true, told = "", timer = 0, due = 0;
+      let corner = null, isFree = true, told = "", shade = null, timer = 0, due = 0;
       /** Element to the style it had: what was changed can be put back. */
       let changed = new Map();
 
@@ -90,12 +91,24 @@ public enum PhoneCornerScript {
         const parts = color.match(/[\d.]+/g) ?? [];
         return color === "transparent" ? 0 : color.startsWith("rgba") ? Number(parts[3]) : color.includes("/") ? Number(parts.at(-1)) : 1;
       }
+      /** Only there to be read aloud: in a box without any size, or cut off to nothing. */
+      function isUnseen(element) {
+        for (let each = element, steps = 0; each && each !== document.body && steps < 4; each = above(each), steps++) {
+          const style = getComputedStyle(each);
+          if (style.display === "inline" || style.display === "contents") continue;
+          if (style.position === "absolute" && /^rect\((0|1)px, (0|1)px, (0|1)px, (0|1)px\)$/.test(style.clip)) return true;
+          if (/^inset\((50|100)%/.test(style.clipPath)) return true;
+          const box = each.getBoundingClientRect();
+          if ((box.width < 2 || box.height < 2) && (style.overflowX !== "visible" || style.overflowY !== "visible")) return true;
+        }
+        return false;
+      }
       function hasTextIn(element, area) {
         for (const node of element.childNodes) {
           if (node.nodeType !== Node.TEXT_NODE || !node.data.trim()) continue;
           const range = document.createRange();
           range.selectNodeContents(node);
-          for (const box of range.getClientRects()) if (isIn(box, area)) return true;
+          for (const box of range.getClientRects()) if (isIn(box, area)) return !isUnseen(element);
         }
         return false;
       }
@@ -140,13 +153,15 @@ public enum PhoneCornerScript {
       const limit = area => Math.max(area.bottom * 2.6, innerHeight * 0.3);
 
       /** The smallest part of the page around it that goes from side to side: what is in it ends before the corner, its color goes on to the edge. What is
-          around that comes next (`tried`). Not a header of several rows as a whole: those below the corner keep their width. */
-      function row(element, area, tried) {
+          around that comes next (`tried`). Not a header of several rows as a whole: those below the corner keep their width. `ends`: where each one ended at
+          first, because a row above that made room can have pushed it down. */
+      function row(element, area, tried, ends) {
         for (let each = element; each && each !== document.body && each !== document.documentElement; each = above(each)) {
           if (tried.has(each)) continue;
           const box = each.getBoundingClientRect(), display = getComputedStyle(each).display;
+          if (!ends.has(each)) ends.set(each, box.bottom);
           // (Wider than the page: a row of slides, each as wide as the page.)
-          if (box.width < area.page * 0.6 || box.width > area.page * 1.05 || box.bottom > area.bottom * 1.6 || !isIn(box, area)) continue;
+          if (box.width < area.page * 0.6 || box.width > area.page * 1.05 || Math.min(box.bottom, ends.get(each)) > area.bottom * 1.6 || !isIn(box, area)) continue;
           if (each.matches("input, select, textarea, button")) continue;
           if (display === "inline" || display === "contents" || display.startsWith("table-")) continue;
           return each;
@@ -158,7 +173,7 @@ public enum PhoneCornerScript {
         const boxes = [];
         let count = 0;
         for (const each of element.querySelectorAll(`${pressable}, img, svg`)) {
-          if (boxes.length === 60) break;
+          if (boxes.length === 120) break;
           const box = each.getBoundingClientRect();
           if (box.width < 2 || box.height < 2 || box.top > area.bottom * 1.6 || box.right < 0 || box.left > area.page) continue;
           if (!each.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
@@ -179,7 +194,7 @@ public enum PhoneCornerScript {
           const range = document.createRange();
           range.selectNodeContents(each);
           const crosses = [...range.getClientRects()].some(box => isIn(box, area) && box.left < edge - area.slack && box.right > edge + area.slack);
-          if (!crosses || !each.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+          if (!crosses || !each.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || isUnseen(each)) continue;
           let scrolls = false;
           for (let around = each; around && around !== above(element); around = above(around)) {
             if (around.scrollWidth > around.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(around).overflowX)) scrolls = true;
@@ -188,32 +203,71 @@ public enum PhoneCornerScript {
         }
         return false;
       }
+      /** The color of the row at the page's edge, beside or under the clock. Only from what reaches that edge: not a button's or a field's. */
+      function edgeColor(element, area) {
+        const box = element.getBoundingClientRect(), y = (Math.max(box.top, 0) + Math.min(box.bottom, area.bottom)) / 2;
+        const isAtEdge = each => { const box = each.getBoundingClientRect(); return corner.isLeft ? box.left <= area.slack : box.right >= area.page - area.slack; };
+        return color(corner.isLeft ? area.slack * 2 : area.page - area.slack * 2, y, each => !isAtEdge(each) || each.matches("input, select, textarea, button"));
+      }
+      const isSame = (one, other) => one === other || (!!one && !!other && one.every((part, i) => Math.abs(part - other[i]) < 14));
       function pad(element, area) {
         const side = corner.isLeft ? "left" : "right", style = getComputedStyle(element), old = element.getBoundingClientRect();
-        const crowded = crowding(element, area);
-        const need = (corner.isLeft ? area.right - old.left : old.right - area.left) - parseFloat(style.getPropertyValue(`border-${side}-width`)) + area.slack;
+        const earlier = changed.get(element) && element.style.getPropertyValue(`padding-${side}`);
+        const crowded = crowding(element, area), shade = edgeColor(element, area);
+        // What was moved beside the clock already stands there: this row ends before that.
+        let edge = corner.isLeft ? area.right : area.left;
+        for (const [mover, before] of changed) {
+          if (!("translate" in before) || element.contains(mover) || mover.contains(element)) continue;
+          const box = mover.getBoundingClientRect();
+          if (box.top >= old.bottom || box.bottom <= old.top || !box.width) continue;
+          edge = corner.isLeft ? Math.max(edge, box.right) : Math.min(edge, box.left);
+        }
+        const need = (corner.isLeft ? edge - old.left : old.right - edge) - parseFloat(style.getPropertyValue(`border-${side}-width`)) + area.slack;
         if (need <= parseFloat(style.getPropertyValue(`padding-${side}`))) return false;
         set(element, { [`padding-${side}`]: `${need}px` });
         if (element.getBoundingClientRect().width > old.width + 1) set(element, { "box-sizing": "border-box", width: `${old.width}px`, "min-width": "0" });
         const box = element.getBoundingClientRect();
-        if (Math.abs(box.width - old.width) <= 2 && box.height <= old.height * 1.5 + 24 && crowding(element, area) <= crowded && !isCut(element, area)) return true;
+        if (Math.abs(box.width - old.width) <= 2 && box.height <= old.height * 1.5 + 24 && crowding(element, area) <= crowded && !isCut(element, area) &&
+            isSame(shade, edgeColor(element, area))) return true;
         undo(element);
+        if (earlier) set(element, { [`padding-${side}`]: earlier });
         return false;
       }
       /** Its menu is as large as the screen now, and would be as large as itself once it is moved. */
       function holdsFixed(element) { return [...element.querySelectorAll("*")].some(each => getComputedStyle(each).position === "fixed"); }
-      /** Moved onto something else that can be pressed. (Not what lies under a menu that covers the page.) */
-      function coversOthers(mover, area) {
+      /** What it was moved onto and can be pressed too. (Not what lies under a menu that covers the page. And not what has to move itself: `left`.) */
+      function covered(mover, area, left) {
         const box = mover.getBoundingClientRect();
-        return [0.1, 0.5, 0.9].some(part => {
-          const next = document.elementsFromPoint(box.left + box.width * part, box.top + box.height / 2).find(each => !mover.contains(each));
-          const other = next?.closest(pressable);
-          return other && !other.contains(mover) && other.getBoundingClientRect().width < area.page * 0.6;
-        });
+        // (Its two ends too, with a hair's breadth beside them.)
+        const beside = area.slack * 0.6, overlaps = other => { const there = other.getBoundingClientRect(); return Math.min(box.right, there.right) - Math.max(box.left, there.left) > 0.5; };
+        for (const x of [box.left - beside, box.left + box.width * 0.1, box.left + box.width * 0.5, box.left + box.width * 0.9, box.right + beside]) {
+          const next = document.elementsFromPoint(x, box.top + box.height / 2).find(each => !mover.contains(each));
+          let other = next?.closest(pressable);
+          // A logo in a link that goes from side to side.
+          if (other && other.getBoundingClientRect().width >= area.page * 0.6) other = next.closest("img, svg");
+          if (other && !other.contains(mover) && other.getBoundingClientRect().width < area.page * 0.6 && !left.includes(other) && overlaps(other)) return other;
+        }
+        return null;
+      }
+      /** What stands where it was moved to makes way: its row ends before it, or it goes just as far. */
+      function clearWay(mover, area, way, left, made) {
+        for (let steps = 0; steps < 4; steps++) {
+          const other = covered(mover, area, left);
+          if (!other) return true;
+          let around = above(other);
+          while (around && around !== document.body && !around.contains(mover) && around.getBoundingClientRect().width < area.page * 0.6) around = above(around);
+          if (around && around !== document.body && !around.contains(mover) && pad(around, area)) { made.push(around); continue; }
+          const box = other.getBoundingClientRect();
+          if (made.length > 5 || changed.has(other) || other.closest("[style*=translate]") || box.left + way < 0 || box.right + way > area.page) return false;
+          set(other, { translate: `${way}px 0px` });
+          made.push(other);
+          if (!clearWay(other, area, way, left, made)) return false;
+        }
+        return false;
       }
       /** For what is placed by its distance to the edge, whatever is around it. All that stands together moves together: what stands beside something
           that was moved (`ways`) goes just as far, so that they keep their places and don't end up on each other. */
-      function shift(element, area, ways) {
+      function shift(element, area, ways, left) {
         const movers = [];
         for (let each = element; each && each !== document.body; each = above(each)) {
           const box = each.getBoundingClientRect();
@@ -222,42 +276,73 @@ public enum PhoneCornerScript {
         }
         for (const mover of movers) {
           const box = mover.getBoundingClientRect();
-          let way = corner.isLeft ? area.right - box.left + area.slack : area.left - box.right - area.slack;
+          // (What it is about can stand out of what is around it.)
+          const own = element.getBoundingClientRect();
+          let way = corner.isLeft ? area.right - Math.min(box.left, own.left) + area.slack : area.left - Math.max(box.right, own.right) - area.slack;
           for (const beside of ways) if (!beside.mover.contains(mover) && beside.top < box.bottom && beside.bottom > box.top && Math.abs(beside.way) > Math.abs(way)) way = beside.way;
           if (box.left + way < 0 || box.right + way > area.page) continue;
           set(mover, { translate: `${way}px 0px` });
-          if (!coversOthers(mover, area)) {
+          const made = [mover];
+          if (clearWay(mover, area, way, left, made)) {
             ways.push({ mover, top: box.top, bottom: box.bottom, way });
             return true;
           }
-          undo(mover);
+          for (const each of made) undo(each);
+        }
+        return false;
+      }
+      /** A row under another one, too full to get narrower: it starts below the corner, and the one above it stays beside the clock. */
+      function lower(element, area) {
+        for (let each = element; each && each !== document.body && each !== document.documentElement; each = above(each)) {
+          const box = each.getBoundingClientRect(), style = getComputedStyle(each);
+          // (What is pinned would lie on the page's beginning then.)
+          if (style.position === "fixed") return false;
+          if (box.width < area.page * 0.6 || box.width > area.page * 1.05 || box.top < area.bottom * 0.3 || each.matches("input, select, textarea, button")) continue;
+          if (changed.has(each) || style.display === "inline" || style.display === "contents" || style.display.startsWith("table-")) continue;
+          const need = area.bottom + area.slack - element.getBoundingClientRect().top;
+          for (let around = above(each); around && around !== document.body; around = above(around)) if (getComputedStyle(around).position === "fixed") return false;
+          // A border moves also what is placed by its distance to the top. The row's own color is behind it.
+          set(each, { "border-top": `${parseFloat(style.borderTopWidth) + need}px solid transparent`, "background-clip": "border-box" });
+          if (each.getBoundingClientRect().height < box.height + need - 1) set(each, { "box-sizing": "border-box", height: `${box.height + need}px`, "max-height": "none" });
+          if (!isIn(element.getBoundingClientRect(), area) && Math.abs(each.getBoundingClientRect().width - box.width) <= 2) {
+            // What was moved in it by itself has its place back.
+            for (const [inside, before] of [...changed]) if (inside !== each && each.contains(inside) && "translate" in before) undo(inside);
+            return true;
+          }
+          undo(each);
         }
         return false;
       }
       function makeRoom(area) {
         // Moved before, and the page has moved it again.
         for (const [element, before] of [...changed]) if ("translate" in before && isIn(element.getBoundingClientRect(), area)) undo(element);
-        const tried = new Map(), ways = [];
+        const tried = new Map(), ways = [], ends = new Map();
+        let before = null;
         // What reaches farthest into the corner comes first: the others follow it.
         const reach = element => { const box = element.getBoundingClientRect(); return corner.isLeft ? -box.left : box.right; };
         for (let pass = 0; pass < 24; pass++) {
           const left = things(area).sort((a, b) => reach(b) - reach(a));
-          if (!left.length) return true;
+          // All of it together, at last: moved well one by one, two things can still have met.
+          if (!left.length) return before === null || crowding(document.documentElement, area) <= before;
+          before ??= crowding(document.documentElement, area);
+          for (const thing of left) for (let each = thing; each; each = above(each)) if (!ends.has(each)) ends.set(each, each.getBoundingClientRect().bottom);
           let didMove = false;
           for (const thing of left) {
             if (!tried.has(thing)) tried.set(thing, new Set());
-            const header = row(thing, area, tried.get(thing));
+            const header = row(thing, area, tried.get(thing), ends);
             if (header) {
               // Also when it doesn't help: something else around it is next.
               didMove = true;
               tried.get(thing).add(header);
               if (pad(header, area) && things(area).includes(thing)) undo(header);
-            } else if (shift(thing, area, ways)) didMove = true;
-            if (didMove) break;
+              break;
+            }
           }
-          if (!didMove) return false;
+          // Rows first: one that gets higher can take the next one out of the corner with it.
+          if (!didMove) didMove = left.some(thing => shift(thing, area, ways, left));
+          if (!didMove && !left.some(thing => lower(thing, area))) return false;
         }
-        return !things(area).length;
+        return !things(area).length && crowding(document.documentElement, area) <= before;
       }
 
       // MARK: Telling
@@ -272,11 +357,12 @@ public enum PhoneCornerScript {
         dot.fillRect(0, 0, 1, 1);
         return [...dot.getImageData(0, 0, 1, 1).data].slice(0, 3);
       }
-      function color(area) {
+      function color(x, y, isOut = () => false) {
         // From the top down: a page under a dialog is seen through something dark.
         const mixed = [0, 0, 0];
         let left = 1;
-        for (const element of document.elementsFromPoint((area.left + area.right) / 2, area.bottom / 2)) {
+        for (const element of document.elementsFromPoint(x, y)) {
+          if (isOut(element)) continue;
           const style = getComputedStyle(element);
           if (["IMG", "VIDEO", "CANVAS"].includes(element.tagName) || style.backgroundImage !== "none") return null;
           const covers = alpha(style.backgroundColor) * Number(style.opacity), parts = covers > 0 ? rgb(style.backgroundColor) : null;
@@ -287,6 +373,13 @@ public enum PhoneCornerScript {
         }
         return left < 0.5 ? mixed.map(part => Math.min(255, part / (1 - left))) : null;
       }
+      /** Down to where the color behind the clock is another one: a header can be lower than the corner. */
+      function depth(area, shade) {
+        const x = (area.left + area.right) / 2;
+        let y = area.bottom / 2;
+        while (shade && y < area.bottom && isSame(color(x, y), shade)) y += area.bottom / 20;
+        return shade ? Math.min(1, y / area.bottom) : 1;
+      }
       function look() {
         timer = 0;
         if (!corner || !document.body) return;
@@ -295,7 +388,10 @@ public enum PhoneCornerScript {
         const here = area();
         if (isFree && !makeRoom(here)) { isFree = false; undoAll(); }
         wake();
-        const news = { isFree, color: color(here) }, text = JSON.stringify(news);
+        const middle = (here.left + here.right) / 2;
+        // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
+        if (isFree) shade = color(middle, here.bottom / 2); else if (window.scrollY <= 2) shade = color(middle, here.slack);
+        const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1 }, text = JSON.stringify(news);
         if (text !== told) { told = text; app.postMessage(news); }
       }
       function lookIn(milliseconds) {

@@ -72,7 +72,7 @@ private struct OpenPage: View {
     @Environment(\.layoutDirection) private var direction
 
     /// What is behind it, where it has only a corner.
-    private var shade: TabPage.Ground? { room.row != nil && page.isCornerFree ? page.cornerGround : nil }
+    private var shade: TabPage.Ground? { room.row == nil ? nil : page.isCornerFree ? page.cornerGround : page.topGround }
 
     /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {
@@ -92,10 +92,10 @@ private struct OpenPage: View {
             .ignoresSafeArea()
             .overlay { if let problem = page.problem { ProblemView(problem: problem, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil) } }
             .overlay(alignment: .top) {
-                if page.problem == nil, room.row == nil || !page.isCornerFree { ClockFade(color: page.ground.color, strength: 0.55) }
+                if page.problem == nil, room.row == nil || !page.isCornerFree { ClockFade(color: (shade ?? page.ground).color, strength: 0.55) }
             }
             .overlay {
-                if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
+                if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, depth: page.cornerDepth, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
             }
             .background { ClockInk(style: clock).accessibilityHidden(true) }
             .modifier(Questions(page: page))

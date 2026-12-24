@@ -49,7 +49,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   moves beside it (`PhoneCornerScript`: the header gets a padding on that side, so its color goes on to the edge; what is placed by its distance to the edge is
   shifted, and what stands beside it goes just as far). Only the rows beside the clock make room, and only things to read or press move, not pictures. Pages it
   can't do that for (text from edge to edge, a grid of buttons, a header that would get too tight on the closed Duo) start below the corner, as
-  `TabPage.isCornerFree` says. WebKit has no word for such a corner (checked 2026-12-23), so this is a script, in a world of its own that the page can't reach.
+  `TabPage.isCornerFree` says, and the color they start with goes on up to the edge (`topGround`). A second row that is too full starts below the corner by
+  itself, and the one above it stays beside the clock. Rows are tried first, then single buttons, and at the end the header must have no more things on top of
+  each other than before. A new page keeps the old one's place and colors until its script has said something, because the old one is still to be seen then. WebKit has no word for such a corner (checked 2026-12-23), so this is a script, in a world of its own that the page can't reach.
   The app's own lists and titles use the row beside the clock too (`TopRow` in Panes.swift).
 - **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
 - **The clock follows the page.** iOS draws it for a light or dark phone. When the page is the other way round, an empty window over the app asks for the other
