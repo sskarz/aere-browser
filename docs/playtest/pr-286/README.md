@@ -38,7 +38,7 @@ All but picture 4 are from a build earlier that evening. Picture 4 was taken las
 | Removed while the other is on | There: "MacBook removed this Mac. Connect again if that was a mistake." | Connect |
 | Removed while the other is off | It asked by itself when it came back: fixed in `15d29647`. Now: "MacBook doesn’t know this Mac any more. Connect again: open Settings, Your Machines on both." | Connect |
 | Don’t Allow in macOS' network question | "macOS doesn’t let Aere look for your Macs. Switch on Aere Browser under Privacy & Security, Local Network." | |
-| macOS' real network question comes at Connect | "Connecting to Studio…" with Cancel for as long as it is open. In two of three tries the other Mac's answer was there within 2 s of Allow. Once, after 46 s, the first try ended with "MacBook doesn’t answer any more", and Try Again worked at once: since then Aere dials every 2 s after the answer | |
+| macOS' real network question comes at Connect | "Connecting to Studio…" with Cancel for as long as it is open. In four of five tries the other Mac's answer was there within 2 s of Allow. Once, after 46 s, the first try ended with "MacBook doesn’t answer any more", and Try Again worked at once: since then Aere dials every 2 s after the answer | |
 | A stand-in for that question that nobody answers | The Local Network words after 63 s | |
 | Nobody answers the digits | After 5 minutes "Nobody pressed Allow in time. The number was good for 5 minutes. Nothing was shared." | Ask Again |
 | The asking Mac cancels | The other kept the number, with buttons that did nothing: fixed, now it is gone at once | Connect |
