@@ -3718,8 +3718,10 @@ extension Workspace: TabHost {
         let state = tab.state
         let restoring = tab.consumeSessionRestoreFlag()
         if item.section == .today {
+            // (2026-12-23) Another page without a title of its own (a JSON address) isn't called like the last one.
+            let isAnotherPage = state.url != nil && state.url != item.url
             item.url = state.url ?? item.url
-            if !state.title.isEmpty { item.title = state.title }
+            if !state.title.isEmpty || isAnotherPage { item.title = state.title }
             save([item])
         }
         guard !isIncognito, let store else { return }

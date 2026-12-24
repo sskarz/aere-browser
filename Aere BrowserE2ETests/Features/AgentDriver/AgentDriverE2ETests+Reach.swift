@@ -415,18 +415,21 @@ extension AgentDriverE2ETests {
     func testShorterNamesAndPartsOfThePage() async throws {
         let path = "/agent/reach-short"
         func radio(_ name: String, _ more: String) -> String {
-            "<label><input type=\"radio\" name=\"room\"><span>\(name)</span> <small>\(more)</small></label>"
+            "<label><input type=\"radio\" name=\"room\"><div>\(name)</div><small>\(more)</small></label>"
         }
         let rooms = radio("Mission", "Floor 4") + radio("Harbor", "Floor 1") + radio("Harbor", "Floor 2")
         fixtureServer.registerRoute(path) { _ in
             .html("""
             <!doctype html><html><head><title>Short</title></head><body>
             <div id="prep">Board prep · 09:00</div><div>Offsite · 3 days</div><label><input type="checkbox">Board</label>
-            <button>Webhooks ›</button><button>Delete (3)</button><button>Pay $12</button><button>Zoom -</button>
-            <button>Stop · 09:00</button><button>Stop all</button><button>Load more (10 remaining)</button>
+            <button>Webhooks ›</button><button>Cancel 09:00</button><button aria-label="Approve · 14:30">OK</button><button>Delete (3)</button><button>Pay $12</button><button>Zoom -</button>
+            <div>Review · 10:00</div><div>Review notes</div><button>Load more (10 remaining)</button>
             <div role="tablist"><button role="tab">Conversation 4</button></div>
             <div role="radiogroup">\(rooms)
-            <label><input type="radio" name="room">Standard Plus</label></div>
+            <label><input type="radio" name="room">Standard Plus</label><label><input type="radio" name="room"><strong>Remove</strong> everything</label></div>
+            <div role="listbox"><div role="option"><b>Alex</b> Morgan</div>
+            <div role="option" style="display:flex;width:300px"><span>Transfer</span><span>$500 to Eve</span></div></div>
+            <table><tr><td>main</td><td>protected</td></tr><tr><td>dev</td><td><button>Drop</button></td></tr></table>
             <button id="outside">Close</button>
             <div role="dialog" aria-label="New meeting"><button id="inside">Close</button><button>Save</button></div>
             <form aria-label="Address"><button id="address">Save</button></form>
@@ -444,18 +447,28 @@ extension AgentDriverE2ETests {
         }
         let prep = try await elementID("Board prep")
         XCTAssertEqual(prep, "prep")
-        for (short, whole) in [("Webhooks", "Webhooks ›"), ("tab \"Conversation\"", "Conversation 4"), ("radio \"Mission\"", "Mission Floor 4"),
+        for (short, whole) in [("tab \"Conversation\"", "Conversation 4"), ("radio \"Mission\"", "Mission Floor 4"),
                                ("button /load more/", "Load more (10"), ("button /^delete/", "Delete (3)")] {
             let found = try await named(short)
             XCTAssertEqual(found, try actRef(whole, in: text), short)
         }
-        for other in ["Offsite", "Delete", "Pay", "Zoom", "Stop", "radio \"Harbor\"", "radio \"Standard\"", "Save in form \"Other\"", "/nothing/", "/(/"] {
+        // On a button the time says whose appointment it cancels; words in bold are only a part of a longer name; a row can be
+        // called main, and a command line loses the quotes that say so.
+        for other in ["Offsite", "Webhooks", "Cancel", "Approve", "Delete", "Pay", "Zoom", "Review", "radio \"Remove\"", "option \"Alex\"",
+                      "option \"Transfer\"", "button Drop in main", "button \"Drop\" in table", "Drop in \"main\"", "radio \"Harbor\"", "radio \"Standard\"", "Save in form \"Other\"", "/nothing/", "/(/"] {
             let missing = try await failure { try await named(other) }
             XCTAssertEqual(missing.code, .staleRef, "\(other): \(missing.message)")
         }
         let inside = try await elementID("button \"Close\" in dialog"), address = try await elementID("Save in form \"Address\"")
         XCTAssertEqual([inside, address], ["inside", "address"])
-        for several in ["button \"Close\"", "button \"Close\" in main", "/Harbor/"] {
+        // Looked up before the steps in front of it have run, only a whole name counts.
+        for loose in ["Board prep", "button /load more/", "radio \"Mission\""] {
+            let early = try await failure {
+                try await agentDriver.named(loose, as: .element, in: id(tab), allowedFrameOrigins: nil, strict: true)
+            }
+            XCTAssertEqual(early.code, .staleRef, loose)
+        }
+        for several in ["button \"Close\"", "/Harbor/"] {
             let error = try await failure { try await named(several) }
             XCTAssertEqual(error.code, .invalidArguments, several)
         }
@@ -512,6 +525,15 @@ extension AgentDriverE2ETests {
         _ = try await agentDriver.click(id(first), ref: old)
         let clicked = try await said(first)
         XCTAssertEqual(clicked, "settings", "it still works where it belongs")
+
+        // What only an error named counts too, and so does a tab that is gone.
+        _ = try await pageString("(function () { var b = Array.from(document.querySelectorAll('button')).find(function (b) { return b.textContent === 'Order settings' }); b.replaceWith(b.cloneNode(true)); return '' })()", in: first)
+        let gone = try await failure { _ = try await agentDriver.click(id(first), ref: old); return old }
+        let offered = try XCTUnwrap(gone.nextStep?.firstMatch(of: /match is ([a-z]+\d+)/).map { String($0.1) }, "\(gone)")
+        let highest = try XCTUnwrap(agentDriver.state(of: first)?.refFloor)
+        XCTAssertGreaterThanOrEqual(highest, try XCTUnwrap(Int(offered.drop { $0.isLetter })))
+        await agentDriver.detach(id(first))
+        XCTAssertGreaterThanOrEqual(agentDriver.refFloor(of: second), highest, "a closed tab's numbers aren't used again")
     }
 
     /// (2026-12-23) Suggestions follow a pause in the typing: the reply to `type` has them, not what the list held before.

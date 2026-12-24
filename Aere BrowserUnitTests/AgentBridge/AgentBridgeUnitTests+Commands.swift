@@ -73,6 +73,7 @@ extension AgentBridgeUnitTests {
         XCTAssertEqual(opened.url, "https://example.com/a")
         XCTAssertEqual(opened.newTab, true)
         XCTAssertEqual(try step("tabs").tool, .tabs)
+        XCTAssertEqual(try step("tabs", "list").tool, .tabs)
         for wrong in [["tabs", "new"], ["tabs", "close", "A"], ["tabs", "https://example.com"]] {
             XCTAssertThrowsError(try AgentBridgeCLI.parse(wrong, files: [:]), wrong.joined(separator: " "))
         }

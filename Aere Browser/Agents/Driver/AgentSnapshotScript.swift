@@ -499,9 +499,11 @@ let lastFrameText = null;
 let lastTouched = null;           // WeakRef of the element the last action targeted (a fold keeps its item shown)
 const disarmHandlers = [];
 
-function bump(floor) {
+// The number of the newest ref; `floor`: no ref given out from here on is that low.
+function count(floor) {
   if (typeof floor === 'number' && floor > counter)
     counter = floor;
+  return counter;
 }
 
 function newRef(letter, element, map) {
@@ -1324,7 +1326,6 @@ function shownText(el) {
 
 function snapshot(options) {
   options = options || {};
-  bump(options.floor);
   const ctx = makeContext(Object.assign({}, options, { wholeLists: options.cut === false }));
   const doc = document;
   const file = filePre();
@@ -1653,7 +1654,6 @@ function fileRows(pre) {
 
 function rows(options) {
   options = options || {};
-  bump(options.floor);
   const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false, plain: true, bare: true, uncapped: true });
   const frames = [];
   let notes = [];
@@ -1725,7 +1725,6 @@ function rows(options) {
 
 function find(query, options) {
   options = options || {};
-  bump(options.floor);
   let test;
   const m = /^\/(.+)\/([a-z]*)$/s.exec(String(query));
   if (m) {
@@ -1881,16 +1880,18 @@ const VERB_IN = /(?:^|\s)(?:log|sign|check|opt|clock|zoom|fill|fade|turn)$/i;
 function locate(query, options) {
   const answer = locateOnce(String(query), options || {});
   if (answer.matches.length) return answer;
-  // (2026-12-23) button "Close" in dialog, Save in form "Address": a part of the page by its kind, as a read names it.
-  const part = /^(.+?)\s+in:?\s+([a-z]+)(?:\s+["“]([^"”]+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
-  if (part && PART_ROLES.has(part[2].toLowerCase()) && (/["”]$/.test(part[1]) || !VERB_IN.test(part[1]))) {
-    const there = locateOnce(part[1], Object.assign({}, options, { area: false, part: { role: part[2].toLowerCase(), name: part[3] || '' } }));
-    if (there.matches.length) return there;
-  }
   // A shell or a command line takes the quotes off: button Edit in Order 1042. Not the "in" of Log in, Sign in, Check in.
   const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
   const again = bare && !VERB_IN.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
-  return again && again.matches.length ? again : answer;
+  if (again && again.matches.length) return again;
+  // (2026-12-23) button "Close" in dialog, Save in form "Address": a part of the page by its kind, as a read names it. Only an
+  // open dialog without its name: "Delete in main" can mean the row called main, and quotes get lost on the way here.
+  const part = /^(.+?)\s+in:?\s+([a-z]+)(?:\s+["“]([^"”]+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
+  if (part && PART_ROLES.has(part[2].toLowerCase()) && (part[3] || /dialog$/i.test(part[2])) && (/["”]$/.test(part[1]) || !VERB_IN.test(part[1]))) {
+    const there = locateOnce(part[1], Object.assign({}, options, { area: false, part: { role: part[2].toLowerCase(), name: part[3] || '' } }));
+    if (there.matches.length) return there;
+  }
+  return answer;
 }
 
 // The words after in: where they stand decides which thing is meant. An element's text for that, as a reader sees it
@@ -1989,20 +1990,35 @@ function homeFor(el, words, root, textOf) {
 
 // A name that goes on after these words (not in the middle of one).
 function beginsWith(name, words) { return name.length > words.length && name.startsWith(words) && !/^[\p{L}\p{N}]/u.test(name.slice(words.length)); }
-// What follows a name without changing what it names: a time or an arrow. Never a count, a price, a sign or another word.
+// What follows a name without changing what it names: a time. Never a count, a price, a sign or another word.
 function isAside(rest) {
-  return /^[\s·•|,(–—-]*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s*[–—-]\s*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?)?\)?$/i.test(rest) || /^\s*[›»→▸▶▾▼⌄]$/.test(rest);
+  return /^[\s·•|,(–—-]*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s*[–—-]\s*\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?)?\)?$/i.test(rest);
 }
 // Picking one of these does nothing but pick it.
 const CHOICE_ROLES = new Set(['option', 'radio', 'treeitem']);
-// Whether the choice shows exactly these words as a line of their own, before anything else.
+const TIMED_ROLES = new Set(['option', 'radio', 'treeitem', 'tab', 'gridcell', 'listitem', 'heading']);
+// Whether the choice shows exactly these words as a line of their own, with the rest below them. Words that are only marked
+// in the middle of a line (the letters typed so far, in bold) are a part of a longer name.
 function hasOwnLine(el, words, textOf) {
-  return [el, ...Array.from(el.labels || [])].some(box => textOf(box)[0].startsWith(words) &&
-    within(box, '*').some(part => textOf(part).includes(words)));
+  const inline = (node) => /^(?:inline|contents|ruby)/.test(getComputedStyle(node).display);
+  return [el, ...Array.from(el.labels || [])].some(box => {
+    if (!textOf(box)[0].startsWith(words)) return false;
+    const line = within(box, '*').find(part => !inline(part) && textOf(part).includes(words));
+    if (!line) return false;
+    const under = line.getBoundingClientRect().bottom - 2;
+    const walker = D.createTreeWalker(document, box, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (line.contains(n) || !/\S/.test(n.nodeValue || '') || !(line.compareDocumentPosition(n) & 4)) continue;
+      range.selectNodeContents(n);
+      const at = range.getBoundingClientRect();
+      if (at.height && at.top < under) return false;
+    }
+    return true;
+  });
 }
 
 function locateOnce(query, options) {
-  bump(options.floor);
   const root = openModal(document) || D.body(document);
   const wanted = parseNaming(query);
   if (!root || !wanted.options[0].name) return { matches: [], total: 0, counter };
@@ -2039,8 +2055,6 @@ function locateOnce(query, options) {
       }
     };
     seek(tree.root);
-    // main is the whole page where it has none.
-    if (!parts.length && wantedPart.role === 'main' && !wantedPart.name) parts.push(tree.root);
     if (!parts.length) return { matches: [], total: 0, counter };
     parts.forEach(collect);
   } else collect(tree.root);
@@ -2073,7 +2087,7 @@ function locateOnce(query, options) {
     }
     return list;
   };
-  const answer = (list) => ({
+  const answer = (list, loose) => ({ loose: loose === true,
     matches: list.slice(0, 8).map(c => {
       const ref = refFor(c.el, c.node);
       if (c.node) describeRef(ref, c.node);
@@ -2116,22 +2130,23 @@ function locateOnce(query, options) {
     if (found.length === 1) return answer(found);
   }
   // (2026-12-23) A pattern: what the agent itself says is only a part of the name. Several are listed, as always.
-  if (wanted.pattern) {
+  if (wanted.pattern && !options.strict) {
     const found = narrow(all.filter(c => roleFits(c, wanted.pattern.role) && c.names.some(n => wanted.pattern.re.test(n.slice(0, 300)))));
-    if (found.length) return answer(found);
+    if (found.length) return answer(found, true);
   }
-  // (2026-12-23) What a thing is called, without what only goes with it: a time (Board prep · 09:00), an arrow (Webhooks ›), a
-  // tab's count, the lines under the name of a choice (Priya Raman, then an address). Only when nothing else begins like that.
+  // (2026-12-23) What a thing is called, without what only goes with it: a time (Board prep · 09:00), a tab's count, the lines
+  // under the name of a choice (Priya Raman, then an address). Only when nothing else begins like that, and never on something
+  // that acts: on a button the time says whose appointment it cancels.
   let begins = false;
-  for (const option of wanted.options) {
+  for (const option of options.strict ? [] : wanted.options) {
     const name = fold(option.name);
     if (name.length < 3) continue;
     const list = narrow(all.filter(c => roleFits(c, option.role) && c.names.some(n => beginsWith(n, name))));
     begins = begins || list.length > 0;
     if (list.length !== 1) continue;
     const c = list[0], rests = c.names.filter(n => beginsWith(n, name)).map(n => n.slice(name.length));
-    if (rests.every(isAside) || (c.role === 'tab' && rests.every(t => /^\s*\(?\d{1,5}\)?$/.test(t))) ||
-        (CHOICE_ROLES.has(c.role) && hasOwnLine(c.el, name, textOf))) return answer(list);
+    if ((TIMED_ROLES.has(c.role) && rests.every(isAside)) || (c.role === 'tab' && rests.every(t => /^\s*\(?\d{1,5}\)?$/.test(t))) ||
+        (CHOICE_ROLES.has(c.role) && hasOwnLine(c.el, name, textOf))) return answer(list, true);
   }
   // main is the whole page where it has none.
   if (area === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
@@ -2155,7 +2170,7 @@ function locateOnce(query, options) {
     }
     const found = isText ? narrow(texts) : [];
     if (found.length) return answer(found);
-    if (isText && !begins && name.length >= 3) {
+    if (isText && !options.strict && !begins && name.length >= 3) {
       const longer = [];
       const again = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
       for (let n = again.nextNode(); n && longer.length < 2; n = again.nextNode()) {
@@ -2163,7 +2178,7 @@ function locateOnce(query, options) {
         if (el && beginsWith(own, name) && isElementVisible(el) && !longer.some(t => t.el === el)) longer.push({ el, role: 'text', names: [own] });
       }
       const one = narrow(longer);
-      if (longer.length === 1 && one.length === 1 && isAside(longer[0].names[0].slice(name.length))) return answer(one);
+      if (longer.length === 1 && one.length === 1 && isAside(longer[0].names[0].slice(name.length))) return answer(one, true);
     }
   }
   // Nothing: the ones with that name elsewhere, then those whose name has it in it, then those sharing the most words.
@@ -2404,6 +2419,7 @@ async function hello() {
 }
 
 const api = Object.freeze({
+  count,
   version: 1,
   get frameId() { return stub ? stub.frameId : frameId; },
   get armed() { return armed; },

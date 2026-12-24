@@ -5,7 +5,7 @@
 //  (2026-12-22) Naming an element instead of using its ref: `click 'button "Add to cart" in "Walnut desk"'`. The page's own
 //  text is matched in the agent world (`__aereAgent.locate`, the same tree a read shows) and the answer is one ref, so
 //  everything after it (grants, field checks, the hard blocks, the action itself) works on a ref as before. Nothing is
-//  guessed: the whole name counts (also as a read cut it, or without what only goes with it: a count, a time, an arrow),
+//  guessed: the whole name counts (also as a read cut it, or without what only goes with it: a count, a time),
 //  several matches are an error that lists them, none is an error with the closest ones.
 //
 //  The session names things before it authorizes a call (`AgentSession+Naming.swift`), only in frames it may read. In a
@@ -20,10 +20,11 @@ extension AgentDriver {
     /// Whether `ref` is a real ref (`b7`, `f2b4`), not what an element is called.
     nonisolated static func isRef(_ ref: AgentRef) -> Bool { parse(ref) != nil }
 
-    func named(_ name: String, as use: AgentNameUse, in id: AgentTabID, allowedFrameOrigins: Set<String>?) async throws -> AgentRef {
+    func named(_ name: String, as use: AgentNameUse, in id: AgentTabID, allowedFrameOrigins: Set<String>?, strict: Bool) async throws -> AgentRef {
         let (tab, state) = try await attachedTab(id)
         return try await untilTabCloses(tab) {
-            try await self.namedNow(name, as: use, tab: tab, state: state, allowed: allowedFrameOrigins, mainFrameOnly: false)
+            try await self.namedNow(name, as: use, tab: tab, state: state, allowed: allowedFrameOrigins, mainFrameOnly: false,
+                                    strict: strict)
         }
     }
 
@@ -53,7 +54,7 @@ extension AgentDriver {
     }
 
     private func namedNow(_ name: String, as use: AgentNameUse, tab: WebKitTab, state: AgentDriverTabState, allowed: Set<String>?,
-                          mainFrameOnly: Bool) async throws -> AgentRef {
+                          mainFrameOnly: Bool, strict: Bool = false) async throws -> AgentRef {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = AgentUntrustedText.line(trimmed, limit: 80)
         guard !trimmed.isEmpty, trimmed.count <= 300 else {
@@ -68,22 +69,27 @@ extension AgentDriver {
         var handles = [AgentFrameHandle.main]
         if !mainFrameOnly { handles += state.frames.values.sorted { $0.id < $1.id }.map { AgentFrameHandle(id: $0.id, info: $0.info) } }
         var near: [String] = [], found: [AgentRef] = [], matching: [String] = []
-        var count = 0
+        var count = 0, isLoose = false
         for handle in handles {
             guard Self.isAllowed(frameOrigin(of: handle, tab: tab, state: state), by: allowed) else { continue }
-            var args: [String: Any] = ["name": trimmed, "field": use == .field, "area": use == .area, "refPrefix": handle.refPrefix]
-            let floor = refFloor(of: tab)
-            if handle.id == 0 { args["floor"] = floor }
+            let args: [String: Any] = ["name": trimmed, "field": use == .field, "area": use == .area, "refPrefix": handle.refPrefix,
+                                       "strict": strict]
             let answer: [String: Any]?
             do {
                 answer = try await callAgent("return __aereAgent.locate(args.name, args);", in: tab, frame: handle, arguments: args) as? [String: Any]
             } catch where handle.id != 0 {
                 continue
             }
-            if handle.id == 0 { state.noteRefs(upTo: (answer?["counter"] as? Int) ?? 0, from: floor) }
             func lines(_ list: [String]) -> [String] { list.map { handle.refPrefix + AgentUntrustedText.line($0, limit: 90) } }
             let matches = (answer?["matches"] as? [[String: Any]]) ?? []
             let total = (answer?["total"] as? Int) ?? 0
+            // (2026-12-23) A whole name in one frame goes before a shortened one or a pattern in another.
+            let loose = answer?["loose"] as? Bool == true
+            if total > 0, count > 0, loose != isLoose {
+                if loose { continue }
+                (count, found, matching) = (0, [], [])
+            }
+            if total > 0 { isLoose = loose }
             count += total
             found += matches.compactMap { ($0["ref"] as? String).map { AgentRef(rawValue: handle.refPrefix + $0) } }
             matching += lines(matches.compactMap { $0["text"] as? String })

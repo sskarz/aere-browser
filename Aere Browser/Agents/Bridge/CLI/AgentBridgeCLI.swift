@@ -243,7 +243,7 @@ final class AgentBridgeCLI {
             step.wait = AgentWaitCondition(kind: kind, value: rest.count > 1 ? rest.dropFirst().joined(separator: " ") : nil)
             step.timeout = try number("--timeout")
         case .tabs:
-            guard let first = rest.first?.lowercased() else { break }
+            guard let first = rest.first?.lowercased(), rest != ["list"] else { break }
             // (2026-12-23) tabs new <url>: agents write it that way, and only got the list.
             guard ["new", "open"].contains(first), rest.count == 2 else {
                 throw UsageError(message: "tabs only lists your tabs. navigate <url> --new-tab opens one; --tab <id> uses one.")

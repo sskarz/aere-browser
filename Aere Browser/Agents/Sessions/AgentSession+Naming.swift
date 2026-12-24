@@ -57,7 +57,7 @@ extension AgentSession {
             guard !AgentDriver.isRef(ref) else { return ref }
             do {
                 return try await guarded(tab: tab.id) {
-                    try await driver.named(ref.rawValue, as: use, in: tabID, allowedFrameOrigins: allowed)
+                    try await driver.named(ref.rawValue, as: use, in: tabID, allowedFrameOrigins: allowed, strict: mayComeLater)
                 }
             } catch let error as AgentError where [.staleRef, .invalidArguments].contains(error.code) {
                 guard mayComeLater, error.code == .staleRef else { throw AgentNamingFailure(error: error) }

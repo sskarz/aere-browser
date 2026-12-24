@@ -151,9 +151,17 @@ final class AgentDriver: AgentDriving {
         }
     }
 
-    /// The number a page's next refs start after: the highest one any tab of its session has had.
+    /// The highest ref number each session's tabs have had, closed ones too: a number is never given out twice.
+    private var refFloors: [AgentSessionID: Int] = [:]
+
+    /// The number a page's next refs start after.
     func refFloor(of tab: WebKitTab) -> Int {
-        max(states[tab.id]?.refFloor ?? 0, siblings(of: tab).map(\.state.refFloor).max() ?? 0)
+        max(states[tab.id]?.refFloor ?? 0, tab.state.agentControl.flatMap { refFloors[$0.sessionID] } ?? 0)
+    }
+
+    private func noteRefs(of tab: WebKitTab, upTo counter: Int, from floor: Int) {
+        states[tab.id]?.noteRefs(upTo: counter, from: floor)
+        if let session = tab.state.agentControl?.sessionID { refFloors[session] = max(refFloors[session] ?? 0, counter) }
     }
 
     /// The agent-controlled tab with this id, else an error that says what to do.
@@ -332,12 +340,16 @@ final class AgentDriver: AgentDriving {
     func callAgent(_ body: String, in tab: WebKitTab, frame: AgentFrameHandle? = nil,
                    arguments: [String: Any] = [:]) async throws -> Any? {
         let frame = frame ?? .main
-        let wrapped = "if (!globalThis.__aereAgent) { return '\\u0001missing'; }\nconst __r = await (async () => {\n"
-            + body + "\n})();\nreturn JSON.stringify(__r === undefined ? null : __r);"
-        var answer = try await evaluate(wrapped, in: tab, frame: frame, arguments: ["args": arguments])
+        // (2026-12-23) Every call may give out refs (a read, but also what is in the way of a click): each starts above the
+        // session's count and says where the page's count is now. Frames number their own.
+        let floor = refFloor(of: tab)
+        let wrapped = "if (!globalThis.__aereAgent) { return '\\u0001missing'; }\n__aereAgent.count(floor);\nconst __r = await (async () => {\n"
+            + body + "\n})();\nreturn JSON.stringify({ r: __r === undefined ? null : __r, n: __aereAgent.count(0) });"
+        let given: [String: Any] = ["args": arguments, "floor": frame.id == 0 ? floor : 0]
+        var answer = try await evaluate(wrapped, in: tab, frame: frame, arguments: given)
         if let text = answer as? String, text == "\u{1}missing" {
             try await inject(into: tab, frame: frame)
-            answer = try await evaluate(wrapped, in: tab, frame: frame, arguments: ["args": arguments])
+            answer = try await evaluate(wrapped, in: tab, frame: frame, arguments: given)
         }
         guard let text = answer as? String else {
             throw AgentError(code: .internalError, message: "The agent script isn't running in this frame.",
@@ -347,7 +359,9 @@ final class AgentDriver: AgentDriving {
             throw AgentError(code: .internalError, message: "The agent script couldn't start in this page.",
                              nextStep: "Reload the page and read it again.")
         }
-        return try JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])
+        let both = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        if frame.id == 0, let count = both?["n"] as? Int { noteRefs(of: tab, upTo: count, from: floor) }
+        return both?["r"]
     }
 
     private func inject(into tab: WebKitTab, frame: AgentFrameHandle) async throws {
@@ -457,16 +471,12 @@ final class AgentDriver: AgentDriving {
                                options: [String: Any]) async throws -> AgentFrameSnapshot? {
         var args = options
         args["refPrefix"] = handle.refPrefix
-        let floor = refFloor(of: tab)
-        if handle.id == 0 { args["floor"] = floor }
         guard let answer = try await callAgent("return __aereAgent.snapshot(args);", in: tab, frame: handle,
                                                arguments: args) as? [String: Any] else { return nil }
         if answer["stale"] as? Bool == true {
             throw staleError(AgentRef(rawValue: handle.refPrefix + ((options["ref"] as? String) ?? "")),
                              nearest: answer["nearest"] as? String, prefix: handle.refPrefix)
         }
-        let counter = (answer["counter"] as? Int) ?? 0
-        if handle.id == 0 { state.noteRefs(upTo: counter, from: floor) }
         var markers: [Int: [Int]] = [:]
         for case let frame as [String: Any] in (answer["frames"] as? [Any]) ?? [] {
             if let marker = frame["marker"] as? Int, let path = frame["path"] as? [Int] { markers[marker] = path }
@@ -566,7 +576,7 @@ final class AgentDriver: AgentDriving {
 
     private func header(for tab: WebKitTab, revision: Int, mode: AgentSnapshotMode) -> String {
         let place = Self.place(of: tab)
-        let title = AgentDevData.oneLine(tab.webView.map { $0.title ?? "" } ?? tab.state.title).replacingOccurrences(of: "\"", with: "\\\"")
+        let title = AgentDevData.oneLine(tab.webView.map { PageText.singleLine($0.title ?? "") } ?? tab.state.title).replacingOccurrences(of: "\"", with: "\\\"")
         let modeText = mode == .overview ? "" : " (\(mode.rawValue))"
         return "page r\(revision) \(place) \"\(title.prefix(120))\"\(modeText)"
     }
@@ -786,8 +796,6 @@ final class AgentDriver: AgentDriving {
                 continue
             }
             var args: [String: Any] = ["refPrefix": handle.refPrefix]
-            let floor = refFloor(of: tab)
-            if handle.id == 0 { args["floor"] = floor }
             if let local { args["ref"] = local }
             let answer: [String: Any]?
             do {
@@ -795,7 +803,6 @@ final class AgentDriver: AgentDriving {
             } catch where handle.id != 0 && ref == nil {
                 continue
             }
-            if handle.id == 0 { state.noteRefs(upTo: (answer?["counter"] as? Int) ?? 0, from: floor) }
             if let block = AgentDriveGuard.pageBlock?(tab) { throw block }
             if let ref, answer?["stale"] as? Bool == true {
                 throw staleError(ref, nearest: answer?["nearest"] as? String, prefix: handle.refPrefix)
@@ -876,9 +883,7 @@ final class AgentDriver: AgentDriving {
                 placeholders.append(Self.placeholder(handle.id == 0 ? "main" : "f\(handle.id)", origin: origin))
                 continue
             }
-            var args: [String: Any] = ["refPrefix": handle.refPrefix]
-            let floor = refFloor(of: tab)
-            if handle.id == 0 { args["floor"] = floor }
+            let args: [String: Any] = ["refPrefix": handle.refPrefix]
             let answer: [String: Any]?
             do {
                 answer = try await callAgent("return __aereAgent.find(args.query, args);", in: tab, frame: handle,
@@ -891,7 +896,6 @@ final class AgentDriver: AgentDriving {
                 throw AgentError(code: .invalidArguments, message: "Can't search for that: \(error).",
                                  nextStep: "Fix the /regex/ or search for plain text.")
             }
-            if handle.id == 0 { state.noteRefs(upTo: (answer?["counter"] as? Int) ?? 0, from: floor) }
             // (2026-12-22) A frame without the whole phrase answers with the lines that hold its words: kept only while no
             // frame has the phrase itself.
             let looseHere = (answer?["loose"] as? String) ?? ""

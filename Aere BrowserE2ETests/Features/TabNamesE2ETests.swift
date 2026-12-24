@@ -43,6 +43,7 @@ final class TabNamesE2ETests: AereE2ETestCase {
         let untitled = await waitUntil { !tab.state.isLoading && tab.state.url?.path() == "/names/data.json" && tab.state.title.isEmpty }
         XCTAssertTrue(untitled, "still called \(tab.state.title)")
         XCTAssertEqual(label(tab.id, in: try browser)?.contains(pageTitle), false)
+        XCTAssertEqual(try browser.workspace.items[tab.id]?.title, "", "nor after a relaunch")
         tab.goBack()
         let back = await waitUntil { !tab.state.isLoading && tab.state.title == pageTitle }
         XCTAssertTrue(back)

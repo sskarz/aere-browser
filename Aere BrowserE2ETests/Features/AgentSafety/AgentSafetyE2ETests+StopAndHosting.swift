@@ -269,6 +269,21 @@ extension AgentSafetyE2ETests {
         try await change()
         said = [try await outText(older), try await outText(newer)]
         XCTAssertTrue(said[0].hasPrefix("changed"), "the tab used last: \(said[0])")
+
+        // A name that isn't there: the next try is meant for the same tab. An address without a tab goes there too.
+        var wrong = driveStep(.click, tab: newer)
+        wrong.ref = "button \"Nowhere\""
+        await expectAgentError(.staleRef) { _ = try await session.perform(wrong) }
+        _ = try await session.navigate(fixtureURL("/agents/page").absoluteString, tab: nil, newTab: false)
+        XCTAssertEqual([older.state.url?.path(), newer.state.url?.path()], ["/agents/drive", "/agents/page"])
+        _ = try await session.perform(driveStep(.read, tab: older))
+        _ = try await session.navigate(fixtureURL("/agents/drive").absoluteString, tab: nil, newTab: true)
+        let third = try XCTUnwrap(session.liveTabs.last)
+        AereAppController.shared.openWorkspaces.first { $0.items[third.id] != nil }?.closeItem(third.id)
+        let closed = await waitUntil { session.liveTabs.count == 2 }
+        XCTAssertTrue(closed)
+        _ = try await session.navigate(fixtureURL("/agents/page").absoluteString, tab: nil, newTab: false)
+        XCTAssertEqual(older.state.url?.path(), "/agents/page", "back to the tab before the one that closed, not the newest")
     }
 
     /// A signed-in session's tab (the user's profile, never selected in the user's window) acts with the monitor off:
