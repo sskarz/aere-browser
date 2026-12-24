@@ -130,14 +130,15 @@ struct AskScreen: View {
         guard phase == .asking, !isOver else { return }
         said = line
         phase = .sending
-        let asked = shown?.id
+        let asked = shown?.id, given = isGiven ? shown : nil
         Task {
             let problem = await link.press(make)
+            // At once: the next question may be on screen already.
+            if problem == nil, let given { link.setAnswer(nil, to: given, in: chat) }
             // What comes after it is said a moment later: the next question of a form, or nothing.
             let end = Date().addingTimeInterval(2)
             while problem == nil, shown?.id == asked, current?.id == asked, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-            guard let shown, shown.id == asked, phase == .sending else { return }
-            if problem == nil, isGiven { link.setAnswer(nil, to: shown, in: chat) }
+            guard shown?.id == asked, phase == .sending else { return }
             if problem == nil, let current, follows(current) { show(current) } else { phase = .done(problem: problem) }
         }
     }
