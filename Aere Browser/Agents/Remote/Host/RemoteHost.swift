@@ -22,6 +22,12 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     var lastSeen: Date?
     /// `RemoteIdentity.voucher(for:)`. Without a right one the device is asked about again.
     var voucher: String?
+    /// `RemoteDeviceKind`. Nil: a Mac.
+    var kind: String?
+    /// It is told when an agent needs the person (`RemoteHostAlerts`).
+    var alerts: Bool?
+
+    var isPhone: Bool { kind != nil && kind != RemoteDeviceKind.mac.rawValue }
 }
 
 @MainActor
@@ -41,8 +47,16 @@ final class RemoteHost {
         var device: String
         var name: String
         var code: String
+        var isPhone: Bool
         /// It came in with a setup link this Mac made a moment ago.
         var usedSetupLink: Bool
+
+        /// What an Allow lets it do.
+        var powers: String {
+            isPhone ? "It can then read chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
+                : "It can then read chats, send messages, answer questions from agents and open sites and servers that run here."
+        }
+        var itself: String { isPhone ? "iPhone" : "other Mac" }
     }
 
     private(set) var asking: Asking?
@@ -76,6 +90,7 @@ final class RemoteHost {
             RemoteSetupHost.shared.withdrawLink()
         }
         RemoteAwake.shared.follow()
+        RemoteHostAlerts.shared.follow()
         changed()
     }
 
@@ -83,8 +98,9 @@ final class RemoteHost {
         defaults.data(forKey: Self.devicesKey).flatMap { try? JSONDecoder().decode([RemoteAllowedDevice].self, from: $0) } ?? []
     }
 
-    private func setDevices(_ devices: [RemoteAllowedDevice]) {
+    func setDevices(_ devices: [RemoteAllowedDevice]) {
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.devicesKey)
+        RemoteHostAlerts.shared.follow()
         changed()
     }
 
@@ -152,18 +168,20 @@ final class RemoteHost {
     }
 
     /// The device proved its key. A known one comes in; a new one has to be allowed by the person here.
-    func proved(_ connection: RemoteHostConnection, device: String, name: String, code: String) {
+    func proved(_ connection: RemoteHostConnection, device: String, name: String, kind: RemoteDeviceKind, code: String) {
         guard isSharing else { return connection.refuse(.sharingOff) }
         var list = devices
-        if let index = list.firstIndex(where: { $0.id == device }), connection.identity?.vouched(for: device, list[index].voucher) == true {
+        if let index = list.firstIndex(where: { $0.id == device }), connection.identity?.vouched(for: device, kind: list[index].isPhone ? .phone : .mac, list[index].voucher) == true {
             list[index].lastSeen = Date()
             list[index].name = name
             if RemoteSetupHost.shared.hasOpenLink { mayRegister.insert(device) }
-            connection.welcome(device)
+            // Once a phone, always one, whatever its key says it is now.
+            connection.welcome(device, isPhone: kind == .phone || list[index].isPhone)
             return setDevices(list)
         }
         guard asking == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
-        asking = Asking(connection: connection, device: device, name: name, code: code, usedSetupLink: RemoteSetupHost.shared.hasOpenLink)
+        asking = Asking(connection: connection, device: device, name: name, code: code, isPhone: kind == .phone,
+                        usedSetupLink: RemoteSetupHost.shared.hasOpenLink)
         connection.wait(code)
         showCard()
         let work = DispatchWorkItem { [weak self, weak connection] in
@@ -192,9 +210,10 @@ final class RemoteHost {
         refusals = 0
         var list = devices.filter { $0.id != asking.device }
         list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
-                                        voucher: asking.connection.identity?.voucher(for: asking.device)))
+                                        voucher: asking.connection.identity?.voucher(for: asking.device, kind: asking.isPhone ? .phone : .mac),
+                                        kind: asking.isPhone ? RemoteDeviceKind.phone.rawValue : nil))
         if asking.usedSetupLink { mayRegister.insert(asking.device) }
-        asking.connection.welcome(asking.device)
+        asking.connection.welcome(asking.device, isPhone: asking.isPhone)
         setDevices(list)
         return nil
     }
@@ -232,7 +251,7 @@ final class RemoteHost {
         let browser = [app.currentBrowser].compactMap { $0 }.first { Self.canShow($0) }
             ?? app.browserControllers.first { Self.canShow($0) }
         guard let browser else { return }
-        let card = RemoteAllowCardView(name: asking.name, code: asking.code)
+        let card = RemoteAllowCardView(asking)
         card.onAnswer = { [weak self] allow in self?.answer(allow: allow, code: asking.code) }
         card.frame = browser.rootView.bounds
         browser.rootView.addSubview(card, positioned: .above, relativeTo: nil)
@@ -288,7 +307,7 @@ final class RemoteHost {
         guard had?.project == chat.project, var stream = streams[key] else {
             let stream = RemoteStream(chat)
             streams[key] = stream
-            return watching.forEach { $0.send(.chat(stream.chat)) }
+            return watching.forEach { $0.send(chat: stream.chat) }
         }
         let change = stream.update(to: chat)
         streams[key] = stream
@@ -303,7 +322,7 @@ final class RemoteHost {
         refresh(key)
         connection.startWatching(key)
         guard let stream = streams[key] else { return connection.send(.gone(chat: key)) }
-        guard let missed = mark.flatMap({ stream.missed(since: $0) }) else { return connection.send(.chat(stream.chat)) }
+        guard let missed = mark.flatMap({ stream.missed(since: $0) }) else { return connection.send(chat: stream.chat) }
         missed.forEach { connection.send(.changed($0)) }
     }
 
@@ -379,6 +398,7 @@ final class RemoteHost {
 
     func resetForTests() {
         settle()
+        RemoteHostAlerts.shared.resetForTests()
         for connection in connections { connection.end(.quitting) }
         connections = []
         RemoteHostBrowsers.shared.resetForTests()

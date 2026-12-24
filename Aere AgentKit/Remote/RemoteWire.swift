@@ -20,13 +20,17 @@ import Foundation
 
 nonisolated public enum RemoteWire {
     /// Both sides send theirs; the lower one is spoken. A side that can't go that low says so (`RemoteTrouble`).
-    public static let version = 1
+    /// 2 (2026-12-23): a device says what kind it is, and can ask for the end of a chat only.
+    public static let version = 2
     public static let oldestVersion = 1
 
     /// The longest line either side reads (the agent socket's own limit).
     public static let maxLineBytes = 8 * 1024 * 1024
     /// What one chat's lines are fitted under, so a line never comes near `maxLineBytes`.
     public static let maxChatBytes = 3 * 1024 * 1024
+    /// The same for a phone, which asks for the end of a chat only: for each so many entries it asks for.
+    public static let maxEndingBytes = 400 * 1024
+    public static let endingEntries = 40
     /// The newest entries of a chat that travel.
     public static let maxEntries = 200
     public static let maxToolCharacters = 4_000
@@ -71,7 +75,8 @@ nonisolated public enum RemoteWire {
 nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// Show this chat from now on: the host sends all of it, then its changes. `have`: how far this device is with it already;
     /// if the host still knows what came after that, only that is sent.
-    case watch(chat: UUID, have: RemoteMark?)
+    /// `most`: only so many of its newest entries (a phone on the road). More: `watch` again with a higher number.
+    case watch(chat: UUID, have: RemoteMark?, most: Int? = nil)
     case unwatch(chat: UUID)
     /// The person here looked at this chat after its turn ended (`RemoteChatState.isUnseen`).
     case seen(chat: UUID)
@@ -86,6 +91,11 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case move(id: String, chat: UUID, request: String, back: Bool)
     /// This device's own SSH key ("ssh-ed25519 …"), to let it in from now on (RemoteSetup.swift). Only after the person allowed it.
     case register(id: String, key: String)
+    /// (A phone) Tell it, or not any more, when an agent needs the person while the app is closed. `account`: whose iCloud the phone
+    /// uses (`RemoteAlertAccount`), since an alert only gets to the same person's. Only after `RemoteEvent.alerts` said it is possible.
+    case alerts(id: String, on: Bool, account: String?)
+    /// (A phone) One alert in a few seconds, to see that they arrive.
+    case tryAlert(id: String)
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
     /// Whether the agents there may use this Mac's browser (`RemoteEvent.browse`). Said after every welcome and when it changed.
@@ -100,7 +110,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _): id
+             .register(let id, _), .alerts(let id, _, _), .tryAlert(let id): id
         case .watch, .unwatch, .seen, .port, .offersBrowser, .browseWaits, .browsed, .ping: nil
         }
     }
@@ -134,6 +144,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
     case port(stream: Int, RemotePortMessage)
+    case alerts(RemoteAlertOffer)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
     /// `RemoteRequest.offersBrowser(true)`, which asks its own person first.
     case browse(id: String, chat: UUID, agent: String, step: String)
@@ -172,7 +183,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
 nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
-    /// The app's `ProjectIcon`, as JSON (each app draws what it knows of it).
+    /// The app's `ProjectIcon`, as JSON (each app draws what it knows of it). To a phone only when it changed: nil is as before.
     public var icon: String?
     /// "aere-docs · own copy per thread": words, never a path.
     public var folderLine: String
@@ -286,6 +297,8 @@ nonisolated public struct RemoteChat: Codable, Equatable, Sendable {
     public var entries: [RemoteEntry]
     /// Earlier entries stayed on the host.
     public var isCut: Bool
+    /// This many more are to be had there: only the end was asked for (`RemoteRequest.watch`).
+    public var hidden: Int?
 
     public init(id: UUID, project: UUID, revision: Int, state: RemoteChatState, entries: [RemoteEntry], isCut: Bool = false) {
         self.id = id
@@ -383,6 +396,10 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var summary: String?
     public var paths: [String]?
     public var changes: [Change]?
+    /// Only on what is asked: the input as JSON where `detail` hasn't all of it.
+    public var input: String?
+    /// Only on what is asked: part of what it would do is not in here.
+    public var isCut: Bool?
 
     public init(id: String, title: String, kind: String, status: String) {
         self.id = id

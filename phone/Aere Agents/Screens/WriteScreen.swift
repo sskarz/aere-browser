@@ -1,0 +1,93 @@
+//
+//  WriteScreen.swift
+//  Aere Agents
+//
+//  A message to a project's coordinator, from anywhere in the app.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct WriteScreen: View {
+    @State var to: ProjectID?
+    @State private var text = ""
+    @FocusState private var isWriting: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    ForEach(app.shown.links.filter { !$0.projects.isEmpty }) { link in
+                        Text(app.shown.links.count > 1 ? "On \(link.name)" : "Which project?").font(.small).soft()
+                        FlowRow(spacing: 8) {
+                            ForEach(link.projects) { project in
+                                let id = ProjectID(mac: link.id, project: project.id)
+                                Button { to = id } label: {
+                                    HStack(spacing: 8) { ProjectMark(stored: project.icon, side: 24); Text(project.name).font(.subheadline.bold()) }
+                                        .padding(.horizontal, 11).frame(minHeight: 44).paperCard(to == id ? .ink : .line, width: to == id ? 2 : 1.6, corner: 14).contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(to == id ? .isSelected : [])
+                            }
+                        }
+                    }
+                    TextField("What should they work on? The microphone on your keyboard works here too.", text: $text, axis: .vertical)
+                        .lineLimit(7...20).padding(15).paperCard().focused($isWriting)
+                    Text("Agents keep working on the Mac after you lock your phone.").font(.subheadline).soft()
+                }
+                .padding(18)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar { Button("Send", action: send).buttonStyle(.inkPrimary).disabled(to == nil || isEmpty) } }
+            .onPaper()
+            .navigationTitle("New Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .interactiveDismissDisabled(!isEmpty)
+        .onAppear {
+            // The only one there is needs no choice.
+            let all = app.shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } }
+            if to == nil, all.count == 1 { to = all.first }
+            isWriting = true
+        }
+    }
+
+    private func send() {
+        guard let to, let link = app.shown[to.mac] else { return }
+        link.send(text, project: to.project, chat: link.project(to.project)?.coordinator?.id)
+        app.path = [.project(mac: to.mac, to.project)]
+        dismiss()
+    }
+}
+
+/// Side by side, onto the next line when there is no room.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { place(subviews, width: proposal.width ?? .infinity).size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, point) in zip(subviews, place(subviews, width: bounds.width).points) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
+
+    private func place(_ views: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
+        var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        for view in views {
+            let size = view.sizeThatFits(ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
+            if x > 0, x + size.width > width { x = 0; y += row + spacing; row = 0 }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            row = max(row, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (points, CGSize(width: widest, height: y + row))
+    }
+}

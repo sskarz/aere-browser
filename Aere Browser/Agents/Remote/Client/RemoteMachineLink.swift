@@ -403,7 +403,8 @@ final class RemoteMachineLink {
         case .stopBrowsing(let step): RemoteGuests.shared.stop(step, from: id)
         case .browsingDone(let chat): RemoteGuests.shared.chatEnded(chat, on: id)
         case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
-        case .pong: break
+        // For phones only.
+        case .alerts, .pong: break
         case .ended(let why): stop(.init(why))
         }
     }

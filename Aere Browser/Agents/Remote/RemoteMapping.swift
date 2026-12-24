@@ -90,6 +90,8 @@ enum RemoteOut {
         var ask = RemoteAsk(id: request.id, tool: tool(request.toolCall), options: request.options.map { .init(id: $0.id, name: $0.name, kind: $0.kind) },
                             question: request.question, form: request.form)
         if !holdsTurn { ask.holdsTurn = false }
+        ask.tool.input = request.toolCall.input
+        if request.toolCall.isInputCut || request.toolCall.areChangesCut { ask.tool.isCut = true }
         return ask
     }
 

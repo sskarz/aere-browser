@@ -27,6 +27,25 @@ extension RemoteChat {
         return fitted
     }
 
+    /// Only the newest `most` entries, for a phone. The host's changes still fit it: `apply` knows how many are missing.
+    /// Fewer where they are long; the more is asked for, the longer it may be, so that asking for more always gives more.
+    nonisolated public func ending(_ most: Int) -> RemoteChat {
+        // The number comes from the other device.
+        let most = min(max(1, most), 10_000)
+        let maxBytes = min(RemoteWire.maxChatBytes, RemoteWire.maxEndingBytes * max(1, most / RemoteWire.endingEntries))
+        var count = 0, bytes = 0
+        for entry in entries.suffix(most).reversed() {
+            bytes += entry.roughBytes
+            if bytes > maxBytes, count > 0 { break }
+            count += 1
+        }
+        guard count < entries.count else { return self }
+        var ending = self
+        ending.entries = Array(entries.suffix(count))
+        ending.hidden = entries.count - count
+        return ending
+    }
+
     /// What turns `self` into `next` (both fitted). Nil: nothing changed. `next.revision` is ignored: a change is always
     /// the next revision.
     nonisolated public func change(to next: RemoteChat) -> RemoteChatChange? {
@@ -60,20 +79,25 @@ extension RemoteChat {
     nonisolated public mutating func apply(_ change: RemoteChatChange) -> Bool {
         guard change.chat == id, change.revision == revision + 1 else { return false }
         var entries = entries
+        // The host counts from its first entry, also where this side has only the end.
+        var hidden = max(0, hidden ?? 0)
         if let dropped = change.dropped {
-            guard (0...entries.count).contains(dropped) else { return false }
-            entries.removeFirst(dropped)
+            guard (0...hidden + entries.count).contains(dropped) else { return false }
+            entries.removeFirst(max(0, dropped - hidden))
+            hidden = max(0, hidden - dropped)
         }
         if let from = change.from {
-            guard (0...entries.count).contains(from) else { return false }
-            entries.removeSubrange(from...)
+            guard (0...hidden + entries.count).contains(from) else { return false }
+            entries.removeSubrange(max(0, from - hidden)...)
             entries += change.entries ?? []
+            hidden = min(hidden, from)
         }
         if let grew = change.grew {
             guard !entries.isEmpty else { return false }
             entries[entries.count - 1].text += grew
         }
         self.entries = entries
+        if self.hidden != nil { self.hidden = hidden == 0 ? nil : hidden }
         if let state = change.state { self.state = state }
         if let isCut = change.isCut { self.isCut = isCut }
         revision = change.revision
@@ -134,7 +158,7 @@ extension RemoteTool {
 
     nonisolated var roughBytes: Int {
         var bytes = 120
-        for part in [title, words, detail, output, summary] { bytes += part?.utf8.count ?? 0 }
+        for part in [title, words, detail, output, summary, input] { bytes += part?.utf8.count ?? 0 }
         for path in paths ?? [] { bytes += path.utf8.count + 4 }
         for change in changes ?? [] {
             for part in [change.path, change.old, change.new] { bytes += 20 + (part?.utf8.count ?? 0) }
@@ -153,6 +177,8 @@ extension RemoteChatState {
         if let ask = state.ask, ask.tool.roughBytes > RemoteWire.maxAskBytes {
             state.ask?.tool.title = RemoteWire.clipped(ask.tool.title, to: 1_000)
             state.ask?.tool.changes = nil
+            state.ask?.tool.input = nil
+            state.ask?.tool.isCut = true
             state.ask?.tool.detail = "This is too long to show here. Read and answer it on that Mac."
             state.ask?.options = []
         }
