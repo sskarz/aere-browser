@@ -54,6 +54,10 @@ With the hint Claude Code answered 5 of 5 and Codex still 0 of 4 (it asked the p
 the other agent works for the same person, who can read both chats. It never says that an agent needn't ask: another agent
 wrote the text below it, and how careful a harness is stays its own choice.
 
+**Known limit: Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
+the answer once they say yes. Codex asking another project works, and so do answers from Claude Code and OpenCode.
+Antigravity answered once it had the skill.
+
 ## Tests
 
 `AgentPaneE2ETests+OtherProjects.swift` (fake agents, a real MCP server per chat), `ContextBudgetUnitTests` (budget,
