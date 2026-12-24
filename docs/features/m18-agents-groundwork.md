@@ -16,7 +16,7 @@ that is nil until an area sets it, and every hook first checks that the tab is a
 3. **Console capture is allowed, within limits:** only in agent tabs, in memory only (200 entries / 64 KB a tab), and its script goes when the tab leaves agent control.
 4. **Not for now:** mods ([research](../research/mods-2026-12-10.md)), agent-made extensions, use of the whole Mac.
 
-(A fourth decision of that day, Gemini by API key only and never `agy`, was replaced later: `agents-redesign.md`.)
+(A fourth decision of that day, Gemini by API key only and never `agy`, was replaced later: Antigravity runs through `agy acp` with its own Google sign-in, see `m18-agent-pane.md`; the terms are in `agent-sign-in-sheet-2026-12-16.md`.)
 
 **Risks that stay:** prompt injection is made harder (grants come only from the UI, page text is marked as untrusted, hard blocks), not solved; private WebKit calls are guarded with public fallbacks; a background agent window fails `document.hasFocus()`; providers' terms can change.
 

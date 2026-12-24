@@ -189,7 +189,7 @@ Same shape as `KeychainPasswordStore`: private serial queue, login keychain (`kS
 
 ### Unverified against the live services (no real accounts were used)
 
-- ChatGPT: client id `dynamic_agent_client` (from the plan), the `auth.openai.com` authorize / token endpoints, the scope list, the extra `id_token_add_organizations` parameter and the redirect port 1455 (the port OpenAI's own CLI uses; its client registration decides what is accepted). All are in `AgentChatGPTConfig.live`; change them there only.
+- ChatGPT: client id `dynamic_agent_client` (from the 2026-12-10 plan, in Git), the `auth.openai.com` authorize / token endpoints, the scope list, the extra `id_token_add_organizations` parameter and the redirect port 1455 (the port OpenAI's own CLI uses; its client registration decides what is accepted). All are in `AgentChatGPTConfig.live`; change them there only.
 - OpenRouter: the docs show `limit` / `expires_at` on the code-creation endpoint (`POST /auth/keys/code`, management key); that the consent page honours them on its URL is unconfirmed. If ignored, the user sets them on OpenRouter's page and the key is simply unlimited by Aere; `metadata.limit` then overstates it. Check before shipping.
 - Claude has no sign-in; Copilot is a note only.
 

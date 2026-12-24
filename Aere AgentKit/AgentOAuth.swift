@@ -14,7 +14,7 @@
 //  only for the tests of the shared loopback / token / refresh code; remove them with those tests.
 //
 //  UNVERIFIED against the live providers (owner's rule: no real accounts in development): the ChatGPT client id
-//  `dynamic_agent_client` (from the plan), its authorize / token endpoints and the redirect port (1455 is the port
+//  `dynamic_agent_client` (from the 2026-12-10 plan), its authorize / token endpoints and the redirect port (1455 is the port
 //  OpenAI's own CLI uses), and whether OpenRouter's consent page honours `limit` / `expires_at` on its URL (its docs
 //  show them on the code-creation call; if ignored the user sets them on OpenRouter's page).
 //

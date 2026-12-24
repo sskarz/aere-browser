@@ -278,7 +278,7 @@ tools/install-dev.sh --dest /some/folder  # → /some/folder/Aere Browser Dev.ap
 ### Releasing
 
 1. `tools/make-aere-browser-dmg.sh` builds Release with `AERE_FLAVOR=release AERE_BUNDLE_SUFFIX=` and checks that `CFBundleIdentifier` is `com.sanskarthapa.Aere-Browser` and `AereBuildFlavor` is `release` before it packages anything.
-2. Then follow the existing notarisation steps in docs/development.md and `docs/roadmap.md`: a Developer ID Application identity, `xcrun notarytool submit … --wait`, `xcrun stapler staple`, then upload the `.dmg` to GitHub Releases.
+2. Then follow "Publishing a release" in `updates-and-releases.md`: a Developer ID Application identity, `xcrun notarytool submit … --wait`, `xcrun stapler staple`, then upload the `.dmg` to GitHub Releases.
 3. The Dev app never ships. If it is installed next to the release, it keeps its own data. Nothing migrates between the two.
 
 ---

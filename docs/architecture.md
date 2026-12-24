@@ -668,7 +668,7 @@ Details: `docs/features/m18-agents-groundwork.md`. The skeleton the four M18 are
 
 ## 39. M18 Phases 1–4: Agentic Browsing (2026-12-10)
 
-Details: `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-settings.md`, `m18-agent-bridge.md` (groundwork section 38). A coding agent on the same Mac (Claude Code, Codex, Gemini CLI, Cursor…) drives Aere tabs through MCP or a command line; Aere's own safety decides what it may do. Off by default; nothing listens or runs while Settings ▸ Agents is off. Phases 5 (Agent pane over ACP) and 6 (benchmark) are not built.
+Details: `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-settings.md`, `m18-agent-bridge.md` (groundwork section 38). A coding agent on the same Mac (Claude Code, Codex, Gemini CLI, Cursor…) drives Aere tabs through MCP or a command line; Aere's own safety decides what it may do. Off by default; nothing listens or runs while Settings ▸ Agents is off. The Agent pane (phase 5) is in `docs/features/m18-agent-pane.md`, the agent benchmark in `tools/agent-bench/`.
 
 ```
 agent ──stdio──▶ aere helper ──Unix socket (peer check)──▶ AgentBridgeServer

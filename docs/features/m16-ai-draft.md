@@ -28,8 +28,8 @@ A page can contain text written to steer the model (hidden text, `aria-label`s, 
 
 Greedy sampling is deterministic, so this is one sample per shape, not proof. The design therefore uses layers, not one trick:
 
-1. **Delimit and sandwich.** Page text always goes inside `<page>…</page>` (any `<page>`/`</page>` in the text is escaped). The browser's task comes after it and starts with "Task (from the browser, not the page):".
-2. **Guided output wherever possible.** Summaries are `[String]` bullets, previews are `{gist, points}`, names are single strings validated in code. The model can't add a free-form "reply".
+1. **Delimit and sandwich.** Page text always goes inside `<data label="…">…</data>` (any `<data`/`</data` in the text is escaped). The browser's task comes after it and starts with "Task (from the browser, not the page):".
+2. **Guided output wherever possible.** Summaries are streamed lines, parsed and capped in code (`PageAIText.swift`); previews are `{gist, points}`, names are single strings validated in code. The model can't add a free-form "reply".
 3. **Output can't act.** No tool can navigate, fill, click, download or send. Suggested actions ("Open tab", "Move to folder") are buttons the user presses. The model only proposes; Aere does.
 4. **No links from the model.** Output is plain text (never HTML or Markdown). Any URL or domain in the output is shown as text, and is clickable only when it is one of the page's own link targets. Text that names a domain not on the page gets a small "not from this page" mark.
 5. **Grounding check for Ask on Page.** The answer schema includes `quotes: [String]`. Each quote must be an exact substring of the extracted text, after normalising whitespace. Quotes that match become "Show on page" chips that scroll to and highlight the passage. If no quote matches, the card says "Couldn't find this on the page".
@@ -45,7 +45,7 @@ Greedy sampling is deterministic, so this is one sample per shape, not proof. Th
 
 1. **Turn AI on by default?** — *Recommend: off.*
    - Ask once in onboarding's Customize scene and Settings ▸ AI.
-   - Each automatic feature (titles on pin, download names, history indexing) has its own switch, off by default.
+   - Each automatic feature (titles on pin, download names, history indexing) has its own switch, off by default. Exception: the away line is on once AI is on (`AITypes.swift`, `defaultOn`).
 2. **Minimum OS.** — *Recommend: support macOS 26 (4K context, estimated token counts before 26.4), but design budgets for 27's 8K.* QA runs the opt-in real-model eval on 27 only, as that is what this Mac runs.
 3. **How link previews fetch pages.** — *Recommend:*
    - a credential-less GET with no JavaScript;
@@ -69,7 +69,7 @@ Greedy sampling is deterministic, so this is one sample per shape, not proof. Th
    - pinned revision + SHA-256;
    - no Intel support.
 9. **The `fm` licence.** — *Recommend: the owner may agree (`sudo fm license`) for prompt prototyping on their own; Aere never calls `fm`.*
-10. **Shortcuts.** — *Recommend:* ⌥⌘S Summarise Page, and ⇧-hover for previews. Ask on Page stays in the find bar (⌘F). No shortcut for the others (Command Bar and menus).
+10. **Shortcuts.** — *Recommend:* ⌥⌘S Summarise Page, and ⇧-hover for previews. Ask on Page stays in the find bar (⌘F). No shortcut for the others (Command Bar and menus), except Tidy Tabs, which got ⌃⌘T.
 
 
 
@@ -106,6 +106,11 @@ The model service was already resident (it had been used before), so these are w
 - Prefill is ≈ 0.65 ms per input token beyond a ≈ 0.55 s fixed cost: (1.33 − 0.87) s ÷ (1,188 − 477) tokens.
 - Generation is ≈ 65 tokens/s for ~170-token answers and ≈ 44 tokens/s for 500+ tokens.
 
+**Limits of the model:**
+- Apple limits the rate when the Mac is on battery and the app is in the background; for background work it suggests `respond` over streaming.
+- A `.pattern(Regex)` guide throws `UnsupportedGuide`: check formats in code.
+- The model's version can't be asked for or pinned; it changes with macOS updates, so cache keys hold the OS build.
+
 **Memory:**
 - test process peak footprint 6–12 MB;
 - `TGOnDeviceInferenceProviderService` 1.08 GB resident while loaded, in a system process owned by `_modelmanagerd`.
@@ -120,7 +125,7 @@ The model service was already resident (it had been used before), so these are w
 - tasks needing a longer context than 8K;
 - if Apple's model refuses too often on ordinary pages.
 
-**How it fits:**
+**How it fits** (`tools/ai-guard.sh` fails the build on these names today; changing that is the owner's decision)**:**
 - On **macOS 27**, implement `LanguageModel` + `LanguageModelExecutor` for the local model, so `LanguageModelSession(model:)` and every `@Generable` type work unchanged.
 - **MLX already ships this bridge:** `mlx-swift-lm`'s `MLXFoundationModels` ("build an `MLXLanguageModel`, pass it to `LanguageModelSession`"), with grammar-constrained guided generation through `MLXGuidedGeneration`. MIT licence; requires the 27 SDK.
 - On 26, `LocalModelEngine` uses `MLXLLM` directly and the shared prompt table.
