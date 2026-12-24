@@ -340,6 +340,8 @@ final class FakePaneChatClient: AgentChatClient {
             emit(.exited(3))
             closed = true
             continuation.finish()
+            // The exit is heard first, as from a real one.
+            await pause()
             throw AgentChatError.closed
         }
         if message.contains("[tools]") {

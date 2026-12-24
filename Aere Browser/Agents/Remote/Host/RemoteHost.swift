@@ -273,6 +273,12 @@ final class RemoteHost {
 
     func closed(_ connection: RemoteHostConnection) {
         connections.removeAll { $0 === connection }
+        // "Last here" is when it was last heard, not when it came, nor when a line that was long dead is given up.
+        var list = devices
+        if let index = list.firstIndex(where: { $0.id == connection.device }) {
+            list[index].lastSeen = max(list[index].lastSeen ?? .distantPast, connection.lastHeard)
+            setDevices(list)
+        }
         followStreams()
         followPullStates()
         // It gave up while the person was asked about it: the page takes its number away too.
