@@ -3210,7 +3210,7 @@ final class AgentPaneController {
         browser?.agentChatTabTitleChanged()
         refreshPhase()
         refreshEmpty()
-        focusComposer()  // as with a chat that opens at once: what is typed right after the click is for it
+        browserWindowFocus(pane.composer)  // as with a chat that opens at once: what is typed right after the click is for it
     }
 
     /// Something else was picked, or the chat was closed or deleted (`sessionID`: only when it is that one).

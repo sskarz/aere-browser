@@ -982,7 +982,7 @@ extension SpaceSwipeE2ETests {
             let curSide = abs(sidebar.swipeOffset)
             let curCard = container.spacePushProgress
             XCTAssertLessThan(curSide, prevCancelSide, "Cancel sidebar decreasing at \(frac)")
-            XCTAssertGreaterThan(curSide, 0)
+            XCTAssertGreaterThan(abs(slide.progress), 0)  // (the sidebar can be under half a pixel away)
             XCTAssertLessThan(curCard, prevCancelCard, "Cancel card decreasing at \(frac)")
             prevCancelSide = curSide
             prevCancelCard = curCard
