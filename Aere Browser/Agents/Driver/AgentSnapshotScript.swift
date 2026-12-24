@@ -1929,7 +1929,8 @@ function hasWords(text, words) {
 }
 const PLACE_TAGS = new Set(['li', 'tr', 'article', 'option', 'dd', 'details']);
 const PLACE_ROLES = new Set(['listitem', 'row', 'article', 'option', 'treeitem', 'menuitem']);
-const PLACE_SELECTOR = [...PLACE_TAGS, ...Array.from(PLACE_ROLES, r => '[role=' + r + ']')].join(',');
+// The rows of a list or a table (a dd is one fact about a card, not a row).
+const ROWS = [...PLACE_TAGS, ...Array.from(PLACE_ROLES, r => '[role=' + r + ']')].filter(s => s !== 'dd').join(',');
 function isPlaceItem(el) { return el.nodeType === 1 && (PLACE_TAGS.has(el.localName) || PLACE_ROLES.has(el.getAttribute('role') || '')); }
 const HEADING_SELECTOR = 'h1,h2,h3,h4,h5,h6,legend,caption,summary,[role=heading]';
 // (A form's own fields can hide its methods, form.querySelector say: taken from the prototype.)
@@ -1974,7 +1975,7 @@ function homeFor(el, words, root, textOf, known) {
       const inShadow = home.shadowRoot && branch.parentNode === home.shadowRoot;
       const holder = inShadow ? home.shadowRoot : home;
       let of = known.kids.get(holder);
-      if (!of || !of.kids.includes(branch)) {
+      if (!of || !of.kids.includes(branch) || of.kids.some(n => n !== branch && !textOf(n)[0])) {
         const kids = Array.from(holder.childNodes).filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
         known.kids.set(holder, of = { kids, showing: kids.map((n, i) => i).filter(i => shows(kids[i])) });
       }
@@ -1984,15 +1985,16 @@ function homeFor(el, words, root, textOf, known) {
       const s = above !== undefined ? above : having[0];
       if (s === undefined) return isPlaceItem(home) ? home : null;  // the words run across several of its parts
       const place = kids[s];
-      const heading = headingIn(place);
-      if (heading && shows(heading) && s < at && !isPlaceItem(place)) {
+      const heading = headingIn(place), row = heading && closestIn(heading, ROWS);
+      if (heading && shows(heading) && s < at && !isPlaceItem(place) && !(row && row !== place && place.contains(row))) {
         // The section's own title, unless another title stands between it and el.
         const between = kids.slice(s + 1, at);
         return between.some(n => { const h = headingIn(n); return h && h.localName <= heading.localName; }) || (sameKind(place, branch) && speaks(branch)) ? null : home;
       }
       if (leftItem || isPlaceItem(place)) return null;
-      // The words are those of one row of a list or table beside el: el isn't in that row.
-      if (place.nodeType === 1 && within(place, PLACE_SELECTOR).some(shows)) return null;
+      // The words are those of one row of a list or table beside el: el isn't in that row. The list can also be a card's facts,
+      // so what is further out doesn't win over el without a word either (`doubt`).
+      if (place.nodeType === 1 && within(place, ROWS).some(shows)) { known.doubt.push({ el, home }); return null; }
       if (branch !== el && sameKind(place, branch) && speaks(branch)) return null;
       if (isPlaceItem(home)) return home;
       const others = s < at ? kids.slice(s + 1, at) : kids.slice(0, at);
@@ -2039,9 +2041,10 @@ function hasOwnLine(box, words, name) {
 const ACTS = 'button,a[href],summary,label,option,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],' +
   '[role=option],[role=radio],[role=checkbox],[role=switch],[role=tab],[role=treeitem]';
 const LINED = 'a[href],label,[role=link],[role=option],[role=radio],[role=treeitem]';
-function pressable(el) { return getComputedStyle(el).cursor === 'pointer' || !!closestIn(el, ACTS + ',[onclick],[tabindex]'); }
+function pressable(el) { return getComputedStyle(el).cursor === 'pointer' || !!closestIn(el, ACTS + ',[onclick],[tabindex]:not([tabindex="-1"])'); }
 function closestIn(el, selector) {
-  for (let node = el; node; node = parentElementOrShadowHost(node)) if (Element.prototype.matches.call(node, selector)) return node;
+  // Through the slot of a web component too: its button can be in there.
+  for (let node = el; node; node = node.assignedSlot || parentElementOrShadowHost(node)) if (Element.prototype.matches.call(node, selector)) return node;
   return null;
 }
 
@@ -2099,9 +2102,11 @@ function locateOnce(query, options) {
   const inside = (list) => {
     if (!words) return list;
     if (!onPage) return [];
-    const known = { shows: new Map(), kids: new Map() };
+    const known = { shows: new Map(), kids: new Map(), doubt: [] };
     const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf, known) })).filter(h => h.home);
-    return homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home))).map(a => a.c);
+    const won = homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home)));
+    const doubted = known.doubt.filter(d => won.some(w => w.home !== d.home && w.home.contains(d.home)));
+    return won.map(a => a.c).concat(list.filter(c => doubted.some(d => d.el === c.el)));
   };
   const narrow = (list) => {
     if (options.field) { const fields = list.filter(c => NAMED_FIELDS.has(c.role)); if (fields.length) list = fields; }
@@ -2136,10 +2141,17 @@ function locateOnce(query, options) {
 
   // Only the whole name counts: Send isn't Don't send, Delete isn't Undelete. What merely contains it is offered below.
   let elsewhere = [];
+  // (2026-12-23) A picture or a heading in a button that says more: Delete, then "3 files".
+  const isInside = (c, name) => {
+    const acts = c.role === 'img' || c.role === 'heading' ? closestIn(c.el, ACTS) : null;
+    if (!acts || acts === c.el || Element.prototype.matches.call(acts, LINED)) return false;
+    const holder = all.find(o => o.el === acts);
+    return !(holder && holder.names.includes(name)) && !textOf(acts).some(t => fold(t) === name);
+  };
   for (const option of wanted.options) {
     const name = fold(option.name);
     if (!name) continue;
-    const named = all.filter(c => roleFits(c, option.role) && c.names.includes(name));
+    const named = all.filter(c => roleFits(c, option.role) && c.names.includes(name) && (option.role || !isInside(c, name)));
     const found = narrow(named);
     if (found.length) return answer(found);
     if (!elsewhere.length) elsewhere = named;
@@ -2186,11 +2198,13 @@ function locateOnce(query, options) {
     let isPart = false;
     // Words in something that acts count only when they are all it says (Cancel isn't "Cancel 09:00" with the time in bold);
     // the first line of a link or a choice does when nothing else has the name. Null: they don't count.
-    const standing = (el) => {
-      const acts = closestIn(el, ACTS);
+    const standing = (el, text) => {
+      const acts = closestIn(text.assignedSlot || el, ACTS);
       if (!acts) return 'whole';
       const known = all.find(c => c.el === acts || (acts.control && c.el === acts.control));
-      if ((known ? known.names : textOf(acts)).some(t => cut ? t.startsWith(name) : fold(t) === name)) return 'whole';
+      // (All it shows counts too where the page gives it another name for screen readers.)
+      const says = !known ? textOf(acts) : acts.hasAttribute('aria-label') ? known.names.concat(textOf(acts)) : known.names;
+      if (says.some(t => cut ? t.startsWith(name) : fold(t) === name)) return 'whole';
       return !cut && known && Element.prototype.matches.call(acts, LINED) && known.names.some(n => hasOwnLine(known.el, name, n)) ? 'part' : null;
     };
     const lines = (el) => (el.innerText || '').split('\n').map(fold);
@@ -2207,7 +2221,7 @@ function locateOnce(query, options) {
       }
       // In something that can be pressed, a line with more in it is another text: Cancel, then 09:00 in bold.
       if (el && pressable(el) && !says(el) && !(own === name && lines(el).includes(name))) continue;
-      const stands = el && isElementVisible(el) && !texts.some(t => t.el === el) ? standing(el) : null;
+      const stands = el && isElementVisible(el) && !texts.some(t => t.el === el) ? standing(el, n) : null;
       if (!stands || (stands === 'part' && options.strict)) continue;
       isPart = isPart || stands === 'part';
       texts.push({ el, role: 'text', names: [name] });

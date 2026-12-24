@@ -489,17 +489,26 @@ extension AgentDriverE2ETests {
             <a href="/story"><h3>A long story</h3><p>What it is about</p></a>
             <p>Status: <b>Open</b></p><div id="event">Team lunch<br>12:00</div>
             <section><div><button id="all">Archive</button></div><table><tr><td>main</td><td>protected</td></tr><tr><td>dev</td><td>free</td></tr></table></section>
+            <section><h2>Order 7</h2><p>Blue mug and 1 more</p><button>Withdraw</button>
+            <div><ul><li>Blue mug</li><li>9 euros</li></ul><button>Withdraw</button></div>
+            <div><ul><li>Red mug</li><li>8 euros</li></ul><button>Withdraw</button></div></section>
+            <div><ul><li><h3>Ann</h3></li><li><h3>Bo</h3><button>Dismiss</button></li></ul><div><button>Dismiss</button></div></div>
+            <button><svg role="img" aria-label="Erase" width="9" height="9"></svg> 3 files</button><button aria-label="Hide order 7">Hide</button>
+            <x-button id="slotted">Merge <b>all</b></x-button><script>
+            document.getElementById('slotted').attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>';</script>
             <div><ul><li>Priya Raman</li><li>Lena Vogt <button>Remove</button></li></ul><div><button>Remove</button></div></div>
             </body></html>
             """)
         }
         let tab = try await openAgentTab(path: path, title: "Parts")
         for name in ["Cancel", "Send", "Close", "Refuse", "Skip visit", "Alex", "option \"Eve\"", "option \"Omar\"", "Archive in main",
-                     "\"Archive\" in \"main\"", "\"Remove\" in \"Priya Raman\""] {
+                     "\"Archive\" in \"main\"", "\"Remove\" in \"Priya Raman\"", "Dismiss in Ann", "Erase", "Merge", "Withdraw in Red mug"] {
             let missing = try await failure { try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil) }
             XCTAssertEqual(missing.code, .staleRef, "\(name): \(missing.message)")
         }
-        for name in ["Hana Kim", "option \"Hana Kim\"", "A long story", "Open", "Team lunch", "Archive", "Hello"] {
+        let unsure = try await failure { try await agentDriver.named("Withdraw in Blue mug", as: .element, in: id(tab), allowedFrameOrigins: nil) }
+        XCTAssertEqual(unsure.code, .invalidArguments, "never the button for the whole order: \(unsure.message)")
+        for name in ["Hide", "Hana Kim", "option \"Hana Kim\"", "A long story", "Open", "Team lunch", "Archive", "Hello"] {
             _ = try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil)
         }
     }
