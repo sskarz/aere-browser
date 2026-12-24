@@ -373,11 +373,12 @@ and protocol code:
   `mode` category, or the older `modes`), or for Codex its approval presets (Read only / Auto / Full access, sent as
   turn `approvalPolicy` + `sandboxPolicy` only after the person picks one; before that Codex follows its own config,
   shown as what `thread/start` reported). A pick is for that chat only.
-- **A reopened chat is in the mode it was in** (2026-12-24): agents start a reopened session in their own default, and Aere
-  then put it in Settings' mode for new chats, so a chat in Plan came back in Auto and acted. `AgentChatModes` keeps the
+- **A reopened chat is in the mode it was in** (2026-12-24): most agents start a reopened session in their own default
+  (Claude Code goes back to its last mode by itself), and Aere then put it in Settings' mode for new chats, so a chat in
+  Plan came back in Auto and acted. `AgentChatModes` keeps the
   last mode of the newest 300 chats per agent, whoever changed it (an approved plan does), and
-  `AgentPanePermissionDefault.reopened` picks the one it comes back in. A mode that never asks isn't kept: that chat starts
-  in Settings' mode. While the agent hasn't gone back to its mode no message goes (`owedMode`): it says so, and the person
+  `AgentPanePermissionDefault.reopened` picks the one it comes back in. A mode that never asks isn't kept, not even when the
+  agent goes back to it by itself: that chat starts in Settings' mode. While the agent hasn't gone back to its mode no message goes (`owedMode`): it says so, and the person
   sends again or picks a mode. A chat Aere never saw stays in Plan when the agent says that it is planning. On a Linux machine the
   agent's Plan mode is kept the same way (`HostRecord.isPlanning`).
 - **Default for new chats**: Settings ▸ AI Agents ▸ Agent chat pane ▸ "New chats start in"

@@ -35,6 +35,8 @@ extension AgentPaneUnitTests {
         let claude = option(["default", "acceptEdits", "plan", "auto", "bypassPermissions"], now: "default")
         for mode in ["default", "acceptEdits", "plan", "auto"] { XCTAssertEqual(AgentPanePermissionDefault.reopened(mode, in: claude), mode) }
         XCTAssertNil(AgentPanePermissionDefault.reopened("bypassPermissions", in: claude))
+        XCTAssertNil(AgentPanePermissionDefault.reopened("bypassPermissions", in: option(["default", "plan", "auto", "bypassPermissions"], now: "bypassPermissions")),
+                     "also when the agent went back to it by itself")
         XCTAssertNil(AgentPanePermissionDefault.reopened("gone", in: claude))
         XCTAssertNil(AgentPanePermissionDefault.reopened(nil, in: claude), "never seen, and the agent says it isn't planning")
         XCTAssertEqual(AgentPanePermissionDefault.reopened(nil, in: option(["default", "plan"], now: "plan")), "plan", "the agent says so")

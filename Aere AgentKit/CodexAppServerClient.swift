@@ -86,6 +86,8 @@ public actor CodexAppServerClient: AgentChatClient {
     public nonisolated static let effortOptionID = "reasoning_effort"
     /// (Permission picker) Codex's approval + sandbox presets (the ones its own /approvals offers), as one "mode" setting.
     public nonisolated static let permissionOptionID = "permissions"
+    /// "Your Codex config": the person's own Codex settings, when none of the presets says the same.
+    public nonisolated static let ownPermissionsID = "config"
     private struct PermissionPreset { var value: String; var name: String; var detail: String; var approval: String; var sandbox: String }
     private nonisolated static let presets: [PermissionPreset] = [
         .init(value: "read-only", name: "Read only", detail: "Reads files; asks before edits and commands",
@@ -535,14 +537,14 @@ public actor CodexAppServerClient: AgentChatClient {
         let normalized = mode.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
         return presets.first { preset in
             preset.approval == policy && preset.sandbox.lowercased() == normalized
-        }?.value ?? "config"
+        }?.value ?? ownPermissionsID
     }
 
     private func permissionOption() -> AgentChatConfigOption {
         var choices: [AgentChatConfigOption.Choice] = Self.presets.map { .init(value: $0.value, name: $0.name, description: $0.detail) }
-        let fromConfig = configPermission ?? "config"
-        if fromConfig == "config" {
-            choices.insert(.init(value: "config", name: "Your Codex config", description: "However your Codex settings say"), at: 0)
+        let fromConfig = configPermission ?? Self.ownPermissionsID
+        if fromConfig == Self.ownPermissionsID {
+            choices.insert(.init(value: Self.ownPermissionsID, name: "Your Codex config", description: "However your Codex settings say"), at: 0)
         }
         return AgentChatConfigOption(id: Self.permissionOptionID, name: "Permissions", category: "mode",
                                      currentValue: chosenPermission ?? fromConfig, choices: choices)
@@ -578,8 +580,8 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             chosenEffort = value
         case Self.permissionOptionID:
-            if value == "config" {
-                guard configPermission == "config" || configPermission == nil else {
+            if value == Self.ownPermissionsID {
+                guard configPermission == Self.ownPermissionsID || configPermission == nil else {
                     throw AgentChatError.protocolError("\(value) isn't a Codex permission setting.")
                 }
                 chosenPermission = nil

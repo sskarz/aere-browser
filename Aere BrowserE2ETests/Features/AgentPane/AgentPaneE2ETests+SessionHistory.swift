@@ -223,6 +223,27 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(went, "\(historyRows(stuck))")
     }
 
+    /// The agent goes back to a mode that never asks by itself: the chat still starts as Settings says.
+    func testAReopenedChatNeverComesBackInBypass() async throws {
+        AgentPanePermissionDefault.current = .auto
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--config", "--restores-bypass"], scratch: scratch)
+        let first = try await startHistoryChat(codex: false)
+        await historySend(first, "stream", expect: "Hello, world")
+        let id = try XCTUnwrap(first.agentSessionID)
+        first.setOption(try XCTUnwrap(first.permissionOption).id, value: "bypassPermissions")
+        let kept = await waitUntil { AgentChatModes.mode(of: id, kind: .claude) == "bypassPermissions" }
+        XCTAssertTrue(kept)
+        first.close()
+
+        let again = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
+        let asks = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == "acceptEdits" }
+        XCTAssertTrue(asks, "\(String(describing: again.permissionOption?.currentValue))")
+        XCTAssertEqual(again.permissionOption?.currentValue, "acceptEdits")
+        again.close()
+    }
+
     func testAReopenedCodexChatIsInTheModeItWasIn() async throws {
         AgentPanePermissionDefault.current = .ask
         _ = try await reopensInItsMode(codex: true, mode: "auto", settings: "read-only", scratch: try makeScratch())

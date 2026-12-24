@@ -63,14 +63,15 @@ enum AgentPanePermissionDefault: String, CaseIterable {
 
     /// The mode a reopened chat goes back to: `last`, the one it was in (`AgentChatModes`), or without one the agent's own
     /// value when it says that the chat is planning. Nil: it starts as a new chat does. So does one that was in a mode that
-    /// fits none of these, such as one that never asks: only the person puts a chat in it, each time it is opened, or the agent's own settings. An agent
-    /// without an Auto mode (OpenCode lists its agents there, "build" and "plan") has no such mode to keep out.
+    /// fits none of these, such as one that never asks, also when the agent itself went back to it (Claude Code does): only the
+    /// person puts a chat in it, each time it is opened. An agent without an Auto mode (OpenCode lists its agents there,
+    /// "build" and "plan") has no such mode to keep out.
     static func reopened(_ last: String?, in option: AgentChatConfigOption) -> String? {
         guard let last else {
             return option.currentValue == Self.plan.match(option) ? option.currentValue : nil
         }
         guard option.choices.contains(where: { $0.value == last }) else { return nil }
-        return last == option.currentValue || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last } ? last : nil
+        return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last } ? last : nil
     }
 
     /// An agent's permission setting: the one in the `mode` category.
