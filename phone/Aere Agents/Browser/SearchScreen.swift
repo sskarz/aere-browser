@@ -94,6 +94,9 @@ private struct RowView: View {
     @ScaledMetric private var side = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
 
+    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(1) }
+    @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(1).truncationMode(.head) } }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -105,9 +108,13 @@ private struct RowView: View {
                     }
                 }
                 .frame(width: side)
-                Text(row.title).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
-                // What is only one more way to say it needs no words.
-                if row.kind != .suggestion, !textSize.isAccessibilitySize { Text(row.detail).font(.footnote).soft().lineLimit(1).truncationMode(.head).frame(maxWidth: 150, alignment: .trailing) }
+                // Where it leads always has its place: a page writes its title itself. One more way to say it needs no words.
+                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { title; detail }.frame(maxWidth: .infinity, alignment: .leading) } else {
+                    // Each as wide as it is, and half of the row when both are long.
+                    title.layoutPriority(1)
+                    Spacer(minLength: 0)
+                    detail.layoutPriority(1)
+                }
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 44)

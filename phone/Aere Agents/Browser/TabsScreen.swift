@@ -82,7 +82,9 @@ private struct TodayLine: View {
     var body: some View {
         HStack(spacing: 10) {
             Rectangle().fill(Color.ink.opacity(0.25)).frame(height: 1.5).accessibilityElement().accessibilityLabel("Today").accessibilityAddTraits(.isHeader)
-            Button("Clear") { model.clearToday() }.font(.footnote.bold()).foregroundStyle(Color.ink).frame(minWidth: 44, minHeight: 34).contentShape(.rect).buttonStyle(.plain)
+            Button("Clear") { model.clearToday() }.buttonStyle(.word).font(.footnote)
+                // The line takes no more room than a line.
+                .padding(.vertical, -5)
                 .accessibilityLabel("Clear Today")
         }
         .padding(.leading, 10)
@@ -256,7 +258,7 @@ private struct SpaceRow: View {
     @Environment(AppModel.self) private var agents
 
     var body: some View {
-        let sidebar = model.sidebar, needs = agents.shown.needs.count
+        let sidebar = model.sidebar, needs = agents.shown.needs.count, others = sidebar.spaces.filter { $0.id != sidebar.current }
         HStack(spacing: 0) {
             Menu {
                 Picker("Space", selection: Binding { sidebar.current } set: { model.go(to: $0) }) { ForEach(sidebar.spaces) { Text($0.name).tag($0.id) } }.pickerStyle(.inline)
@@ -274,15 +276,18 @@ private struct SpaceRow: View {
             }
             .accessibilityLabel("\(sidebar.space.name), Space")
             .accessibilityHint("Other Spaces, History and Settings")
+            .layoutPriority(1)
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    ForEach(sidebar.spaces.filter { $0.id != sidebar.current }) { space in
+                    ForEach(others) { space in
                         Button { model.go(to: space.id) } label: { SpaceMark(look: space.look).frame(width: 36, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(space.name)
                     }
                 }
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            // A long name leaves some of them to see.
+            .frame(minWidth: CGFloat(min(others.count, 2)) * 36)
             Button { model.isShowingAgents = true } label: { BarMark(symbol: "cursorarrow").overlay(alignment: .topTrailing) { if needs > 0 { NeedDot().padding(9) } } }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Agents")

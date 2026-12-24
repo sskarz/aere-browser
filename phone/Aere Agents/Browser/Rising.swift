@@ -8,11 +8,11 @@
 import Foundation
 import SwiftUI
 
-/// Over the page while something stands before it. A press on it goes back to the page.
+/// Over the page while something stands before it. A press on it goes back to the page, or from a search to the tabs when there is none.
 struct PageShade: View {
     let close: () -> Void
     var body: some View {
-        Button(action: close) { Color.black.opacity(0.28).contentShape(.rect) }.buttonStyle(.plain).ignoresSafeArea().accessibilityLabel("Back to the page")
+        Button(action: close) { Color.black.opacity(0.28).contentShape(.rect) }.buttonStyle(.plain).ignoresSafeArea().accessibilityLabel("Close")
     }
 }
 

@@ -11,15 +11,17 @@ has used it by hand yet, and real iCloud, a real iPhone and a real iPhone Duo ar
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`, `SideBar`) | The page on its Space's color. Below it: Back, the address, hand to an agent, Spaces and tabs. "…" has Share, Reload, Forward, Pin |
-| Spaces and tabs (`TabsScreen`) | Favorites, pinned tabs with their folders, Today, the Spaces, New Tab, and the way to the agents |
-| Search (`SearchScreen`) | The rows of the Mac's Command Bar, the best one right above the keyboard |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's letter on its Space's color, a red dot when an agent needs the person), the address, and "…" with Back, Forward, Reload, Share, Hand to an Agent, Copy Address, Pin. Reading down leaves only the site's name, turning around brings the bar back |
+| Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Last row: the Space (a press has all Spaces, History and Settings), the other Spaces, the agents, New Tab |
+| Search (`SearchScreen`) | Over the page: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | Hand to an agent (`HandScreen`) | Which project, and what it should do |
 | Your Spaces are already here (`JoinScreen`) | What is in the person's iCloud, before anything changes. Comes by itself the first time there is something |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
 
-On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page, and their button hides and shows them. On a Duo that is closed, or open on its side, Back, the agent, the
-tabs and "…" are beside the page where iOS puts them, and only the address is below it ([the rules](iphone-app.md#iphone-duo)).
+On an open iPhone Duo, and on a large iPhone on its side, the page has the whole screen too, and the tabs' button puts them beside it ([the rules](iphone-app.md#iphone-duo)).
+
+**As little around the page as possible** (asked for on 2026-12-23): no frame, no margin, no word that says what is plain to see, nothing that stands there for what is needed once
+a day. What is new goes into "…" or the Space's menu first, not into the bar.
 
 Not there yet: the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
 "Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, sites that ask for a name and password in a box of their own, extensions, an iPad layout.
@@ -40,7 +42,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   orders in those. A name and password in an address are taken out.
 - **Another app opens only after a press and a question** (`PhonePageRules.answer`), and after one no that site doesn't ask again. A link to
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
-- **The address at the bottom is the page's that is there**, never one that was only asked for (`TabPage.refresh`).
+- **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
+  reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
+- **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
 - **Only what Apple documents.** The Mac app uses WebKit calls the App Store doesn't take; nothing here may.
 - http pages are tried with https first (`preferredHTTPSNavigationPolicy`), and say "Not private" when that didn't work.
 

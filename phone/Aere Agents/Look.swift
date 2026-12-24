@@ -68,6 +68,16 @@ extension ButtonStyle where Self == InkButton {
     static var inkSmall: InkButton { InkButton(isWide: false) }
 }
 
+/// Only its word, and as much to press as any button.
+struct WordButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.bold().foregroundStyle(Color.ink).frame(minWidth: 44, minHeight: 44).contentShape(.rect).opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+extension ButtonStyle where Self == WordButton { static var word: WordButton { WordButton() } }
+
 // MARK: - The bar over a page
 
 enum Floating {
@@ -158,7 +168,7 @@ struct TitleLine<Trailing: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            trailing.bold().foregroundStyle(Color.ink).buttonStyle(.plain)
+            trailing.buttonStyle(.word)
         }
         .font(.subheadline)
         .padding(.horizontal, 20)

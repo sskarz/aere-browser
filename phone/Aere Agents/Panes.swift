@@ -28,7 +28,7 @@ struct Panes<Side: View, Main: View>: View {
                         .ignoresSafeArea(.keyboard, edges: .bottom)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                main.frame(maxWidth: .infinity, maxHeight: .infinity)
+                main.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.bend, showsSide ? nil : space.upright)
             }
         }
     }
@@ -40,6 +40,11 @@ private extension GeometryProxy {
         guard #available(iOS 27.1, *) else { return nil }
         return reservedRegions(kind: .division).map(\.frame).first { $0.height > $0.width && $0.minX > 0 }
     }
+}
+
+extension EnvironmentValues {
+    /// The bend, where one page runs across it.
+    @Entry var bend: CGRect?
 }
 
 extension View {

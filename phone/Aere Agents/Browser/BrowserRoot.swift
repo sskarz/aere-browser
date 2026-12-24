@@ -94,7 +94,7 @@ private struct BrowserPanes: View {
         Panes(showsSide: model.isBesideTabs) { TabsScreen() } main: {
             ZStack {
                 PageScreen().accessibilityHidden(isCovered)
-                if isCovered, model.page != nil { PageShade { model.leaveSearch() }.transition(.opacity) }
+                if model.screen == .search || (isCovered && model.page != nil) { PageShade { model.leaveSearch() }.transition(.opacity) }
                 if model.isOnTabs { TabsPanel().transition(.move(edge: .bottom)) }
                 if model.screen == .search { SearchScreen().transition(.move(edge: .bottom)) }
             }

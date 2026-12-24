@@ -28,8 +28,8 @@ struct ProjectScreen: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 TitleLine(title: found.name, place: tab == .threads ? "threads" : link.name) {
                     if tab == .chat, let lead = found.coordinator?.id { StopButton(link: link, chat: lead) }
-                    if tab == .threads { Button("Chat") { tab = .chat }.frame(minHeight: 44) } else if !found.threads.isEmpty {
-                        Button(found.threads.count == 1 ? "1 Thread" : "\(found.threads.count) Threads") { tab = .threads }.frame(minHeight: 44)
+                    if tab == .threads { Button("Chat") { tab = .chat } } else if !found.threads.isEmpty {
+                        Button(found.threads.count == 1 ? "1 Thread" : "\(found.threads.count) Threads") { tab = .threads }
                     }
                 }
             }

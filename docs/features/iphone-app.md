@@ -23,15 +23,15 @@ until the app is on TestFlight. Alerts are written, but have never reached a rea
 ## iPhone Duo
 
 An iPhone Duo shows one page at a time while it is closed. Open, the list of Macs stands beside the project or chat, and the browser's tabs
-beside the web page (`Panes`). The rules, for every new page too:
+beside the web page when the person asks for them (`Panes`). The rules, for every new page too:
 
 - **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
   side gets the same two panes.
 - **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
   list for both. A view that exists only in one of the two forgets what was written in it.
-- **Closed, and open on its side, iOS puts an app's buttons one below the other beside the page** (`barEdge`, from `toolbarVerticalEdge`).
-  Only `.toolbar` items with a title and a symbol go there; words stay above the page. A bar of our own has to make room for them, as `PageBar`
-  and `TabsScreen` do for `SideBar`. Left and right margins differ then, so never double one of them.
+- **No strip of buttons beside the page.** Closed, and open on its side, iOS would put an app's buttons one below the other there, which costs the page a sixth of its width.
+  `withoutSideBar` turns that off for the browser and the agents, on each page of a `NavigationStack` too, since iOS asks the topmost. Everything to press is in a `FloatingBar` (Look.swift).
+  Sheets keep iOS's own way.
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
   menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
 - **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.

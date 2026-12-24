@@ -15,6 +15,7 @@ import WebKit
 
 struct PageScreen: View {
     @Environment(BrowserModel.self) private var model
+    @Environment(\.bend) private var bend
 
     var body: some View {
         GeometryReader { space in
@@ -27,6 +28,8 @@ struct PageScreen: View {
                     if let page = model.page { PageBar(page: page) }
                 }
                 .padding(.bottom, room.belowBar - space.safeAreaInsets.bottom)
+                // The page may run across the bend of a half open phone, but nothing to press stands in it.
+                .padding(.leading, bend?.maxX ?? 0)
                 .motion(value: model.note)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,7 +45,7 @@ private struct PageRoom {
     var belowBar: CGFloat { Floating.below(safe.bottom) }
 
     func insets(isReading: Bool, isMirrored: Bool) -> UIEdgeInsets {
-        UIEdgeInsets(top: safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: isReading ? PageName.height + 12 : belowBar + Floating.height + 8,
+        UIEdgeInsets(top: safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: belowBar + (isReading ? PageName.height + 4 : Floating.height + 8),
                      right: isMirrored ? safe.leading : safe.trailing)
     }
 }
@@ -91,17 +94,29 @@ private struct WebHolder: UIViewRepresentable {
     let least: UIEdgeInsets
     let most: UIEdgeInsets
 
-    func makeUIView(context: Context) -> UIView { UIView() }
+    func makeUIView(context: Context) -> WebRoom { WebRoom() }
 
-    func updateUIView(_ holder: UIView, context: Context) {
+    func updateUIView(_ room: WebRoom, context: Context) {
         let web = page.web
-        if web.superview !== holder {
-            holder.subviews.forEach { $0.removeFromSuperview() }
-            web.frame = holder.bounds
-            web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            holder.addSubview(web)
+        if web.superview !== room {
+            room.subviews.forEach { $0.removeFromSuperview() }
+            room.addSubview(web)
         }
-        page.keepClear(insets, least: least, most: most)
+        room.arrange = { [page, insets, least, most] in
+            guard page.web.superview === $0 else { return }
+            page.web.frame = $0.bounds
+            page.keepClear(insets, least: least, most: most)
+        }
+        room.setNeedsLayout()
+    }
+}
+
+/// Only once it has its size: WebKit ends the app when more is kept clear than there is.
+private final class WebRoom: UIView {
+    var arrange: (WebRoom) -> Void = { _ in }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        arrange(self)
     }
 }
 
@@ -261,9 +276,10 @@ private struct PageName: View {
     var body: some View {
         PageAddress(page: page).font(.caption.bold()).padding(.horizontal, 12).frame(minHeight: Self.height).floating()
             .padding(.horizontal, 14)
-            // As easy to press as any button.
-            .padding(.top, 20)
+            // As easy to press as any button. The room for that is below it: above it is the page.
+            .padding(.bottom, 20)
             .contentShape(.rect)
+            .padding(.bottom, -20)
     }
 }
 

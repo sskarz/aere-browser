@@ -52,6 +52,8 @@ final class TabPage: NSObject {
 
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
+    /// Below the page's end with the whole bar there. The same while the person reads: an end that moved with the bar would move the bar again.
+    @ObservationIgnored private var belowEnd: CGFloat = 0
     /// WebKit's own swipe goes back inside the page. This one goes on to the page that opened it.
     @ObservationIgnored private let edge = UIScreenEdgePanGestureRecognizer()
     /// A page was asked for and hasn't answered yet: until then the old one is on screen.
@@ -99,6 +101,7 @@ final class TabPage: NSObject {
         edge.edges = web.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
         edge.addTarget(self, action: #selector(swiped))
         web.addGestureRecognizer(edge)
+        web.scrollView.panGestureRecognizer.require(toFail: edge)
         watch(\.url)
         watch(\.title)
         watch(\.isLoading)
@@ -142,13 +145,15 @@ final class TabPage: NSObject {
     /// name only and with the whole bar, for pages that ask how high the screen is at least (`svh`) and at most (`lvh`).
     func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets) {
         let scroll = web.scrollView
-        guard web.obscuredContentInsets != insets else { return }
-        let isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top
+        guard web.obscuredContentInsets != insets, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
+        let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top, isAtSide = scroll.contentOffset.x <= -old.left
+        belowEnd = most.bottom
         web.setMinimumViewportInset(least, maximumViewportInset: most)
         web.obscuredContentInsets = insets
         scroll.contentInset = insets
         scroll.verticalScrollIndicatorInsets = insets
-        if isAtTop { scroll.contentOffset.y = -insets.top }
+        if isAtTop, old.top != insets.top { scroll.contentOffset.y = -insets.top }
+        if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
     }
 
     func stopReading() {
@@ -288,7 +293,7 @@ extension TabPage: UIScrollViewDelegate {
         // Who can't see the page finds the bar where it always is.
         guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
         let inset = scroll.contentInset
-        reading.moved(to: scroll.contentOffset.y + inset.top, end: scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height, isTouched: scroll.isTracking || scroll.isDecelerating)
+        reading.moved(to: scroll.contentOffset.y + inset.top, end: scroll.contentSize.height + inset.top + belowEnd - scroll.bounds.height, isTouched: scroll.isTracking || scroll.isDecelerating)
         if isReading != reading.isReading { isReading = reading.isReading }
     }
 }
@@ -332,14 +337,14 @@ extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         isOnItsWay = true
         problem = nil
+        // The bar has the line that says something is coming, and where the person is now has to be plain to see.
+        stopReading()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         isOnItsWay = false
         failed = nil
         problem = nil
-        // Another page: where the person is now has to be plain to see.
-        stopReading()
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()
