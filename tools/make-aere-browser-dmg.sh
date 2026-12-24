@@ -275,5 +275,5 @@ hdiutil verify "$DMG" >/dev/null && echo "hdiutil verify: OK"
 
 echo "==> Done: $DMG (version $VERSION, build $BUILD, $(du -h "$DMG" | cut -f1))"
 if [[ -z "$SYNC_PROFILE" ]]; then
-  echo "    NO SYNC in this release (AERE_SYNC_PROFILE isn't set). If the last one had Sync, it goes away for everyone who updates."
+  echo "    NO SYNC in this release (no profile in AERE_SYNC_PROFILE). If the last one had Sync, it goes away for everyone who updates."
 fi
