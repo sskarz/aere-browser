@@ -550,6 +550,26 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.composer.string, "and the hotel", "what was typed for it meanwhile goes with it")
         XCTAssertEqual(pane.composerCard.frame.minX, box.minX, accuracy: 0.5)
         XCTAssertEqual(pane.composerCard.frame.maxY, box.maxY, accuracy: 0.5)
+        XCTAssertTrue(window.firstResponder === pane.composer, "and typing goes on in it")
+    }
+
+    /// The person went on typing somewhere else before the agents were known: the chat opens, the keyboard stays there.
+    func testAChatOnItsWayLeavesTheKeyboardWhereItWentMeanwhile() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let (row, sessionID) = try await savedChatAfterARelaunch(rig, controller, window, "Plan my trip")
+        let panes = controller.agentPaneController
+        controller.openSidebarChat(row)
+        XCTAssertNotNil(panes.chatOnItsWay)
+        let elsewhere = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        try XCTUnwrap(window.contentView).addSubview(elsewhere)
+        defer { elsewhere.removeFromSuperview() }
+        XCTAssertTrue(window.makeFirstResponder(elsewhere))
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.agentSessionID, sessionID)
+        XCTAssertTrue(window.firstResponder === elsewhere)
     }
 
     /// Something else picked meanwhile goes first, and an agent that turns out not to be set up is said, not dropped.

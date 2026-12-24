@@ -48,7 +48,8 @@ A new thing that opens, closes or switches uses `InkSettle` too, with the feel o
   in memory only, one pixel a point, JPEG (0.1-0.2 MB), the newest 24, none under memory pressure. Selected again, that picture
   is there at once and fades off the page when WebKit has painted it. It takes the clicks meanwhile, and stays 10 s at most.
   Without one (a relaunch, a tab unloaded for memory) the old page stays up to 0.5 s as before, then the card is plain and the
-  page fades in. The pictures go with their tab, with Clear Browsing Data and Forget This Site, and when the page loads again.
+  page fades in. The pictures go with their tab, with Clear Browsing Data and Forget This Site, and when the page loads again
+  (a tab left before its page was there keeps its picture until the page has been seen, if the address is still the same).
   Switched away from before the page is there, the picture leaves with it (the page under it is blank). It goes at once when the
   load is stopped or the page has something to say (an error, a prompt).
 - **A saved chat clicked before the agents are known** (just after a launch): its page is up at once, with its name and an empty
