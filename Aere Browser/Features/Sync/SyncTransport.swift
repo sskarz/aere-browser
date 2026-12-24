@@ -83,6 +83,9 @@ protocol SyncTransportOwner: AnyObject {
 }
 
 extension SyncTransportOwner {
+    /// An iPhone never takes a turn: it joins only what a Mac has put there.
+    func transportWillSend() {}
+
     /// All of iCloud was read and there are only `names`, but before that this Mac took `saved` for saved: the copy was deleted
     /// and another Mac made a new one. Its records can be the same things under other names, so this Mac has to join it
     /// (`SyncJoin`) and not go on.

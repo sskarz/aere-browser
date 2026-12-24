@@ -296,6 +296,8 @@ nonisolated struct SyncLedger: Sendable {
     /// iCloud has no such record any more (or never had): it is sent as a new one.
     mutating func forgetServer(name: String) {
         guard var record = records[name], record.server != nil || !record.needsUpload else { return }
+        // That it was another Mac's turn is only for that Mac to say.
+        if name == SyncTurn.name, record.payload[SyncTurn.mac] != clock.mac { return drop(record) }
         record.server = nil
         record.needsUpload = true
         put(record)

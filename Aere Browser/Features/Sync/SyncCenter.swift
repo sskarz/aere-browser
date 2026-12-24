@@ -762,7 +762,7 @@ extension SyncCenter: SyncTransportOwner {
 
     func transportMissing(_ names: [String]) {
         guard isOn else { return }
-        for name in names { if name == SyncTurn.name, !hasTurn { ledger.dropTurn() } else { ledger.forgetServer(name: name) } }
+        names.forEach { ledger.forgetServer(name: $0) }
         save()
         transport.changesAreWaiting()
     }
