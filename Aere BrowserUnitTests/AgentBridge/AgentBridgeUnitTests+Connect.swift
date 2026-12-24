@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import Darwin
 import Foundation
 import XCTest
@@ -36,9 +37,9 @@ extension AgentBridgeUnitTests {
         String(decoding: try Data(contentsOf: home.appendingPathComponent(relative)), as: UTF8.self)
     }
 
-    /// (#1660) The text with every Connect key replaced by `KEY` (keys are random).
+    /// (#1660) The text with every Connect key's place (`file:<path>`, 2026-12-24) replaced by `KEY`.
     func connectMasked(_ text: String) -> String {
-        text.replacingOccurrences(of: "aere_[A-Za-z0-9_-]{20,100}", with: "KEY", options: .regularExpression)
+        text.replacingOccurrences(of: "file:/[^\"'\n]*?/Agents/keys/[A-Za-z]+-(mcp|cli)", with: "KEY", options: .regularExpression)
     }
 
     /// The Connect keys in a text.
@@ -379,8 +380,9 @@ extension AgentBridgeUnitTests {
         let preview = try await connector.preview(.claudeCode)
         XCTAssertNil(preview.filePath)
         XCTAssertEqual(preview.command?.dropFirst().map { $0 },
-                       ["mcp", "add", "--scope", "user", "aere", "-e", "AERE_CLIENT_TOKEN=\(AgentConnector.keyPlaceholder)", "--", helper, "mcp"],
-                       "the preview shows where the key goes, never a key")
+                       ["mcp", "add", "--scope", "user", "aere", "-e",
+                        "AERE_CLIENT_TOKEN=file:\(connector.keyFile(for: .claudeCode, via: "mcp").path)", "--", helper, "mcp"],
+                       "Claude Code is told where the key is, never the key")
         XCTAssertTrue(preview.command?.first?.hasSuffix("/fakebin/claude") ?? false)
         XCTAssertTrue(preview.changeText.contains("'\(helper)'"), "shell-quoted for display: \(preview.changeText)")
         XCTAssertFalse(preview.isAlreadyConnected)
@@ -389,7 +391,9 @@ extension AgentBridgeUnitTests {
         try await connector.apply(preview)
         let argv = try connectRead(home, "argv.log")
         XCTAssertEqual(connectMasked(argv), "mcp add --scope user aere -e AERE_CLIENT_TOKEN=KEY -- \(helper) mcp\n")
-        let firstKey = try XCTUnwrap(connectKeys(argv).first)
+        XCTAssertEqual(connectKeys(argv), [])
+        let file = AgentKeyFile.value(for: connector.keyFile(for: .claudeCode, via: "mcp"))
+        let firstKey = try XCTUnwrap(AgentKeyFile.key(from: file))
         XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: firstKey), "the key Claude Code got is known to Aere")
         let status = await connector.targets().first { $0.target == .claudeCode }
         XCTAssertTrue(status?.isConnected ?? false)
@@ -405,10 +409,8 @@ extension AgentBridgeUnitTests {
         try await moved.apply(second)
         XCTAssertEqual(connectMasked(try connectRead(home, "argv.log")).split(separator: "\n").map(String.init).dropFirst(),
                        ["mcp remove --scope user aere", "mcp add --scope user aere -e AERE_CLIENT_TOKEN=KEY -- /new/aere mcp"])
-        let keys = connectKeys(try connectRead(home, "argv.log"))
-        XCTAssertEqual(keys.count, 2)
-        XCTAssertNotEqual(keys[0], keys[1], "connecting again gives a new key")
-        XCTAssertNil(AgentClientTokens.shared.entry(forToken: keys[0]), "and the old one stops working")
+        XCTAssertNotEqual(AgentKeyFile.key(from: file), firstKey, "connecting again gives a new key")
+        XCTAssertNil(AgentClientTokens.shared.entry(forToken: firstKey), "and the old one stops working")
         let movedAgain = try await moved.preview(.claudeCode)
         XCTAssertTrue(movedAgain.isAlreadyConnected)
     }
@@ -523,7 +525,8 @@ extension AgentBridgeUnitTests {
             let script = try String(contentsOf: wrapper, encoding: .utf8)
             XCTAssertTrue(script.hasPrefix("#!/bin/sh\n"))
             XCTAssertTrue(connectMasked(script).contains("AERE_CLIENT_TOKEN='KEY' exec '\(Self.connectHelper)' \"$@\""), script)
-            let key = try XCTUnwrap(connectKeys(script).first)
+            XCTAssertEqual(connectKeys(script), [])
+            let key = try XCTUnwrap(AgentConnectSkill.token(inWrapper: script).flatMap(AgentKeyFile.key(from:)))
             XCTAssertEqual(AgentClientTokens.shared.entry(forToken: key)?.name, "\(target.displayName) (aere command line)")
         }
         // Rewriting replaces only Aere's own file; a neighbour in the same skills folder stays.

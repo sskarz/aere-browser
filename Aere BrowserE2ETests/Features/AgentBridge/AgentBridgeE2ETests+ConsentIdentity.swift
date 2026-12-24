@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import AppKit
 import Foundation
 import XCTest
@@ -54,6 +55,38 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(consent.shownCount, 2, "no card for the key remembered as Always")
         XCTAssertEqual(AgentBridgeServer.shared.helloClientIDs.last ?? nil, real.clientID)
         XCTAssertEqual(AgentMCPServer.liveServers.compactMap { $0.session?.agent.displayName }, ["Claude Code"])
+    }
+
+    /// (2026-12-24) An agent's settings only say where its key is: the helper reads it there, for its tools and its command
+    /// line. A file that is gone, or holds something else, is no key: the person is asked.
+    func testAKeyInAFileIsTheAgentsKey() async throws {
+        try await startAgents()
+        let real = useAgentKey(name: "Claude Code", always: true)
+        let file = tempHome.appendingPathComponent("Aere's keys/claudeCode-mcp")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((XCTUnwrap(agentToken) + "\n").utf8).write(to: file)
+        let env = environment([AgentClientTokens.environmentName: AgentKeyFile.value(for: file)])
+
+        let client = try mcpClient(env: env)
+        _ = await client.initialize(name: "Anything")
+        let tabs = await client.call("tabs")
+        XCTAssertEqual(tabs?.isToolError, false)
+        XCTAssertEqual(AgentBridgeServer.shared.helloClientIDs.last ?? nil, real.clientID)
+        let line = try await runCLI(["tabs"], env: env)
+        XCTAssertEqual(line.code, 0, line.stderr)
+        XCTAssertEqual(consent.shownCount, 0, "no card for the key remembered as Always")
+
+        try Data("something else".utf8).write(to: file)
+        for _ in 0..<2 {
+            let stranger = try mcpClient(env: env)
+            stranger.send("initialize", ["protocolVersion": "2025-06-18", "capabilities": [:] as [String: Any],
+                                         "clientInfo": ["name": "Claude Code", "version": "1"]])
+            let card = try await waitForConsentCard()
+            XCTAssertFalse(card.isVerified)
+            XCTAssertNil(AgentBridgeServer.shared.helloClientIDs.last ?? nil, "nothing was sent as a key")
+            try await pressConsent("aere.agentConsent.deny")
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// #1660 migration: name-keyed "Always" answers from before keys existed are dropped when the bridge starts, so

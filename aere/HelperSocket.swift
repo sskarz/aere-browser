@@ -18,11 +18,12 @@ nonisolated enum HelperEnvironment {
     /// The agent's Connect key (`AERE_CLIENT_TOKEN`), taken by `takeClientToken()` at start.
     nonisolated(unsafe) private(set) static var clientToken: String?
 
-    /// Reads `AERE_CLIENT_TOKEN` and removes it from this process's environment (a launcher or anything else this
-    /// helper starts never sees it). Never printed.
+    /// Reads `AERE_CLIENT_TOKEN` (the key, or "file:" and where it is, `AgentKeyFile`) and removes it from this process's
+    /// environment (a launcher or anything else this helper starts never sees it). Never printed. A key file that can't be
+    /// read is no key: Aere then asks the person.
     static func takeClientToken() {
         if let value = getenv("AERE_CLIENT_TOKEN") {
-            let token = String(cString: value)
+            let token = AgentKeyFile.key(from: String(cString: value)) ?? ""
             clientToken = token.isEmpty ? nil : String(token.prefix(200))
         }
         unsetenv("AERE_CLIENT_TOKEN")

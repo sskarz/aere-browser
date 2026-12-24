@@ -85,7 +85,8 @@ tools/playtest/space stop                 # throws the virtual Mac away
   threads never share or wipe each other's data), real network, real agents (read-only: a copy in /tmp never writes
   `~/.claude.json`, skills or other agent settings, PR 101). Downloads go to the session folder, not `~/Downloads`.
   Wiped on `start` and `stop`, except Keychain items (saved passwords, agent keys) under the copy's own bundle id:
-  don't save real secrets in a play-test.
+  don't save real secrets in a play-test. To check that agents' settings are unchanged, compare checksums (`shasum`); never print
+  or `diff` them, they can hold keys (#2401).
 - **--test**: a `--ui-testing` session (storage in `/tmp/aere-uitest-playtest-<checkout>/`, fakes, fixture hooks;
   pass `-- --seed-fixture=…` and other launch switches after `--`).
 - `--keep` / `pt restart`: keep the data across a quit and relaunch (session restore, settings that must stick).

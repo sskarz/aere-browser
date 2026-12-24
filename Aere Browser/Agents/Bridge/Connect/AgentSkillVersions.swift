@@ -64,10 +64,10 @@ nonisolated enum AgentSkillVersions {
 
     /// Whether `text` is the `aere` command Aere puts beside its skill, with any key and any helper.
     static func isShippedCommand(_ text: String) -> Bool {
-        guard let key = text.range(of: "AERE_CLIENT_TOKEN='"), let run = text.range(of: "' exec '", range: key.upperBound..<text.endIndex),
+        guard let token = AgentConnectSkill.token(inWrapper: text), let run = text.range(of: "' exec '"),
               let end = text.range(of: "' \"$@\"", range: run.upperBound..<text.endIndex) else { return false }
         let helper = text[run.upperBound..<end.lowerBound].replacingOccurrences(of: "'\\''", with: "'")
-        return text == AgentConnectSkill.wrapper(helperPath: helper, token: String(text[key.upperBound..<run.lowerBound]))
+        return text == AgentConnectSkill.wrapper(helperPath: helper, token: token)
     }
 
     /// "run `/Users/…/.agents/skills/aere/aere` (quote the path": the path is another one in every home folder.

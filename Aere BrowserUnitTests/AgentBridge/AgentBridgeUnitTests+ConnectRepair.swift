@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import Foundation
 import XCTest
 
@@ -313,7 +314,7 @@ extension AgentBridgeUnitTests {
         XCTAssertTrue(outcome.repaired.contains(.codex))
         XCTAssertNil(AgentClientTokens.shared.entry(forToken: old), "The replaced key no longer works")
         let now = try XCTUnwrap(repairRead(home, ".codex/config.toml"))
-        let newKey = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(now))?.token)
+        let newKey = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(now))?.token.flatMap(AgentKeyFile.key(from:)))
         XCTAssertNotEqual(newKey, old)
         XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: newKey), "The new key is registered")
         let backup = try XCTUnwrap(repairRead(home, ".codex/config.toml.aere-backup"), "The first change keeps a backup")

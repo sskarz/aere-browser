@@ -3,20 +3,21 @@
 //  Aere Browser
 //
 //  (M18 review round 2026-12-11, #1660) Who an outside agent is, in a form it can't choose: Settings ▸ Agents ▸
-//  Connect writes a random key (32 bytes from `SecRandomCopyBytes`, `aere_<base64url>`) into the agent's MCP entry
-//  (`env.AERE_CLIENT_TOKEN`) or into the command-line wrapper next to its skill; the `aere` helper sends it in its
-//  hello. Aere keeps only the key's SHA-256 (`agent:<hex>` = the client id) with the name Connect gave it, in the
+//  Connect makes a random key (32 bytes from `SecRandomCopyBytes`, `aere_<base64url>`) and writes it into a file of its
+//  own in Aere's folder; the agent's MCP entry (`env.AERE_CLIENT_TOKEN`) and the command-line wrapper next to its skill
+//  only say where that file is (`AgentKeyFile`, 2026-12-24); the `aere` helper reads it and sends the key in its hello. Aere keeps only the key's SHA-256 (`agent:<hex>` = the client id) with the name Connect gave it, in the
 //  launch's defaults suite (`aere.agents.bridge.clientTokens`), never the key itself. A client with a known key is
 //  "verified": its name comes from here, and "Always" on the consent card is stored under its client id. A client
 //  without one (or with an unknown one) is unverified: it names itself, sees the card every time and can't be
 //  answered "Always".
 //
 //  Connecting the same agent again (same target, same way in) makes a new key and drops the old one with its
-//  "Always" answer. Same-user programs can read the agent's config file and so the key; the key separates agents that
+//  "Always" answer. Same-user programs can read the key's file; the key separates agents that
 //  were set up from programs that only claim a name, not the user's own programs from each other (the store is
 //  writable by them too, docs/features/m18-agent-bridge.md).
 //
 
+import AereAgentKit
 import CryptoKit
 import Foundation
 import Security
@@ -71,6 +72,12 @@ final class AgentClientTokens {
         clientIDPrefix + SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The client id of what an agent's settings hold: a key, or where one is (`AgentKeyFile`). Only for text from those
+    /// settings: what a client sends must be the key itself.
+    nonisolated static func clientID(inSettings value: String) -> String? {
+        AgentKeyFile.key(from: value).map(clientID(forToken:))
+    }
+
     /// True for `agent:` + 64 lower-case hex characters (the only client ids "Always" may be stored under).
     nonisolated static func isTokenClientID(_ id: String) -> Bool {
         guard id.hasPrefix(clientIDPrefix) else { return false }
@@ -95,6 +102,12 @@ final class AgentClientTokens {
         return entries.first { $0.clientID == id }
     }
 
+    /// The entry behind what an agent's settings hold (`clientID(inSettings:)`), or nil.
+    func entry(inSettings value: String?) -> Entry? {
+        guard let id = value.flatMap(Self.clientID(inSettings:)) else { return nil }
+        return entries.first { $0.clientID == id }
+    }
+
     /// Client ids of the live keys of `target` (one per way in), for "is it connected" checks off the main actor.
     func clientIDs(target: String, via: String) -> Set<String> {
         Set(entries.filter { $0.target == target && $0.via == via }.map(\.clientID))
@@ -102,16 +115,24 @@ final class AgentClientTokens {
 
     /// Remembers `token` for `target` / `via` under `name`. The previous key of the same target and way in is dropped
     /// with its "Always" answer (reconnecting rotates the key). Call only after the key was written where the agent
-    /// reads it.
+    /// reads it. `file`: where the key is kept, deleted with it. `keepsAlways`: Aere only moved the agent from a key in its
+    /// settings to one in a file, so an "Always" of the old key goes over to the new one.
     @discardableResult
-    func register(token: String, name: String, target: String, via: String) -> Entry {
+    func register(token: String, name: String, target: String, via: String, file: URL? = nil, keepsAlways: Bool = false) -> Entry {
         var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
         let replaced = raw.filter { ($0.value["target"] as? String) == target && ($0.value["via"] as? String ?? "mcp") == via }.map(\.key)
-        for id in replaced { raw[id] = nil }
+        let hadAlways = replaced.contains { AgentBridgeConsent.shared.allowedClients[$0] != nil }
+        for old in replaced {
+            Self.deleteFile(of: old, raw[old])
+            raw[old] = nil
+        }
         let id = Self.clientID(forToken: token)
-        raw[id] = ["name": name, "target": target, "via": via, "created": Date().timeIntervalSince1970]
+        var stored: [String: Any] = ["name": name, "target": target, "via": via, "created": Date().timeIntervalSince1970]
+        if let file { stored["file"] = file.path }
+        raw[id] = stored
         defaults.set(raw, forKey: Self.storeKey)
         for old in replaced where old != id { AgentBridgeConsent.shared.forget(clientID: old) }
+        if keepsAlways, hadAlways { AgentBridgeConsent.shared.remember(clientID: id, displayName: name) }
         Self.endConnections(of: Set(replaced).subtracting([id]))
         return Entry(clientID: id, name: name, target: target, via: via)
     }
@@ -119,10 +140,18 @@ final class AgentClientTokens {
     /// Drops a key (its agent becomes unverified) and its "Always" answer.
     func revoke(clientID: String) {
         var raw = defaults.dictionary(forKey: Self.storeKey) as? [String: [String: Any]] ?? [:]
-        guard raw.removeValue(forKey: clientID) != nil else { return }
+        guard let dropped = raw.removeValue(forKey: clientID) else { return }
+        Self.deleteFile(of: clientID, dropped)
         defaults.set(raw, forKey: Self.storeKey)
         AgentBridgeConsent.shared.forget(clientID: clientID)
         Self.endConnections(of: [clientID])
+    }
+
+    /// Deletes the file a dropped key was kept in, unless it holds a newer one by now.
+    private static func deleteFile(of clientID: String, _ stored: [String: Any]?) {
+        guard let path = stored?["file"] as? String else { return }
+        let file = URL(fileURLWithPath: path)
+        if Self.clientID(inSettings: AgentKeyFile.value(for: file)) == clientID { try? FileManager.default.removeItem(at: file) }
     }
 
     /// (Agents redesign PR 1) Targets Aere no longer connects. Their keys had no row left to disconnect them, so they
