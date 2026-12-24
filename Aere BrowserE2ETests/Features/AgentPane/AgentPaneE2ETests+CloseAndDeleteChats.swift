@@ -508,6 +508,8 @@ extension AgentPaneE2ETests {
         rig.launcher.historyByKind[.claude] = []
         plainAgentsSide(controller)
         let (_, sessionID) = try await talkedInChat(controller, window, text)
+        // Its agent sends the conversation when it is opened again: a chat with nothing in it shows the new chat box.
+        rig.launcher.replay[sessionID] = [(user: text, agent: "Here is a plan.")]
         let panes = controller.agentPaneController
         panes.close(animated: false)
         panes.forgetChoicesForTests()
