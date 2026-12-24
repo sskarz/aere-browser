@@ -10,6 +10,7 @@
 //    `aere.settings.agents.panePermission`           (2026-12-11) "New chats start in": the permission mode for every
 //                                                    agent (`AgentPanePermissionDefault`, Auto by default), matched to
 //                                                    each agent's own modes; items `.panePermission.<mode>`
+//    `aere.settings.agents.projectAnswers`           (2026-12-24) "Answer your other projects" (`ProjectAnswers`, off)
 //    `aere.settings.agents.runLimit`                 (Project Spaces, step 1) "Agents working at once": Automatic (by
 //                                                    this Mac's memory) or 1–8 (`AgentRunSlots`); items
 //                                                    `.runLimit.auto`, `.runLimit.<n>`. (Agents redesign PR 1) Its own
@@ -29,6 +30,8 @@ final class AgentsPaneSection: AgentsRowsSection {
     static let kinds: [AgentPaneAgentKind] = AgentPaneAgentKind.allCases
     let permissionPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.panePermission", title: "Auto", label: "New chats start in")
     let permissionNote = SettingsText.note("")
+    private(set) var answersToggle: ScribbleToggle!
+    let answersNote = SettingsText.note(ProjectAnswers.note)
 
     static func name(of kind: AgentPaneAgentKind) -> String { AereAgent(kind: kind).displayName }
 
@@ -37,13 +40,22 @@ final class AgentsPaneSection: AgentsRowsSection {
         ScribbleLabels.identify(shortcutLabel, "aere.settings.agents.paneShortcut")
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.paneNote")
         permissionPicker.menuProvider = { [weak self] in self?.permissionMenu() ?? NSMenu() }
+        answersToggle = ScribbleToggle(identifier: "aere.settings.agents.projectAnswers", label: ProjectAnswers.title,
+                                       target: self, action: #selector(answersToggled))
+        answersToggle.look = .onOff
+        ScribbleLabels.identify(answersNote, "aere.settings.agents.projectAnswersNote")
         setRows([SettingsRowView(rowID: "aere.settings.agents.paneShortcut", label: "Agent pane", notes: [noteLabel, shortcutLabel]),
                  SettingsRowView(rowID: "aere.settings.agents.panePermission", label: "New chats start in", notes: [permissionNote],
-                                 controls: [permissionPicker])])
+                                 controls: [permissionPicker]),
+                 SettingsRowView(rowID: "aere.settings.agents.projectAnswers", label: ProjectAnswers.title, notes: [answersNote],
+                                 controls: [answersToggle])])
         refresh()
     }
 
+    @objc private func answersToggled() { ProjectAnswers.isAllowed = answersToggle.isOn }
+
     override func refresh() {
+        answersToggle.isOn = ProjectAnswers.isAllowed
         let key = AereSettings.shared.shortcuts.display(for: .toggleAgentPane)
         shortcutLabel.stringValue = key.isEmpty ? "No shortcut (set one in Shortcuts)" : "Open or close it with \(key)"
         let mode = AgentPanePermissionDefault.current

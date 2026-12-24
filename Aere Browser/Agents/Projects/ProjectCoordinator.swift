@@ -912,7 +912,7 @@ enum ProjectCoordinator {
                 }
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
-                let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "From \($0): " }
+                let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \(AgentPaneChat.plainSource($0)) (an agent, not the person): " : "From \($0): " }
                 line = AgentAttentionCaption.singleLine((who ?? "The person: ") + entry.text, limit: 600)
             case "agent": line = AgentAttentionCaption.singleLine("You: " + entry.text, limit: 600)
             case "card":

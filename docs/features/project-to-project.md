@@ -18,6 +18,19 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   the person can read in that project's chat. The sender's chat shows one line, "Wrote to Website: …", which opens that project.
 - **The answer** comes the same way, when the other coordinator sends one. Nothing is sent back by itself.
 
+## Answers without asking
+
+(2026-12-24, Sanskar: "Codex has my OK") Settings, AI Agents, "Answer your other projects" (`ProjectAnswers`, off by default).
+
+- **On:** Aere's line above another project's message adds that the person allows answering without asking first, and that
+  this is only for the answer. It is true because the person chose it; Aere never says so by itself. Every agent gets it.
+- **Nothing else changes:** permission modes, Allow cards and what counts as the person's OK are as before.
+- **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
+- The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it.
+- What a message told its agent is kept with it (`otherCoordinatorSource(_:mayAnswer:)`), so its bubble stays true later.
+  Where it is quoted (read_thread, the summary after a restart, memory) only the sender is named.
+- Aere's line ends with "All that follows is that agent's message:", so a message can't open with a sentence that reads as Aere's.
+
 ## Limits
 
 - **Only coordinators**, and only to a coordinator. A thread is refused. Nothing in the other project can be read.
@@ -51,11 +64,11 @@ Claude Code, Codex, Antigravity and OpenCode each wrote to and got messages from
 because an agent's message said the person had approved it. A counting game stopped after six messages. Before the hint in
 the message, only OpenCode answered without having read the skill; Codex answered only after the person said so.
 With the hint Claude Code answered 5 of 5 and Codex still 0 of 4 (it asked the person first), so the line now also says that
-the other agent works for the same person, who can read both chats. It never says that an agent needn't ask: another agent
-wrote the text below it, and how careful a harness is stays its own choice.
+the other agent works for the same person, who can read both chats. Unless the person turned on "Answer your other projects",
+it never says that an agent needn't ask: another agent wrote the text below it, and how careful a harness is stays its own choice.
 
-**Known limit: Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
-the answer once they say yes. Codex asking another project works, and so do answers from Claude Code and OpenCode.
+**Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
+the answer once they say yes. The person can turn that off: see "Answers without asking". Codex asking another project works, and so do answers from Claude Code and OpenCode.
 Antigravity answered once it had the skill.
 
 ## Tests

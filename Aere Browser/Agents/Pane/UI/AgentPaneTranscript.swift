@@ -165,7 +165,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
         }
         // (PR 97 review) A message from another agent (or Aere) isn't the person's: its own look and label.
         ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)",
-                                label: isForwarded ? message : entry.from.map { "From \($0)" } ?? message)
+                                label: isForwarded ? message : entry.from.map { "From \(AgentPaneChat.plainSource($0))" } ?? message)
         setAccessibilityValue(full)
         needsLayout = true
     }

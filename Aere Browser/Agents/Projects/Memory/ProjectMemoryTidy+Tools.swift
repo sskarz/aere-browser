@@ -96,7 +96,7 @@ extension ProjectMemoryTidy {
             switch entry.type {
             case "user":
                 let who = entry.from == nil ? "the person"
-                    : entry.from == AgentPaneChat.forwardedSource ? "the person (forwarded)" : entry.from ?? "an agent"
+                    : entry.from == AgentPaneChat.forwardedSource ? "the person (forwarded)" : entry.from.map(AgentPaneChat.plainSource) ?? "an agent"
                 return (who, entry.text)
             case "agent": return ("the agent", entry.text)
             default: return nil

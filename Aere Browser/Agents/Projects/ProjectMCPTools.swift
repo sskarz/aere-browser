@@ -800,7 +800,7 @@ enum ProjectMCPTools {
         guard let from else { return "The person: " }
         // (2026-12-17) The person's own words, forwarded word for word by the coordinator.
         if from == AgentPaneChat.forwardedSource { return "The person (their message from the coordinator chat, forwarded): " }
-        return AgentPaneChat.isAgentSource(from) ? "From \(from) (an agent, not the person): " : "From \(from): "
+        return AgentPaneChat.isAgentSource(from) ? "From \(AgentPaneChat.plainSource(from)) (an agent, not the person): " : "From \(from): "
     }
 
     /// (Nightly security SEC-F2) The coordinator's note with a forwarded message, as read_thread shows it. Coordinator and
