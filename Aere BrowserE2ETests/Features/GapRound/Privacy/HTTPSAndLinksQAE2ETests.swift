@@ -376,23 +376,23 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
         try await scenario("⌘. during the attempt: the tab stops, no fallback, no error card, the host isn't remembered") {
             resetUpgradeState()
             HTTPSUpgradePolicy.setTestFallbackTimeout(1.0)
-            let hang = RawTCPFixture(mode: .hang)
-            try hang.start()
-            raws.append(hang)
-            upgrade(to: hang.port)
             let httpRequestsBefore = fixtureServer.requestCount(matchingPath: "/qa/article")
             // When to stop: as soon as the https load is asked for, once the server has a connection (WebKit connects before
             // the load starts, so this is mostly in between, where it loses a stop), and once the load has started.
             enum Moment { case attempt, connection, start }
             var stopped: [(moment: String, tab: WebKitTab)] = []
             for (index, moment) in [Moment.connection, .attempt, .connection, .connection, .connection, .start].enumerated() {
-                let connections = hang.acceptedConnections
+                // A server for each: a stopped tab's connection may still open, and the next tab would use it.
+                let hang = RawTCPFixture(mode: .hang)
+                try hang.start()
+                raws.append(hang)
+                upgrade(to: hang.port)
                 let tab = try await typeAddress("\(http)/qa/article?id=\(330 + index)\(index == 3 ? "#part" : "")", newTab: true, in: browser)
                 let isThere = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) {
                     guard self.navigation(of: tab).upgradeAttempts == 1 else { return false }
                     return switch moment {
                     case .attempt: true
-                    case .connection: hang.acceptedConnections > connections
+                    case .connection: hang.acceptedConnections > 0
                     case .start: self.navigation(of: tab).events.last == "start"
                     }
                 }
