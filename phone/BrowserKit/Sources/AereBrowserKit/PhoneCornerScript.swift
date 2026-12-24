@@ -26,7 +26,7 @@ public enum PhoneCornerScript {
       const app = window.webkit?.messageHandlers?.aereCorner;
       if (!app || typeof window.aereCorner?.start === "function") return;
       const pressable = "a, button, input, select, textarea, summary, label, [role=button], [role=link], [role=menuitem], [role=tab], [onclick]";
-      let corner = null, isFree = true, told = "", shade = null, stood = ["", ""], isDrawn = false, waiting = null, tries = 0, retried = 0, timer = 0, due = 0;
+      let corner = null, isFree = true, told = "", shade = null, stood = ["", ""], isDrawn = false, waiting = null, tries = 0, retried = 0, timer = 0, due = 0, next = 0;
       /** Element to the style it had: what was changed can be put back. */
       let changed = new Map();
 
@@ -324,19 +324,19 @@ public enum PhoneCornerScript {
       }
       /** With single buttons moved where a row can't make room, or else without that: a full row starts below the corner then. */
       function makeRoom(area) {
-        if (arrange(area, true)) return true;
+        const began = performance.now();
+        if (arrange(area, true, began + 200)) return true;
         undoAll();
-        return arrange(area, false);
+        return arrange(area, false, began + 300);
       }
-      function arrange(area, mayShift) {
+      function arrange(area, mayShift, end) {
         // Moved before, and the page has moved it again.
         for (const [element, before] of [...changed]) if ("translate" in before && isIn(element.getBoundingClientRect(), area)) undo(element);
         const tried = new Map(), ways = [], ends = new Map();
         let before = null;
         // What reaches farthest into the corner comes first: the others follow it.
         const reach = element => { const box = element.getBoundingClientRect(); return corner.isLeft ? -box.left : box.right; };
-        const began = performance.now();
-        for (let pass = 0; pass < 24 && performance.now() - began < 250; pass++) {
+        for (let pass = 0; pass < 24 && performance.now() < end; pass++) {
           const left = things(area).sort((a, b) => reach(b) - reach(a));
           // All of it together, at last: moved well one by one, two things can still have met.
           if (!left.length) return before === null || crowding(document.documentElement, area) <= before;
@@ -419,27 +419,30 @@ public enum PhoneCornerScript {
         if (!corner || !document.body || (document.readyState === "loading" && !isDrawn)) return;
         // Somebody zoomed in: they have their own way to every corner.
         if (window.visualViewport && visualViewport.width < pageWidth() * 0.95) return;
-        const here = area();
+        // (It couldn't a moment ago, and more is still coming.)
+        if (document.readyState === "loading" && performance.now() < next) return lookIn(next - performance.now());
+        const here = area(), isAtTop = window.scrollY <= 2;
         if (isFree) {
-          // Something came later and pushed the rest down, or away: it is all looked at anew.
-          const now = places();
+          // Something came later and pushed the rest down, or away: it is all looked at anew. (Scrolled on, headers hide and come back by themselves.)
+          const now = isAtTop ? places() : stood;
           if (now[0] !== stood[0] && now[1] !== stood[1]) undoAll();
           if (!makeRoom(here)) {
             undoAll();
             // (Still loading: the next look can find more.)
-            if (document.readyState === "loading") { wake(); return; }
+            if (document.readyState === "loading") { next = performance.now() + 1000; wake(); return; }
             isFree = false;
           }
-          stood = places();
-        } else if (tries > 0 && performance.now() < 8000 && window.scrollY <= 2) {
+          if (isAtTop) stood = places();
+        } else if (tries > 0 && performance.now() < 8000 && isAtTop) {
           // It couldn't, but a page that is still being put together gets another row on top, and then it can.
           tries--;
-          if (makeRoom(here)) { isFree = true; stood = places(); } else undoAll();
+          // (An empty corner says nothing: the header may only be on its way.)
+          if (makeRoom(here) && changed.size) { isFree = true; stood = places(); } else undoAll();
         }
         wake();
         const middle = (here.left + here.right) / 2;
         // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
-        if (isFree) shade = color(middle, here.bottom / 2); else if (window.scrollY <= 2) shade = color(middle, here.slack);
+        if (isFree) shade = color(middle, here.bottom / 2); else if (isAtTop) shade = color(middle, here.slack);
         const news = { isFree, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
         if (text !== told) { told = text; tell(news); }
       }
@@ -458,6 +461,7 @@ public enum PhoneCornerScript {
         // (Found out before that it can't: only the color is asked for.)
         isFree = !value?.isKnown;
         told = "";
+        next = 0;
         look();
         wake();
       }
