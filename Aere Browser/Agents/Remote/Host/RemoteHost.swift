@@ -47,7 +47,7 @@ final class RemoteHost {
     static var coolDown: TimeInterval = 10
 
     /// How many handshakes that would end in a question may begin within `triesTime`, on direct lines. See `mayTry`.
-    static let maxTries = 10
+    static let maxTries = 5
     static var triesTime: TimeInterval = 300
 
     /// The device that is asking to be allowed.
@@ -224,7 +224,8 @@ final class RemoteHost {
 
     /// Before a new device on a direct line is told this Mac's random bytes. From then on it can work out the six digits, before it
     /// goes on and before the person sees anything. A machine in between could begin over and over, until they are the ones the other Mac
-    /// shows. So each beginning counts, whatever comes of it: ten in five minutes are one chance in 100,000. Only an Allow clears them.
+    /// shows, or begin with both Macs until two of its numbers are the same. So each beginning counts, whatever comes of it. Five in five
+    /// minutes on each Mac are 25 pairs: one chance in 40,000. Only an Allow clears them.
     func mayTry(_ device: String, on connection: RemoteHostConnection) -> Bool {
         guard connection.isDirect, known(device, on: connection) == nil else { return true }
         let now = ProcessInfo.processInfo.systemUptime

@@ -19,10 +19,10 @@ final class RemoteDirectCenter {
     static let shared = RemoteDirectCenter()
     /// `isLooking` changed, or whether this Mac can be found.
     static let didChange = Notification.Name("aere.remoteDirectCenter.didChange")
-    /// How many who haven't said who they are may be on a line at once. For one more, the one that is there longest goes: lines that say
-    /// nothing can't keep a Mac out that is known here.
-    static let maxStrangers = 16
-    /// What one of them may ask on its line, handshakes and words: Aere needs four. Each costs this Mac a signature.
+    /// How many who haven't said who they are may be on a line at once. For one more another goes, first the one that has kept silent
+    /// longest: whoever only opens lines doesn't keep a Mac out that is known here.
+    static let maxStrangers = 32
+    /// What one of them may ask on its line, handshakes and words: Aere needs three. Each costs this Mac a signature.
     static let maxStrangerAsks = 8
     static var strangerTime: TimeInterval = 20
     /// A line nobody uses is kept this long: the next use may follow at once.
@@ -179,7 +179,7 @@ final class RemoteDirectCenter {
     /// A line that came in. (Tests give their own socket.)
     func take(_ socket: any RemoteDirectSocket) -> RemoteDirectLine {
         let strangers = lines.filter { isStranger($0) && !isAskedAbout($0) }
-        if strangers.count >= Self.maxStrangers, let oldest = strangers.first { drop(oldest) }
+        if strangers.count >= Self.maxStrangers, let one = strangers.first(where: { $0.asks == 0 }) ?? strangers.first { drop(one) }
         let line = RemoteDirectLine(.listens, socket: socket)
         keep(line)
         // Whoever doesn't say who they are doesn't hold a place, unless the person is being asked about them.
@@ -192,18 +192,19 @@ final class RemoteDirectCenter {
         return line
     }
 
+    /// Who came in without saying who they are.
     private func isStranger(_ line: RemoteDirectLine) -> Bool { line.side == .listens && line.peer == nil }
     /// The person is looking at its number.
     private func isAskedAbout(_ line: RemoteDirectLine) -> Bool {
         hosts[ObjectIdentifier(line)].map { RemoteHost.shared.asking?.connection === $0 } ?? false
     }
 
-    /// False: a stranger asked too much, and is gone.
+    /// False: somebody unknown asked too much. One who came in is gone; on a line this Mac made it hears nothing more.
     private func mayAsk(_ line: RemoteDirectLine) -> Bool {
-        guard isStranger(line) else { return true }
+        guard line.peer == nil else { return true }
         line.asks += 1
         guard line.asks > Self.maxStrangerAsks else { return true }
-        drop(line)
+        if isStranger(line) { drop(line) } else { line.endAnswering() }
         return false
     }
 
@@ -279,11 +280,14 @@ final class RemoteDirectCenter {
         keep(line)
     }
 
+    /// What somebody unknown has begun on it keeps it only while the person is asked about them.
+    private func isIdle(_ line: RemoteDirectLine) -> Bool { line.peer == nil && !isAskedAbout(line) ? !line.isUsed : !line.isInUse }
+
     func letGoIfIdle(_ line: RemoteDirectLine) {
-        guard !line.isInUse else { return }
+        guard isIdle(line) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleTime) { [weak self, weak line] in
             MainActor.assumeIsolated {
-                guard let self, let line, !line.isInUse else { return }
+                guard let self, let line, self.isIdle(line) else { return }
                 self.drop(line)
             }
         }

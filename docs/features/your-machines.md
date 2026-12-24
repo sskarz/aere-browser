@@ -205,10 +205,10 @@ made.
 - **It says little to strangers.** Bonjour carries a short mark of the key, and the name and kind only while the page is open. A Mac that is known
   proves that it is there (`RemoteDirectWord.itsMe`) before this one says anything about itself. Only a Mac whose person pressed Connect is asked
   about (`.connects`): one that was removed here while it was off comes back by itself, and hears that it isn't known any more. Whoever doesn't say who they are is let go
-  after 20 seconds. There is room for sixteen, and for one more the longest silent one goes; each may ask eight things. Connections from this very Mac are refused: a chat's agent can't raise the question.
+  after 20 seconds. There is room for 32, and for one more another goes, a silent one first. Until it is known who they are, each may ask eight things. Connections from this very Mac are refused: a chat's agent can't raise the question.
 - **The digits can't be tried out.** The Mac that asks can work them out as soon as it has the other's random bytes, before anybody is asked. A
-  machine in between could begin again and again until they are the ones the first Mac shows. So every beginning by a Mac that isn't known
-  counts (`RemoteHost.mayTry`): ten in five minutes, over all lines and keys, one chance in 100,000. After that the answer is "can't be asked right now", also for the
+  machine in between could begin again and again until they are the ones the other Mac shows, or do so with both. So every beginning by a Mac that isn't known
+  counts (`RemoteHost.mayTry`): five in five minutes, over all lines and keys. With both Macs that is 25 pairs, one chance in 40,000. After that the answer is "can't be asked right now", also for the
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
 - **It listens** (`RemoteDirectCenter`) only while the page is open, or once a Mac is connected this way.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first

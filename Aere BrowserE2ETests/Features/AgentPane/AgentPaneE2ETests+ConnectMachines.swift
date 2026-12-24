@@ -85,6 +85,10 @@ final class ConnectingMac {
     /// It goes away as soon as it can work out the number, before anybody is asked.
     var leavesAtTheNumber = false
     private(set) var numbersSeen = 0
+    /// It keeps the proof of its key to itself until `prove()`.
+    var holdsItsProof = false
+    private var proof: RemoteGreeting?
+    func prove() { if let proof { deviceLine?.ask(RemoteWire.line(proof)) } }
     /// How often the app reached for it.
     private(set) var dials = 0
     private(set) var wires: [(here: TestWire, there: TestWire)] = []
@@ -281,7 +285,8 @@ final class ConnectingMac {
             switch step {
             case .send(let next):
                 self.numbersSeen += 1
-                if self.leavesAtTheNumber { self.deviceLine?.endUse() } else { self.deviceLine?.ask(RemoteWire.line(next)) }
+                self.proof = next
+                if self.leavesAtTheNumber { self.deviceLine?.endUse() } else if !self.holdsItsProof { self.prove() }
             case .showCode(let code): self.code = code
             case .welcome: self.isWelcome = true
             case .refused(let why): self.refusal = why
@@ -803,13 +808,25 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(RemoteHost.shared.asking)
     }
 
-    /// One that wasn't counted, because it didn't say that its person pressed Connect, can't say so once it knows the number.
-    func testConnectCantBeSaidAfterTheNumber() async throws {
+    /// A Mac that is known isn't counted. So once it isn't any more, nobody is asked about the number it has.
+    func testAMacThatIsRemovedWithTheNumberInHandIsNotAskedAbout() async throws {
         let (_, _, _, other) = try await connectRig()
-        await other.come(isPressed: false)
+        let mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(other.identity.id, name: other.name, by: try XCTUnwrap(mine))
+        other.holdsItsProof = true
+        await other.come()
+        _ = await waitUntil(timeout: 5) { other.numbersSeen == 1 }
+        XCTAssertEqual(other.numbersSeen, 1)
+        RemoteHost.shared.remove(other.identity.id)
+        other.prove()
         _ = await waitUntil(timeout: 5) { other.refusal != nil }
         XCTAssertEqual(other.refusal, .notLooking)
-        XCTAssertEqual(other.numbersSeen, 0, "it doesn't get to know it")
+        XCTAssertNil(RemoteHost.shared.asking)
+        // The next one is.
+        other.holdsItsProof = false
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking)
     }
 
     // MARK: Once they are connected
