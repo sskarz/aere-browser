@@ -50,7 +50,7 @@ extension AgentPaneE2ETests {
             switch handshake.receive(greeting) {
             case .send(let next): onLine?(RemoteWire.line(next))
             case .refuse(let why): onLine?(RemoteWire.line(RemoteGreeting.refused(why)))
-            case .proved(_, _, let code):
+            case .proved(_, _, _, let code):
                 guard !there.asks else { onLine?(RemoteWire.line(RemoteGreeting.waiting(code: code))); return }
                 letIn()
             }

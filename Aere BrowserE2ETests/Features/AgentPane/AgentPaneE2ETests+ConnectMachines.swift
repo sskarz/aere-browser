@@ -3,7 +3,7 @@ import AereAgentKit
 import AppKit
 import XCTest
 
-/// (Your Machines, simpler, 2026-12-23) Connecting two Macs without SSH. The app under test is one of them; `OtherMac` is the other, with
+/// (Your Machines, simpler, 2026-12-23) Connecting two Macs without SSH. The app under test is one of them; `ConnectingMac` is the other, with
 /// a key of its own, and says only what the real one could. Between them is a wire that can be cut, go silent or change a byte.
 /// Everything above the wire is the real thing: the sealed line, both handshakes, the page, the list, the sidebar.
 ///
@@ -55,7 +55,7 @@ final class TestWire: RemoteDirectSocket {
 }
 
 @MainActor
-final class OtherMac {
+final class ConnectingMac {
     /// How it answers a Mac that comes in.
     enum Answer { case knows, asks, refuses(RemoteRefusal) }
     let identity: RemoteIdentity
@@ -288,7 +288,8 @@ final class OtherMac {
 
 extension AgentPaneE2ETests {
     /// The app with its Your Machines page on screen, and another Mac it can see.
-    private func connectRig(_ other: OtherMac = OtherMac()) async throws -> (BrowserWindowController, NSWindow, RemoteSettingsView, OtherMac) {
+    private func connectRig(_ given: ConnectingMac? = nil) async throws -> (BrowserWindowController, NSWindow, RemoteSettingsView, ConnectingMac) {
+        let other = given ?? ConnectingMac()
         let (_, controller, window, _, _, _) = try await machinesRig()
         RemoteMachines.pipeOverride = nil
         RemoteHost.shared.setSharing(false)
@@ -317,7 +318,7 @@ extension AgentPaneE2ETests {
     private var pairingCode: String? { if case .asks(_, let code, _) = RemotePairing.shared.state { code } else { nil } }
 
     /// Both people press Allow, this one's first or last.
-    private func connected(_ page: RemoteSettingsView, _ other: OtherMac) async throws -> (RemoteMachine, RemoteMachineLink) {
+    private func connected(_ page: RemoteSettingsView, _ other: ConnectingMac) async throws -> (RemoteMachine, RemoteMachineLink) {
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
         XCTAssertEqual(pairingCode, other.code, "both show the same number")
@@ -377,7 +378,7 @@ extension AgentPaneE2ETests {
 
     /// The other person was faster, and this one has the last word.
     func testTheOtherMacsAllowAloneConnectsNothing() async throws {
-        let (_, _, page, other) = try await connectRig(OtherMac(try await key(lowerThanThisMacs: false)))
+        let (_, _, page, other) = try await connectRig(ConnectingMac(try await key(lowerThanThisMacs: false)))
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
         other.letIn()
@@ -450,7 +451,7 @@ extension AgentPaneE2ETests {
 
     /// Both people press Connect at the same moment: one request goes on. The other Mac's, here, so this one shows its question.
     func testBothPressConnectAndTheOtherMacsGoesOn() async throws {
-        let (_, _, page, other) = try await connectRig(OtherMac(try await key(lowerThanThisMacs: true)))
+        let (_, _, page, other) = try await connectRig(ConnectingMac(try await key(lowerThanThisMacs: true)))
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
         await other.come()
@@ -461,7 +462,7 @@ extension AgentPaneE2ETests {
     }
 
     func testBothPressConnectAndThisMacsGoesOn() async throws {
-        let (_, _, page, other) = try await connectRig(OtherMac(try await key(lowerThanThisMacs: false)))
+        let (_, _, page, other) = try await connectRig(ConnectingMac(try await key(lowerThanThisMacs: false)))
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
         await other.come()
@@ -701,7 +702,7 @@ extension AgentPaneE2ETests {
     func testAnotherMacUnderItsAddressGetsNothing() async throws {
         let (_, _, page, other) = try await connectRig()
         let (machine, link) = try await connected(page, other)
-        let stranger = OtherMac()
+        let stranger = ConnectingMac()
         stranger.name = "Neighbour"
         stranger.answer = .knows
         RemoteDialer.override = { _, _ in await stranger.dialed() }
@@ -871,7 +872,7 @@ extension AgentPaneE2ETests {
 
     /// Beta 47 there: it opens as before, and says what it needs for more.
     func testAnOlderAereThereStillOpensAndSaysWhatItNeeds() async throws {
-        let other = OtherMac()
+        let other = ConnectingMac()
         (other.agents, other.chats) = (nil, nil)
         let (controller, _, page, _) = try await connectRig(other)
         let (machine, link) = try await connected(page, other)
