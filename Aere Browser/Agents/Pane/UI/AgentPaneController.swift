@@ -2447,6 +2447,7 @@ final class AgentPaneController {
             card.agentButton.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             card.agentButton.setAccessibilityValue(chat.choice.kind.rawValue)
             card.agentButton.setAccessibilityLabel("Agent: \(chat.choice.displayName)")
+            card.agentButton.toolTip = chat.choice.displayName
         } else {
             card.agentButton.isHidden = true
         }
@@ -2454,11 +2455,15 @@ final class AgentPaneController {
         if let model = chat?.modelOption, !model.choices.isEmpty {
             card.modelButton.isHidden = false
             card.modelButton.title = Self.shortName(model.currentName)
+            card.modelButton.shortTitle = Self.shortModel(model.currentName)
+            card.modelButton.toolTip = model.currentName
             card.modelButton.setAccessibilityValue(model.currentValue)
             card.modelButton.isBusy = chat?.changingOption == model.id
         } else if let chat, chat.phase == .idle || chat.phase == .starting {
             card.modelButton.isHidden = false
             card.modelButton.title = "Default model"
+            card.modelButton.shortTitle = nil
+            card.modelButton.toolTip = "Default model"
             card.modelButton.setAccessibilityValue("default")
             card.modelButton.isBusy = false
         } else {
@@ -2468,6 +2473,7 @@ final class AgentPaneController {
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
+            card.permissionButton.toolTip = permission.currentName
             card.permissionButton.setAccessibilityValue(permission.currentValue)
             card.permissionButton.isBusy = chat?.changingOption == permission.id
         } else {
@@ -2482,6 +2488,8 @@ final class AgentPaneController {
             // Claude Code's fast mode, are in the same menu), so it never reads "Think: default · Fast mode: Off".
             let shown = others.first { $0.category == "thought_level" } ?? others[0]
             card.optionsButton.title = Self.optionSummary(shown)
+            card.optionsButton.shortTitle = Self.shortOption(shown)
+            card.optionsButton.toolTip = card.optionsButton.title
             card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
             card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
         }
@@ -2503,6 +2511,25 @@ final class AgentPaneController {
         case "thought_level": return "Think: \(shortName(option.currentName).lowercased())"
         case "mode": return shortName(option.currentName)
         default: return "\(shortName(option.name)): \(shortName(option.currentName))"
+        }
+    }
+
+    /// The model without its provider, where the bar is narrow: "OpenCode / MiMo-V2.6-Flash" → "MiMo-V2.6-Flash".
+    static func shortModel(_ name: String) -> String {
+        shortName(name.range(of: " / ", options: .backwards).map { String(name[$0.upperBound...]) } ?? name)
+    }
+
+    /// The thinking level alone, where the bar is narrow: "High"; "Think" for the agent's own default.
+    static func shortOption(_ option: AgentChatConfigOption) -> String? {
+        guard option.category == "thought_level", !option.isBoolean else { return nil }
+        return shortLevel(shortName(option.currentName))
+    }
+
+    static func shortLevel(_ level: String) -> String {
+        switch level.lowercased() {
+        case "default": "Think"
+        case "medium": "Med"
+        default: level.prefix(1).uppercased() + level.dropFirst()
         }
     }
 

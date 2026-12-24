@@ -482,16 +482,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             waitingLabel.frame = NSRect(x: x + 6, y: bottom - height, width: width - 12, height: height)
             bottom -= height + 6
         }
-        if let question {
-            let margins = AgentPaneQuestionCard.margins
-            let wide = width + margins.left + margins.right
-            let height = min(question.height(forWidth: wide), max(120, bottom) + margins.bottom)
-            question.frame = NSRect(x: x - margins.left, y: bottom + margins.bottom - height, width: wide, height: height)
-            bottom = question.frame.minY
-        } else if let card {
-            let height = card.height(forWidth: width)
-            card.frame = NSRect(x: x, y: bottom - height, width: width, height: height)
-            bottom -= height + 8
+        if let card {
+            card.frame = card.frame(over: NSRect(x: x, y: 0, width: width, height: bottom))
+            bottom = card.frame.minY
         }
         transcript.column = .init(x: x, width: width)
         transcript.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom))

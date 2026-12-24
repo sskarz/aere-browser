@@ -205,8 +205,8 @@ struct ProjectNoteLine: Equatable {
         }
     }
 
-    /// (Roomier project page) The line as a project's page draws it: threads by their names, without "t3", and no words
-    /// for what the arrow before it says (a report came in, a message went out).
+    /// The line as a chat draws it: threads by their names, without "t3", and no words for what the arrow before it says (a
+    /// report came in, a message went out).
     var quietPieces: [Piece] {
         let named = threads.enumerated().flatMap { index, thread -> [Piece] in
             let before: [Piece] = index == 0 ? [] : [.text(index == threads.count - 1 ? " and " : ", ")]
@@ -283,16 +283,14 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     /// Where a note lands on the line, or leaves it.
     static let landing: CGFloat = 30
     private static let textX: CGFloat = 46
-    static let font = AereTheme.nsBodyFont(size: 13.5)
-    static let nameFont = AereTheme.nsBodyFont(size: 13.5, weight: .semibold)
+    private var font: NSFont { AereTheme.nsBodyFont(size: style.stepSize) }
 
     /// What it says; nil: its entry is part of a line above, and the row takes no room.
     var line: ProjectNoteLine? { didSet { if line != oldValue { apply() } } }
     var onOpen: ((AgentPaneCard) -> Void)?
     private(set) var links: [ProjectNoteLink] = []
     private var parts: [NSView] = []
-    /// (Roomier project page) "· 2 steps": what the agent did around the note, opened under the line (the transcript gives
-    /// them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
+    /// "· 2 steps": what the agent did around the note, opened under the line (the transcript gives them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
     let stepsButton = NSButton(title: "", target: nil, action: nil)
     private(set) var steps: [AgentPaneActivityRow] = []
 
@@ -313,6 +311,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     override func restyle() {
         super.restyle()
         apply()
+        showSteps(steps)
     }
 
     /// The steps the line opens (none: it has no "· 2 steps").
@@ -327,11 +326,8 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         }
         let count = steps.reduce(0) { $0 + $1.stepCount }
         let title = count == 0 ? first.shortTitle : "\(count) step\(count == 1 ? "" : "s")"
-        if stepsButton.attributedTitle.string != "· " + title {
-            stepsButton.attributedTitle = NSAttributedString(string: "· " + title, attributes: [
-                .font: Self.font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
-            ])
-        }
+        let words = NSAttributedString(string: "· " + title, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor])
+        if stepsButton.attributedTitle != words { stepsButton.attributedTitle = words }
         ScribbleLabels.identify(stepsButton, AgentPaneActivityRow.toggleID(first.entry.id), label: title)
         stepsButton.setAccessibilityValue(showsSteps ? "expanded" : "collapsed")
         needsLayout = true
@@ -349,21 +345,18 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     private func apply() {
         parts.forEach { $0.removeFromSuperview() }
         isHidden = line == nil
-        let isQuiet = style.isRoomy
-        let pieces = (isQuiet ? line?.quietPieces : line?.pieces) ?? []
         links = []
-        parts = pieces.map { piece in
+        parts = (line?.quietPieces ?? []).map { piece in
             switch piece {
             case .text(let words):
                 let field = NSTextField(labelWithString: words)
-                field.font = Self.font
+                field.font = font
                 field.textColor = AereTheme.Swatch.inkSecondary.nsColor
                 field.lineBreakMode = .byTruncatingTail
                 field.setAccessibilityElement(false)
                 return field
-            case .thread(let thread, let full):
-                let link = ProjectNoteLink(thread: thread, title: isQuiet ? thread.plainName : full ? thread.fullName : thread.name,
-                                           isQuiet: isQuiet)
+            case .thread(let thread, _):
+                let link = ProjectNoteLink(thread: thread, title: thread.plainName, font: font)
                 link.onPress = { [weak self] in if let card = thread.card { self?.onOpen?(card) } }
                 links.append(link)
                 return link
@@ -388,8 +381,8 @@ final class ProjectNoteLineRow: AgentPaneRowView {
             if let link = part as? ProjectNoteLink { return link.naturalWidth }
             return ceil((part as? NSTextField)?.attributedStringValue.size().width ?? 0)
         }
-        // One line: the name of a single thread gives way to the words after it, then whatever comes last is cut.
-        // On a project's page threads have their whole names: one keeps up to half the line, several share what the words leave.
+        // One line: a single thread's name keeps up to half of it, several share what the words leave; then whatever comes
+        // last is cut.
         let over = widths.reduce(0, +) - left
         let names = zip(parts, widths).reduce(0) { $0 + ($1.0 is ProjectNoteLink ? $1.1 : 0) }
         let share = max(40, (left - (widths.reduce(0, +) - names)) / CGFloat(max(1, links.count)))
@@ -397,11 +390,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         for (index, part) in parts.enumerated() {
             var width = widths[index]
             if over > 0, part is ProjectNoteLink {
-                if links.count == 1 {
-                    width = max(min(width, style.isRoomy ? left / 2 : 60), width - over)
-                } else if style.isRoomy {
-                    width = min(width, share)
-                }
+                width = links.count == 1 ? max(min(width, left / 2), width - over) : min(width, share)
             }
             width = min(width, left)
             let height: CGFloat = 18
@@ -420,22 +409,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        if style.isRoomy {
-            drawHook(ctx, out: line.isOutgoing, dark: dark)
-            ProjectNoteGlyph.draw(ctx, center: CGPoint(x: Self.landing, y: 12.5), dark: dark)
-            return
-        }
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1.6)
-        // The curl, as if the note came down the margin.
-        ctx.move(to: CGPoint(x: 2, y: 4))
-        ctx.addCurve(to: CGPoint(x: 14, y: 14), control1: CGPoint(x: 2, y: 10), control2: CGPoint(x: 5, y: 14))
-        if line.isOutgoing {
-            ctx.move(to: CGPoint(x: 11, y: 10.5))
-            ctx.addLine(to: CGPoint(x: 15, y: 14))
-            ctx.addLine(to: CGPoint(x: 11, y: 17.5))
-        }
-        ctx.strokePath()
+        drawHook(ctx, out: line.isOutgoing, dark: dark)
         ProjectNoteGlyph.draw(ctx, center: CGPoint(x: Self.landing, y: 12.5), dark: dark)
     }
 
@@ -492,7 +466,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     }
 }
 
-/// A thread's name in a note line: ink (grey on a project's page), underlined under the pointer, opens the thread.
+/// A thread's name in a note line: grey, underlined under the pointer, opens the thread.
 final class ProjectNoteLink: FlippedView {
     let thread: ProjectNoteLine.Thread
     let title: String
@@ -501,13 +475,13 @@ final class ProjectNoteLink: FlippedView {
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
     private var canOpen: Bool { thread.card?.noteThread != nil }
 
-    init(thread: ProjectNoteLine.Thread, title: String, isQuiet: Bool = false) {
+    init(thread: ProjectNoteLine.Thread, title: String, font: NSFont) {
         self.thread = thread
         self.title = title
         super.init(frame: .zero)
         label.stringValue = title
-        label.font = isQuiet ? ProjectNoteLineRow.font : ProjectNoteLineRow.nameFont
-        label.textColor = (isQuiet ? AereTheme.Swatch.inkSecondary : .ink).nsColor
+        label.font = font
+        label.textColor = AereTheme.Swatch.inkSecondary.nsColor
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)
         addSubview(label)

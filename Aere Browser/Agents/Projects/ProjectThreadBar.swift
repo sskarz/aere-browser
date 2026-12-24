@@ -48,7 +48,6 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         menuButton.target = self
         menuButton.action = #selector(menuPressed)
         menuButton.toolTip = "Open in a tab, rename, resolve or delete"
-        usageButton.isQuiet = true
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         let font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.font = font

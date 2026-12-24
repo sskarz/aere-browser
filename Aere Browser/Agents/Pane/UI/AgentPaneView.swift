@@ -191,9 +191,13 @@ final class AgentPaneExternalLine: ScribbleDrawnButton {
 
 /// (Agents redesign PR 2) The new chat box's heading: the Aere mark and "What should we work on?". With no agent ready,
 /// one quiet line under it links to Settings ▸ AI Agents (`aere.agentPane.noAgent`) and nothing more.
-final class AgentPaneEmptyView: FlippedView {
+final class AgentPaneEmptyView: FlippedDrawnView {
+    /// In a tab, where there is room for a large heading.
+    var isLarge = false { didSet { if isLarge != oldValue { setFonts() } } }
+    private var markSize: NSSize { isLarge ? NSSize(width: 66, height: 46) : NSSize(width: 54, height: 38) }
+    private var markGap: CGFloat { isLarge ? 14 : 12 }
     let mark = AereBrowserMarkView()
-    let title = AgentPaneRowView.label("What should we work on?", font: AereTheme.nsTitleFont(size: 19, weight: .bold), selectable: false)
+    let title = AgentPaneRowView.label("What should we work on?", font: AereTheme.nsTitleFont(size: 22, weight: .bold), selectable: false)
     let noAgentLink = AgentPaneLinkButton(frame: .zero)
     var onOpenSettings: (() -> Void)?
     /// (PR agent commands) A link under the heading that does what it says (the window is full: "Close … and start a new
@@ -206,6 +210,8 @@ final class AgentPaneEmptyView: FlippedView {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.agentPane.empty", label: "New chat")
         title.alignment = .center
+        setFonts()
+        [noAgentLink, actionLink].forEach { $0.textSize = 13.5 }
         ScribbleLabels.identify(title, "aere.agentPane.heading", label: Self.heading)
         noAgentLink.title = AgentPaneAgentPicking.noAgentLine
         noAgentLink.toolTip = "Open Settings ▸ AI Agents"
@@ -235,6 +241,12 @@ final class AgentPaneEmptyView: FlippedView {
         needsLayout = true
     }
 
+    private func setFonts() {
+        title.font = AereTheme.nsTitleFont(size: isLarge ? 28 : 22, weight: .bold)
+        needsLayout = true
+        superview?.needsLayout = true
+    }
+
     @objc private func settingsPressed() { onOpenSettings?() }
     @objc private func actionPressed() { onAction?() }
 
@@ -243,9 +255,9 @@ final class AgentPaneEmptyView: FlippedView {
 
     func preferredHeight(width: CGFloat) -> CGFloat {
         let inner = max(40, width - 16)
-        var h: CGFloat = 42 + 10 + AgentPaneRowView.textHeight(title, width: inner)
-        if link != nil { h += 10 + 18 }
-        return h
+        var h: CGFloat = markSize.height + markGap + AgentPaneRowView.textHeight(title, width: inner)
+        // (The last 6: the heading's underline.)
+        return h + (link == nil ? 6 : 14 + 20)
     }
 
     override func layout() {
@@ -253,15 +265,26 @@ final class AgentPaneEmptyView: FlippedView {
         let width = bounds.width
         let inner = max(40, width - 16)
         var y: CGFloat = 0
-        mark.frame = NSRect(x: (width - 60) / 2, y: y, width: 60, height: 42)
-        y += 42 + 10
+        mark.frame = NSRect(x: (width - markSize.width) / 2, y: y, width: markSize.width, height: markSize.height)
+        y += markSize.height + markGap
         let th = AgentPaneRowView.textHeight(title, width: inner)
         title.frame = NSRect(x: 8, y: y, width: inner, height: th)
-        y += th + 10
+        y += th + 14
         if let link {
             let w = min(inner, link.textWidth + 4)
-            link.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 18)
+            link.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 20)
         }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // Red under the words, when they are on one line.
+        let words = ceil(title.attributedStringValue.size().width)
+        guard words + 6 < title.frame.width else { return }
+        let under = NSRect(x: title.frame.midX - words / 2, y: title.frame.minY, width: words + 6, height: title.frame.height)
+        ScribbleCardPainter.drawUnderline(ctx, under: under, textWidth: words, seed: AereTheme.seed(for: "aere.agentPane.heading"),
+                                          dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }
 
@@ -346,15 +369,19 @@ final class AgentPaneView: ScribbleDrawnView {
             needsDisplay = true
         }
     }
-    /// (2026-12-22, roomier project page) A chat on a project's page has room; anywhere else it is compact.
+    /// A chat in a tab has the page's room, whoever's it is; only a project's chats wear its colour.
     private func refreshStyle() {
-        var style = AgentPaneStyle.compact
-        if let page = projectPage, isInTab {
+        var style = AgentPaneStyle.side
+        if isInTab {
             style.kind = isThreadPane ? .panel : .page
-            if case .stamp(_, let color) = page.icon { style.tint = color }
+            if let page = projectPage, case .stamp(_, let color) = page.icon { style.tint = color }
         }
         composerCard.style = style
         transcript.style = style
+        plan.style = style
+        empty.isLarge = isInTab
+        for label in [statusLabel, statusDot] { label.font = AereTheme.nsBodyFont(size: style.noteSize) }
+        workplaceButton.textSize = style.noteSize
     }
     /// The project's empty state, and the line under its composer.
     let projectHero = ProjectEmptyHeroView(frame: .zero)
@@ -391,8 +418,6 @@ final class AgentPaneView: ScribbleDrawnView {
         }
     }
     var pageColumn = PageColumn.chat { didSet { if pageColumn != oldValue { needsLayout = true } } }
-    /// The empty state's composer.
-    static let projectHeroComposerWidth: CGFloat = 640
 
     // Header
     /// (2026-12-12) The chat's agent logo before its name.
@@ -413,7 +438,7 @@ final class AgentPaneView: ScribbleDrawnView {
             needsDisplay = true
         }
     }
-    /// (2026-12-14) The state under the name ("working · 1:24"); a change lays the header out again.
+    /// (2026-12-14) The state, under the name or beside it in a tab ("working · 1:24"); a change lays the header out again.
     var status: String {
         get { statusLabel.stringValue }
         set {
@@ -436,7 +461,7 @@ final class AgentPaneView: ScribbleDrawnView {
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
     /// (Project Spaces, step 1) Where the chat on screen works: (2026-12-16) a folder icon and the folder's name under
-    /// the chat's name; a click opens the folder in Finder. The tooltip has the whole line (own copy and its branch).
+    /// the chat's name (beside it in a tab); a click opens the folder in Finder. The tooltip has the whole line (own copy and its branch).
     let workplaceButton = AgentPaneLinkButton(frame: .zero)
     /// The chat on screen's folder and how it works there ("aere-browser · own copy · aere/claude-3f2a"; nil: no folder).
     var workplaceLine: String? { didSet { if workplaceLine != oldValue { refreshWorkplaceButton() } } }
@@ -521,8 +546,6 @@ final class AgentPaneView: ScribbleDrawnView {
     }
     /// The agent can list its earlier chats (the history button shows).
     var offersHistory = false { didSet { if offersHistory != oldValue { needsLayout = true } } }
-    /// The widest the content gets in a tab (a chat column, not the whole card).
-    static let tabColumnWidth: CGFloat = 780
     /// A turn runs: Stop instead of Send.
     var isTurnRunning = false {
         didSet {
@@ -535,12 +558,13 @@ final class AgentPaneView: ScribbleDrawnView {
     var showsEmpty = false { didSet { if showsEmpty != oldValue { needsLayout = true } } }
     private var cardRect: NSRect = .zero
 
-    static let headerHeight: CGFloat = 46
-    /// (2026-12-16) The line under the name (folder and state): its top, and where the body starts under it.
-    static let headerLineY: CGFloat = 40
-    static let headerBottom: CGFloat = 68
+    /// The header in a tab (as high as a project page's), and beside a page, where the folder and state have a second line.
+    static let tabHeaderHeight = ProjectPageHeaderView.height
+    static let sideHeaderHeight: CGFloat = 70
+    /// A tab narrower than this has the two lines too.
+    static let oneRowWidth: CGFloat = 620
     /// Where the body starts (under the header; near the top on a project's page, which has its own header).
-    private var bodyTop: CGFloat = headerBottom
+    private var bodyTop: CGFloat = sideHeaderHeight + 12
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -583,6 +607,7 @@ final class AgentPaneView: ScribbleDrawnView {
          unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
+        refreshStyle()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -676,7 +701,11 @@ final class AgentPaneView: ScribbleDrawnView {
             let below = bounds.height - composerCard.frame.maxY - 10
             if wanted > above, below > above {
                 let x = min(max(8, a.minX - 4), bounds.width - width - 10)
-                menu.frame = NSRect(x: x, y: composerCard.frame.maxY + 2, width: width, height: min(wanted, max(80, below)))
+                // + ▸ Folder a few rows too tall: it slides up over the box, as macOS menus do, so no row hides under its edge.
+                // Longer lists scroll, clear of the pressed choice and of what is being typed ("/").
+                let short = wanted - below
+                let lift = anchor === composerCard.addButton && short > 0 && short <= composerCard.frame.height ? short : 0
+                menu.frame = NSRect(x: x, y: composerCard.frame.maxY + 2 - lift, width: width, height: min(wanted, max(80, below + lift)))
                 menuShield.frame = bounds
                 return
             }
@@ -685,7 +714,7 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top; so
         // does anything else in the top half of the pane.
-        if a.maxY <= Self.headerHeight || (!a.isEmpty && a.midY < bounds.height / 2 && !anchor.isDescendant(of: composerCard)) {
+        if a.maxY <= bodyTop || (!a.isEmpty && a.midY < bounds.height / 2 && !anchor.isDescendant(of: composerCard)) {
             // (Inkwell) A project page's header sits above the pane: its menu starts at the pane's top.
             let top = max(8, a.maxY + 6)
             let height = min(menu.height(forWidth: width), max(80, bounds.height - top - 10))
@@ -727,84 +756,115 @@ final class AgentPaneView: ScribbleDrawnView {
 
     // MARK: Layout
 
-    /// (Inkwell) What gives way when the header can't hold the title, the status and the ring with its words: first a
-    /// status that says nothing is going on ("ready"), then the ring's words. A status that matters ("working · 1:24",
-    /// "waiting for you") always stays, and the title is only cut short when that isn't enough.
-    static func usageFit(room: CGFloat, title: CGFloat, status: CGFloat, statusIsQuiet: Bool, ring: CGFloat) -> (compact: Bool, showsStatus: Bool) {
-        let gap: CGFloat = 6
-        let withRing = room - gap - ring
-        if title + gap + status <= withRing { return (false, true) }
-        if statusIsQuiet { return (title > withRing, false) }
-        return (true, true)
+    /// The header of a chat beside a page (or in a narrow tab): the name and the buttons, then a line with the folder, the
+    /// state and the usage ring. Returns its height.
+    private func layOutTwoLineHeader() -> CGFloat {
+        let box = isInTab ? bounds : cardRect, left = box.minX + 16
+        let buttons = layOutHeaderButtons(right: box.maxX - 10, middle: 25)
+        headerLogo.frame = NSRect(x: left, y: 15, width: 20, height: 20)
+        let titleX = left + (headerLogo.isHidden ? 0 : 28)
+        setTitleSize(16.5)
+        titleLabel.frame = NSRect(x: titleX, y: 13, width: max(20, min(buttons - 8 - titleX, naturalWidth(titleLabel))), height: 23)
+        // Under the name: the folder (a project's chats have none), "·", then the state, and the ring at the right.
+        let middle: CGFloat = 52, right = box.maxX - 12
+        var end = right
+        if !usageButton.isHidden {
+            let words = (workplaceButton.isHidden ? 0 : min(workplaceButton.textWidth, 80) + 18) + naturalWidth(statusLabel)
+            usageButton.isCompact = left + words + 8 + usageButton.preferredWidth > right
+            let width = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
+            usageButton.frame = NSRect(x: right - width, y: middle - 12, width: width, height: 24)
+            end = usageButton.frame.minX - 8
+        }
+        layOutPlaceAndState(from: left, to: end, middle: middle)
+        return Self.sideHeaderHeight
+    }
+
+    /// The header of a chat in its own tab, one row like a project page's: the name, the folder and the state beside it, the
+    /// ring and the buttons at the right. A long name is what gives way.
+    private func layOutTabHeader() -> CGFloat {
+        let middle = Self.tabHeaderHeight / 2
+        var end = layOutHeaderButtons(right: bounds.width - 14, middle: middle)
+        if !usageButton.isHidden {
+            usageButton.isCompact = false
+            let width = usageButton.preferredWidth
+            usageButton.frame = NSRect(x: end - 10 - width, y: middle - 12, width: width, height: 24)
+            end = usageButton.frame.minX
+        }
+        headerLogo.frame = NSRect(x: 20, y: middle - 11, width: 22, height: 22)
+        let titleX: CGFloat = headerLogo.isHidden ? 20 : 52
+        setTitleSize(19)
+        let folder = workplaceButton.isHidden ? 0 : min(workplaceButton.textWidth + 4, Self.maxFolderWidth) + 14
+        let room = end - 16 - titleX - 16 - folder - naturalWidth(statusLabel)
+        titleLabel.frame = NSRect(x: titleX, y: middle - 13, width: max(80, min(room, naturalWidth(titleLabel))), height: 26)
+        layOutPlaceAndState(from: titleLabel.frame.maxX + 16, to: end - 16, middle: middle)
+        return Self.tabHeaderHeight
+    }
+
+    private func setTitleSize(_ size: CGFloat) {
+        if titleLabel.font?.pointSize != size { titleLabel.font = AereTheme.nsTitleFont(size: size, weight: .bold) }
+    }
+
+    private func naturalWidth(_ label: NSTextField) -> CGFloat { ceil(label.attributedStringValue.size().width) + 6 }
+
+    /// Right to left: close, new chat, placement, history. Returns where the leftmost starts.
+    private func layOutHeaderButtons(right: CGFloat, middle: CGFloat) -> CGFloat {
+        let side: CGFloat = 28
+        var x = right
+        for button in [closeButton, newChatButton, placementButton, historyButton] where !button.isHidden {
+            button.frame = NSRect(x: x - side, y: middle - side / 2, width: side, height: side)
+            x -= side + 4
+        }
+        return x + 4
+    }
+
+    private static let maxFolderWidth: CGFloat = 220
+
+    /// "aere-site · working · 1:24".
+    private func layOutPlaceAndState(from start: CGFloat, to end: CGFloat, middle: CGFloat) {
+        var x = start
+        if !workplaceButton.isHidden {
+            // (The state is never cut for a long folder's name.)
+            let room = end - start - (statusDot.isHidden ? 0 : 14 + naturalWidth(statusLabel))
+            let width = min(workplaceButton.textWidth + 4, Self.maxFolderWidth, max(60, room))
+            workplaceButton.frame = NSRect(x: x, y: middle - 10, width: width, height: 20)
+            x += width + 3
+        }
+        if !statusDot.isHidden {
+            statusDot.frame = NSRect(x: x, y: middle - 8, width: 8, height: 18)
+            x += 11
+        }
+        statusLabel.frame = NSRect(x: x, y: middle - 8, width: max(0, end - x), height: 18)
     }
 
     override func layout() {
         super.layout()
         let off = AereTheme.shadowOffset
         let page = projectPage
-        if page != nil, isInTab {
-            // (Agent experience PR A) A project's page: a centred reading column under the page's own header.
+        if isInTab {
+            // In the page card: no card of its own, a centred reading column.
             let width = pageColumn.width(in: bounds.width)
-            cardRect = NSRect(x: floor((bounds.width - width) / 2), y: 0, width: width, height: bounds.height)
-        } else if isInTab {
-            // In the page card: no card of its own; the content is one centred column.
-            let width = min(bounds.width, Self.tabColumnWidth)
             cardRect = NSRect(x: floor((bounds.width - width) / 2), y: 0, width: width, height: bounds.height)
         } else {
             cardRect = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
         }
         let onPage = page != nil && isInTab
         let left = cardRect.minX
-        // On a page everything shares the column's edges.
-        let pad: CGFloat = onPage ? 0 : 14
+        // In a tab everything shares the column's edges.
+        let pad: CGFloat = isInTab ? 0 : 16
         let inner = max(40, cardRect.width - 2 * pad)
-        // Header (right to left: close, new chat, placement, history). On a project's page the page's header replaces it.
-        let buttonSize: CGFloat = 28
+        // On a project's page the page's header replaces this one.
         for view in [closeButton, newChatButton, placementButton, headerLogo, titleLabel, statusLabel] as [NSView] { view.isHidden = onPage }
-        if headerLogo.logo == nil { headerLogo.isHidden = true }  // no chat: "Agent" starts at the edge, over its state
-        closeButton.frame = NSRect(x: cardRect.maxX - 10 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
-        newChatButton.frame = NSRect(x: closeButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
-        placementButton.frame = NSRect(x: newChatButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
+        if headerLogo.logo == nil { headerLogo.isHidden = true }  // no chat: "Agent" starts at the edge
         historyButton.isHidden = !offersHistory || onPage
-        historyButton.frame = NSRect(x: placementButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
-        var leftmostButton = historyButton.isHidden ? placementButton.frame.minX : historyButton.frame.minX
-        // (Inkwell) The ring sits left of the buttons, only in a chat (and not on a project's page: its header has one).
         usageButton.isHidden = !usageButton.hasUsage || onPage || mode != .chat
-        let logoWidth: CGFloat = headerLogo.isHidden ? 0 : 26
-        headerLogo.frame = NSRect(x: left + pad, y: 12, width: 20, height: 20)
-        // (2026-12-16) The name has the line to itself, up to the buttons (the state moved under it: beside it, a side
-        // pane left the name two words).
-        let titleX = left + pad + logoWidth
-        if !usageButton.isHidden {
-            // (2026-12-16) The state is on the line under the name now: only the name shares this line with the ring,
-            // which drops its words when the name wouldn't fit beside them.
-            let fit = Self.usageFit(room: leftmostButton - 8 - titleX, title: ceil(titleLabel.attributedStringValue.size().width) + 6,
-                                    status: 0, statusIsQuiet: false, ring: usageButton.preferredWidth)
-            usageButton.isCompact = fit.compact
-            let width = fit.compact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
-            usageButton.frame = NSRect(x: leftmostButton - 6 - width, y: 12, width: width, height: 24)
-            leftmostButton = usageButton.frame.minX
-        }
-        let titleWidth = max(20, leftmostButton - 8 - titleX)
-        titleLabel.frame = NSRect(x: titleX, y: 12, width: min(titleWidth, ceil(titleLabel.attributedStringValue.size().width) + 6), height: 20)
-        // Under the name: the folder (a project's chats have none), "·", then the state.
-        let lineY = Self.headerLineY
         workplaceButton.isHidden = mode != .chat || (workplaceLine ?? "").isEmpty || onPage
-        var lineX = left + pad
-        if !workplaceButton.isHidden {
-            let width = min(workplaceButton.textWidth + 4, max(60, (inner - 20) * 0.6))
-            workplaceButton.frame = NSRect(x: lineX, y: lineY, width: width, height: 18)
-            lineX += width + 3
-        }
-        statusDot.isHidden = workplaceButton.isHidden || statusLabel.stringValue.isEmpty || onPage
-        if !statusDot.isHidden {
-            statusDot.frame = NSRect(x: lineX, y: lineY + 1.5, width: 8, height: 15)
-            lineX += 11
-        }
-        statusLabel.frame = NSRect(x: lineX, y: lineY + 1.5, width: max(0, left + pad + inner - lineX), height: 15)
-        var y = onPage ? 12 : Self.headerBottom
+        statusDot.isHidden = workplaceButton.isHidden || statusLabel.stringValue.isEmpty
+        let headerHeight = onPage ? 0 : isInTab && bounds.width >= Self.oneRowWidth ? layOutTabHeader() : layOutTwoLineHeader()
+        // The chat scrolls right up to the header's rule.
+        let chatTop = headerHeight
+        var y = headerHeight + 12
         bodyTop = y
-        let bodyBottom = cardRect.maxY - (onPage ? (isThreadPane ? 20 : 22) : 10)
+        let bodyBottom = cardRect.maxY - (isInTab ? (isThreadPane ? 20 : 22) : 10)
         // Other agents' sessions
         for row in externalRows {
             let h = row.height(forWidth: inner)
@@ -824,46 +884,40 @@ final class AgentPaneView: ScribbleDrawnView {
         let boxIsTaken = questionTakesBox && !isBox
         composerCard.isHidden = !showsComposer || boxIsTaken
         questionCard?.standsForBox = boxIsTaken
-        let side: CGFloat = onPage ? 0 : 10
+        let side: CGFloat = isInTab ? 0 : 10
         // The part of the page the panel leaves (all of it unless a narrow window's panel lies over it).
         let uncovered = bounds.width - coveredTrailing
         let shownWidth = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered - 2 * PageColumn.tightMargin
             : isHero ? max(cardRect.width, bounds.width - 2 * PageColumn.tightMargin) : cardRect.width
         let shownMidX = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered / 2 : cardRect.midX
-        let composerWidth = isHero ? min(shownWidth - 2 * side, Self.projectHeroComposerWidth) : cardRect.width - 2 * side
-        let composerX = isHero ? floor(shownMidX - composerWidth / 2) : left + side
+        // A new chat's box is centred in a tab, no wider than reads as one (a new thread's has its column).
+        let boxWidth = isBox && isInTab && (!onPage || isHero) ? AgentPaneStyle.newChatWidth : .greatestFiniteMagnitude
+        let composerWidth = min(shownWidth - 2 * side, boxWidth)
+        let composerX = isBox ? floor(shownMidX - composerWidth / 2) : left + side
         if showsComposer, !isBox, !boxIsTaken {
             let h = composerCard.height(forWidth: composerWidth)
             composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
             bottom -= h + 8
         }
         // (2026-12-17) Queued messages right above the box.
+        let fieldWidth = composerWidth - AereTheme.compactShadowOffset  // (the box's own shadow)
         let queueHeight = showsComposer && !isBox ? queueView.height(forWidth: composerWidth) : 0
         queueView.isHidden = queueHeight == 0
         if queueHeight > 0 {
-            queueView.frame = NSRect(x: composerX + 4, y: bottom - queueHeight, width: composerWidth - 8 - AereTheme.compactShadowOffset,
-                                     height: queueHeight)
-            bottom -= queueHeight + 6
+            queueView.frame = NSRect(x: composerX, y: bottom - queueHeight, width: fieldWidth, height: queueHeight)
+            bottom -= queueHeight + 8
         }
-        // Permission card above the composer; a question's as wide as the composer, and in its place when that is empty.
-        if let card = questionCard {
-            let margins = AgentPaneQuestionCard.margins
-            let width = composerWidth + margins.left + margins.right
-            // Never past the top of the pane: its rows scroll then.
-            let h = min(card.height(forWidth: width), max(120, bottom - y) + margins.bottom)
-            card.frame = NSRect(x: composerX - margins.left, y: bottom + margins.bottom - h, width: width, height: h)
+        // A card that waits for the person is as wide as the composer: above it, or (a question) in its place when it is empty.
+        if let card = permissionCard {
+            card.frame = card.frame(over: NSRect(x: composerX, y: y, width: composerWidth, height: bottom - y))
             bottom = card.frame.minY
-        } else if let card = permissionCard {
-            let h = card.height(forWidth: inner)
-            card.frame = NSRect(x: left + pad, y: bottom - h, width: inner, height: h)
-            bottom -= h + 8
         }
         // Plan
-        let planHeight = plan.height(forWidth: inner)
+        let planHeight = plan.height(forWidth: fieldWidth)
         plan.isHidden = mode != .chat || isBox || planHeight == 0
         if !plan.isHidden {
             let h = min(planHeight, max(0, (bottom - y) / 2))
-            plan.frame = NSRect(x: left + pad, y: bottom - h, width: inner, height: h)
+            plan.frame = NSRect(x: composerX, y: bottom - h, width: fieldWidth, height: h)
             bottom -= h + 8
         }
         // Middle: the transcript, the new chat box, or the off note.
@@ -875,12 +929,12 @@ final class AgentPaneView: ScribbleDrawnView {
         recentList.isHidden = !isBox || recentList.rows.isEmpty || onPage
         unavailableLabel.isHidden = mode != .unavailable
         turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
-        // On a page the scroll view is the whole chat side, under the header's rule to the composer: the wheel scrolls it in
-        // the margins too, and its scroller is at the panel's edge.
-        transcript.column = onPage ? .init(x: left, width: cardRect.width) : nil
+        // In a tab the scroll view is the whole chat side, under the header's rule to the composer: the wheel scrolls it in
+        // the margins too, and its scroller is at the edge.
+        transcript.column = isInTab ? .init(x: left, width: cardRect.width) : nil
         if !transcript.isHidden {
-            transcript.frame = NSRect(x: onPage ? 0 : left, y: onPage && externalRows.isEmpty ? 0 : y, width: onPage ? bounds.width : cardRect.width,
-                                      height: max(0, bottom - (onPage && externalRows.isEmpty ? 0 : y)))
+            let top = externalRows.isEmpty ? chatTop : y
+            transcript.frame = NSRect(x: isInTab ? 0 : left, y: top, width: isInTab ? bounds.width : cardRect.width, height: max(0, bottom - top))
         }
         if !unavailableLabel.isHidden {
             unavailableLabel.frame = NSRect(x: left + pad, y: y + 12, width: inner, height: AgentPaneRowView.textHeight(unavailableLabel, width: inner))
@@ -911,7 +965,7 @@ final class AgentPaneView: ScribbleDrawnView {
             let eh = empty.preferredHeight(width: inner)
             let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
             // Recent shows the rows that fit under the box.
-            let fixed = eh + (ch > 0 ? 16 + ch : 0)
+            let fixed = eh + (ch > 0 ? 24 + ch : 0)
             var rows = min(recentList.rows.count, 5)
             while rows > 0, fixed + 22 + recentList.height(forRows: rows) > room - 16 { rows -= 1 }
             recentList.maxRows = rows
@@ -921,13 +975,13 @@ final class AgentPaneView: ScribbleDrawnView {
             empty.frame = NSRect(x: left + pad, y: top, width: inner, height: eh)
             top += eh
             if showsComposer {
-                top += 16
+                top += 24
                 composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
                 top += ch
             }
             if !recentList.isHidden {
                 top += 22
-                recentList.frame = NSRect(x: left + pad - 2, y: top, width: inner + 4, height: recentList.height(forRows: rows))
+                recentList.frame = NSRect(x: composerX, y: top, width: composerWidth, height: recentList.height(forRows: rows))
             }
         }
         if popUpMenu != nil {
@@ -963,7 +1017,13 @@ final class AgentPaneView: ScribbleDrawnView {
             }
             return
         }
-        // Title underline (the pane's one red line while nothing needs the person).
+        // The rule under the header, and the name's underline (the chat's one red line while nothing needs the person).
+        let rule = cardRect.minY + (isInTab && bounds.width >= Self.oneRowWidth ? Self.tabHeaderHeight : Self.sideHeaderHeight) - 0.5
+        ctx.move(to: CGPoint(x: isInTab ? 0 : cardRect.minX + 2, y: rule))
+        ctx.addLine(to: CGPoint(x: isInTab ? bounds.width : cardRect.maxX - 2, y: rule))
+        ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
         let width = min(titleLabel.frame.width, titleLabel.attributedStringValue.size().width + 6)
         ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: width, seed: seed, dark: dark)
     }

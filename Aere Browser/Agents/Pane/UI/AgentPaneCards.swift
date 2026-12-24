@@ -24,9 +24,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
     /// its Send `.other`), when it takes one.
     private var ownAnswer: AgentQuestionOwnAnswer?
     var otherField: NSTextField? { ownAnswer?.field }
-    private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
-    private let body = AgentPaneRowView.label("", font: AgentPaneCardRow.bodyFont, selectable: true)
-    private static let bodyFont = AereTheme.nsBodyFont(size: 12.5)
+    private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), swatch: .inkSecondary, selectable: false)
+    private let body = AgentPaneRowView.label("", font: AgentPaneStyle.side.bodyFont, selectable: true)
     /// (Question card) A question that waits reads as on its own thread's card.
     private static let questionFont = AereTheme.nsTitleFont(size: 15, weight: .bold)
     private(set) var buttons: [ScribbleNSButton] = []
@@ -51,6 +50,21 @@ final class AgentPaneCardRow: AgentPaneRowView {
         if old != card { apply() }
     }
 
+    override func restyle() {
+        super.restyle()
+        setFonts()
+        needsLayout = true
+    }
+
+    /// (Only the fonts: a card drawn anew would lose what is being typed in it.)
+    private func setFonts() {
+        body.font = if isNeedsYou, case .question = card?.kind { Self.questionFont } else { AereTheme.nsBodyFont(size: style.tableSize) }
+        for row in planRows {
+            row.title.font = AereTheme.nsBodyFont(size: style.tableSize, weight: .semibold)
+            row.task.font = AereTheme.nsBodyFont(size: style.noteSize)
+        }
+    }
+
     private func button(_ title: String, _ action: String, primary: Bool = false) -> ScribbleNSButton {
         let button = ScribbleNSButton.make(title, identifier: "aere.card.\(entry.id).\(action)", style: primary ? .primary : .secondary,
                                            target: self, action: #selector(pressed(_:)))
@@ -72,7 +86,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
         planRows = []
         ownAnswer?.removeFromSuperview()
         ownAnswer = nil
-        body.font = Self.bodyFont
         isNeedsYou = false
         var value = ""
         func add(_ title: String, _ action: String, primary: Bool = false) {
@@ -91,12 +104,12 @@ final class AgentPaneCardRow: AgentPaneRowView {
         switch card.kind {
         case .catchUp(let lines, let away):
             // (Away mode before 2026-12-22, saved chats) `AwaySummaryRow` draws the newer card.
-            heading.stringValue = "WHILE YOU WERE AWAY · \(away)".uppercased()
+            heading.stringValue = "While you were away · \(away)"
             body.stringValue = lines.map { "• \($0)" }.joined(separator: "\n")
             value = "catchUp"
         case .permission(_, let thread, _, let tool, let kind, let always, let answer):
             isNeedsYou = answer == nil
-            heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
+            heading.stringValue = "\(answer ?? "Needs you") · \(thread)"
             // (2026-12-14) An Aere tool already reads as a sentence ("Wants to ask you something: …").
             body.stringValue = tool.hasPrefix("Wants to ") ? tool : "\(ProjectCoordinator.kindName(kind)): \(tool)"
             // (2026-12-17) Why there's no Always allow, when only another agent's message came after the person's.
@@ -114,14 +127,13 @@ final class AgentPaneCardRow: AgentPaneRowView {
         case .question(_, let thread, _, let question, let answer):
             // (Decision cards) The thread's own question: one press answers it when one choice does.
             isNeedsYou = answer == nil
-            heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
+            heading.stringValue = "\(answer ?? "Needs you") · \(thread)"
             // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the thread's agent.
             var text = question.source.map { "\(AgentAttentionCaption.singleLine($0, limit: 60)) (an MCP server) asks: " } ?? ""
             text += question.header.map { "\($0): " } ?? ""
             text += question.text
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.shownLabel).joined(separator: ", ") }
-            if answer == nil { body.font = Self.questionFont }
             body.stringValue = text
             let oneChoice = !question.multiSelect && !question.isSecret && !question.options.isEmpty
             // (2026-12-14) The person's own words, here too (the thread's card had the field, this one didn't).
@@ -156,15 +168,15 @@ final class AgentPaneCardRow: AgentPaneRowView {
             if answer != nil || oneChoice || ownWords { add("View thread", "view") }
             value = answer == nil ? "waiting" : answer!
         case .plan(let items):
-            heading.stringValue = "PLAN · \(items.count) THREAD\(items.count == 1 ? "" : "S")"
+            heading.stringValue = "Plan · \(items.count) thread\(items.count == 1 ? "" : "s")"
             body.stringValue = "Nothing starts until you press Start."
             for (index, item) in items.enumerated() {
                 let rowLogo = AgentBrandLogoView(logo: AgentBrandLogo.forAgent(item.agent.rawValue), size: 16)
-                let title = AgentPaneRowView.label(item.title, font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), selectable: false)
+                let title = AgentPaneRowView.label(item.title, font: AereTheme.nsBodyFont(size: style.tableSize, weight: .semibold), selectable: false)
                 title.maximumNumberOfLines = 1
                 title.lineBreakMode = .byTruncatingTail
                 // (Nightly SEC-C4) The whole task (at most `ProjectMCPTools.maxPlanTaskCharacters`): Start sends all of it.
-                let task = AgentPaneRowView.label(AgentAttentionCaption.singleLine(item.task), font: AereTheme.nsBodyFont(size: 11.5),
+                let task = AgentPaneRowView.label(AgentAttentionCaption.singleLine(item.task), font: AereTheme.nsBodyFont(size: style.noteSize),
                                                   swatch: .inkSecondary, selectable: false)
                 task.maximumNumberOfLines = 0
                 [rowLogo, title, task].forEach(addSubview)
@@ -183,10 +195,10 @@ final class AgentPaneCardRow: AgentPaneRowView {
             isNeedsYou = answer == nil
             let name = PageText.singleLine(URL(fileURLWithPath: folder).lastPathComponent, limit: ClaudeProjectServers.nameLimit)
             heading.stringValue = switch answer {
-            case nil: "NEEDS YOU · \(name)'S MCP SERVERS"
-            case "used": "USING \(name)'S MCP SERVERS"
-            case "declined": "NOT USING \(name)'S MCP SERVERS"
-            default: "\(name)'S MCP SERVERS"
+            case nil: "Needs you · \(name)'s MCP servers"
+            case "used": "Using \(name)'s MCP servers"
+            case "declined": "Not using \(name)'s MCP servers"
+            default: "\(name)'s MCP servers"
             }
             let intro = servers.count == 1 ? "This folder's .mcp.json adds an MCP server to Claude Code. Use it in this chat?"
                 : "This folder's .mcp.json adds \(servers.count) MCP servers to Claude Code. Use them in this chat?"
@@ -210,6 +222,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
         case .artifact, .away, .answered, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
             break  // ArtifactCardRow, AwaySummaryRow and AgentPaneAnswersRow draw the first three, ProjectNoteLineRow the rest
         }
+        setFonts()
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
         setAccessibilityValue(value)
         // Became a waiting card, or was answered: listen to the views around it only while it waits.
@@ -332,7 +345,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     // MARK: Layout
 
-    private static let pad: CGFloat = 12
+    private static let pad: CGFloat = 16
     private static let buttonHeight: CGFloat = 26
 
     override func height(forWidth width: CGFloat) -> CGFloat { measure(width: width, place: false) }
@@ -345,10 +358,10 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     @discardableResult
     private func measure(width: CGFloat, place: Bool) -> CGFloat {
-        let inner = max(60, width - 2 * Self.pad - 4)
-        var y: CGFloat = 10
-        if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: 14) }
-        y += 18
+        let inner = max(60, width - 2 * Self.pad)
+        var y: CGFloat = 12
+        if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: 17) }
+        y += 21
         let bh = Self.textHeight(body, width: inner)
         if place { body.frame = NSRect(x: Self.pad, y: y, width: inner, height: bh) }
         y += bh + 8
@@ -360,11 +373,11 @@ final class AgentPaneCardRow: AgentPaneRowView {
             let th = Self.textHeight(row.task, width: textWidth)
             if place {
                 row.logo.frame = NSRect(x: Self.pad, y: y + 2, width: 16, height: 16)
-                row.title.frame = NSRect(x: Self.pad + 22, y: y, width: textWidth, height: 18)
-                row.task.frame = NSRect(x: Self.pad + 22, y: y + 18, width: textWidth, height: th)
+                row.title.frame = NSRect(x: Self.pad + 22, y: y, width: textWidth, height: 20)
+                row.task.frame = NSRect(x: Self.pad + 22, y: y + 20, width: textWidth, height: th)
                 start.frame = NSRect(x: Self.pad + inner - sw, y: y, width: sw, height: Self.buttonHeight)
             }
-            y += max(Self.buttonHeight, 18 + th) + 8
+            y += max(Self.buttonHeight, 20 + th) + 8
             planButtons += 1
         }
         // (Question card) A question's choices, a row each, and the row for the person's own words.
@@ -393,23 +406,22 @@ final class AgentPaneCardRow: AgentPaneRowView {
             x += w + 6
         }
         if buttons.count > placed { y = rowTop + Self.buttonHeight + 4 }
-        return y + 10
+        return y + 12
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: "aere.card.\(entry.id)")
-        let rect = NSRect(x: 2, y: 2, width: bounds.width - 4 - AereTheme.shadowOffset, height: bounds.height - 4 - AereTheme.shadowOffset)
-        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, anchored: true)
-        if isNeedsYou {
-            // The one red mark: a bar down the card's left edge while it waits on the person.
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(2.5)
-            ctx.setLineCap(.round)
-            ctx.move(to: CGPoint(x: 6, y: 10))
-            ctx.addLine(to: CGPoint(x: 6.6, y: rect.maxY - 10))
-            ctx.strokePath()
-        }
+        guard isNeedsYou else { return AgentPaneStyle.drawField(ctx, bounds, dark: dark) }
+        let rect = bounds.insetBy(dx: 1, dy: 1)
+        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, radius: 14, offset: 0, anchored: true)
+        // The one red mark: a bar down the card's left edge while it waits on the person.
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(2.5)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: 6.4, y: 14))
+        ctx.addLine(to: CGPoint(x: 7, y: rect.maxY - 14))
+        ctx.strokePath()
     }
 }
