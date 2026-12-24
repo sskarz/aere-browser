@@ -77,6 +77,7 @@ final class TabPage: NSObject {
     }
 
     @ObservationIgnored private var corner: PageCorner?
+    @ObservationIgnored private var width: CGFloat = 0
     @ObservationIgnored private let band = UIView()
     /// Another page is on its way to the screen, and the old one is still to be seen for a moment: that keeps its place and its colors until the new one says its own.
     @ObservationIgnored private var isArriving = false
@@ -139,6 +140,7 @@ final class TabPage: NSObject {
         // Its own, also in a window that a page opened: that one comes with its opener's.
         let scripts = WKUserContentController()
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -265,6 +267,9 @@ final class TabPage: NSObject {
     func makeRoom(for new: PageCorner?) {
         var new = new
         new?.page = web.bounds.width
+        // The line that is read stays where it is.
+        if width > 0, web.bounds.width > 0, abs(width - web.bounds.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
+        width = web.bounds.width
         guard corner != new, web.bounds.width > 0 else { return }
         corner = new
         startCorner()
@@ -420,6 +425,8 @@ final class TabPage: NSObject {
             // The menu it was asked for in goes first.
             try? await Task.sleep(for: .milliseconds(350))
             guard let self, web.window != nil, problem == nil else { return }
+            // Empty: iOS puts the old word there and writes the new one behind it.
+            web.findInteraction?.searchText = ""
             web.findInteraction?.presentFindNavigator(showingReplace: false)
             watchFinding()
         }

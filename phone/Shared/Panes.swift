@@ -13,6 +13,8 @@ import UIKit
 /// while the phone is opened, closed or folded.
 struct Panes<Side: View, Main: View>: View {
     let showsSide: Bool
+    /// What stands at the bottom of the screen, as iOS's box for finding in a page does, would cover the end of the list.
+    var sideClearsKeyboard = false
     @ViewBuilder let side: Side
     @ViewBuilder let main: Main
     @Environment(\.dynamicTypeSize) private var textSize
@@ -27,7 +29,7 @@ struct Panes<Side: View, Main: View>: View {
                     side.frame(width: fold?.minX ?? min(textSize.isAccessibilitySize ? 340 : 272, space.size.width * 0.42))
                         .padding(.trailing, fold?.width ?? 0)
                         // What is written is on the other side.
-                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                        .ignoresSafeArea(sideClearsKeyboard ? [] : .keyboard, edges: .bottom)
                         .environment(\.topRow, corner.map { TopRow(corner: $0, isInPane: $0.isLeading) })
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }

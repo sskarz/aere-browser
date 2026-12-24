@@ -54,6 +54,7 @@ private struct BrowserView: View {
         // Seen where no page is open, and in the bend of a half open phone.
         .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
         .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in model.turned() }
         .background {
             Color.clear.alert(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, presenting: model.deleting) { item in
                 Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }
@@ -109,7 +110,7 @@ private struct BrowserPanes: View {
 
     var body: some View {
         let isCovered = model.screen == .search || model.isOnTabs
-        Panes(showsSide: model.isBesideTabs) { TabsScreen() } main: {
+        Panes(showsSide: model.isBesideTabs, sideClearsKeyboard: model.isFinding) { TabsScreen() } main: {
             ZStack {
                 PageScreen().accessibilityHidden(isCovered)
                 if model.screen == .search || (isCovered && model.page != nil) { PageShade { model.leaveSearch() }.transition(.opacity) }
