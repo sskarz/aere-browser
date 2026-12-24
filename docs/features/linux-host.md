@@ -11,9 +11,9 @@ long as it is, the guide says nothing of Linux, and a Linux machine that is pick
 
 | Step | What happens |
 |---|---|
-| Settings ▸ Your Machines ▸ Add a Machine… ▸ I already use SSH, then picks the machine | Aere connects with the person's own `ssh`, finds Linux and no Aere |
+| Settings ▸ Your Machines ▸ It Doesn't Show Up… ▸ Use an Address…, then picks the machine | Aere connects with the person's own `ssh`, finds Linux and no Aere |
 | **Put Aere on workbox?** ▸ the button | The program is downloaded on the Mac, checked, and sent over that same `ssh`. This Mac is let in at once: no digits |
-| New Project under the machine's name in the sidebar | Asks for a folder there and a name. Rename and Remove are in the project's menu |
+| New Project, with the machine's tile, or + beside its name in the sidebar | Asks for a folder there and a name. Rename and Remove are in the project's menu |
 
 Before: the first connection to a machine SSH doesn't know has to be made once in Terminal, where SSH shows the key and asks. An
 agent has to be installed and signed in on the machine; without one the guide says so, and what to do.
