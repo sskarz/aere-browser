@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import Foundation
 import XCTest
 
@@ -185,8 +186,10 @@ final class AgentDisconnectUnitTests: XCTestCase {
     func testBackupsKeepNoKeyAndNoneIsLeftBehind() async throws {
         let backup = home.appendingPathComponent(".codex/config.toml.aere-backup")
         let connector = try await connected(Data("model = \"gpt\"\n".utf8))
-        let key = try XCTUnwrap(AgentConnectTOML.entry(in: .init(XCTUnwrap(read(".codex/config.toml"))))?.token)
         XCTAssertEqual(read(".codex/config.toml.aere-backup"), "model = \"gpt\"\n")
+        // An entry from before keys had files of their own.
+        let key = token
+        try write(".codex/config.toml", "[mcp_servers.aere]\ncommand = \"\(helper)\"\nargs = [\"mcp\"]\nenv = { AERE_CLIENT_TOKEN = \"\(key)\" }\n")
         try Data("old = \"\(key)\"\n".utf8).write(to: backup)
         _ = try await connector.disconnect(.codex)
         XCTAssertEqual(read(".codex/config.toml.aere-backup"), "old = \"\(AgentConnector.replacedKeyPlaceholder)\"\n")
@@ -264,12 +267,16 @@ final class AgentDisconnectUnitTests: XCTestCase {
         ArtifactSkill.install(for: .codex, home: home)
         try write(".agents/skills/aere-artifacts/notes.txt", "the person's own")
         XCTAssertEqual(AgentClientTokens.shared.entries.count { $0.target == "codex" }, 2)
-        let key = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(XCTUnwrap(read(".codex/config.toml"))))?.token)
+        let place = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(XCTUnwrap(read(".codex/config.toml"))))?.token)
+        let key = try XCTUnwrap(AgentKeyFile.key(from: place))
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: key))
 
         let problem = try await AgentConnectFlow.disconnect(.codex, using: connector)
         XCTAssertNil(problem)
         XCTAssertEqual(read(".codex/config.toml"), original + "\n")
         XCTAssertNil(AgentClientTokens.shared.entry(forToken: key), "its keys stop working")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: connector.keyFile(for: .codex, via: "mcp").deletingLastPathComponent().path), [],
+                       "and are deleted")
         XCTAssertFalse(AgentClientTokens.shared.entries.contains { $0.target == "codex" })
         let skills = home.appendingPathComponent(".agents/skills")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: skills.path).sorted(), ["aere-artifacts", "mine"])
@@ -349,7 +356,12 @@ final class AgentDisconnectUnitTests: XCTestCase {
             XCTAssertFalse(AgentSkillVersions.isShipped(text + "\nMy own note.", skill: skill))
         }
         let command = AgentConnectSkill.wrapper(helperPath: "/Users/o'brien/Applications/Aere Browser.app/Contents/Helpers/aere", token: token)
-        XCTAssertTrue(AgentSkillVersions.isShippedCommand(command))
+        XCTAssertTrue(AgentSkillVersions.isShippedCommand(command), "one from before 2026-12-24, with its key")
+        XCTAssertEqual(AgentConnectSkill.token(inWrapper: command), token)
+        let place = "file:/Users/o'brien/Library/Application Support/Aere Browser/Agents/keys/codex-cli"
+        let current = AgentConnectSkill.wrapper(helperPath: "/Applications/Aere Browser.app/Contents/Helpers/aere", token: place)
+        XCTAssertTrue(AgentSkillVersions.isShippedCommand(current))
+        XCTAssertEqual(AgentConnectSkill.token(inWrapper: current), place)
         XCTAssertFalse(AgentSkillVersions.isShippedCommand(command + "echo mine\n"))
         XCTAssertFalse(AgentSkillVersions.isShippedCommand("#!/bin/sh\n"))
     }

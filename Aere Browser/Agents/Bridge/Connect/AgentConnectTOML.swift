@@ -416,8 +416,8 @@ nonisolated struct AgentConnectTOML {
     /// Runs `helper mcp` with a key Aere knows (`knownClientIDs`: the target's live keys, #1660).
     static func isConnected(_ document: Document, helper: String, knownClientIDs: Set<String>) -> Bool {
         guard let found = entry(in: document) else { return false }
-        return found.command == helper && found.args == ["mcp"] && found.token.map {
-            knownClientIDs.contains(AgentClientTokens.clientID(forToken: $0))
+        return found.command == helper && found.args == ["mcp"] && found.token.flatMap(AgentClientTokens.clientID(inSettings:)).map {
+            knownClientIDs.contains($0)
         } == true
     }
 

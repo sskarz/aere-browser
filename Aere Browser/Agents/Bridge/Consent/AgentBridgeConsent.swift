@@ -97,7 +97,7 @@ final class AgentBridgeConsent {
         NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
     }
 
-    private func remember(clientID: String, displayName: String) {
+    func remember(clientID: String, displayName: String) {
         guard AgentClientTokens.isTokenClientID(clientID) else { return }
         var clients = allowedClients
         clients[clientID] = displayName

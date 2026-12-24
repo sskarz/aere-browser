@@ -8,17 +8,21 @@
 //  else in those files byte for byte. (Agents redesign PR 1) Cursor (`~/.cursor/mcp.json`) is no longer a target; an
 //  entry Aere wrote there before is left alone.
 //
-//  (#1660) Every entry carries the agent's own key: `env.AERE_CLIENT_TOKEN` (JSON / TOML, or `claude mcp add -e`), a new
+//  (#1660) Every entry has the agent's own key: `env.AERE_CLIENT_TOKEN` (JSON / TOML, or `claude mcp add -e`), a new
 //  one at each apply (`AgentClientTokens.newToken`), registered with Aere (hash only) after the file was written; the
-//  skill's command-line wrapper (`<skills folder>/aere/aere`, 0700) carries a key of its own. A file that runs the
-//  helper without a key Aere knows isn't "connected" (the user connects again to get one). Previews show
-//  `Self.keyPlaceholder`, never a key.
+//  skill's command-line wrapper (`<skills folder>/aere/aere`, 0700) has a key of its own. A file that runs the
+//  helper without a key Aere knows isn't "connected" (the user connects again to get one).
+//
+//  (2026-12-24) No key is written into an agent's settings or a wrapper any more: they say "file:<path>" and the key is in
+//  that file (`keyFile(for:via:)`, `AgentKeyFile`). An older entry that holds its key itself still works and counts as
+//  connected; at launch only its key is replaced (`renewKey(for:)`, `AgentConnectRepair`).
 //
 //  HOME is always a parameter (see `docs/features/m18-agent-bridge.md`, "One-click setup"): only `makeDefault()` picks
 //  one, and under the XCTest host / `--ui-testing` it picks a folder inside the test's storage, never the real home.
 //  Nothing runs until a method is called (no observers, no timers).
 //
 
+import AereAgentKit
 import Foundation
 import os
 
@@ -127,7 +131,7 @@ final class AgentConnector: AgentConnecting {
     private var applying: [AgentConnectTarget: Task<Void, Error>] = [:]
     /// (Review, 2026-12-14) The same for skills: two overlapping installs could leave the wrapper with one key and the
     /// store with the other (the launch repair is one more caller).
-    private var installingSkill: [AgentConnectTarget: Task<String, Error>] = [:]
+    private var installingSkill: [AgentConnectTarget: Task<String?, Error>] = [:]
     /// (2026-12-14) Refuse to write any agent's settings while `helperPath` sits somewhere that goes away (a /tmp build,
     /// Xcode's build products): the agent would lose Aere once that copy is deleted. On for real launches
     /// (`makeDefault`); tests that write into a temp home turn it on only where they check it.
@@ -172,14 +176,45 @@ final class AgentConnector: AgentConnecting {
 
     // MARK: AgentConnecting
 
-    /// Shown in previews where the new key goes.
-    nonisolated static let keyPlaceholder = "(new private key)"
+    /// What an older entry's key reads as where the entry is shown.
+    nonisolated static let keyPlaceholder = "(private key)"
+
+    /// Where the key of `target`'s MCP entry (`via` "mcp") or skill wrapper ("cli") is kept: beside this copy of Aere's
+    /// agent socket, in the home folder the settings are in.
+    func keyFile(for target: AgentConnectTarget, via: String) -> URL { Self.keyFile(for: target, via: via, home: home) }
+
+    nonisolated static func keyFile(for target: AgentConnectTarget, via: String, home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support", isDirectory: true)
+            .appendingPathComponent(AereBuildIdentity.current.storageFolderName, isDirectory: true)
+            .appendingPathComponent(AgentSocketPath.folderName, isDirectory: true)
+            .appendingPathComponent("keys", isDirectory: true)
+            .appendingPathComponent("\(target.rawValue)-\(via)", isDirectory: false)
+    }
+
+    /// Puts `token` in `file` for `change`, which makes an agent's settings point at it. When that fails, the file is as it was.
+    private func keeping<T>(_ token: String, in file: URL, while change: () async throws -> T) async throws -> T {
+        let before = try AgentConnectFiles.read(file)
+        // (Review) Only a plain file nobody else can read counts as a key's (`AgentKeyFile`).
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil { try FileManager.default.removeItem(at: file) }
+        chmod(file.path, 0o600)
+        try AgentConnectFiles.write(Data((token + "\n").utf8), to: file, home: home, backup: false)
+        do {
+            return try await change()
+        } catch {
+            if let before {
+                _ = try? AgentConnectFiles.write(before, to: file, home: home, backup: false)
+            } else {
+                try? FileManager.default.removeItem(at: file)
+            }
+            throw error
+        }
+    }
 
     /// The live MCP keys of every target (client ids), read on the main actor for the checks that run off it.
     private func knownKeys() -> [AgentConnectTarget: Set<String>] {
         // Gemini CLI isn't listed any more, but a file Aere connected for it still holds one of Aere's keys.
         Dictionary(uniqueKeysWithValues: (AgentConnectTarget.allCases + [.geminiCLI]).map {
-            ($0, AgentClientTokens.shared.clientIDs(target: $0.rawValue, via: "mcp"))
+            ($0, AgentClientTokens.shared.keyIDs(target: $0.rawValue, via: "mcp"))
         })
     }
 
@@ -188,10 +223,10 @@ final class AgentConnector: AgentConnecting {
         let helper = helperPath
         let entries = AgentClientTokens.shared.entries
         let owned = Dictionary(uniqueKeysWithValues: AgentConnectTarget.allCases.map { target in
-            (target, Set(entries.filter { $0.target == target.rawValue }.map(\.clientID)))
+            (target, Set(entries.filter { $0.target == target.rawValue }.map(\.keyID)))
         })
         let others = Dictionary(uniqueKeysWithValues: AgentConnectTarget.allCases.map { target in
-            (target, Set(entries.filter { $0.target != target.rawValue }.map(\.clientID)))
+            (target, Set(entries.filter { $0.target != target.rawValue }.map(\.keyID)))
         })
         return await Self.statuses(home: home, helper: helper, known: knownKeys(), owned: owned, others: others)
     }
@@ -202,7 +237,8 @@ final class AgentConnector: AgentConnecting {
         if target == .claudeCode {
             let state = await Self.claudeState(home: home, helper: helperPath, known: known)
             let executable = environment.claudeExecutable(home)?.path ?? "claude"
-            let command = Self.claudeAddCommand(executable: executable, helper: helperPath, token: Self.keyPlaceholder)
+            let command = Self.claudeAddCommand(executable: executable, helper: helperPath,
+                                                token: AgentKeyFile.value(for: keyFile(for: target, via: "mcp")))
             var lines: [String] = []
             if let old = state.existing, !state.connected {
                 lines.append("- existing \"aere\" entry: \(old)")
@@ -214,7 +250,8 @@ final class AgentConnector: AgentConnecting {
                                            : lines.joined(separator: "\n"),
                                        isAlreadyConnected: state.connected)
         }
-        let plan = try await Self.plan(target: target, home: home, helper: helperPath, token: Self.keyPlaceholder, known: known)
+        let plan = try await Self.plan(target: target, home: home, helper: helperPath,
+                                       token: AgentKeyFile.value(for: keyFile(for: target, via: "mcp")), known: known)
         previewFingerprints[target] = plan.fingerprint
         return AgentConnectPreview(target: target, filePath: plan.file.path, command: nil, changeText: plan.changeText,
                                    isAlreadyConnected: plan.connected)
@@ -249,23 +286,27 @@ final class AgentConnector: AgentConnecting {
                              nextStep: "Preview again, then confirm.")
         }
         let known = knownKeys()[target] ?? []
+        let keyFile = keyFile(for: target, via: "mcp")
+        let reference = AgentKeyFile.value(for: keyFile)
         guard let saved = previewFingerprints[target] else {
             // A second press after a successful apply: nothing to do when the file already says so.
-            if let again = try? await Self.plan(target: target, home: home, helper: helperPath, token: Self.keyPlaceholder, known: known),
+            if let again = try? await Self.plan(target: target, home: home, helper: helperPath, token: reference, known: known),
                again.connected { return }
             throw AgentError(code: .invalidArguments, message: "There's no preview of \(target.displayName)'s file to confirm.",
                              nextStep: "Preview again, then confirm.")
         }
-        let token = AgentClientTokens.newToken()
-        let plan = try await Self.plan(target: target, home: home, helper: helperPath, token: token, known: known)
+        let plan = try await Self.plan(target: target, home: home, helper: helperPath, token: reference, known: known)
         guard plan.fingerprint == saved else {
             throw AgentError(code: .invalidArguments,
                              message: "\(plan.file.lastPathComponent) changed since the preview, so Aere didn't write to it.",
                              nextStep: "Preview again, then confirm.")
         }
         if !plan.connected, let data = plan.newData {
-            try await Self.write(data, to: plan.file, home: home, expecting: plan.oldData)
-            AgentClientTokens.shared.register(token: token, name: target.displayName, target: target.rawValue, via: "mcp")
+            let token = AgentClientTokens.newToken()
+            try await keeping(token, in: keyFile) {
+                try await Self.write(data, to: plan.file, home: home, expecting: plan.oldData)
+            }
+            AgentClientTokens.shared.register(token: token, name: target.displayName, target: target.rawValue, via: "mcp", file: keyFile)
             await retire(replacedToken: plan.oldToken, newToken: token, target: target, file: plan.file)
         }
         previewFingerprints[target] = nil
@@ -313,29 +354,43 @@ final class AgentConnector: AgentConnecting {
 
     /// The registered key in the `aere` wrapper of a skill folder, or nil (no wrapper, or a key Aere doesn't know).
     static func wrapperEntry(_ folder: URL) -> AgentClientTokens.Entry? {
-        wrapperToken(folder).flatMap { AgentClientTokens.shared.entry(forToken: $0) }
+        AgentClientTokens.shared.entry(inSettings: wrapperToken(folder))
     }
 
-    private nonisolated static func wrapperToken(_ folder: URL) -> String? {
+    /// What the wrapper says: "file:<path>", or an older one's key.
+    nonisolated static func wrapperToken(_ folder: URL) -> String? {
         guard let data = try? AgentConnectFiles.read(folder.appendingPathComponent("aere")),
-              let text = String(data: data, encoding: .utf8),
-              let start = text.range(of: "AERE_CLIENT_TOKEN='") else { return nil }
-        return String(text[start.upperBound...].prefix { $0 != "'" })
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return AgentConnectSkill.token(inWrapper: text)
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
+        try await changingSkill(of: target) { try await self.installSkillNow(for: target) } ?? ""
+    }
+
+    /// The same without a press (Aere's own update of the skill): the command stays the same agent, with its "Always".
+    func updateSkill(for target: AgentConnectTarget) async throws {
+        _ = try await changingSkill(of: target) { try await self.installSkillNow(for: target, isUpdate: true) }
+    }
+
+    /// `renewKey(for:)` for the key of the `aere` command beside the skill. The skill's text stays as it is.
+    func renewSkillKey(for target: AgentConnectTarget) async throws -> Bool {
+        try await changingSkill(of: target) { try await self.renewSkillKeyNow(for: target) } != nil
+    }
+
+    private func changingSkill(of target: AgentConnectTarget, _ change: @escaping () async throws -> String?) async throws -> String? {
         try checkLastingHelper()
         let previous = installingSkill[target]
         let task = Task {
             _ = try? await previous?.value
-            return try await self.installSkillNow(for: target)
+            return try await change()
         }
         installingSkill[target] = task
         defer { if installingSkill[target] == task { installingSkill[target] = nil } }
         return try await task.value
     }
 
-    private func installSkillNow(for target: AgentConnectTarget) async throws -> String {
+    private func installSkillNow(for target: AgentConnectTarget, isUpdate: Bool = false) async throws -> String {
         // (Review) Disconnected while this waited its turn, or before it was asked: nothing is put back.
         guard !AgentConnectFlow.disconnected.contains(target) else { throw AgentConnectFlow.isDisconnected(target) }
         let home = self.home
@@ -349,15 +404,166 @@ final class AgentConnector: AgentConnecting {
         let wrapper = folder.appendingPathComponent("aere").path
         // Another agent's key in a shared folder (Gemini CLI's, before Antigravity took ~/.gemini/skills) is dropped
         // once the new wrapper replaces it, not left registered and unused.
-        let previous = Self.wrapperEntry(folder).flatMap { $0.target == target.rawValue ? nil : $0 }
+        let owner = Self.wrapperEntry(folder)
+        let previous = owner?.target == target.rawValue ? nil : owner
         let token = AgentClientTokens.newToken()
+        let keyFile = keyFile(for: target, via: "cli")
         let text = AgentConnectSkill.text(commandPath: wrapper)
-        let path = try await Self.writeSkill(text, wrapper: AgentConnectSkill.wrapper(helperPath: helperPath, token: token),
-                                             folder: folder, home: home)
-        AgentClientTokens.shared.register(token: token, name: "\(target.displayName) (aere command line)",
-                                          target: target.rawValue, via: "cli")
+        let command = AgentConnectSkill.wrapper(helperPath: helperPath, token: AgentKeyFile.value(for: keyFile))
+        let path = try await keeping(token, in: keyFile) {
+            try await Self.writeSkill(text, wrapper: command, folder: folder, home: home)
+        }
+        let name = "\(target.displayName) (aere command line)"
+        if isUpdate, owner?.target == target.rawValue {
+            AgentClientTokens.shared.renew(with: token, name: name, target: target.rawValue, via: "cli", file: keyFile)
+        } else {
+            AgentClientTokens.shared.register(token: token, name: name, target: target.rawValue, via: "cli", file: keyFile)
+        }
         if let previous { AgentClientTokens.shared.revoke(clientID: previous.clientID) }
         return path
+    }
+
+    // MARK: A new key
+
+    /// (2026-12-24) Gives a connected agent another key and changes nothing else: an older entry that holds its key itself, or
+    /// one whose key file is gone. False when there is nothing to do.
+    func renewKey(for target: AgentConnectTarget) async throws -> Bool {
+        try checkLastingHelper()
+        let previous = applying[target]
+        let renewed = OSAllocatedUnfairLock(initialState: false)
+        let task = Task {
+            _ = try? await previous?.value
+            let done = try await self.renewKeyNow(for: target)
+            renewed.withLock { $0 = done }
+        }
+        applying[target] = task
+        defer { if applying[target] == task { applying[target] = nil } }
+        try await task.value
+        return renewed.withLock { $0 }
+    }
+
+    private func renewKeyNow(for target: AgentConnectTarget) async throws -> Bool {
+        guard !AgentConnectFlow.disconnected.contains(target) else { throw AgentConnectFlow.isDisconnected(target) }
+        let home = self.home, helper = helperPath
+        let keyFile = keyFile(for: target, via: "mcp")
+        let reference = AgentKeyFile.value(for: keyFile)
+        let entry = await Self.entry(target, home: home)
+        if target == .claudeCode, entry != nil { Self.claudeLostItsEntry = false }
+        let isLost = target == .claudeCode && Self.claudeLostItsEntry
+        guard isLost || entry?.command == helper else { return false }
+        let isKnown = AgentClientTokens.shared.entry(inSettings: entry?.token) != nil
+        let token = AgentClientTokens.newToken()
+        if entry?.token == reference {
+            if isKnown { return false }
+            try await keeping(token, in: keyFile) {}
+        } else if target == .claudeCode {
+            guard isLost || Self.mayReplaceKey(entry?.token, isKnown: isKnown, of: target, via: "mcp") else { return false }
+            guard entry?.isAsAereWroteIt != false else {
+                throw AgentError(code: .invalidArguments, message: "Its aere entry was changed since Aere wrote it, so Aere left it alone.")
+            }
+            try await keeping(token, in: keyFile) { try await addToClaude(token: token, keyFile: keyFile, home: home, replacing: entry != nil) }
+        } else {
+            guard Self.mayReplaceKey(entry?.token, isKnown: isKnown, of: target, via: "mcp"), let old = entry?.token,
+                  let file = Self.file(for: target, home: home) else { return false }
+            try await keeping(token, in: keyFile) {
+                try await Self.replaceKey(old, with: reference, in: file, of: target, home: home)
+            }
+            if AgentKeyFile.path(in: old) == nil { await Self.scrubBackup(of: file, token: old) }
+        }
+        AgentClientTokens.shared.renew(with: token, name: target.displayName, target: target.rawValue, via: "mcp", file: keyFile)
+        return true
+    }
+
+    /// A key Aere knows that stands in the settings itself, or the place of a key file in another home folder (the person moved
+    /// to a new Mac or account): the two values Aere replaces.
+    nonisolated static func mayReplaceKey(_ value: String?, isKnown: Bool, of target: AgentConnectTarget, via: String) -> Bool {
+        guard let value else { return false }
+        if let path = AgentKeyFile.path(in: value) {
+            return !isKnown && path.hasSuffix("/\(AgentSocketPath.folderName)/keys/\(target.rawValue)-\(via)")
+        }
+        return isKnown && AgentClientTokens.validated(value) != nil
+    }
+
+    private func renewSkillKeyNow(for target: AgentConnectTarget) async throws -> String? {
+        guard !AgentConnectFlow.disconnected.contains(target) else { throw AgentConnectFlow.isDisconnected(target) }
+        guard let relative = Self.skillFolder(for: target) else { return nil }
+        let folder = home.appendingPathComponent(relative, isDirectory: true)
+        let keyFile = keyFile(for: target, via: "cli")
+        let reference = AgentKeyFile.value(for: keyFile)
+        guard AgentConnectRepair.wrapperCommand(folder) == helperPath, let old = Self.wrapperToken(folder) else { return nil }
+        let owner = Self.wrapperEntry(folder)
+        let home = self.home, token = AgentClientTokens.newToken()
+        if old == reference {
+            if owner != nil { return nil }
+            try await keeping(token, in: keyFile) {}
+        } else {
+            guard owner == nil || owner?.target == target.rawValue,
+                  Self.mayReplaceKey(old, isKnown: owner != nil, of: target, via: "cli") else { return nil }
+            try await keeping(token, in: keyFile) { try await Self.replaceKey(old, with: reference, inWrapperOf: folder, home: home) }
+        }
+        AgentClientTokens.shared.renew(with: token, name: "\(target.displayName) (aere command line)", target: target.rawValue, via: "cli",
+                                       file: keyFile)
+        return folder.path
+    }
+
+    /// Set while Claude Code's entry is taken out to be added again, and left set when it couldn't be: the next launch adds it.
+    static var claudeLostItsEntry: Bool {
+        get { AereSettings.shared.defaults.bool(forKey: "aere.agents.claudeLostItsEntry") }
+        set {
+            if newValue {
+                AereSettings.shared.defaults.set(true, forKey: "aere.agents.claudeLostItsEntry")
+            } else {
+                AereSettings.shared.defaults.removeObject(forKey: "aere.agents.claudeLostItsEntry")
+            }
+        }
+    }
+
+    @concurrent
+    private nonisolated static func entry(_ target: AgentConnectTarget, home: URL) async -> AgentConnectRepair.FoundEntry? {
+        AgentConnectRepair.entry(target, home: home)
+    }
+
+    /// Writes `reference` where `file` has the key `old`; every other byte stays.
+    @concurrent
+    private nonisolated static func replaceKey(_ old: String, with reference: String, in file: URL, of target: AgentConnectTarget,
+                                               home: URL) async throws {
+        guard let data = try AgentConnectFiles.read(file) else { throw AgentConnectFiles.changedJustNow(file) }
+        var text = String(decoding: data, as: UTF8.self)
+        guard Data(text.utf8) == data else { throw refused(file, "it isn't UTF-8 text") }
+        let before = AgentConnectRepair.entry(target, in: data)
+        if target == .codex {
+            for spelled in [AgentConnectTOML.quoted(old), "'\(old)'"] {
+                text = text.replacingOccurrences(of: spelled, with: AgentConnectTOML.quoted(reference))
+            }
+        } else {
+            text = text.replacingOccurrences(of: AgentConnectJSON.quoted(old), with: AgentConnectJSON.quoted(reference))
+        }
+        let new = Data(text.utf8)
+        guard let after = AgentConnectRepair.entry(target, in: new), after.token == reference, after.command == before?.command,
+              after.args == before?.args, !text.contains(old) else {
+            throw refused(file, "its key is written in a way Aere won't guess at")
+        }
+        // No backup: it would be one more copy of the key.
+        try AgentConnectFiles.write(new, to: file, home: home, backup: false, expecting: .bytes(data))
+    }
+
+    /// The same for the `aere` command beside a skill. One as Aere wrote it is written again in today's words.
+    @concurrent
+    private nonisolated static func replaceKey(_ old: String, with reference: String, inWrapperOf folder: URL, home: URL) async throws {
+        let script = folder.appendingPathComponent("aere")
+        guard let data = try AgentConnectFiles.read(script), let helper = AgentConnectRepair.wrapperCommand(folder) else {
+            throw AgentConnectFiles.changedJustNow(script)
+        }
+        var text = String(decoding: data, as: UTF8.self)
+        if AgentSkillVersions.isShippedCommand(text) {
+            text = AgentConnectSkill.wrapper(helperPath: helper, token: reference)
+        } else {
+            text = text.replacingOccurrences(of: AgentConnectSkill.quoted(old), with: AgentConnectSkill.quoted(reference))
+        }
+        guard AgentConnectSkill.token(inWrapper: text) == reference, !text.contains(old) else {
+            throw refused(script, "its key is written in a way Aere won't guess at")
+        }
+        try AgentConnectFiles.write(Data(text.utf8), to: script, home: home, backup: false, insideHome: true, expecting: .bytes(data))
     }
 
     // MARK: Disconnect
@@ -389,6 +595,7 @@ final class AgentConnector: AgentConnecting {
             token = nil
         } else if target == .claudeCode {
             token = try await Self.removeClaudeEntry(home: home, helper: helperPath, environment: environment)
+            Self.claudeLostItsEntry = false
         } else {
             token = try await Self.removeEntry(target, home: home, helper: helperPath)
         }
@@ -546,19 +753,37 @@ final class AgentConnector: AgentConnecting {
     // MARK: Claude Code
 
     private func applyClaude(home: URL) async throws {
+        let known = knownKeys()[.claudeCode] ?? []
+        let state = await Self.claudeState(home: home, helper: helperPath, known: known)
+        if state.connected { return }
+        let token = AgentClientTokens.newToken()
+        let oldToken = await Self.claudeEntryToken(home: home)
+        let keyFile = keyFile(for: .claudeCode, via: "mcp")
+        try await keeping(token, in: keyFile) {
+            try await addToClaude(token: token, keyFile: keyFile, home: home, replacing: state.existing != nil)
+        }
+        AgentClientTokens.shared.register(token: token, name: AgentConnectTarget.claudeCode.displayName,
+                                          target: AgentConnectTarget.claudeCode.rawValue, via: "mcp", file: keyFile)
+        // Claude Code rewrites its own file (no Aere backup of it).
+        await retire(replacedToken: oldToken, newToken: token, target: .claudeCode, file: nil)
+    }
+
+    /// Has `claude` add Aere with the key in `keyFile`, after taking out the entry there is (`replacing`: it changes none in place).
+    private func addToClaude(token: String, keyFile: URL, home: URL, replacing: Bool) async throws {
         guard let executable = environment.claudeExecutable(home), let runner = environment.claudeRunner else {
             throw AgentError(code: .unsupported, message: "Claude Code's `claude` command wasn't found.",
                              nextStep: "Install Claude Code, or add Aere yourself with `claude mcp add`.")
         }
-        let helper = helperPath
-        let known = knownKeys()[.claudeCode] ?? []
-        let token = AgentClientTokens.newToken()
-        let oldToken = await Self.claudeEntryToken(home: home)
-        if try await Self.runClaude(executable: executable, runner: runner, home: home, helper: helper, token: token, known: known) {
-            AgentClientTokens.shared.register(token: token, name: AgentConnectTarget.claudeCode.displayName,
-                                              target: AgentConnectTarget.claudeCode.rawValue, via: "mcp")
-            // Claude Code rewrites its own file (no Aere backup of it).
-            await retire(replacedToken: oldToken, newToken: token, target: .claudeCode, file: nil)
+        let wasLost = Self.claudeLostItsEntry
+        if replacing { Self.claudeLostItsEntry = true }
+        do {
+            try await Self.runClaude(executable: executable, runner: runner, home: home, helper: helperPath, token: token, keyFile: keyFile,
+                                     replacing: replacing)
+            Self.claudeLostItsEntry = false
+        } catch {
+            let isThere = await Self.entry(.claudeCode, home: home) != nil
+            Self.claudeLostItsEntry = !isThere && (replacing || wasLost)
+            throw error
         }
     }
 
@@ -607,7 +832,7 @@ final class AgentConnector: AgentConnecting {
         if !owned.isEmpty || AgentConnectRemoval.isOurs(AgentConnectRepair.entryCommand(target, home: home), helper: helper) { return true }
         return skills(of: target, home: home).contains { skill in
             // (A browsing skill with another agent's key is that agent's.)
-            if skill.name == "aere", let token = wrapperToken(skill.folder), others.contains(AgentClientTokens.clientID(forToken: token)) { return false }
+            if skill.name == "aere", let id = wrapperToken(skill.folder).flatMap(AgentClientTokens.clientID(inSettings:)), others.contains(id) { return false }
             return AgentConnectRemoval.exists(skill)
         }
     }
@@ -641,7 +866,7 @@ final class AgentConnector: AgentConnecting {
         var changeText: String
         /// What the file held when the plan was made (nil: there was none).
         var oldData: Data? = nil
-        /// The key of the `aere` entry this plan replaces (nil: none).
+        /// What the `aere` entry this plan replaces had as its key (nil: none).
         var oldToken: String? = nil
     }
 
@@ -675,7 +900,7 @@ final class AgentConnector: AgentConnecting {
     private nonisolated static func planJSON(file: URL, data: Data?, fingerprint: String, helper: String, token: String,
                                              known: Set<String>, blankIsNew: Bool = false) throws -> Plan {
         let entry = "\"aere\": { \"command\": \(AgentConnectJSON.quoted(helper)), \"args\": [\"mcp\"], "
-            + "\"env\": { \"\(AgentClientTokens.environmentName)\": \(AgentConnectJSON.quoted(keyPlaceholder)) } }"
+            + "\"env\": { \"\(AgentClientTokens.environmentName)\": \(AgentConnectJSON.quoted(token)) } }"
         // (Antigravity, beta 21) Antigravity itself leaves ~/.gemini/config/mcp_config.json at 0 bytes: for that file only,
         // empty or whitespace means "no servers yet" and gets the content of a new file. Every other agent's blank file
         // is still refused untouched (it may be a config cut short).
@@ -697,6 +922,7 @@ final class AgentConnector: AgentConnecting {
         } catch {
             throw refused(file, "it isn't valid JSON")
         }
+        let oldToken = (try? AgentConnectJSON.existingEntry(in: scan))??.token
         if AgentConnectJSON.isConnected(scan, helper: helper, knownClientIDs: known) {
             return Plan(file: file, fingerprint: fingerprint, connected: true, newData: nil,
                         changeText: "Already connected: \(file.path) runs \(helper) mcp. Nothing to change.")
@@ -704,7 +930,8 @@ final class AgentConnector: AgentConnecting {
         let newData = try AgentConnectJSON.setting(helper: helper, token: token, in: scan)
         // Prove the edit before anyone confirms it.
         guard let check = try? AgentConnectJSON.scan(newData), (try? AgentConnectJSON.parse(check)) != nil,
-              AgentConnectJSON.isConnected(check, helper: helper, knownClientIDs: [AgentClientTokens.clientID(forToken: token)]) else {
+              let written = try? AgentConnectJSON.existingEntry(in: check),
+              written.command == helper, written.args == ["mcp"], written.token == token else {
             throw AgentError(code: .internalError, message: "Aere couldn't produce a safe edit of \(file.path).",
                              nextStep: "Add Aere by hand.")
         }
@@ -712,7 +939,7 @@ final class AgentConnector: AgentConnecting {
         if locations.aereCount > 1 { lines.append("Note: the file has \(locations.aereCount) \"aere\" entries; the last one (the one agents use) is replaced.") }
         if let old = locations.aere {
             var oldText = compact(String(decoding: scan.bytes[old.valueRange], as: UTF8.self))
-            if let oldToken = (try? AgentConnectJSON.existingEntry(in: scan))??.token, !oldToken.isEmpty {
+            if let oldToken = AgentClientTokens.validated(oldToken) {
                 oldText = oldText.replacingOccurrences(of: oldToken, with: "(old key)")
             }
             lines.append("- \"aere\": " + oldText)
@@ -723,12 +950,12 @@ final class AgentConnector: AgentConnecting {
             lines.append("+ \"mcpServers\": { \(entry) }")
         }
         return Plan(file: file, fingerprint: fingerprint, connected: false, newData: newData, changeText: lines.joined(separator: "\n"),
-                    oldToken: (try? AgentConnectJSON.existingEntry(in: scan))??.token)
+                    oldToken: oldToken)
     }
 
     private nonisolated static func planTOML(file: URL, data: Data?, fingerprint: String, helper: String, token: String,
                                              known: Set<String>) throws -> Plan {
-        let envShown = "env = { \(AgentClientTokens.environmentName) = \(AgentConnectTOML.quoted(keyPlaceholder)) }"
+        let envShown = "env = { \(AgentClientTokens.environmentName) = \(AgentConnectTOML.quoted(token)) }"
         let added = ["+ [mcp_servers.aere]", "+ command = \(AgentConnectTOML.quoted(helper))", "+ args = [\"mcp\"]", "+ " + envShown]
         guard let data else {
             let text = "[mcp_servers.aere]\ncommand = \(AgentConnectTOML.quoted(helper))\nargs = [\"mcp\"]\n"
@@ -738,6 +965,7 @@ final class AgentConnector: AgentConnecting {
         }
         guard let (mark, text) = AgentConnectTOML.text(of: data) else { throw refused(file, "it isn't UTF-8 text") }
         let document = AgentConnectTOML.Document(text)
+        let oldToken = AgentConnectTOML.entry(in: document)?.token
         if AgentConnectTOML.isConnected(document, helper: helper, knownClientIDs: known) {
             return Plan(file: file, fingerprint: fingerprint, connected: true, newData: nil,
                         changeText: "Already connected: \(file.path) runs \(helper) mcp. Nothing to change.")
@@ -748,8 +976,8 @@ final class AgentConnector: AgentConnecting {
         } catch let failure as AgentConnectTOML.Failure {
             throw refused(file, failure.reason)
         }
-        guard AgentConnectTOML.isConnected(AgentConnectTOML.Document(newText), helper: helper,
-                                           knownClientIDs: [AgentClientTokens.clientID(forToken: token)]) else {
+        guard let written = AgentConnectTOML.entry(in: AgentConnectTOML.Document(newText)),
+              written.command == helper, written.args == ["mcp"], written.token == token else {
             throw AgentError(code: .internalError, message: "Aere couldn't produce a safe edit of \(file.path).",
                              nextStep: "Add Aere by hand.")
         }
@@ -767,7 +995,7 @@ final class AgentConnector: AgentConnecting {
             lines += added
         }
         return Plan(file: file, fingerprint: fingerprint, connected: false, newData: mark + Data(newText.utf8), changeText: lines.joined(separator: "\n"),
-                    oldToken: AgentConnectTOML.entry(in: document)?.token)
+                    oldToken: oldToken)
     }
 
     @concurrent
@@ -779,7 +1007,7 @@ final class AgentConnector: AgentConnecting {
     private nonisolated static func writeSkill(_ text: String, wrapper: String, folder: URL, home: URL) async throws -> String {
         let script = folder.appendingPathComponent("aere")
         try AgentConnectFiles.write(Data(wrapper.utf8), to: script, home: home, backup: false, insideHome: true)
-        // Only the user may read it (it holds the key) or run it.
+        // Only the user may read or run it.
         chmod(AgentConnectFiles.resolve(script).path, 0o700)
         let file = folder.appendingPathComponent("SKILL.md")
         try AgentConnectFiles.write(Data(text.utf8), to: file, home: home, backup: false, insideHome: true)
@@ -788,8 +1016,7 @@ final class AgentConnector: AgentConnecting {
 
     // MARK: Claude Code helpers
 
-    /// `claude mcp add --scope user aere -e AERE_CLIENT_TOKEN=<key> -- <helper> mcp` (the key is briefly in `claude`'s
-    /// arguments; Claude Code has no other way in).
+    /// `claude mcp add --scope user aere -e AERE_CLIENT_TOKEN=file:<path> -- <helper> mcp`.
     nonisolated static func claudeAddCommand(executable: String, helper: String, token: String) -> [String] {
         [executable, "mcp", "add", "--scope", "user", "aere", "-e", "\(AgentClientTokens.environmentName)=\(token)", "--", helper, "mcp"]
     }
@@ -800,7 +1027,7 @@ final class AgentConnector: AgentConnecting {
         return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// The key in Claude Code's current `aere` entry, if any.
+    /// What Claude Code's current `aere` entry has as its key, if any.
     @concurrent
     private nonisolated static func claudeEntryToken(home: URL) async -> String? {
         guard let data = try? AgentConnectFiles.read(home.appendingPathComponent(".claude.json")),
@@ -809,42 +1036,47 @@ final class AgentConnector: AgentConnecting {
     }
 
     @concurrent
-    private nonisolated static func claudeState(home: URL, helper: String, known: Set<String>) async -> (connected: Bool, existing: String?) {
+    private nonisolated static func claudeState(home: URL, helper: String,
+                                                known: Set<String>) async -> (connected: Bool, existing: String?) {
         claudeStateSync(home: home, helper: helper, known: known)
     }
 
-    private nonisolated static func claudeStateSync(home: URL, helper: String, known: Set<String>) -> (connected: Bool, existing: String?) {
+    private nonisolated static func claudeStateSync(home: URL, helper: String,
+                                                    known: Set<String>) -> (connected: Bool, existing: String?) {
         let file = home.appendingPathComponent(".claude.json")
         guard let data = try? AgentConnectFiles.read(file), let scan = try? AgentConnectJSON.scan(data),
               let entry = try? AgentConnectJSON.existingEntry(in: scan) else { return (false, nil) }
-        let keyed = entry.token.map { known.contains(AgentClientTokens.clientID(forToken: $0)) } == true
+        let keyed = entry.token.flatMap(AgentClientTokens.clientID(inSettings:)).map { known.contains($0) } == true
         // The old entry is shown without its key.
-        let shown = entry.token.map { compact(entry.raw).replacingOccurrences(of: $0, with: keyPlaceholder) } ?? compact(entry.raw)
+        let shown = AgentClientTokens.validated(entry.token).map { compact(entry.raw).replacingOccurrences(of: $0, with: keyPlaceholder) } ?? compact(entry.raw)
         return (entry.command == helper && entry.args == ["mcp"] && keyed, shown)
     }
 
     @concurrent
     private nonisolated static func runClaude(executable: URL,
                                               runner: @Sendable (URL, [String], URL) throws -> AgentClaudeRunResult,
-                                              home: URL, helper: String, token: String, known: Set<String>) async throws -> Bool {
-        let state = claudeStateSync(home: home, helper: helper, known: known)
-        if state.connected { return false }
-        if state.existing != nil {
+                                              home: URL, helper: String, token: String, keyFile: URL, replacing: Bool) async throws {
+        if replacing {
             let removed = try runner(executable, ["mcp", "remove", "--scope", "user", "aere"], home)
             guard removed.status == 0 else {
                 throw AgentError(code: .pageError, message: "`claude mcp remove` failed: \(removed.output.prefix(300))",
                                  nextStep: "Remove the old aere entry with `claude mcp remove aere`, then connect again.")
             }
         }
-        let added = try runner(executable, Array(claudeAddCommand(executable: executable.path, helper: helper, token: token).dropFirst()), home)
-        guard added.status == 0 else {
-            throw AgentError(code: .pageError, message: "`claude mcp add` failed: \(added.output.prefix(300))",
-                             nextStep: "Run the command from the preview in Terminal to see why.")
+        let command = claudeAddCommand(executable: executable.path, helper: helper, token: AgentKeyFile.value(for: keyFile))
+        var problem: Error?
+        // (Review) Once the old entry is out, one failure isn't the end: Claude Code would be left without Aere.
+        for _ in 0..<(replacing ? 2 : 1) {
+            do {
+                let added = try runner(executable, Array(command.dropFirst()), home)
+                problem = added.status == 0 ? nil
+                    : AgentError(code: .pageError, message: "`claude mcp add` failed: \(added.output.prefix(300))",
+                                 nextStep: "Run the command from the preview in Terminal to see why.")
+            } catch { problem = error }
+            // Its settings say whether it worked, also after an error or a timeout.
+            if claudeStateSync(home: home, helper: helper, known: [AgentClientTokens.clientID(forToken: token)]).connected { return }
         }
-        guard claudeStateSync(home: home, helper: helper, known: [AgentClientTokens.clientID(forToken: token)]).connected else {
-            throw AgentError(code: .pageError, message: "Claude Code ran the command but its settings don't list Aere.",
-                             nextStep: "Open Claude Code and check `claude mcp list`.")
-        }
-        return true
+        throw problem ?? AgentError(code: .pageError, message: "Claude Code ran the command but its settings don't list Aere.",
+                                    nextStep: "Open Claude Code and check `claude mcp list`.")
     }
 }
