@@ -85,6 +85,8 @@ enum Floating {
     static let widest: CGFloat = 440
     /// From the screen's edge. `room`: what iOS keeps for the line that leads home, which needs less.
     static func below(_ room: CGFloat) -> CGFloat { max(10, room - 14) }
+    /// The same for a bar no wider than `widest`. On a closed iPhone Duo on its side the camera is in a corner at the bottom, and the bar beside it.
+    static func belowBar(_ room: CGFloat) -> CGFloat { below(min(room, 34)) }
 }
 
 /// One line for everything there is to press, over a page that has the whole screen.
@@ -101,7 +103,7 @@ struct FloatingBar<Content: View>: View {
             .frame(maxWidth: Floating.widest)
             .padding(.horizontal, 14)
             .padding(.top, 6)
-            .padding(.bottom, isWriting ? 8 : Floating.below(room) - room)
+            .padding(.bottom, isWriting ? 8 : Floating.belowBar(room) - room)
             .frame(maxWidth: .infinity)
     }
 }

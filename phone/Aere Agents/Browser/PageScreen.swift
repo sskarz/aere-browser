@@ -43,7 +43,7 @@ struct PageScreen: View {
 /// What of the page is under something else: the clock, a camera, the bar. It runs on behind them, and stops scrolling clear of them.
 private struct PageRoom {
     let safe: EdgeInsets
-    var belowBar: CGFloat { Floating.below(safe.bottom) }
+    var belowBar: CGFloat { Floating.belowBar(safe.bottom) }
 
     func insets(isReading: Bool, isMirrored: Bool) -> UIEdgeInsets {
         UIEdgeInsets(top: safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: belowBar + (isReading ? PageName.height + 4 : Floating.height + 8),
