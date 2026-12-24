@@ -261,6 +261,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
     /// Sites that run there can be opened from here (`RemoteRequest.port`). Nil: an Aere from before that.
     public var opensPorts: Bool?
+    /// (To a phone) Where this Mac can be reached now, as in its setup link: Tailscale may have come on since, or its network changed.
+    public var addresses: [String]?
     /// Projects there are made, renamed and removed from here (`RemoteRequest.project`), with one of these agents. Nil: an Aere on a Mac
     /// from before that, where it is done at the Mac.
     public var agents: [RemoteAgent]?
@@ -273,7 +275,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// The chats there outside projects, the newest first (`RemoteWire.noProject`). Nil: an Aere from before that.
     public var chats: [RemoteThread]?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil) {
+                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil) {
+        self.addresses = addresses
         self.about = about
         self.chats = chats
         self.projects = projects
@@ -482,10 +485,13 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
         public var path: String
         public var old: String?
         public var new: String
-        public init(path: String, old: String?, new: String) {
+        /// `new` is a patch, with a sign before each line. An older Aere doesn't say so.
+        public var isPatch: Bool?
+        public init(path: String, old: String?, new: String, isPatch: Bool? = nil) {
             self.path = path
             self.old = old
             self.new = new
+            self.isPatch = isPatch
         }
     }
     public var id: String

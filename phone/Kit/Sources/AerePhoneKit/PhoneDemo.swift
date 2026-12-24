@@ -13,14 +13,16 @@ import Foundation
 
 public final class PhoneDemo: @unchecked Sendable {
     private static let project = UUID(), bakery = UUID(), server = UUID()
-    private static let lead = UUID(), t3 = UUID(), t4 = UUID(), bakeryLead = UUID()
+    private static let lead = UUID(), t3 = UUID(), t4 = UUID(), bakeryLead = UUID(), serverLead = UUID()
 
     private let queue = DispatchQueue(label: "aere.phone.demo")
     private let identity = RemoteIdentity()
     // From here on only on `queue`.
     private var streams: [UUID: RemoteStream]
     private var line: Line?
-    private var isInstalled = false, isRefused = false, isAnswered = false
+    private var isInstalled = false
+    private let start = Date()
+    private var said: RemoteProjects?
 
     @MainActor public static func macs() -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
@@ -54,6 +56,7 @@ public final class PhoneDemo: @unchecked Sendable {
             entry(3, "agent", "Resizing in the browser is slow. The **sharp** package makes the small photos when the site is built:\n\n- 214 photos, once\n- about 40 KB each instead of 3 MB"),
         ])
         t4.entries[0].from = "the coordinator"
+        t4.state.turnSeconds = 120
         var tool = RemoteTool(id: "install", title: "npm install sharp", kind: "execute", status: "pending")
         tool.detail = #"{"command":"npm install sharp","description":"Install the sharp package"}"#
         t4.state.ask = RemoteAsk(id: "perm-demo-1", tool: tool, options: [
@@ -63,6 +66,7 @@ public final class PhoneDemo: @unchecked Sendable {
             entry(1, "user", "Let people order bread for the next morning."),
             entry(2, "agent", "The order page works. One thing is yours to decide before I go on."),
         ])
+        bakery.state.turnSeconds = 540
         let question = AgentChatQuestion(text: "How should orders be paid?", options: [
             .init(label: "Pay at pickup (Recommended)", detail: "Ready today."), .init(label: "Card online", detail: "Needs a payment account first."),
         ], allowsOther: true)
@@ -85,19 +89,32 @@ public final class PhoneDemo: @unchecked Sendable {
     }
 
     private func projects() -> RemoteProjects {
-        func thread(_ id: UUID, _ label: String?, _ title: String, _ group: String, _ line: String, minutes: Double) -> RemoteThread {
-            RemoteThread(id: id, label: label, title: title, agent: "claude", agentName: "Claude Code", group: group, line: line, since: Date().addingTimeInterval(-60 * minutes))
+        /// As its chat is now. `asks`: what the line says while it waits for the person.
+        func thread(_ id: UUID, _ title: String, label: String? = nil, asks: String = "", rests: String = "idle", minutes: Double) -> RemoteThread? {
+            guard let chat = streams[id]?.chat else { return nil }
+            let isWorking = chat.state.status == "working"
+            let line = chat.state.ask != nil ? asks : isWorking ? chat.entries.last?.activity?.tools.last?.title ?? "" : chat.entries.last { $0.kind == "agent" }.map { RemoteNames.oneLine($0.text, limit: 90) } ?? ""
+            return RemoteThread(id: id, label: label, title: title, agent: "claude", agentName: "Claude Code", group: chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
+                                line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
         }
-        let asks = !isInstalled && !isRefused
+        func project(_ id: UUID, _ name: String, _ icon: String, _ folder: String, _ lead: RemoteThread?, _ threads: [RemoteThread?] = []) -> RemoteProject {
+            let threads = threads.compactMap { $0 }
+            return RemoteProject(id: id, name: name, icon: icon, folderLine: folder, needsYou: ([lead].compactMap { $0 } + threads).filter { $0.group == "needsYou" }.count, coordinator: lead, threads: threads)
+        }
         return RemoteProjects([
-            RemoteProject(id: Self.project, name: "Field Notes", icon: "stamp:leaf:moss", folderLine: "field-notes, own copy per thread", needsYou: asks ? 1 : 0,
-                          coordinator: thread(Self.lead, nil, "Field Notes", "idle", "t3 fixed the login test.", minutes: 12),
-                          threads: [thread(Self.t4, "t4", "New photo grid", asks ? "needsYou" : "working", asks ? "Asks: npm install sharp" : isInstalled ? "Making small photos" : "Looking for another way", minutes: 2),
-                                    thread(Self.t3, "t3", "Fix the login test", "review", "All 42 tests pass", minutes: 50)]),
-            RemoteProject(id: Self.bakery, name: "Bakery app", icon: "stamp:heart:ochre", folderLine: "bakery", needsYou: isAnswered ? 0 : 1,
-                          coordinator: thread(Self.bakeryLead, nil, "Bakery app", isAnswered ? "working" : "needsYou", isAnswered ? "Building the order page" : "How should orders be paid?", minutes: 9)),
-            RemoteProject(id: Self.server, name: "Home server", icon: "stamp:bolt:blue", folderLine: "home-server"),
+            project(Self.project, "Field Notes", "stamp:leaf:moss", "field-notes, own copy per thread", thread(Self.lead, "Field Notes", minutes: 12),
+                    [thread(Self.t4, "New photo grid", label: "t4", asks: "Asks: npm install sharp", minutes: 2), thread(Self.t3, "Fix the login test", label: "t3", rests: "review", minutes: 50)]),
+            project(Self.bakery, "Bakery app", "stamp:heart:ochre", "bakery", thread(Self.bakeryLead, "Bakery app", asks: "How should orders be paid?", minutes: 9)),
+            project(Self.server, "Home server", "stamp:bolt:blue", "home-server", thread(Self.serverLead, "Home server", minutes: 0)),
         ])
+    }
+
+    /// The list goes out when something in it changed.
+    private func sayProjects() {
+        let now = projects()
+        guard now != said else { return }
+        said = now
+        line?.send(.projects(now))
     }
 
     // MARK: What it does
@@ -110,21 +127,25 @@ public final class PhoneDemo: @unchecked Sendable {
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))
         case .send(let press, let project, let chat, let text):
             done(press)
-            let key = chat ?? [Self.project: Self.lead, Self.bakery: Self.bakeryLead][project] ?? Self.lead
+            let key = chat ?? [Self.project: Self.lead, Self.bakery: Self.bakeryLead][project] ?? Self.serverLead
+            if streams[key] == nil {
+                streams[key] = RemoteStream(RemoteChat(id: key, project: project, revision: 1, state: RemoteChatState(title: "Home server", agent: "claude", agentName: "Claude Code", isCoordinator: true), entries: []))
+                sayProjects()
+            }
             say(text, kind: "user", in: key)
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
         case .answer(let press, let chat, _, let option, _):
             done(press)
             guard streams[chat]?.chat.state.ask != nil else { return }
-            if chat == Self.t4 { if option == "once" { isInstalled = true } else { isRefused = true } } else { isAnswered = true }
+            isInstalled = chat == Self.t4 && option == "once"
             change(chat) { $0.state.ask = nil }
-            line?.send(.projects(projects()))
             if chat == Self.bakeryLead { work(in: chat, step: "Building the order page", then: "Thanks. The order page follows your answer now.") }
             else if isInstalled { work(in: chat, step: "Installing sharp", then: "Installed. Making 214 small photos now.") }
             else { work(in: chat, step: "Looking for another way", then: "Fine, without the package. I\u{2019}ll make them with a small script of our own.") }
         case .stop(let press, let chat):
             done(press)
-            change(chat) { $0.state.status = "ready"; if $0.entries.last?.kind == "activity" { $0.entries[$0.entries.count - 1].activity?.isRunning = false } }
+            // What it asked goes with the turn.
+            change(chat) { $0.state.status = "ready"; $0.state.turnSeconds = nil; $0.state.ask = nil; if $0.entries.last?.kind == "activity" { $0.entries[$0.entries.count - 1].activity?.isRunning = false } }
         default: if let press = request.pressID { done(press) }
         }
     }
@@ -135,6 +156,7 @@ public final class PhoneDemo: @unchecked Sendable {
         guard var next = streams[id]?.chat else { return }
         body(&next)
         if let change = streams[id]?.update(to: next) { line?.send(.changed(change)) }
+        sayProjects()
     }
 
     private func say(_ text: String, kind: String, in id: UUID) {
@@ -144,6 +166,7 @@ public final class PhoneDemo: @unchecked Sendable {
     private func work(in id: UUID, step: String, then text: String) {
         change(id) {
             $0.state.status = "working"
+            $0.state.turnSeconds = 0
             $0.entries.append(Self.activity(($0.entries.last?.id ?? 0) + 1, step, isRunning: true))
         }
         queue.asyncAfter(deadline: .now() + 2.5) { [weak self] in
@@ -154,6 +177,7 @@ public final class PhoneDemo: @unchecked Sendable {
                     chat.entries[index].text = step
                 }
                 chat.state.status = "ready"
+                chat.state.turnSeconds = nil
             }
             say(text, kind: "agent", in: id)
         }
@@ -190,7 +214,8 @@ public final class PhoneDemo: @unchecked Sendable {
                     isIn = true
                     demo.line = self
                     out.yield(.line(RemoteWire.line(RemoteGreeting.welcome(app: "demo"))))
-                    send(.projects(demo.projects()))
+                    demo.said = nil
+                    demo.sayProjects()
                 }
             }
         }

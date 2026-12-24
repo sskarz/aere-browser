@@ -9,6 +9,7 @@ import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct HomeScreen: View {
     @Environment(AppModel.self) private var app
@@ -27,13 +28,16 @@ struct HomeScreen: View {
                 AlertOffer()
                 if !macs.needs.isEmpty { Caption(text: "Needs you") }
                 ForEach(macs.needs) { need in
-                    Button { app.open(need) } label: { NeedRow(need: need, isShown: app.isShowing(need.thread.id)) }.buttonStyle(.plain).accessibilityHint("Shows exactly what it asks")
+                    Button { app.open(need) } label: { NeedRow(need: need, isShown: app.isShowing(need.thread.id)) }.buttonStyle(.plain).accessibilityHint(need.isQuestion ? "Shows exactly what it asks" : "Opens its chat")
                 }
+                ForEach(macs.links) { UndeliveredRows(link: $0) }
                 ForEach(macs.links) { MacSection(link: $0) }
             }
             .padding(.horizontal, 8)
             .padding(.top, row?.taken == 0 ? 10 : 0)
             .padding(.bottom, 12)
+            .motion(value: macs.needs.map(\.id))
+            .motion(value: macs.links.map { "\($0.trouble == nil)\($0.projects.count)\($0.undelivered.count)" })
         }
         .startsAtTop(row)
         .refreshable { macs.wake(); try? await Task.sleep(for: .seconds(1)) }
@@ -113,6 +117,44 @@ private struct NeedRow: View {
     }
 }
 
+/// Messages that didn't arrive: nobody would look for them in their chats.
+private struct UndeliveredRows: View {
+    let link: PhoneLink
+    /// Its project is gone, so there is no page that could show it.
+    @State private var lost: PhoneLink.Outgoing?
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if !link.undelivered.isEmpty { Caption(text: "Didn\u{2019}t reach \(link.name)") }
+        ForEach(link.undelivered) { message in
+            let project = link.project(message.project)
+            Button { if project == nil { lost = message } else { app.open(message, on: link) } } label: {
+                HStack(spacing: 12) {
+                    ProjectMark(stored: project?.icon, side: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(project?.name ?? "A project that is gone").fontWeight(.semibold).lineLimit(1)
+                        Text(message.text).font(.subheadline).soft().lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minHeight: 54)
+                .contentShape(.rect)
+                .accessibilityElement(children: .combine)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows it, to send it again or remove it")
+            .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { link.discard(message.id) } }
+            .alert("Its project is gone", isPresented: Binding { lost?.id == message.id } set: { if !$0 { lost = nil } }) {
+                Button("Copy") { UIPasteboard.general.string = message.text; link.discard(message.id) }
+                Button("Remove", role: .destructive) { link.discard(message.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text(verbatim: message.text) }
+        }
+    }
+}
+
 private struct MacSection: View {
     let link: PhoneLink
     @Environment(AppModel.self) private var app
@@ -120,10 +162,14 @@ private struct MacSection: View {
     var body: some View {
         Caption(text: link.name, note: link.isFresh ? "" : link.trouble == nil ? "Connecting" : "Away")
         if let trouble = link.troubleText {
-            TroubleView(text: trouble) { link.wake() }.padding(.horizontal, 4)
+            TroubleView(link: link, text: trouble).padding(.horizontal, 4)
             if let seen = link.mac.seen, !link.projects.isEmpty {
-                Text("This is how it looked \(Date().timeIntervalSince(seen) < 60 ? "a moment ago" : seen.formatted(.relative(presentation: .named))).\(mayStillWork ? " Agents there may still be working." : "")").font(.subheadline).soft().padding(.horizontal, 12).padding(.vertical, 6)
+                TimelineView(.everyMinute) { _ in Text("This is how it looked \(Date().timeIntervalSince(seen) < 60 ? "a moment ago" : seen.formatted(.relative(presentation: .named))).\(mayStillWork ? " Agents there may still be working." : "")").font(.subheadline).soft().padding(.horizontal, 12).padding(.vertical, 6) }
             }
+        }
+        // It doesn't know this iPhone any more and asks its person anew.
+        if case .waiting(let code) = link.state {
+            Text("\(link.name) asks whether to let this iPhone in. Press Allow there if it shows \(code).").font(.subheadline).padding(.horizontal, 12).padding(.vertical, 6)
         }
         ForEach(link.projects) { project in
             Button { app.path = [.project(mac: link.id, project.id)] } label: { ProjectRow(project: project, isFresh: link.isFresh, isShown: isShown(project)) }.buttonStyle(.plain)

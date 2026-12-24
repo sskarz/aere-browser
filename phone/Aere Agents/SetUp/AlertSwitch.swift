@@ -17,10 +17,11 @@ struct AlertSwitch: View {
     @State private var isTrying = false
     @AppStorage(Alerts.otherAccountKey) private var isOtherAccount = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         if link.canAlert == false {
-            Text("Aere on \(link.name) can\u{2019}t send alerts yet.").font(.subheadline).soft()
+            Text("Alerts travel through your own iCloud, and this version of Aere on \(link.name) can\u{2019}t use it yet. A later one will.").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Tell me when an agent needs me", isOn: Binding { link.hasAlerts } set: { set($0) })
@@ -39,6 +40,11 @@ struct AlertSwitch: View {
                         Button("Try It") { tryIt() }.buttonStyle(.inkSmall).disabled(isBusy || !link.isFresh)
                     }
                 }
+            }
+            // Also after a look at iOS's Settings.
+            .task(id: phase) {
+                guard phase == .active, link.hasAlerts else { return }
+                if await Alerts.shared.areForbidden() { outcome = .notAllowed } else if outcome == .notAllowed { outcome = nil }
             }
         }
     }

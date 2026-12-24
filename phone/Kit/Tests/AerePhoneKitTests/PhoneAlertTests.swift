@@ -76,13 +76,12 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertNil(macs.links[0].canAlert)
     }
 
-    /// Set up again while its alerts are on: the Mac says so before the new entry is in the list.
+    /// Set up again while its alerts are on.
     @MainActor func testAlertsStayOnWhenAMacIsSetUpAgain() async throws {
-        let mac = FakeMac()
-        mac[\.offer] = RemoteAlertOffer(isPossible: true, key: mac.identity.alertKey(for: "phone"))
-        let macs = try macs(mac)
+        let mac = FakeMac(), macs = try macs(mac, alerts: true)
+        _ = mac.alertKeys.save(mac.identity.alertKey(for: "phone").secret, as: mac.identity.alertKey(for: "phone").name)
         macs.wake()
-        await wait("alerts") { macs.links[0].hasAlerts }
+        await wait("on") { macs.links[0].isFresh }
         mac[\.keys].insert(mac.setupKey.publicLine)
         let again = try macs.setUp(mac.link.text).get()
         await wait("added") { again.isAdded }
@@ -91,6 +90,20 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertEqual(mac.alertKeys.secret(try XCTUnwrap(again.mac.alertKey)), .success(mac.identity.alertKey(for: "phone").secret))
         macs.remove(again)
         XCTAssertEqual(mac.alertKeys.secret(mac.identity.alertKey(for: "phone").name), .success(nil))
+    }
+
+    /// Removed here, or the app was deleted, and set up anew: that Mac still has them on, but nothing listens for them here.
+    @MainActor func testAlertsFromBeforeAreOff() async throws {
+        let mac = FakeMac(), macs = try macs(mac)
+        mac[\.offer] = RemoteAlertOffer(isPossible: true, key: mac.identity.alertKey(for: "phone"))
+        macs.wake()
+        await wait("told so") { mac.requests.contains { if case .alerts(_, false, nil) = $0 { true } else { false } } }
+        await wait("off there") { mac[\.offer]?.key == nil }
+        XCTAssertFalse(macs.links[0].hasAlerts)
+        XCTAssertEqual(macs.links[0].canAlert, true)
+        let problem = await macs.links[0].setAlerts(true, account: "a")
+        XCTAssertNil(problem)
+        XCTAssertTrue(macs.links[0].hasAlerts)
     }
 
     // MARK: Don't Allow on the lock screen

@@ -75,6 +75,15 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(again.links.map(\.id), [second.id])
         XCTAssertEqual(second.id, page, "an open page still finds its Mac")
         XCTAssertEqual(keys.secret(old), .success(nil))
+
+        // The code was used, so its key isn't there any more.
+        let third = try again.setUp(mac.link.text).get()
+        await wait("refused") { third.trouble == .keyRefused }
+        XCTAssertEqual(third.troubleText?.title, "That code doesn\u{2019}t work any more")
+        XCTAssertEqual(third.troubleText?.help, .setUp)
+        XCTAssertEqual(again.links.map(\.id), [second.id], "the Mac that is there stays")
+        XCTAssertEqual(PhoneTroubleText(.keyRefused, name: "Mac mini").title, "Mac mini doesn\u{2019}t let this iPhone in")
+        third.sleep()
         again.remove(second)
         XCTAssertTrue(again.links.isEmpty)
         XCTAssertEqual(keys.secret(second.mac.keyName), .success(nil))
@@ -224,7 +233,161 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.outgoing.last?.problem, "It’s too long for one message.")
     }
 
+    /// iOS ends the app when it likes: what was written, and what didn't arrive, is there the next time. Also after setting the Mac up again.
+    @MainActor func testWhatWasWrittenIsKept() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json"), lead = UUID()
+        defer { try? FileManager.default.removeItem(at: file) }
+        mac[\.keys] = [mac.setupKey.publicLine]
+        mac[\.projects] = [site()]
+        let macs = PhoneMacs(file: file, world: mac.world(keys))
+        let link = try macs.setUp(mac.link.text).get()
+        await wait("added") { link.isAdded && link.isFresh }
+        link.setDraft("Half a", project: project, chat: chat)
+        link.setDraft("For the coordinator", project: project, chat: nil)
+        link.setAnswer(.init(ask: "q1", picked: [], words: "secret"), in: chat)
+        mac[\.isMute] = true
+        link.send("Lost?", project: project, chat: chat)
+        macs.sleep()
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("secret"), "an answer isn't kept in the file")
+
+        let again = PhoneMacs(file: file, world: mac.world(keys)), kept = again.links[0]
+        XCTAssertEqual(kept.draft(project: project, chat: chat), "Half a")
+        XCTAssertEqual(kept.outgoing(project: project, chat: chat).map(\.text), ["Lost?"])
+        XCTAssertNotNil(kept.undelivered.first?.problem)
+        // The project has a coordinator now: its box still has the words.
+        mac[\.isMute] = false
+        var with = site()
+        with.coordinator = RemoteThread(id: lead, title: "Site", agent: "claude", agentName: "Claude Code")
+        mac[\.projects] = [with]
+        again.wake()
+        await wait("coordinator") { kept.project(self.project)?.coordinator != nil }
+        XCTAssertEqual(kept.draft(project: project, chat: lead), "For the coordinator")
+
+        mac[\.keys].insert(mac.setupKey.publicLine)
+        let second = try again.setUp(mac.link.text).get()
+        await wait("added again") { second.isAdded && second.isFresh }
+        XCTAssertEqual(second.draft(project: project, chat: chat), "Half a")
+        XCTAssertEqual(second.undelivered.map(\.text), ["Lost?"])
+        second.setDraft("", project: project, chat: chat)
+        second.discard(second.outgoing[0].id)
+        again.sleep()
+        let last = PhoneMacs(file: file, world: mac.world(keys)).links[0]
+        XCTAssertEqual(last.draft(project: project, chat: chat), "")
+        XCTAssertTrue(last.outgoing.isEmpty)
+    }
+
+    /// A message stays on screen until its chat shows it. The first one to a project belongs to the coordinator it got.
+    @MainActor func testAMessageDoesntGoAndComeBack() async {
+        let mac = FakeMac(), link = known(mac), lead = UUID()
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil }
+        link.send("Do it", project: project, chat: chat)
+        await wait("it has it") { link.outgoing.first?.isThere == true }
+        var now = talk(100)
+        now.entries.append(RemoteEntry(id: 100, kind: "user", text: "Do it"))
+        mac.send(.chat(now))
+        await wait("shown once") { link.outgoing.isEmpty && link.chats[self.chat]?.entries.last?.text == "Do it" }
+
+        link.send(String(repeating: "a", count: 100_001), project: project, chat: nil)
+        var with = site()
+        with.coordinator = RemoteThread(id: lead, title: "Site", agent: "claude", agentName: "Claude Code")
+        mac.send(.projects(RemoteProjects([with])))
+        await wait("coordinator") { link.project(self.project)?.coordinator != nil }
+        XCTAssertEqual(link.outgoing(project: project, chat: lead).count, 1)
+        XCTAssertTrue(link.outgoing(project: project, chat: chat).isEmpty)
+    }
+
+    /// An answer that is being written belongs to its question, and goes with it.
+    @MainActor func testAnAnswerIsKeptForItsQuestion() async {
+        let mac = FakeMac(), link = known(mac)
+        func asking(_ id: String?) -> RemoteChat {
+            var chat = talk(1)
+            chat.state.ask = id.map { RemoteAsk(id: $0, tool: RemoteTool(id: "q", title: "Q", kind: "other", status: "pending"), options: []) }
+            return chat
+        }
+        mac[\.chats] = [chat: asking("q1")]
+        link.wake()
+        link.watch(chat)
+        await wait("asks") { link.chats[self.chat]?.state.ask?.id == "q1" }
+        link.setAnswer(.init(ask: "q1", picked: [1], words: "or this"), in: chat)
+        XCTAssertNil(link.answer(to: "q2", in: chat))
+        link.unwatch(chat)
+        link.watch(chat)
+        await wait("asks again") { link.chats[self.chat] != nil }
+        XCTAssertEqual(link.answer(to: "q1", in: chat)?.words, "or this")
+        mac.send(.chat(asking("q2")))
+        await wait("another") { link.chats[self.chat]?.state.ask?.id == "q2" }
+        XCTAssertNil(link.answer(to: "q1", in: chat))
+    }
+
     // MARK: The line
+
+    @MainActor func testItLearnsWhereTheMacIsNow() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertEqual(link.mac.route.addresses, ["mini.local"])
+        func say(_ addresses: [String]?) { mac.send(.projects(RemoteProjects([site()], addresses: addresses))) }
+        say(["mini.local", "10.0.0.7", "mini.tail1.ts.net", "-oProxyCommand=x"])
+        await wait("Tailscale too") { link.mac.route.addresses == ["mini.local", "10.0.0.7", "mini.tail1.ts.net"] }
+        // Tailscale is off there for a moment, and the network is another one.
+        say(["mini.local", "10.0.0.9"])
+        await wait("both") { link.mac.route.addresses == ["mini.local", "10.0.0.9", "mini.tail1.ts.net"] }
+        say([])
+        say(nil)
+        mac.send(.gone(chat: chat))
+        link.watch(chat)
+        await wait("heard") { link.chats[self.chat] != nil }
+        XCTAssertEqual(link.mac.route.addresses.count, 3)
+    }
+
+    @MainActor func testItSaysWhyTheMacCantBeReached() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        await wait("on") { link.isFresh }
+        mac[\.reachable] = false
+        mac.drop(.localNetworkOff)
+        await wait("not allowed") { link.troubleText?.help == .settings }
+        await wait("only away") { link.troubleText?.title == "Can’t reach Mac mini" && link.troubleText?.help == .tryAgain }
+        mac.drop(.maybeRefused)
+        link.isOffline = true
+        XCTAssertEqual(link.troubleText?.title, "Your iPhone is offline")
+        XCTAssertTrue(PhoneTroubleText(.unreachable, name: "m", hint: .maybeLoginOff).detail.contains("Remote Login"))
+    }
+
+    /// The line broke before the earlier entries came: they are asked for again, not only what is new.
+    @MainActor func testEarlierEntriesComeAfterABreak() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        link.watch(chat)
+        await wait("the end of it") { link.chats[self.chat]?.entries.count == PhoneLink.firstEntries }
+        let all = mac[\.chats]
+        mac[\.chats] = [:]
+        link.showMore(chat)
+        XCTAssertTrue(link.isFetching(chat))
+        mac[\.chats] = all
+        mac.drop()
+        await wait("more") { (link.chats[self.chat]?.entries.count ?? 0) > PhoneLink.firstEntries }
+        XCTAssertFalse(link.isFetching(chat))
+        guard case .watch(_, nil, _)? = mac.requests.last(where: { if case .watch = $0 { true } else { false } }) else { return XCTFail("asked for changes only") }
+    }
+
+    /// What waits for the person stays on screen for the moment it takes to connect again.
+    @MainActor func testNeedsStayWhileItConnectsAgain() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.projects] = [site("needsYou")]
+        link.wake()
+        await wait("needs") { link.needs.count == 1 }
+        XCTAssertFalse(link.needs[0].isQuestion)
+        link.sleep()
+        XCTAssertEqual(link.needs.count, 1)
+        mac[\.reachable] = false
+        link.wake()
+        await wait("trouble") { link.trouble != nil }
+        XCTAssertTrue(link.needs.isEmpty)
+        link.sleep()
+    }
 
     @MainActor func testItComesBackByItselfButNotWhenItWasRemoved() async {
         let mac = FakeMac(), link = known(mac)

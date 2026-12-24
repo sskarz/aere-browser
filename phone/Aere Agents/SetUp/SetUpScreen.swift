@@ -128,6 +128,7 @@ private struct ConnectView: View {
                 if link.isAdded { Button("Done", action: done).buttonStyle(.inkPrimary) }
                 else if let trouble = link.troubleText {
                     if trouble.help == .tryAgain { Button("Try Again") { link.wake() }.buttonStyle(.inkPrimary) }
+                    if trouble.help == .settings { Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }.buttonStyle(.inkPrimary) }
                     Button("Scan a New Code", action: again).buttonStyle(.ink)
                 }
             }

@@ -15,6 +15,8 @@ public struct PhoneAsk: Equatable, Sendable {
         /// A command, an address, a tool's input.
         case code(String)
         case change(path: String, lines: [PhoneDiffLine])
+        /// What it means to do, in its own words (Claude Code, before it starts).
+        case plan(String)
         /// Said about it: "Also: timeout: 600000".
         case note(String)
     }
@@ -55,6 +57,7 @@ public struct PhoneAsk: Equatable, Sendable {
         case "read": ("read this", "It will read this on \(mac)")
         case "search": ("search for this", "It will search on \(mac)")
         case "fetch": ("open this", "It will open this from \(mac)")
+        case "switch_mode": ("go on with this plan", "It will do this on \(mac)")
         default: ("do this", "It asks \(mac) for exactly this")
         }
         isCut = tool.isCut == true
@@ -67,13 +70,16 @@ public struct PhoneAsk: Equatable, Sendable {
             for name in RemoteAskText.commandNames { input?[name] = nil }
             input?["description"] = nil
             if !Self.folded(command).hasPrefix(Self.folded(title)), !title.isEmpty { parts.append(.note("It calls this: " + PhoneText.visible(title))) }
+        } else if kind == "switch_mode", let plan = input?["plan"] as? String, !plan.isEmpty {
+            parts.append(.plan(PhoneText.visible(plan)))
+            input?["plan"] = nil
         } else {
             if !title.isEmpty { parts.append(.code(PhoneText.visible(tool.words.map { $0 + "\n" + title } ?? title))) }
             // A shell's command only in the title has lost its line breaks there: "a # b" may be two lines.
             if title.count >= Self.titleLimit || (kind == "execute" && input == nil) { isCut = true }
         }
         for change in tool.changes ?? [] {
-            let lines = PhoneDiffLine.lines(old: change.old, new: change.new).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
+            let lines = PhoneDiffLine.lines(change).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
             parts.append(.change(path: PhoneText.visible(change.path), lines: lines))
         }
         if let input {
