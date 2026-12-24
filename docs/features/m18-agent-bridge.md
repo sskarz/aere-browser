@@ -1,6 +1,6 @@
 # M18 Agent bridge: socket, `aere` helper, MCP, command line
 
-Phase 3 of `docs/features/m18-agents-plan.md`: how a coding agent on this Mac (Claude Code, Codex, Gemini CLI, Cursor, Antigravity) reaches Aere. The agent runs the embedded helper `Aere Browser.app/Contents/Helpers/aere` (`aere mcp` as an MCP server, or `aere <command>` from a shell); the helper relays over a Unix socket to the running app, which checks the helper's signature, asks the user, and runs each tool call in an agent session (`docs/features/m18-agent-safety.md`). Wiring agents' config files is the "Connect" section (connect-setup stream).
+Phase 3 of M18: how a coding agent on this Mac (Claude Code, Codex, Gemini CLI, Cursor, Antigravity) reaches Aere. The agent runs the embedded helper `Aere Browser.app/Contents/Helpers/aere` (`aere mcp` as an MCP server, or `aere <command>` from a shell); the helper relays over a Unix socket to the running app, which checks the helper's signature, asks the user, and runs each tool call in an agent session (`docs/features/m18-agent-safety.md`). Wiring agents' config files is the "Connect" section (connect-setup stream).
 
 ## Socket, MCP and CLI
 

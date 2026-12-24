@@ -1,6 +1,6 @@
 # M18 Phase 2: agent sessions and safety
 
-Phase 2 of M18 (plan: `docs/features/m18-agents-plan.md`; hooks: `docs/features/m18-agents-groundwork.md`). Two streams meet in
+Phase 2 of M18 (hooks: `docs/features/m18-agents-groundwork.md`). Two streams meet in
 `Agents/Sessions/AgentSessionContracts.swift`. This file has one section per area; the merge combines them.
 
 ## Sessions, Agent profile, marking, take over

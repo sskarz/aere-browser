@@ -574,7 +574,7 @@ Owner's report after the smoothness rounds: the two-finger Space swipe got harde
 
 ## 31. M16 On-Device AI (2026-12-05)
 
-Owner's decisions of 2026-12-04 (draft `docs/features/m16-ai-draft.md`, now merged) plus the owner's request of 2026-12-05: Arc's Tidy Tabs on the on-device model, with the owner's Zen mod (`zen-tab-sorting`, Cerebras / OpenRouter) as the reference design. Four streams (foundation, Tidy Tabs, Summarise + Ask, previews + Ask rows + history index), each build → review → adversarial QA, plus a Tidy quality round; merged as a linear chain. Details: `docs/features/m16-ai-foundation.md`, `m16-tidy-tabs.md`, `m16-summarise-ask.md`, `m16-previews-ask-history.md`; lessons #700–#759.
+Owner's decisions of 2026-12-04 (`docs/features/m16-ai-draft.md`) plus the owner's request of 2026-12-05: Arc's Tidy Tabs on the on-device model, with the owner's Zen mod (`zen-tab-sorting`, Cerebras / OpenRouter) as the reference design. Four streams (foundation, Tidy Tabs, Summarise + Ask, previews + Ask rows + history index), each build → review → adversarial QA, plus a Tidy quality round; merged as a linear chain. Details: `docs/features/m16-ai-foundation.md`, `m16-tidy-tabs.md`, `m16-summarise-ask.md`, `m16-previews-ask-history.md`; lessons #700–#759.
 
 - **One engine seam, one queue.** Features never touch FoundationModels: they build an `AIRequest` (feature, `AITask`, `AIPrompt`, priority, deadline) and call `AIService.stream` / `respond` / `generate`. The service checks consent, availability (Apple Intelligence off, model not ready — observed, no polling — device not eligible), incognito, language and `AIPolicy`, then runs the request through `AIQueue` (one at a time; the OS serializes requests anyway). `AppleFoundationEngine` uses `SystemLanguageModel` only, a fresh session per request (no transcript shared between pages), and maps both Apple error families (26 `GenerationError`, 27 `LanguageModelError` & co.) to `AIFailure`. Guided generation goes through `GeneratedContent`, so the XCTest fake can return any JSON, including malformed answers.
 - **Untrusted input.** Page text, titles and hosts are always `AIUntrustedBlock`s rendered inside escaped `<data label=…>` delimiters with the browser's task after them. Model output is plain text, sanitized and capped; it never acts (buttons the user presses do), never becomes a link unless it is grounded in the page (Ask's quote chips).
@@ -656,7 +656,7 @@ Three areas (security, reading, apps) built on extension points the Lead made fi
 
 ## 38. M18 Phase 0: Agent Groundwork (2026-12-10)
 
-Details: `docs/features/m18-agents-groundwork.md`; plan: `docs/features/m18-agents-plan.md`. The skeleton the four M18 areas (driver, sessions and safety, bridge, settings and credentials) build on; nothing is usable yet and nothing runs while Settings ▸ Agents is off (`aere.agents.enabled`, default off).
+Details: `docs/features/m18-agents-groundwork.md`. The skeleton the four M18 areas (driver, sessions and safety, bridge, settings and credentials) build on; nothing is usable yet and nothing runs while Settings ▸ Agents is off (`aere.agents.enabled`, default off).
 
 - **Targets.** `AereAgentKit` (framework, `Aere AgentKit/`, embedded in `Contents/Frameworks/`) holds what the app and the helper share (`AgentSocketPath`). `aere` (command-line tool, `aere/`, embedded at `Contents/Helpers/aere`, linked to AereAgentKit through `@executable_path/../Frameworks`, hardened runtime, bundle id `<app bundle id>.helper`) is the MCP / CLI front door. Both are folder-synced and code-signed on copy (Xcode JSON copy phases "Embed Frameworks" and "Embed Helpers").
 - **Code.** `Aere Browser/Agents/Core/` (types, protocols, `AgentServices.shared` slots, hooks, settings keys) and one folder per area (`Driver/`, `Sessions/`, `Bridge/`, `Settings/`) with an `install()` entry point each, called by `AgentsFeature.install()` from `AereAppController`'s init. Areas meet only through `AgentServices.shared` (`driver`, `sessions`, `connectors`, `policy`).
@@ -668,7 +668,7 @@ Details: `docs/features/m18-agents-groundwork.md`; plan: `docs/features/m18-agen
 
 ## 39. M18 Phases 1–4: Agentic Browsing (2026-12-10)
 
-Details: `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-settings.md`, `m18-agent-bridge.md` (plan `m18-agents-plan.md`, groundwork section 38). A coding agent on the same Mac (Claude Code, Codex, Gemini CLI, Cursor…) drives Aere tabs through MCP or a command line; Aere's own safety decides what it may do. Off by default; nothing listens or runs while Settings ▸ Agents is off. Phases 5 (Agent pane over ACP) and 6 (benchmark) are not built.
+Details: `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-settings.md`, `m18-agent-bridge.md` (groundwork section 38). A coding agent on the same Mac (Claude Code, Codex, Gemini CLI, Cursor…) drives Aere tabs through MCP or a command line; Aere's own safety decides what it may do. Off by default; nothing listens or runs while Settings ▸ Agents is off. Phases 5 (Agent pane over ACP) and 6 (benchmark) are not built.
 
 ```
 agent ──stdio──▶ aere helper ──Unix socket (peer check)──▶ AgentBridgeServer

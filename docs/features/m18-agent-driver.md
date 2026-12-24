@@ -1,6 +1,6 @@
 # M18 Phase 1: agent driver, perception (2026-12-10)
 
-This doc covers the agent driver's perception half: what a coding agent reads from an agent-controlled tab. That means snapshots in three modes, subtree reads, find, refs, revisions and diffs, frames, and screenshots. Actions (click, type, fill and the rest) are stubs in `AgentDriver+Actions.swift` that throw `unsupported` until the actions stream fills them in. The plan is in `docs/features/m18-agents-plan.md` and the shared types and hooks are in `m18-agents-groundwork.md`.
+This doc covers the agent driver's perception half: what a coding agent reads from an agent-controlled tab. That means snapshots in three modes, subtree reads, find, refs, revisions and diffs, frames, and screenshots. Actions (click, type, fill and the rest) are stubs in `AgentDriver+Actions.swift` that throw `unsupported` until the actions stream fills them in. The shared types and hooks are in `m18-agents-groundwork.md`.
 
 ## Files (`Aere Browser/Agents/Driver/`)
 

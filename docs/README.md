@@ -7,7 +7,7 @@ Start with [`start-here.md`](start-here.md): the rules, and which page to read f
 | [`development.md`](development.md) | Rules for every change, repository layout, build and test commands, test conventions, architecture milestone by milestone |
 | [`current-state.md`](current-state.md) | Settled decisions, open items, what was never tried for real |
 | [`architecture.md`](architecture.md) | Why system WebKit, the AppKit / SwiftUI seam, the engine seam, the E2E harness |
-| [`roadmap.md`](roadmap.md) | Milestones M12 onwards and what is still open (passkeys, sync, sharing) |
+| [`roadmap.md`](roadmap.md) | What isn't built yet, and the request for passkeys |
 | [`bugs-and-lessons.md`](bugs-and-lessons.md) | Numbered root causes of real bugs, WebKit / SDK quirks and test lessons (code comments cite them as `#123`) |
 
 ## Feature notes (`features/`)
@@ -78,7 +78,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [back / forward cache, miniplayer corners and pinch](features/backforward-miniplayer-2026-12-11.md)
 
 **On-device AI**
-[design](features/m16-ai-draft.md) ·
+[rules and decisions](features/m16-ai-draft.md) ·
 [foundation](features/m16-ai-foundation.md) ·
 [Tidy Tabs](features/m16-tidy-tabs.md) ·
 [Summarise and Ask](features/m16-summarise-ask.md) ·
@@ -106,7 +106,6 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·
 [apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md) ·
 [M18 agent groundwork: hooks, identity, schema v29](features/m18-agents-groundwork.md) ·
-[M18 plan](features/m18-agents-plan.md) ·
 [M18 agent driver: snapshots, refs, actions, waits](features/m18-agent-driver.md) ·
 [M18 sessions and safety: Agent profile, grants, hard blocks, audit](features/m18-agent-safety.md) ·
 [M18 Settings ▸ Agents, onboarding, credentials](features/m18-agent-settings.md) ·
@@ -169,7 +168,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 ## Research (`research/`)
 
 [agents in the browser](research/agents-in-the-browser-2026-12-10.md) ·
-[agents plan assessment](research/agents-plan-assessment-2026-12-10.md) ·
+[mods, not built](research/mods-2026-12-10.md) ·
 [Aere on Windows: is a Chromium fork feasible?](research/windows-chromium-fork-2026-12-16.md)
 
 ## Media (`media/`)
