@@ -80,7 +80,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             XCTAssertEqual(line, try canonical(line), "\(role): keys go out sorted, so every launch sends the same bytes")
             // Built again from scratch (new dictionaries): the same bytes.
             let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": AgentMCPTools.definitions()
-                + (role == "plain" ? [] : projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true)))
+                + (role == "plain" ? [] : projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true),
+                                                     coordinator: role == "coordinator"))
                 + artifactTools(thread: role == "thread")]]
             var second = AgentBridgeWire.line(again)
             if second.last == 0x0A { second.removeLast() }
