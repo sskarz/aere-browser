@@ -19,11 +19,11 @@ public nonisolated enum PhonePageRules {
     /// Nothing a page has a use for: the phone's own files, and addresses that only mean something to WebKit.
     private static let never: Set<String> = ["file", "javascript", "webkit-extension", "x-web-search"]
 
-    /// `isTouched`: it came from the person's own press. A page can't call up other apps by itself.
-    public static func answer(for url: URL?, isMainFrame: Bool, isTouched: Bool) -> Answer {
+    /// `isTouched`: it came from the person's own press. A page can't call up other apps by itself, and neither can a frame in it.
+    public static func answer(for url: URL?, isTouched: Bool) -> Answer {
         guard let url, let scheme = url.scheme?.lowercased(), !never.contains(scheme) else { return .refuse }
         if web.contains(scheme) { return .load }
-        return isMainFrame && isTouched ? .ask(url) : .refuse
+        return isTouched ? .ask(url) : .refuse
     }
 
     /// "Open Mail?": who would take it, as far as that is known.
@@ -41,6 +41,27 @@ public nonisolated enum PhonePageRules {
         // (Only what is behind the colon: a number or address to check, never a whole hidden text.)
         let who = ["mailto", "tel", "sms"].contains(url.scheme?.lowercased()) ? PageText.singleLine(String(url.absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" }).removingPercentEncoding ?? "", limit: 60) : ""
         return ("Open \(app)?", who.isEmpty ? "\(site) wants to leave Aere." : "\(site) wants to use \(who).")
+    }
+
+    // MARK: Signing in the old way
+
+    /// A site asks for a name and password in a box (a 401 with `WWW-Authenticate`), as routers and office pages do.
+    public nonisolated struct Login: Equatable, Sendable {
+        /// Never what the server says about itself: it could say it is another site.
+        public let title: String
+        public let detail: String
+    }
+
+    /// Nil: not the site that is open or on its way. A picture from elsewhere can't ask for a password over this page.
+    public static func login(scheme: String?, host: String, port: Int, page: URL?, hasFailed: Bool) -> Login? {
+        func usual(_ scheme: String?) -> Int { scheme == "http" ? 80 : 443 }
+        guard let scheme = scheme?.lowercased(), ["http", "https"].contains(scheme), let page, page.scheme?.lowercased() == scheme,
+              let there = page.host()?.lowercased(), !there.isEmpty, there.trimmingCharacters(in: ["[", "]"]) == host.lowercased().trimmingCharacters(in: ["[", "]"]),
+              (page.port ?? usual(scheme)) == (port == 0 ? usual(scheme) : port) else { return nil }
+        let site = shownHost(page) + (page.port.map { $0 == usual(scheme) ? "" : ":\($0)" } ?? "")
+        // (The warning is in the title: iOS draws the rest in a grey that is easy to miss.)
+        return Login(title: scheme == "http" ? "Log in to \(site)? Others on the way can read what you type." : "Log in to \(site)",
+                     detail: hasFailed ? "That didn\u{2019}t work. Check both and try again." : "")
     }
 
     /// As the bar at the bottom shows it.

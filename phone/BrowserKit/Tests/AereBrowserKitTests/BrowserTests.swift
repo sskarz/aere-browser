@@ -251,12 +251,26 @@ struct SidebarTests {
 
 struct PageRulesTests {
     @Test func otherAppsOnlyAfterAPress() {
-        #expect(PhonePageRules.answer(for: url("https://a.example/"), isMainFrame: true, isTouched: false) == .load)
-        #expect(PhonePageRules.answer(for: url("mailto:a@b.example"), isMainFrame: true, isTouched: true) == .ask(url("mailto:a@b.example")))
-        #expect(PhonePageRules.answer(for: url("someapp://x"), isMainFrame: true, isTouched: false) == .refuse)
-        #expect(PhonePageRules.answer(for: url("someapp://x"), isMainFrame: false, isTouched: true) == .refuse)
-        #expect(PhonePageRules.answer(for: url("FILE:///etc/passwd"), isMainFrame: true, isTouched: true) == .refuse)
-        #expect(PhonePageRules.answer(for: nil, isMainFrame: true, isTouched: true) == .refuse)
+        #expect(PhonePageRules.answer(for: url("https://a.example/"), isTouched: false) == .load)
+        #expect(PhonePageRules.answer(for: url("mailto:a@b.example"), isTouched: true) == .ask(url("mailto:a@b.example")))
+        #expect(PhonePageRules.answer(for: url("someapp://x"), isTouched: false) == .refuse)
+        #expect(PhonePageRules.answer(for: url("FILE:///etc/passwd"), isTouched: true) == .refuse)
+        #expect(PhonePageRules.answer(for: nil, isTouched: true) == .refuse)
+    }
+
+    @Test func onlyTheSiteThatIsOpenAsksForAPassword() {
+        func ask(_ scheme: String?, _ host: String, _ port: Int, _ page: String, hasFailed: Bool = false) -> PhonePageRules.Login? {
+            PhonePageRules.login(scheme: scheme, host: host, port: port, page: URL(string: page), hasFailed: hasFailed)
+        }
+        #expect(ask("https", "office.example", 443, "https://office.example/plans") == PhonePageRules.Login(title: "Log in to office.example", detail: ""))
+        let router = ask("http", "192.168.1.1", 8080, "http://192.168.1.1:8080/", hasFailed: true)
+        #expect(router?.title.hasPrefix("Log in to 192.168.1.1:8080?") == true && router?.title.contains("can read what you type") == true)
+        #expect(router?.detail.contains("didn\u{2019}t work") == true)
+        #expect(ask("http", "::1", 80, "http://[::1]/") != nil)
+        #expect(ask("https", "pictures.example", 443, "https://office.example/") == nil)
+        #expect(ask("http", "office.example", 80, "https://office.example/") == nil)
+        #expect(ask("https", "office.example", 8443, "https://office.example/") == nil)
+        #expect(ask("ftp", "office.example", 21, "ftp://office.example/") == nil && ask(nil, "", 0, "about:blank") == nil)
     }
 
     @Test func theQuestionSaysWho() {

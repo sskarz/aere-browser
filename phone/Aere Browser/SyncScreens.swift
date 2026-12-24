@@ -26,19 +26,22 @@ struct SyncSection: View {
                 .accessibilityElement(children: .combine)
                 if sync.needsNewerAere { Text("Some things in iCloud need a newer Aere. Update this app to see them.") }
                 Button("Turn Off on This iPhone", role: .destructive) { isTurningOff = true }.disabled(isLeaving)
+                    .background {
+                        Color.clear.confirmationDialog("Turn sync off on this iPhone?", isPresented: $isTurningOff, titleVisibility: .visible) {
+                            Button("Turn Off") {
+                                isLeaving = true
+                                Task {
+                                    await sync.turnOff()
+                                    isLeaving = false
+                                }
+                            }
+                        } message: { Text("Everything here stays, and so does everything on your Macs.") }
+                        .inkButtons()
+                    }
             } else {
                 if let stopped = sync.stopped { Text(stopped.words) }
                 Button("Bring Your Spaces From Your Mac") { model.sheet = .join }
             }
         } header: { Text("Sync") } footer: { Text("Spaces, pinned tabs and Favorites, through your own iCloud. What is open in Today, History and sign-ins stay on this iPhone.") }
-        .confirmationDialog("Turn sync off on this iPhone?", isPresented: $isTurningOff, titleVisibility: .visible) {
-            Button("Turn Off", role: .destructive) {
-                isLeaving = true
-                Task {
-                    await sync.turnOff()
-                    isLeaving = false
-                }
-            }
-        } message: { Text("Everything here stays, and so does everything on your Macs.") }
     }
 }

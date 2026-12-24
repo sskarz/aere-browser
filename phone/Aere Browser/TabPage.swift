@@ -44,6 +44,8 @@ final class TabPage: NSObject {
     private(set) var isCornerFree = true
     /// The person reads down: the bar gives way.
     private(set) var isReading = false
+    /// iOS's box for Find in Page is there, also while its keyboard is away.
+    private(set) var isFinding = false
     /// What the page asks with a box of its own.
     private(set) var question: Question?
 
@@ -63,7 +65,7 @@ final class TabPage: NSObject {
     }
 
     struct Question: Identifiable {
-        enum Kind { case alert, confirm, prompt(String), leave(URL) }
+        enum Kind { case alert, confirm, prompt(String), leave(URL), login(name: String) }
         let id = UUID()
         let kind: Kind
         let title: String
@@ -105,8 +107,9 @@ final class TabPage: NSObject {
     /// How often this page asked, since a page of another site was here.
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var isSilenced = false
-    /// The person said no to another app.
-    @ObservationIgnored private var isStaying = false
+    @ObservationIgnored private var isAboutToAsk = false
+    /// When the person last answered whether another app may open.
+    @ObservationIgnored private var answered = Date.distantPast
     /// How many pages were here.
     @ObservationIgnored private var commits = 0
     /// A page is drawn, also when the next one didn't open.
@@ -115,6 +118,9 @@ final class TabPage: NSObject {
     @ObservationIgnored private let tap = UITapGestureRecognizer()
     @ObservationIgnored private var tapped = Date.distantPast
     @ObservationIgnored private var committedHost: String?
+    /// In the box for a name and password, until the site has it.
+    @ObservationIgnored private var typed: (name: String, password: String)?
+    @ObservationIgnored private var lastName = ""
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
 
@@ -141,6 +147,7 @@ final class TabPage: NSObject {
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.allowsLinkPreview = true
+        web.isFindInteractionEnabled = true
         #if DEBUG
         web.isInspectable = true
         #endif
@@ -274,9 +281,11 @@ final class TabPage: NSObject {
 
     /// What was found out about this page before: it starts below the corner, with that color. Nil: nothing, so its script is asked.
     private var known: Ground?? {
-        guard corner != nil else { return nil }
+        guard let corner else { return nil }
         let url = web.backForwardList.currentItem?.url
-        return Self.files.contains(pageName(of: url)) ? .some(nil) : Self.crowded[crowdedName(of: url)]
+        if Self.files.contains(pageName(of: url)) { return .some(nil) }
+        if let found = Self.crowded[crowdedName(of: url)] { return .some(found) }
+        return corner.isRow ? .some(nil) : nil
     }
 
     /// The new page is there without having said anything. (`isLate`. Otherwise its script has only asked, and says more once the page has drawn something.)
@@ -304,10 +313,10 @@ final class TabPage: NSObject {
 
     fileprivate var cornerForScript: [String: Any]? {
         guard let corner else { return nil }
-        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil)
+        return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil, isRow: corner.isRow)
     }
 
-    fileprivate func heard(isFree: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
+    fileprivate func heard(isFree: Bool, isAtTop: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
         // Said about the page before, or before the phone was folded.
         let url = web.backForwardList.currentItem?.url, name = crowdedName(of: url)
         guard let corner, abs(corner.page - width) < 1, let there = URL(string: address), pageName(of: there) == pageName(of: url) else { return }
@@ -322,7 +331,7 @@ final class TabPage: NSObject {
             cornerDepth = depth
         } else {
             // (Scrolled on, its beginning can't be asked for its color.)
-            let kept = new ?? Self.crowded[name] ?? nil
+            let kept = isAtTop ? new : new ?? Self.crowded[name] ?? nil
             // (One that only changed its address was never tried under the new one.)
             if isCornerFree || wasArriving || Self.crowded[name] != nil { Self.crowded[name] = .some(kept) }
             if isCornerFree { isCornerFree = false }
@@ -403,20 +412,54 @@ final class TabPage: NSObject {
         web.removeFromSuperview()
     }
 
+    // MARK: Finding
+
+    /// iOS's own box for it, above the keyboard.
+    func find() {
+        Task { [weak self] in
+            // The menu it was asked for in goes first.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, web.window != nil, problem == nil else { return }
+            web.findInteraction?.presentFindNavigator(showingReplace: false)
+            watchFinding()
+        }
+    }
+
+    /// Nothing says when it is closed.
+    func watchFinding() {
+        guard !isFinding, web.findInteraction?.isFindNavigatorVisible == true else { return }
+        isFinding = true
+        Task { [weak self] in
+            while let self, let find = web.findInteraction, find.isFindNavigatorVisible {
+                if web.window == nil { find.dismissFindNavigator() }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            self?.isFinding = false
+        }
+    }
+
     // MARK: Questions
 
     /// One box at a time, and only for the page that is on screen: another one can't talk over it.
     private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
-        guard mayAsk else { return nil }
+        guard mayAsk, !isAboutToAsk else { return nil }
+        // A menu is open, or the box before this one is still leaving: another one wouldn't come up, or with the old one's words.
+        isAboutToAsk = true
+        let commit = commits
+        for _ in 0..<50 where BrowserModel.isPresenting && commit == commits { try? await Task.sleep(for: .milliseconds(200)) }
+        isAboutToAsk = false
+        guard mayAsk, commit == commits, !BrowserModel.isPresenting else { return nil }
         asked += 1
         return await withCheckedContinuation { done in
             question = Question(kind: kind, title: title, text: text, canSilence: asked > 2) { done.resume(returning: $0) }
         }
     }
 
-    func answer(_ text: String?) {
+    /// `id`: of the box that was answered. Another one may be there by now.
+    func answer(_ text: String?, to id: UUID? = nil) {
+        guard id == nil || id == question?.id else { return }
         let asked = question
         question = nil
         asked?.answer(text)
@@ -427,9 +470,16 @@ final class TabPage: NSObject {
         Task { if question?.id == gone { answer(nil) } }
     }
 
-    func silence() {
+    func logIn(_ name: String, _ password: String, to id: UUID) {
+        guard id == question?.id else { return }
+        typed = (name, password)
+        answer("", to: id)
+    }
+
+    func silence(_ id: UUID) {
+        guard id == question?.id else { return }
         isSilenced = true
-        answer(nil)
+        answer(nil, to: id)
     }
 
     private func host(of frame: WKFrameInfo) -> String {
@@ -469,6 +519,8 @@ struct PageCorner: Equatable {
     let width: CGFloat
     let height: CGFloat
     let isLeft: Bool
+    /// The clock has the whole row above the page: only the color the page starts with is of interest.
+    var isRow = false
     /// How wide the page is.
     var page: CGFloat = 0
 }
@@ -486,7 +538,7 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard let page, message.frameInfo.isMainFrame else { return (nil, nil) }
         if let news = message.body as? [String: Any] {
-            page.heard(isFree: news["isFree"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1,
+            page.heard(isFree: news["isFree"] as? Bool ?? false, isAtTop: news["isAtTop"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1,
                        address: news["address"] as? String ?? "", width: news["page"] as? Double ?? 0)
             return (nil, nil)
         }
@@ -535,7 +587,7 @@ extension TabPage: WKNavigationDelegate {
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }
         // (No target: a new window. `createWebViewWith` decides about that one.)
-        switch PhonePageRules.answer(for: action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isTouched: isTouched(action)) {
+        switch PhonePageRules.answer(for: action.request.url, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
@@ -557,19 +609,25 @@ extension TabPage: WKNavigationDelegate {
         }
     }
 
-    /// The person's own press, or what a script does right after it. (VoiceOver's press is no touch. One "Stay Here" ends the questions there too.)
-    private func isTouched(_ action: WKNavigationAction) -> Bool { action.navigationType == .linkActivated || Date().timeIntervalSince(tapped) < 3 || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+    /// The person's own press, or what a script does right after it, often in a hidden frame. (Not `.linkActivated`: a script can press its own link.
+    /// VoiceOver's press is no touch, so there the page itself may ask, but no frame in it.)
+    private func isTouched(_ action: WKNavigationAction) -> Bool {
+        if Date().timeIntervalSince(tapped) < 3 { return true }
+        return action.sourceFrame.isMainFrame && action.targetFrame?.isMainFrame != false && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
+    }
 
     private func leave(to url: URL) async {
         let words = PhonePageRules.question(for: url, from: web.url)
-        guard !isStaying, mayAsk else { return }
+        // One press asks once. After the answer it takes another press, or with VoiceOver a few seconds.
+        guard tapped > answered || Date().timeIntervalSince(answered) > 5, mayAsk else { return }
         let commit = commits
         guard await ask(.leave(url), title: words.title, text: words.detail) != nil else {
-            // A script can press a link too: after one no, this site doesn't ask again. (Unless the box went because another page came.)
-            if commit == commits { isStaying = true }
+            // (Unless the box went because another page came.)
+            if commit == commits { answered = Date() }
             return
         }
-        if await !UIApplication.shared.open(url) { model?.say("No app on this iPhone opens that") }
+        // (Not there: the site may offer the shop's page for it next.)
+        if await UIApplication.shared.open(url) { answered = Date() } else { model?.say("No app on this iPhone opens that") }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
@@ -578,6 +636,24 @@ extension TabPage: WKNavigationDelegate {
         // A PDF or a picture has no header, and no script runs in it.
         if response.isForMainFrame { isDocument = ["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "text/html") }
         return .allow
+    }
+
+    /// A box for a name and password. "Cancel" shows what the site says then.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard [NSURLAuthenticationMethodDefault, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(space.authenticationMethod), !space.isProxy() else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        let hasFailed = challenge.previousFailureCount > 0
+        guard challenge.previousFailureCount < 3,
+              let words = PhonePageRules.login(scheme: space.protocol, host: space.host, port: space.port, page: web.url, hasFailed: hasFailed) else { return completionHandler(.useCredential, nil) }
+        Task {
+            guard await ask(.login(name: hasFailed ? lastName : ""), title: words.title, text: words.detail) != nil, let typed else { return completionHandler(.useCredential, nil) }
+            self.typed = nil
+            lastName = typed.name
+            // Until the app is closed. Aere doesn't write it down.
+            completionHandler(.useCredential, URLCredential(user: typed.name, password: typed.password, persistence: .forSession))
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -594,6 +670,8 @@ extension TabPage: WKNavigationDelegate {
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        // It was for the page before.
+        if isFinding { web.findInteraction?.dismissFindNavigator() }
         failed = nil
         problem = nil
         let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
@@ -609,7 +687,6 @@ extension TabPage: WKNavigationDelegate {
             committedHost = host
             asked = 0
             isSilenced = false
-            isStaying = false
         }
         refresh()
     }
@@ -656,7 +733,7 @@ extension TabPage {
 
 extension TabPage: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isMainFrame: true, isTouched: isTouched(action)) {
+        switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isTouched: isTouched(action)) {
         case .load: return model?.makePage(for: configuration, from: self)?.web
         case .refuse: return nil
         case .ask(let url):
@@ -686,7 +763,7 @@ extension TabPage: WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor @Sendable (UIContextMenuConfiguration?) -> Void) {
-        guard let url = element.linkURL, PhonePageRules.answer(for: url, isMainFrame: true, isTouched: false) == .load else { return completionHandler(nil) }
+        guard let url = element.linkURL, PhonePageRules.answer(for: url, isTouched: false) == .load else { return completionHandler(nil) }
         completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggested in
             let open = UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in self?.model?.open(url, behind: true) }
             return UIMenu(children: [open] + suggested)

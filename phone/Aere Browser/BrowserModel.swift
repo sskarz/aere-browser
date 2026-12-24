@@ -44,6 +44,8 @@ final class BrowserModel {
     var deleting: PhoneItem?
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
     var renaming: PhoneItem?
+    /// It is a folder that was just made: the box asks for its first name.
+    var isNaming = false
     private(set) var note: Note?
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
@@ -119,6 +121,10 @@ final class BrowserModel {
         waiting = downloads.arrived()
         network.pathUpdateHandler = { [weak self] _ in MainActor.assumeIsolated { self?.networkChanged() } }
         network.start(queue: .main)
+        // (Find in Page can also begin with the words the person selected.)
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.page?.watchFinding() }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
         }
@@ -161,6 +167,12 @@ final class BrowserModel {
         pages.values.forEach(keepPlace)
         Task { [weak self] in
             await self?.browser.sleep()
+            // How far a page was scrolled comes from WebKit a moment after the finger is gone.
+            try? await Task.sleep(for: .seconds(2))
+            if let self, extraTime == time {
+                pages.values.forEach(keepPlace)
+                browser.store.finish()
+            }
             if self?.extraTime == time { self?.endExtraTime() }
         }
     }
@@ -218,7 +230,7 @@ final class BrowserModel {
 
     /// In the tab the address was written for, or a new one.
     func open(_ url: URL, behind: Bool = false) {
-        switch PhonePageRules.answer(for: url, isMainFrame: true, isTouched: true) {
+        switch PhonePageRules.answer(for: url, isTouched: true) {
         case .load: break
         case .refuse: return say("Aere can\u{2019}t open this address")
         case .ask:
@@ -287,13 +299,39 @@ final class BrowserModel {
 
     func clearToday() { closed { $0.clearToday(in: $0.current) } }
 
+    func rename(_ item: PhoneItem) {
+        isNaming = false
+        renaming = item
+    }
+
+    /// The folder gets its name at once: as soon as the menu it was asked for in is gone, or the box wouldn't come up.
+    func moveToNewFolder(_ id: UUID) {
+        guard let folder = browser.change({ $0.moveToNewFolder(id) }) else { return }
+        Task { [weak self] in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self, isFree else { return }
+                if !Self.isPresenting {
+                    isNaming = true
+                    return renaming = sidebar[folder]
+                }
+            }
+        }
+    }
+
     /// A folder in Today, with its tabs.
     func closeFolder(_ id: UUID) { closed { $0.closeFolder(id) } }
 
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
     private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
-        let read = sidebar.space.selected, place = page?.place, website = page?.website, opener = read.flatMap { openers[$0] }
+        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items
         let gone = browser.change(work)
+        // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
+        let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
+            guard item.kind == .tab, let website = pages[item.id]?.website ?? sidebar.profile(of: item)?.website else { return nil }
+            let state = if let page = pages[item.id] { page.place } else { browser.store.place(of: item.id, at: item.address, website: website) }
+            return state.map { (item.id, $0, item.address, website) }
+        }
         gone.forEach { forget($0.id) }
         if sidebar.space.selected != read { showSelected() }
         if sidebar.selected == nil, screen == .page { screen = .tabs }
@@ -301,10 +339,10 @@ final class BrowserModel {
         guard count > 0 else { return }
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
             guard let self else { return }
-            browser.change { $0.putBack(gone) }
-            guard let read, let back = sidebar[read], gone.contains(where: { $0.id == read }) else { return }
+            browser.change { $0.putBack(gone, was: was) }
+            for place in places where sidebar[place.id] != nil { browser.store.keepPlace(of: place.id, place.state, at: place.address, website: place.website) }
+            guard let read, sidebar[read] != nil, gone.contains(where: { $0.id == read }) else { return }
             openers[read] = opener
-            if let place, let website { browser.store.keepPlace(of: read, place, at: back.address, website: website) }
             show(read)
         }
     }
@@ -403,7 +441,7 @@ final class BrowserModel {
         }
     }
 
-    private static var isPresenting: Bool {
+    static var isPresenting: Bool {
         UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.windows.contains { $0.rootViewController?.presentedViewController != nil } == true }
     }
 
@@ -415,11 +453,17 @@ final class BrowserModel {
 
     /// The network says it is there a moment before it is.
     private func networkChanged() {
-        loadWaitingPages()
+        goOn()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
-            self?.loadWaitingPages()
+            self?.goOn()
         }
+    }
+
+    private func goOn() {
+        loadWaitingPages()
+        // (By itself it would try again a minute later.)
+        if network.currentPath.status == .satisfied, browser.sync.trouble == .offline, UIApplication.shared.applicationState == .active { browser.sync.wake() }
     }
 
     /// Deletes for good, on the Macs too.
@@ -502,6 +546,7 @@ final class BrowserModel {
         let website = sidebar.profile(sidebar.space.profile)?.website
         guard let website else { return }
         let shown = pages.values.filter { $0.website == website }
+        dismissNote()
         await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         forgetPlaces(of: website)
         shown.forEach { $0.reloadByItself() }
