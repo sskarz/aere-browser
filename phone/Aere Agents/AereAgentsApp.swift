@@ -10,6 +10,7 @@
 import AereAgentKit
 import AerePhoneKit
 import SwiftUI
+import UIKit
 
 @main
 struct AereAgentsApp: App {

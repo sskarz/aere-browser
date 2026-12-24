@@ -79,7 +79,7 @@ public struct PhoneAsk: Equatable, Sendable {
             if title.count >= Self.titleLimit || (kind == "execute" && input == nil) { isCut = true }
         }
         for change in tool.changes ?? [] {
-            let lines = PhoneDiffLine.lines(old: change.old, new: change.new).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
+            let lines = PhoneDiffLine.lines(change).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
             parts.append(.change(path: PhoneText.visible(change.path), lines: lines))
         }
         if let input {

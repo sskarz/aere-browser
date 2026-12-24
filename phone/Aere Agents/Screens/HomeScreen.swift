@@ -9,6 +9,7 @@ import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct HomeScreen: View {
     @Environment(AppModel.self) private var app
@@ -119,13 +120,15 @@ private struct NeedRow: View {
 /// Messages that didn't arrive, a page handed over in the browser too: nobody would look for them in their chats.
 private struct UndeliveredRows: View {
     let link: PhoneLink
+    /// Its project is gone, so there is no page that could show it.
+    @State private var lost: PhoneLink.Outgoing?
     @Environment(AppModel.self) private var app
 
     var body: some View {
         if !link.undelivered.isEmpty { Caption(text: "Didn\u{2019}t reach \(link.name)") }
         ForEach(link.undelivered) { message in
             let project = link.project(message.project)
-            Button { app.open(message, on: link) } label: {
+            Button { if project == nil { lost = message } else { app.open(message, on: link) } } label: {
                 HStack(spacing: 12) {
                     ProjectMark(stored: project?.icon, side: 28)
                     VStack(alignment: .leading, spacing: 1) {
@@ -143,6 +146,11 @@ private struct UndeliveredRows: View {
             .buttonStyle(.plain)
             .accessibilityHint("Shows it, to send it again or remove it")
             .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { link.discard(message.id) } }
+            .alert("Its project is gone", isPresented: Binding { lost?.id == message.id } set: { if !$0 { lost = nil } }) {
+                Button("Copy") { UIPasteboard.general.string = message.text; link.discard(message.id) }
+                Button("Remove", role: .destructive) { link.discard(message.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text(verbatim: message.text) }
         }
     }
 }

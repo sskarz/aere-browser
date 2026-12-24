@@ -381,10 +381,13 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
         public var path: String
         public var old: String?
         public var new: String
-        public init(path: String, old: String?, new: String) {
+        /// `new` is a patch, with a sign before each line. An older Aere doesn't say so.
+        public var isPatch: Bool?
+        public init(path: String, old: String?, new: String, isPatch: Bool? = nil) {
             self.path = path
             self.old = old
             self.new = new
+            self.isPatch = isPatch
         }
     }
     public var id: String

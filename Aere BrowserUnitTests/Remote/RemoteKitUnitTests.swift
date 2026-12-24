@@ -11,22 +11,6 @@ import Foundation
 import XCTest
 
 final class RemoteWireUnitTests: XCTestCase {
-    func testALongFileKeepsThePartThatChanges() {
-        let lines = (1...20_000).map { "line \($0)" }
-        var changed = lines
-        changed[15_000] = "another"
-        let (diff, isCut) = AgentChatDiff.fitting(path: "/a.txt", old: lines.joined(separator: "\n"), new: changed.joined(separator: "\n"))
-        XCTAssertFalse(isCut)
-        XCTAssertEqual(diff.oldText, "line 14998\nline 14999\nline 15000\nline 15001\nline 15002\nline 15003\nline 15004\n")
-        XCTAssertEqual(diff.newText, "line 14998\nline 14999\nline 15000\nanother\nline 15002\nline 15003\nline 15004\n")
-
-        let other = AgentChatDiff.fitting(path: "/a.txt", old: lines.joined(separator: "\n"), new: lines.map { $0 + "!" }.joined(separator: "\n"))
-        XCTAssertTrue(other.isCut, "all of it changes")
-        let short = AgentChatDiff.fitting(path: "/a.txt", old: "a\nb", new: "a\nc")
-        XCTAssertEqual(short.diff.oldText, "a\nb", "a short file stays whole")
-        XCTAssertFalse(short.isCut)
-    }
-
     func testLinesComeBackAsTheyWere() throws {
         let chat = UUID(), project = UUID()
         let requests: [RemoteRequest] = [

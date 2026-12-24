@@ -345,10 +345,13 @@ nonisolated public struct AgentChatDiff: Sendable, Equatable {
     public var path: String
     public var oldText: String?
     public var newText: String
-    public init(path: String, oldText: String?, newText: String) {
+    /// `newText` is a patch as `diff -u` writes it (Codex), not what the file will say. Never guessed from the text: a new file may look like one.
+    public var isPatch: Bool
+    public init(path: String, oldText: String?, newText: String, isPatch: Bool = false) {
         self.path = path
         self.oldText = oldText
         self.newText = newText
+        self.isPatch = isPatch
     }
 
     /// (iPhone) An agent may send a whole long file for one changed word (OpenCode does). Then only the part that changes is kept, with

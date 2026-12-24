@@ -1029,7 +1029,7 @@ public actor ACPClient: AgentChatClient {
         }
         if let output = Self.outputText(update) { call.output = String(output.prefix(16 * 1024)) }
         let diffs = Self.diffs(update)
-        if !diffs.kept.isEmpty {
+        if !diffs.kept.isEmpty || diffs.isCut {
             call.diffs = diffs.kept
             call.areChangesCut = diffs.isCut
         }

@@ -100,48 +100,63 @@ public struct PhoneDiffLine: Equatable, Sendable {
     public var kind: Kind
     public var text: String
 
+    public static func lines(_ change: RemoteTool.Change) -> [PhoneDiffLine] {
+        change.isPatch == true ? patch(change.new) : lines(old: change.old, new: change.new)
+    }
+
     /// All that went and all that came, with a little of what is around it. Long unchanged parts are left out.
     public static func lines(old: String?, new: String, around: Int = 2) -> [PhoneDiffLine] {
-        // Windows' "\r\n" is one character of its own.
-        func split(_ text: String) -> [Substring] { text.isEmpty ? [] : text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" } }
         let before = split(old ?? ""), after = split(new)
-        if old == nil, let read = unified(after) { return read }
+        // Byte by byte: Swift takes an \u{E9} and an e with an accent behind it for the same.
+        func isSame(_ a: Line, _ b: Line) -> Bool { a.text.utf8.elementsEqual(b.text.utf8) }
         var start = 0
-        while start < min(before.count, after.count), before[start] == after[start] { start += 1 }
+        while start < min(before.count, after.count), isSame(before[start], after[start]) { start += 1 }
         var end = 0
-        while end < min(before.count, after.count) - start, before[before.count - 1 - end] == after[after.count - 1 - end] { end += 1 }
+        while end < min(before.count, after.count) - start, isSame(before[before.count - 1 - end], after[after.count - 1 - end]) { end += 1 }
         var lines: [PhoneDiffLine] = []
-        func add(_ kind: Kind, _ texts: some Sequence<Substring>) { lines += texts.map { PhoneDiffLine(kind: kind, text: String($0)) } }
+        func add(_ kind: Kind, _ some: some Sequence<Line>) { lines += some.map { PhoneDiffLine(kind: kind, text: String($0.text)) } }
+        let removed = before[start..<before.count - end], added = after[start..<after.count - end]
         if start > around { lines.append(.init(kind: .skipped, text: "\u{2026}")) }
         add(.same, before[max(0, start - around)..<start])
-        add(.removed, before[start..<before.count - end])
-        add(.added, after[start..<after.count - end])
+        add(.removed, removed)
+        add(.added, added)
         add(.same, after[(after.count - end)..<min(after.count, after.count - end + around)])
         if end > around { lines.append(.init(kind: .skipped, text: "\u{2026}")) }
         // Nothing of it shows in the lines above.
-        if let old, before.count > 1, after.count > 1, old.contains("\r\n") != new.contains("\r\n") {
-            lines.append(.init(kind: .skipped, text: "The line ends change in the whole file"))
+        if old != nil {
+            let ends = Set(removed.compactMap(\.end)), newEnds = Set(added.compactMap(\.end))
+            func differs(_ a: Line, _ b: Line) -> Bool { a.end != nil && b.end != nil && a.end != b.end }
+            let differ = zip(before.prefix(start), after.prefix(start)).contains(where: differs) || zip(before.suffix(end), after.suffix(end)).contains(where: differs)
+            if differ || (!ends.isEmpty && !newEnds.isEmpty && ends != newEnds) { lines.append(.init(kind: .skipped, text: "Line ends change (Windows or Mac)")) }
         }
         return lines
     }
 
-    /// Codex sends no old text, but a change as `diff -u` writes it: "@@ -1,3 +1,3 @@", then a sign before each line. Nil: it is
-    /// none, so a new file. A line that has no sign is shown as it came.
-    private static func unified(_ all: [Substring]) -> [PhoneDiffLine]? {
-        var rest = all.drop { $0.isEmpty }
-        if rest.first?.hasPrefix("--- ") == true, rest.dropFirst().first?.hasPrefix("+++ ") == true { rest = rest.dropFirst(2) }
-        guard rest.first?.hasPrefix("@@ -") == true else { return nil }
-        while rest.last?.isEmpty == true { rest.removeLast() }
-        return rest.map { line in
-            switch line.first {
-            case "+": PhoneDiffLine(kind: .added, text: String(line.dropFirst()))
-            case "-": PhoneDiffLine(kind: .removed, text: String(line.dropFirst()))
-            case " ": PhoneDiffLine(kind: .same, text: String(line.dropFirst()))
+    /// `end`: nil after the last line, which has none.
+    private typealias Line = (text: Substring, end: Character?)
+
+    /// Windows' "\r\n" is one character of its own.
+    private static func split(_ text: String) -> [Line] {
+        guard !text.isEmpty else { return [] }
+        var lines: [Line] = [], rest = text[...]
+        while let at = rest.firstIndex(where: { $0 == "\n" || $0 == "\r\n" }) {
+            lines.append((rest[..<at], rest[at]))
+            rest = rest[rest.index(after: at)...]
+        }
+        return lines + [(rest, nil)]
+    }
+
+    /// A patch as `diff -u` writes it: a sign before each line. Every line stands there, and one without a sign as it came.
+    public static func patch(_ text: String) -> [PhoneDiffLine] {
+        var all = split(text)
+        while all.last?.text.isEmpty == true { all.removeLast() }
+        return all.map { line in
+            switch line.text.first {
+            case "+": PhoneDiffLine(kind: .added, text: String(line.text.dropFirst()))
+            case "-": PhoneDiffLine(kind: .removed, text: String(line.text.dropFirst()))
+            case " ": PhoneDiffLine(kind: .same, text: String(line.text.dropFirst()))
             case nil: PhoneDiffLine(kind: .same, text: "")
-            case "@" where line.hasPrefix("@@ -"):
-                // After the second "@@" stands which part of the file it is.
-                PhoneDiffLine(kind: .skipped, text: line.dropFirst(4).range(of: " @@").map { "\u{2026}" + line[$0.upperBound...] } ?? String(line))
-            default: PhoneDiffLine(kind: .skipped, text: String(line))
+            default: PhoneDiffLine(kind: .skipped, text: String(line.text))
             }
         }
     }

@@ -8,6 +8,7 @@
 import AerePhoneKit
 import Foundation
 import SwiftUI
+import UIKit
 
 /// A project's icon: one of Aere's stamps, or a picture. `stored`: as `RemoteProject.icon` has it.
 struct ProjectMark: View {

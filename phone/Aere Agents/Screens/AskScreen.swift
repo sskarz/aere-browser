@@ -189,7 +189,8 @@ private struct PermissionView: View {
                         case .code(let text): CodeView(text: text)
                         case .change(let path, let lines): DiffView(path: path, lines: lines)
                         case .note(let text): Text(verbatim: text).font(.subheadline)
-                        case .plan(let text): BlocksView(text: text).padding(14).background(Color.codeBack, in: .rect(cornerRadius: 11))
+                        // As it was written: drawn as a page, a table or a link would leave things out.
+                        case .plan(let text): CodeView(text: text)
                         }
                     }
                 }
