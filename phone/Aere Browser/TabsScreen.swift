@@ -52,27 +52,31 @@ private struct TabsList: View {
         let sidebar = model.sidebar, space = sidebar.space
         let favorites = sidebar.favorites(of: space.profile), pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
         VStack(spacing: 0) {
-            AsHighAsNeeded {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SyncNote()
-                        if !favorites.isEmpty { FavoritesRow(items: favorites, shown: space.selected) }
-                        PinnedList(items: pinned, space: space.id)
-                        if !today.isEmpty {
-                            TodayLine()
-                            TodayList(items: today, space: space.id)
-                        } else if favorites.isEmpty, pinned.isEmpty {
-                            Text("Nothing is open.").soft().padding(.horizontal, 10).frame(minHeight: 44)
+            ScrollViewReader { reader in
+                AsHighAsNeeded {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            SyncNote()
+                            if !favorites.isEmpty { FavoritesRow(items: favorites, shown: space.selected) }
+                            PinnedList(items: pinned, space: space.id)
+                            if !today.isEmpty {
+                                TodayLine()
+                                TodayList(items: today, space: space.id)
+                            } else if favorites.isEmpty, pinned.isEmpty {
+                                Text("Nothing is open.").softOnSpace().padding(.horizontal, 10).frame(minHeight: 44)
+                            }
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 12)
+                    .softTop()
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
                 }
-                .softTop()
-                .scrollBounceBehavior(.basedOnSize)
-                .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { scrolls = $1 }
+                .frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
+                // Where the person is, in a long list.
+                .task(id: space.id) { if let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
             }
-            .frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
             // Beside a page, the page has it.
             if model.isOnTabs, let note = model.note { NoteView(note: note).padding(.top, 6).transition(.opacity) }
             SpaceRow().padding(.bottom, Floating.below(room) - room)
@@ -205,8 +209,8 @@ private struct FolderRow: View {
                 Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: side)
                 Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 if model.browser.feeds.reading.contains(item.id) { ProgressView().controlSize(.small) } else if item.feed?.trouble != nil {
-                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal)
-                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().foregroundStyle(item.feed == nil ? Color.inkSoft : .signal) }
+                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule)
+                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().modifier(Count(isNew: item.feed != nil)) }
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 44)
@@ -222,7 +226,7 @@ private struct FolderRow: View {
                     Button("Mark All as Read", systemImage: "checkmark") { model.browser.feeds.markAllRead(item.id) }.disabled(model.sidebar.newCount(in: item.id) == 0)
                 }
             }
-            Button("Rename", systemImage: "pencil") { model.renaming = item }
+            Button("Rename", systemImage: "pencil") { model.rename(item) }
             if item.section == .today {
                 Button("Ungroup", systemImage: "folder.badge.minus") { model.browser.change { $0.delete(item.id) } }
                 Button("Close Folder and Tabs", systemImage: "xmark") { model.closeFolder(item.id) }
@@ -241,6 +245,14 @@ private struct FolderRow: View {
     }
 }
 
+/// What is new is red, and red needs paper behind it: a Space can have any color.
+private struct Count: ViewModifier {
+    let isNew: Bool
+    func body(content: Content) -> some View {
+        if isNew { content.foregroundStyle(Color.signal).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule) } else { content.softOnSpace() }
+    }
+}
+
 private struct TabRow: View {
     let item: PhoneItem
     @Environment(BrowserModel.self) private var model
@@ -252,7 +264,7 @@ private struct TabRow: View {
                 HStack(spacing: 11) {
                     SiteMark(url: item.address, title: item.shownTitle, paper: isShown ? .line : .card)
                     Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(.trailing, 14) }
+                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11) }
                 }
                 .padding(.leading, 10)
                 .frame(minHeight: 44)
@@ -272,7 +284,7 @@ private struct TabRow: View {
     }
 
     private func small(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.footnote.bold()).soft().frame(width: 42, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name)
+        Button(action: action) { Image(systemName: symbol).font(.footnote.bold()).softOnSpace().frame(width: 42, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name)
     }
 }
 
@@ -290,13 +302,10 @@ struct TabActions: View {
             Menu("Move to Folder", systemImage: "folder") {
                 if item.parent != nil { Button("No Folder") { model.browser.change { $0.move(item.id, to: nil) } } }
                 ForEach(model.sidebar.folders(for: item)) { folder in Button(folder.shownTitle) { model.browser.change { $0.move(item.id, to: folder.id) } } }
-                Button("New Folder", systemImage: "folder.badge.plus") {
-                    // It gets its name at once.
-                    model.renaming = model.sidebar[model.browser.change { $0.moveToNewFolder(item.id) }]
-                }
+                Button("New Folder", systemImage: "folder.badge.plus") { model.moveToNewFolder(item.id) }
             }
         }
-        Button("Rename", systemImage: "pencil") { model.renaming = item }
+        Button("Rename", systemImage: "pencil") { model.rename(item) }
         if item.section == .today { Button("Close Tab", systemImage: "xmark") { model.close(item.id) } } else if item.entry != nil {
             // Only on this phone, and still on the site.
             Button("Take Out of the Folder", systemImage: "minus.circle") { model.delete(item.id) }
@@ -322,7 +331,7 @@ private struct SpaceRow: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(sidebar.space.name).font(.system(.title3, design: .serif, weight: .bold)).italic().fontDesign(.serif).lineLimit(1)
-                    Image(systemName: "chevron.up").font(.caption2.bold()).soft()
+                    Image(systemName: "chevron.up").font(.caption2.bold()).softOnSpace()
                 }
                 .foregroundStyle(Color.ink)
                 .padding(.horizontal, 10)

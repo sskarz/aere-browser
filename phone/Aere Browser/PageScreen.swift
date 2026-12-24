@@ -71,8 +71,8 @@ private struct OpenPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
 
-    /// What is behind it, where it has only a corner.
-    private var shade: TabPage.Ground? { room.row == nil ? nil : page.isCornerFree ? page.cornerGround : page.isAtTop ? page.topGround : nil }
+    /// What is behind it.
+    private var shade: TabPage.Ground? { room.row != nil && page.isCornerFree ? page.cornerGround : page.isAtTop ? page.topGround : nil }
 
     /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {
@@ -81,11 +81,17 @@ private struct OpenPage: View {
         return isDark ? .lightContent : .darkContent
     }
 
+    /// Nil: there is no clock over the page.
+    private func corner(isMirrored: Bool) -> PageCorner? {
+        guard let row = room.row else { return room.safe.top > 0 ? PageCorner(width: 0, height: room.safe.top, isLeft: false, isRow: true) : nil }
+        return row.taken > 0 ? PageCorner(width: row.taken, height: row.height, isLeft: row.isLeading != isMirrored) : nil
+    }
+
     var body: some View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
-                  corner: room.row.flatMap { $0.taken > 0 ? PageCorner(width: $0.taken, height: $0.height, isLeft: $0.isLeading != isMirrored) : nil })
+                  corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
@@ -184,27 +190,49 @@ private struct ProblemView: View {
 private struct Questions: ViewModifier {
     let page: TabPage
     @State private var text = ""
+    @State private var password = ""
+    /// The one in the box: `page.question`, as soon as its suggested answer is in `text`. A field that is there earlier stays empty.
+    @State private var shown: TabPage.Question?
 
     func body(content: Content) -> some View {
-        content
-            .alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
-                if question.canSilence { Button("Stop Asking", role: .destructive) { page.silence() } }
+        content.background {
+            Color.clear.alert(shown?.title ?? "", isPresented: Binding { shown != nil } set: { if !$0 { page.dismissed(shown?.id) } }, presenting: shown) { question in
+                if question.canSilence { Button("Stop Asking") { page.silence(question.id) } }
                 switch question.kind {
-                case .alert: Button("OK") { page.answer("") }
+                case .alert: Button("OK") { page.answer("", to: question.id) }
                 case .confirm:
-                    Button("OK") { page.answer("") }
-                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                    Button("OK") { page.answer("", to: question.id) }
+                    Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 case .prompt:
                     TextField("", text: $text)
-                    Button("OK") { page.answer(text) }
-                    Button("Cancel", role: .cancel) { page.answer(nil) }
+                    Button("OK") { page.answer(text, to: question.id) }
+                    Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 case .leave:
-                    Button("Open") { page.answer("") }
-                    Button("Stay Here", role: .cancel) { page.answer(nil) }
+                    Button("Open") { page.answer("", to: question.id) }
+                    Button("Stay Here", role: .cancel) { page.answer(nil, to: question.id) }
+                case .login:
+                    TextField("Name", text: $text).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Password", text: $password).textContentType(.password)
+                    Button("Log In") { page.logIn(text, password, to: question.id) }
+                    Button("Cancel", role: .cancel) { page.answer(nil, to: question.id) }
                 }
             } message: { Text($0.text) }
-            .onChange(of: page.question?.id) { if case .prompt(let given) = page.question?.kind { text = given } }
+            .inkButtons()
+        }
+        .onChange(of: page.question?.id, initial: true) {
+            password = ""
+            shown = nil
+            guard let question = page.question else { return }
+            if case .prompt(let given) = question.kind { text = given } else if case .login(let name) = question.kind { text = name }
+            Task { if page.question?.id == question.id { shown = question } }
+        }
     }
+}
+
+extension View {
+    /// For what has a box on it: red letters are hard to read on its glass, so no button in a box has the destructive role (iOS keeps that one red).
+    /// What a box says below its title is iOS's own grey, whatever color it is given: what matters goes into the title.
+    func inkButtons() -> some View { tint(.ink) }
 }
 
 struct FileSheet: View {
@@ -229,11 +257,14 @@ struct FileSheet: View {
 struct NoteView: View {
     let note: BrowserModel.Note
     @Environment(BrowserModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        HStack(spacing: 11) {
+        // Very large letters need the whole width.
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 11))
+        layout {
             VStack(alignment: .leading, spacing: 1) {
-                Text(note.text).font(.subheadline.bold()).lineLimit(2)
+                Text(note.text).font(.subheadline.bold()).lineLimit(size.isAccessibilitySize ? 4 : 2)
                 if let detail = note.detail { Text(detail).font(.footnote).soft() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,7 +290,8 @@ private struct PageBar: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if page.isReading, page.problem == nil {
+            // What it is searched for stands where the bar is.
+            if page.isFinding { Color.clear.frame(height: 0) } else if page.isReading, page.problem == nil {
                 Button { page.stopReading() } label: { PageName(page: page) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Shows the bar")
@@ -285,6 +317,7 @@ private struct PageBar: View {
             }
         }
         .motion(value: page.isReading)
+        .motion(value: page.isFinding)
         // The address has to fit between two buttons. Its whole text is in the search, as large as the person likes.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
@@ -292,7 +325,7 @@ private struct PageBar: View {
 
 private extension BrowserModel {
     /// The page, a question or a word at the bottom comes first. Beside the tabs there is nothing to say.
-    func tipWaits(on page: TabPage) -> Bool { page.isReading || page.isLoading || page.question != nil || note != nil || isBesideTabs || !canAsk }
+    func tipWaits(on page: TabPage) -> Bool { page.isReading || page.isFinding || page.isLoading || page.question != nil || note != nil || isBesideTabs || !canAsk }
 }
 
 /// Where the person is. Always the page that is there, and always on screen (docs/features/iphone-browser.md, "Rules").
@@ -360,16 +393,29 @@ struct PageActions: View {
 
     var body: some View {
         ControlGroup {
-            Button("Back", systemImage: "chevron.left") { model.back() }.disabled(!model.canGoBack)
-            Button("Forward", systemImage: "chevron.right") { page.web.goForward() }.disabled(!page.canGoForward)
+            arrow("Back", "chevron.left", isOn: model.canGoBack) { model.back() }
+            arrow("Forward", "chevron.right", isOn: page.canGoForward) { page.web.goForward() }
             Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
             if let url = page.url { ShareLink(item: url) }
         }
         .controlGroupStyle(.compactMenu)
         if let url = page.url { Button("Copy Address", systemImage: "link") { UIPasteboard.general.url = url; model.say("Address copied") } }
+        if page.url != nil, page.problem == nil { Button("Find in Page", systemImage: "doc.text.magnifyingglass") { page.find() } }
         if let item = model.sidebar[page.id] {
             if item.section == .today { Button("Pin", systemImage: "pin") { model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
             Menu("This Tab", systemImage: "square.on.square") { TabActions(item: item) }
         }
+    }
+
+    /// (A row of buttons in a menu keeps its color when one of them can't be pressed.)
+    private func arrow(_ name: String, _ symbol: String, isOn: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label {
+                Text(name)
+            } icon: {
+                if !isOn, let grey = UIImage(systemName: symbol)?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal) { Image(uiImage: grey) } else { Image(systemName: symbol) }
+            }
+        }
+        .disabled(!isOn)
     }
 }

@@ -34,9 +34,12 @@ struct BrowserSettings: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .confirmationDialog("Clear website data?", isPresented: $isClearing, titleVisibility: .visible) {
-                Button("Clear", role: .destructive) { Task { await model.clearWebsiteData() } }
-            } message: { Text("You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone. Your Macs keep theirs.") }
+            .background {
+                Color.clear.confirmationDialog("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing, titleVisibility: .visible) {
+                    Button("Clear") { Task { await model.clearWebsiteData() } }
+                } message: { Text("Your Macs keep theirs.") }
+                .inkButtons()
+            }
         }
     }
 }
@@ -90,12 +93,15 @@ struct HistoryList: View {
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .bottomBar) { Button("Clear All", role: .destructive) { isClearing = true }.disabled(visits?.isEmpty != false) } }
-        .confirmationDialog("Clear all of History?", isPresented: $isClearing, titleVisibility: .visible) {
-            Button("Clear All", role: .destructive) {
-                model.forgetHistory()
-                visits = []
-            }
-        } message: { Text("Only on this iPhone. Your Macs keep theirs.") }
+        .background {
+            Color.clear.confirmationDialog("Clear all of History?", isPresented: $isClearing, titleVisibility: .visible) {
+                Button("Clear All") {
+                    model.forgetHistory()
+                    visits = []
+                }
+            } message: { Text("Only on this iPhone. Your Macs keep theirs.") }
+            .inkButtons()
+        }
         .task(id: text) {
             let found = await model.browser.store.recent(text, profile: profile)
             if !Task.isCancelled { visits = found }

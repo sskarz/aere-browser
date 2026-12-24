@@ -41,18 +41,24 @@ private struct BrowserView: View {
 
     @Environment(\.horizontalSizeClass) private var width
 
+    private var deletes: String {
+        guard let item = model.deleting else { return "" }
+        let after = item.feed != nil ? ["What came from the feed goes with it. The feed stays on the web."]
+            : [item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }
+        return (["Delete \u{201C}\(item.shownTitle)\u{201D}?"] + after).joined(separator: " ")
+    }
+
     var body: some View {
         @Bindable var model = model
         BrowserPanes()
         // Seen where no page is open, and in the bend of a half open phone.
         .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
         .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
-        .confirmationDialog("Delete \u{201C}\(model.deleting?.shownTitle ?? "")\u{201D}?", isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
-                            titleVisibility: .visible, presenting: model.deleting) { item in
-            Button(item.kind == .folder ? "Delete Folder" : "Delete", role: .destructive) { model.delete(item.id) }
-        } message: { item in
-            Text(item.feed != nil ? "What came from the feed goes with it. The feed stays on the web."
-                 : [item.kind == .folder ? "What is in it moves out." : nil, model.browser.sync.isOn ? "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " "))
+        .background {
+            Color.clear.confirmationDialog(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, titleVisibility: .visible, presenting: model.deleting) { item in
+                Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }
+            }
+            .inkButtons()
         }
         .modifier(Renaming())
         .sheet(item: $model.file) { FileSheet(file: $0.url).fontDesign(.rounded).tint(.signal) }
@@ -73,16 +79,26 @@ private struct BrowserView: View {
 
 private struct Renaming: ViewModifier {
     @State private var name = ""
+    /// As with a page's question: the box comes once its field has the right name.
+    @State private var shown: PhoneItem?
     @Environment(BrowserModel.self) private var model
 
     func body(content: Content) -> some View {
-        content
-            .alert("Rename", isPresented: Binding { model.renaming != nil } set: { if !$0 { model.renaming = nil } }, presenting: model.renaming) { item in
+        content.background {
+            Color.clear.alert(model.isNaming ? "New Folder" : "Rename", isPresented: Binding { shown != nil } set: { if !$0 { model.renaming = nil } }, presenting: shown) { item in
                 TextField("Name", text: $name)
                 Button("Save") { model.browser.change { $0.rename(item.id, to: name) } }
                 Button("Cancel", role: .cancel) {}
             }
-            .onChange(of: model.renaming?.id) { if let item = model.renaming { name = item.shownTitle } }
+            .inkButtons()
+        }
+        .onChange(of: model.renaming?.id, initial: true) {
+            shown = nil
+            guard let item = model.renaming else { return }
+            // (Nothing typed: it stays "Folder".)
+            name = model.isNaming ? "" : item.shownTitle
+            Task { if model.renaming?.id == item.id { shown = item } }
+        }
     }
 }
 
@@ -128,6 +144,11 @@ struct SpaceInk: ViewModifier {
     let look: PhoneLook
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View { content.environment(\.colorScheme, look.isDark(scheme == .dark) ? .dark : .light) }
+}
+
+extension View {
+    /// Said less loudly, on a Space's color. (`soft` is for paper.)
+    func softOnSpace() -> some View { foregroundStyle(Color.ink.opacity(0.8)) }
 }
 
 struct SpaceDot: View {
