@@ -187,6 +187,8 @@ private struct MacPage: View {
             PasteButton(payloadType: String.self) { texts in Task { @MainActor in if let text = texts.first { run.read(text) } } }
                 .buttonBorderShape(.roundedRectangle(radius: 14))
                 .tint(.ink)
+                // Its height isn't counted on an open iPhone Duo, and iOS doesn't draw it with another button over it.
+                .frame(minHeight: 44)
         default: EmptyView()
         }
     }

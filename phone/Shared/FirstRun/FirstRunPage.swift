@@ -189,7 +189,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     private func buttons(keepsRoom: Bool) -> some View {
         VStack(spacing: 2) {
             if let button = text.button { Button(action: press) { Text(button).contentTransition(.opacity).frame(minHeight: 26) }.buttonStyle(.inkPrimary).disabled(isBusy).transition(.opacity) }
-            if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
+            if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).multilineTextAlignment(.center).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
         }
         .frame(minHeight: keepsRoom ? 108 : 0, alignment: text.button == nil ? .bottom : .top)
         .padding(.horizontal, 15)
