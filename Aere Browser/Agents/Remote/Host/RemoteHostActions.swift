@@ -99,7 +99,12 @@ enum RemoteHostActions {
 
     /// As the person's own Return in this chat's box.
     private static func write(_ text: String, to chat: AgentPaneChat) -> String? {
-        if case .failed(let why) = chat.phase { return "This chat stopped: \(why)" }
+        var chat = chat
+        if case .failed(let why) = chat.phase {
+            // Its agent crashed or never started. From afar this message is the only way to start it again.
+            guard let next = ProjectSpaces.controller(of: chat)?.startAgain(forRemote: chat) else { return "This chat stopped: \(why)" }
+            chat = next
+        }
         // A resolved thread that a message opens again counts as one more.
         if ProjectCoordinator.isResolved(chat), let project = chat.projectSpaceID, let full = threadsAreFull(project) { return full }
         if chat.acceptsQueuedMessage {

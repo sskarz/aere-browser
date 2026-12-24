@@ -1470,6 +1470,81 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(RemoteHostBrowsers.shared.macs, [])
     }
 
+    /// (iPhone, 2026-12-24) The agent crashed: its project could only be used again from this Mac. A phone's message starts it again, also
+    /// with the chat on screen here and with the person's own words in its box.
+    func testAMessageFromAPhoneStartsACrashedAgentAgain() async throws {
+        let (_, controller, _, space, coordinator, _) = try await machinesRig()
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && phone.code != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(phone.code))
+        _ = await waitUntil(timeout: 5) { !phone.projects.isEmpty }
+        let key = coordinator.projectKey, panes = controller.agentPaneController
+        XCTAssertTrue(panes.chat === coordinator, "it is on screen here")
+        phone.ask(.watch(chat: key, have: nil, most: nil))
+
+        var last = coordinator
+        // On screen, then with another chat there.
+        for (round, isShown) in [("one", true), ("two", false)] {
+            if !isShown { panes.select(nil) }
+            XCTAssertTrue(last.send("[exit]", context: [], contextNames: nil))
+            _ = await waitUntil(timeout: 5) { last.hasFailed && phone.chat?.state.status == "failed" }
+            XCTAssertEqual(phone.chat?.state.status, "failed")
+            XCTAssertNil(phone.chat?.state.closed, "it can be written to")
+            XCTAssertEqual(phone.projects.last?.projects.first?.coordinator?.group, "needsYou")
+            panes.view?.composer.string = isShown ? "typed at the Mac" : ""
+
+            phone.ask(.send(id: round, project: space, chat: key, text: "Carry on \(round)"))
+            _ = await waitUntil(timeout: 8) { phone.answer(to: round) != nil && ProjectSpaces.coordinator(in: space).map { $0 !== last && $0.phase == .ready && $0.entries.count > 3 } == true }
+            XCTAssertEqual(phone.answer(to: round), .some(nil))
+            let next = try XCTUnwrap(ProjectSpaces.coordinator(in: space))
+            XCTAssertFalse(next === last)
+            XCTAssertEqual(next.projectKey, key, "the same chat for the phone")
+            XCTAssertEqual(ProjectChatStore.records(in: space).filter { $0.role == .coordinator }.count, 1)
+            let said = next.entries.filter { if case .user("Carry on \(round)", _) = $0.kind { true } else { false } }
+            XCTAssertEqual(said.count, 1, "sent once")
+            XCTAssertTrue(next.entries.contains { if case .user("Plan the site", _) = $0.kind { true } else { false } }, "what was said before is there")
+            XCTAssertEqual(panes.chat === next, isShown, "this Mac's screen shows what it showed")
+            if isShown { XCTAssertEqual(panes.view?.composer.string, "typed at the Mac") }
+            _ = await waitUntil(timeout: 5) { phone.chat?.state.status == "ready" }
+            XCTAssertEqual(phone.chat?.state.status, "ready")
+            last = next
+        }
+    }
+
+    /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
+    func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
+        let (_, _, _, space, coordinator, _) = try await machinesRig()
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && phone.code != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(phone.code))
+        _ = await waitUntil(timeout: 5) { !phone.projects.isEmpty }
+        var row: RemoteThread? { phone.projects.last?.projects.first { $0.id == space }?.coordinator }
+        XCTAssertEqual(row?.group, "idle")
+
+        XCTAssertTrue(coordinator.send("[agent-error]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { row?.group == "needsYou" }
+        XCTAssertEqual(row?.group, "needsYou")
+        XCTAssertTrue(row?.line.contains("The 'gpt-x' model is not supported") == true, row?.line ?? "no line")
+
+        // Looked at there: it is over.
+        let key = coordinator.projectKey
+        phone.ask(.watch(chat: key, have: nil, most: nil))
+        _ = await waitUntil(timeout: 5) { phone.chat?.state.isUnseen == true }
+        XCTAssertEqual(phone.chat?.state.isUnseen, true)
+        phone.ask(.seen(chat: key))
+        _ = await waitUntil(timeout: 5) { row?.group == "idle" }
+        XCTAssertEqual(row?.group, "idle")
+
+        // So does the next message, wherever it comes from.
+        XCTAssertTrue(coordinator.send("[agent-error]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { row?.group == "needsYou" }
+        XCTAssertTrue(coordinator.send("Hello", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.phase == .ready && row?.group == "idle" }
+        XCTAssertEqual(row?.group, "idle")
+    }
+
     /// Instead of iCloud.
     final class AlertCarrier: RemoteAlertCarrier {
         var sent: [String: (sealed: Data, address: String)] = [:]
