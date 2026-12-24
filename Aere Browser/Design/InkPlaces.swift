@@ -1,0 +1,45 @@
+//
+//  InkPlaces.swift
+//  Aere Browser
+//
+//  (2026-12-23, docs/features/smooth-transitions.md) A few views known by what they stand for (Favorites, Spaces, projects
+//  and chats), which a change may make anew: the ones that stay glide from where they were, new ones come in, and pictures of
+//  the ones that left fade. The change itself is made at once, as before.
+//
+
+import AppKit
+
+@MainActor
+struct InkPlaces {
+    private let host: NSView
+    private let run: InkSettle
+    private var places: [AnyHashable: InkSettle.Place] = [:]
+    private var ghosts: [InkGhostView] = []
+
+    /// nil: the change is instant. `views` are subviews of `host`; `next` is what they stand for after the change; `earlier` is
+    /// the last run (over once this one has taken the views from it).
+    init?(_ views: [(id: AnyHashable, view: NSView)], in host: NSView, next: [AnyHashable], earlier: InkSettle?) {
+        guard views.map(\.id) != next, let run = InkSettle(in: host) else { return nil }
+        (self.host, self.run) = (host, run)
+        for (id, view) in views where !view.isHidden { places[id] = InkSettle.place(of: view) }
+        earlier?.finish()
+        let kept = Set(next)
+        ghosts = views.compactMap { id, view in
+            guard !kept.contains(id), let place = places[id], !view.visibleRect.isEmpty else { return nil }
+            return InkPicture(of: view)?.ghost(view.bounds, frame: place.shown)
+        }
+    }
+
+    /// After the change, everything laid out. `rise`: where new ones come in from. Returns the run (kept for the next change).
+    func settle(_ views: [(id: AnyHashable, view: NSView)], rise: CGVector = CGVector(dx: 0, dy: -InkSettle.T.rise)) -> InkSettle {
+        for (id, view) in views where !view.isHidden {
+            if let place = places[id] { run.glide(view, from: place) } else { run.arrive(view, from: rise) }
+        }
+        for ghost in ghosts {
+            host.addSubview(ghost, positioned: .below, relativeTo: host.subviews.first)
+            run.leave(ghost)
+        }
+        run.start()
+        return run
+    }
+}

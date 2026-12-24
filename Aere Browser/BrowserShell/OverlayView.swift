@@ -224,8 +224,19 @@ final class OverlayView: ScribbleDrawnView {
                 origin = NSPoint(x: x, y: min(anchor.maxY + 6, bounds.height - height - margin))
             }
         }
+        let old = card.frame, place = InkSettle.place(of: card)
         card.frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
+        // The card grew or shrank with what is in it (not the window): it glides to where it now belongs.
+        defer { laidOutSize = bounds.size }
+        guard laidOutSize == bounds.size, old.origin != card.frame.origin, !isOutgoing, let run = InkSettle(in: self) else { return }
+        settling?.finish()
+        run.glide(card, from: place, keeping: .center)
+        settling = run
+        run.start()
     }
+
+    private var laidOutSize = NSSize.zero
+    private var settling: InkSettle?
 
     override func draw(_ dirtyRect: NSRect) {
         guard case .centered = placement, let ctx = NSGraphicsContext.current?.cgContext else { return }

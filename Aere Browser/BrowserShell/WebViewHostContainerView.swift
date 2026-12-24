@@ -105,11 +105,70 @@ final class WebViewHostContainerView: NSView {
         if outgoing != nil, let covering, covering.shownWindow == nil {
             outgoing = covering === tab?.contentView ? nil : covering
         }
+        // Between a page and the start page, or away from what isn't a page (a chat, a Sketchbook, a note).
+        let changesKind = hostedEasel != nil || (tab == nil) != (primaryPane.hostedTab == nil)
+        let leaving = outgoing == nil && changesKind ? contentLeaving() : nil
         removeEasel()
         showPrimary(tab)
         if tab == nil { dropKeptPage() }
         if isTransitioning { paintBackdrop() }
         if let outgoing, let tab { beginTabBlend(from: outgoing, to: tab, page: page) }
+        if let leaving {
+            let isThere = if tab == nil { true } else if case .seen = page { true } else { false }
+            fadeOut(leaving, after: isThere ? 0 : Self.blendPaintGrace)
+        }
+    }
+
+    // MARK: Between a page and what isn't one (docs/features/smooth-transitions.md)
+
+    private(set) var cardFade: InkSettle?
+
+    private enum Leaving {
+        /// The live page (a web page can't be pictured).
+        case page(WKWebView)
+        case picture(InkGhostView)
+    }
+
+    /// What the card shows now, to fade over what comes next. nil: the change is instant (the card or a Space is moving, the
+    /// window is out of sight, or the card shows a Split View, whose pages go their own ways).
+    private func contentLeaving() -> Leaving? {
+        cardFade?.finish()
+        guard !suppressNextTabBlend, !hasSpacePush, !isTransitioning, !isShowingSplit, InkSettle(in: clipView) != nil else { return nil }
+        if let page = pageToFade() { return .page(page) }
+        let shown = hostedEasel ?? primaryPane
+        guard shown === primaryPane ? primaryPane.hostedTab == nil : shown.superview === clipView else { return nil }
+        return InkPicture(of: shown)?.ghost(shown.bounds, frame: clipView.bounds).map(Leaving.picture)
+    }
+
+    private func fadeOut(_ leaving: Leaving, after delay: TimeInterval = 0) {
+        guard let run = InkSettle(in: clipView) else { return }
+        let ghost: InkGhostView
+        switch leaving {
+        case .picture(let picture): ghost = picture
+        case .page(let page):
+            // Shown somewhere else by now (its tab went to another window).
+            guard page.superview == nil else { return }
+            let mask = page.autoresizingMask
+            ghost = InkGhostView(keeping: page, frame: clipView.bounds)
+            run.then {
+                guard page.superview === ghost else { return }
+                page.removeFromSuperview()
+                page.autoresizingMask = mask
+                // As after a tab blend: the page is out of sight only now.
+                AgentMonitorController.shared.selectionDidChange()
+            }
+        }
+        clipView.addSubview(ghost)
+        run.leave(ghost, fade: InkSettle.T.pageFade, after: delay)
+        cardFade = run
+        run.start()
+    }
+
+    /// Something else on the same page of the card (another project's page, another chat): the old one fades over it.
+    func fading(_ change: () -> Void) {
+        let leaving = hostedEasel == nil ? nil : contentLeaving()
+        change()
+        if let leaving { fadeOut(leaving) }
     }
 
     /// (#2343) The card's pane that shows `tab` without its page (another window took it), while no view has the page.
@@ -122,6 +181,7 @@ final class WebViewHostContainerView: NSView {
         finishTabBlend()
         dropKeptPage()
         landSplitCollapse()
+        let leaving = hostedEasel === view ? nil : contentLeaving()
         // (2026-12-17) A slide to an empty Space has the start page lent out: a refresh meanwhile must not take it back
         // under the Sketchbook (the incoming side would turn to the bare face until landing).
         let startPageLent = hasSpacePush && spacePreviewBorrowed != nil && spacePreviewBorrowed === primaryPane.placeholder
@@ -133,6 +193,7 @@ final class WebViewHostContainerView: NSView {
         hostedEasel = view
         clipView.addSubview(view)
         view.frame = clipView.bounds
+        if let leaving { fadeOut(leaving) }
     }
 
     private func removeEasel() {
@@ -569,7 +630,12 @@ final class WebViewHostContainerView: NSView {
     /// The web view that will fade out when the card switches from its page to `tab`'s: only for a tab-to-tab
     /// switch in the full card, with a plan that animates and no sidebar change in flight.
     private func outgoingPageForBlend(to tab: BrowserTabHandle?) -> WKWebView? {
-        guard tab != nil, !isShowingSplit, hostedEasel == nil, !isTransitioning,
+        tab == nil ? nil : pageToFade()
+    }
+
+    /// The live page that fills the card, when it may stay a moment longer to be faded from.
+    private func pageToFade() -> WKWebView? {
+        guard !isShowingSplit, hostedEasel == nil, !isTransitioning,
               let old = primaryPane.hostedWebView, old.window != nil, old.bounds.width > 1,
               // (2026-12-14) Not a page WebKit holds in its full-screen window (a tab closed in video fullscreen):
               // the ghost would pull it out of that window mid-exit.
@@ -917,6 +983,7 @@ final class TabPaneView: FlippedView {
     private weak var hostedContent: NSView?
     private var noticeView: TabNoticeView?
     private var noticeKey: String?
+    private var noticeFade: InkSettle?
     /// (M12c) "Save password?" banner of the hosted tab (above the page, below any notice).
     private(set) var passwordBanner: TabNoticeView?
     private var passwordBannerOfferID: UUID?
@@ -1202,6 +1269,16 @@ final class TabPaneView: FlippedView {
     private func setNotice(_ notice: Notice?, key: String?) {
         guard key != noticeKey else { return }
         noticeKey = key
+        // With another tab the notice comes and goes with its page; on the same one it fades.
+        noticeFade?.finish()
+        let run = swapsBannersQuietly ? nil : InkSettle(in: self)
+        let replaces = noticeView != nil
+        if let old = noticeView, let run, notice == nil, let ghost = InkPicture(of: old)?.ghost(old.bounds, frame: old.frame) {
+            addSubview(ghost, positioned: .below, relativeTo: old)
+            run.leave(ghost)
+            noticeFade = run
+            run.start()
+        }
         noticeView?.removeFromSuperview()
         noticeView = nil
         guard let notice else { return }
@@ -1281,6 +1358,11 @@ final class TabPaneView: FlippedView {
         view.autoresizingMask = [.width, .height]
         addSubview(view)
         noticeView = view
+        if let run, !replaces {
+            run.fadeIn(view)
+            noticeFade = run
+            run.start()
+        }
         view.focusDefaultControl()
     }
 
