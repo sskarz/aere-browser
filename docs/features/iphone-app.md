@@ -104,7 +104,7 @@ And in the app:
 - **What is wrong is said by its cause** (`PhoneTroubleText`): no network, iOS's Local Network switch off for this app, Remote Login probably off
   (the Mac refuses at once), another machine at the address, Aere closed.
 - **A long file's change** travels as the lines that change with three around them (`AgentChatDiff.fitting`), so it isn't cut and can be allowed.
-- **Links in a chat** open in the browser of this app.
+- **Links in a chat** (web and mail, nothing else) open the way iOS opens any. The app takes no links itself, so nothing from outside can put something into it.
 - **Aere's cards** come as JSON of the Mac app's own type; `RemoteCard` reads the kinds a phone draws, and the words stand in for
   any other.
 

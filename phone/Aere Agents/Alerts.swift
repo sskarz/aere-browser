@@ -253,7 +253,7 @@ extension Alerts: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let chat = PhoneAlert(in: notification.request.content.userInfo)?.alert.chat
         let answer = Answer<UNNotificationPresentationOptions> { completionHandler($0) }
-        Task { @MainActor in answer.give(chat != nil && BrowserModel.shared.isShowingAgents && AppModel.shared.isShowing(chat) ? [] : [.banner, .list]) }
+        Task { @MainActor in answer.give(chat != nil && AppModel.shared.isShowing(chat) ? [] : [.banner, .list]) }
     }
 }
 

@@ -37,7 +37,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "\(name) opens again when the connection is back."
         case .unreachable where hint == .localNetworkOff:
             title = "iOS doesn\u{2019}t let Aere find \(name)"
-            detail = "Turn Local Network on for Aere Browser: Settings, Apps, Aere Browser."
+            detail = "Turn Local Network on for Aere Agents: Settings, Apps, Aere Agents."
             help = .settings
         case .unreachable where hint == .maybeLoginOff:
             title = "Can\u{2019}t reach \(name)"
@@ -75,7 +75,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Update it there: Aere, Check for Updates."
         case .thisMacNeedsUpdate:
             title = "This app is too old for \(name)"
-            detail = "Update Aere Browser on this iPhone."
+            detail = "Update Aere Agents on this iPhone."
         case .sharingOff:
             title = "\(name) doesn\u{2019}t let other devices in"
             detail = "Turn it on there: Settings, Your Machines."
@@ -109,7 +109,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             detail = "Each one works for 10 minutes. Make a new one on your Mac."
         case .newer:
             title = "This app is too old for that Mac"
-            detail = "Update Aere Browser on this iPhone, then scan it again."
+            detail = "Update Aere Agents on this iPhone, then scan it again."
         }
     }
 }

@@ -117,7 +117,7 @@ private struct NeedRow: View {
     }
 }
 
-/// Messages that didn't arrive, a page handed over in the browser too: nobody would look for them in their chats.
+/// Messages that didn't arrive: nobody would look for them in their chats.
 private struct UndeliveredRows: View {
     let link: PhoneLink
     /// Its project is gone, so there is no page that could show it.

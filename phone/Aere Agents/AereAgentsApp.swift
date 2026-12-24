@@ -86,15 +86,6 @@ struct RootView: View {
             .fontDesign(.rounded)
             .tint(.signal)
         }
-        // A link an agent wrote opens in this app's browser. The way back is where it always is, and this page stays as it is.
-        .environment(\.openURL, OpenURLAction { url in
-            guard ["http", "https"].contains(url.scheme?.lowercased()) else { return .systemAction }
-            app.sheet = nil
-            BrowserModel.shared.isShowingAgents = false
-            if BrowserModel.shared.screen == .search { BrowserModel.shared.leaveSearch() }
-            BrowserModel.shared.open(url)
-            return .handled
-        })
     }
 }
 
