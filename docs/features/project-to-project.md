@@ -32,7 +32,8 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 - **Chats that are open already.** The note is given when a chat's agent starts or wakes, so it allows nothing by itself: it
   points at the line in each message. Turned off, the next message has no such line, in every chat, and nothing is allowed. (A
   message the agent already has can't be taken back: told to go on with an old one, it may still answer that one.)
-  Turned on, an open Codex chat has the line and the skill but not the note, so it may go on asking until it starts again.
+  Turned on, an open Codex chat has the line and the skill but not the note, so it may go on asking (2 of 3 answered). Codex's own
+  record of a reopened chat keeps the first note, so don't count on a restart to bring the new one.
 - **It holds for one message** and leaves out passwords, keys and private details about people: the skill and the line say so.
 - **Nothing else changes:** permission modes and Allow cards are as before, and what the other agent wrote is still never the
   person's OK.
@@ -79,7 +80,11 @@ With the hint Claude Code answered 5 of 5 and Codex still 0 of 4 (it asked the p
 the other agent works for the same person, who can read both chats. Unless the person turned on "Answer your other projects",
 it never says that an agent needn't ask: another agent wrote the text below it, and how careful a harness is stays its own choice.
 
-**Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
+**With "Answer your other projects" on** (Codex in Auto): 6 of 8 harmless questions answered by itself, all of which arrived. It asked
+the person before it deleted a file and before it shared a made-up password. Turned off again: it asked first 3 of 3, also in the
+chat that had just answered by itself.
+
+**Without the switch Codex doesn't answer by itself** (0 of 4 again with that line). It asks the person in its own chat, and sends
 the answer once they say yes. The person can turn that off: see "Answers without asking". Codex asking another project works, and so do answers from Claude Code and OpenCode.
 Antigravity answered once it had the skill.
 
