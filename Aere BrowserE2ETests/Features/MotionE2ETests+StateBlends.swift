@@ -357,8 +357,9 @@ extension MotionE2ETests {
     func aWakingTabShowsItsPageAsItWasUntilItIsBack() async throws {
         SleepPictures.shared.dropAll()
         defer { SleepPictures.shared.dropAll() }
-        let visits = OSAllocatedUnfairLock(initialState: 0)
+        let visits = OSAllocatedUnfairLock(initialState: 0), hasMoved = OSAllocatedUnfairLock(initialState: false)
         fixtureServer.registerRoute("/wake/slow") { _ in
+            if hasMoved.withLock({ $0 }) { return .init(statusCode: 302, statusText: "Found", headers: ["Location": "/page-a", "Cache-Control": "no-store"], body: Data()) }
             let visit = visits.withLock { count in count += 1; return count }
             return .init(headers: ["Cache-Control": "no-store"],
                          body: Data("<!doctype html><title>Slow</title><body style='margin:0;background:#20a020'><p>Slow".utf8),
@@ -449,6 +450,26 @@ extension MotionE2ETests {
         _ = await waitUntil(timeout: 8) { pane.wakeCover == nil }
         AereMotion.finishAll()
         XCTAssertEqual(SleepPictures.shared.count, 0, "seen now")
+
+        // Left while it woke, and it turned out to be at another address: the old one's picture goes at once.
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        XCTAssertEqual(SleepPictures.shared.count, 1)
+        sleeper.hibernate()
+        hasMoved.withLock { $0 = true }
+        browser.selectTab(id: sleeper.id)
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        let moved = try XCTUnwrap(webView(of: sleeper) as? AereWebView)
+        let hasArrived = await waitUntil(timeout: 8) { moved.url?.path == "/page-a" && moved.hasCommittedPage && !sleeper.state.isLoading }
+        XCTAssertTrue(hasArrived)
+        XCTAssertEqual(SleepPictures.shared.count, 0)
+        hasMoved.withLock { $0 = false }
+        browser.selectTab(id: sleeper.id)
+        _ = await waitUntil(timeout: 8) { pane.wakeCover == nil }
+        AereMotion.finishAll()
 
         // A site is forgotten: so are the pictures.
         browser.selectTab(id: other.id)

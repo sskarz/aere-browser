@@ -346,6 +346,8 @@ final class AgentPaneController {
 
     /// `startChat` is bringing back a saved chat (it has no rows yet, as an empty one).
     private var isOpeningSavedChat = false
+    /// A chat opens by itself after a wait (`openChatOnItsWay`) while the person types elsewhere: the keyboard stays there.
+    private var leavesKeyboard = false
 
     /// (Review) A saved thread was put in the panel before it had its own key: what was typed for it comes back now.
     func restoreDraft() {
@@ -1388,7 +1390,7 @@ final class AgentPaneController {
             isOpeningSavedChat = false
         } else if shows {
             select(chat)
-            view.map { browserWindowFocus($0.composer) }
+            if !leavesKeyboard { view.map { browserWindowFocus($0.composer) } }
         }
         ProjectSpaces.changed()
         // (2026-12-16) A saved chat reopened only to be read: no agent until a message goes to it.
@@ -3225,6 +3227,8 @@ final class AgentPaneController {
         let typed = view.flatMap { AgentPaneDrafts.draft($0.composer.string) }
         if typed != nil { fillBox(nil) }
         chatOnItsWay = nil
+        leavesKeyboard = !hasFocus && browser?.window?.firstResponder is NSView
+        defer { leavesKeyboard = false }
         recentPicked(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: "", target: .saved(saved)))
         if let typed {
             if let chat {

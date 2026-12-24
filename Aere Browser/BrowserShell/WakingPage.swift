@@ -56,7 +56,7 @@ final class SleepPictures {
         let hasRoom = AereAppController.shared.memoryPressure.level == .normal
         // A page that was never shown has no size or picture worth keeping. The one from before it slept last still stands for it.
         guard hasRoom, web.pageWasInWindow, web.bounds.width > 200, web.bounds.height > 100 else {
-            if !hasRoom || pictures[tab]?.url != url { drop(tab) }
+            if !hasRoom || !has(tab, at: url) { drop(tab) }
             return completion()
         }
         drop(tab)
@@ -98,6 +98,9 @@ final class SleepPictures {
               abs(size.width - picture.size.width) <= picture.size.width * Self.widthTolerance else { return nil }
         return picture
     }
+
+    /// The picture kept for `tab` is of the page at `url`.
+    func has(_ tab: UUID, at url: URL?) -> Bool { pictures[tab].map { $0.url == url } ?? false }
 
     func drop(_ tab: UUID) {
         turns[tab] = nil
