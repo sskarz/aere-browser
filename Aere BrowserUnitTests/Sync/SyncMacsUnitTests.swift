@@ -387,6 +387,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         c.center.patience = .zero
         guard case .problem(.failed(let why)) = await c.center.look() else { return XCTFail("offered half of what is there") }
         XCTAssertEqual(why, "Your MacBook Pro is still sending its things to iCloud")
+        a.transport.isOffline = false
         a.pin("late")
         rounds()
         assertAlikeOnce(a, b, tabs: 6)
@@ -401,7 +402,6 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         let (a, b) = try await twoAlike()
         _ = await b.center.look()
         try await sendHalf(a)
-        a.transport.isOffline = true
         try await b.center.turnOn()
         b.sync()
         XCTAssertEqual(b.center.macAhead, "MacBook Pro")
@@ -495,7 +495,8 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         assertAlikeOnce(a, b)
     }
 
-    /// Turned on, with some of its things in iCloud and some not.
+    /// Turned on, with some of its things in iCloud and some not. Then its connection is gone: it would go on by itself while the
+    /// test waits for something.
     private func sendHalf(_ mac: SyncMac) async throws {
         _ = await mac.center.look()
         try await mac.center.turnOn()
@@ -506,6 +507,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         // That it has the turn, the profile, two Spaces, the folder and one of the tabs.
         mac.transport.send(limit: 6)
         XCTAssertGreaterThan(mac.center.waitingCount, 0)
+        mac.transport.isOffline = true
     }
 
     /// Two Macs of one person who keeps them alike by hand.
