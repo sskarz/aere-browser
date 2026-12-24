@@ -73,14 +73,13 @@ final class RemoteDirectCenter {
         return isLooking || RemoteHost.shared.isSharing && RemoteHost.shared.devices.contains { $0.isDirect == true }
     }
 
-    /// Tests listen on no port unless one asks for it.
-    static var listensInTests = false
-    private var mayListen: Bool { Self.listensInTests || !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) }
+    /// Tests listen on no port and look at no real network: macOS would ask the person at that Mac about it, for each new build.
+    static var mayUseTheNetwork: Bool { !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting) }
 
     /// Called at launch, and whenever the page, the devices or the agents switch changed.
     func follow() {
         RemoteHost.shared.forgetUnconfirmed()
-        guard isWanted, mayListen else {
+        guard isWanted, Self.mayUseTheNetwork else {
             tryAgain?.cancel()
             tryAgain = nil
             guard listener != nil else { return }
@@ -295,7 +294,6 @@ final class RemoteDirectCenter {
         tryAgain = nil
         stopListening()
         tailscaleNames = []
-        Self.listensInTests = false
         Self.strangerTime = 20
         Self.idleTime = 20
         RemoteDialer.override = nil

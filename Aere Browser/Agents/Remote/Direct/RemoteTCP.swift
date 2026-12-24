@@ -107,6 +107,7 @@ final class RemoteDialer {
     /// `host`: its key, once it is known: then it proves that it is the one, before this Mac says anything of itself.
     static func line(to route: RemoteDirectRoute, sign: String?, host: String? = nil, bonjour: NWEndpoint? = nil) async -> Result<RemoteDirectLine, RemoteTrouble> {
         if let override { return await override(route, sign) }
+        guard RemoteDirectCenter.mayUseTheNetwork else { return .failure(.unreachable) }
         // Found anew on the network, whatever address it has today, then the addresses it had.
         var places: [NWEndpoint] = []
         if let bonjour { places.append(bonjour) } else if let sign { places.append(.service(name: sign, type: RemoteDirect.service, domain: "local.", interface: nil)) }
