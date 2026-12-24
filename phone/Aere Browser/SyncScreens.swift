@@ -27,7 +27,7 @@ struct SyncSection: View {
                 if sync.needsNewerAere { Text("Some things in iCloud need a newer Aere. Update this app to see them.") }
                 Button("Turn Off on This iPhone", role: .destructive) { isTurningOff = true }.disabled(isLeaving)
                     .background {
-                        Color.clear.confirmationDialog("Turn sync off on this iPhone?", isPresented: $isTurningOff, titleVisibility: .visible) {
+                        Color.clear.alert("Turn sync off on this iPhone?", isPresented: $isTurningOff) {
                             Button("Turn Off") {
                                 isLeaving = true
                                 Task {
@@ -35,6 +35,7 @@ struct SyncSection: View {
                                     isLeaving = false
                                 }
                             }
+                            Button("Cancel", role: .cancel) {}
                         } message: { Text("Everything here stays, and so does everything on your Macs.") }
                         .inkButtons()
                     }
