@@ -155,6 +155,7 @@ final class ProjectSectionView: FlippedView {
         guard moves, moving != nil || (model.side == .tabs && !answers && model.attention != nil) else { return }
         layout(width: bounds.width)
         if let moving { motion = moving.settle(places) }
+        if rebuildsRows { places.forEach { ($0.view as? AgentsSideRowView)?.lookForPointer() } }
         if !answers, !answerCard.isHidden, let run = InkSettle(in: self) {
             run.arrive(answerCard, from: CGVector(dx: 0, dy: -InkSettle.T.rise))
             run.start()
