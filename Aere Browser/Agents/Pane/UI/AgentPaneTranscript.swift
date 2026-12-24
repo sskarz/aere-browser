@@ -843,12 +843,11 @@ enum AgentPaneDiffText {
         let addColor = NSColor(name: nil) { AereTheme.Swatch.isDark($0) ? addedDark : added }
         var lines: [(String, NSColor)] = []
         let newLines = diff.newText.components(separatedBy: "\n")
-        let looksUnified = diff.oldText == nil && newLines.contains { $0.hasPrefix("@@") || $0.hasPrefix("+++") || $0.hasPrefix("---") }
-        if looksUnified {
-            for line in newLines where !line.hasPrefix("+++") && !line.hasPrefix("---") {
+        if diff.isPatch {
+            for line in newLines {
                 if line.hasPrefix("+") { lines.append((line, addColor)) }
                 else if line.hasPrefix("-") { lines.append((line, AereTheme.Swatch.accent.nsColor)) }
-                else if line.hasPrefix("@@") { lines.append((line, AereTheme.Swatch.inkSecondary.nsColor)) }
+                else if !line.isEmpty, !line.hasPrefix(" ") { lines.append((line, AereTheme.Swatch.inkSecondary.nsColor)) }
                 else { lines.append((" " + line.dropFirst(), AereTheme.Swatch.inkSecondary.nsColor)) }
             }
         } else {

@@ -61,7 +61,7 @@ final class FakeMac: @unchecked Sendable {
             lines.append(line)
             if !kept.reachable { line.end(.unreachable) }
             else if !kept.keys.contains(RemoteSSHKey(secret: key)!.publicLine) { line.end(.keyRefused) }
-            else { line.say(.opened) }
+            else { line.say(.opened(binding: nil)) }
             return line
         }
     }

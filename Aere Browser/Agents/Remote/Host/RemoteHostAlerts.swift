@@ -30,7 +30,7 @@ struct RemoteAlertProblem: Error, Equatable { var words: String }
 @MainActor
 final class RemoteHostAlerts {
     static let shared = RemoteHostAlerts()
-    static let notPossible = "Aere on that Mac can\u{2019}t send alerts yet. A later version will."
+    static let notPossible = "Alerts travel through your own iCloud, and this version of Aere on that Mac can\u{2019}t use it yet. A later one will."
 
     /// Nil: this Aere can't send any.
     var carrier: (any RemoteAlertCarrier)? = AgentCredentials.isRealApp && RemoteAlertCloud.isAvailable ? RemoteAlertCloud() : nil

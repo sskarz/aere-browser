@@ -28,4 +28,26 @@ final class PhoneDemoTests: XCTestCase {
         link.send("Hello", project: need.project.id, chat: lead)
         await wait("there") { link.outgoing.isEmpty && link.chats[lead]?.entries.contains { $0.text == "Hello" } == true }
     }
+
+    /// The first message to a project goes to its own coordinator, which it has from then on. What is stopped doesn't go on asking.
+    @MainActor func testEveryProjectHasItsOwnChat() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        macs.wake()
+        await wait("needs") { macs.needs.count == 2 }
+        let server = try XCTUnwrap(link.projects.first { $0.coordinator == nil })
+        link.send("Is the backup done?", project: server.id, chat: nil)
+        await wait("a coordinator") { link.project(server.id)?.coordinator != nil }
+        let lead = try XCTUnwrap(link.project(server.id)?.coordinator?.id)
+        link.watch(lead)
+        await wait("there") { link.chats[lead]?.entries.contains { $0.text == "Is the backup done?" } == true && link.outgoing(project: server.id, chat: lead).isEmpty }
+
+        let need = try XCTUnwrap(macs.needs.first { $0.thread.label == "t4" })
+        let problem = await link.press { .stop(id: $0, chat: need.thread.id) }
+        XCTAssertNil(problem)
+        await wait("over") { macs.needs.count == 1 && link.thread(need.thread.id)?.group == "idle" }
+    }
 }

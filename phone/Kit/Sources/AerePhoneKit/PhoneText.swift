@@ -57,6 +57,26 @@ public enum PhoneText {
         return RemoteNames.oneLine(text ?? "Used a tool")
     }
 
+    /// What the person has to do at the Mac, where nothing here can answer it: its browser waits for a site, or a folder brings tools
+    /// of its own. Nil: nothing, or it is a question with a page.
+    public static func waitsAtTheMac(_ state: RemoteChatState) -> String? {
+        guard state.status == "needsYou", state.ask == nil else { return nil }
+        let what = state.line.split(separator: "\u{00B7}", maxSplits: 1).dropFirst().first?.trimmingCharacters(in: .whitespaces) ?? ""
+        return what.isEmpty ? "Its browser asks about a site, a download or a sign-in." : what
+    }
+
+    /// A turn runs there, or waits for its place: there is something to stop. Not for work left in the background, nor for a question
+    /// after the turn.
+    public static func canStop(_ state: RemoteChatState) -> Bool { state.turnSeconds != nil || state.status == "waiting" }
+
+    /// The end of what a step printed, where it says how it went.
+    public static func output(_ tool: RemoteTool, lines most: Int = 12) -> String? {
+        let text = (tool.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let lines = text.split(omittingEmptySubsequences: false) { $0.isNewline }
+        return (lines.count > most ? "\u{2026}\n" : "") + lines.suffix(most).joined(separator: "\n")
+    }
+
     /// "4 steps", "Thought for 12 s, 4 steps": an activity that is over, when the Mac sent no words for it.
     public static func activity(_ entry: RemoteEntry) -> String {
         guard let activity = entry.activity else { return entry.text }
@@ -80,22 +100,64 @@ public struct PhoneDiffLine: Equatable, Sendable {
     public var kind: Kind
     public var text: String
 
+    public static func lines(_ change: RemoteTool.Change) -> [PhoneDiffLine] {
+        change.isPatch == true ? patch(change.new) : lines(old: change.old, new: change.new)
+    }
+
     /// All that went and all that came, with a little of what is around it. Long unchanged parts are left out.
     public static func lines(old: String?, new: String, around: Int = 2) -> [PhoneDiffLine] {
-        func split(_ text: String) -> [Substring] { text.isEmpty ? [] : text.split(separator: "\n", omittingEmptySubsequences: false) }
         let before = split(old ?? ""), after = split(new)
+        // Byte by byte: Swift takes an \u{E9} and an e with an accent behind it for the same.
+        func isSame(_ a: Line, _ b: Line) -> Bool { a.text.utf8.elementsEqual(b.text.utf8) }
         var start = 0
-        while start < min(before.count, after.count), before[start] == after[start] { start += 1 }
+        while start < min(before.count, after.count), isSame(before[start], after[start]) { start += 1 }
         var end = 0
-        while end < min(before.count, after.count) - start, before[before.count - 1 - end] == after[after.count - 1 - end] { end += 1 }
+        while end < min(before.count, after.count) - start, isSame(before[before.count - 1 - end], after[after.count - 1 - end]) { end += 1 }
         var lines: [PhoneDiffLine] = []
-        func add(_ kind: Kind, _ texts: some Sequence<Substring>) { lines += texts.map { PhoneDiffLine(kind: kind, text: String($0)) } }
+        func add(_ kind: Kind, _ some: some Sequence<Line>) { lines += some.map { PhoneDiffLine(kind: kind, text: String($0.text)) } }
+        let removed = before[start..<before.count - end], added = after[start..<after.count - end]
         if start > around { lines.append(.init(kind: .skipped, text: "\u{2026}")) }
         add(.same, before[max(0, start - around)..<start])
-        add(.removed, before[start..<before.count - end])
-        add(.added, after[start..<after.count - end])
+        add(.removed, removed)
+        add(.added, added)
         add(.same, after[(after.count - end)..<min(after.count, after.count - end + around)])
         if end > around { lines.append(.init(kind: .skipped, text: "\u{2026}")) }
+        // Nothing of it shows in the lines above.
+        if old != nil {
+            let ends = Set(removed.compactMap(\.end)), newEnds = Set(added.compactMap(\.end))
+            func differs(_ a: Line, _ b: Line) -> Bool { a.end != nil && b.end != nil && a.end != b.end }
+            let differ = zip(before.prefix(start), after.prefix(start)).contains(where: differs) || zip(before.suffix(end), after.suffix(end)).contains(where: differs)
+            if differ || (!ends.isEmpty && !newEnds.isEmpty && ends != newEnds) { lines.append(.init(kind: .skipped, text: "Line ends change (Windows or Mac)")) }
+        }
         return lines
+    }
+
+    /// `end`: nil after the last line, which has none.
+    private typealias Line = (text: Substring, end: Character?)
+
+    /// Windows' "\r\n" is one character of its own.
+    private static func split(_ text: String) -> [Line] {
+        guard !text.isEmpty else { return [] }
+        var lines: [Line] = [], rest = text[...]
+        while let at = rest.firstIndex(where: { $0 == "\n" || $0 == "\r\n" }) {
+            lines.append((rest[..<at], rest[at]))
+            rest = rest[rest.index(after: at)...]
+        }
+        return lines + [(rest, nil)]
+    }
+
+    /// A patch as `diff -u` writes it: a sign before each line. Every line stands there, and one without a sign as it came.
+    public static func patch(_ text: String) -> [PhoneDiffLine] {
+        var all = split(text)
+        while all.last?.text.isEmpty == true { all.removeLast() }
+        return all.map { line in
+            switch line.text.first {
+            case "+": PhoneDiffLine(kind: .added, text: String(line.text.dropFirst()))
+            case "-": PhoneDiffLine(kind: .removed, text: String(line.text.dropFirst()))
+            case " ": PhoneDiffLine(kind: .same, text: String(line.text.dropFirst()))
+            case nil: PhoneDiffLine(kind: .same, text: "")
+            default: PhoneDiffLine(kind: .skipped, text: String(line.text))
+            }
+        }
     }
 }

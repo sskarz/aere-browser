@@ -30,6 +30,10 @@ import NIOPosix
 public enum PhoneSSHEnd: Equatable, Sendable {
     /// Nothing answers at any address, or only other machines do.
     case unreachable
+    /// The same, but at one address a machine answers that takes no SSH. It may be that Mac, with Remote Login off.
+    case maybeRefused
+    /// iOS keeps this app from the network the phone is in: the person said no to its question about the local network, or hasn't answered.
+    case localNetworkOff
     /// It answers, but nothing takes SSH there: Remote Login is off.
     case refused
     /// The machine at its only address isn't that Mac: its host key isn't the one from the setup link.
@@ -39,13 +43,18 @@ public enum PhoneSSHEnd: Equatable, Sendable {
     /// `aere attach` ended by itself. `said`: what it wrote to its error output.
     case exited(Int, said: String)
     case lost
+    /// A direct line, which knows the reason.
+    case other(RemoteTrouble)
 }
 
 public enum PhonePipeEvent: Equatable, Sendable {
     /// That Mac let this phone in, and `aere attach` starts.
-    case opened
+    /// `binding`: of a direct line, which the handshake has to name (`RemoteSecureLine.binding`). Nil over SSH.
+    case opened(binding: String?)
     /// Without its newline.
     case line(Data)
+    /// Part of a long line came.
+    case more
     /// The last one. Not after `close()`.
     case ended(PhoneSSHEnd)
 }
@@ -79,7 +88,15 @@ public protocol PhonePipe: AnyObject, Sendable {
 public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
     #if canImport(Network)
     private static let group = NIOTSEventLoopGroup(loopCount: 1, defaultQoS: .userInitiated)
-    private static func bootstrap(_ loop: EventLoop) -> NIOTSConnectionBootstrap { NIOTSConnectionBootstrap(group: loop) }
+    private static func bootstrap(_ loop: EventLoop) -> NIOTSConnectionBootstrap {
+        // A line that died without a word is noticed, also while that Mac waits for its person and nothing is said.
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 10
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 3
+        return NIOTSConnectionBootstrap(group: loop).tcpOptions(tcp)
+    }
     #else
     private static let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     private static func bootstrap(_ loop: EventLoop) -> ClientBootstrap {
@@ -102,6 +119,8 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
     private var waiting: [Data] = []
     private var isOver = false
     private var reason: PhoneSSHEnd?
+    /// Addresses iOS doesn't let this app look for.
+    fileprivate var forbidden: Set<Int> = []
     fileprivate var said = ""
 
     /// Starts at once. `seconds`: how long that Mac has to answer and let this phone in.
@@ -117,7 +136,7 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
             for (number, address) in route.addresses.enumerated() {
                 self.connect(number, to: address, port: route.port, user: route.user, key: secret, hostKey: hostKey, seconds: seconds)
             }
-            self.loop.scheduleTask(in: .seconds(seconds + 3)) { if self.session == nil { self.end(self.chosen == nil ? .unreachable : .lost) } }
+            self.loop.scheduleTask(in: .seconds(seconds + 3)) { if self.session == nil { self.end(self.chosen == nil ? self.summary : .lost) } }
         }
     }
 
@@ -163,8 +182,14 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
         guard !isOver, chosen == nil, trying.removeValue(forKey: number) != nil else { return }
         failures.append(why)
         guard trying.isEmpty else { return }
+        end(summary)
+    }
+
+    private var summary: PhoneSSHEnd {
+        if !forbidden.isEmpty { return .localNetworkOff }
         // Another machine that answers at one address says nothing when that Mac may be at another, out of reach.
-        end(failures.contains(.unreachable) ? .unreachable : failures.contains(.hostKeyChanged) ? .hostKeyChanged : .refused)
+        if failures.contains(.unreachable) || !trying.isEmpty { return failures.contains(.refused) ? .maybeRefused : .unreachable }
+        return failures.contains(.hostKeyChanged) ? .hostKeyChanged : .refused
     }
 
     private func closed(_ number: Int) {
@@ -208,7 +233,7 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
         made.futureResult.whenComplete { result in
             guard case .success(let child) = result, !self.isOver else { return self.end(.lost) }
             self.session = child
-            self.say.yield(.opened)
+            self.say.yield(.opened(binding: nil))
             for line in self.waiting { self.write(line, to: child) }
             self.waiting = []
         }
@@ -231,6 +256,7 @@ public final class PhoneSSHPipe: PhonePipe, @unchecked Sendable {
     public func close() { loop.execute { self.finish() } }
 
     fileprivate func take(_ line: Data) { if !isOver { say.yield(.line(line)) } }
+    fileprivate func tookPart() { if !isOver { say.yield(.more) } }
 
     /// What ends it is known before the connection closes.
     fileprivate func note(_ why: PhoneSSHEnd) { reason = reason ?? why }
@@ -323,6 +349,7 @@ private final class Lines: ChannelInboundHandler {
         }
         guard !isTooLong else { return }
         rest.append(contentsOf: bytes)
+        if !bytes.isEmpty { pipe.tookPart() }
         // A line that never ends isn't kept: only that it was too long.
         if rest.count > RemoteWire.maxLineBytes { rest = Data(); isTooLong = true }
     }
@@ -357,9 +384,16 @@ private final class Refusals: ChannelInboundHandler {
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
-        if let wait = event as? NIOTSNetworkEvents.WaitingForConnectivity, case .posix(.ECONNREFUSED) = wait.transientError {
-            pipe.failed(number, .refused)
-            context.close(promise: nil)
+        if let wait = event as? NIOTSNetworkEvents.WaitingForConnectivity {
+            if case .posix(.ECONNREFUSED) = wait.transientError {
+                pipe.failed(number, .refused)
+                context.close(promise: nil)
+            } else if (try? context.channel.syncOptions?.getOption(NIOTSChannelOptions.currentPath))?.unsatisfiedReason == .localNetworkDenied {
+                // So it is while the question is on screen too. The address goes on being tried: the person may press Allow.
+                pipe.forbidden.insert(number)
+            } else {
+                pipe.forbidden.remove(number)
+            }
         }
         context.fireUserInboundEventTriggered(event)
     }
