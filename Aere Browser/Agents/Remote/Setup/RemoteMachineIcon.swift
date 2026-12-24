@@ -87,7 +87,8 @@ final class RemoteMachineIconView: NSView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         RemoteMachinePicture.draw(kind, in: bounds, ctx, dark: dark)
         guard isOn else { return }
-        let dot = CGPath(ellipseIn: CGRect(x: bounds.maxX - 10.5, y: bounds.maxY - 10.5, width: 9, height: 9), transform: nil)
+        let side: CGFloat = bounds.width < 30 ? 7 : 9
+        let dot = CGPath(ellipseIn: CGRect(x: bounds.maxX - side - 1, y: bounds.maxY - side - 1, width: side, height: side), transform: nil)
         ScribbleFlat.fill(ctx, dot, .settingsTileMoss, dark: dark)
         ScribbleFlat.stroke(ctx, dot, .settingsCard, width: 1.6, dark: dark)
     }

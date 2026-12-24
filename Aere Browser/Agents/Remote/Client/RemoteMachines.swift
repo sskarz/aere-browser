@@ -137,7 +137,8 @@ final class RemoteMachines {
     func remove(_ id: UUID) {
         guard let machine = machine(id) else { return }
         if machine.direct != nil, let host = machine.host {
-            links[id]?.forgetThisMac {}
+            // Its line stays until that Mac heard it.
+            links.removeValue(forKey: id)?.forgetThisMac {}
             RemoteHost.shared.remove(host)
         }
         forget(machine)

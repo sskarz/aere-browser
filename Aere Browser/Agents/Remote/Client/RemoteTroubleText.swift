@@ -147,6 +147,27 @@ struct RemoteTroubleText: Equatable {
         }
     }
 
+    /// Beside a machine's name, where there is room for a word or two.
+    @MainActor static func short(_ trouble: RemoteTrouble, machine: RemoteMachine) -> String {
+        switch trouble {
+        case .unreachable, .unknownName:
+            guard let route = machine.direct else { return "not reachable" }
+            return switch RemoteWhere.why(route, own: RemoteMac.localAddresses(), hasTailscale: RemoteMac.isOnTailscale) {
+            case .asleep: "asleep"
+            case .elsewhere: "other network"
+            case .tailscaleOff: "Tailscale is off"
+            }
+        case .lost: return "connecting again\u{2026}"
+        case .nothingAnswers, .aereNotOpen: return "Aere is closed"
+        case .hostNeedsUpdate: return "needs a newer Aere"
+        case .thisMacNeedsUpdate: return "update Aere here"
+        case .agentsOff: return "agents are off"
+        case .offline: return "you\u{2019}re offline"
+        case .removed, .notLooking, .sharingOff, .keyRefused: return "connect again"
+        default: return "needs a look"
+        }
+    }
+
     /// For a Mac that is connected directly. Nil: the same words as for the others. `isPairing`: it is being connected now.
     private static func direct(_ trouble: RemoteTrouble, machine: RemoteMachine, route: RemoteDirectRoute, isPairing: Bool) -> (String, String, Help?)? {
         let name = machine.name

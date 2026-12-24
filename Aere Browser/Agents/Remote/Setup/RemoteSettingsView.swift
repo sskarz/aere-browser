@@ -511,7 +511,7 @@ enum RemoteSettings {
                 name: machine.name, in: window) { RemoteMachines.shared.rename(machine.id, to: $0) }
     }
 
-    static func askName(_ title: String, note: String, name: String, in window: NSWindow?, done: @escaping (String) -> Void) {
+    static func askName(_ title: String, note: String, name: String, button: String = "Rename", in window: NSWindow?, done: @escaping (String) -> Void) {
         if let testName { return done(testName) }
         guard let window else { return }
         let alert = NSAlert()
@@ -521,7 +521,7 @@ enum RemoteSettings {
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         field.setAccessibilityIdentifier("aere.machine.rename.field")
         alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { response in

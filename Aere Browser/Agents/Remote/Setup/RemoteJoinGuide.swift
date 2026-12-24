@@ -434,7 +434,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
                 guard let browser = app.currentBrowser.flatMap({ $0.isIncognito ? nil : $0 }) ?? app.openBrowserWindow() else { return }
                 // The guide was over Settings, say: under that the question would go unseen.
                 if !AereLaunchOptions.current.isUITesting { browser.window?.makeKeyAndOrderFront(nil) }
-                browser.newRemoteProject(on: id)
+                browser.newProject(on: id)
             }
         }
     }

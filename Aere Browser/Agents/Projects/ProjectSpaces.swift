@@ -452,8 +452,11 @@ enum ProjectSpaces {
         }
         model.archivedCount = AereProjects.list(profileID: space.profileID, archived: true).count
         model.machines = browser.remoteMachineRows(in: space)
-        if !model.machines.isEmpty { model.thisMac = RemoteMac.name }
-        waiting += model.machines.flatMap(\.projects).reduce(0) { $0 + $1.needsYou }
+        if !model.machines.isEmpty {
+            model.thisMac = RemoteMac.name
+            model.thisMacKind = RemoteMac.kind
+        }
+        waiting += model.machines.flatMap(\.projects).reduce(0) { $0 + $1.needsYou } + model.machines.flatMap(\.chats).filter(\.needsYou).count
         if let open {
             model.inboxCount = (inboxes[open.id] ?? ProjectSpaces.attention(in: open.id)).count
             model.isMuted = isMuted(open.id)
@@ -691,9 +694,22 @@ struct ProjectSectionModel: Equatable {
         var name: String
         var isOn: Bool
         var status: String
+        var kind: RemoteMachineKind = .mac
         var projects: [ProjectRow]
-        /// (Linux host) Projects there are made from here.
-        var makesProjects = false
+        /// Its chats outside projects.
+        var chats: [MachineChat] = []
+        /// Something new can be asked for there: it has a +.
+        var hasPlus = false
+    }
+
+    struct MachineChat: Equatable {
+        var id: UUID
+        var title: String
+        /// The agent's raw kind.
+        var agent: String
+        var at: Date?
+        var needsYou: Bool
+        var isOpen: Bool
     }
 
     /// (PR 3) A chat that belongs to no project: one open in a window, or a recent one that can be reopened.
@@ -749,6 +765,7 @@ struct ProjectSectionModel: Equatable {
     var machines: [MachineGroup] = []
     /// This Mac's name, for its own projects' heading beside those.
     var thisMac = ""
+    var thisMacKind: RemoteMachineKind = .mac
     var chats: [ChatRow] = []
     var finished: [Finished] = []
     /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side; its only number).

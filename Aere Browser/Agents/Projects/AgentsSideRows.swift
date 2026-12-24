@@ -16,6 +16,8 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         case plus
         case icon(ProjectIcon)
         case agent(AgentPaneAgentKind)
+        /// (Your Machines) By its raw kind: another machine may have one this Aere doesn't know.
+        case logo(String)
         case archive
     }
 
@@ -183,8 +185,9 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
             ctx.setLineWidth(AereTheme.line)
             ctx.setLineCap(.round)
             ctx.strokePath()
-        case .agent(let kind):
-            if let logo = AgentBrandLogo.forAgent(kind.rawValue) {
+        case .agent, .logo:
+            let kind = switch leading { case .agent(let kind): kind.rawValue; case .logo(let kind): kind; default: "" }
+            if let logo = AgentBrandLogo.forAgent(kind) {
                 ctx.saveGState()
                 if faded { ctx.setAlpha(0.55) }
                 logo.draw(in: mark, ctx: ctx, dark: dark)
