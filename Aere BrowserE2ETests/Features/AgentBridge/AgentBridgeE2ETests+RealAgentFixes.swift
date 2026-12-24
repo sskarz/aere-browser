@@ -33,7 +33,7 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(navigate.isToolError, navigate.resultText)
         // (2026-12-24) 30 closed shelves are a short page, shown whole: with 120 empty ones more the list folds.
         let shelves = try await realAgentTab()
-        _ = try await pageValue(shelves, "document.body.insertAdjacentHTML('beforeend', '<details><summary>Spare shelf</summary></details>'.repeat(120))")
+        _ = try await pageValue(shelves, "document.body.insertAdjacentHTML('beforeend', '<details><summary>Spare shelf</summary></details>'.repeat(120)); 0")
 
         // Interactive read: every shown shelf is a collapsed disclosure button with a ref; the fold counts the rest.
         let interactive = try required(await client.call("read", ["mode": "interactive", "inline": true]))

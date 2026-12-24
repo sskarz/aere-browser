@@ -467,7 +467,7 @@ const NAME_CAP = 150;
 const VALUE_CAP = 120, EDITOR_CAP = 400, FULL_VALUE_CAP = 2000, FIELD_CAP = 20000;
 const FIND_CAP = 40;
 const WHOLE_PAGE = 8000;     // a page this short (characters) isn't cut anywhere
-const UNFOLD_MOST = 100;     // folded items a short page is rendered once more for
+const UNFOLD_MOST = 100, UNFOLD_NODES = 2000;  // folded items, and what is in them, that a short page is rendered once more for
 
 const LETTERS = {
   button: 'b', link: 'a', textbox: 't', searchbox: 't', checkbox: 'c', switch: 'c', radio: 'r', combobox: 's',
@@ -877,16 +877,22 @@ function sizeOf(lines, uncut) {
 }
 
 // (2026-12-24) The same for folded lists: a calendar page of 800 characters said "23 items, showing 8", and seeing the rest cost
-// another read. `render` makes the lines (twice at most, from one tree).
+// another read. `render` makes the lines from a new tree each time (rendering changes it). A list never takes the room that lets a
+// text be shown whole: a mail beside 60 folders is what was opened.
 function unfoldedWhenShort(render, ctx) {
+  ctx.hiddenNodes = 0;
   const lines = render(), hidden = lines.reduce((n, l) => n + (l.fold || 0), 0);
-  if (!hidden || hidden > UNFOLD_MOST || sizeOf(lines) > WHOLE_PAGE) return lines;
+  if (!hidden || hidden > UNFOLD_MOST || ctx.hiddenNodes > UNFOLD_NODES || sizeOf(lines) > WHOLE_PAGE) return lines;
   const frames = ctx.frames;
   Object.assign(ctx, { fold: false, frames: [] });
   const whole = render();
-  if (sizeOf(whole) <= WHOLE_PAGE) return whole;
+  if (whole.length && sizeOf(whole, sizeOf(lines, true) <= WHOLE_PAGE) <= WHOLE_PAGE) return whole;
   Object.assign(ctx, { fold: true, frames });
   return lines;
+}
+function countNodes(node, ctx) {
+  if (++ctx.hiddenNodes > UNFOLD_NODES) return;
+  for (const child of node.children) if (typeof child !== 'string') countNodes(child, ctx);
 }
 
 function isControlNamed(child, text) {
@@ -915,7 +921,7 @@ function renderChildren(node, depth, out, ctx, noFold, skipText) {
       total++;
       // (#1557) The item the last action touched stays shown past the fold: opening shelf 19 of 30 used to change
       // nothing the agent could see (no diff, the same 8 shelves on the next read).
-      if (shown >= FOLD_SHOW && !(ctx.touched && typeof child !== 'string' && child.el && child.el.contains(ctx.touched))) continue;
+      if (shown >= FOLD_SHOW && !(ctx.touched && typeof child !== 'string' && child.el && child.el.contains(ctx.touched))) { countNodes(child, ctx); continue; }
       shown++;
     }
     renderNode(child, depth, out, ctx);
@@ -1254,6 +1260,7 @@ function makeContext(options) {
     inClickable: false,
     inRow: false,
     fieldMemo: new WeakMap(),
+    hiddenNodes: 0,  // what folds left out so far (counted up to UNFOLD_NODES)
     touched: (() => { const el = lastTouched && lastTouched.deref(); return el && el.isConnected ? el : null; })(),
   };
 }
@@ -1274,7 +1281,8 @@ function treeFor(root, ctx) {
   return generateAriaTree(root, !!ctx && ctx.plain);
 }
 
-function renderRoot(root, ctx, topFold, tree = treeFor(root, ctx)) {
+function renderRoot(root, ctx, topFold) {
+  const tree = treeFor(root, ctx);
   const lines = [];
   const top = tree.root;
   // The root fragment's own children (the element itself is the first and only child unless it was unwrapped).
@@ -1363,8 +1371,7 @@ function snapshot(options) {
     }
     if (el.localName === 'select') ctx.wholeLists = true;
     ctx.only = el;
-    const tree = treeFor(el, ctx);
-    lines = unfoldedWhenShort(() => renderRoot(el, ctx, false, tree), ctx);
+    lines = unfoldedWhenShort(() => renderRoot(el, ctx, false), ctx);
   } else {
     const modal = openModal(doc);
     const root = modal || D.body(doc) || D.documentElement(doc);
@@ -1374,9 +1381,8 @@ function snapshot(options) {
       const mains = Array.from(D.qsa(doc, 'main, [role="main"]')).filter(e => isElementVisible(e) && !isElementHiddenForAria(e));
       if (mains.some(e => normalizeWhiteSpace(e.innerText || '').length >= MAIN_ENOUGH)) ctx.leftOut = [];
     }
-    const tree = treeFor(root, ctx);
-    lines = unfoldedWhenShort(modal ? () => { const out = []; for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; }
-                                    : () => renderRoot(root, ctx, true, tree), ctx);
+    lines = unfoldedWhenShort(modal ? () => { const out = []; for (const c of treeFor(modal, ctx).root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; }
+                                    : () => renderRoot(root, ctx, true), ctx);
   }
   uncutWhenShort(lines, ctx);
   if (ctx.plain) {
@@ -1516,13 +1522,14 @@ function cellWords(node, ctx) {
   } finally { ctx.valueOnly = false; }
 }
 
-// (2026-12-24) A grid of buttons (a seat map, a month) shows a letter, a mark or a day in each cell, and what it is only in the
-// button's name: "×" is "Seat 7C, aisle, occupied". Such cells say that name; a table with a few buttons in it stays as it looks.
-function onlyControl(node) {
+// (2026-12-24) A seat map shows a letter or a mark in each cell, and what it is only in the button's name: "×" is
+// "Seat 7C, aisle, occupied". Such cells say both. Only in a table that is mostly such buttons, and never where a number is shown.
+function buttonName(node) {
   const inside = node.children.filter(c => typeof c !== 'string' || normalizeWhiteSpace(c));
-  if (inside.length !== 1 || typeof inside[0] === 'string') return node;  // the cell itself can have a name
-  const child = inside[0];
-  return child.role === 'button' || child.role === 'link' ? child : child.role === 'generic' || CELL_ROLES.has(child.role) ? onlyControl(child) : node;
+  const child = inside.length === 1 && typeof inside[0] !== 'string' ? inside[0] : null;
+  if (child && child.role === 'button') return child.name;
+  if (child && (child.role === 'generic' || CELL_ROLES.has(child.role))) return buttonName(child);
+  return node.role === 'gridcell' && node.el.hasAttribute('aria-label') ? node.name : '';
 }
 function nameCells(grid, ctx) {
   const named = [];
@@ -1530,12 +1537,12 @@ function nameCells(grid, ctx) {
   for (const row of grid) for (const cell of row.cells) {
     cell.words = cell.node ? cellWords(cell.node, ctx) : '';
     if (!cell.node || cell.head) continue;
-    const name = cleanLine(normalizeWhiteSpace(onlyControl(cell.node).name || ''));
+    const name = cleanLine(normalizeWhiteSpace(buttonName(cell.node) || ''));
     if (cell.words || name) filled++;
-    if (cell.words.length <= 3 && name.length > 3) named.push({ cell, name });
+    if (cell.words.length <= 3 && !/\d/.test(cell.words) && name.length > 3) named.push({ cell, name });
   }
   if (named.length * 2 <= filled) return;
-  for (const { cell, name } of named) cell.words = !cell.words || name.toLowerCase().includes(cell.words.toLowerCase()) ? name : cell.words + ' (' + name + ')';
+  for (const { cell, name } of named) cell.words = cell.words ? cell.words + ' (' + name + ')' : name;
 }
 
 // `above`: column names from a header that is a table of its own (it stays in sight while the rows scroll).
@@ -2419,8 +2426,7 @@ function rect(ref) {
 function boxes() {
   const ctx = makeContext({ mode: 'interactive' });
   const root = openModal(document) || D.body(document);
-  const tree = root && treeFor(root, ctx);
-  const lines = root ? unfoldedWhenShort(() => renderRoot(root, ctx, true, tree), ctx) : [];  // the controls a read shows
+  const lines = root ? unfoldedWhenShort(() => renderRoot(root, ctx, true), ctx) : [];  // the controls a read shows
   const out = [];
   const vw = window.innerWidth, vh = window.innerHeight;
   const seen = new Set();

@@ -706,13 +706,35 @@ extension AgentDriverE2ETests {
         }
     }
 
+    /// (2026-12-24) What a text shown whole needs comes first, and a page that is written twice loses nothing.
+    func testAListDoesNotCutTheTextBesideIt() async throws {
+        let folders = (1...60).map { "<li><a href=\"/f/\($0)\">Folder \($0).</a></li>" }.joined()
+        let mail = "<main><h1>Trip</h1><p>\(String(repeating: "word ", count: 1_350))END-OF-MAIL</p></main>"
+        fixtureServer.registerRoute("/agent/reach-mail") { _ in
+            .html("<!doctype html><html><head><title>Mail</title></head><body><nav><ul>\(folders)</ul></nav>\(mail)</body></html>")
+        }
+        let mailTab = try await openAgentTab(path: "/agent/reach-mail", title: "Mail")
+        let read = try await overview(mailTab)
+        XCTAssertTrue(read.contains("END-OF-MAIL") && read.contains("60 items, showing 8"), String(read.prefix(600)))
+
+        let cards = (1...20).map { "<li><a href=\"/c/\($0)\">Card \($0).</a></li>" }.joined()
+        fixtureServer.registerRoute("/agent/reach-board") { _ in
+            .html("""
+            <!doctype html><html><head><title>Board</title></head><body><section aria-label="In progress 3">
+            <div draggable="true"><p>In progress</p><p>3</p></div><ul>\(cards)</ul></section></body></html>
+            """)
+        }
+        let board = try await overview(try await openAgentTab(path: "/agent/reach-board", title: "Board"))
+        XCTAssertTrue(board.contains("Card 20.") && board.contains("item \"In progress 3\" draggable"), board)
+    }
+
     /// (2026-12-24) A grid of buttons (a seat map) says what each is; in other tables a cell stays what it shows.
     func testRowsNameTheButtonsOfAGrid() async throws {
         func seat(_ row: Int, _ letter: String, _ taken: Bool) -> String {
-            "<td><button aria-label=\"Seat \(row)\(letter), \(taken ? "occupied" : "available")\">\(taken ? "×" : letter)</button></td>"
+            "<td><button aria-label=\"Seat \(row)\(letter), exit row\(taken ? ", occupied" : "")\">\(taken ? "X" : letter)</button></td>"
         }
         let seats = (1...3).map { "<tr><th scope=\"row\">\($0)</th>\(seat($0, "A", $0 == 2))\(seat($0, "B", false))</tr>" }.joined()
-        let orders = (1...3).map { "<tr><td><a href=\"/o/\($0)\" aria-label=\"Open order \($0)\">\($0)</a></td><td>\($0 * 2)</td><td>Paid</td></tr>" }.joined()
+        let orders = (1...3).map { "<tr><td><a href=\"/o/\($0)\" aria-label=\"Open order \($0)\">\($0)</a></td><td><button aria-label=\"Change quantity, now \($0 * 2)\">\($0 * 2)</button></td><td>Paid</td></tr>" }.joined()
         fixtureServer.registerRoute("/agent/rows-seats") { _ in
             .html("""
             <!doctype html><html><head><title>Seats</title></head><body>
@@ -726,8 +748,8 @@ extension AgentDriverE2ETests {
         }
         let map = try await named("table \"Seats\"")
         XCTAssertEqual(map.count, 3)
-        XCTAssertEqual(map.first, ["Row": "1", "A": "Seat 1A, available", "B": "Seat 1B, available"])
-        XCTAssertEqual(map.dropFirst().first?["A"], "× (Seat 2A, occupied)")
+        XCTAssertEqual(map.first, ["Row": "1", "A": "A (Seat 1A, exit row)", "B": "B (Seat 1B, exit row)"])
+        XCTAssertEqual(map.dropFirst().first?["A"], "X (Seat 2A, exit row, occupied)", "the mark stays")
         let list = try await named("table \"Orders\"")
         XCTAssertEqual(list.map { $0["Order"] }, ["1", "2", "3"], "a number stays one")
         XCTAssertEqual(list.last?["Items"], "6")

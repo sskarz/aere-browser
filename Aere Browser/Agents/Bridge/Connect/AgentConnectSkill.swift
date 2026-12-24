@@ -51,7 +51,7 @@ nonisolated enum AgentConnectSkill {
         ## Commands (in a script: `aere.<command>(args…, {option: value})`)
 
         - `navigate <url> [--new-tab]` · `read [ref] [--mode overview|interactive|text|full]` · `rows [ref]` (a table, a list or a CSV page as objects) · `find <words>`
-        - `click <ref> [--double]` · `hover <ref>` · `drag <ref> <onto ref> [--before|--after]` (script: `aere.drag(b7, b9, {after: true})`)
+        - `click <ref> [--double]` · `hover <ref>` · `drag <ref> <onto ref> [--before|--after]` (script: `aere.drag("b7", "b9", {after: true})`)
         - `type <ref> <text> [--submit] [--append | --replace "old words"]` · `fill <ref>=<value>…` (lists and checkboxes too; script: `aere.fill({b7: "x"})`)
         - `select <ref> <value>…` · `key <key>` · `scroll <up|down|left|right> [ref]` · `wait <navigation|quiet|text|ref|time> [value]`
         - `tabs` · `screenshot [ref] [--out file]` · `handoff` (the user logs in or solves a CAPTCHA, then you go on)
