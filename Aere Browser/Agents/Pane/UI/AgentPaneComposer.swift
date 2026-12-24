@@ -367,8 +367,8 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     var isOpen = false { didSet { if isOpen != oldValue { needsDisplay = true } } }
     /// (Agents redesign PR 2) A logo before the label (the agent chip).
     var logo: AgentBrandLogo? { didSet { if logo != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
-    /// What it says when the bar has no room for all four choices on one line ("High" for "Think: high"). One with a logo
-    /// shows the logo alone. The whole words stay in the tooltip and for VoiceOver.
+    /// What it says when the bar has no room for all four choices on one line ("High" for "Think: high", a model without its
+    /// provider). One with a logo shows the logo alone. The whole words stay in the tooltip and for VoiceOver.
     var shortTitle: String? { didSet { if shortTitle != oldValue { needsDisplay = true } } }
     /// Set by the box, from the room it has.
     fileprivate(set) var isShort = false { didSet { if isShort != oldValue { needsDisplay = true } } }
@@ -590,6 +590,8 @@ final class AgentPaneComposerView: FlippedDrawnView {
         var outdent: CGFloat = 8
         var afterAdd: CGFloat = 2
         var pillGap: CGFloat = 2
+        /// Between the choices and Send or Stop.
+        var beforeAction: CGFloat = 8
         var radius: CGFloat = 17
         var stroke: CGFloat = 1.9
 
@@ -604,6 +606,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
             side = 32
             addSide = 30
             outdent = 7
+            beforeAction = 4
             radius = 15
             stroke = 1.8
         }
@@ -735,44 +738,65 @@ final class AgentPaneComposerView: FlippedDrawnView {
     /// Where the choices start in the bar, and the most they may reach.
     private func barRoom(width: CGFloat) -> (start: CGFloat, end: CGFloat) {
         let m = metrics
-        return (m.left - m.outdent + m.addSide + m.afterAdd, width - AereTheme.compactShadowOffset - m.right - m.side - 8)
+        return (m.left - m.outdent + m.addSide + m.afterAdd, width - AereTheme.compactShadowOffset - m.right - m.side - m.beforeAction)
     }
 
-    /// The choices that say less, so that all four stay on one line: first the thinking level ("High"), then the agent (its
-    /// logo). None when even that isn't enough: they go on to a second line, with all their words. While a turn runs Send can
-    /// come and go beside Stop as one types, so its room is kept, or the choices would change with every message.
-    private func shortPills(width: CGFloat) -> [AgentPanePillButton] {
-        let pills = pills, room = barRoom(width: width)
-        let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton]]
-        func fitting(_ end: CGFloat) -> [AgentPanePillButton]? {
-            steps.first { short in
-                let gaps = CGFloat(max(0, pills.count - 1)) * metrics.pillGap
-                return room.start + pills.reduce(gaps) { $0 + $1.width(short: short.contains($1)) } <= end
-            }
-        }
-        // (One line without Send's room is still one line: the last choice is cut a little while Send shows.)
-        return (isTurnRunning ? fitting(room.end - metrics.side - 6) : nil) ?? fitting(room.end) ?? []
+    /// The four choices as the bar shows them: line by line, each with its width.
+    private struct BarPlan {
+        var short: [AgentPanePillButton] = []
+        var lines: [[(pill: AgentPanePillButton, width: CGFloat)]] = [[]]
     }
 
-    /// (Agents redesign PR 2) The choices line by line: the first line starts after +, every line ends before Send.
-    private func barLines(width: CGFloat) -> [[AgentPanePillButton]] {
-        let short = shortPills(width: width), room = barRoom(width: width)
-        var lines: [[AgentPanePillButton]] = [[]]
-        var x = room.start
-        for pill in pills {
-            let w = pill.width(short: short.contains(pill))
-            if !lines[lines.count - 1].isEmpty, x + w > room.end {
-                lines.append([])
-                x = room.start
-            }
-            lines[lines.count - 1].append(pill)
-            x += w + metrics.pillGap
+    /// The least a model's name is cut to.
+    private static let leastModelWidth: CGFloat = 64
+
+    /// The choices say less so that they stay on one line: first the thinking level ("High"), then the agent (its logo), then
+    /// the model (without its provider). Still too wide, the model alone is cut. Under `leastModelWidth` they take a second line,
+    /// still in short words, never a third. Whether it is one line or two is decided with Send's place beside Stop kept free, so
+    /// the box is as high while the agent works, with and without Send, as before.
+    private func barPlan(width: CGFloat) -> BarPlan {
+        let pills = pills, room = barRoom(width: width), gap = metrics.pillGap
+        guard !pills.isEmpty else { return BarPlan() }
+        let whole = room.end - room.start, besideStop = whole - metrics.side - 6
+        let last = isTurnRunning ? besideStop : whole
+        func total(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton]) -> CGFloat {
+            pills.reduce(CGFloat(pills.count - 1) * gap) { $0 + $1.width(short: short.contains($1)) }
         }
-        return lines
+        let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton], [optionsButton, agentButton, modelButton]]
+        let short = steps[3]
+        func least(_ pills: [AgentPanePillButton]) -> CGFloat {
+            total(pills, short) - (pills.contains(modelButton) ? max(0, modelButton.width(short: true) - Self.leastModelWidth) : 0)
+        }
+        func line(_ pills: [AgentPanePillButton], _ short: [AgentPanePillButton], in space: CGFloat) -> [(pill: AgentPanePillButton, width: CGFloat)] {
+            var line = pills.map { (pill: $0, width: $0.width(short: short.contains($0))) }
+            var over = total(pills, short) - space
+            if over > 0, let model = line.firstIndex(where: { $0.pill === modelButton }) {
+                let cut = min(over, max(0, line[model].width - Self.leastModelWidth))
+                line[model].width -= cut
+                over -= cut
+            }
+            // (Only on two lines, with a very long permission or thinking level: the widest give way.)
+            while over > 0.5, let widest = line.indices.max(by: { line[$0].width < line[$1].width }), line[widest].width > 40 {
+                let next = line.indices.filter { $0 != widest }.map { line[$0].width }.max() ?? 0
+                let cut = min(over, max(1, line[widest].width - max(next, 40)))
+                line[widest].width -= cut
+                over -= cut
+            }
+            return line
+        }
+        if pills.count == 1 || least(pills) <= besideStop {
+            let step = steps.first { total(pills, $0) <= last } ?? short
+            return BarPlan(short: step, lines: [line(pills, step, in: last)])
+        }
+        // As many as fit on the first line, best with the model's name whole.
+        let splits = (1..<pills.count).reversed()
+        let split = splits.first { total(Array(pills[..<$0]), short) <= whole && total(Array(pills[$0...]), short) <= besideStop }
+            ?? splits.first { least(Array(pills[..<$0])) <= whole && least(Array(pills[$0...])) <= besideStop } ?? min(2, pills.count - 1)
+        return BarPlan(short: short, lines: [line(Array(pills[..<split]), short, in: whole), line(Array(pills[split...]), short, in: last)])
     }
 
     private func barHeight(width: CGFloat) -> CGFloat {
-        metrics.bar + CGFloat(max(0, barLines(width: width).count - 1)) * metrics.line
+        metrics.bar + CGFloat(max(0, barPlan(width: width).lines.count - 1)) * metrics.line
     }
 
     override func layout() {
@@ -794,14 +818,12 @@ final class AgentPaneComposerView: FlippedDrawnView {
         sendButton.isHidden = isTurnRunning && !both
         stopButton.isHidden = !isTurnRunning
         let room = end - (both ? side + 6 : 0)
-        let short = shortPills(width: bounds.width)
-        pills.forEach { $0.isShort = short.contains($0) }
-        let lines = barLines(width: bounds.width)
+        let plan = barPlan(width: bounds.width), lines = plan.lines
+        pills.forEach { $0.isShort = plan.short.contains($0) }
         var x = start
         for (index, line) in lines.enumerated() {
             x = start
-            for pill in line {
-                let w = min(pill.width(short: pill.isShort), max(40, room - x))
+            for (pill, w) in line {
                 pill.frame = NSRect(x: x, y: barTop + m.pillY + CGFloat(index) * m.line, width: w, height: style.pillHeight)
                 x += w + m.pillGap
             }

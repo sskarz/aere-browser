@@ -65,6 +65,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 3
+        // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the tooltip has all of it).
+        [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
         // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
         // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.

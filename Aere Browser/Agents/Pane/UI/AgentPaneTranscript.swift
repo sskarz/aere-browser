@@ -1251,6 +1251,8 @@ final class AgentPaneWorkingView: FlippedView {
         let room = bounds.width - label.frame.maxX - 4
         elapsed.stringValue = fullDetail
         if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
+        // (Play-test) Never half of them ("14" for "14 s"): the header has the clock too.
+        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = "" }
         let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
         elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
         updateAnimations()
