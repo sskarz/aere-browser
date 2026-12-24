@@ -899,7 +899,7 @@ CLIP_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-clip</title>
 const id = {id_json}, v = document.querySelector('video');
 setInterval(() => {{
   const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {{}};
-  navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-player', at: v.currentTime, paused: v.paused,
+  navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-player', at: v.currentTime, length: v.duration,
     frames: q.totalVideoFrames, dropped: q.droppedVideoFrames, size: v.videoWidth + 'x' + v.videoHeight}}));
 }}, 5000);
 </script>"""
@@ -913,7 +913,7 @@ addEventListener('message', e => {{
 }});
 setInterval(() => {{
   frame.contentWindow.postMessage(JSON.stringify({{event: 'listening', id: 1, channel: 'widget'}}), '*');
-  navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-player', at: seen.currentTime, state: seen.playerState,
+  navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-player', at: seen.currentTime, length: seen.duration,
     quality: seen.playbackQuality, muted: seen.muted}}));
 }}, 5000);
 </script>"""
@@ -1440,6 +1440,7 @@ class RealWorld(bb.Session):
             dt = time.time() - t0
             power, n = mm.stop()
         rec["process"] = acc.delta(dt)
+        rec["process"]["app"] = next((p["name"] for p in a["processes"] if p["pid"] == root), None)
         rec["peakFootprintMB"] = round(max(peak + [b["footprint"]]) / 2**20)
         rec["power"] = power
         rec["powerSamples"] = n
@@ -1515,6 +1516,16 @@ class RealWorld(bb.Session):
         Raises when no key shows one of them: a wrong key must never be timed."""
         given = self.switch_keys.get(name) or SWITCH_KEYS.get(name)
         if given:
+            for want, key in ((g1, given[0]), (g2, given[1])):      # one press each: a wrong key must never be repeated
+                before = self.shown_count(want)
+                self.front(root, wid)
+                self.inp(root, "key", key)
+                end = time.time() + 3
+                while self.shown_count(want) == before:
+                    if time.time() > end:
+                        raise RuntimeError(f"{key} does not show {want}")
+                    time.sleep(0.05)
+                time.sleep(1.0)
             rec["switchKeys"] = list(given)
             return given
         found = {}
@@ -2063,7 +2074,9 @@ class RealWorld(bb.Session):
         phase("scroll", scroll)
         self.park_pointer()
         keys = self.second_tab(name, root, wid, gid, rec)
-        rec["scrolledPx"] = (self.wait_beacon(f"{gid}-p1-moved", 2) or {}).get("moved")
+        if "error" not in ph["scroll"]:
+            ph["scroll"]["scrolledPx"] = (self.wait_beacon(f"{gid}-p1-moved", 2) or {}).get("moved")
+            ph["scroll"]["wantedPx"] = 1000 * P
 
         def press(key, first, second):      # two presses a second, all from one process
             pressed = {}
@@ -2082,6 +2095,7 @@ class RealWorld(bb.Session):
         before = shown()
         press("switch", keys[0], keys[1])
         ph["switch"]["switches"] = ph["switch"]["pressed"]
+        time.sleep(0.5)
         ph["switch"]["switchesSeen"] = shown() - before
         press("switch-none-after", "shift", "shift")
         phase("idle-visible-after", lambda: time.sleep(P))
@@ -2167,6 +2181,32 @@ class RealWorld(bb.Session):
             self.final_frame(wid, rec, f"{tag}-mix{i + 1}")
             self.sleep_until(end)
 
+    def launch(self, name, url, rec=None):
+        """browserbench's, but only ever a Safari of our own: its windows and tabs are driven and closed. A normal
+        window is a new one too (`open <url>` can land in a window Safari has just restored)."""
+        if name != "safari":
+            return super().launch(name, url, rec)
+        if bb.safari_pids():
+            raise RuntimeError("Safari is open: somebody is using it")
+        if self.safari_private:
+            return super().launch(name, url, rec)
+        self.safari_is_ours = True
+        subprocess.run(["open", "-a", bb.APPS["safari"]], check=True)
+        pid = self.wait_new_pid(lambda c: c.endswith("Safari.app/Contents/MacOS/Safari"), set())
+        self.started.append(pid)
+        time.sleep(self.args.safari_settle)         # as long as the private window waits
+        before = {w["id"] for w in self.windows() if w["pid"] == pid}
+        res = self.bb("menu", pid, "File", "New Window", "N", 0)
+        if "error" in res:
+            raise RuntimeError(f"Safari File > New Window: {res['error']}")
+        time.sleep(2)
+        new = [w for w in self.windows() if w["pid"] == pid and w["layer"] == 0 and w["id"] not in before
+               and w["w"] >= MIN_WINDOW_PT and w["h"] >= 200]
+        if len(new) != 1 or not self.frame_is_unique(new[0]):
+            raise RuntimeError(f"{len(new)} new Safari windows, or two in one place")
+        self.safari_set_url(pid, "frame:{x},{y},{w},{h}".format(**new[0]), url)
+        return pid
+
     # -- one run ---------------------------------------------------------------------------------------------
     def run_rw(self, suite, rnd, name, order, extra=None):
         rec = {"suite": suite, "round": rnd, "browser": name, "order": order,
@@ -2211,6 +2251,8 @@ class RealWorld(bb.Session):
                 except Exception as e:      # noqa: BLE001
                     rec["analysisError"] = repr(e)[:200]
             self.note_system(rec, "after")
+        for key, d in (rec.get("phases") or {}).items():
+            d["fault"] = phase_fault(d)         # chip_power.py leaves these out
         rec["validity"] = assess_rw(rec, self.viewport)
         with open(self.runs_path, "a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -2414,29 +2456,42 @@ def assess_rw(rec, viewport):
             if not sp.get("front", True):
                 reasons.append(f"idle {k} tab(s) {phase}: the window was not in front")
     for k, d in (rec.get("phases") or {}).items():
-        if d.get("error"):
-            reasons.append(f"power {k}: {d['error'][:100]}")
-        elif not d.get("powerSamples"):
-            reasons.append(f"power {k}: no power samples (macmon)")
-        elif d.get("front") is False:
-            reasons.append(f"power {k}: the window was not in front")
-        elif d.get("stillHidden") is False:
-            reasons.append(f"power {k}: the window came back on screen")
-        elif "switchesSeen" in d and d["switchesSeen"] < 0.9 * d.get("switches", 0):
-            reasons.append(f"power {k}: {d['switchesSeen']} of {d['switches']} switches seen")
-        elif "playback" in d and not played(d):
-            reasons.append(f"power {k}: the video did not play through")
+        if phase_fault(d):
+            reasons.append(f"power {k}: {phase_fault(d)}")
     measured = rec.get("loads") or rec.get("timings") or rec.get("phases") or rec.get("memory") or rec.get("idle")
     verdict = "VALID" if not reasons else ("PARTIAL" if measured and not rec.get("error") else "INVALID")
     return {"verdict": verdict, "reasons": reasons}
 
 
 def played(phase):
-    """Whether the player moved on for at least 80 % of the span (a looping clip starts over). It reports every 5 s."""
-    a, b = (phase["playback"][k].get("at") for k in ("start", "end"))
-    if a is None or b is None:
+    """Whether the player moved on for at least 80 % of the span; a video that starts over must have been near its end.
+    It reports every 5 s."""
+    start, end = phase["playback"]["start"], phase["playback"]["end"]
+    if start.get("at") is None or end.get("at") is None:
         return False
-    return b < a or b - a >= 0.8 * phase["process"]["seconds"] - 5
+    moved = end["at"] - start["at"]
+    if moved < 0:
+        moved += start.get("length") or 0
+    return moved >= 0.8 * phase["process"]["seconds"] - 5
+
+
+def phase_fault(d):
+    """Why a power phase doesn't count, or None. Doing less must not look like using less."""
+    if d.get("error"):
+        return d["error"][:100]
+    if not d.get("powerSamples"):
+        return "no power samples (macmon)"
+    if d.get("front") is False:
+        return "the window was not in front"
+    if d.get("stillHidden") is False:
+        return "the window came back on screen"
+    if "switchesSeen" in d and d["switchesSeen"] < 0.9 * d.get("switches", 0):
+        return f"{d['switchesSeen']} of {d['switches']} switches seen"
+    if "scrolledPx" in d and (d["scrolledPx"] is None or d["scrolledPx"] < 0.5 * d["wantedPx"]):
+        return f"scrolled {d['scrolledPx']} of {d['wantedPx']} px"
+    if "playback" in d and not played(d):
+        return "the video did not play through"
+    return None
 
 
 def load_ok(one):
@@ -2837,8 +2892,13 @@ def self_test():
            [None, (0, 1), (90, 99), (90, 99), (0, 99), None])
     clip = {"process": {"seconds": 40.0}, "powerSamples": 9, "playback": {"start": {"at": 10}, "end": {"at": 50}}}
     expect("played", [played(dict(clip, playback=p)) for p in
-                      (clip["playback"], {"start": {"at": 170}, "end": {"at": 30}}, {"start": {"at": 10}, "end": {"at": 10}},
-                       {"start": {}, "end": {}})], [True, True, False, False])
+                      (clip["playback"], {"start": {"at": 170, "length": 180}, "end": {"at": 30}},
+                       {"start": {"at": 90, "length": 180}, "end": {"at": 0}}, {"start": {"at": 10}, "end": {"at": 10}},
+                       {"start": {}, "end": {}})], [True, True, True, False, False])
+    still = {"start": {"at": 9, "length": 180}, "end": {"at": 0}}
+    expect("a player that went back to the start", played(dict(clip, process={"seconds": 300.0}, playback=still)), False)
+    expect("scroll", [phase_fault({"powerSamples": 9, "wantedPx": 30000, "scrolledPx": px}) for px in (27000, 0, None)],
+           [None, "scrolled 0 of 30000 px", "scrolled None of 30000 px"])
     few = {"phases": {"switch": {"powerSamples": 9, "switches": 80, "switchesSeen": 40}}}
     expect("switches seen", assess_rw(few, {"w": 1160, "h": 850})["reasons"], ["power switch: 40 of 80 switches seen"])
     for page in (CLIP_PAGE.format(id_json='"a"'), TUBE_PAGE.format(src="x", id_json='"a"'), content_page("a", 1)):
@@ -2979,6 +3039,9 @@ if __name__ == "__main__":
         sys.exit("--switch-keys NAME=KEY1,KEY2")
     try:
         plan = parse_plan(a.plan)
+        if a.safari_normal and set(plan) != {"power"}:
+            raise ValueError("--safari-normal is for the power suite, whose pages are all local: real sites would "
+                             "land in the owner's history")
         bb.kept_profiles(a.profile, check=True)
     except ValueError as e:
         sys.exit(f"error: {e}")
