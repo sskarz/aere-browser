@@ -992,7 +992,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             var waiting: [Int: AgentAuthorization] = [:]
             var covered: [Int: AgentAuthorization] = [:]
             for index in steps.indices {
-                let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true)
+                let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true, isFirst: index == 0)
                 steps[index] = named.step
                 covered[index] = named.covered
                 if named.waits { waiting[index] = named.covered }

@@ -1883,15 +1883,18 @@ function locate(query, options) {
   // A shell or a command line takes the quotes off: button Edit in Order 1042. Not the "in" of Log in, Sign in, Check in.
   const bare = /^(.+?)\s+in\s+(.+)$/i.exec(normalizeWhiteSpace(String(query)).replace(/["“”]/g, ''));
   const again = bare && !VERB_IN.test(bare[1]) ? locateOnce(bare[1] + ' in "' + bare[2] + '"', options || {}) : null;
-  if (again && again.matches.length) return again;
   // (2026-12-23) button "Close" in dialog, Save in form "Address": a part of the page by its kind, as a read names it. Only an
   // open dialog without its name: "Delete in main" can mean the row called main, and quotes get lost on the way here.
   const part = /^(.+?)\s+in:?\s+([a-z]+)(?:\s+["“]([^"”]+)["”])?$/i.exec(normalizeWhiteSpace(String(query)));
   if (part && PART_ROLES.has(part[2].toLowerCase()) && (part[3] || /dialog$/i.test(part[2])) && (/["”]$/.test(part[1]) || !VERB_IN.test(part[1]))) {
     const there = locateOnce(part[1], Object.assign({}, options, { area: false, part: { role: part[2].toLowerCase(), name: part[3] || '' } }));
-    if (there.matches.length) return there;
+    if (there.matches.length) {
+      // Both ways to read it find something, and not the same: what there is to choose from.
+      const other = again ? again.matches.filter(m => !there.matches.some(t => t.ref === m.ref)) : [];
+      return other.length ? { matches: there.matches.concat(other).slice(0, 8), total: there.total + other.length, loose: there.loose, counter } : there;
+    }
   }
-  return answer;
+  return again && again.matches.length ? again : answer;
 }
 
 // The words after in: where they stand decides which thing is meant. An element's text for that, as a reader sees it
@@ -1926,6 +1929,7 @@ function hasWords(text, words) {
 }
 const PLACE_TAGS = new Set(['li', 'tr', 'article', 'option', 'dd', 'details']);
 const PLACE_ROLES = new Set(['listitem', 'row', 'article', 'option', 'treeitem', 'menuitem']);
+const PLACE_SELECTOR = [...PLACE_TAGS, ...Array.from(PLACE_ROLES, r => '[role=' + r + ']')].join(',');
 function isPlaceItem(el) { return el.nodeType === 1 && (PLACE_TAGS.has(el.localName) || PLACE_ROLES.has(el.getAttribute('role') || '')); }
 const HEADING_SELECTOR = 'h1,h2,h3,h4,h5,h6,legend,caption,summary,[role=heading]';
 // (A form's own fields can hide its methods, form.querySelector say: taken from the prototype.)
@@ -1937,8 +1941,13 @@ function headingIn(node) {
 // The smallest thing around el that belongs to the words: the row, card or section that shows them itself. Climbing out of
 // el's own row into the list finds every other row's words too, so there only the heading above el counts, and never a
 // neighbour of the same kind. In doubt there is no home: the answer then lists what there is instead of taking one.
-function homeFor(el, words, root, textOf) {
-  const shows = (node) => textOf(node).some(t => hasWords(t, words));
+// `known`: what was already found out about places and their children (a table's rows, asked for by every row's button).
+function homeFor(el, words, root, textOf, known) {
+  const shows = (node) => {
+    let answer = known.shows.get(node);
+    if (answer === undefined) known.shows.set(node, answer = textOf(node).some(t => hasWords(t, words)));
+    return answer;
+  };
   const labelled = (node) => hasWords(normalizeWhiteSpace(node.getAttribute('aria-label') || '').toLowerCase(), words);
   if (el !== root && labelled(el)) return null;
   const sameKind = (a, b) => {
@@ -1963,10 +1972,14 @@ function homeFor(el, words, root, textOf) {
     if (labelled(home)) return home;
     if (shows(home)) {
       const inShadow = home.shadowRoot && branch.parentNode === home.shadowRoot;
-      const kids = Array.from((inShadow ? home.shadowRoot : home).childNodes)
-        .filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
-      const at = kids.indexOf(branch);
-      const having = kids.map((n, i) => i).filter(i => i !== at && shows(kids[i]));
+      const holder = inShadow ? home.shadowRoot : home;
+      let of = known.kids.get(holder);
+      if (!of || !of.kids.includes(branch)) {
+        const kids = Array.from(holder.childNodes).filter(n => n === branch || ((n.nodeType === 1 || n.nodeType === 3) && textOf(n)[0]));
+        known.kids.set(holder, of = { kids, showing: kids.map((n, i) => i).filter(i => shows(kids[i])) });
+      }
+      const kids = of.kids, at = kids.indexOf(branch);
+      const having = of.showing.filter(i => i !== at);
       const above = having.filter(i => i < at).pop();
       const s = above !== undefined ? above : having[0];
       if (s === undefined) return isPlaceItem(home) ? home : null;  // the words run across several of its parts
@@ -1978,6 +1991,8 @@ function homeFor(el, words, root, textOf) {
         return between.some(n => { const h = headingIn(n); return h && h.localName <= heading.localName; }) || (sameKind(place, branch) && speaks(branch)) ? null : home;
       }
       if (leftItem || isPlaceItem(place)) return null;
+      // The words are those of one row of a list or table beside el: el isn't in that row.
+      if (place.nodeType === 1 && within(place, PLACE_SELECTOR).some(shows)) return null;
       if (branch !== el && sameKind(place, branch) && speaks(branch)) return null;
       if (isPlaceItem(home)) return home;
       const others = s < at ? kids.slice(s + 1, at) : kids.slice(0, at);
@@ -1996,26 +2011,38 @@ function isAside(rest) {
 }
 // Picking one of these does nothing but pick it.
 const CHOICE_ROLES = new Set(['option', 'radio', 'treeitem']);
-const TIMED_ROLES = new Set(['option', 'radio', 'treeitem', 'tab', 'gridcell', 'listitem', 'heading']);
-// Whether the choice shows exactly these words as a line of their own, with the rest below them. Words that are only marked
-// in the middle of a line (the letters typed so far, in bold) are a part of a longer name.
-function hasOwnLine(el, words, textOf) {
-  const inline = (node) => /^(?:inline|contents|ruby)/.test(getComputedStyle(node).display);
-  return [el, ...Array.from(el.labels || [])].some(box => {
-    if (!textOf(box)[0].startsWith(words)) return false;
-    const line = within(box, '*').find(part => !inline(part) && textOf(part).includes(words));
-    if (!line) return false;
-    const under = line.getBoundingClientRect().bottom - 2;
-    const walker = D.createTreeWalker(document, box, NodeFilter.SHOW_TEXT);
+const TIMED_ROLES = new Set(['option', 'radio', 'treeitem', 'tab']);
+// Whether what is shown in `box` (or its label) begins with exactly these words as a line of their own, with everything else
+// that is in its name below them. Words that are only marked in the middle of a line (the letters typed so far, in bold), or
+// that something other than text goes on (a picture's words, a field), are a part of a longer name.
+function hasOwnLine(box, words, name) {
+  const fold = (s) => normalizeWhiteSpace(s).toLowerCase().replace(/[\s:*…]+$/, '');
+  const tight = (s) => fold(s).replace(/\s+/g, '');
+  return [box, ...Array.from(box.labels || [])].some(shown => {
+    const text = shown.innerText || '';
+    if (fold(text.split('\n').find(line => /\S/.test(line)) || '') !== words || tight(text) !== tight(name)) return false;
+    const walker = D.createTreeWalker(document, shown, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
+    let line = '', under = 0;
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (line.contains(n) || !/\S/.test(n.nodeValue || '') || !(line.compareDocumentPosition(n) & 4)) continue;
+      if (!/\S/.test(n.nodeValue || '')) continue;
       range.selectNodeContents(n);
       const at = range.getBoundingClientRect();
-      if (at.height && at.top < under) return false;
+      if (!at.height) continue;
+      if (tight(line).length < tight(words).length) { line += n.nodeValue; under = Math.max(under, at.bottom); }
+      else if (at.top < under - 2) return false;
     }
-    return true;
+    return fold(line) === words || tight(line) === tight(words);
   });
+}
+// What acts when something in it is pressed, and of those the ones whose first line may stand for the whole.
+const ACTS = 'button,a[href],summary,label,option,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],' +
+  '[role=option],[role=radio],[role=checkbox],[role=switch],[role=tab],[role=treeitem]';
+const LINED = 'a[href],label,[role=link],[role=option],[role=radio],[role=treeitem]';
+function pressable(el) { return getComputedStyle(el).cursor === 'pointer' || !!closestIn(el, ACTS + ',[onclick],[tabindex]'); }
+function closestIn(el, selector) {
+  for (let node = el; node; node = parentElementOrShadowHost(node)) if (Element.prototype.matches.call(node, selector)) return node;
+  return null;
 }
 
 function locateOnce(query, options) {
@@ -2072,7 +2099,8 @@ function locateOnce(query, options) {
   const inside = (list) => {
     if (!words) return list;
     if (!onPage) return [];
-    const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf) })).filter(h => h.home);
+    const known = { shows: new Map(), kids: new Map() };
+    const homes = list.map(c => ({ c, home: homeFor(c.el, words, root, textOf, known) })).filter(h => h.home);
     return homes.filter(a => !homes.some(b => b.home !== a.home && a.home.contains(b.home))).map(a => a.c);
   };
   const narrow = (list) => {
@@ -2146,7 +2174,7 @@ function locateOnce(query, options) {
     if (list.length !== 1) continue;
     const c = list[0], rests = c.names.filter(n => beginsWith(n, name)).map(n => n.slice(name.length));
     if ((TIMED_ROLES.has(c.role) && rests.every(isAside)) || (c.role === 'tab' && rests.every(t => /^\s*\(?\d{1,5}\)?$/.test(t))) ||
-        (CHOICE_ROLES.has(c.role) && hasOwnLine(c.el, name, textOf))) return answer(list, true);
+        (CHOICE_ROLES.has(c.role) && hasOwnLine(c.el, name, c.names.find(n => beginsWith(n, name))))) return answer(list, true);
   }
   // main is the whole page where it has none.
   if (area === 'main' && !part[2]) return { matches: [{ ref: refFor(root, null), text: 'the page' }], total: 1, counter };
@@ -2155,10 +2183,21 @@ function locateOnce(query, options) {
     const name = fold(wanted.options[0].name);
     const walker = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
     const texts = [];
+    let isPart = false;
+    // Words in something that acts count only when they are all it says (Cancel isn't "Cancel 09:00" with the time in bold);
+    // the first line of a link or a choice does when nothing else has the name. Null: they don't count.
+    const standing = (el) => {
+      const acts = closestIn(el, ACTS);
+      if (!acts) return 'whole';
+      const known = all.find(c => c.el === acts || (acts.control && c.el === acts.control));
+      if ((known ? known.names : textOf(acts)).some(t => cut ? t.startsWith(name) : fold(t) === name)) return 'whole';
+      return !cut && known && Element.prototype.matches.call(acts, LINED) && known.names.some(n => hasOwnLine(known.el, name, n)) ? 'part' : null;
+    };
+    const lines = (el) => (el.innerText || '').split('\n').map(fold);
     // text "…" is how find writes them. Its words may stand in several parts of one line (Pipeline review, then 10:00).
     const isText = !wanted.options[0].role || wanted.options[0].role === 'text';
     const cut = isCut(wanted.options[0].name);
-    const says = (el) => textOf(el).some(t => cut ? t.startsWith(name) : fold(t) === name);
+    const says = (el) => textOf(el).some(t => cut ? t.startsWith(name) : t.length <= name.length + 40 && fold(t) === name);
     for (let n = walker.nextNode(); isText && n && texts.length < 40; n = walker.nextNode()) {
       const own = fold(n.nodeValue || '');
       if (!own || !(cut ? own.startsWith(name) || name.startsWith(own) : name.startsWith(own))) continue;
@@ -2166,16 +2205,22 @@ function locateOnce(query, options) {
       for (let up = 0; el && own !== name && !says(el); up++, el = el.parentElement) {
         if (el === root || up === 4 || textOf(el)[0].length > name.length + 40) { el = null; break; }
       }
-      if (el && isElementVisible(el) && !texts.some(t => t.el === el)) texts.push({ el, role: 'text', names: [name] });
+      // In something that can be pressed, a line with more in it is another text: Cancel, then 09:00 in bold.
+      if (el && pressable(el) && !says(el) && !(own === name && lines(el).includes(name))) continue;
+      const stands = el && isElementVisible(el) && !texts.some(t => t.el === el) ? standing(el) : null;
+      if (!stands || (stands === 'part' && options.strict)) continue;
+      isPart = isPart || stands === 'part';
+      texts.push({ el, role: 'text', names: [name] });
     }
     const found = isText ? narrow(texts) : [];
-    if (found.length) return answer(found);
-    if (isText && !options.strict && !begins && name.length >= 3) {
+    if (found.length) return answer(found, isPart);
+    // One word may be all a plain element that acts says (Cancel 09:00): only longer names go without their time.
+    if (isText && !options.strict && !begins && name.includes(' ')) {
       const longer = [];
       const again = D.createTreeWalker(document, root, NodeFilter.SHOW_TEXT);
       for (let n = again.nextNode(); n && longer.length < 2; n = again.nextNode()) {
         const own = fold(n.nodeValue || ''), el = n.parentElement;
-        if (el && beginsWith(own, name) && isElementVisible(el) && !longer.some(t => t.el === el)) longer.push({ el, role: 'text', names: [own] });
+        if (el && beginsWith(own, name) && isElementVisible(el) && !pressable(el) && !longer.some(t => t.el === el)) longer.push({ el, role: 'text', names: [own] });
       }
       const one = narrow(longer);
       if (longer.length === 1 && one.length === 1 && isAside(longer[0].names[0].slice(name.length))) return answer(one, true);

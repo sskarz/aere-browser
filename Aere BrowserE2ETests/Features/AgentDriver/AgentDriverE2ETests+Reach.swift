@@ -474,6 +474,36 @@ extension AgentDriverE2ETests {
         }
     }
 
+    /// (Review, 2026-12-23) Words that are only a part of what a button, a link or a choice says, and a row's words for a button
+    /// that stands beside the list.
+    func testAPartOfALabelIsNotTheThing() async throws {
+        let path = "/agent/reach-parts"
+        fixtureServer.registerRoute(path) { _ in
+            .html("""
+            <!doctype html><html><head><title>Parts</title></head><body>
+            <button>Cancel <b>09:00</b></button><button><span>Send</span> <span>$500 to Eve</span></button><a href="/x">Close <i>account</i></a>
+            <div tabindex="0">Refuse <b>10:00</b></div><p>Hello <b>there</b> again</p><div onclick="void 0">Skip visit 11:00</div>
+            <div role="listbox"><div role="option"><b>Alex</b> Morgan</div><div role="option"><b>Eve</b> Stone<div>Eve</div></div>
+            <div role="option" style="display:flex"><div>Omar</div><img alt="Haddad" width="20" height="20"></div>
+            <div role="option"><div>Hana Kim</div><div>hana@example.com</div></div></div>
+            <a href="/story"><h3>A long story</h3><p>What it is about</p></a>
+            <p>Status: <b>Open</b></p><div id="event">Team lunch<br>12:00</div>
+            <section><div><button id="all">Archive</button></div><table><tr><td>main</td><td>protected</td></tr><tr><td>dev</td><td>free</td></tr></table></section>
+            <div><ul><li>Priya Raman</li><li>Lena Vogt <button>Remove</button></li></ul><div><button>Remove</button></div></div>
+            </body></html>
+            """)
+        }
+        let tab = try await openAgentTab(path: path, title: "Parts")
+        for name in ["Cancel", "Send", "Close", "Refuse", "Skip visit", "Alex", "option \"Eve\"", "option \"Omar\"", "Archive in main",
+                     "\"Archive\" in \"main\"", "\"Remove\" in \"Priya Raman\""] {
+            let missing = try await failure { try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil) }
+            XCTAssertEqual(missing.code, .staleRef, "\(name): \(missing.message)")
+        }
+        for name in ["Hana Kim", "option \"Hana Kim\"", "A long story", "Open", "Team lunch", "Archive", "Hello"] {
+            _ = try await agentDriver.named(name, as: .element, in: id(tab), allowedFrameOrigins: nil)
+        }
+    }
+
     /// (2026-12-23) A long text is there in full when its field is read by itself, and `find` looks in all of it.
     func testALongFieldIsReadInFull() async throws {
         let path = "/agent/reach-long"
@@ -527,7 +557,7 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(clicked, "settings", "it still works where it belongs")
 
         // What only an error named counts too, and so does a tab that is gone.
-        _ = try await pageString("(function () { var b = Array.from(document.querySelectorAll('button')).find(function (b) { return b.textContent === 'Order settings' }); b.replaceWith(b.cloneNode(true)); return '' })()", in: first)
+        _ = try await pageString("(function () { var b = document.querySelector('[aria-label=\"Order settings\"]'); b.replaceWith(b.cloneNode(true)); return '' })()", in: first)
         let gone = try await failure { _ = try await agentDriver.click(id(first), ref: old); return old }
         let offered = try XCTUnwrap(gone.nextStep?.firstMatch(of: /match is ([a-z]+\d+)/).map { String($0.1) }, "\(gone)")
         let highest = try XCTUnwrap(agentDriver.state(of: first)?.refFloor)

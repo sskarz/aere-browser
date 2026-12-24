@@ -6486,3 +6486,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The tab remembers which page its title is from; once another page has loaded without one, it has none. While it loads the old title stays, so nothing flickers.
 - **Verification:** `testAPageWithoutATitleDoesNotKeepTheLastOne`.
 - **Lesson:** Keep a value together with what it is about, not with the state it was seen in.
+
+### 2384. A name could press a longer-named button (2026-12-23)
+- **Area:** Agent driver, names
+- **Symptom:** `click Cancel` pressed "Cancel **09:00**" when the time was in bold, and `click Delete in main` pressed a Delete beside a table that had a row called main. Found in review, not reported.
+- **Root Cause:** Words that belong to no control may be pointed at, and the search for them took any one piece of text without looking at what it is a piece of. For the words after `in`, a list next to a button counted as the button's place when one of its rows had the words.
+- **Files / Symbols:** `locateOnce`, `homeFor`, `closestIn` in `AgentSnapshotScript.swift`.
+- **Fix / Mitigation:** Text inside something that acts counts only when it is the whole name, or the first line of a link or a choice. A row's words don't stand for what is outside the row.
+- **Verification:** `testAPartOfALabelIsNotTheThing`, `testShorterNamesAndPartsOfThePage`.
+- **Lesson:** Every way a name is looked up needs the same rule. The strict one was in place for controls, and the fallback behind it had none.
