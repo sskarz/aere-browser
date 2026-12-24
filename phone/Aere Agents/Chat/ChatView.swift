@@ -169,7 +169,9 @@ private struct WriteBox: View {
                 draft = ""
             } label: {
                 if isEmpty { BarMark(symbol: "arrow.up", height: tall) } else {
-                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle).frame(width: 48, height: tall).contentShape(.rect)
+                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle)
+                        // (Its circle doesn't grow.)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 48, height: tall).contentShape(.rect)
                 }
             }
             .buttonStyle(.plain)

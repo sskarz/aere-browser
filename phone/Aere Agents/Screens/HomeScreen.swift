@@ -110,7 +110,7 @@ private struct NeedRow: View {
             ProjectMark(stored: need.project.icon, side: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text([need.thread.label, need.thread.title].compactMap { $0 }.joined(separator: ", ")).fontWeight(.semibold).lineLimit(textSize.isAccessibilitySize ? 2 : 1)
-                Text(need.thread.line.isEmpty ? need.project.name : need.thread.line).font(.subheadline).soft().lineLimit(2)
+                Text(need.thread.line.isEmpty ? need.project.name : need.thread.line).font(.subheadline).soft().lineLimit(textSize.isAccessibilitySize ? 4 : 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             NeedDot()

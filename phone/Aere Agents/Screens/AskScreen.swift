@@ -283,7 +283,6 @@ private struct QuestionView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomBar {
                 Button("Send Answer", action: send).buttonStyle(.inkPrimary).disabled(picked.isEmpty && ownWords.isEmpty)

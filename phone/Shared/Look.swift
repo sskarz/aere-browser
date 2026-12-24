@@ -246,6 +246,7 @@ struct BottomBar<Content: View>: View {
         // On its side a phone has no room for buttons on top of each other, least of all above a keyboard.
         let layout = height == .compact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
         layout { content }
+            .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.xxxLarge : .accessibility5))
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)

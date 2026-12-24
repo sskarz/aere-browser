@@ -58,21 +58,23 @@ struct ProjectMark: View {
 /// A page with one box to write in (`WritingBox`), above buttons that stay.
 struct WritingPage<Content: View>: View {
     @ViewBuilder var content: Content
-    @State private var height: CGFloat = 0
+    @State private var frame = CGRect.zero
 
     var body: some View {
         ScrollViewReader { page in
             ScrollView { content }
-                .environment(\.writingPage, WritingPlace(height: height, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
+                .scrollDismissesKeyboard(.interactively)
+                .environment(\.writingPage, WritingPlace(frame: frame, show: { page.scrollTo(WritingPlace.box, anchor: .bottom) }))
                 // Without what the keyboard and the buttons take: they are safe area, which this ends at.
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
         }
     }
 }
 
 struct WritingPlace {
     static let box = "box"
-    var height: CGFloat = 0
+    /// The page's, on the screen.
+    var frame = CGRect.zero
     var show: () -> Void = {}
 }
 
@@ -87,14 +89,18 @@ struct WritingBox: View {
     var isSecret = false
     let isWriting: FocusState<Bool>.Binding
     @Environment(\.writingPage) private var page
+    @Environment(\.verticalSizeClass) private var room
+    @State private var seen = Seen()
+    /// Where the box is. Not observed: it changes with every frame of a scroll.
+    private final class Seen { var frame = CGRect.zero }
     /// One line of it, a little more than it takes.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
     private static let padding: CGFloat = 14
 
     /// As many as there is room for, and always one.
     private var fitting: ClosedRange<Int> {
-        guard page.height > 0 else { return lines }
-        let most = min(lines.upperBound, max(1, Int((page.height - 2 * Self.padding - 8) / line)))
+        guard page.frame.height > 0 else { return lines }
+        let most = min(lines.upperBound, max(1, Int((page.frame.height - 2 * Self.padding - 8) / line)))
         return min(lines.lowerBound, most)...most
     }
 
@@ -103,6 +109,8 @@ struct WritingBox: View {
         Group {
             if isSecret { SecureField(hint, text: $text, prompt: prompt) } else { TextField(hint, text: $text, prompt: prompt, axis: .vertical).lineLimit(fitting) }
         }
+        // On its side, above a keyboard, the largest letters would leave no line of it to see.
+        .dynamicTypeSize(...(room == .compact ? DynamicTypeSize.accessibility2 : .accessibility5))
         .focused(isWriting)
         .padding(Self.padding)
         .paperCard(corner: 14)
@@ -110,10 +118,19 @@ struct WritingBox: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
         .onChange(of: isWriting.wrappedValue) { show() }
         // The keyboard came, or the phone was turned.
-        .onChange(of: page.height) { show() }
+        .onChange(of: page.frame.height) { show() }
+        // Once more when that has come to rest: a box that got smaller on the way can end up above the page.
+        .task(id: page.frame) {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { showIfAway() }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.frame = $0 }
+        // The person had scrolled on, to pick something further up.
+        .onChange(of: text) { showIfAway() }
     }
 
     private func show() { if isWriting.wrappedValue { page.show() } }
+    private func showIfAway() { if !page.frame.insetBy(dx: 0, dy: -2).contains(seen.frame) { show() } }
 }
 
 extension View {
