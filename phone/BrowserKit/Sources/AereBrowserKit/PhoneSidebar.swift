@@ -257,12 +257,18 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         return gone
     }
 
-    /// Undo: they come back to the top of Today of the Space they were in, or the one that is there now.
-    public mutating func putBack(_ gone: [PhoneItem]) {
+    /// Undo: they come back to Today of the Space they were in, or the one that is there now. `was`: the list before, for the spot each one had.
+    /// Without a neighbor of then it is the top.
+    public mutating func putBack(_ gone: [PhoneItem], was: [PhoneItem] = []) {
         let known = Set(items.map(\.id))
         for var item in gone.reversed() where item.section == .today && !known.contains(item.id) {
             if item.space.flatMap(space(_:)) == nil { item.space = current }
-            items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == item.space } ?? items.count)
+            let here = items.indices.filter { items[$0].section == .today && items[$0].space == item.space }
+            let spots = Dictionary(uniqueKeysWithValues: here.map { (items[$0].id, $0) })
+            let old = was.firstIndex { $0.id == item.id } ?? was.endIndex
+            let after = was[old...].compactMap { spots[$0.id] }.first
+            let before = was[..<old].compactMap { spots[$0.id] }.last
+            items.insert(item, at: after ?? before.map { $0 + 1 } ?? here.first ?? items.count)
         }
         let ids = Set(gone.map(\.id))
         // The folder may be gone meanwhile, or have come back somewhere else.

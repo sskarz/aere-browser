@@ -191,10 +191,12 @@ private struct Questions: ViewModifier {
     let page: TabPage
     @State private var text = ""
     @State private var password = ""
+    /// The one in the box: `page.question`, as soon as its suggested answer is in `text`. A field that is there earlier stays empty.
+    @State private var shown: TabPage.Question?
 
     func body(content: Content) -> some View {
         content.background {
-            Color.clear.alert(page.question?.title ?? "", isPresented: Binding { page.question != nil } set: { if !$0 { page.dismissed(page.question?.id) } }, presenting: page.question) { question in
+            Color.clear.alert(shown?.title ?? "", isPresented: Binding { shown != nil } set: { if !$0 { page.dismissed(shown?.id) } }, presenting: shown) { question in
                 if question.canSilence { Button("Stop Asking") { page.silence(question.id) } }
                 switch question.kind {
                 case .alert: Button("OK") { page.answer("", to: question.id) }
@@ -217,12 +219,12 @@ private struct Questions: ViewModifier {
             } message: { Text($0.text) }
             .inkButtons()
         }
-        .onChange(of: page.question?.id) {
+        .onChange(of: page.question?.id, initial: true) {
             password = ""
-            switch page.question?.kind {
-            case .prompt(let given), .login(let given): text = given
-            default: break
-            }
+            shown = nil
+            guard let question = page.question else { return }
+            if case .prompt(let given) = question.kind { text = given } else if case .login(let name) = question.kind { text = name }
+            Task { if page.question?.id == question.id { shown = question } }
         }
     }
 }

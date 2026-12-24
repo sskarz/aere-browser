@@ -65,6 +65,31 @@ struct TodayFolderTests {
         #expect(shown(sidebar) == ["0", "1", "2"])
     }
 
+    @Test func undoPutsThemWhereTheyWere() {
+        for closed in 0..<4 {
+            var (sidebar, ids) = filled(4)
+            let was = sidebar.items, before = shown(sidebar)
+            let gone = sidebar.close(ids[closed])
+            var other = sidebar
+            sidebar.putBack(gone, was: was)
+            #expect(shown(sidebar) == before && sidebar.isSound)
+            // Another tab opened meanwhile, and a neighbor closed too.
+            let new = other.open(URL(string: "https://new.example/"))
+            other.close(ids[closed == 1 ? 2 : 1])
+            other.putBack(gone, was: was)
+            let left = other.today(in: other.current).map(\.id)
+            #expect(left.filter { $0 != new } == was.map(\.id).filter { left.contains($0) } && left.count == 4)
+        }
+        // In a folder, with another one behind it.
+        var (sidebar, ids) = filled(4)
+        let folder = sidebar.moveToNewFolder(ids[2], "Trip")!
+        sidebar.move(ids[1], to: folder)
+        let was = sidebar.items, before = shown(sidebar)
+        let gone = sidebar.closeFolder(folder)
+        sidebar.putBack(gone, was: was)
+        #expect(shown(sidebar) == before && sidebar.items == was)
+    }
+
     @Test func clearingTodayTakesTheFolders() {
         var (sidebar, ids) = filled(3)
         sidebar.moveToNewFolder(ids[1], "Trip")

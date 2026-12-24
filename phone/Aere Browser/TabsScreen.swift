@@ -226,7 +226,7 @@ private struct FolderRow: View {
                     Button("Mark All as Read", systemImage: "checkmark") { model.browser.feeds.markAllRead(item.id) }.disabled(model.sidebar.newCount(in: item.id) == 0)
                 }
             }
-            Button("Rename", systemImage: "pencil") { model.renaming = item }
+            Button("Rename", systemImage: "pencil") { model.rename(item) }
             if item.section == .today {
                 Button("Ungroup", systemImage: "folder.badge.minus") { model.browser.change { $0.delete(item.id) } }
                 Button("Close Folder and Tabs", systemImage: "xmark") { model.closeFolder(item.id) }
@@ -305,7 +305,7 @@ struct TabActions: View {
                 Button("New Folder", systemImage: "folder.badge.plus") { model.moveToNewFolder(item.id) }
             }
         }
-        Button("Rename", systemImage: "pencil") { model.renaming = item }
+        Button("Rename", systemImage: "pencil") { model.rename(item) }
         if item.section == .today { Button("Close Tab", systemImage: "xmark") { model.close(item.id) } } else if item.entry != nil {
             // Only on this phone, and still on the site.
             Button("Take Out of the Folder", systemImage: "minus.circle") { model.delete(item.id) }

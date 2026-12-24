@@ -44,6 +44,8 @@ final class BrowserModel {
     var deleting: PhoneItem?
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
     var renaming: PhoneItem?
+    /// It is a folder that was just made: the box asks for its first name.
+    var isNaming = false
     private(set) var note: Note?
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
@@ -297,6 +299,11 @@ final class BrowserModel {
 
     func clearToday() { closed { $0.clearToday(in: $0.current) } }
 
+    func rename(_ item: PhoneItem) {
+        isNaming = false
+        renaming = item
+    }
+
     /// The folder gets its name at once: as soon as the menu it was asked for in is gone, or the box wouldn't come up.
     func moveToNewFolder(_ id: UUID) {
         guard let folder = browser.change({ $0.moveToNewFolder(id) }) else { return }
@@ -304,7 +311,10 @@ final class BrowserModel {
             for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(400))
                 guard let self, isFree else { return }
-                if !Self.isPresenting { return renaming = sidebar[folder] }
+                if !Self.isPresenting {
+                    isNaming = true
+                    return renaming = sidebar[folder]
+                }
             }
         }
     }
@@ -314,7 +324,7 @@ final class BrowserModel {
 
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
     private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
-        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }
+        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items
         let gone = browser.change(work)
         // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
         let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
@@ -329,7 +339,7 @@ final class BrowserModel {
         guard count > 0 else { return }
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
             guard let self else { return }
-            browser.change { $0.putBack(gone) }
+            browser.change { $0.putBack(gone, was: was) }
             for place in places where sidebar[place.id] != nil { browser.store.keepPlace(of: place.id, place.state, at: place.address, website: place.website) }
             guard let read, sidebar[read] != nil, gone.contains(where: { $0.id == read }) else { return }
             openers[read] = opener

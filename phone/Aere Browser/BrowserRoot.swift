@@ -79,18 +79,26 @@ private struct BrowserView: View {
 
 private struct Renaming: ViewModifier {
     @State private var name = ""
+    /// As with a page's question: the box comes once its field has the right name.
+    @State private var shown: PhoneItem?
     @Environment(BrowserModel.self) private var model
 
     func body(content: Content) -> some View {
         content.background {
-            Color.clear.alert("Rename", isPresented: Binding { model.renaming != nil } set: { if !$0 { model.renaming = nil } }, presenting: model.renaming) { item in
+            Color.clear.alert(model.isNaming ? "New Folder" : "Rename", isPresented: Binding { shown != nil } set: { if !$0 { model.renaming = nil } }, presenting: shown) { item in
                 TextField("Name", text: $name)
                 Button("Save") { model.browser.change { $0.rename(item.id, to: name) } }
                 Button("Cancel", role: .cancel) {}
             }
             .inkButtons()
         }
-        .onChange(of: model.renaming?.id) { if let item = model.renaming { name = item.shownTitle } }
+        .onChange(of: model.renaming?.id, initial: true) {
+            shown = nil
+            guard let item = model.renaming else { return }
+            // (Nothing typed: it stays "Folder".)
+            name = model.isNaming ? "" : item.shownTitle
+            Task { if model.renaming?.id == item.id { shown = item } }
+        }
     }
 }
 
