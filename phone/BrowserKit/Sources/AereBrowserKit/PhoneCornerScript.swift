@@ -137,33 +137,64 @@ public enum PhoneCornerScript {
 
       const limit = area => Math.max(area.bottom * 2.6, innerHeight * 0.3);
 
-      function hasColor(element) {
-        const style = getComputedStyle(element);
-        return style.backgroundImage !== "none" || alpha(style.backgroundColor) > 0;
-      }
-      /** The widest part of the page that is still a header around it, and has a color: that goes on to the edge, what is in it ends before the corner. */
+      /** The smallest part of the page around it that goes from side to side: what is in it ends before the corner, its color goes on to the edge. What is
+          around that comes next (`tried`). Not a header of several rows as a whole: those below the corner keep their width. */
       function row(element, area, tried) {
-        let best = null, colored = null;
         for (let each = element; each && each !== document.body && each !== document.documentElement; each = above(each)) {
           if (tried.has(each)) continue;
           const box = each.getBoundingClientRect(), display = getComputedStyle(each).display;
           // (Wider than the page: a row of slides, each as wide as the page.)
-          if (box.width < area.page * 0.6 || box.width > area.page * 1.05 || box.height > limit(area) || !isIn(box, area)) continue;
+          if (box.width < area.page * 0.6 || box.width > area.page * 1.05 || box.bottom > area.bottom * 1.6 || !isIn(box, area)) continue;
           if (each.matches("input, select, textarea, button")) continue;
           if (display === "inline" || display === "contents" || display.startsWith("table-")) continue;
-          best = each;
-          if (hasColor(each)) colored = each;
+          return each;
         }
-        return colored ?? best;
+        return null;
+      }
+      /** What can be pressed in it, or a logo, that is on top of another one, or a field too small to write in. */
+      function crowding(element, area) {
+        const boxes = [];
+        let count = 0;
+        for (const each of element.querySelectorAll(`${pressable}, img, svg`)) {
+          if (boxes.length === 60) break;
+          const box = each.getBoundingClientRect();
+          if (box.width < 2 || box.height < 2 || box.top > area.bottom * 1.6 || box.right < 0 || box.left > area.page) continue;
+          if (!each.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+          if (each.matches("input:not([type=checkbox], [type=radio], [type=submit], [type=button], [type=image]), textarea") && box.width < area.page * 0.16) count++;
+          for (const [other, there] of boxes) {
+            if (other.contains(each) || each.contains(other)) continue;
+            if (Math.min(box.right, there.right) - Math.max(box.left, there.left) > area.slack * 2 && Math.min(box.bottom, there.bottom) - Math.max(box.top, there.top) > area.slack * 2) count++;
+          }
+          boxes.push([each, box]);
+        }
+        return count;
+      }
+      /** Something to read that runs on into the corner and is only cut off there: it didn't get narrower. (A row that can be scrolled sideways is.) */
+      function isCut(element, area) {
+        const edge = corner.isLeft ? area.right : area.left;
+        for (const each of [element, ...element.querySelectorAll("*")]) {
+          if (![...each.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim())) continue;
+          const range = document.createRange();
+          range.selectNodeContents(each);
+          const crosses = [...range.getClientRects()].some(box => isIn(box, area) && box.left < edge - area.slack && box.right > edge + area.slack);
+          if (!crosses || !each.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+          let scrolls = false;
+          for (let around = each; around && around !== above(element); around = above(around)) {
+            if (around.scrollWidth > around.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(around).overflowX)) scrolls = true;
+          }
+          if (!scrolls) return true;
+        }
+        return false;
       }
       function pad(element, area) {
         const side = corner.isLeft ? "left" : "right", style = getComputedStyle(element), old = element.getBoundingClientRect();
+        const crowded = crowding(element, area);
         const need = (corner.isLeft ? area.right - old.left : old.right - area.left) - parseFloat(style.getPropertyValue(`border-${side}-width`)) + area.slack;
         if (need <= parseFloat(style.getPropertyValue(`padding-${side}`))) return false;
         set(element, { [`padding-${side}`]: `${need}px` });
         if (element.getBoundingClientRect().width > old.width + 1) set(element, { "box-sizing": "border-box", width: `${old.width}px`, "min-width": "0" });
         const box = element.getBoundingClientRect();
-        if (Math.abs(box.width - old.width) <= 2 && box.height <= old.height * 1.5 + 24) return true;
+        if (Math.abs(box.width - old.width) <= 2 && box.height <= old.height * 1.5 + 24 && crowding(element, area) <= crowded && !isCut(element, area)) return true;
         undo(element);
         return false;
       }
@@ -232,12 +263,19 @@ public enum PhoneCornerScript {
         return [...dot.getImageData(0, 0, 1, 1).data].slice(0, 3);
       }
       function color(area) {
+        // From the top down: a page under a dialog is seen through something dark.
+        const mixed = [0, 0, 0];
+        let left = 1;
         for (const element of document.elementsFromPoint((area.left + area.right) / 2, area.bottom / 2)) {
           const style = getComputedStyle(element);
           if (["IMG", "VIDEO", "CANVAS"].includes(element.tagName) || style.backgroundImage !== "none") return null;
-          if (alpha(style.backgroundColor) > 0.5) return rgb(style.backgroundColor);
+          const covers = alpha(style.backgroundColor) * Number(style.opacity), parts = covers > 0 ? rgb(style.backgroundColor) : null;
+          if (!parts) continue;
+          for (let i = 0; i < 3; i++) mixed[i] += parts[i] * covers * left;
+          left *= 1 - covers;
+          if (left < 0.05) break;
         }
-        return null;
+        return left < 0.5 ? mixed.map(part => Math.min(255, part / (1 - left))) : null;
       }
       function look() {
         timer = 0;
