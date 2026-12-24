@@ -242,7 +242,7 @@ final class AgentMonitorController {
     func isViewedByPerson(_ entry: AgentMonitorEntry) -> Bool {
         guard let tabID = entry.tabID, let tab = AgentTabLookup.tab(AgentTabID(tabID)), !tab.isClosed,
               let view = tab.webView, view.superview != nil, view.superview !== lender?.lens,
-              let window = view.window, !(window is AgentMonitorPanel) else { return false }
+              let window = view.shownWindow, !(window is AgentMonitorPanel) else { return false }
         guard AgentMonitorLender.isShownToUser(view, expanded: expandedTabs.contains(tabID)) else { return false }
         // In a browser window only a page in a tab pane counts: a page leaving in the tab-switch fade (the blend's ghost)
         // is on its way out (the blend's end refreshes again).
@@ -678,7 +678,7 @@ final class AgentMonitorController {
 
     private func snapshot(_ entry: AgentMonitorEntry) {
         guard let tabID = entry.tabID, let webView = AgentTabLookup.tab(AgentTabID(tabID))?.webView,
-              webView.window != nil else { return }
+              webView.shownWindow != nil else { return }
         let session = entry.sessionID
         thumbnailTakenAt[session] = ProcessInfo.processInfo.systemUptime
         thumbnailEntries[session] = entry

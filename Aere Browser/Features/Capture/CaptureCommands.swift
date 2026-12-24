@@ -149,7 +149,7 @@ extension BrowserWindowController {
 
     /// The page's rectangle in the root view's coordinates (nil when its web view isn't in this window).
     private func captureTargetRect(of tab: WebKitTab) -> NSRect? {
-        guard let webView = tab.webView, webView.window != nil, webView.window === window, !webView.isHidden else { return nil }
+        guard let webView = tab.webView, webView.shownWindow != nil, webView.shownWindow === window, !webView.isHidden else { return nil }
         let rect = webView.convert(webView.bounds, to: rootView)
         return rect.isEmpty ? nil : rect
     }

@@ -367,7 +367,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // it, nor while it is the session's current tab), and never while its web view is in a visible window (the
         // monitor's lens, the off-screen input host, a window that shows it).
         guard let webView, !isClosed, !isHostedInMiniplayer, state.pendingPrompt == nil, state.agentAllowsSleep(),
-              !(state.agentControl != nil && webView.window?.isVisible == true) else {
+              !(state.agentControl != nil && webView.shownWindow?.isVisible == true) else {
             completion(false)
             return
         }
@@ -722,7 +722,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func swapWebViewIfExtensionOriginChanged(for url: URL) -> Bool {
         let needed = Self.extensionOrigin(of: url)
         guard needed != boundExtensionOrigin, let engine else { return false }
-        let superview = webView?.superview
+        // Not into the view of a page that is leaving or only kept ready: the new one belongs in no window yet.
+        let superview = webView?.superview is PassthroughView ? nil : webView?.superview
         let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         tearDownWebView()
         boundExtensionOrigin = needed
@@ -2469,7 +2470,7 @@ extension WebKitTab: WKUIDelegate {
         // (M18) Uploads in an agent-controlled tab are answered by the driver (granted folders only).
         if isAgentControlled, let answer = AgentDriverHooks.openPanel,
            answer(self, parameters, frame, completionHandler) { return }
-        engine.presentOpenPanel(parameters, for: webView.window, completion: completionHandler)
+        engine.presentOpenPanel(parameters, for: webView.shownWindow, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,

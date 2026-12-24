@@ -30,6 +30,8 @@
 //                                                   those that say "Private"
 //
 //   bbtool key <combo>...                         → real key presses (HID tap), e.g. cmd+l return; prints postedAt
+//   bbtool alternate <key1> <key2> <ms> <seconds> → one of the two keys every <ms>, in turn, from this one process
+//                                                   (a new process per key costs more CPU than some browsers' switch)
 //   bbtool type <text>                            → types the text (unicode key events, HID tap)
 //   bbtool move|click <x> <y>                     → moves the pointer / clicks there (points, top-left origin)
 //   bbtool scroll <x> <y> <px> <steps> <ms>       → pixel scroll stream over the point (positive = page down)
@@ -311,11 +313,21 @@ func checkFront() {
 
 /// A permission prompt takes the keyboard without becoming the frontmost app, so a Return key could answer it for the
 /// person. Looked up once per command: cheap, and the same for every browser.
-let systemDialogOwner: String? = {
+func dialogOnScreen() -> String? {
     let owners: Set<String> = ["UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "universalAccessAuthWarn"]
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { $0[kCGWindowOwnerName as String] as? String }.first { owners.contains($0) }
-}()
+}
+let systemDialogOwner = dialogOnScreen()
+
+/// Sleeps, but lets the run loop turn: NSWorkspace learns from it which app is in front. (`run(until:)` alone returns at
+/// once when nothing is attached to the loop.)
+func wait(until date: Date) {
+    while date.timeIntervalSinceNow > 0 {
+        _ = RunLoop.current.run(mode: .default, before: Date())
+        Thread.sleep(forTimeInterval: min(0.1, max(0, date.timeIntervalSinceNow)))
+    }
+}
 
 func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     var flags: CGEventFlags = []
@@ -334,7 +346,7 @@ func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     let named: [String: CGKeyCode] = [
         "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "esc": 53,
         "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
-        "equal": 24, "plus": 24, "minus": 27, "period": 47, "comma": 43, "slash": 44]
+        "equal": 24, "plus": 24, "minus": 27, "shift": 56, "period": 47, "comma": 43, "slash": 44]
     let letters: [Character: CGKeyCode] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
         "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
@@ -538,6 +550,21 @@ case "key":
         Thread.sleep(forTimeInterval: 0.03)
     }
     emit(["ok": true, "postedAt": postedAt])
+
+case "alternate":
+    guard args.count == 6, let first = parseCombo(args[2]), let second = parseCombo(args[3]), let ms = Double(args[4]),
+          ms >= 100, let seconds = Double(args[5]) else { fail("usage: alternate <key1> <key2> <ms> <seconds>") }
+    var pressed = 0
+    let began = Date()
+    while Double(pressed) * ms / 1000 < seconds {
+        wait(until: began.addingTimeInterval(Double(pressed) * ms / 1000))
+        if pressed % 10 == 9, let owner = dialogOnScreen() { fail("a system dialog (\(owner)) is on screen: input stopped") }
+        let (code, flags) = pressed % 2 == 0 ? first : second
+        _ = postKey(code, flags)
+        pressed += 1
+    }
+    wait(until: began.addingTimeInterval(seconds))
+    emit(["ok": true, "pressed": pressed, "seconds": Date().timeIntervalSince(began)])
 
 case "type":
     // type <text>: the text as typed characters (unicode key events through the HID tap), 15 ms apart.

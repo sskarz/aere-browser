@@ -90,7 +90,10 @@ final class FilterListManager {
     private(set) var phase: Phase = .off
     private(set) var states: [String: ListState] = [:]
     /// The converted rules of all lists (nil when off or nothing downloaded yet).
-    private(set) var plan: FilterListConverter.ShardPlan?
+    private(set) var plan: FilterListConverter.ShardPlan? { didSet { fileSiteRules() } }
+    /// (Page speed) `plan`'s page rules filed by site, once built; nil while it is being built (every rule is tested then).
+    private(set) var siteRules: SiteRules?
+    private var siteRulesBuild = 0
     /// Bumped whenever `plan` changes.
     private(set) var planVersion = 0
     /// (Fix round 2026-12-08) `plan` came from the on-disk plan cache (shard hashes + advanced rules, no shard text) so
@@ -629,7 +632,7 @@ final class FilterListManager {
             recentCleanedNavigations.removeValue(forKey: tab.id)
             return nil
         }
-        guard !plan.documentExceptions.contains(where: { $0.disablesDocument && $0.matches(url: url) }),
+        guard !documentExceptions(matching: url, in: plan).contains(where: \.disablesDocument),
               let cleaned = RemoveParamEngine.clean(url: url, rules: plan.removeParamRules) else { return nil }
         let now = Date()
         if let prev = recentCleanedNavigations[tab.id], prev.raw == url, now.timeIntervalSince(prev.at) < 2.0 {
@@ -674,9 +677,28 @@ final class FilterListManager {
         return skipped
     }
 
+    private func documentExceptions(matching url: URL, in plan: FilterListConverter.ShardPlan)
+        -> [FilterListConverter.AdvancedExceptionRule] {
+        let rules = siteRules?.documentExceptions.candidates(for: url.host?.lowercased() ?? "") ?? plan.documentExceptions
+        return rules.filter { $0.matches(url: url) }
+    }
+
+    /// Files the new plan's page rules by site, off the main thread (a few milliseconds for ~11,000 rules).
+    private func fileSiteRules() {
+        siteRules = nil
+        siteRulesBuild += 1
+        guard let plan else { return }
+        let build = siteRulesBuild
+        Task { [weak self] in
+            let filed = await Task.detached(priority: .userInitiated) { SiteRules(plan) }.value
+            guard let self, self.siteRulesBuild == build else { return }
+            self.siteRules = filed
+        }
+    }
+
     func userScripts(for tab: WebKitTab, url: URL?) -> [WKUserScript] {
         guard isEnabled, let plan, let url, isSiteBlockingEnabled(for: tab, url: url) else { return [] }
-        let matchingExceptions = plan.documentExceptions.filter { $0.matches(url: url) }
+        let matchingExceptions = documentExceptions(matching: url, in: plan)
         if matchingExceptions.contains(where: \.disablesDocument) { return [] }
 
         let disableJSInject = matchingExceptions.contains(where: \.disablesJSInject)
@@ -684,13 +706,17 @@ final class FilterListManager {
         let disableGenericHide = disableElemhide || matchingExceptions.contains(where: \.disablesGenericHide)
         let disableSpecificHide = disableElemhide || matchingExceptions.contains(where: \.disablesSpecificHide)
 
+        let host = url.host?.lowercased() ?? ""
         var scripts: [WKUserScript] = []
-        if !disableJSInject, !plan.scriptlets.isEmpty,
-           let script = ScriptletCatalog.userScript(for: ScriptletCatalog.matchingRules(from: plan.scriptlets, for: url)) {
-            scripts.append(script)
+        if !disableJSInject, !plan.scriptlets.isEmpty {
+            let rules = siteRules?.scriptlets.candidates(for: host) ?? plan.scriptlets
+            if let script = ScriptletCatalog.userScript(for: ScriptletCatalog.matchingRules(from: rules, for: url)) {
+                scripts.append(script)
+            }
         }
         if !disableElemhide, !plan.extendedCss.isEmpty {
-            let matched = ExtendedCssEngine.matchingRules(from: plan.extendedCss, for: url,
+            let rules = siteRules?.extendedCss.candidates(for: host) ?? plan.extendedCss
+            let matched = ExtendedCssEngine.matchingRules(from: rules, for: url,
                                                           disableGeneric: disableGenericHide, disableSpecific: disableSpecificHide)
             if let script = ExtendedCssEngine.userScript(for: matched) { scripts.append(script) }
         }
