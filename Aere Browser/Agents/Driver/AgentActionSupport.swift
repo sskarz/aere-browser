@@ -208,6 +208,9 @@ nonisolated enum AgentUploadPolicy {
         return .success(files)
     }
 
+    static let notFromThere = AgentError(code: .notAllowed, message: "Files can't be uploaded in the browser of the user's other Mac.",
+                                         nextStep: "Ask the user to add the file themselves, or leave out \"on\" to use your own browser session.")
+
     /// Nobody can be asked about `file`.
     static func notShared(_ file: URL) -> AgentError {
         AgentError(code: .notGranted, message: "\(file.lastPathComponent) isn't inside a folder shared with agents.",

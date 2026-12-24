@@ -112,7 +112,7 @@ enum AgentInput {
     /// One key press (down, up) to the web view. ⌘A also selects all; ⌘Z / ⇧⌘Z undo or redo when the page leaves the key
     /// unused (`takeBack`).
     static func press(_ key: Key, in webView: WKWebView) {
-        guard let window = webView.window else { return }
+        guard let window = webView.shownWindow else { return }
         AgentInputHooks.deliveringAgentInput {
             if window.firstResponder !== webView { window.makeFirstResponder(webView) }
             let uptime = ProcessInfo.processInfo.systemUptime
@@ -215,7 +215,7 @@ enum AgentInput {
 
     /// A real click (move, press, release) at `point` in the web view's own (flipped) coordinates.
     static func click(at point: CGPoint, in webView: WKWebView, modifiers: NSEvent.ModifierFlags = []) {
-        guard let window = webView.window else { return }
+        guard let window = webView.shownWindow else { return }
         let location = webView.convert(point, to: nil)
         AgentInputHooks.deliveringAgentInput {
             if window.firstResponder !== webView { window.makeFirstResponder(webView) }

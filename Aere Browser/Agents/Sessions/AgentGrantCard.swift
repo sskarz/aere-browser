@@ -21,6 +21,7 @@
 //  still apply whatever the answer. `answer(_:)` gives any answer directly (tests of the gate's finer levels).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -39,13 +40,15 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     case userPage(origin: String)
     /// (2026-12-22) Open a shop's checkout, for this order only (`AgentSafety+Checkout.swift`). Never "Always allow".
     case checkout(origin: String)
+    /// (2026-12-23) Let agents of another Mac of the person's (`name`) use this browser, first for this page (`RemoteGuests`).
+    case machine(origin: String, name: String)
 
     /// (2026-12-23) Put a file (its full path) into a page, this once. Never "Always allow".
     case upload(origin: String, file: String)
 
     var origin: String {
         switch self {
-        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin), .upload(let origin, _): origin
+        case .open(let origin), .act(let origin), .download(let origin, _), .checkout(let origin), .machine(let origin, _), .upload(let origin, _): origin
         case .history: AgentOrigin.history
         case .userPage(let origin): AgentOrigin.pagePrefix + origin  // display form; the stored key adds the profile
         }
@@ -89,7 +92,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
     private var cardRect: NSRect = .zero
 
     static let cardWidth: CGFloat = 400
-    static let alwaysNote = "“Always allow” is for every agent you use in Aere."
+    static let alwaysNote = "Always allow is for every agent on this Mac."
 
     /// (Lend a tab) `offersAlways` false: no "Always allow" (a card about a tab the person lent, whose answers last for the
     /// session at most).
@@ -98,8 +101,16 @@ final class AgentGrantCardView: ScribbleDrawnView {
         self.agentName = agentName
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        var host = AgentOrigin.display(question.origin)
+        // A site of another Mac is at a port of Aere's here: "localhost:3000 on Mac mini".
+        var elsewhere = RemotePages.shared.shownHost(of: URL(string: question.origin))
+        // Asked before that site has a port here.
+        if elsewhere == nil, case .machine(let origin, let name) = question, let port = URL(string: origin).flatMap(RemotePort.local) {
+            elsewhere = "localhost:\(port) on \(name)"
+        }
+        var host = elsewhere ?? AgentOrigin.display(question.origin)
         if case .userPage(let origin) = question { host = AgentOrigin.display(origin) }
+        // "Claude Code on Mac mini wants to open localhost:3000": the Mac's name once.
+        if elsewhere != nil, let on = host.range(of: " on "), agentName.hasSuffix(host[on.lowerBound...]) { host.removeSubrange(on.lowerBound...) }
         let title: String
         var message: String
         switch question {
@@ -112,6 +123,10 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .download(_, let file):
             title = "\(agentName) wants to download \(file)"
             message = "The file is saved to your Downloads folder, like any download."
+        case .machine(_, let name):
+            title = "Let \(name)\u{2019}s agents use this browser?"
+            message = "\(agentName) wants to open \(host), in a marked tab of its own without any of your sign-ins. It can read, click and type there. "
+                + "Always allow is for every agent on \(name); they still ask about sites you haven\u{2019}t allowed."
         case .history:
             title = "\(agentName) wants to search your history"
             message = "It can see the titles and addresses of pages you visited and when you visited them."
@@ -128,7 +143,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         // (2026-12-23) It is kept for the site, not for the agent the title names.
         switch question {
         case .open, .act, .history, .userPage: if offersAlways { message += " " + Self.alwaysNote }
-        case .download, .upload, .checkout: break
+        case .download, .upload, .checkout, .machine: break
         }
         ScribbleLabels.identify(self, "aere.agentGrantCard", label: title)
         setAccessibilityValue(title)
@@ -142,7 +157,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         switch question {
         case .history: detailLabel.stringValue = "Your browsing history"
         case .userPage(let origin): detailLabel.stringValue = origin
-        default: detailLabel.stringValue = question.origin
+        default: detailLabel.stringValue = elsewhere ?? question.origin
         }
         detailLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
@@ -306,13 +321,17 @@ final class AgentGrantPresenter {
     static let maxQueued = 8
     /// Questions one tab's page may have waiting of its own (`Asker.page`).
     static let maxPerPage = 2
+    /// (Your Machines, step 4b) Questions of other Macs' agents, and of their pages, that wait at a time: this Mac's own have the rest.
+    static let maxOfGuests = 4
 
     /// Who is behind a question, in the order they come up.
-    enum Asker: Int {
+    enum Asker: Int, CaseIterable {
         /// An agent's call asks for itself, before it does anything (`ask`).
         case call
         /// A page asks while a call works on its tab, or just after.
         case pageInCall
+        /// (Your Machines, step 4b) The two above, of another Mac's agent: this Mac's own come first.
+        case guest
         /// A page asks by itself.
         case page
     }
@@ -325,6 +344,7 @@ final class AgentGrantPresenter {
         var resume: (AgentGrantAnswer) -> Void
         var offersAlways = true
         var from: Asker
+        var isGuests = false
         /// The question is about the tab's own page (`enqueue`).
         var holdsCall = true
         /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
@@ -378,6 +398,17 @@ final class AgentGrantPresenter {
         }
     }
 
+    /// Nil: nobody answered (the time ran out, there is no window for the card or too many wait, the question was withdrawn).
+    func askPerson(_ question: AgentGrantQuestion, session: any AgentSessionContext) async -> AgentGrantAnswer? {
+        await withCheckedContinuation { continuation in
+            enqueue(question, tab: nil, session: session.id, agent: session.agent.displayName, from: .call) { [weak self] answer in
+                continuation.resume(returning: answer != .deny || self?.isPressed == true ? answer : nil)
+            }
+        }
+    }
+    /// The answer being handed over is a button the person pressed.
+    private var isPressed = false
+
     /// Callback form (the gate's `askUser`).
     /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
     /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
@@ -387,14 +418,17 @@ final class AgentGrantPresenter {
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
                  holdsCall: Bool = true, from: Asker? = nil, offersAlways: Bool = true, token: UUID = UUID(),
                  resume: @escaping (AgentGrantAnswer) -> Void) {
-        let from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
+        var from = from ?? (AgentAttentionCall.isBehindWhatHappens(in: tab) ? .pageInCall : .page)
+        let isGuests = AgentSessionDirectory.session(session)?.guestOf != nil
+        if isGuests, from != .page { from = .guest }
+        let ofGuests = queue.filter(\.isGuests).count + (current?.isGuests == true ? 1 : 0)
         // Only a call's own questions can fill the queue: one of a page's goes for a question that comes before it, and one
         // tab's page has two of its own waiting at most.
         let isFromSamePage = { (asked: Pending) in asked.from == .page && asked.tab != nil && asked.tab?.id == tab?.id }
         let ofThisPage = queue.filter(isFromSamePage).count + (current.map(isFromSamePage) == true ? 1 : 0)
         let outranked = queue.count >= Self.maxQueued ? queue.lastIndex { $0.from.rawValue > from.rawValue } : nil
         let isFull = queue.count >= Self.maxQueued && outranked == nil
-        guard !isFull, from != .page || ofThisPage < Self.maxPerPage else {
+        guard !isFull, from != .page || ofThisPage < Self.maxPerPage, !isGuests || ofGuests < Self.maxOfGuests else {
             overflowDenials += 1
             return resume(.deny)
         }
@@ -414,7 +448,7 @@ final class AgentGrantPresenter {
             resume(answer)
         }
         let pending = Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
-                              offersAlways: offersAlways, from: from, holdsCall: holdsCall,
+                              offersAlways: offersAlways, from: from, isGuests: isGuests, holdsCall: holdsCall,
                               tabWasSessions: tab?.state.agentControl?.sessionID == session, token: token)
         queue.append(pending)
         putFirstThingsFirst()
@@ -430,7 +464,7 @@ final class AgentGrantPresenter {
     }
 
     private func sortQueue() {
-        queue = [Asker.call, .pageInCall, .page].flatMap { asker in queue.filter { $0.from == asker } }
+        queue = Asker.allCases.flatMap { asker in queue.filter { $0.from == asker } }
     }
 
     /// (2026-12-23) An agent's call works on `tab` now. What its page asked before about itself matters to that call (a
@@ -439,9 +473,10 @@ final class AgentGrantPresenter {
         let isPages = { (asked: Pending) in asked.holdsCall && asked.from == .page && asked.tab?.id == tab }
         let isShown = current.map(isPages) == true
         guard isShown || queue.contains(where: isPages) else { return }
-        for index in queue.indices where isPages(queue[index]) { queue[index].from = .pageInCall }
+        for index in queue.indices where isPages(queue[index]) { queue[index].from = queue[index].isGuests ? .guest : .pageInCall }
         if isShown {
-            current?.from = .pageInCall
+            let isGuests = current?.isGuests == true
+            current?.from = isGuests ? .guest : .pageInCall
             startTimeout()
         }
         putFirstThingsFirst()
@@ -549,7 +584,7 @@ final class AgentGrantPresenter {
         }
         let card = AgentGrantCardView(question: next.question, agentName: next.agentName, offersAlways: next.offersAlways)
         let token = next.token
-        card.onAnswer = { [weak self] answer in self?.finish(token: token, answer) }
+        card.onAnswer = { [weak self] answer in self?.finish(token: token, answer, isPressed: true) }
         card.onShowPage = { [weak self] in
             guard let current = self?.current, current.token == token, let tab = current.tab else { return }
             AgentMonitorController.expandHandler(AgentMonitorExpandRequest(sessionID: current.session, tabID: tab.id, fromTakeOver: false))
@@ -572,10 +607,12 @@ final class AgentGrantPresenter {
         }
     }
 
-    private func finish(token: UUID, _ answer: AgentGrantAnswer) {
+    private func finish(token: UUID, _ answer: AgentGrantAnswer, isPressed: Bool = false) {
         guard let done = current, done.token == token else { return }
         takeDown()
+        self.isPressed = isPressed
         done.resume(answer)
+        self.isPressed = false
         showNextIfNeeded()
     }
 

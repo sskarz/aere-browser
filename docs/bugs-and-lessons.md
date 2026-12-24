@@ -6369,6 +6369,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A tab that goes to such a page asks for the connection now. Only the tab's own visits do: a page that looks for its server every second would keep `ssh` busy.
 - **Verification:** `AgentPaneE2ETests.testAPageThatCantComeFromTheOtherMacSaysWhy`; found by hand with two copies in a virtual Mac.
 
+### 2369. What Aere left behind after "Keep agents working" and the setup guide (2026-12-23)
+- **Area:** Keep agents working, Your Machines guide
+- **Symptom:** "Your agents are done" stayed in Notification Center after Aere was open again. A script that asked Aere to quit was refused while the guide's last page was up. In a new Aere "Add a Machine…" was grey, with a hint to another page of Settings.
+- **Root Cause:** The notification was only ever posted. An `NSPanel` shown as a sheet refuses `terminate` unless it says otherwise. The guide needs agents on, and left finding that switch to the person.
+- **Files / Symbols:** `KeepWorking.takeDoneNoteBack`, `RemoteGuideSheet.begin`, `RemoteJoinGuide.connect`.
+- **Fix / Mitigation:** The first window after a launch or a return takes the notification back; the sheet lets Aere quit; the guide turns agents on when it connects and says so before.
+- **Verification:** `AgentPaneE2ETests.testQuittingStaysForTheAgentsAndThenQuits` and `.testConnectingToAnotherMacTurnsAgentsOn`; found by hand in a virtual Mac.
+
 ### 2371. The reply to typing showed the suggestions of the word before (2026-12-23)
 - **Area:** Agent driver, settle
 - **Symptom:** An agent typed a name into a guest field and was shown the previous name's suggestions; one run needed four more calls to add five people.
@@ -6385,7 +6393,39 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Its address opens in a tab of the agent's own, once, where no question is needed. Whatever that load would ask about (a redirect or script that goes to a sign-in elsewhere) is refused without a card.
 - **Verification:** `testTheFirstReadOpensTheUsersAddress`, `testTheFirstReadNeverAsksAboutARedirect`, `testTheFirstReadNeverAsksAboutAScriptThatLeaves`.
 
-### 2373. Scripts added up a part of the table (2026-12-23)
+### 2373. Sync said "Up to date" without having asked iCloud (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After a relaunch, or while Aere stayed in front, another Mac's changes didn't come, and the page said "Up to date". Leaving Aere and coming back brought them within a second.
+- **Root Cause:** `CKSyncEngine.fetchChanges()` asks iCloud only when a push or the engine's own coming-to-the-front event told it that there is something. Otherwise it returns at once, without an error. Aere also never registered for pushes, which CloudKit doesn't do for an app.
+- **Files / Symbols:** `CloudKitSyncTransport.readZone`, `SyncCenter.someTimePassed`.
+- **Fix / Mitigation:** Aere reads its zone itself, with its own change token, and says "Up to date" only after a real read. It registers for pushes and asks every five minutes in front. Reading past the engine also means doing what the engine does: checking whose iCloud it is before and after, and noticing that a copy was deleted and made anew when only the token is refused (`isAnotherCopy`). The engine sends by itself right after a launch, before anything was read, so it only gets something to send inside a round that has read the zone (`isSending`). Such a copy may have the same things under other ids, so sync turns off as after any deletion, and turning it on again joins it.
+- **Verification:** `testACopyMadeAnewUnnoticedTurnsSyncOffAndCanBeJoined`, and by hand against real iCloud; the pretend iCloud always answers and can't show this. CloudKit sends no push to the Mac that made the change, so two copies on one Mac can't show pushes.
+
+### 2374. After a conflict the agreed record waited for the next look (2026-12-23)
+- **Area:** Sync
+- **Symptom:** Two copies renamed the same Space; the merged record went out 80 seconds later.
+- **Root Cause:** The engine keeps a refused record on its list and sends it when macOS finds it convenient.
+- **Files / Symbols:** `CloudKitSyncTransport.sentRecords`, `syncNow`.
+- **Fix / Mitigation:** A conflict starts a round at once, at most five in a row. It runs outside the engine's own task: asking the engine for anything from inside one of its events isn't allowed.
+- **Verification:** By hand against real iCloud.
+
+### 2375. Sync turned itself off a second after it was turned on again (2026-12-23)
+- **Area:** Sync
+- **Symptom:** After "Delete Copy", turning sync on again on the same Mac ended with "The copy in iCloud was deleted".
+- **Root Cause:** A `CKSyncEngine` without saved state is first told what happened before, the old zone's deletion included. Aere took that for a new one.
+- **Files / Symbols:** `CloudKitSyncTransport.handleEvent`, `.fetchedDatabaseChanges`.
+- **Fix / Mitigation:** The event only makes Aere read the zone from its start. That read says whether it is gone.
+- **Verification:** By hand against real iCloud.
+
+### 2376. Every other switch back to a tab took twice as long (2026-12-23)
+- **Area:** Tab switch, WebKit
+- **Symptom:** Going back and forth between two tabs, 24 of 60 switches took 100 to 165 ms; Chrome's took 52 to 78.
+- **Root Cause:** The page that is left was taken out of the window. When such a page returns, WebKit blocks the app until the page's process, slowed down while hidden, has drawn it. That wait depends on "in a window", not on "visible".
+- **Files / Symbols:** `WebViewHostContainerView.keepReady`, `AereWebView.isKeptReady`, `WKWebView.shownWindow`.
+- **Fix / Mitigation:** The page left last stays in the window in a hidden view until something else needs the place, or a minute has passed. Everything that read `webView.window` as "on screen" or "free" reads `shownWindow`. A page with an open date picker, suggestion list, colour or validation bubble isn't kept: WebKit closes those only when the page leaves the window (found by hand, the tests don't open real pickers). Known and accepted: for that minute WebKit doesn't yet hold back a video or sound element the page adds after it was left.
+- **Verification:** `MotionE2ETests.testTabSwitchGhostCrossfadesLandsAndNeverPilesUp` (the page left last stays ready); `round2.sh`, `PARTS=switch`.
+
+### 2377. Scripts added up a part of the table (2026-12-23)
 - **Area:** Agent bridge, `aere script`
 - **Symptom:** In a benchmark run a script that filtered `aere.read()` found 9 invoices of 31, and another got a list of changes in place of the page. Nothing said so.
 - **Root Cause:** The answer made for an agent to look at (folded lists, cut text, a diff when shorter) was also what a script computed with.
@@ -6394,7 +6434,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAReadForAScriptIsWhole`, `testScriptsWorkWithTheWholePage`.
 - **Lesson:** Text shortened for a reader must never be the input of a computation.
 
-### 2374. Text mode left the tables out (2026-12-23)
+### 2378. Text mode left the tables out (2026-12-23)
 - **Area:** Agent driver
 - **Symptom:** `read --mode text` of a pricing page had the heading "Limits by plan" and nothing under it.
 - **Root Cause:** It was the reading view's extraction, made for articles.
@@ -6402,7 +6442,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Text mode renders the same tree as every other read, without refs. It names what it left out around the main part.
 - **Verification:** `testTextModeKeepsTables`.
 
-### 2375. A password could be read as part of a label (2026-12-23)
+### 2379. A password could be read as part of a label (2026-12-23)
 - **Area:** Agent driver, safety
 - **Symptom:** `<label><input type=checkbox> Use key <input type=password></label>` read as `checkbox "Use key hunter2"`, though the field itself said "(hidden)". Found in review; older than the change it was found in.
 - **Root Cause:** An accessible name includes the value of a field that stands inside the label. Only the field's own line was masked.
@@ -6411,7 +6451,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testASecretFieldInsideALabelIsNotInItsName`, `testTheRestOfATextLeavesOutASecretEditor`.
 - **Lesson:** A secret has to be left out where text is gathered, not where one line is written.
 
-### 2376. Words around a line break were read as one (2026-12-23)
+### 2380. Words around a line break were read as one (2026-12-23)
 - **Area:** Agent driver
 - **Symptom:** `1 Main St<br>Oslo` was read as "1 Main StOslo", and a column named `Ship<br>date` as "Shipdate". Agents copied addresses wrong, and scripts didn't find the column. Found in review; as old as the page view itself.
 - **Root Cause:** The page view puts words next to each other when nothing stands between them. A `<br>` was an empty element without a role, which was dropped with nothing in its place.

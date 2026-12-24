@@ -365,6 +365,9 @@ final class AereAppController {
         self.aiService = AIService.make(for: initialOptions)
         connectNowPlaying()
         memoryPressure.workspaces = { [weak self] in self?.openWorkspaces ?? [] }
+        memoryPressure.pressureBegan = { [weak self] in
+            self?.browserControllers.forEach { $0.rootView.container.dropKeptPage() }
+        }
         memoryPressure.start()
         BackgroundTabBudget.shared.configuration = initialOptions.backgroundTabs(for: AereSettings.shared.storedTabSleepPace)
         appliedTabSleepPace = AereSettings.shared.storedTabSleepPace
@@ -756,7 +759,8 @@ final class AereAppController {
         DispatchQueue.main.async { [weak self, weak tab] in
             MainActor.assumeIsolated {
                 guard let self, let tab, !tab.isClosed, !tab.isHostedInMiniplayer, let page = tab.webView,
-                      page.superview == nil, page.fullscreenState == .notInFullscreen else { return }
+                      page.superview == nil || (page as? AereWebView)?.isKeptReady == true,
+                      page.fullscreenState == .notInFullscreen else { return }
                 let waiting = self.browserControllers.filter { !$0.isClosingWindow && $0.isMissingPage(of: tab) }
                 let next = waiting.count > 1 ? self.orderedBrowserControllers.first { front in waiting.contains { $0 === front } }
                     : waiting.first
@@ -1668,6 +1672,15 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }
         #endif
         controller.enforceNonIntrusiveWindowState()
+    }
+
+    /// (Sync) Without pushes Sync still works, a few minutes later. The log says why other Macs' changes come late.
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync").error("no pushes: \(error.localizedDescription, privacy: .public)")
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync").info("pushes are on")
     }
 
     /// (Pages 2026-12-13) Pages with a `beforeunload` handler may ask before Aere quits ("Leave this page?").

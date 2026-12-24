@@ -535,7 +535,7 @@ final class PasswordManager {
     /// focus there. A background tab (no window) or a page whose window focus is elsewhere (the address field, a
     /// card) that focuses a login field by script gets none, so no card waits for the user behind their back.
     static func pageHasKeyboardFocus(_ tab: WebKitTab) -> Bool {
-        guard let webView = tab.webView, let window = webView.window,
+        guard let webView = tab.webView, let window = webView.shownWindow,
               let responder = window.firstResponder as? NSView else { return false }
         return responder === webView || responder.isDescendant(of: webView)
     }

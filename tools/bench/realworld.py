@@ -66,7 +66,9 @@ All pages here are LOCAL (127.0.0.1); `--plan launch:5,tabops:5,memory:5,idle:3,
   power      a long local page; macmon's whole-Mac power minus the session's idle baseline (mW), and the browser's
              own energy (procstat ri_energy, Ardia's measure) over --power-seconds (60) each: idle with the window in
              view; scrolling at 1000 px/s (pixel wheel events, 20 px every 20 ms, direction flipped every 10 s);
-             switching between two tabs twice a second; idle with the window MINIMIZED (⌘M, checked off screen).
+             switching between two tabs twice a second, with a Shift press at the same pace before and after
+             (switch-none: what the keys cost); idle in view again; idle with the window MINIMIZED (⌘M, checked off
+             screen). chip_power.py compares browsers against their own idle.
              The video row is the video suite's (power-video).
   Validity of the timings: the viewport assert of the launch through the bb-go page (a link launch has no page before
   it paints: its page size is recorded, not equalised), a black-flash clock check in EVERY recording (|syncLagMs| <=
@@ -283,8 +285,8 @@ def suite_minutes(video_s, tabs_idle, idle_window=60, idle_after=120, power_s=60
     est["tabs"] = len(TABS) * 6 / 60 + 1 + tabs_idle / 60 + 1
     # 2 x (fresh window, then a wait until `idle_after` s after the load, then the settled window), 19 tabs, launch
     est["idle"] = 2 * (max(idle_after, idle_window) + idle_window) / 60 + 19 * 2.5 / 60 + 1.5
-    # 20 s first settle, 4 phases of (settle + span), tab 2 and the minimize, launch and quit
-    est["power"] = (20 + 4 * (power_settle + power_s) + 15) / 60 + 1.5
+    # 20 s first settle, 7 phases of (settle + span), tab 2 and the minimize, launch and quit
+    est["power"] = (20 + 7 * (power_settle + power_s) + 15) / 60 + 1.5
     return est
 
 
@@ -507,6 +509,29 @@ def colour_series(fr, region, name, step=1):
     return out
 
 
+def settled_onset(fr, region, t_act, t_seen, step=1, near=0.05):
+    """The first frame from `t_seen` on whose mean colour is within `near` of the way from the frame before the action
+    to the last one: the end of a fade. (colour_series can't tell: every pixel of a plain page changes to the nearest
+    marker colour in the same frame, somewhere in the middle of the fade.)"""
+    first = last_index_before(fr["t"], t_act)
+    if first is None:
+        return None
+
+    def mean(frame):
+        n, total = 0, [0, 0, 0]
+        for px in _pixels(frame, fr["w"], fr["h"], region, step):
+            n += 1
+            for i in range(3):
+                total[i] += px[i]
+        return [v / max(n, 1) for v in total]
+
+    def distance(a, b):
+        return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+    end = mean(fr["frames"][-1])
+    way = distance(mean(fr["frames"][first]), end)
+    return next((t for t, frame in zip(fr["t"], fr["frames"]) if t >= t_seen and distance(mean(frame), end) <= near * way), None)
+
+
 def luma_series(fr, region, step=1):
     """[(t, mean luma 0-255 of the region)]: the black clock-check flash, as flash_onset reads it."""
     out = []
@@ -573,7 +598,7 @@ def fall_onset(series, t_from, t_to=None, rel=0.5, min_base=0.3):
 
 
 def analyse_frames(fr, item, beacons):
-    """One timing recording -> timing records ({"row", "ms", "syncLagMs" | "clockUnchecked", "error" | "note"}).
+    """One timing recording -> timing records ({"row", "ms", "fullMs", "syncLagMs" | "clockUnchecked", "error" | "note"}).
     item: start (wall s), screenPt, flash {key, setAt, region}, tAct (open / Return / switch key), tUi (⌘T / ⌘N) or
     None, target (marker colour), before (the colour that should go at tUi) or None, paintRegion (None = whole
     screen), windowRegion, rows {paint, window, ui, fcp, page}, i, nullNote (a never-seen paint is a note, not an
@@ -608,7 +633,9 @@ def analyse_frames(fr, item, beacons):
         cs = colour_series(fr, preg, item["target"], step=1 if preg else 2)
         paint_t, peak, why = rise_onset(cs, t_act, t_to, 0.5, min_peak)
         if paint_t is not None:
-            rec(rows["paint"], (paint_t - t_act) * 1000, **clock)
+            # `ms`: the page's colour is there (partway through a fade); `fullMs`: the fade is over.
+            full_t = settled_onset(fr, preg, t_act, paint_t) if preg else None
+            rec(rows["paint"], (paint_t - t_act) * 1000, fullMs=full_t and round((full_t - t_act) * 1000, 1), **clock)
         elif why == "never seen" and item.get("nullNote"):
             rec(rows["paint"], note=item["nullNote"])
         else:
@@ -899,6 +926,18 @@ class Macmon:
             self.p.kill()
         return parse_macmon(self.lines)
 
+    def values(self, key):
+        """Every sample of one power field, in order (a mean alone hides a burst of someone else's work)."""
+        out = []
+        for line in self.lines:
+            try:
+                v = json.loads(line).get(key)
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(v, (int, float)):
+                out.append(round(v, 3))
+        return out
+
 
 class ScreenRecorder:
     """ffmpeg avfoundation screen capture of one rectangle (screen pixels), 30 fps, wall-clock timestamps."""
@@ -991,7 +1030,7 @@ class RealWorld(bb.Session):
     def inp(self, root, *a):
         """bbtool input command (key / type / click / scroll / move) that stops if `root` is not the frontmost app."""
         env = dict(os.environ, BB_FRONT_PID=str(root))
-        r = subprocess.run([self.bbtool, *[str(x) for x in a]], capture_output=True, text=True, timeout=120, env=env)
+        r = subprocess.run([self.bbtool, *[str(x) for x in a]], capture_output=True, text=True, timeout=120 + self.args.power_seconds, env=env)
         try:
             d = json.loads(r.stdout)
         except ValueError:
@@ -1279,6 +1318,7 @@ class RealWorld(bb.Session):
         rec["peakFootprintMB"] = round(max(peak + [b["footprint"]]) / 2**20)
         rec["power"] = power
         rec["powerSamples"] = n
+        rec["chipW"] = mm.values("all_power")
         if self.baseline_w and power.get("sys_power") is not None:
             rec["powerAboveIdleW"] = round(power["sys_power"] - self.baseline_w, 3)
         return rec
@@ -1884,17 +1924,24 @@ class RealWorld(bb.Session):
         if not self.wait_beacon(f"{gid}-p2-fcp", 15):
             rec.setdefault("pagesNotReported", []).append(2)
         keys = self.probe_switch_keys(name, root, wid, f"{gid}-p1", f"{gid}-p2", rec)
-        count = [0]
 
-        def switch():       # two switches a second
-            end = time.time() + P
-            while time.time() < end:
-                self.inp(root, "key", keys[count[0] % 2])
-                count[0] += 1
-                time.sleep(0.5)
-        phase("switch", switch)
-        if "switch" in ph:
-            ph["switch"]["switches"] = count[0]
+        def press(key, first, second):      # two presses a second, all from one process
+            pressed = {}
+
+            def body():
+                pressed.update(self.inp(root, "alternate", first, second, 500, P))
+                if abs(pressed["seconds"] - P) > 2:
+                    raise RuntimeError(f"the keys took {pressed['seconds']:.0f} s, not {P}")
+            phase(key, body)
+            ph[key]["pressed"] = pressed.get("pressed", 0)
+
+        # Presses at the same pace that no browser acts on (Shift alone), right before and after: what the keys themselves
+        # cost this Mac. A tab's own key won't do: Safari's cycles, and Aere selects the tab again.
+        press("switch-none", "shift", "shift")
+        press("switch", keys[0], keys[1])
+        ph["switch"]["switches"] = ph["switch"]["pressed"]
+        press("switch-none-after", "shift", "shift")
+        phase("idle-visible-after", lambda: time.sleep(P))
         self.front(root, wid)
         self.inp(root, "key", keys[0])
         time.sleep(1.0)
@@ -2460,6 +2507,13 @@ def self_test_ardia_rows(expect):
     got3 = {t["row"]: t for t in analyse_frames(fr3, item3, {"t1-flash2": {"at": 1000284.0}})}
     expect("new tab paint / ui / clock", (got3["newtab"]["ms"], got3["newtab-ui"]["ms"], got3["newtab"]["syncLagMs"],
                                           got3["newtab"]["i"]), (200.0, 100.0, 16, 3))
+    # a fade from orange to green, 1.0 s to 2.0 s after the action at 0.95: seen partway, full at its end
+    def fade_at(t):
+        k = min(1.0, max(0.0, t - 1.0))
+        return frame(tuple(round(a + (b - a) * k) for a, b in zip(MARKS["orange"], MARKS["green"])))
+    fr5 = {"w": 16, "h": 8, "t": ts, "frames": [fade_at(t) for t in ts]}
+    got5 = analyse_frames(fr5, dict(item3, target="green", tUi=None, tAct=1000.95, flash={}, rows={"paint": "switch"}), {})[0]
+    expect("fade: seen, then full", (400 < got5["ms"] < 800, got5["fullMs"]), (True, 1050.0))
     # a switch whose target colour was already showing: an error, not a time
     item4 = dict(item3, target="orange", tAct=1000.8, rows={"paint": "switch"})
     expect("switch already on screen", analyse_frames(fr3, item4, {})[0].get("error"),

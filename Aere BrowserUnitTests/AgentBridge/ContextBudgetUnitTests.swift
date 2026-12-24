@@ -34,6 +34,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         /// (2026-12-17, lean agent tools PR 2) The two listed browser tools plus the base instructions (was ≈ 1,800 for
         /// the 21 tools alone).
         static let browserTools = 650
+        static let otherMac = 70
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
@@ -111,6 +112,11 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         print("AGENT-METRIC context.tools browser=\(browser) coordinator=\(coordinator) thread=\(thread) ask=\(ask)")
         print("AGENT-METRIC context.role coordinator=\(coordinatorRole) thread=\(threadRole) base=\(tokens(AgentMCPServer.instructions))")
         XCTAssertLessThanOrEqual(browser + tokens(AgentMCPServer.instructions), Budget.browserTools)
+        // (Your Machines) A project's chat where another Mac was let in.
+        let withOtherMac = tokens(AgentMCPTools.definitions(otherMacs: ["MacBook Pro"])) - browser
+        print("AGENT-METRIC context.tools otherMac=\(withOtherMac)")
+        XCTAssertGreaterThan(withOtherMac, 0)
+        XCTAssertLessThanOrEqual(withOtherMac, Budget.otherMac)
         XCTAssertLessThanOrEqual(coordinator, Budget.coordinatorTools)
         XCTAssertLessThanOrEqual(thread, Budget.threadTools)
         XCTAssertLessThanOrEqual(ask, Budget.askTool)

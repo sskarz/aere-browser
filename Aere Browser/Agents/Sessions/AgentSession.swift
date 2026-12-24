@@ -38,6 +38,11 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     let colorHex: String
     let profileID: UUID
     let usesSignedInSessions: Bool
+    /// (Your Machines, step 4b) The other Mac of the person's its agent runs on (`RemoteGuests`), and what its tabs' cookies go by
+    /// (`TabProfile.guest`).
+    let guestOf: UUID?
+    let guestData: UUID?
+    var isGuest: Bool { guestOf != nil }
     /// (2026-12-12) The browser window whose Agent pane chat owns this session: its pages open as tabs in that
     /// window's sidebar (in its current Space), marked as the agent's. Nil for agents connected from outside (MCP /
     /// command line), whose tabs stay in the Agents Space.
@@ -57,12 +62,14 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     private unowned let manager: AgentSessionManager
 
     init(id: AgentSessionID, agent: AgentIdentity, colorHex: String, profileID: UUID, usesSignedInSessions: Bool,
-         manager: AgentSessionManager) {
+         guestOf: UUID? = nil, manager: AgentSessionManager) {
         self.id = id
         self.agent = agent
         self.colorHex = colorHex
         self.profileID = profileID
         self.usesSignedInSessions = usesSignedInSessions
+        self.guestOf = guestOf
+        guestData = guestOf == nil ? nil : UUID()
         self.manager = manager
         lastCallAt = manager.clock()
     }
@@ -710,7 +717,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 if let file = fileInstead(of: tab, since: gateMark, serial: serial) { return .file(file) }
                 if let failure = tab.state.navigationFailure { return .failed(failure) }
                 // (2026-12-22) A text file on its way (`AgentTextFile`) counts like a card: the page that shows it loads after.
-                if AgentUserWait.shared.isWaiting(keys) || AgentTextFile.isOpening(tab) {
+                if AgentUserWait.shared.isWaiting(keys) || AgentTextFile.isOpening(tab) || tab.isFollowingToOtherMac {
                     if !hadCard { hadCard = true }
                     sawLoading = false
                     return nil

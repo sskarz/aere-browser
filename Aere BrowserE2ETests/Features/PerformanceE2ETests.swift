@@ -207,7 +207,7 @@ final class PerformanceE2ETests: AereE2ETestCase {
         restored.window?.close()
     }
 
-    /// Background tabs are hidden from WebKit: only the selected tab's web view is in a window, so WebKit throttles
+    /// Background tabs are hidden from WebKit: only the selected tab's web view is visible in a window, so WebKit throttles
     /// the others' timers and stops rendering them. And the app process itself does (almost) nothing while idle with
     /// 20 tabs open: no loading marks ticking, no observation storms.
     private func pb_BackgroundTabsAreOutOfTheWindowAndTheAppIdles() async throws {
@@ -216,8 +216,10 @@ final class PerformanceE2ETests: AereE2ETestCase {
         browser.selectTab(id: tabs[5].id)
         try await Task.sleep(for: .milliseconds(500))
 
-        let inWindow = tabs.filter { $0.webView?.window != nil }
-        XCTAssertEqual(inWindow.map(\.id), [tabs[5].id], "Only the selected tab's web view is in a window")
+        let shown = tabs.filter { $0.webView?.shownWindow != nil }
+        XCTAssertEqual(shown.map(\.id), [tabs[5].id], "Only the selected tab's page is shown")
+        let seen = tabs.filter { $0.webView.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } == true }
+        XCTAssertEqual(seen.map(\.id), [tabs[5].id], "The page left last is hidden, so WebKit slows it down too")
         let window = try mainWindow(of: browser)
         let ticking = allMarks(in: window).filter(\.hasDisplayLink)
         let where_ = ticking.map { mark -> String in
