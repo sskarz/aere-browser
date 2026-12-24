@@ -118,7 +118,9 @@ final class ProjectSectionView: FlippedView {
 
     // MARK: Content
 
-    func apply(_ model: ProjectSectionModel?) {
+    /// `settles`: rows that stay glide to their new places (another Space's come in with it, another side's with the list).
+    func apply(_ model: ProjectSectionModel?, settles: Bool = false) {
+        let moves = settles && model?.side == self.model?.side
         waiting = nil
         guard model != self.model else { return }
         if let model, model.side == self.model?.side, chatRows.contains(where: \.isRenaming) {
@@ -140,8 +142,48 @@ final class ProjectSectionView: FlippedView {
         // (Your Machines) With other Macs under it, the first list says whose it is.
         let heading = model.machines.isEmpty ? "PROJECTS" : model.thisMac.localizedUppercase
         if projectsLabel.stringValue != heading { projectsLabel.attributedStringValue = Self.smallCaps(heading).attributedStringValue }
+        let answers = !answerCard.isHidden
+        let moving = moves && rebuildsRows ? InkPlaces(places, in: self, next: Self.placeIDs(model), earlier: motion) : nil
         if rebuildsRows { rebuild() }
         needsLayout = true
+        guard moves, moving != nil || (model.side == .tabs && !answers && model.attention != nil) else { return }
+        layout(width: bounds.width)
+        if let moving { motion = moving.settle(places) }
+        if !answers, !answerCard.isHidden, let run = InkSettle(in: self) {
+            run.arrive(answerCard, from: CGVector(dx: 0, dy: -InkSettle.T.rise))
+            run.start()
+        }
+    }
+
+    private var motion: InkSettle?
+
+    /// What the Agents side lists, by what it stands for.
+    private var places: [(id: AnyHashable, view: NSView)] {
+        guard let model, model.side == .agents else { return [] }
+        var places: [(id: AnyHashable, view: NSView)] = []
+        for (project, row) in zip(model.projects, projectRows) { places.append((project.id, row)) }
+        if let archivedRow { places.append(("archived", archivedRow)) }
+        for (machine, views) in zip(model.machines, machineViews) {
+            places.append(("machine \(machine.id)", views.heading))
+            for (project, row) in zip(machine.projects, views.rows) { places.append(("machine \(machine.id) \(project.id)", row)) }
+        }
+        places.append(("chats", chatsLabel))
+        for (chat, row) in zip(model.chats, chatRows) { places.append(("chat \(chat.key)", row)) }
+        return places
+    }
+
+    private static func placeIDs(_ model: ProjectSectionModel) -> [AnyHashable] {
+        guard model.side == .agents else { return [] }
+        var ids: [AnyHashable] = []
+        for project in model.projects { ids.append(project.id) }
+        if model.archivedCount > 0 { ids.append("archived") }
+        for machine in model.machines {
+            ids.append("machine \(machine.id)")
+            for project in machine.projects { ids.append("machine \(machine.id) \(project.id)") }
+        }
+        ids.append("chats")
+        for chat in model.chats { ids.append("chat \(chat.key)") }
+        return ids
     }
 
     // MARK: Rows by what they are (menus and keys)

@@ -2225,7 +2225,8 @@ final class AgentPaneController {
         let wasEmpty = pane.showsEmpty
         // (2026-12-16) A chat that starts with a message waiting (a thread continued with another agent, a hand-off) is
         // not an empty box: without this the composer jumped up under "What should we work on?" until it was sent.
-        let restoring = !(chat.restoredEntries?.isEmpty ?? true) && (chat.phase == .idle || chat.phase == .starting)
+        // Nor is a chat of the agent's own history while it is read: the box stays down.
+        let restoring = (chat.resume != nil || !(chat.restoredEntries?.isEmpty ?? true)) && (chat.phase == .idle || chat.phase == .starting)
         pane.opening = nil
         pane.showsEmpty = chat.entries.isEmpty && chat.queuedMessages.isEmpty && !restoring
         if pane.showsEmpty { pane.empty.show(noAgent: false) }

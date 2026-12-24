@@ -107,7 +107,8 @@ enum AereMotion {
             ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),
         ]
         /// No transition is longer than this. (Showpieces outside `all` are the exceptions: the Library drawer, the toasts,
-        /// Group Tabs' glide into its folders, `TidyThreads.rows`, and Split View's `SplitSpring`; none makes anything wait.)
+        /// Group Tabs' glide into its folders, `TidyThreads.rows`, Split View's `SplitSpring` and `InkSettle`; none makes anything
+        /// wait.)
         static let cap: TimeInterval = 0.25
 
         /// (2026-12-14, Library drawer) The drawer's choreography, as the owner approved it in the mockup ("Page lift +
@@ -279,6 +280,35 @@ enum AereMotion {
             static let slash: TimeInterval = 0.14
             static let nopeAt: TimeInterval = 0.55
             static let nope: TimeInterval = 0.5
+        }
+
+        /// (2026-12-23, InkSettle.swift, docs/features/smooth-transitions.md) What opens, closes or switches on the page, in
+        /// lists and in chats, as the owner picked it ("Ink spring"): a panel has Split View's spring, small things a calmer
+        /// one. Outside `all`/`cap` like Split View; nothing waits for it (frames are final at once).
+        nonisolated enum InkSettle {
+            /// A panel's run (its spring is `SplitSpring`'s).
+            static let panelLength: TimeInterval = 0.55
+            /// A panel filling the page: the same spring, damped so that it stops at its mark.
+            static let pageDamping = 0.98
+            /// A card on a long way (the message box after the first message): about 1.5 % past its mark.
+            static let farDamping = 0.80
+            /// Rows, cards, buttons: about 0.5 % past their mark.
+            static let quietDamping = 0.86
+            static let quietOmega = 24.0
+            static let quietLength: TimeInterval = 0.34
+            static let fadeIn: TimeInterval = 0.14
+            static let fadeOut: TimeInterval = 0.12
+            /// The page card's whole content changing (a chat, a Sketchbook, a note, a page).
+            static let pageFade: TimeInterval = 0.13
+            /// The red line writing itself under a tab just picked.
+            static let underline: TimeInterval = 0.22
+            /// A run is over this long after its last frame (ghosts go).
+            static let margin: TimeInterval = 0.05
+            /// How far a part of a panel comes in from when it takes another's place, and a card or row when it appears.
+            static let sideStep: CGFloat = 36
+            static let rise: CGFloat = 8
+            /// A card at the sidebar's bottom.
+            static let cardRise: CGFloat = 16
         }
 
         /// (2026-12-21, Ink spring, SplitSpring.swift, docs/features/split-spring.md) Split View changes, as the owner picked
