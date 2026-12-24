@@ -143,7 +143,7 @@ struct FirstRunDrawing: View {
                 let gap: CGFloat = all.count > 3 ? 58 : 78, top: CGFloat = all.count > 3 ? 142 : [206, 176, 144][max(0, all.count - 1)]
                 return Placed(slip: all[index], x: 180 + (at - 1) * 5, y: top + at * gap, turn: turns[index])
             case .empty(let isLarge) where index < 3:
-                return Placed(slip: blank, isEmpty: true, y: isLarge ? 144 + at * 78 : 186 + at * 60, scale: isLarge ? 1 : 0.78, turn: turns[index], opacity: 0.5)
+                return Placed(slip: blank, isEmpty: true, y: isLarge ? 144 + at * 78 : 186 + at * 60, scale: isLarge ? 0.88 : 0.66, turn: turns[index], opacity: 0.5)
             // Into the phone they go, or out of the Mac they come.
             default: return Placed(slip: blank, isEmpty: true, x: scene.hasLine ? 66 : 180, y: scene.hasLine ? 240 + at * 21 : 144 + at * 58, scale: scene.hasLine ? 0.2 : 0.8, opacity: 0)
             }

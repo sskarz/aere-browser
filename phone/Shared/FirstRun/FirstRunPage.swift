@@ -97,6 +97,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             .padding(.bottom, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicatorsFlash(onAppear: true)
+        .scrollIndicatorsFlash(trigger: page)
         .safeAreaInset(edge: .bottom, spacing: 0) { buttons(keepsRoom: false).padding(.horizontal, 11).padding(.vertical, 8).background(Color.paper.ignoresSafeArea()) }
         .frame(maxWidth: 700)
     }
@@ -119,7 +121,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     private func asHighAsNeeded(alignment: Alignment) -> some View {
         ViewThatFits(in: .vertical) {
             words
-            ScrollView { words }.scrollBounceBehavior(.basedOnSize)
+            ScrollView { words }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true).scrollIndicatorsFlash(trigger: page)
         }
         .frame(maxWidth: .infinity, alignment: alignment)
     }
@@ -166,7 +168,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
 
     private var title: some View {
         let height = text.isName ? min(66, titleSize * 1.8) : min(titleSize, 58)
-        return Text("\(text.title)\(Text(Self.cursor(height)).foregroundStyle(Color.signal).baselineOffset(-height * 0.12))")
+        return Text("\(text.title)\u{2060}\(Text(Self.cursor(height)).foregroundStyle(Color.signal).baselineOffset(-height * 0.12))")
             .font(.system(size: height, weight: .bold, design: .serif).italic())
             .lineSpacing(-height * 0.08)
             .minimumScaleFactor(0.6)
@@ -191,6 +193,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             if let button = text.button { Button(action: press) { Text(button).contentTransition(.opacity).frame(minHeight: 26) }.buttonStyle(.inkPrimary).disabled(isBusy).transition(.opacity) }
             if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).multilineTextAlignment(.center).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
         }
+        // Larger ones would leave no room for the words, or be cut themselves.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .frame(minHeight: keepsRoom ? 108 : 0, alignment: text.button == nil ? .bottom : .top)
         .padding(.horizontal, 15)
     }

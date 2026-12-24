@@ -104,7 +104,7 @@
         "INFOPLIST_KEY_NSFaceIDUsageDescription": "To make sure it is you who allows something on your Mac.",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "To reach your Mac when both are on the same Wi-Fi.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
-        "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
+        "INFOPLIST_KEY_UILaunchScreen_Generation": "NO",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",

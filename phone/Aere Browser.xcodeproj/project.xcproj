@@ -82,7 +82,7 @@
         "INFOPLIST_KEY_NSMicrophoneUsageDescription": "For sites you allow to use it, and for a video you record for one.",
         "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": "To save a picture from a page to your photos.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
-        "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
+        "INFOPLIST_KEY_UILaunchScreen_Generation": "NO",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",

@@ -47,7 +47,7 @@ extension PhoneFirstRun {
             return PhoneFirstRunWords(title: "Know when an agent needs you", detail: "Also while your iPhone is locked. Only you can read it.", button: "Turn On Alerts", other: "Not Now",
                                       picture: "A phone with an alert: An agent needs you")
         case .help:
-            return PhoneFirstRunWords(title: "Can\u{2019}t see your Mac?", checks: ["Aere is open there, on Settings, Your Machines", "Both are on the same Wi-Fi", "No Aere there yet? It\u{2019}s at aere.sanskar.dev"],
+            return PhoneFirstRunWords(title: "Can\u{2019}t see your Mac?", checks: ["Aere is installed, from aere.sanskar.dev", "It is open there, on Settings, Your Machines", "Both are on the same Wi-Fi"],
                                       button: "Scan Its Code Instead", other: "Not Now", picture: tangled)
         case .scan where isBusy: return PhoneFirstRunWords(title: "Connecting to \(name)", detail: "It needs a moment to answer.", other: "Cancel", picture: "The camera")
         case .scan:
