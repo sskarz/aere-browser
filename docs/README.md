@@ -133,4 +133,4 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 
 ## Media (`media/`)
 
-The README's banner, stills and GIFs. The banner comes from `tools/make-readme-banner.py`; the stills and GIFs from the opt-in `ReadmeMediaE2ETests` and `tools/make-readme-media.sh` (see [README media](features/readme-media.md)).
+The README's banner and stills. The banner comes from `tools/make-readme-banner.py`; the stills from the opt-in `ReadmeMediaE2ETests` and `tools/make-readme-media.sh` (see [README media](features/readme-media.md)). The README has no recordings of the app: they go out of date with every change.
