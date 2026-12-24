@@ -138,6 +138,10 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(gap(3), 36, "and to the next exchange")
         XCTAssertEqual(gap(4), 8, "\"Stopped.\" stands under the message it stopped")
         XCTAssertEqual((rows[4] as? AgentPaneNoticeRow)?.isUnderMessage, true)
+        let saved = page([person("Go"), entry(.notice(text: "Earlier: Read a file", isProblem: false)), said("Good.")]).rows
+        XCTAssertEqual((saved[1] as? AgentPaneNoticeRow)?.isUnderMessage, false, "a saved chat's steps belong to the answer")
+        XCTAssertEqual(saved[1].frame.minY - saved[0].frame.maxY, 36)
+        XCTAssertEqual(saved[2].frame.minY - saved[1].frame.maxY, 8)
         let inPanel = page([person("Go"), said("Good.")], width: 440, kind: .panel).rows
         XCTAssertEqual(inPanel[1].frame.minY - inPanel[0].frame.maxY, 30)
         let beside = page([person("Go"), worked(2), said("Good."), person("Next")], width: 380, kind: .side).rows

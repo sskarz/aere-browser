@@ -561,6 +561,11 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
     }
     private var textX: CGFloat { isProblem ? 14 : isUnderMessage ? 0 : 2 }
 
+    /// (Play-test) A saved chat's steps, back as one line: part of the answer under it, not a word about the message above.
+    var isSavedSteps: Bool {
+        if case .notice(let value, _) = entry.kind { value.hasPrefix(ProjectChatStore.savedStepsPrefix) } else { false }
+    }
+
     /// It has the red bar before its words.
     private(set) var isProblem = false
 
@@ -1257,6 +1262,8 @@ final class AgentPaneWorkingView: FlippedView {
         let room = bounds.width - label.frame.maxX - 4
         elapsed.stringValue = fullDetail
         if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
+        // (Play-test) Never half of them ("14" for "14 s"): the header has the clock too.
+        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = "" }
         let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
         elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
         updateAnimations()
@@ -1504,7 +1511,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             default: close()
             }
             if let notice = row as? AgentPaneNoticeRow {
-                let isUnder = !notice.isProblem && (above as? AgentPaneUserRow).map { !$0.isFromAgent } ?? false
+                let isUnder = !notice.isProblem && !notice.isSavedSteps && (above as? AgentPaneUserRow).map { !$0.isFromAgent } ?? false
                 if notice.isUnderMessage != isUnder {
                     notice.isUnderMessage = isUnder
                     heights[index] = notice.height(forWidth: width)
@@ -1520,7 +1527,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         case let user as AgentPaneUserRow: user.isFromAgent ? .card : .person
         case is ProjectNoteLineRow, is AgentPaneActivityRow: .line
         case is AgentPaneAgentRow: .answer
-        case is AgentPaneNoticeRow: .small
+        case let notice as AgentPaneNoticeRow: notice.isSavedSteps ? .line : .small
         case is AwaySummaryRow, is AgentPaneRelayRow: .divider
         default: .card
         }

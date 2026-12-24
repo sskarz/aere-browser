@@ -362,41 +362,84 @@ extension AgentPaneUnitTests {
     func testTheFourChoicesSayLessBeforeTheyGoOnToASecondLine() {
         let box = AgentPaneComposerView(frame: .zero)
         box.agentButton.logo = AgentBrandLogo.forAgent("claude")
-        box.optionsButton.shortTitle = "High"
         let pills = [box.agentButton, box.modelButton, box.permissionButton, box.optionsButton]
-        for (pill, title) in zip(pills, ["Claude Code", "Opus 4.5", "Auto", "Think: high"]) {
-            pill.isHidden = false
-            pill.title = title
+        func offer(_ agent: String, _ model: String, _ permission: String, thinking: String?) {
+            for (pill, title) in zip(pills, [agent, AgentPaneController.shortName(model), permission, "Think: \(thinking ?? "")"]) {
+                pill.isHidden = false
+                pill.title = title
+            }
+            box.modelButton.shortTitle = AgentPaneController.shortModel(model)
+            box.optionsButton.shortTitle = thinking.map(AgentPaneController.shortLevel)
+            box.optionsButton.isHidden = thinking == nil
         }
         func shown(_ width: CGFloat) -> (short: [Bool], lines: Int, height: CGFloat) {
             box.frame.size = NSSize(width: width, height: box.height(forWidth: width))
+            box.needsLayout = true
             box.layoutSubtreeIfNeeded()
-            for (a, b) in zip(pills, pills.dropFirst()) where a.frame.minY == b.frame.minY { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX) }
-            return (pills.map(\.isShort), Set(pills.map(\.frame.minY)).count, box.frame.height)
+            let shown = pills.filter { !$0.isHidden }
+            for (a, b) in zip(shown, shown.dropFirst()) where a.frame.minY == b.frame.minY { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX) }
+            let action: NSView = box.isTurnRunning ? (box.offersSendWhileRunning ? box.sendButton : box.stopButton) : box.sendButton
+            for pill in shown where pill.frame.maxY > action.frame.minY { XCTAssertLessThanOrEqual(pill.frame.maxX, action.frame.minX, "\(width)") }
+            return (shown.map(\.isShort), Set(shown.map(\.frame.minY)).count, box.frame.height)
         }
+        /// Only the model's name may be cut, and never under 64 pt.
+        func assertWhole(_ width: CGFloat, _ message: String) {
+            for pill in pills where !pill.isHidden {
+                let natural = pill.width(short: pill.isShort)
+                let least = pill === box.modelButton ? min(64, natural) : natural
+                XCTAssertGreaterThanOrEqual(pill.frame.width, least - 0.5, "\(message), \(pill.title) at \(width)")
+            }
+        }
+        offer("Claude Code", "Opus 4.5", "Auto", thinking: "high")
         let wide = shown(620)
         XCTAssertEqual(wide.short, [false, false, false, false])
         let full = pills.reduce(0) { $0 + $1.width(short: false) } + 100
-        XCTAssertEqual(shown(full - 14).short, [false, false, false, true], "first the thinking level alone")
+        XCTAssertEqual(shown(full - 18).short, [false, false, false, true], "first the thinking level alone")
         let beside = shown(340)
         XCTAssertEqual(beside.short, [true, false, false, true], "then the agent's logo alone")
         XCTAssertEqual(beside.lines, 1)
         XCTAssertEqual(beside.height, wide.height)
-        // While the agent works, Send comes beside Stop with the first letter: nothing else may move.
-        for width in stride(from: CGFloat(300), through: 620, by: 8) {
-            box.isTurnRunning = true
-            let empty = shown(width)
-            box.offersSendWhileRunning = true
-            let typed = shown(width)
-            XCTAssertEqual(typed.short, empty.short, "\(width)")
-            XCTAssertEqual(typed.height, empty.height, "\(width)")
-            box.offersSendWhileRunning = false
-            box.isTurnRunning = false
+
+        // The pane's usual width is 360, its box 340: one line for each agent, the model's provider and then its end give way.
+        for (agent, model, thinking) in [("Claude Code", "Default (recommended)", "default"), ("Codex", "GPT-6.3-Astra", "low"),
+                                         ("Codex", "GPT-6.3-Astra", "medium"), ("Antigravity", "Gemini Neon", "high")] {
+            offer(agent, model, "Auto", thinking: thinking)
+            XCTAssertEqual(shown(340).lines, 1, "\(agent), \(thinking)")
         }
-        let tight = shown(200)
-        XCTAssertEqual(tight.short, [false, false, false, false], "too narrow for one line: all the words, on more lines")
-        XCTAssertGreaterThan(tight.lines, 1)
-        XCTAssertEqual(box.optionsButton.title, "Think: high", "VoiceOver has the whole words")
+        let long = "OpenCode / MiMo-V2.6-Flash Preview"
+        XCTAssertEqual(AgentPaneController.shortModel(long), "MiMo-V2.6-Flash Preview")
+        offer("OpenCode", long, "Build", thinking: nil)
+        XCTAssertEqual(shown(340).lines, 1)
+        XCTAssertEqual(box.modelButton.isShort, true)
+        XCTAssertEqual(shown(620).short, [false, false, false], "with room, all the words")
+
+        let offers: [(String, String, String, String?)] = [("Claude Code", "Opus 4.5", "Auto", "high"), ("Codex", "GPT-6.3-Astra", "Auto", "medium"),
+                                                           ("OpenCode", long, "Build", nil), ("OpenCode", long, "Ask first", "high")]
+        for (agent, model, permission, thinking) in offers {
+            offer(agent, model, permission, thinking: thinking)
+            for width in stride(from: CGFloat(260), through: 700, by: 4) {
+                let idle = shown(width)
+                assertWhole(width, "idle")
+                XCTAssertLessThanOrEqual(idle.lines, 2, "\(agent) at \(width)")
+                if idle.lines == 2 { XCTAssertTrue(box.agentButton.isShort && box.modelButton.isShort, "a second line has the short words too") }
+                // While the agent works, Send comes beside Stop with the first letter: nothing else may move.
+                box.isTurnRunning = true
+                let empty = shown(width)
+                assertWhole(width, "working")
+                let places = pills.map(\.frame)
+                box.offersSendWhileRunning = true
+                let typed = shown(width)
+                XCTAssertEqual(typed.short, empty.short, "\(width)")
+                XCTAssertEqual(pills.map(\.frame), places, "\(width)")
+                XCTAssertEqual(typed.height, empty.height, "\(width)")
+                XCTAssertEqual(empty.height, idle.height, "\(agent) at \(width): the same height before the turn")
+                box.offersSendWhileRunning = false
+                box.isTurnRunning = false
+            }
+        }
+        offer("Claude Code", "Opus 4.5", "A permission with a very long name", thinking: "a level with a very long name")
+        XCTAssertEqual(shown(260).lines, 2, "never a third line")
+        XCTAssertEqual(box.optionsButton.title, "Think: a level with a very long name", "VoiceOver has the whole words")
     }
 
     func testInkwellUsageMenuIsAsTallAsItsRows() {

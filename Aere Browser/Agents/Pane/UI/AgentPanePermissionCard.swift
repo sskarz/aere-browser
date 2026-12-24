@@ -65,6 +65,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 3
+        // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the tooltip has all of it).
+        [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
         // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
         // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.
@@ -78,6 +80,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
             let button = ScribbleNSButton(frame: .zero)
             button.title = AgentAttentionCaption.singleLine(option.name, limit: 32)
+            // (Play-test) All of a longer one ("Yes, allow all edits in kettle-notes").
+            let fullName = AgentAttentionCaption.singleLine(option.name, limit: 4000)
+            if fullName != button.title { button.toolTip = fullName }
             button.style = option.kind.hasPrefix("allow") ? .primary : .secondary
             button.seed = AereTheme.seed(for: id)
             ScribbleLabels.identify(button, id, label: button.title)

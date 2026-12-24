@@ -838,10 +838,10 @@ final class AgentPaneView: ScribbleDrawnView {
             x += width + 3
         }
         if !statusDot.isHidden {
-            statusDot.frame = NSRect(x: x, y: middle - 9, width: 8, height: 18)
+            statusDot.frame = NSRect(x: x, y: middle - 8, width: 8, height: 18)
             x += 11
         }
-        statusLabel.frame = NSRect(x: x, y: middle - 9, width: max(0, end - x), height: 18)
+        statusLabel.frame = NSRect(x: x, y: middle - 8, width: max(0, end - x), height: 18)
     }
 
     override func layout() {
