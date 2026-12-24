@@ -492,6 +492,7 @@ public actor ACPClient: AgentChatClient {
                     answer = AgentJSON(["stopReason": "cancelled"])
                     break
                 }
+                showChangedPlan()  // it belongs above the message that was steered in
                 continuation.yield(.steerRead)
                 do {
                     answer = try await next.value
@@ -500,6 +501,7 @@ public actor ACPClient: AgentChatClient {
                 }
             }
         } catch let error as AgentRPCError {
+            showChangedPlan()
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
@@ -1030,7 +1032,7 @@ public actor ACPClient: AgentChatClient {
         guard let call = toolCalls[id] else { return }
         let input = update["rawInput"] as? [String: Any]
         let isPlan = (input?["ArtifactMetadata"] as? [String: Any])?["RequestFeedback"] as? Bool == true
-        if isPlan, input?["Content"] == nil { planEdits.insert(id) }
+        if input?["Content"] != nil { planEdits.remove(id) } else if isPlan { planEdits.insert(id) }
         if planEdits.contains(id) {
             let changes = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
             guard call.status == .completed, changes.count == 1, let written = Self.plan(changes[0]["newText"]) else { return }

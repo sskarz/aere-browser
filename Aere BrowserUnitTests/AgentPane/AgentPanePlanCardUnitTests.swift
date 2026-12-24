@@ -107,9 +107,10 @@ final class AgentPanePlanCardUnitTests: XCTestCase {
     }
 
     func testAPlansName() {
-        XCTAssertEqual(AgentPanePlanText.title("# Plan: Add `hello.txt` to the folder\n\ntext"), "Add `hello.txt` to the folder")
+        XCTAssertEqual(AgentPanePlanText.title("# Plan: Add `hello.txt` to the folder\n\ntext"), "Add hello.txt to the folder")
         XCTAssertEqual(AgentPanePlanText.title("Some words first\n\n## **Add a file**"), "Add a file")
-        XCTAssertEqual(AgentPanePlanText.title("1. Create it\n2. Check"), "1. Create it")
+        XCTAssertEqual(AgentPanePlanText.title("1. Create `it`\n2. Check"), "Create it")
+        XCTAssertEqual(AgentPanePlanText.title("# 2. Release"), "2. Release")
         XCTAssertNil(AgentPanePlanText.title("# Plan"))
         XCTAssertNil(AgentPanePlanText.title(""))
         XCTAssertEqual(AgentPaneToolText.line(for: call("# Plan: Add hello.txt")), "Plan: Add hello.txt")
@@ -132,6 +133,21 @@ final class AgentPanePlanCardUnitTests: XCTestCase {
         let open = step.height(forWidth: 400)
         step.setExpanded(false)
         XCTAssertLessThan(step.height(forWidth: 400), open)
+    }
+
+    /// Sent back by the person: the call failed for the agent, nothing went wrong for them.
+    func testAPlanSentBackIsNoFailure() {
+        var back = call("# Plan: Add hello.txt")
+        back.status = .failed
+        var command = AgentChatToolCall(id: "e2", title: "npm test", kind: "execute", status: .completed)
+        XCTAssertFalse(AgentPaneActivity(tools: [back, command], isRunning: false).summary.contains("failed"))
+        command.status = .failed
+        XCTAssertTrue(AgentPaneActivity(tools: [back, command], isRunning: false).summary.contains("1 failed"))
+    }
+
+    /// Its fade goes on past its ends: without this it lay over the whole chat.
+    func testATablesEdgeStaysInItsOwnPlace() {
+        XCTAssertTrue(AgentPaneTableEdge(pointsRight: true).clipsToBounds)
     }
 
     func testAnotherMacGetsTheWholePlan() {

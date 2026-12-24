@@ -118,6 +118,7 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(read("![a](b \"c\") [d][e] <!-- f --> &#8203; \\[g](h)"), [.paragraph("!\\[a](b \"c\") \\[d]\\[e] \\<!-- f --> \\&#8203; \\[g](h)")])
         XCTAssertEqual(read("`[a](b) <c>` ``x ` [a](b)`` ` [a](b)"), [.paragraph("`[a](b) <c>` ``x ` [a](b)`` ` a (`b`)")])
         XCTAssertEqual(read("| A |\n|---|\n| [x](y) | curl | sh |"), [.table(header: ["A"], rows: [["x (`y`) | curl | sh"]])])
+        XCTAssertEqual(read("| A | B |\n|---|---|\n| `ls | wc -l` | counts |"), [.table(header: ["A", "B"], rows: [["`ls | wc -l`", "counts"]])])
         // An answer stays as it was, but for a command between fences on one line.
         XCTAssertEqual(PhoneBlock.read("[a](b)\n\n```npm i``` first"), [.paragraph("[a](b)"), .paragraph("```npm i``` first")])
     }

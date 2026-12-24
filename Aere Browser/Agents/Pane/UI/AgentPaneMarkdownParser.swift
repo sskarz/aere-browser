@@ -282,9 +282,15 @@ nonisolated enum AgentPaneMarkdownParser {
                 var rows: [[String]] = []
                 index += 2
                 while index < lines.count {
-                    let row = lines[index].trimmingCharacters(in: .whitespaces)
-                    guard row.contains("|"), !row.isEmpty else { break }
-                    rows.append(cells(row))
+                    let line = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard line.contains("|") else { break }
+                    var row = cells(line)
+                    // `ls | wc -l` in a cell: one more cell than the header has, unless its pipe is code.
+                    if row.count > header.count {
+                        let whole = cells(line, codeIsWhole: true)
+                        if whole.count == header.count { row = whole }
+                    }
+                    rows.append(row)
                     index += 1
                     if rows.count >= 200, !wholeTables { break }
                 }
@@ -446,7 +452,8 @@ nonisolated enum AgentPaneMarkdownParser {
         return trimmed.allSatisfy { "|:- ".contains($0) }
     }
 
-    private static func cells(_ row: String) -> [String] {
+    /// `codeIsWhole`: a pipe between backticks belongs to its cell.
+    private static func cells(_ row: String, codeIsWhole: Bool = false) -> [String] {
         var trimmed = row.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("|") { trimmed.removeFirst() }
         if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
@@ -454,8 +461,10 @@ nonisolated enum AgentPaneMarkdownParser {
         var out: [String] = []
         var current = ""
         var previous: Character?
+        var isCode = false
         for character in trimmed {
-            if character == "|" && previous != "\\" {
+            if character == "`" { isCode.toggle() }
+            if character == "|" && previous != "\\" && !(codeIsWhole && isCode) {
                 out.append(current.trimmingCharacters(in: .whitespaces))
                 current = ""
             } else {

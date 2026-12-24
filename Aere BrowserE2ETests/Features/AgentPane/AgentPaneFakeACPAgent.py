@@ -34,7 +34,7 @@
 #
 #   stream  three message chunks          think   thought chunks then a message     tool    a tool call + updates
 #   approveplan  (ACP) a plan to approve as claude-agent-acp 0.117.1 sends it, reports the outcome; "approveplan long": 9 KB, "huge": 270 KB
-#   changeplan   (ACP) the same plan changed by two edits, as agy 1.6.1 does after the person's word
+#   changeplan   (ACP) the same plan changed by two edits, as agy 1.6.1 does after the person's word; with "broken" the turn then fails
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
@@ -469,6 +469,9 @@ def acp_prompt(msg):
     cancelled.clear()
     state["reply"] = []
     acp_answer(msg, text, blocks)
+    if "changeplan broken" in text:
+        send({"id": msg["id"], "error": {"code": -32000, "message": "Out of quota"}})
+        return
     record_turn(state["session"], text, "".join(state["reply"]))
     result = {"stopReason": state.get("stop", "end_turn")}
     if "inkwell" in text:

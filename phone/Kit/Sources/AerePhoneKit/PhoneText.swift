@@ -68,6 +68,11 @@ public enum PhoneText {
     }
 }
 
+extension RemoteTool {
+    /// It failed, for the person to see: a plan that they sent back only failed for the agent.
+    public var isFailure: Bool { status == "failed" && plan == nil }
+}
+
 extension RemoteNames {
     static func oneLine(_ text: String, limit: Int = 200) -> String {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")

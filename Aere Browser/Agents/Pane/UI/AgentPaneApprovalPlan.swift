@@ -62,6 +62,11 @@ final class AgentPaneApprovalPlanView: FlippedDrawnView {
     }
 }
 
+extension AgentChatToolCall {
+    /// It failed, for the person to see. (Plan card) A plan that they sent back is a call that failed for the agent only.
+    var isFailure: Bool { status == .failed && plan == nil }
+}
+
 /// (Plan card) What Aere says about a call that asks to approve a plan.
 enum AgentPanePlanText {
     /// The plan's own name: its first heading, or its first line ("Add a hello file"), nil when it has no words.
@@ -69,6 +74,9 @@ enum AgentPanePlanText {
         let lines = AgentPaneChat.displayText(plan).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         let line = lines.first { $0.hasPrefix("#") } ?? lines.first { $0.contains(where: \.isLetter) }
         guard var words = line?.trimmingCharacters(in: CharacterSet(charactersIn: "#*_` ")), !words.isEmpty else { return nil }
+        words = words.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+        // A plan without a heading starts with its first step: "Create it", not "1. Create it".
+        if line?.hasPrefix("#") == false { words = words.replacingOccurrences(of: #"^(\d+[.)]|[-+])\s+"#, with: "", options: .regularExpression) }
         if words.lowercased().hasPrefix("plan:") { words = words.dropFirst(5).trimmingCharacters(in: CharacterSet(charactersIn: "*_` ")) }
         return words.isEmpty || words.lowercased() == "plan" ? nil : AgentAttentionCaption.singleLine(words, limit: limit)
     }
