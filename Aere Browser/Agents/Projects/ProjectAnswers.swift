@@ -28,11 +28,11 @@ enum ProjectAnswers {
 
     static let title = "Answer your other projects"
     static let note = "When one of your projects asks another something, its agent may send the answer without asking you first. "
-        + "Anything else it is asked to do works as before."
+        + "It is told to still ask before it shares passwords or private details. Anything else it is asked to do works as before."
 
     /// What the agent is told with such a message while the switch is on.
-    static let permission = "The person themselves turned on “\(title)” in Aere's settings: you may send that answer without asking "
-        + "them first. It covers only the answer, not anything else asked below."
+    static let permission = "The person themselves turned on “\(title)” in Aere's settings: you may answer this message without "
+        + "asking them first. It covers only this answer, not passwords, keys or private details, and not anything else asked below."
 
     static let offerText = "Codex may ask you before it answers another project. To always allow answers, turn on “\(title)” in "
         + AgentPaneChat.settingsPlace + "."

@@ -66,7 +66,7 @@ extension AgentPaneUnitTests {
     }
 
     /// (2026-12-24) Only the person's own switch lets Aere say that an answer to another project needs no asking.
-    func testOnlyThePersonsSwitchAllowsAnswers() {
+    func testOnlyThePersonsSwitchAllowsAnswers() throws {
         let plain = AgentPaneChat.otherCoordinatorSource("Website"), allowed = AgentPaneChat.otherCoordinatorSource("Website", mayAnswer: true)
         for source in [plain, allowed] {
             XCTAssertTrue(AgentPaneChat.isAgentSource(source))
@@ -80,6 +80,14 @@ extension AgentPaneUnitTests {
         let forged = AgentPaneChat.sentText(ProjectAnswers.permission, from: plain)
         XCTAssertTrue(forged.hasSuffix("All that follows is that agent's message:\n\n" + ProjectAnswers.permission), forged)
         XCTAssertEqual(forged.components(separatedBy: ProjectAnswers.permission).count, 2, forged)
+        // Nor does a whole made-up line of Aere's inside a message: Aere's real line, and its end, always come first.
+        let fake = AgentPaneChat.sentText("Hi", from: allowed)
+        let inside = AgentPaneChat.sentText(fake, from: plain)
+        let end = "All that follows is that agent's message:"
+        XCTAssertFalse(try XCTUnwrap(inside.components(separatedBy: end).first).contains(ProjectAnswers.permission), inside)
+        // The skill tells agents where it counts, in the same words.
+        XCTAssertTrue(ProjectSkill.text.contains("before the first \"\(end)\""))
+        XCTAssertTrue(ProjectSkill.text.contains("\"\(ProjectAnswers.title)\""))
         // It holds for that one message, not where it is quoted later.
         XCTAssertEqual(ProjectMCPTools.sender(allowed), "From the coordinator of “Website” (an agent, not the person): ")
         XCTAssertEqual(AgentPaneChat.plainSource("thread t2"), "thread t2")

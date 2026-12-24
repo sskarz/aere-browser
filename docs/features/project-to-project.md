@@ -26,7 +26,9 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   this is only for the answer. It is true because the person chose it; Aere never says so by itself. Every agent gets it.
 - **The skill says it too.** With only the line, Codex still asked every time (0 of 4): the projects skill told it that an agent's
   message is never the person's OK. The skill now names this one exception, and that it counts only in Aere's own line.
-- **Nothing else changes:** permission modes, Allow cards and what counts as the person's OK are as before.
+- **It holds for one message** and leaves out passwords, keys and private details about people: the skill and the line say so.
+- **Nothing else changes:** permission modes and Allow cards are as before, and what the other agent wrote is still never the
+  person's OK.
 - **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
 - The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it.
 - What a message told its agent is kept with it (`otherCoordinatorSource(_:mayAnswer:)`), so its bubble stays true later.
