@@ -253,7 +253,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Where the importer looks (only browsers whose app is installed are offered): `--import-home=<path>` (tests and the demo); the real home folder in the app;
+    /// Where the importer looks (only browsers whose app is installed are offered, and Arc from what it left behind): `--import-home=<path>` (tests and the demo); the real home folder in the app;
     /// under the test host without `--import-home` a folder that doesn't exist, so tests can never read the
     /// user's real browser data.
     static func sources(for options: AereLaunchOptions) -> ImportSources {
@@ -711,13 +711,14 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         tick()
     }
 
-    /// Hands an import to the Workspace (bookmarks folder, Arc Spaces) and the store (history), on the main
+    /// Hands an import to the Workspace (bookmarks folder, Arc Spaces and Favorites) and the store (history), on the main
     /// actor; returns the summary line. (K4) Importing the same browser again adds only what is missing (see
     /// `Workspace.importBookmarks` / `mergeImportedSpaces`, `AereStore.importHistoryCounting`) and the summary says
     /// what was new and what was already here.
     private func apply(_ payload: BrowserImportPayload, folderName: String, sourceKey: String) async -> String {
         let space = targetSpace
         let spaces = workspace.mergeImportedSpaces(payload.spaces, profileID: space.profileID, source: sourceKey)
+        let favorites = workspace.importFavorites(payload.favorites, profileID: space.profileID)
         var bookmarks = Workspace.ImportCounts()
         if !payload.bookmarks.isEmpty {
             bookmarks = workspace.importBookmarks(payload.bookmarks, folderName: folderName,
@@ -730,8 +731,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
-                                   pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, bookmarks: bookmarks,
-                                   history: history, leftOut: Self.leftOut(payload))
+                                   pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, favorites: favorites,
+                                   bookmarks: bookmarks, history: history, leftOut: Self.leftOut(payload))
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
@@ -741,7 +742,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
     static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
-                        bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts, leftOut: [String] = []) -> String {
+                        favorites: Workspace.ImportCounts, bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts,
+                        leftOut: [String] = []) -> String {
         func count(_ n: Int, _ one: String, _ many: String) -> String {
             "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
         }
@@ -757,11 +759,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         // Pinned tabs put back into Spaces an earlier import made.
         let restored = pinned.added - pinnedInNew
         if restored > 0 { added.append(count(restored, "pinned tab", "pinned tabs")) }
+        if favorites.added > 0 { added.append(count(favorites.added, "favorite", "favorites")) }
         if bookmarks.added > 0 { added.append(count(bookmarks.added, "bookmark", "bookmarks")) }
         if history.added > 0 { added.append(count(history.added, "history entry", "history entries")) }
         var kept: [String] = []
         if keptSpaces > 0 { kept.append(count(keptSpaces, "Space", "Spaces")) }
         if pinned.existing > 0 { kept.append(count(pinned.existing, "pinned tab", "pinned tabs")) }
+        if favorites.existing > 0 { kept.append(count(favorites.existing, "favorite", "favorites")) }
         if bookmarks.existing > 0 { kept.append(count(bookmarks.existing, "bookmark", "bookmarks")) }
         if history.existing > 0 { kept.append(count(history.existing, "history entry", "history entries")) }
         var line = added.isEmpty ? "Nothing new to import from \(source)." : "Imported \(list(added)) from \(source)."

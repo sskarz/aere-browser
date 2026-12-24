@@ -795,14 +795,21 @@ nonisolated enum BrowserImportFormats {
 
     /// Arc's `StorableSidebar.json`: `sidebar.containers[*]` hold `spaces` and `items` arrays (ids and objects
     /// interleaved). Each Space's `containerIDs` alternates a kind and an id ("pinned", "<id>", "unpinned",
-    /// "<id>"); the pinned container's `childrenIds` are tabs (`data.tab.savedURL`) and folders (`data.list`).
-    static func arcSpaces(_ data: Data) throws -> [ImportedSpace] {
+    /// "<id>"); the pinned container's `childrenIds` are tabs (`data.tab.savedURL`) and folders (`data.list`). Newer files
+    /// also have `newContainerIDs`, the same with objects for the kinds (`{"pinned": {}}`), which is read first.
+    ///
+    /// (Arc import 2026-12-24) Favorites belong to an Arc profile, not to a Space: `topAppsContainerIDs` alternates a
+    /// profile (`{"default": true}` or `{"custom": {"_0": {"directoryBasename": "Profile 1"}}}`) and a container id. Every
+    /// profile's are returned, as every profile's Spaces are, in one flat list with each address once.
+    static func arcSidebar(_ data: Data) throws -> (spaces: [ImportedSpace], favorites: [ImportedBookmark]) {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw FormatError() }
         let sidebar = json["sidebar"] as? [String: Any] ?? json
         let containers = sidebar["containers"] as? [Any] ?? []
         var spaces: [[String: Any]] = []
         var items: [String: [String: Any]] = [:]
+        var favoriteContainers: [String] = []
         for case let container as [String: Any] in containers {
+            favoriteContainers += (container["topAppsContainerIDs"] as? [Any] ?? []).compactMap { $0 as? String }
             for case let space as [String: Any] in container["spaces"] as? [Any] ?? [] { spaces.append(space) }
             for case let item as [String: Any] in container["items"] as? [Any] ?? [] {
                 if let id = item["id"] as? String { items[id] = item }
@@ -816,7 +823,8 @@ nonisolated enum BrowserImportFormats {
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             if let tab = data["tab"] as? [String: Any] {
                 guard let url = (tab["savedURL"] as? String).flatMap(URL.init(string:)) else { return nil }
-                return ImportedBookmark(title: title ?? tab["savedTitle"] as? String ?? url.host() ?? "", url: url)
+                // Arc leaves the item's own title null until the person renames the tab.
+                return ImportedBookmark(title: title ?? tab["savedTitle"] as? String ?? url.host() ?? "", url: url, isNamed: title != nil)
             }
             let children = (item["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: depth + 1) } }
             return children.isEmpty ? nil : .folder(title ?? "Folder", children)
@@ -824,10 +832,12 @@ nonisolated enum BrowserImportFormats {
 
         var result: [ImportedSpace] = []
         for space in spaces {
-            let ids = space["containerIDs"] as? [Any] ?? []
             var pinnedID: String?
-            for (index, value) in ids.enumerated() where (value as? String) == "pinned" && index + 1 < ids.count {
-                pinnedID = ids[index + 1] as? String
+            for key in ["newContainerIDs", "containerIDs"] where pinnedID == nil {
+                let ids = space[key] as? [Any] ?? []
+                for (kind, id) in zip(ids, ids.dropFirst()) where (kind as? String) == "pinned" || (kind as? [String: Any])?["pinned"] != nil {
+                    if let id = id as? String, items[id] != nil { pinnedID = id }
+                }
             }
             let name = (space["title"] as? String).map { PageText.singleLine($0, limit: 60) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? "Arc Space \(result.count + 1)"
@@ -836,7 +846,19 @@ nonisolated enum BrowserImportFormats {
             } ?? []
             result.append(ImportedSpace(name: name, pinned: pinned))
         }
-        return result
+
+        var favorites: [ImportedBookmark] = []
+        var seen = Set<String>()  // The form `importFavorites` compares, so one site can't take two of the tiles.
+        func addLinks(_ nodes: [ImportedBookmark]) {
+            for node in nodes {
+                if let url = node.url, seen.insert(Workspace.importKey(url)).inserted { favorites.append(node) }
+                addLinks(node.children)
+            }
+        }
+        for id in favoriteContainers {
+            addLinks((items[id]?["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } })
+        }
+        return (result, favorites)
     }
 
     // MARK: Dia

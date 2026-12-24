@@ -119,34 +119,35 @@ extension ImportersE2ETests {
     func partEveryBrowserTileHasAnIconInLightAndDark() async throws {
         // Every browser has data in this home, but only three are installed (simulated, under channel ids only:
         // Chrome Beta, Firefox Developer Edition, Zen). Like a real Mac with leftover data folders (Sanskar's
-        // 2026-12-14 report), only the installed ones are offered, each with its app's icon.
+        // 2026-12-14 report), only the installed ones are offered, each with its app's icon. Arc is the exception
+        // (2026-12-24): it shut down, so it is offered from its sidebar file, with the drawn icon.
         let installed = ["com.google.Chrome.beta", "org.mozilla.firefoxdeveloperedition", "app.zen-browser.zen"]
         let home = try everyBrowserHome(installed: installed)
         let controller = try launchOnboarding(scene: "import", extraArguments: [
             home.launchArgument, "--import-installed-apps=\(installed.joined(separator: ","))"])
         let window = try onboardingWindow(controller)
         let found = await waitForDetection(controller)
-        XCTAssertEqual(found.map(\.kind), [.chrome, .firefox, .zen], "Only installed browsers are offered")
+        XCTAssertEqual(found.map(\.kind), [.chrome, .arc, .firefox, .zen], "Only installed browsers and Arc are offered")
         settle(controller)
 
-        XCTAssertTrue(found.allSatisfy { $0.appURL != nil }, "app lookup tries every bundle id")
-        XCTAssertEqual(controller.importPanel.tiles.map(\.browser.kind), [.chrome, .firefox, .zen])
+        XCTAssertTrue(found.allSatisfy { ($0.appURL != nil) == ($0.kind != .arc) }, "app lookup tries every bundle id")
+        XCTAssertEqual(controller.importPanel.tiles.map(\.browser.kind), [.chrome, .arc, .firefox, .zen])
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             window.layoutIfNeeded()
             for tile in controller.importPanel.tiles {
                 let kind = tile.browser.kind
-                XCTAssertEqual(tile.iconSource, .app, kind.rawValue)
+                XCTAssertEqual(tile.iconSource, kind == .arc ? .fallback : .app, kind.rawValue)
                 XCTAssertGreaterThan(try iconPixels(of: tile), 60, "\(kind.rawValue) tile icon is empty (\(appearance.rawValue))")
             }
             saveSnapshot(window: window, "importers-tiles-\(appearance == .aqua ? "light" : "dark")")
         }
-        XCTAssertEqual(controller.artState.importSubtitle, "Bookmarks, history and open tabs from the browsers on this Mac, plus Spaces from Zen.",
-                       "The subtitle only names Space browsers that are installed")
+        XCTAssertEqual(controller.artState.importSubtitle, "Bookmarks, history and open tabs from the browsers on this Mac, plus Spaces from Arc and Zen.",
+                       "The subtitle only names Space browsers that are offered")
     }
 
     /// The rule itself, without the UI: data folders alone don't count once installed apps are required, and a
-    /// browser installed but never used (no data) isn't offered either.
+    /// browser installed but never used (no data) isn't offered either. Arc needs its sidebar file, not its app.
     func partOnlyInstalledBrowsersWithDataAreDetected() async throws {
         let home = try everyBrowserHome(installed: [])
         let appsRoot = home.root.appendingPathComponent("Applications", isDirectory: true)
@@ -154,13 +155,19 @@ extension ImportersE2ETests {
             ["com.apple.Safari", "company.thebrowser.dia", "com.example.NotABrowser"].contains(id)
                 ? appsRoot.appendingPathComponent("\(id).app") : nil
         }, requiresInstalledApp: true)
-        XCTAssertEqual(BrowserImporter.detect(sources).map(\.kind), [.safari, .dia])
+        XCTAssertEqual(BrowserImporter.detect(sources).map(\.kind), [.safari, .arc, .dia])
         var nothingInstalled = sources
         nothingInstalled.appLocator = { _ in nil }
-        XCTAssertTrue(BrowserImporter.detect(nothingInstalled).isEmpty, "Leftover data folders alone are not offered")
+        XCTAssertEqual(BrowserImporter.detect(nothingInstalled).map(\.kind), [.arc], "Leftover data folders alone are not offered")
         var noRequirement = nothingInstalled
         noRequirement.requiresInstalledApp = false
         XCTAssertEqual(BrowserImporter.detect(noRequirement).count, BrowserKind.allCases.count)
+        // A folder another app made for Arc (a password manager's helper) has no sidebar file.
+        let arcSidebar = home.root.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
+        try FileManager.default.removeItem(at: arcSidebar)
+        XCTAssertTrue(BrowserImporter.detect(nothingInstalled).isEmpty)
+        try FileManager.default.createDirectory(at: arcSidebar, withIntermediateDirectories: true)
+        XCTAssertTrue(BrowserImporter.detect(nothingInstalled).isEmpty, "a folder of that name")
         let empty = FileManager.default.temporaryDirectory.appendingPathComponent("aere-empty-home-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: empty) }
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)

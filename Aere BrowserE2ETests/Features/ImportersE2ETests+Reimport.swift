@@ -105,6 +105,86 @@ extension ImportersE2ETests {
         XCTAssertEqual(pinnedTitles(in: space, parent: marsupials.id), ["Quokka facts", "Wombat burrows"])
     }
 
+    /// (Arc import 2026-12-24) Only Chrome is installed: Arc is offered from what it left behind. Its Favorites go after
+    /// the person's own, an address once, a folder's links one by one; importing again adds only a removed one.
+    func partDeletedArcBringsItsFavoritesOnce() async throws {
+        let home = try makeHome {
+            try $0.addChrome()
+            try $0.addArc(favorites: true)
+            try self.makeFolder("Applications/com.google.Chrome.app", in: $0)
+        }
+        let controller = try launchOnboarding(scene: "import", extraArguments: [
+            home.launchArgument, "--import-installed-apps=com.google.Chrome"])
+        let window = try onboardingWindow(controller)
+        let found = await waitForDetection(controller)
+        XCTAssertEqual(found.map(\.kind), [.chrome, .arc])
+        XCTAssertNil(found.last?.appURL)
+        settle(controller)
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let profileID = controller.targetSpace.profileID
+        func favorites() -> [String] { workspace.favorites(for: profileID).map(\.title) }
+        let own = ImportedBookmark(title: "Mine", url: URL(string: "https://BILBY.example/week/"))
+        XCTAssertEqual(workspace.importFavorites([own], profileID: profileID).added, 1)
+
+        let first = await importOnce(controller, browser: .arc, in: window)
+        XCTAssertEqual(first, "Imported 2 Spaces with 4 pinned tabs, 3 favorites and 2 history entries from Arc. Already here: 1 favorite.")
+        XCTAssertEqual(favorites(), ["Mine", "Wallaby Mail", "Lyrebird", "Numbat"])
+        XCTAssertTrue(workspace.favorites(for: profileID).allSatisfy { $0.tab?.isLoaded != true }, "nothing loads")
+        // A tab renamed in Arc keeps that name when its page says something else; the others show their page's title.
+        let pins = workspace.items.values.filter { $0.section == .pinned && $0.kind == .tab }
+        let koala = try XCTUnwrap(pins.first { $0.title == "Koala Paper" }), emu = try XCTUnwrap(pins.first { $0.title == "Emu Paper" })
+        for item in [koala, emu] { try XCTUnwrap(workspace.tab(for: item)).state.title = "The page's title" }
+        XCTAssertEqual([koala, emu].map(\.displayTitle), ["Koala Paper", "The page's title"])
+        let root = try XCTUnwrap(TabTitleCenter.center(for: workspace).storageRoot)
+        XCTAssertEqual(TabTitleFile.read(root: root, profile: profileID).mapValues(\.title), [koala.id: "Koala Paper"], "saved before any window opens")
+
+        workspace.remove(workspace.favorites(for: profileID).filter { $0.title == "Lyrebird" })
+        let second = await importOnce(controller, browser: .arc, in: window)
+        XCTAssertEqual(second, "Imported 1 favorite from Arc. Already here: 2 Spaces, 4 pinned tabs, 3 favorites and 2 history entries.")
+        XCTAssertEqual(favorites(), ["Mine", "Wallaby Mail", "Numbat", "Lyrebird"])
+        assertStatusRowsFit(controller, window: window, expectWrapped: true, snapshot: "importers-arc-favorites")
+
+        // They are tiles above every Space once the browser opens.
+        controller.skip()
+        let browser = try await completeExit(controller)
+        let browserWindow = try XCTUnwrap(browser.window)
+        browserWindow.layoutIfNeeded()
+        XCTAssertEqual(browser.rootView.sidebar.favoritesGrid.tiles.count, 4)
+        saveSnapshot(window: browserWindow, "importers-arc-favorites-sidebar")
+    }
+
+    /// (Arc import 2026-12-24) `newContainerIDs` names a Space's pins too, and wins; `containerIDs` counts when what it
+    /// names isn't there. Favorites past the limit are in a folder of the first Space.
+    func partArcNewerPinsAndManyFavorites() async throws {
+        func tab(_ name: String) -> [Any] {
+            [name, ["id": name, "data": ["tab": ["savedURL": "https://\(name).example/", "savedTitle": name]]]]
+        }
+        func container(_ id: String, _ children: [String]) -> [Any] { [id, ["id": id, "childrenIds": children]] }
+        let many = (0..<30).map { "fav\($0)" }
+        let unpinned: [String: Any] = ["unpinned": ["_0": ["shared": [String: Any]()]]], pinned = ["pinned": [String: Any]()]
+        let spaces: [Any] = [
+            "s1", ["id": "s1", "title": "Only new", "newContainerIDs": [unpinned, "today", pinned, "new"]],
+            "s2", ["id": "s2", "title": "Both", "containerIDs": ["pinned", "old", "unpinned", "today"],
+                   "newContainerIDs": [pinned, "new", unpinned, "today"]],
+            "s3", ["id": "s3", "title": "New one gone", "containerIDs": ["unpinned", "today", "pinned", "old"],
+                   "newContainerIDs": [pinned, "missing"]],
+        ]
+        var items: [Any] = container("new", ["emu"]) + container("old", ["koala"])
+        items += container("today", ["dingo"]) + container("top", many)
+        for name in ["emu", "koala", "dingo"] + many { items += tab(name) }
+        let content: [String: Any] = ["spaces": spaces, "items": items, "topAppsContainerIDs": [["default": true], "top"] as [Any]]
+        let home = try makeHome { home in
+            try self.makeFolder("Library/Application Support/Arc", in: home)
+            let file = home.root.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
+            try JSONSerialization.data(withJSONObject: ["sidebar": ["containers": [content]]]).write(to: file)
+        }
+        let arc = try XCTUnwrap(BrowserImporter.detect(ImportSources(home: home.root, appLocator: { _ in nil })).first)
+        let payload = try BrowserImporter.load(arc)
+        XCTAssertEqual(payload.spaces.map { $0.pinned.map(\.title) }, [["emu", "More Favorites"], ["emu"], ["koala"]])
+        XCTAssertEqual(payload.favorites.map(\.title), Array(many.prefix(24)))
+        XCTAssertEqual(payload.spaces[0].pinned.last?.children.map(\.title), Array(many.suffix(6)))
+    }
+
     func partArcTwiceReusesItsSpacesEvenRenamed() async throws {
         let home = try makeHome { try $0.addArc() }
         let controller = try launchOnboarding(scene: "import", extraArguments: [home.launchArgument])

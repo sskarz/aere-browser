@@ -7,7 +7,11 @@
 //
 
 import AereAgentKit
+import Darwin
 import Foundation
+import IOKit
+import IOKit.ps
+import Network
 import SystemConfiguration
 
 @MainActor
@@ -22,6 +26,79 @@ enum RemoteMac {
 
     /// Aere's own version, for "needs a newer Aere" on the other Mac.
     static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+
+    /// (Tests)
+    static var kindOverride: RemoteMachineKind?
+    /// For its icon on the other Macs.
+    static var kind: RemoteMachineKind { kindOverride ?? ownKind }
+    private static let ownKind = RemoteMachineKind(model: model, product: product, hasBattery: hasBattery)
+
+    /// "Mac14,3".
+    private static var model: String {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "" }
+        var text = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &text, &size, nil, 0) == 0 else { return "" }
+        return String(cString: text)
+    }
+
+    /// "Mac mini (2023)", which the registry of a Mac with Apple silicon has. Nil elsewhere, where `model` says it.
+    private static var product: String? {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        guard entry != 0 else { return nil }
+        defer { IOObjectRelease(entry) }
+        let value = IORegistryEntryCreateCFProperty(entry, "product-name" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return (value as? Data).map { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    static var hasBattery: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return false }
+        return list.contains { source in
+            let about = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any]
+            return about?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+        }
+    }
+
+    /// Its name on the local network, then its addresses there.
+    static func localAddresses() -> [String] {
+        let name = (SCDynamicStoreCopyLocalHostName(nil) as String?).map { [$0 + ".local"] } ?? []
+        return name + Array(addresses { $0.hasPrefix("en") }.filter { !$0.hasPrefix("169.254.") }.prefix(3))
+    }
+
+    /// Whether whoever comes from there is on this very Mac.
+    static func isOwn(_ host: NWEndpoint.Host) -> Bool {
+        /// "fe80::1%en0" and "::ffff:192.168.1.7" as "fe80::1" and "192.168.1.7".
+        func plain(_ address: String) -> String {
+            let bare = address.prefix { $0 != "%" }.lowercased()
+            return bare.hasPrefix("::ffff:") && bare.contains(".") ? String(bare.dropFirst(7)) : bare
+        }
+        let there = plain("\(host)")
+        return there.hasPrefix("127.") || there == "::1" || (addresses { _ in true } + addresses(ipv6: true) { _ in true }).contains { plain($0) == there }
+    }
+
+    /// (Tests)
+    static var tailscaleOverride: Bool?
+    /// Tailscale is on: a tunnel has one of its addresses.
+    static var isOnTailscale: Bool { tailscaleOverride ?? addresses { $0.hasPrefix("utun") }.contains(where: RemoteWhere.isTailscale) }
+
+    /// Of the interfaces that are up. Wi-Fi and cables are "en0" and so on.
+    private static func addresses(ipv6: Bool = false, _ isWanted: (String) -> Bool) -> [String] {
+        var found: [String] = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return found }
+        defer { freeifaddrs(list) }
+        var next = list
+        while let item = next?.pointee {
+            next = item.ifa_next
+            guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(ipv6 ? AF_INET6 : AF_INET), item.ifa_flags & UInt32(IFF_UP) != 0,
+                  isWanted(String(cString: item.ifa_name)) else { continue }
+            var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let text = String(cString: name)
+            if !found.contains(text) { found.append(text) }
+        }
+        return found
+    }
 
     private static var loaded: RemoteIdentity?
     private static var loading: Task<RemoteIdentity?, Never>?
@@ -47,6 +124,8 @@ enum RemoteMac {
 
     static func resetForTests() {
         nameOverride = nil
+        kindOverride = nil
+        tailscaleOverride = nil
         loaded = nil
     }
 }

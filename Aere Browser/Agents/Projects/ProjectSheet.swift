@@ -11,10 +11,14 @@
 //    - Folders (optional): a drop zone "Drop folders here or Add folder…" (`aere.projectSheet.dropZone`,
 //      `aere.projectSheet.addFolder`); each folder a row as in the Context tab, its own-copy choice in its `···`.
 //    - Cancel (`aere.projectSheet.cancel`) and Create (`aere.projectSheet.create`, off until the name has a letter).
+//    - (Your Machines, 2026-12-23) With other machines connected: "Where it lives", a tile for each (`aere.projectSheet.place.<n>`).
+//      On another one the project gets a folder there (`RemoteFolderChoice`), and the sheet stays until that machine made it;
+//      what it says against it stands above the buttons (`aere.projectSheet.problem`).
 //  The coordinator's agent isn't picked here: it is the composer chip's agent at the first message (last used).
 //  The same sheet edits a project from places with no page header ("Edit project").
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -27,6 +31,9 @@ struct ProjectSheetResult: Equatable {
     var icon: ProjectIcon
     var folders: [AereProject.Folder]
     var coordinator: AgentPaneAgentKind?
+    /// (Your Machines) Another machine it is made on, in this folder there. `folders` is empty then.
+    var machine: UUID?
+    var remoteFolder: String?
 }
 
 @MainActor
@@ -45,8 +52,12 @@ final class ProjectSheetController: NSObject {
     let content: ProjectSheetView
     private var panel: NSPanel?
     private var done: ((ProjectSheetResult?) -> Void)?
+    /// (Your Machines) Makes it on that machine, and answers why not.
+    var makeThere: ((ProjectSheetResult, @escaping (String?) -> Void) -> Void)?
+    private var observer: NSObjectProtocol?
 
-    init(mode: Mode, folders: [URL] = [], coordinator: AgentPaneAgentKind? = nil, focus: Focus = .name) {
+    /// `asksWhere`: with other machines connected, on which it is made; `machine`: the one that is picked at first.
+    init(mode: Mode, folders: [URL] = [], coordinator: AgentPaneAgentKind? = nil, focus: Focus = .name, asksWhere: Bool = false, machine: UUID? = nil) {
         self.mode = mode
         let start: ProjectSheetResult
         switch mode {
@@ -69,7 +80,14 @@ final class ProjectSheetController: NSObject {
         content.onCancel = { [weak self] in self?.finish(nil) }
         content.onCreate = { [weak self] in
             guard let self else { return }
-            self.finish(self.content.value)
+            let value = self.content.value
+            guard value.machine != nil, let makeThere = self.makeThere else { return self.finish(value) }
+            self.content.isMaking = true
+            makeThere(value) { [weak self] problem in
+                guard let self, self.done != nil else { return }
+                self.content.isMaking = false
+                if let problem { self.content.say(problem) } else { self.finish(value) }
+            }
         }
         content.onAddFolder = { [weak self] in self?.pickFolders() }
         // Folders given at the start: find out which are git projects (their default is then "each thread its own copy").
@@ -78,7 +96,15 @@ final class ProjectSheetController: NSObject {
         case .new: for folder in folders { content.checkGit(folder) }
         case .edit(let project): for folder in project.folders { content.checkGit(folder.url, blocksCreate: false) }
         }
+        guard asksWhere, case .new = mode else { return }
+        content.places = RemotePlaces.all
+        if let machine { content.pick(place: machine) }
+        observer = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.content.places = RemotePlaces.all }
+        }
     }
+
+    isolated deinit { observer.map(NotificationCenter.default.removeObserver) }
 
     func begin(in window: NSWindow, done: @escaping (ProjectSheetResult?) -> Void) {
         self.done = done
@@ -106,6 +132,8 @@ final class ProjectSheetController: NSObject {
     private func finish(_ result: ProjectSheetResult?) {
         if let panel, let parent = panel.sheetParent { parent.endSheet(panel) }
         panel = nil
+        observer.map(NotificationCenter.default.removeObserver)
+        observer = nil
         let done = self.done
         self.done = nil
         done?(result)
@@ -162,11 +190,26 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     private(set) var gitChecksPending = Set<String>()
     let cancelButton: ScribbleNSButton
     let createButton: ScribbleNSButton
+    /// (Your Machines) Where it can live; nobody is asked while there is only this Mac.
+    var places: [RemotePlace] = [] { didSet { if places != oldValue { showPlaces() } } }
+    private(set) var placeTiles: [RemotePlaceTile] = []
+    private let placesLabel = ProjectSectionView.smallCaps("WHERE IT LIVES")
+    private let remoteLabel = ProjectSectionView.smallCaps("FOLDER")
+    private(set) var remoteChoice: RemoteFolderChoice?
+    private let problemLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 12.5, swatch: .warningText))
+    /// What that machine said to the last try.
+    private var refusal: String?
+    /// It is being made on another machine.
+    var isMaking = false { didSet { if isMaking != oldValue { refreshCreate(); relayout() } } }
+    /// The name is the one of the folder that was picked: another folder brings its own.
+    private var nameOfFolder: String?
+    private let createTitle: String
 
     static let width: CGFloat = 480
 
     init(title: String, button: String, value: ProjectSheetResult) {
         self.value = value
+        createTitle = button
         titleLabel = ScribbleLabels.body(title, size: 19, swatch: .ink, weight: .bold)
         cancelButton = .make("Cancel", identifier: "aere.projectSheet.cancel", target: nil, action: nil)
         createButton = .make(button, identifier: "aere.projectSheet.create", style: .primary, target: nil, action: nil)
@@ -192,12 +235,88 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
         createButton.target = self
         createButton.action = #selector(createPressed)
         createButton.keyEquivalent = "\r"
-        [titleLabel, iconButton, nameBox, foldersLabel, dropZone, cancelButton, createButton].forEach(addSubview)
+        ScribbleLabels.identify(problemLabel, "aere.projectSheet.problem")
+        [titleLabel, iconButton, nameBox, placesLabel, foldersLabel, dropZone, remoteLabel, problemLabel, cancelButton, createButton].forEach(addSubview)
+        for view in [placesLabel, remoteLabel, problemLabel] { view.isHidden = true }
         for folder in value.folders { appendRow(folder) }
         refreshCreate()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Where it lives
+
+    private func showPlaces() {
+        if places.count < 2 {
+            placeTiles.forEach { $0.removeFromSuperview() }
+            placeTiles = []
+            if value.machine != nil { pick(place: nil) }
+        } else if places.map(\.id) == placeTiles.map(\.place.id) {
+            zip(placeTiles, places).forEach { $0.show($1) }
+        } else {
+            placeTiles.forEach { $0.removeFromSuperview() }
+            placeTiles = places.enumerated().map { index, place in
+                let tile = RemotePlaceTile(place, identifier: "aere.projectSheet.place.\(index)")
+                tile.onPick = { [weak self] in self?.pick(place: place.id) }
+                addSubview(tile)
+                return tile
+            }
+            // The one that was picked was removed in Settings meanwhile.
+            if let machine = value.machine, !places.contains(where: { $0.id == machine }) { pick(place: nil) }
+        }
+        placeTiles.forEach { $0.isChosen = $0.place.id == value.machine }
+        refreshCreate()
+        relayout()
+    }
+
+    private var place: RemotePlace? { value.machine.flatMap { id in places.first { $0.id == id } } }
+
+    func pick(place id: UUID?) {
+        guard !isMaking, id != value.machine else { return }
+        value.machine = id
+        value.remoteFolder = nil
+        refusal = nil
+        remoteChoice?.removeFromSuperview()
+        remoteChoice = nil
+        if let id, let place = places.first(where: { $0.id == id }) {
+            remoteLabel.attributedStringValue = ProjectSectionView.smallCaps("FOLDER ON \(place.name.localizedUppercase)" + (place.needsFolder ? "" : " (OPTIONAL)")).attributedStringValue
+            let choice = RemoteFolderChoice(machine: id)
+            choice.onPick = { [weak self] folder in self?.took(folder) }
+            choice.onResize = { [weak self] in self?.relayout() }
+            addSubview(choice)
+            remoteChoice = choice
+            RemotePlaces.lookForAgents(on: id)
+        }
+        placeTiles.forEach { $0.isChosen = $0.place.id == id }
+        refreshCreate()
+        relayout(animated: true)
+        guard !AereTheme.reduceMotion, window != nil else { return }
+        for view in ([remoteChoice, folderRows.first, dropZone] as [NSView?]).compactMap({ $0 }) where !view.isHidden {
+            view.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
+        }
+    }
+
+    private func took(_ folder: RemoteFolders.Folder?) {
+        value.remoteFolder = folder?.path
+        refusal = nil
+        let typed = nameBox.field.stringValue.trimmingCharacters(in: .whitespaces)
+        if let folder, typed.isEmpty || typed == nameOfFolder {
+            let name = ProjectSpaces.name(of: URL(fileURLWithPath: folder.path))
+            nameOfFolder = name
+            setName(name)
+        }
+        refreshCreate()
+        relayout()
+    }
+
+    /// Why it couldn't be made there.
+    func say(_ problem: String) {
+        refusal = problem
+        refreshCreate()
+        relayout()
+        NSAccessibility.post(element: problemLabel, notification: .valueChanged)
+    }
 
     // MARK: Changing
 
@@ -301,21 +420,29 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     static func nameIsGood(_ name: String) -> Bool { name.contains { $0.isLetter } }
 
     private func refreshCreate() {
-        createButton.isEnabled = Self.nameIsGood(value.name) && gitChecksPending.isEmpty
+        let place = place
+        let hasPlace = value.machine == nil || place.map { $0.problem == nil && (!$0.needsFolder || value.remoteFolder != nil) } == true
+        createButton.isEnabled = Self.nameIsGood(value.name) && (value.machine != nil || gitChecksPending.isEmpty) && hasPlace && !isMaking
+        createButton.title = isMaking ? "Creating\u{2026}" : createTitle
+        problemLabel.stringValue = isMaking ? "" : place?.problem ?? refusal ?? ""
     }
 
-    private func relayout() {
+    private func relayout(animated: Bool = false) {
         needsLayout = true
         guard let window, window.contentView === self else { return }
         let size = fittingSize(width: bounds.width)
         var frame = window.frame
         frame.origin.y += frame.height - size.height
         frame.size.height = size.height
-        window.setFrame(frame, display: true, animate: false)
+        guard animated, window.isVisible, !AereTheme.reduceMotion else { return window.setFrame(frame, display: true, animate: false) }
+        // What changes the sheet meanwhile, such as the folders of that machine, stops the movement halfway: it ends at the right height anyway.
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; window.animator().setFrame(frame, display: true) },
+                                             completionHandler: { [weak self] in MainActor.assumeIsolated { self?.relayout() } })
     }
 
     func controlTextDidChange(_ obj: Notification) {
         value.name = nameBox.field.stringValue
+        if refusal != nil { refusal = nil; relayout() }
         refreshCreate()
     }
 
@@ -323,6 +450,7 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     @objc private func createPressed() {
         value.name = nameBox.field.stringValue
         guard createButton.isEnabled else { return }
+        refusal = nil
         onCreate?()
     }
 
@@ -350,16 +478,48 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
         set(iconButton, NSRect(x: pad, y: y, width: 44 + AereTheme.shadowOffset, height: 44 + AereTheme.shadowOffset))
         set(nameBox, NSRect(x: pad + 44 + 12, y: y + 1, width: inner - 56, height: 44))
         y += 44 + 22
-        set(foldersLabel, NSRect(x: pad, y: y, width: inner, height: 14))
-        y += 22
-        for row in folderRows {
-            let h = row.preferredHeight
-            set(row, NSRect(x: pad - 6, y: y, width: inner + 12, height: h))
-            y += h + 4
+        let isElsewhere = value.machine != nil
+        if apply {
+            placesLabel.isHidden = placeTiles.isEmpty
+            remoteLabel.isHidden = !isElsewhere
+            foldersLabel.isHidden = isElsewhere
+            dropZone.isHidden = isElsewhere
+            folderRows.forEach { $0.isHidden = isElsewhere }
+            problemLabel.isHidden = problemLabel.stringValue.isEmpty
         }
-        let zone: CGFloat = folderRows.isEmpty ? 64 : 44
-        set(dropZone, NSRect(x: pad, y: y + (folderRows.isEmpty ? 0 : 4), width: inner, height: zone))
-        y += zone + (folderRows.isEmpty ? 0 : 4) + 24
+        if !placeTiles.isEmpty {
+            set(placesLabel, NSRect(x: pad, y: y, width: inner, height: 14))
+            y += 22
+            let columns = min(placeTiles.count, inner > 420 ? (placeTiles.count == 4 ? 2 : 3) : 2), gap: CGFloat = 8
+            let tile = floor((inner - CGFloat(columns - 1) * gap) / CGFloat(columns))
+            for (index, view) in placeTiles.enumerated() {
+                set(view, NSRect(x: pad + CGFloat(index % columns) * (tile + gap), y: y + CGFloat(index / columns) * (RemotePlaceTile.height + gap), width: tile, height: RemotePlaceTile.height))
+            }
+            y += CGFloat((placeTiles.count + columns - 1) / columns) * (RemotePlaceTile.height + gap) - gap + 22
+        }
+        if let remoteChoice, isElsewhere {
+            set(remoteLabel, NSRect(x: pad, y: y, width: inner, height: 14))
+            y += 22
+            let height = remoteChoice.height(forWidth: inner)
+            set(remoteChoice, NSRect(x: pad, y: y, width: inner, height: height))
+            y += height + 20
+        } else {
+            set(foldersLabel, NSRect(x: pad, y: y, width: inner, height: 14))
+            y += 22
+            for row in folderRows {
+                let h = row.preferredHeight
+                set(row, NSRect(x: pad - 6, y: y, width: inner + 12, height: h))
+                y += h + 4
+            }
+            let zone: CGFloat = folderRows.isEmpty ? 64 : 44
+            set(dropZone, NSRect(x: pad, y: y + (folderRows.isEmpty ? 0 : 4), width: inner, height: zone))
+            y += zone + (folderRows.isEmpty ? 0 : 4) + 24
+        }
+        if !problemLabel.stringValue.isEmpty {
+            let height = SettingsText.height(problemLabel, inner)
+            set(problemLabel, NSRect(x: pad, y: y - 8, width: inner, height: height))
+            y += height + 4
+        }
         let buttonHeight: CGFloat = 32 + AereTheme.shadowOffset
         let createWidth = max(90, ceil(createButton.intrinsicContentSize.width))
         let cancelWidth = max(90, ceil(cancelButton.intrinsicContentSize.width))

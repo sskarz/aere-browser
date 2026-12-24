@@ -207,7 +207,8 @@ extension AgentSettingsE2ETests {
             let port = try await receiver.start()
             do { _ = try await receiver.waitForCode(); XCTFail("must time out") } catch { XCTAssertEqual(error as? AgentSignInError, .timedOut) }
             let late = await Task.detached { RawLoopback.get(port: port, target: "/cb?code=c&state=s") }.value
-            XCTAssertNil(late)
+            // Gone = refused (nil) or dropped unanswered (""), as in the test above.
+            XCTAssertTrue(late == nil || late == "", "the listener is gone: \(String(describing: late))")
             // A wait asked for after the end gets the stored outcome too.
             do { _ = try await receiver.waitForCode(); XCTFail() } catch { XCTAssertEqual(error as? AgentSignInError, .timedOut) }
         }
@@ -217,7 +218,7 @@ extension AgentSettingsE2ETests {
             let port = try await receiver.start()
             receiver.cancel()
             let after = await Task.detached { RawLoopback.get(port: port, target: "/cb?code=c&state=s") }.value
-            XCTAssertNil(after)
+            XCTAssertTrue(after == nil || after == "", "the listener is gone: \(String(describing: after))")
             do { _ = try await receiver.waitForCode(); XCTFail() } catch { XCTAssertEqual(error as? AgentSignInError, .cancelled) }
 
             let early = AgentLoopbackReceiver(path: "/cb", expectedState: "s", timeout: 30)

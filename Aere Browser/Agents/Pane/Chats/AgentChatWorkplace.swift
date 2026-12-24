@@ -152,15 +152,18 @@ enum AgentWorkplaceMemory {
     static func remember(folder: URL?, mode: AgentChatWorkplace.Mode?) {
         let defaults = AereSettings.shared.defaults
         if let folder {
-            let path = folder.standardizedFileURL.path
-            defaults.set(path, forKey: folderKey)
-            var recent = recentFolders.map(\.path).filter { $0 != path }
-            recent.insert(path, at: 0)
-            defaults.set(Array(recent.prefix(maxRecent)), forKey: recentKey)
+            defaults.set(folder.standardizedFileURL.path, forKey: folderKey)
+            noteRecent(folder)
         } else {
             defaults.removeObject(forKey: folderKey)
         }
         if let mode, mode != .none { defaults.set(mode.rawValue, forKey: modeKey) }
+    }
+
+    /// Picked for one chat (from another machine), without becoming the folder new chats here work in.
+    static func noteRecent(_ folder: URL) {
+        let path = folder.standardizedFileURL.path
+        AereSettings.shared.defaults.set(Array(([path] + recentFolders.map(\.path).filter { $0 != path }).prefix(maxRecent)), forKey: recentKey)
     }
 
     /// Folders picked before, newest first (gone ones left out).

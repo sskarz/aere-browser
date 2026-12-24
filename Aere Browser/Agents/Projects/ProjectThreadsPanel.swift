@@ -58,6 +58,22 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         case noArtifact
         /// The list's filter leaves nothing.
         case noFiltered
+
+        /// What makes it the same line after a change (its words may differ).
+        var id: AnyHashable {
+            switch self {
+            case .heading(let group, _, _): "heading \(group)"
+            case .more(let group, _): "more \(group)"
+            case .row(let row): row.id.key
+            case .artifacts(let pair): pair.map(\.id)
+            case .matches: "matches"
+            case .empty: "empty"
+            case .noMatch: "noMatch"
+            case .shelf: "shelf"
+            case .noArtifact: "noArtifact"
+            case .noFiltered: "noFiltered"
+            }
+        }
     }
 
     var onOpen: ((ProjectThreadsModel.RowID) -> Void)?
@@ -100,11 +116,19 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// The panel fills the page (⤢), or goes back beside the chat (⤡).
     let expandButton = ScribbleIconButton(glyph: .expand, identifier: "aere.threads.expand", label: "Fill the page")
     let panelButton = ProjectPanelToggleButton(identifier: "aere.threads.panel")
+    /// What stays at the panel's left edge whatever its width (the rest is centred, or at its right edge).
+    var leadingParts: [NSView] { [threadsTab, contextTab, resizeHandle, threadBar] }
+    /// Where the list's column starts.
+    var listEdge: CGFloat { scroll.frame.minX }
     var onExpand: (() -> Void)?
     var onPanel: (() -> Void)?
     /// The bar over the thread open here, and its chat (nil: the list shows).
     let threadBar = ProjectThreadBar(frame: .zero)
     private(set) weak var threadView: NSView?
+    /// What the panel shows is being changed for something else (`swapping`), and the changes on their way.
+    private var isSwapping = false
+    private var swapMotion: InkSettle?
+    private var rowMotion: InkSettle?
     /// Threads was pressed over an open thread: back to the list.
     var onLeaveThread: (() -> Void)?
     /// A thread is in the list's place.
@@ -262,7 +286,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             choseResolved = false
             shownWhole = []
         } else if showsGrid, model.artifacts.isEmpty { resetArtifacts() }
-        rebuild(changes: old.artifacts == model.artifacts ? ([], []) : model.artifacts.changes(since: old.artifacts))
+        rebuild(changes: old.artifacts == model.artifacts ? ([], []) : model.artifacts.changes(since: old.artifacts),
+                settles: old.artifacts.projectID == model.artifacts.projectID && trimmedQuery.isEmpty)
         // A question that was answered is forgotten, so a later one (an agent may reuse its request ids) rings again.
         // (PR 97 review) Only this project's threads are pruned: another project's rings don't replay on a switch back.
         let current = Set(model.rows.compactMap(\.question))
@@ -330,7 +355,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         return table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ProjectThreadsNoMatchView
     }
 
-    private func rebuild(changes: (new: Set<UUID>, updated: Set<UUID>) = ([], [])) {
+    /// `settles`: rows that stay glide to their new places (not while words are typed in the search field: the list follows
+    /// the typing at once; nor for another project's list).
+    private func rebuild(changes: (new: Set<UUID>, updated: Set<UUID>) = ([], []), settles: Bool = false) {
         var next: [Item] = []
         let text = trimmedQuery
         // A filter is about threads: the shelf comes back with everything.
@@ -364,8 +391,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             if next.isEmpty { next = [.noFiltered] }
         }
         guard next != items else { return }
+        let moving = settles && !isSwapping ? InkRows(table, in: scroll, ids: items.map(\.id), next: next.map(\.id), earlier: rowMotion) : nil
+        if moving == nil { rowMotion?.finish() }
         items = next
         table.reloadData()
+        rowMotion = moving?.settle(ids: next.map(\.id))
         keyboard.rowsDidChange()
         setAccessibilityValue("\(shownRows.count) threads shown")
     }
@@ -373,7 +403,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     func toggle(_ group: ProjectThreadsModel.Group) {
         if isFolded(group) { folded.remove(group) } else { folded.insert(group) }
         if group == .resolved { choseResolved = true }
-        rebuild()
+        rebuild(settles: true)
     }
 
     /// (Roomier project page) Resolved starts folded, but opens by itself when it is all there is (or a filter looks
@@ -395,7 +425,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// "Show more": the whole group, until another project's page.
     func showAll(_ group: ProjectThreadsModel.Group) {
         shownWhole.insert(group)
-        rebuild()
+        rebuild(settles: true)
     }
 
     // MARK: Filter
@@ -404,7 +434,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         guard filter != self.filter else { return }
         self.filter = filter
         filterButton.isOn = filter != .everything
-        rebuild()
+        rebuild(settles: true)
         if !items.isEmpty { table.scrollRowToVisible(0) }
     }
 
@@ -526,9 +556,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     func select(_ tab: Tab) {
         guard tab != self.tab else { return }
-        self.tab = tab
-        refreshTabs()
-        onTabChanged?(tab)
+        swapping(toward: tab == .context ? 1 : -1) {
+            self.tab = tab
+            refreshTabs()
+            onTabChanged?(tab)
+        }
     }
 
     private func refreshTabs() {
@@ -554,7 +586,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     func showThread(_ view: NSView?, _ model: ProjectThreadBar.Model?) {
         if let model, view != nil { threadBar.apply(model) }
         guard view !== threadView || view?.superview !== self && view != nil else { return }
-        let opened = view != nil && threadView == nil, closed = view == nil && threadView != nil
+        // The thread comes in from the right, the list from the left.
+        swapping(toward: view == nil ? -1 : threadView == nil ? 1 : 0) { place(view) }
+    }
+
+    private func place(_ view: NSView?) {
         threadView?.removeFromSuperview()
         threadView = view
         if let view {
@@ -566,25 +602,48 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         }
         refreshTabs()
         layoutSubtreeIfNeeded()
-        // The thread comes in from the right, the list from the left.
-        if opened { slideIn([threadBar, view].compactMap { $0 }, from: 36) } else if closed { slideIn([searchBox, filterButton, scroll], from: -36) }
     }
 
-    private func slideIn(_ views: [NSView], from dx: CGFloat) {
-        guard window != nil, !isHiddenOrHasHiddenAncestor, !reduceMotion() else { return }
-        for view in views where !view.isHidden {
-            let move = CABasicAnimation(keyPath: "transform.translation.x")
-            move.fromValue = dx
-            move.toValue = 0
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0
-            fade.toValue = 1
-            let group = CAAnimationGroup()
-            group.animations = [move, fade]
-            group.duration = 0.28
-            group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-            view.layer?.add(group, forKey: "aere.threads.slide")
+    // MARK: Motion (docs/features/smooth-transitions.md)
+
+    /// Makes `change` to what the panel shows under its tabs: the new content comes in from the side it is on (`direction`:
+    /// 1 the right, -1 the left, 0 in place), the old one goes the other way. Nested calls are one change.
+    func swapping(toward direction: CGFloat, _ change: () -> Void) {
+        guard !isSwapping, (superview as? ProjectDeskView)?.changesPage != true, let run = InkSettle(in: self) else { return change() }
+        isSwapping = true
+        defer { isSwapping = false }
+        layoutSubtreeIfNeeded()
+        let before = swappedParts.filter { !$0.isHidden }, oldTab = tab
+        let area = NSRect(x: scroll.frame.minX, y: Self.tabRowHeight, width: scroll.frame.width, height: bounds.height - Self.tabRowHeight)
+            .union(threadBar.isHidden ? .null : NSRect(x: threadBar.frame.minX, y: Self.tabRowHeight, width: threadBar.frame.width, height: 1))
+        run.take(over: swapMotion)
+        run.take(over: rowMotion)
+        let ghost = InkPicture(of: self, rect: area)?.ghost(area, frame: NSRect(origin: .zero, size: area.size))
+        change()
+        layoutSubtreeIfNeeded()
+        let after = swappedParts.filter { !$0.isHidden }
+        guard before != after else { return }
+        let step = direction * InkSettle.T.sideStep
+        for part in after { run.arrive(part, from: CGVector(dx: step, dy: 0)) }
+        if let ghost {
+            // It goes to the side, but never over the chat beside the panel.
+            let opening = InkGhostView(opening: area)
+            opening.addSubview(ghost)
+            addSubview(opening, positioned: .below, relativeTo: resizeHandle)
+            run.keep(opening)
+            run.leave(ghost, by: CGVector(dx: -step, dy: 0))
         }
+        // Nor does what comes in from the left.
+        clipsToBounds = true
+        run.then { [weak self] in self?.clipsToBounds = false }
+        if tab != oldTab { (tab == .threads ? threadsTab : contextTab).writeUnderline(with: run) }
+        swapMotion = run
+        run.start()
+    }
+
+    /// Everything under the tabs that shows with one content or another.
+    private var swappedParts: [NSView] {
+        [searchBox, filterButton, gridHeader, gridFilterBar, scroll, context, threadBar] + [threadView].compactMap { $0 }
     }
 
     // MARK: New thread
@@ -598,10 +657,13 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     func openNewThreadCard() {
         if tab != .threads { select(.threads) }
+        let run = newThreadCard.isHidden ? InkSettle(in: self) : nil
         newThreadCard.prepare(agents: availableAgents(), chosen: defaultAgent())
         newThreadCard.isHidden = false
         needsLayout = true
         layoutSubtreeIfNeeded()
+        run?.arrive(newThreadCard, from: CGVector(dx: 0, dy: -InkSettle.T.rise))
+        run?.start()
         window?.makeFirstResponder(newThreadCard.taskField)
     }
 
@@ -618,7 +680,13 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     func closeNewThreadCard() {
         guard !newThreadCard.isHidden else { return }
         if let editor = newThreadCard.taskField.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
+        let run = isSwapping ? nil : InkSettle(in: self)
+        let ghost = run.flatMap { _ in InkPicture(of: newThreadCard)?.ghost(newThreadCard.bounds, frame: newThreadCard.frame) }
         newThreadCard.isHidden = true
+        guard let run, let ghost else { return }
+        addSubview(ghost, positioned: .above, relativeTo: newThreadCard)
+        run.leave(ghost, by: CGVector(dx: 0, dy: -InkSettle.T.rise))
+        run.start()
     }
 
     // MARK: Width
@@ -651,7 +719,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             guard let self, self.trimmedQuery.isEmpty, self.shelfThread == nil else { return }
             let project = self.model.artifacts.projectID
             ArtifactShelfModel.setFolded(!ArtifactShelfModel.isFolded(project), for: project)
-            self.rebuild()
+            self.rebuild(settles: true)
         }
         gridHeader.backButton.onPress = { [weak self] in self?.closeArtifactGrid() }
         gridFilterBar.kindChip.onPress = { [weak self] view in
@@ -693,32 +761,36 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         filter = .everything
         filterButton.isOn = false
         // Its artifacts' names need not match what was searched for.
-        if !query.isEmpty { setQuery("") } else { rebuild() }
+        if !query.isEmpty { setQuery("") } else { rebuild(settles: true) }
         if !items.isEmpty { table.scrollRowToVisible(0) }
     }
 
     func showAllArtifacts() {
         shelfThread = nil
-        rebuild()
+        rebuild(settles: true)
     }
 
     /// "All ›": the grid in the list's place.
     func openArtifactGrid() {
         guard !showsGrid, !model.artifacts.isEmpty else { return }
-        showsGrid = true
-        gridFilters = ArtifactGridFilters()
-        shelfThread = nil
-        refreshTabs()
-        rebuild()
-        if !items.isEmpty { table.scrollRowToVisible(0) }
+        swapping(toward: 1) {
+            showsGrid = true
+            gridFilters = ArtifactGridFilters()
+            shelfThread = nil
+            refreshTabs()
+            rebuild()
+            if !items.isEmpty { table.scrollRowToVisible(0) }
+        }
     }
 
     /// "← Threads".
     func closeArtifactGrid() {
         guard showsGrid else { return }
-        showsGrid = false
-        refreshTabs()
-        rebuild()
+        swapping(toward: -1) {
+            showsGrid = false
+            refreshTabs()
+            rebuild()
+        }
     }
 
     private func gridItems(query: String) -> [Item] {
@@ -762,10 +834,10 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// Kind: All, then the kinds.
     func kindMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addAction("All", "aere.menu.artifacts.kind.all") { [weak self] in self?.gridFilters.kind = nil; self?.rebuild() }
+        menu.addAction("All", "aere.menu.artifacts.kind.all") { [weak self] in self?.gridFilters.kind = nil; self?.rebuild(settles: true) }
             .state = gridFilters.kind == nil ? .on : .off
         for kind in ArtifactKind.allCases {
-            menu.addAction(kind.label, "aere.menu.artifacts.kind.\(kind.rawValue)") { [weak self] in self?.gridFilters.kind = kind; self?.rebuild() }
+            menu.addAction(kind.label, "aere.menu.artifacts.kind.\(kind.rawValue)") { [weak self] in self?.gridFilters.kind = kind; self?.rebuild(settles: true) }
                 .state = gridFilters.kind == kind ? .on : .off
         }
         return menu
@@ -774,10 +846,10 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// Made by: Anyone, then who made something here.
     func makerMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addAction("Anyone", "aere.menu.artifacts.madeBy.anyone") { [weak self] in self?.gridFilters.madeBy = nil; self?.rebuild() }
+        menu.addAction("Anyone", "aere.menu.artifacts.madeBy.anyone") { [weak self] in self?.gridFilters.madeBy = nil; self?.rebuild(settles: true) }
             .state = gridFilters.madeBy == nil ? .on : .off
         for maker in model.artifacts.makers {
-            menu.addAction(maker, "aere.menu.artifacts.madeBy.\(maker)") { [weak self] in self?.gridFilters.madeBy = maker; self?.rebuild() }
+            menu.addAction(maker, "aere.menu.artifacts.madeBy.\(maker)") { [weak self] in self?.gridFilters.madeBy = maker; self?.rebuild(settles: true) }
                 .state = gridFilters.madeBy == maker ? .on : .off
         }
         return menu
@@ -1056,10 +1128,29 @@ final class ProjectPanelTabButton: FlippedDrawnView {
         label.frame = NSRect(x: 0, y: (bounds.height - h) / 2 - 1, width: bounds.width + 4, height: h)
     }
 
+    /// The underline is writing itself: `draw` leaves it out.
+    private var isWriting = false { didSet { if isWriting != oldValue { needsDisplay = true } } }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard isSelected, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard isSelected, !isWriting, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ScribbleCardPainter.drawUnderline(ctx, under: label.frame.offsetBy(dx: 0, dy: 2), textWidth: bounds.width - 8,
                                           seed: AereTheme.seed(for: label.stringValue), dark: AereTheme.Swatch.isDark(effectiveAppearance))
+    }
+
+    /// The red line writes itself under the tab just picked, while `run` goes on.
+    func writeUnderline(with run: InkSettle) {
+        guard !run.reduced else { return }
+        layoutSubtreeIfNeeded()
+        wantsLayer = true
+        let ink = ScribbleCardPainter.underlineLayer(under: label.frame.offsetBy(dx: 0, dy: 2), textWidth: bounds.width - 8,
+                                                     seed: AereTheme.seed(for: label.stringValue), dark: AereTheme.Swatch.isDark(effectiveAppearance))
+        layer?.addSublayer(ink)
+        ink.add(ToastMotion.basic("strokeEnd", from: 0, to: 1, duration: InkSettle.T.underline, timing: ToastMotion.easeOut), forKey: "aere.settle.ink")
+        isWriting = true
+        run.then { [weak self] in
+            ink.removeFromSuperlayer()
+            self?.isWriting = false
+        }
     }
 }
 
