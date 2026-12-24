@@ -1015,7 +1015,7 @@ final class AgentPaneInnerScrollView: NSScrollView {
     }
 }
 
-/// A fenced code block: a hairline card, the language and a Copy button on top, the code below (no wrapping; it
+/// A fenced code block: a soft field, the language and a Copy button on top, the code below (no wrapping; it
 /// scrolls sideways), coloured lightly.
 final class AgentPaneCodeBlockView: FlippedDrawnView {
     let languageLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary,

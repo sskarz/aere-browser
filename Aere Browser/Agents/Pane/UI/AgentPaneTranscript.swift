@@ -138,7 +138,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
             let hidden = fold.hiddenLines
             let title = isFolded ? (hidden > 1 ? "Show \(hidden) more lines" : "Show all") : "Show less"
             moreButton.attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
+                .font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
             ])
             ScribbleLabels.identify(moreButton, "aere.agentPane.message.\(entry.id).more", label: title)
         }
@@ -244,7 +244,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
 /// the coordinator started it with nothing of the person's, leaves one quiet line: "Started by the coordinator".
 /// Identifier `aere.agentPane.relay.<entry id>` (only while it shows its line).
 final class AgentPaneRelayRow: AgentPaneRowView {
-    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     /// The chat's first message: the line shows.
     var isStart = false {
         didSet { if isStart != oldValue { apply() } }
@@ -545,8 +545,8 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
         text.font = AereTheme.nsBodyFont(size: style.noteSize)
     }
 
-    /// (Roomier project page) The line is about the person's message right above it ("Stopped."): it stands under it, at
-    /// the right.
+    /// The line is about the person's message right above it ("Stopped."): it stands under it, at the right. Not a problem's:
+    /// it can run over several lines.
     var isUnderMessage = false {
         didSet {
             guard isUnderMessage != oldValue else { return }
@@ -555,11 +555,10 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
             needsDisplay = true
         }
     }
-    /// The red bar before the words: a problem.
-    private var hasBar: Bool { isProblem && !isUnderMessage }
-    private var textX: CGFloat { hasBar ? 14 : isUnderMessage ? 0 : 2 }
+    private var textX: CGFloat { isProblem ? 14 : isUnderMessage ? 0 : 2 }
 
-    private var isProblem = false
+    /// It has the red bar before its words.
+    private(set) var isProblem = false
 
     private func apply() {
         guard case .notice(let value, let problem) = entry.kind else { return }
@@ -591,7 +590,7 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard hasBar, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard isProblem, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(2)
@@ -867,7 +866,7 @@ enum AgentPaneDiffText {
 }
 
 /// Thinking and tools between two pieces of answer: a header (the step under way while it runs, "Reading Package.swift ·
-/// 3 steps"; what the steps did after, "Ran 2 commands, read a file · thought 6 s") and, open while the agent works and folded once it's done, a dashed trail of steps.
+/// 3 steps"; what the steps did after, "Ran 2 commands, read a file · thought 6 s") and, open while the agent works and folded once it's done, a trail of steps.
 final class AgentPaneActivityRow: AgentPaneRowView {
     let toggle = NSButton(title: "", target: nil, action: nil)
     /// The open trail (`aere.agentPane.activityDetails.<id>`, its value = every step as text).
@@ -1479,7 +1478,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             default: close()
             }
             if let notice = row as? AgentPaneNoticeRow {
-                let isUnder = (above as? AgentPaneUserRow).map { !$0.isFromAgent } ?? false
+                let isUnder = !notice.isProblem && (above as? AgentPaneUserRow).map { !$0.isFromAgent } ?? false
                 if notice.isUnderMessage != isUnder {
                     notice.isUnderMessage = isUnder
                     heights[index] = notice.height(forWidth: width)

@@ -150,10 +150,10 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     /// Its frame at the bottom of `room`: the sheet as wide as `room`, the margins outside it.
     func frame(over room: NSRect) -> NSRect {
         let margins = Self.margins, width = room.width + margins.left + margins.right
-        let wanted = height(forWidth: width)
+        var tall = height(forWidth: width)
         // Never past the top of the chat: a question's rows scroll then.
-        let height = request.question == nil ? wanted : min(wanted, max(120, room.height) + margins.bottom)
-        return NSRect(x: room.minX - margins.left, y: room.maxY + margins.bottom - height, width: width, height: height)
+        if request.question != nil { tall = min(tall, max(120, room.height) + margins.bottom) }
+        return NSRect(x: room.minX - margins.left, y: room.maxY + margins.bottom - tall, width: width, height: tall)
     }
 
     /// (PR agent commands) Where the buttons go, rows from the left, from (0, 0): a button wider than the card wraps its

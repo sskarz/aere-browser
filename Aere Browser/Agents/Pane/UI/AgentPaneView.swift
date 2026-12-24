@@ -256,8 +256,8 @@ final class AgentPaneEmptyView: FlippedDrawnView {
     func preferredHeight(width: CGFloat) -> CGFloat {
         let inner = max(40, width - 16)
         var h: CGFloat = markSize.height + markGap + AgentPaneRowView.textHeight(title, width: inner)
-        if link != nil { h += 14 + 20 }
-        return h
+        // (The last 6: the heading's underline.)
+        return h + (link == nil ? 6 : 14 + 20)
     }
 
     override func layout() {
@@ -438,7 +438,7 @@ final class AgentPaneView: ScribbleDrawnView {
             needsDisplay = true
         }
     }
-    /// (2026-12-14) The state under the name ("working · 1:24"); a change lays the header out again.
+    /// (2026-12-14) The state, under the name or beside it in a tab ("working · 1:24"); a change lays the header out again.
     var status: String {
         get { statusLabel.stringValue }
         set {
@@ -461,7 +461,7 @@ final class AgentPaneView: ScribbleDrawnView {
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
     /// (Project Spaces, step 1) Where the chat on screen works: (2026-12-16) a folder icon and the folder's name under
-    /// the chat's name; a click opens the folder in Finder. The tooltip has the whole line (own copy and its branch).
+    /// the chat's name (beside it in a tab); a click opens the folder in Finder. The tooltip has the whole line (own copy and its branch).
     let workplaceButton = AgentPaneLinkButton(frame: .zero)
     /// The chat on screen's folder and how it works there ("aere-browser · own copy · aere/claude-3f2a"; nil: no folder).
     var workplaceLine: String? { didSet { if workplaceLine != oldValue { refreshWorkplaceButton() } } }
@@ -607,6 +607,7 @@ final class AgentPaneView: ScribbleDrawnView {
          unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
+        refreshStyle()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -885,8 +886,8 @@ final class AgentPaneView: ScribbleDrawnView {
         let shownWidth = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered - 2 * PageColumn.tightMargin
             : isHero ? max(cardRect.width, bounds.width - 2 * PageColumn.tightMargin) : cardRect.width
         let shownMidX = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered / 2 : cardRect.midX
-        // A new chat's box is centred in a tab, no wider than reads as one.
-        let boxWidth = isBox && isInTab ? AgentPaneStyle.newChatWidth : .greatestFiniteMagnitude
+        // A new chat's box is centred in a tab, no wider than reads as one (a new thread's has its column).
+        let boxWidth = isBox && isInTab && (!onPage || isHero) ? AgentPaneStyle.newChatWidth : .greatestFiniteMagnitude
         let composerWidth = min(shownWidth - 2 * side, boxWidth)
         let composerX = isBox ? floor(shownMidX - composerWidth / 2) : left + side
         if showsComposer, !isBox, !boxIsTaken {
