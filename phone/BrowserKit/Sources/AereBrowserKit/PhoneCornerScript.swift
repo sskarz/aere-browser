@@ -111,8 +111,10 @@ public enum PhoneCornerScript {
       /** What has to be seen or pressed and is in the corner. A large picture or color may stay there. */
       function things(area) {
         const seen = new Set(), found = new Set();
-        for (let column = 0; column < 7; column++) for (let row = 0; row < 6; row++) {
-          under(document, area.left + area.width * (column + 0.5) / 7, area.bottom * (row + 0.5) / 6, seen);
+        // Close enough together that a small button can't stand between them.
+        const columns = Math.ceil(corner.width / 11), rows = Math.ceil(corner.height / 11);
+        for (let column = 0; column < columns; column++) for (let row = 0; row < rows; row++) {
+          under(document, area.left + area.width * (column + 0.5) / columns, area.bottom * (row + 0.5) / rows, seen);
         }
         for (const element of seen) {
           let button = element.closest(pressable);
@@ -209,8 +211,9 @@ public enum PhoneCornerScript {
           return other && !other.contains(mover) && other.getBoundingClientRect().width < area.page * 0.6;
         });
       }
-      /** For what is placed by its distance to the edge, whatever is around it. All that stands together moves together. */
-      function shift(element, area) {
+      /** For what is placed by its distance to the edge, whatever is around it. All that stands together moves together: what stands beside something
+          that was moved (`ways`) goes just as far, so that they keep their places and don't end up on each other. */
+      function shift(element, area, ways) {
         const movers = [];
         for (let each = element; each && each !== document.body; each = above(each)) {
           const box = each.getBoundingClientRect();
@@ -218,10 +221,15 @@ public enum PhoneCornerScript {
           if (!["inline", "contents"].includes(getComputedStyle(each).display) && !changed.has(each) && !holdsFixed(each)) movers.unshift(each);
         }
         for (const mover of movers) {
-          const box = mover.getBoundingClientRect(), way = corner.isLeft ? area.right - box.left + area.slack : area.left - box.right - area.slack;
+          const box = mover.getBoundingClientRect();
+          let way = corner.isLeft ? area.right - box.left + area.slack : area.left - box.right - area.slack;
+          for (const beside of ways) if (!beside.mover.contains(mover) && beside.top < box.bottom && beside.bottom > box.top && Math.abs(beside.way) > Math.abs(way)) way = beside.way;
           if (box.left + way < 0 || box.right + way > area.page) continue;
           set(mover, { translate: `${way}px 0px` });
-          if (!coversOthers(mover, area)) return true;
+          if (!coversOthers(mover, area)) {
+            ways.push({ mover, top: box.top, bottom: box.bottom, way });
+            return true;
+          }
           undo(mover);
         }
         return false;
@@ -229,9 +237,11 @@ public enum PhoneCornerScript {
       function makeRoom(area) {
         // Moved before, and the page has moved it again.
         for (const [element, before] of [...changed]) if ("translate" in before && isIn(element.getBoundingClientRect(), area)) undo(element);
-        const tried = new Map();
+        const tried = new Map(), ways = [];
+        // What reaches farthest into the corner comes first: the others follow it.
+        const reach = element => { const box = element.getBoundingClientRect(); return corner.isLeft ? -box.left : box.right; };
         for (let pass = 0; pass < 24; pass++) {
-          const left = things(area);
+          const left = things(area).sort((a, b) => reach(b) - reach(a));
           if (!left.length) return true;
           let didMove = false;
           for (const thing of left) {
@@ -242,7 +252,7 @@ public enum PhoneCornerScript {
               didMove = true;
               tried.get(thing).add(header);
               if (pad(header, area) && things(area).includes(thing)) undo(header);
-            } else if (shift(thing, area)) didMove = true;
+            } else if (shift(thing, area, ways)) didMove = true;
             if (didMove) break;
           }
           if (!didMove) return false;

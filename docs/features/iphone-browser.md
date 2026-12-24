@@ -47,7 +47,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
 - **The corner.** An iPhone Duo has its clock and battery in one corner, so a page starts at the very top of the screen, and what its header has in that corner
   moves beside it (`PhoneCornerScript`: the header gets a padding on that side, so its color goes on to the edge; what is placed by its distance to the edge is
-  shifted). Only things to read or press move, not pictures. Pages it can't do that for (text from edge to edge, a grid of buttons) start below the corner, as
+  shifted, and what stands beside it goes just as far). Only the rows beside the clock make room, and only things to read or press move, not pictures. Pages it
+  can't do that for (text from edge to edge, a grid of buttons, a header that would get too tight on the closed Duo) start below the corner, as
   `TabPage.isCornerFree` says. WebKit has no word for such a corner (checked 2026-12-23), so this is a script, in a world of its own that the page can't reach.
   The app's own lists and titles use the row beside the clock too (`TopRow` in Panes.swift).
 - **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
