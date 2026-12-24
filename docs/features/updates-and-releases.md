@@ -64,7 +64,7 @@ One time (**done 2026-12-10**: key in the owner's login Keychain, account `ed255
 
 Each release:
 1. `tools/bump-version.sh patch` (or minor / major), commit on `main`.
-2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg`, notarized and stapled when a Developer ID identity exists (see above). Once a release has had Sync, every later one needs `AERE_SYNC_PROFILE=<file>` too, or Sync disappears for everyone who updates (`docs/development.md`, "Sync"); the script's last line says when it is missing.
+2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg`, notarized and stapled when a Developer ID identity exists (see above). Once a release has had Sync, every later one needs `AERE_SYNC_PROFILE=<file>` too, or Sync disappears for everyone who updates (`docs/development.md`, "Sync"); a notarized build stops when it isn't set (`AERE_SYNC_PROFILE=none` leaves Sync out on purpose).
 3. Make the appcast: `tools/update-appcast.sh dist/Aere-Browser-<v>-<b>.dmg <tag> [notes.md]` (what beta releases use, below). By hand instead: `generate_appcast dist/` (signs each archive with your Keychain key and writes `dist/appcast.xml`; keep older dmgs in `dist/` if you want deltas). For a single file: `sign_update dist/Aere-Browser-<v>-<b>.dmg` and paste the `sparkle:edSignature` and `length` into an `<item>`.
 4. Create the GitHub release with both files, so `releases/latest/download/appcast.xml` resolves:
    `gh release create v<version> dist/Aere-Browser-<version>-<build>.dmg dist/appcast.xml --title "Aere Browser <version>" --notes "…"`
