@@ -118,6 +118,9 @@ struct WritingBox: View {
         .padding(.horizontal, Self.padding)
         .padding(.vertical, room == .compact ? 8 : Self.padding)
         .paperCard(corner: 14)
+        // Around the field too: it is one line high at its top, however much room the box shows.
+        .contentShape(.rect)
+        .onTapGesture { isWriting.wrappedValue = true }
         .id(WritingPlace.box)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in show() }
         .onChange(of: isWriting.wrappedValue) { show() }

@@ -76,6 +76,8 @@ struct ChatView: View {
                 .defaultScrollAnchor(.top, for: .alignment)
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+                // The line broke: said at the end, which the box and the keyboard may cover.
+                .onChange(of: link.troubleText != nil) { if link.troubleText != nil { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // Sent from further up: to the new message.
                 .onChange(of: outgoing.map(\.id)) { old, new in
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
@@ -111,6 +113,8 @@ struct ChatView: View {
             }
         } else if let what = PhoneText.waitsAtTheMac(shown.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
+        } else if shown.state.status == "failed", shown.state.closed == nil {
+            Text("Your next message starts the agent again.").font(.small).soft()
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini)
@@ -134,7 +138,8 @@ private struct OutgoingView: View {
                 Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
                 HStack(spacing: 9) {
                     Button("Remove") { link.discard(message.id) }.buttonStyle(.inkSmall)
-                    Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall)
+                    Button("Edit") { link.edit(message.id) }.buttonStyle(.inkSmall)
+                    if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
                 }
             } else {
                 Text("Sending to \(link.name)").font(.small).soft()

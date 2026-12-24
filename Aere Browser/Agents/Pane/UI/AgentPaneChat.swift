@@ -686,10 +686,15 @@ final class AgentPaneChat {
     }
     static let maxQueuedMessages = 5
 
-    /// The person opened the chat: it no longer waits to be looked at.
-    func markSeen() {
-        guard hasUnseenFinish else { return }
+    /// (iPhone, 2026-12-24) What went wrong at the end of the last turn ("API Error: 529 the service is overloaded"), until the chat is
+    /// looked at or written to: the agent is ready again, so nothing else says from afar that the work isn't done.
+    private(set) var turnProblem: String?
+
+    /// The person opened the chat: it no longer waits to be looked at. `isLook` false: it is on this Mac's screen, where nobody may be.
+    func markSeen(isLook: Bool = true) {
+        guard hasUnseenFinish || (isLook && turnProblem != nil) else { return }
         hasUnseenFinish = false
+        if isLook { turnProblem = nil }
         onChange?(.phase)
     }
 
@@ -2300,6 +2305,7 @@ final class AgentPaneChat {
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
+        turnProblem = nil
         let isForwarded = from == Self.forwardedSource
         // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
@@ -2984,6 +2990,8 @@ final class AgentPaneChat {
         }
         turnStartedAt = nil
         lastTurnEndedAt = Date()
+        // An agent may also say what went wrong and then end its turn as usual.
+        if case .failed(let why) = outcome { turnProblem = why } else if outcome == .finished, case .notice(let why, true)? = entries.last?.kind { turnProblem = why } else { turnProblem = nil }
         if outcome == .finished, backgroundTasks > 0, projectSpaceID != nil, !isCoordinator {
             backgroundHold = .waiting
             // What comes out of the background is news of its own, also when this turn reported.

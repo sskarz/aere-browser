@@ -286,7 +286,7 @@ private struct QuestionView: View {
             BottomBar {
                 Button("Send Answer", action: send).buttonStyle(.inkPrimary).disabled(picked.isEmpty && ownWords.isEmpty)
                 HStack(spacing: 10) {
-                    if question.canGoBack { Button("Back") { move(true) }.buttonStyle(.ink) }
+                    if question.canGoBack { Button("Back") { move(true) }.buttonStyle(.ink).accessibilityLabel("Previous Question") }
                     if question.wasAnswered { Button("Keep My Answer") { move(false) }.buttonStyle(.ink) }
                     else if options.contains(where: { $0.id == AgentChatQuestion.skipID }) { Button("Skip") { answer(AgentChatQuestion.skipID, nil) }.buttonStyle(.ink) }
                 }

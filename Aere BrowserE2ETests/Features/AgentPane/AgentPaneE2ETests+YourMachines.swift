@@ -1405,6 +1405,14 @@ extension AgentPaneE2ETests {
         func ask(_ request: RemoteRequest) { connection?.receive(RemoteWire.line(request)) }
         func answer(to id: String) -> String?? { events.lazy.compactMap { if case .done(id, let problem) = $0 { problem as String?? } else { nil } }.first }
         var chat: RemoteChat? { events.lazy.compactMap { if case .chat(let chat) = $0 { chat } else { nil } }.last }
+        /// The chat as it is by now: with every change since.
+        var chatNow: RemoteChat? {
+            var now: RemoteChat?
+            for event in events {
+                if case .chat(let chat) = event { now = chat } else if case .changed(let change) = event { now?.apply(change) }
+            }
+            return now
+        }
         var projects: [RemoteProjects] { events.compactMap { if case .projects(let projects) = $0 { projects } else { nil } } }
     }
 
@@ -1468,6 +1476,137 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
         XCTAssertFalse(RemoteHost.shared.connections.contains { $0.offersBrowser })
         XCTAssertEqual(RemoteHostBrowsers.shared.macs, [])
+    }
+
+    /// A phone that was let in.
+    private func allowedPhone() async throws -> Phone {
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && phone.code != nil }
+        RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(phone.code))
+        _ = await waitUntil(timeout: 5) { !phone.projects.isEmpty }
+        return phone
+    }
+
+    /// The agent of `chat` crashes, and the phone's message "Carry on" gets an answer from the chat that takes its place.
+    private func crashAndCarryOn(_ chat: AgentPaneChat, _ phone: Phone, in project: UUID, round: String, typed: () -> Void = {}) async throws -> AgentPaneChat {
+        let key = chat.projectKey, text = "Carry on \(round)"
+        phone.ask(.watch(chat: key, have: nil, most: nil))
+        XCTAssertTrue(chat.send("[exit]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { chat.hasFailed && phone.chatNow?.id == key && phone.chatNow?.state.status == "failed" }
+        XCTAssertEqual(phone.chatNow?.state.status, "failed")
+        XCTAssertNil(phone.chatNow?.state.closed, "it can be written to")
+        typed()
+
+        phone.ask(.send(id: round, project: project, chat: key, text: text))
+        func now() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == key && $0 !== chat } }
+        _ = await waitUntil(timeout: 8) { now().map { $0.phase == .ready && String(describing: $0.entries.last).contains("You said: \(text)") } == true }
+        XCTAssertEqual(phone.answer(to: round), .some(nil))
+        let next = try XCTUnwrap(now(), "the same chat for the phone")
+        XCTAssertEqual(next.entries.filter { if case .user(text, _) = $0.kind { true } else { false } }.count, 1, "sent once")
+        XCTAssertTrue(String(describing: next.entries.last).contains("You said: \(text)"), "answered")
+        _ = await waitUntil(timeout: 5) { phone.chatNow?.state.status == "ready" }
+        XCTAssertEqual(phone.chatNow?.state.status, "ready")
+        return next
+    }
+
+    /// (iPhone, 2026-12-24) The agent crashed: its project could only be used again from this Mac. A phone's message starts it again, also
+    /// with the chat on screen here and with the person's own words in its box.
+    func testAMessageFromAPhoneStartsACrashedAgentAgain() async throws {
+        let (_, controller, _, space, coordinator, _) = try await machinesRig()
+        let phone = try await allowedPhone(), panes = controller.agentPaneController
+        XCTAssertTrue(panes.chat === coordinator, "it is on screen here")
+        let second = try await crashAndCarryOn(coordinator, phone, in: space, round: "one") { panes.view?.composer.string = "typed at the Mac" }
+        XCTAssertTrue(panes.chat === second, "this Mac shows it where it showed the other")
+        XCTAssertEqual(panes.view?.composer.string, "typed at the Mac")
+        XCTAssertTrue(second.entries.contains { if case .user("Plan the site", _) = $0.kind { true } else { false } }, "what was said before is there")
+
+        // Not on screen.
+        panes.view?.composer.string = ""
+        panes.select(nil)
+        let third = try await crashAndCarryOn(second, phone, in: space, round: "two")
+        XCTAssertFalse(panes.chat === third)
+        XCTAssertEqual(ProjectChatStore.records(in: space).filter { $0.role == .coordinator }.count, 1)
+    }
+
+    /// The same for a thread, out of sight and in the panel, and for a chat outside projects: what the person wrote here and didn't go is
+    /// still there.
+    func testWhatWaitedInACrashedChatIsKeptWhenAPhoneStartsItAgain() async throws {
+        let (_, controller, window, space, _, _) = try await machinesRig()
+        let phone = try await allowedPhone(), panes = controller.agentPaneController
+        let result = await ProjectMCPTools.startThread(.claude, task: "Write the docs", in: space, byCoordinator: nil, owner: panes)
+        guard case .success(let started) = result else { return XCTFail("the thread didn't start: \(result)") }
+        let first = started.chat
+        _ = await waitUntil(timeout: 8) { first.phase == .ready && !first.isBusy }
+
+        // Words that went back to its box while nobody had it open.
+        first.suggestInBox("Kept words")
+        let second = try await crashAndCarryOn(first, phone, in: space, round: "one")
+        XCTAssertEqual(second.entries.filter { String(describing: $0.kind).contains("Kept words") }.count, 0, "not sent by itself")
+        panes.showInPanel(second)
+        window.layoutIfNeeded()
+        let box = try XCTUnwrap(panes.threadPane?.view?.composer)
+        XCTAssertEqual(box.string, "Kept words")
+
+        // In the panel, with the keyboard in its box.
+        window.makeFirstResponder(box)
+        let third = try await crashAndCarryOn(second, phone, in: space, round: "two") { box.string = "typed in the panel" }
+        XCTAssertTrue(panes.panelThread === third, "the panel stays")
+        XCTAssertEqual(panes.threadPane?.view?.composer.string, "typed in the panel")
+        XCTAssertTrue(window.firstResponder === panes.threadPane?.view?.composer, "and so does the keyboard")
+        XCTAssertEqual(ProjectChatStore.records(in: space).filter { $0.role == .thread }.count, 1)
+
+        // Outside projects.
+        let choice = try XCTUnwrap(panes.readyChoices.first { $0.kind == .claude })
+        let plain = try XCTUnwrap(panes.startChat(choice, workplace: AgentChatWorkplace.none, firstMessage: ("Hello there", nil), shows: false))
+        _ = await waitUntil(timeout: 8) { plain.phase == .ready && plain.entries.count >= 2 }
+        let next = try await crashAndCarryOn(plain, phone, in: RemoteWire.noProject, round: "three") { plain.suggestInBox("For the plain one") }
+        XCTAssertNil(next.projectSpaceID)
+        panes.select(next)
+        XCTAssertEqual(panes.view?.composer.string, "For the plain one")
+    }
+
+    /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
+    func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
+        let (_, controller, _, space, coordinator, _) = try await machinesRig()
+        let phone = try await allowedPhone()
+        let result = await ProjectMCPTools.startThread(.claude, task: "Write the docs", in: space, byCoordinator: nil, owner: controller.agentPaneController)
+        guard case .success(let started) = result else { return XCTFail("the thread didn't start: \(result)") }
+        let thread = started.chat
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && !thread.isBusy }
+        // It is in the panel, on a screen nobody may look at.
+        controller.agentPaneController.showInPanel(thread)
+
+        for chat in [coordinator, thread] {
+            let key = chat.projectKey
+            var row: RemoteThread? {
+                guard let project = phone.projects.last?.projects.first(where: { $0.id == space }) else { return nil }
+                return project.coordinator?.id == key ? project.coordinator : project.threads.first { $0.id == key }
+            }
+            _ = await waitUntil(timeout: 5) { row?.group == "idle" }
+            XCTAssertEqual(row?.group, "idle")
+
+            XCTAssertTrue(chat.send("[agent-error]", context: [], contextNames: nil))
+            _ = await waitUntil(timeout: 5) { row?.group == "needsYou" }
+            XCTAssertEqual(row?.group, "needsYou")
+            XCTAssertTrue(row?.line.contains("The 'gpt-x' model is not supported") == true, row?.line ?? "no line")
+
+            // Looked at there: it is over.
+            phone.ask(.watch(chat: key, have: nil, most: nil))
+            _ = await waitUntil(timeout: 5) { phone.chatNow?.id == key && phone.chatNow?.state.isUnseen == true }
+            XCTAssertEqual(phone.chatNow?.state.isUnseen, true)
+            phone.ask(.seen(chat: key))
+            _ = await waitUntil(timeout: 5) { row?.group == "idle" }
+            XCTAssertEqual(row?.group, "idle")
+
+            // So does the next message, wherever it comes from.
+            XCTAssertTrue(chat.send("[agent-error]", context: [], contextNames: nil))
+            _ = await waitUntil(timeout: 5) { row?.group == "needsYou" }
+            XCTAssertEqual(row?.group, "needsYou")
+            XCTAssertTrue(chat.send("Hello", context: [], contextNames: nil))
+            _ = await waitUntil(timeout: 5) { chat.phase == .ready && row?.group != "needsYou" }
+            XCTAssertNotEqual(row?.group, "needsYou")
+        }
     }
 
     /// Instead of iCloud.

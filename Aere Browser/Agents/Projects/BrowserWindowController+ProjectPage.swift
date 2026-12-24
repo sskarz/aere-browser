@@ -214,7 +214,7 @@ extension BrowserWindowController {
                                      thread.map { .init(kind: $0.choice.kind, title: ProjectSpaces.title(of: $0), threadID: ProjectSpaces.threadID(of: $0)) })
         if let thread {
             desk.threadsPanel.threadBar.showUsage(thread.usage)
-            if thread.isOnScreen() { thread.markSeen() }
+            if thread.isOnScreen() { thread.markSeen(isLook: false) }
         }
         desk.isArchived = project.isArchived
         desk.header.apply(.init(projectName: project.name, icon: project.icon, needsYou: model.needsYouCount,

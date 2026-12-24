@@ -26,7 +26,11 @@ enum RemoteHostChats {
                                  folderLine: AgentPaneController.folderLine(of: project),
                                  profile: profiles.count > 1 ? profiles.first { $0.id == project.profileID }?.name : nil,
                                  needsYou: ProjectSpaces.inboxCount(in: project.id), coordinator: coordinator(of: project),
-                                 threads: rows.map(RemoteOut.thread))
+                                 threads: rows.map { row in
+                var thread = RemoteOut.thread(row)
+                if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread.id }) { sayProblem(of: chat, in: &thread) }
+                return thread
+            })
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
            about: RemoteDirectCenter.shared.about, chats: plain())
     }
@@ -42,6 +46,7 @@ enum RemoteHostChats {
                                    group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
                                    question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
             if chat.hasUnseenFinish { row.isUnseen = true }
+            sayProblem(of: chat, in: &row)
             return row
         }
         let rest = asleep().map { saved in
@@ -71,6 +76,13 @@ enum RemoteHostChats {
         }
     }
 
+    /// A turn that went wrong waits for the person until they looked: "idle" would read as done.
+    private static func sayProblem(of chat: AgentPaneChat, in row: inout RemoteThread) {
+        guard ["idle", "review"].contains(row.group), let problem = chat.turnProblem else { return }
+        row.group = "needsYou"
+        row.line = "Stopped \u{00B7} " + AgentAttentionCaption.singleLine(problem, limit: 60)
+    }
+
     /// The rows another Mac gets, in the order of the panel's groups.
     static func travelling(_ model: ProjectThreadsModel) -> [ProjectThreadsModel.Row] {
         ProjectThreadsModel.Group.allCases.flatMap { group in
@@ -84,9 +96,11 @@ enum RemoteHostChats {
             // The box nobody wrote in yet is this Mac's own.
             guard !chat.isNewCoordinatorBox else { return nil }
             let status = ProjectSpaces.status(of: chat)
-            return RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue,
-                                agentName: chat.choice.displayName, group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
-                                question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
+            var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue,
+                                   agentName: chat.choice.displayName, group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
+                                   question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
+            sayProblem(of: chat, in: &row)
+            return row
         }
         return ProjectChatStore.coordinatorRecord(in: project.id).map { record in
             RemoteThread(id: record.key, title: record.title ?? project.name, agent: record.kind.rawValue,
@@ -149,7 +163,8 @@ enum RemoteHostChats {
         let started = chat.turnStartedAt
         let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
         var closed: String?
-        if case .failed(let why) = chat.phase { closed = why }
+        // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
+        if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }
         var state = RemoteChatState(title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
                                     isCoordinator: chat.isCoordinator, status: RemoteOut.status(status.kind), line: status.line,
                                     turnSeconds: started.map { max(0, Date().timeIntervalSince($0)) },
@@ -157,7 +172,7 @@ enum RemoteHostChats {
                                     waiting: waiting,
                                     ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
-        if chat.hasUnseenFinish { state.isUnseen = true }
+        if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         return state
     }
 }
