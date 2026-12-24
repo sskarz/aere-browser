@@ -216,6 +216,7 @@ final class RemoteMachineLink {
             state = .on
             // Only what was missed, if that Mac still knows it.
             for key in watching.keys { pipe?.send(RemoteWire.line(RemoteRequest.watch(chat: key, have: chats[key]?.mark))) }
+            RemoteGuests.shared.lineIsBack(id)
             sendWaitingPresses()
             beat(current)
         }
@@ -272,6 +273,7 @@ final class RemoteMachineLink {
         RemoteOwnKeyFiles.remove(id)
         keyFiles = nil
         RemotePages.shared.lineEnded(id)
+        RemoteGuests.shared.lineEnded(id)
     }
 
     private func ended(_ code: Int32, _ text: String, _ current: Int) {
@@ -397,6 +399,10 @@ final class RemoteMachineLink {
             noteChat(key, change: nil)
         case .done(let id, let problem): finish(id, problem)
         case .port(let stream, let message): RemotePages.shared.hear(message, on: stream, of: id)
+        case .browse(let step, let chat, let agent, let text): RemoteGuests.shared.browse(step, chat: chat, agent: agent, step: text, from: id)
+        case .stopBrowsing(let step): RemoteGuests.shared.stop(step, from: id)
+        case .browsingDone(let chat): RemoteGuests.shared.chatEnded(chat, on: id)
+        case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
         case .pong: break
         case .ended(let why): stop(.init(why))
         }

@@ -298,7 +298,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext,
                 lentTab: UUID? = nil) -> AgentGrantScope? {
         guard case .allow(let answered, var scope) = answer else { return nil }
-        if lentTab != nil, scope == .folder { scope = .session }
+        if lentTab != nil || session.guestOf != nil, scope == .folder { scope = .session }
         // The history and page keys are only ever read (the card's Allow says "act" for sites).
         let level: AgentGrantLevel = AgentOrigin.isReserved(origin) ? .read : answered
         if scope != .once {
@@ -453,7 +453,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             if needed == .act { questions.append(.act(origin: origin)) }
         }
         for question in questions {
-            let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: lentTab == nil)
+            let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: lentTab == nil && session.guestOf == nil)
             if session.taskID != task {
                 writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
                            decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
@@ -508,6 +508,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         case .history: "card history"
         case .userPage(let origin): "card page \(origin)"
         case .checkout(let origin): "card checkout \(origin)"
+        case .machine(let origin, let name): "card browser for \(AgentUntrustedText.line(name, limit: 60)) \(origin)"
         case .upload(let origin, let file): "card upload \(AgentGrantCardView.fileName(file)) \(origin)"
         }
     }
@@ -704,6 +705,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// that the element is a file field, and checks the file and the site again before the page gets it.
     func askUpload(_ file: URL, to site: String, from tab: WebKitTab) async throws {
         guard isEnabled, let session = session(of: tab) else { throw AgentUploadPolicy.notShared(file) }
+        guard session.guestOf == nil else { throw AgentUploadPolicy.notFromThere }
         let task = session.taskID
         let question = AgentGrantQuestion.upload(origin: site, file: file.path)
         let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: false, endsWithCall: true)
@@ -727,6 +729,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func contentRuleListsDidReset(_ tab: WebKitTab, _ controller: WKUserContentController) {
         guard isEnabled, let session = session(of: tab) else { return }
         strict.reapply(tab, session: session.id, to: controller)
+        if let machine = session.guestOf { RemoteGuestShield.shared.put(on: controller, of: machine) }
     }
 
     func tabWasPaused(_ tab: UUID) {

@@ -33,8 +33,24 @@ nonisolated enum AgentMCPTools {
     static let scriptTimeout: Double = 50
     static let maxScriptTimeout: Double = 600
 
-    /// The two listed browser tools.
-    static func definitions() -> [[String: Any]] {
+    /// Which browser: another Mac's of the user's (docs/features/your-machines.md). Only in chats that have one.
+    static let onKey = "on"
+
+    /// The two listed browser tools. `otherMacs`: those whose browser the chat may use too.
+    static func definitions(otherMacs: [String] = []) -> [[String: Any]] {
+        guard !otherMacs.isEmpty else { return ownDefinitions() }
+        let names = otherMacs.prefix(4).map { AgentUntrustedText.line($0, limit: 60) }.joined(separator: ", ")
+        return ownDefinitions().map { definition in
+            var definition = definition
+            guard var schema = definition["inputSchema"] as? [String: Any], var properties = schema["properties"] as? [String: Any] else { return definition }
+            properties[onKey] = ["type": "string", "description": "only to show the user a page on their other Mac: \(names)"]
+            schema["properties"] = properties
+            definition["inputSchema"] = schema
+            return definition
+        }
+    }
+
+    private static func ownDefinitions() -> [[String: Any]] {
         [
             [
                 "name": scriptTool,

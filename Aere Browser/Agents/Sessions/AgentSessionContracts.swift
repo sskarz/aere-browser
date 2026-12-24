@@ -23,6 +23,12 @@ protocol AgentSessionContext: AnyObject {
     /// The current task. `task`-scoped grants end when it changes: the user stopped the agent (⌘., Esc twice, Stop),
     /// or the session made no call for `AgentSessionContextRules.taskIdleTimeout`.
     var taskID: UUID { get }
+    /// (Your Machines, step 4b) The other Mac its agent runs on (`RemoteGuests`); nil: this one.
+    var guestOf: UUID? { get }
+}
+
+extension AgentSessionContext {
+    var guestOf: UUID? { nil }
 }
 
 nonisolated enum AgentSessionContextRules {

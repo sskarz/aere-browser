@@ -33,6 +33,8 @@ nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     var ownKey: RemoteOwnKeyRoute?
     var projects: [KnownProject]?
     var lastSeen: Date?
+    /// Whether its agents may use this Mac's browser (`RemoteGuests.Use`). Nil: the person is asked.
+    var browserUse: String?
 
     /// "mini" or "me@192.168.1.20", for Settings.
     var shownAddress: String { address ?? ownKey?.addresses.first ?? "" }
@@ -90,12 +92,15 @@ final class RemoteMachines {
             RemotePages.shared.hand(old.id, to: machine.id)
             successors[old.id] = machine.id
         }
+        var machine = machine
+        machine.browserUse = machine.browserUse ?? (list.first { $0.id == machine.id } ?? replaced.first)?.browserUse
         let kept = list.filter { old in old.id != machine.id && !replaced.contains { $0.id == old.id } }
         if let link { links[machine.id] = link }
         save(kept + [machine])
         // Last: a page that was open is with the new one by now.
         replaced.forEach(forget)
         follow()
+        RemoteGuests.shared.offer(to: machine.id)
     }
 
     /// Only here: that Mac and its projects stay as they are.
@@ -107,6 +112,7 @@ final class RemoteMachines {
     }
 
     private func forget(_ machine: RemoteMachine) {
+        RemoteGuests.shared.end(machine.id)
         links.removeValue(forKey: machine.id)?.close()
         guard machine.ownKey != nil else { return }
         RemoteOwnKeyFiles.remove(machine.id)
@@ -166,6 +172,7 @@ final class RemoteMachines {
 
     func resetForTests() {
         RemotePages.shared.resetForTests()
+        RemoteGuests.shared.resetForTests()
         endAll()
         links = [:]
         loaded = nil

@@ -105,12 +105,12 @@ final class WebKitTabEngine: TabEngine {
     private var downloadWebViews: [UUID: WKWebView] = [:]
 
     func downloadWebView(for profile: TabProfile) -> WKWebView {
-        if let cached = downloadWebViews[profile.id] { return cached }
+        if let cached = downloadWebViews[profile.dataKey] { return cached }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore(for: profile)
         configuration.applicationNameForUserAgent = Self.safariApplicationName
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        downloadWebViews[profile.id] = webView
+        downloadWebViews[profile.dataKey] = webView
         return webView
     }
 
@@ -118,7 +118,7 @@ final class WebKitTabEngine: TabEngine {
 
     /// The profile's data store (created on first use).
     func dataStore(for profile: TabProfile) -> WKWebsiteDataStore {
-        if let cached = dataStores[profile.id] { return cached }
+        if let cached = dataStores[profile.dataKey] { return cached }
         let store: WKWebsiteDataStore
         if let identifier = Self.persistentStoreID(of: profile) {
             store = WKWebsiteDataStore(forIdentifier: identifier)
@@ -131,16 +131,16 @@ final class WebKitTabEngine: TabEngine {
         } else {
             store = .nonPersistent()
         }
-        dataStores[profile.id] = store
+        dataStores[profile.dataKey] = store
         return store
     }
 
     /// `WKWebsiteDataStore(forIdentifier:)` raises an Objective-C exception for the all-zero UUID.
     static let zeroUUID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
-    /// The identifier of `profile`'s on-disk data store; nil for incognito (and a profile without a usable id).
+    /// The identifier of `profile`'s on-disk data store; nil for incognito, a guest, and a profile without a usable id.
     private static func persistentStoreID(of profile: TabProfile) -> UUID? {
-        guard let identifier = profile.dataStoreID, !profile.isIncognito, identifier != zeroUUID else { return nil }
+        guard let identifier = profile.dataStoreID, !profile.isIncognito, profile.guest == nil, identifier != zeroUUID else { return nil }
         return identifier
     }
 

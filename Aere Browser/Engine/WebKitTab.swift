@@ -27,6 +27,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var openerID: UUID?
     /// (Your Machines) The page of another Mac that opened this tab's window, until its first address is decided.
     fileprivate var openedByPage: URL?
+    /// The address a page of another Mac leads to is being looked up: its load starts in a moment.
+    fileprivate(set) var isFollowingToOtherMac = false {
+        didSet { if oldValue, !isFollowingToOtherMac { AgentTabEvents.signal(id) } }
+    }
     /// (Your Machines) Redirects from one server of another Mac to the next.
     private var otherMacHops = RemotePages.Hops()
     /// (Your Machines) The main frame's address that was let through last: what a redirect leads away from.
@@ -1117,12 +1121,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         guard let url = contextLinkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               menu.item(withIdentifier: "aere.menu.openLinkInPeek") == nil else { return }
         let item = ClosureMenuItem(title: "Open Link in a Fold", identifier: "aere.menu.openLinkInPeek") { [weak self] in
-            self?.requestPeek(url)
+            self?.requestPeekFromMenu(url)
         }
         let anchor = menu.items.firstIndex { $0.identifier?.rawValue == AereWebView.openLinkInNewWindowIdentifier }
         menu.insertItem(item, at: anchor.map { $0 + 1 } ?? 0)
         // (M16d) "Preview Link" right after it (its card says why when AI can't run).
-        if menu.item(withIdentifier: "aere.menu.previewLink") == nil {
+        if profile.guest == nil, menu.item(withIdentifier: "aere.menu.previewLink") == nil {
             let preview = ClosureMenuItem(title: "Preview Link", identifier: "aere.menu.previewLink") { [weak self] in
                 self?.requestLinkPreview(url)
             }
@@ -1147,7 +1151,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// view's modifier-key changes report: the link under the pointer (nil: none) and the modifiers. The page can't
     /// cause either: both come from native events.
     func handleLinkHover(url: URL?, flags: NSEvent.ModifierFlags) {
-        guard !isClosed else { return }
+        // (Your Machines, step 4b) Nothing is fetched for a link of another Mac's agent.
+        guard !isClosed, profile.guest == nil else { return }
         hoveredLinkURL = url
         host?.tab(self, didHoverLink: url, modifiers: flags)
     }
@@ -1158,8 +1163,23 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         host?.tab(self, didHoverLink: url, modifiers: flags)
     }
 
+    /// (Your Machines) The menu has the link as the page wrote it: on a page of another Mac "localhost" is that Mac, not this one.
+    private func requestPeekFromMenu(_ url: URL) {
+        guard case .move(let machine, let port, _) = RemotePages.shared.follow(url, from: webView?.url, after: .init(), isRedirect: false) else {
+            return requestPeek(url)
+        }
+        if let session = state.agentControl?.sessionID, !RemoteGuests.shared.mayOpen(port, for: session) { return }
+        Task { @MainActor [weak self] in
+            guard let here = await RemotePages.shared.moved(url, to: port, of: machine) else { return }
+            self?.requestPeek(here)
+        }
+    }
+
     func requestPeek(_ url: URL) {
         guard !isClosed else { return }
+        // (Your Machines, step 4b) A Peek has the person's sign-ins and no permission gate: a page of another Mac's agent gets a
+        // tab of the same session.
+        if profile.guest != nil, let engine, let host { return openInNewTab(url, isBehind: false, engine: engine, host: host) }
         host?.tab(self, didRequestPeek: url)
     }
 
@@ -1538,6 +1558,13 @@ extension WebKitTab: WKNavigationDelegate {
         // (M18) An agent-controlled tab asks Agents/Sessions' gate first (every frame, every redirect); other tabs
         // go straight on.
         if AgentNavigationHooks.applies(to: self) {
+            // (Your Machines, step 4b) On a page that comes from another Mac "localhost" is that Mac, not this one: the gate is
+            // asked about the address it has here.
+            let isJustStopped = stopRequestedAt.map { Date().timeIntervalSince($0) < 2 } ?? false
+            if !isJustStopped, !navigationAction.shouldPerformDownload, followsToOtherMac(webView, navigationAction, decisionHandler) {
+                lastGatedRedirectURL = navigationAction.request.url
+                return
+            }
             let request = agentRequest(for: navigationAction)
             if request.isMainFrame {
                 lastGatedRedirectURL = request.url
@@ -1636,6 +1663,8 @@ extension WebKitTab: WKNavigationDelegate {
         guard AgentNavigationHooks.applies(to: self) else { return true }
         var request = agentRequest(for: action)
         request.kind = .popup
+        // (Your Machines) "localhost" on a page of another Mac: asked about by the address it has here.
+        if let here = request.url.flatMap({ RemotePages.shared.address(of: $0, on: webView?.url) }) { request.url = here }
         return AgentNavigationHooks.resolveNow(request, in: self)
     }
 
@@ -1682,8 +1711,15 @@ extension WebKitTab: WKNavigationDelegate {
             let flags = action.modifierFlags, isClick = action.navigationType == .linkActivated && opener == nil
             let isPeek = isClick && Self.isPeekClick(action), isNewTab = isClick && (flags.contains(.command) || action.buttonNumber == 4)
             if isPeek || isNewTab, !agentAllowsPopup(action) { return true }
+            if let session = state.agentControl?.sessionID, !RemoteGuests.shared.mayOpen(port, for: session) {
+                AgentSafety.shared?.noteMainFrameDenial(self, reason: "this chat shows pages of too many servers there already")
+                return true
+            }
+            isFollowingToOtherMac = true
             Task { @MainActor [weak self, weak webView] in
-                guard let url = await RemotePages.shared.moved(target, to: port, of: machine), let self, !self.isClosed else { return }
+                let url = await RemotePages.shared.moved(target, to: port, of: machine)
+                defer { self?.isFollowingToOtherMac = false }
+                guard let url, let self, !self.isClosed else { return }
                 if isPeek, self.host != nil { return self.requestPeek(url) }
                 if isNewTab, let engine = self.engine, let host = self.host {
                     return self.openInNewTab(url, isBehind: !flags.contains(.shift), engine: engine, host: host)

@@ -43,6 +43,9 @@ final class KeepWorking {
     private(set) var shown: Work?
     /// Agents worked since the person quit (so there is something to tell when they are done).
     private var hadWork = false
+    /// "Your agents are done" may still be in Notification Center, also from before this launch.
+    private var mayShowDone = true
+    private static let doneNote = "aere.keepWorking.done"
     /// Quit means quit: "Quit and Stop Agents", the move to Applications.
     private var quitsForReal = false
     private var wentAwayAt: TimeInterval = 0
@@ -212,6 +215,7 @@ final class KeepWorking {
 
     /// A window that wasn't put away comes up: the person is back, or never had one.
     func windowOpened() {
+        takeDoneNoteBack()
         guard isAway else { return }
         endAway()
         look()
@@ -222,11 +226,19 @@ final class KeepWorking {
     private func endAway() {
         guard isAway else { return }
         isAway = false
+        takeDoneNoteBack()
         if !isQuiet {
             NSApp.setActivationPolicy(.regular)
             NSApp.unhideWithoutActivation()
         }
         AgentMonitorController.shared.refresh()
+    }
+
+    /// The person has Aere open again: they see for themselves.
+    private func takeDoneNoteBack() {
+        guard mayShowDone else { return }
+        mayShowDone = false
+        AgentAttentionSignals.system.removeNote(identifier: Self.doneNote)
     }
 
     private func follow() {
@@ -367,7 +379,8 @@ final class KeepWorking {
     /// The agents are done and the person quit long ago.
     private func finish() {
         if hadWork {
-            AgentAttentionSignals.system.postNote(identifier: "aere.keepWorking.done", title: "Your agents are done",
+            mayShowDone = true
+            AgentAttentionSignals.system.postNote(identifier: Self.doneNote, title: "Your agents are done",
                                                   body: "Aere has quit now too. Open it to read what they did.")
         }
         // The notification is on its way for a moment.
@@ -395,6 +408,7 @@ final class KeepWorking {
         for window in putAwayWindows { window.putAway = nil }
         isAway = false
         hadWork = false
+        mayShowDone = true
         idleSince = [:]
         questions = [:]
         idleTimer?.invalidate()
