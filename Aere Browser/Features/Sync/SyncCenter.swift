@@ -294,7 +294,7 @@ final class SyncCenter {
         }
         noteChanges()
         if arrival == .waiting {
-            guard mayComeIn else { return }
+            guard mayComeIn, hasTurn else { return }
             comeIn()
         }
         applyPlan()
@@ -377,6 +377,7 @@ final class SyncCenter {
         macAhead = nil
         ledger.write(SyncTurn.name, [SyncTurn.mac: macID, SyncTurn.macName: macName, SyncTurn.at: milliseconds], now: now())
         save()
+        transport.changesAreWaiting()
         return false
     }
 
@@ -395,10 +396,21 @@ final class SyncCenter {
     /// Nobody else sends now, and everything they sent is here. What this Mac hasn't sent is matched with that once more.
     private func comeIn() {
         let gone = ledger.dropUnsent()
-        join(.keepBoth, instead: gone)
+        let here = entities()
+        let removals = SyncJoin.match(here, in: &ledger, way: .keepBoth)
+        ledger.renameReferences(to: gone, now: now())
+        // What only this Mac has counts before anything is carried out: a Space that was deleted meanwhile stays for the tabs in it.
+        let going = Set(removals.map { $0.kind.recordName($0.id) })
+        ledger.observe(here.filter { !going.contains($0.kind.recordName($0.id)) }, parts: parts, now: now())
+        ledger.settle(now: now())
+        let plan = ledger.plan(parts), notices = notices(for: plan)
+        apply(plan)
+        if !removals.isEmpty { apply(SyncPlan(removals: removals)) }
+        ledger.didApply(entities(), parts: parts)
         isUpToDate = true
         setArrival(.sending)
         noteChanges()
+        notices.forEach { noticePresenter?($0) }
     }
 
     /// Everything this Mac had is in iCloud: the next one may come.
@@ -418,7 +430,7 @@ final class SyncCenter {
                 }
                 continue
             }
-            if arrival != nil { ledger.dropIfUnsent(record.name) }
+            if arrival != nil, record.payload != nil { ledger.dropIfUnsent(record.name) }
             ledger.merge(name: record.name, payload: record.payload, server: record.server)
         }
         if isLeaving { return }
@@ -550,10 +562,8 @@ final class SyncCenter {
         changed()
     }
 
-    /// `gone`: what was let go of to be matched again (`SyncLedger.dropUnsent`).
-    private func join(_ way: SyncJoin.Way, instead gone: [String: String] = [:]) {
+    private func join(_ way: SyncJoin.Way) {
         let removals = SyncJoin.match(entities(), in: &ledger, way: way)
-        ledger.renameReferences(to: gone, now: now())
         // iCloud's things first, so that there is a Space left when this Mac's go.
         ledger.settle(now: now())
         apply(ledger.plan(parts))
@@ -697,13 +707,20 @@ final class SyncCenter {
 // MARK: - Transport
 
 extension SyncCenter: SyncTransportOwner {
+    /// While this Mac joins, every batch says that it has the turn. If another Mac was faster, iCloud refuses the whole batch:
+    /// this Mac may have slept, or was sending for so long that it was taken for lost.
+    func transportWillSend() {
+        guard arrival == .sending, hasTurn, !isLeaving, ledger.waiting.contains(where: { $0 != SyncTurn.name }) else { return }
+        ledger.write(SyncTurn.name, [SyncTurn.at: milliseconds], now: now())
+    }
+
     func recordsToSend() -> [SyncCloudRecord] {
         guard isOn, isConnected else { return [] }
         // Until it is this Mac's turn, only that it wants it.
         let names = switch arrival {
-        case .waiting: ledger.waiting.filter { $0 == SyncTurn.name }
         // It is turned off half way: only that it goes.
-        case .sending where isLeaving: ledger.waiting.filter { $0 == SyncTurn.name || $0 == macRecord }
+        case .some where isLeaving: ledger.waiting.filter { $0 == SyncTurn.name || $0 == macRecord && ledger.records[$0]?.server != nil }
+        case .waiting: ledger.waiting.filter { $0 == SyncTurn.name }
         default: ledger.waiting
         }
         return names.compactMap { ledger.records[$0] }.map { SyncCloudRecord(name: $0.name, payload: $0.payload, server: $0.server) }
@@ -721,8 +738,8 @@ extension SyncCenter: SyncTransportOwner {
     func transportIsUpToDate() {
         guard isOn, isConnected else { return }
         if arrival == .waiting {
-            guard isMyTurn() else { return changed() }
-            mayComeIn = true
+            mayComeIn = isMyTurn()
+            guard mayComeIn else { return changed() }
         } else {
             isUpToDate = true
         }
@@ -735,9 +752,6 @@ extension SyncCenter: SyncTransportOwner {
         if arrival == .waiting, hasTurn, turn?.needsUpload == false {
             // Got it. What came in meanwhile is read before anything else goes out.
             Task { await transport.syncNow() }
-        } else if arrival == .sending, hasTurn, let at = turn?.payload[SyncTurn.at].flatMap(Double.init),
-                  now().timeIntervalSince1970 - at / 1000 > SyncTurn.saysAgainAfter {
-            ledger.write(SyncTurn.name, [SyncTurn.at: milliseconds], now: now())
         }
         endTurnIfDone()
         save()
@@ -748,7 +762,7 @@ extension SyncCenter: SyncTransportOwner {
 
     func transportMissing(_ names: [String]) {
         guard isOn else { return }
-        for name in names { if name == SyncTurn.name { ledger.dropTurn() } else { ledger.forgetServer(name: name) } }
+        for name in names { if name == SyncTurn.name, !hasTurn { ledger.dropTurn() } else { ledger.forgetServer(name: name) } }
         save()
         transport.changesAreWaiting()
     }

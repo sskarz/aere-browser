@@ -25,8 +25,6 @@ nonisolated enum SyncTurn {
     /// The Mac that sends (none: it's free), what it is called, and when it last said so (ms).
     static let mac = "mac", macName = "name", at = "at"
 
-    /// A Mac that sends says so again after this long.
-    static let saysAgainAfter: TimeInterval = 45
     /// Nothing was heard of it for this long, by the clock of the Mac that waits: it was switched off or lost its connection.
     /// The next one goes ahead, and the first starts over when it is back.
     static let isLostAfter: TimeInterval = 150
@@ -34,7 +32,7 @@ nonisolated enum SyncTurn {
     /// Who is sending, for someone who only looks. Nil when that was too long ago to be true still.
     @MainActor static func sender(_ records: [SyncCloudRecord], besides mac: String, now: Date) -> String? {
         guard let payload = records.first(where: { $0.name == name })?.payload, let holder = payload[Self.mac], holder != mac,
-              let at = payload[Self.at].flatMap(Double.init), abs(now.timeIntervalSince1970 - at / 1000) < 600 else { return nil }
+              let at = payload[Self.at].flatMap(Double.init), abs(now.timeIntervalSince1970 - at / 1000) < 240 else { return nil }
         let called = SharedSpaceText.line(payload[macName] ?? "", limit: 60)
         return called.isEmpty ? "other Mac" : called
     }

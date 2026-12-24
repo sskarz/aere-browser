@@ -184,10 +184,14 @@ final class PracticeSyncTransport: SyncTransport {
         guard isRunning, let owner else { return false }
         var saved: [SyncCloudRecord] = [], newer: [SyncCloudRecord] = []
         var isFull = false
-        for record in owner.recordsToSend().prefix(limit) {
+        owner.transportWillSend()
+        sending: for record in owner.recordsToSend().prefix(limit) {
             switch cloud.save(record) {
             case .saved(let record): saved.append(record)
-            case .newer(let record): newer.append(record)
+            case .newer(let record):
+                newer.append(record)
+                // The rest of the batch isn't taken either.
+                if record.name == SyncTurn.name { break sending }
             case .full: isFull = true
             }
         }

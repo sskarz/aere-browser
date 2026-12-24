@@ -408,9 +408,17 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         b.clockError = SyncTurn.isLostAfter + 1
         b.sync()
         XCTAssertNil(b.center.arrival)
-        // Meanwhile a tab went into a Space iCloud doesn't know yet.
+        // Its next batch was on the way.
+        a.transport.isOffline = false
+        let sent = cloud.changes(since: 0).tag
+        a.transport.send()
+        XCTAssertEqual(cloud.changes(since: 0).tag, sent, "sent although another Mac had the turn meanwhile")
+        XCTAssertEqual(a.center.arrival, .waiting)
+        a.transport.isOffline = true
+        // Meanwhile a tab iCloud has went into a Space it doesn't know yet.
         let play = try a.workspace.createSpace(name: "Play", theme: .paper, profileID: a.home.profileID)
-        _ = a.workspace.move(try XCTUnwrap(a.item("maps")).id, to: .pinned, parentID: nil, index: 0, in: play)
+        let known = try XCTUnwrap(a.workspace.items.values.first { $0.kind == .tab && a.center.ledger.record(.item, id: $0.id.uuidString)?.server != nil })
+        _ = a.workspace.move(known.id, to: .pinned, parentID: nil, index: 0, in: play)
         _ = try b.workspace.createSpace(name: "Play", theme: .paper, profileID: b.home.profileID)
         b.sync()
         try await a.relaunch()
@@ -423,6 +431,32 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
             XCTAssertEqual(mac.center.waitingCount, 0)
             XCTAssertNil(mac.center.arrival)
         }
+    }
+
+    /// While one joins, a Mac that has synced for long deletes a Space the first keeps tabs in that iCloud doesn't know yet.
+    func testASpaceDeletedWhileAMacWaitsStaysForItsTabs() async throws {
+        let (a, b) = try await pair()
+        let work = try b.workspace.createSpace(name: "Work", theme: .paper, profileID: b.home.profileID)
+        let garden = try b.workspace.createSpace(name: "Garden", theme: .paper, profileID: b.home.profileID)
+        rounds()
+        let c = try await mac("iMac")
+        let mine = try c.workspace.createSpace(name: "Work", theme: .paper, profileID: c.home.profileID)
+        c.pin("tickets", in: mine)
+        XCTAssertNotNil(c.workspace.newNote(in: try c.workspace.createSpace(name: "Garden", theme: .paper, profileID: c.home.profileID)))
+        _ = await c.center.look()
+        try await c.center.turnOn()
+        for space in [work, garden] { try b.workspace.deleteSpace(space.id) }
+        b.sync()
+        a.sync()
+        XCTAssertNil(a.space("Work"))
+        rounds()
+        assertSame()
+        for mac in [a, b, c] {
+            XCTAssertEqual(mac.item("tickets")?.spaceID, mac.space("Work")?.id, mac.name)
+            XCTAssertNil(mac.space("Garden"), mac.name)
+        }
+        XCTAssertNotNil(a.item("tickets"))
+        XCTAssertEqual(c.notices.map(\.title), ["Garden was deleted on your Mac mini"])
     }
 
     func testAFullICloudAndTurningOffHalfWayDoubleNothing() async throws {
@@ -469,7 +503,8 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         mac.transport.send()
         mac.transport.receive()
         XCTAssertEqual(mac.center.arrival, .sending)
-        mac.transport.send(limit: 5)
+        // That it has the turn, the profile, two Spaces, the folder and one of the tabs.
+        mac.transport.send(limit: 6)
         XCTAssertGreaterThan(mac.center.waitingCount, 0)
     }
 

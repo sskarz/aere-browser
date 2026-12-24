@@ -58,7 +58,9 @@ nonisolated struct SyncAccountError: Error { var problem: SyncProblem }
 
 @MainActor
 protocol SyncTransportOwner: AnyObject {
-    /// What waits, in the order it should go.
+    /// The next batch is about to be put together.
+    func transportWillSend()
+    /// What waits, in the order it should go. When `SyncTurn`'s record is in a batch, iCloud takes all of the batch or nothing.
     func recordsToSend() -> [SyncCloudRecord]
     func transportReceived(_ records: [SyncCloudRecord])
     /// Everything there was has been received.

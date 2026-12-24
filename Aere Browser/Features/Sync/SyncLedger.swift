@@ -295,7 +295,7 @@ nonisolated struct SyncLedger: Sendable {
 
     /// iCloud has no such record any more (or never had): it is sent as a new one.
     mutating func forgetServer(name: String) {
-        guard var record = records[name] else { return }
+        guard var record = records[name], record.server != nil || !record.needsUpload else { return }
         record.server = nil
         record.needsUpload = true
         put(record)
