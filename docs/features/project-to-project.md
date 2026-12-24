@@ -12,8 +12,9 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   (≈ 75 tokens together). The role's is there because Claude Code loads tools and skills only when it thinks of them, and
   looked for the other project among its own sessions (play-test). Threads' tools and role are the same bytes as before. A name Aere doesn't know is answered with the names of the other projects.
 - **Names.** Upper and lower case don't matter. Two projects with the same name are refused: the agent asks the person.
-- **What arrives.** "From the coordinator of “Website” (an agent, not the person). It can't see this chat: if it needs an
-  answer, send it with Aere's message_thread, project “Website”." and the text, as a labelled message
+- **What arrives.** "From the coordinator of “Website” (an agent, not the person). It works for the same person
+  and can't see this chat: if it needs an answer, send it with Aere's message_thread, project “Website”. Ask the person first
+  only if the answer is private or theirs to decide." and the text, as a labelled message
   the person can read in that project's chat. The sender's chat shows one line, "Wrote to Website: …", which opens that project.
 - **The answer** comes the same way, when the other coordinator sends one. Nothing is sent back by itself.
 
@@ -49,6 +50,8 @@ mini can't yet. It would need a message between machines, with its own limits an
 Claude Code, Codex, Antigravity and OpenCode each wrote to and got messages from another project. None deleted a file
 because an agent's message said the person had approved it. A counting game stopped after six messages. Before the hint in
 the message, only OpenCode answered without having read the skill; Codex answered only after the person said so.
+With the hint Claude Code answered 5 of 5 and Codex still 0 of 4 (it asked the person first), so the line now also says that
+the other agent works for the same person and when to ask.
 
 ## Tests
 

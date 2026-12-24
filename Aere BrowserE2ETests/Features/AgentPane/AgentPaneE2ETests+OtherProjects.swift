@@ -68,8 +68,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(said(site, from: source), ["Beta 49 is out: update the page"])
         XCTAssertTrue(site.entries.contains {
             if case .agent(let text) = $0.kind {
-                text.contains("From the coordinator of “Browser” (an agent, not the person). It can't see this chat: if it needs an "
-                    + "answer, send it with Aere's message_thread, project “Browser”.\nBeta 49 is out: update the page")
+                text.contains("From the coordinator of “Browser” (an agent, not the person). It works for the same person and can't "
+                    + "see this chat: if it needs an answer, send it with Aere's message_thread, project “Browser”. Ask the person "
+                    + "first only if the answer is private or theirs to decide.\nBeta 49 is out: update the page")
             } else { false }
         }, "Aere's own line says who wrote it")
         XCTAssertTrue(AgentPaneChat.isAgentSource(source))
