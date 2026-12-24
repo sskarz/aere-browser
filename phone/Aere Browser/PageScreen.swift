@@ -259,11 +259,14 @@ struct FileSheet: View {
 struct NoteView: View {
     let note: BrowserModel.Note
     @Environment(BrowserModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        HStack(spacing: 11) {
+        // Very large letters need the whole width.
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 11))
+        layout {
             VStack(alignment: .leading, spacing: 1) {
-                Text(note.text).font(.subheadline.bold()).lineLimit(2)
+                Text(note.text).font(.subheadline.bold()).lineLimit(size.isAccessibilitySize ? 4 : 2)
                 if let detail = note.detail { Text(detail).font(.footnote).soft() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

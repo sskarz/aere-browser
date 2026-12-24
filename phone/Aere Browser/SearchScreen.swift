@@ -47,7 +47,7 @@ struct SearchScreen: View {
 
     private var field: some View {
         HStack(spacing: 9) {
-            TextField("Search or enter an address", text: $text)
+            TextField("Search or enter an address", text: $text, prompt: Text("Search or enter an address").foregroundStyle(Color.inkSoft))
                 .font(.title3.weight(.semibold))
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                 .focused($isWriting)
@@ -96,7 +96,7 @@ private struct RowView: View {
 
     // (What tells suggestions apart is often their end.)
     private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion ? 2 : 1) }
-    @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(1).truncationMode(.head) } }
+    @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 2 : 1).truncationMode(row.kind == .tab ? .tail : .head) } }
 
     var body: some View {
         Button(action: action) {

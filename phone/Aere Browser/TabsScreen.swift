@@ -63,7 +63,7 @@ private struct TabsList: View {
                                 TodayLine()
                                 TodayList(items: today, space: space.id)
                             } else if favorites.isEmpty, pinned.isEmpty {
-                                Text("Nothing is open.").soft().padding(.horizontal, 10).frame(minHeight: 44)
+                                Text("Nothing is open.").softOnSpace().padding(.horizontal, 10).frame(minHeight: 44)
                             }
                         }
                         .padding(.horizontal, 10)
@@ -209,8 +209,8 @@ private struct FolderRow: View {
                 Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: side)
                 Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 if model.browser.feeds.reading.contains(item.id) { ProgressView().controlSize(.small) } else if item.feed?.trouble != nil {
-                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal)
-                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().foregroundStyle(item.feed == nil ? Color.inkSoft : .signal) }
+                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule)
+                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().modifier(Count(isNew: item.feed != nil)) }
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 44)
@@ -245,6 +245,14 @@ private struct FolderRow: View {
     }
 }
 
+/// What is new is red, and red needs paper behind it: a Space can have any color.
+private struct Count: ViewModifier {
+    let isNew: Bool
+    func body(content: Content) -> some View {
+        if isNew { content.foregroundStyle(Color.signal).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule) } else { content.softOnSpace() }
+    }
+}
+
 private struct TabRow: View {
     let item: PhoneItem
     @Environment(BrowserModel.self) private var model
@@ -256,7 +264,7 @@ private struct TabRow: View {
                 HStack(spacing: 11) {
                     SiteMark(url: item.address, title: item.shownTitle, paper: isShown ? .line : .card)
                     Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(.trailing, 14) }
+                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11) }
                 }
                 .padding(.leading, 10)
                 .frame(minHeight: 44)
@@ -276,7 +284,7 @@ private struct TabRow: View {
     }
 
     private func small(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.footnote.bold()).soft().frame(width: 42, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name)
+        Button(action: action) { Image(systemName: symbol).font(.footnote.bold()).softOnSpace().frame(width: 42, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name)
     }
 }
 
@@ -323,7 +331,7 @@ private struct SpaceRow: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(sidebar.space.name).font(.system(.title3, design: .serif, weight: .bold)).italic().fontDesign(.serif).lineLimit(1)
-                    Image(systemName: "chevron.up").font(.caption2.bold()).soft()
+                    Image(systemName: "chevron.up").font(.caption2.bold()).softOnSpace()
                 }
                 .foregroundStyle(Color.ink)
                 .padding(.horizontal, 10)

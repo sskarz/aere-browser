@@ -132,6 +132,11 @@ struct SpaceInk: ViewModifier {
     func body(content: Content) -> some View { content.environment(\.colorScheme, look.isDark(scheme == .dark) ? .dark : .light) }
 }
 
+extension View {
+    /// Said less loudly, on a Space's color. (`soft` is for paper.)
+    func softOnSpace() -> some View { foregroundStyle(Color.ink.opacity(0.8)) }
+}
+
 struct SpaceDot: View {
     let look: PhoneLook
     var side: CGFloat = 22
