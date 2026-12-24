@@ -34,6 +34,7 @@
 #
 #   stream  three message chunks          think   thought chunks then a message     tool    a tool call + updates
 #   approveplan  (ACP) a plan to approve as claude-agent-acp 0.117.1 sends it, reports the outcome; "approveplan long": 9 KB, "huge": 270 KB
+#   changeplan   (ACP) the same plan changed by two edits, as agy 1.6.1 does after the person's word; with "broken" the turn then fails
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
@@ -468,6 +469,9 @@ def acp_prompt(msg):
     cancelled.clear()
     state["reply"] = []
     acp_answer(msg, text, blocks)
+    if "changeplan broken" in text:
+        send({"id": msg["id"], "error": {"code": -32000, "message": "Out of quota"}})
+        return
     record_turn(state["session"], text, "".join(state["reply"]))
     result = {"stopReason": state.get("stop", "end_turn")}
     if "inkwell" in text:
@@ -650,6 +654,20 @@ def acp_answer(msg, text, blocks):
         acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed" if picked in ("default", "auto") else "failed",
                     "content": [{"type": "content", "content": {"type": "text", "text": "answered " + picked}}]})
         acp_message("plan: " + picked)
+    elif "changeplan" in text:
+        path = "/Users/me/.gemini/antigravity-cli/brain/b55f3794/implementation_plan.md"
+        about = {"RequestFeedback": True, "Summary": "A plan", "UserFacing": True}
+        before = "## Add hello.txt\n\n1. Create it\n2. Read it\n"
+        for number, (old, new) in enumerate([("Create it", "Create it with three lines"), ("Read it", "Read it back")]):
+            after = before.replace(old, new)
+            call = {"toolCallId": "c%d" % number, "title": "Edit " + path, "kind": "edit", "locations": [{"path": path}],
+                    "rawInput": {"ArtifactMetadata": about, "Path": path, "Target": old, "Replacement": new}}
+            acp_update(dict(call, sessionUpdate="tool_call", status="in_progress"))
+            acp_message("Changed, " if number == 0 else "and ")
+            ended = call if number == 0 else {"toolCallId": call["toolCallId"]}  # one ends without its input
+            acp_update(dict(ended, sessionUpdate="tool_call_update", status="completed", content=[{"type": "diff", "path": path, "oldText": before, "newText": after}]))
+            before = after
+        acp_message("ready.")
     elif "writeplan" in text:
         path = "/Users/me/.gemini/antigravity-cli/brain/b55f3794/implementation_plan.md"
         plan = "## Add hello.txt\n\n1. Create it with a **single** line.\n"

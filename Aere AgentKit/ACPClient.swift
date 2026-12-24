@@ -103,6 +103,10 @@ public actor ACPClient: AgentChatClient {
     private var toolOrder: [String] = []
     /// What was shown of each call that writes a plan (`showWrittenPlan`).
     private var shownPlans: [String: String] = [:]
+    /// (Plan card) A plan that the agent changed in its file, shown when its answer ends (`showWrittenPlan`).
+    private var changedPlan: String?
+    /// The calls that change a plan's file: the end of one may come without its input.
+    private var planEdits: Set<String> = []
     private nonisolated static let maxTrackedToolCalls = 500
     /// (#1716) Permission requests the person hasn't answered; more are answered "cancelled" at once (a storm of them
     /// would be a storm of cards).
@@ -360,6 +364,7 @@ public actor ACPClient: AgentChatClient {
         // Updates and answers share one ordered stream, so every replayed update was handled before this answer. The
         // settings go first, so a chat that waits for `.historyLoaded` has them too when it says it's ready.
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
+        showChangedPlan()
         continuation.yield(.historyLoaded)
         adoptAntigravityTier(answer?.object ?? [:])
         askForAccountUsage()
@@ -466,6 +471,7 @@ public actor ACPClient: AgentChatClient {
         guard !turnRunning else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         turnRunning = true
         cancelAsked = false
+        changedPlan = nil
         followUps = []
         defer { turnRunning = false; followUps = [] }
         let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
@@ -486,6 +492,7 @@ public actor ACPClient: AgentChatClient {
                     answer = AgentJSON(["stopReason": "cancelled"])
                     break
                 }
+                showChangedPlan()  // it belongs above the message that was steered in
                 continuation.yield(.steerRead)
                 do {
                     answer = try await next.value
@@ -494,6 +501,7 @@ public actor ACPClient: AgentChatClient {
                 }
             }
         } catch let error as AgentRPCError {
+            showChangedPlan()
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
@@ -505,6 +513,7 @@ public actor ACPClient: AgentChatClient {
            listedCommands.contains(name.lowercased()) {
             ended = await followOpenCode(since: sentAt - 1000)
         }
+        showChangedPlan()
         continuation.yield(.turnEnded(ended))
         askAntigravityUsage()
         return ended
@@ -954,6 +963,7 @@ public actor ACPClient: AgentChatClient {
             }
         case "user_message_chunk":
             // Only a reopened session's replay carries these (the person's own earlier messages).
+            showChangedPlan()
             if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.userMessageChunk(text)) }
         case "agent_thought_chunk":
             if let text = Self.text(of: update["content"]), !text.isEmpty {
@@ -1014,17 +1024,44 @@ public actor ACPClient: AgentChatClient {
     /// only links to that file; it asks for no permission, the person approves by writing back. The plan is shown as
     /// part of the answer, whole, as soon as the call has it: its end can come after more of the answer. If what was
     /// written in the end is something else, that is shown too.
+    ///
+    /// After the person's word it often changes that file instead (`edit_file`: `Target` and `Replacement`, no `Content`). The
+    /// whole new plan is then in the diff of the call's end, which comes in the middle of a sentence, and more changes can
+    /// follow: the last one is shown when the answer ends.
     private func showWrittenPlan(_ id: String, _ update: [String: Any]) {
-        guard let call = toolCalls[id], shownPlans[id] == nil || call.status == .completed,
-              let input = update["rawInput"] as? [String: Any], let written = Self.plan(input["Content"]),
-              let about = input["ArtifactMetadata"] as? [String: Any], about["RequestFeedback"] as? Bool == true else { return }
-        let plan = written.text + (written.isCut ? "\n\n**The plan goes on in its file, too long to show here.**" : "")
+        guard let call = toolCalls[id] else { return }
+        let input = update["rawInput"] as? [String: Any]
+        let isPlan = (input?["ArtifactMetadata"] as? [String: Any])?["RequestFeedback"] as? Bool == true
+        if input?["Content"] != nil { planEdits.remove(id) } else if isPlan { planEdits.insert(id) }
+        if planEdits.contains(id) {
+            let changes = (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }
+            guard call.status == .completed, changes.count == 1, let written = Self.plan(changes[0]["newText"]) else { return }
+            changedPlan = Self.shown(written)
+            return
+        }
+        guard isPlan, shownPlans[id] == nil || call.status == .completed, let written = Self.plan(input?["Content"]) else { return }
+        let plan = Self.shown(written)
         guard plan != shownPlans[id] else { return }
         shownPlans[id] = plan
+        changedPlan = nil
+        showPlan(plan)
+    }
+
+    private func showChangedPlan() {
+        guard let plan = changedPlan else { return }
+        changedPlan = nil
+        showPlan(plan)
+    }
+
+    private func showPlan(_ plan: String) {
         turnShown += 1
         continuation.yield(.messageEnded)
         continuation.yield(.messageChunk(plan))
         continuation.yield(.messageEnded)
+    }
+
+    private nonisolated static func shown(_ plan: (text: String, isCut: Bool)) -> String {
+        plan.text + (plan.isCut ? "\n\n**The plan goes on in its file, too long to show here.**" : "")
     }
 
     private nonisolated static func text(of content: Any?) -> String? {
@@ -1037,6 +1074,7 @@ public actor ACPClient: AgentChatClient {
         guard let old = toolCalls[id], [.completed, .failed].contains(old.status) else { return }
         toolCalls[id] = AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
         shownPlans[id] = nil
+        planEdits.remove(id)
     }
 
     /// The tool call with `id` after applying the fields `update` carries (updates carry only what changed).
@@ -1087,6 +1125,7 @@ public actor ACPClient: AgentChatClient {
                 let gone = toolOrder.removeFirst()
                 toolCalls[gone] = nil
                 shownPlans[gone] = nil
+                planEdits.remove(gone)
             }
         }
         toolCalls[id] = call

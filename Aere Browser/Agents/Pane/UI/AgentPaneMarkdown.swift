@@ -996,6 +996,8 @@ final class AgentPaneTableEdge: FlippedDrawnView {
     init(pointsRight: Bool) {
         self.pointsRight = pointsRight
         super.init(frame: .zero)
+        // The fade goes on past both of its ends: over the whole chat, where nothing cuts it off.
+        clipsToBounds = true
         setAccessibilityElement(false)
     }
 

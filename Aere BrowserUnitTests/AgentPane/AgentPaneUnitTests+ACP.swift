@@ -117,6 +117,17 @@ extension AgentPaneUnitTests {
         _ = await waitUntil { log.chunks.count == 8 }
         XCTAssertEqual(log.chunks.filter { $0.hasPrefix("## Add") }.count, 2)
         XCTAssertTrue(log.permissions.isEmpty)
+        // Changed after the person's word: the whole new plan, once, behind the answer.
+        try await ask(client, "changeplan")
+        _ = await waitUntil { log.turnEnds.count == 3 }
+        XCTAssertEqual(Array(log.chunks.dropFirst(8)), ["Changed, ", "and ", "ready.", "## Add hello.txt\n\n1. Create it with three lines\n2. Read it back"])
+        // Also when the turn then fails.
+        do {
+            try await ask(client, "changeplan broken")
+            XCTFail("the turn fails")
+        } catch {}
+        _ = await waitUntil { log.chunks.count == 16 }
+        XCTAssertEqual(log.chunks.last, "## Add hello.txt\n\n1. Create it with three lines\n2. Read it back")
         await client.close()
     }
 

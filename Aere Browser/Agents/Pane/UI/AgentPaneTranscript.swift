@@ -732,12 +732,12 @@ final class AgentPaneToolStepView: FlippedDrawnView {
             ]))
             title.append(NSAttributedString(string: AgentAttentionCaption.singleLine(aereLine, limit: 160), attributes: [
                 .font: AereTheme.nsBodyFont(size: size),
-                .foregroundColor: call.status == .failed ? failedColor : ink,
+                .foregroundColor: call.isFailure ? failedColor : ink,
             ]))
         } else {
             title.append(NSAttributedString(string: AgentPaneToolText.line(for: call), attributes: [
                 .font: AereTheme.nsBodyFont(size: size),
-                .foregroundColor: call.status == .failed ? failedColor : ink,
+                .foregroundColor: call.isFailure ? failedColor : ink,
             ]))
             // A command Aere read itself follows its sentence, faint (the agent's own words need no subtitle).
             if call.kind == "execute", call.summary == nil, let command = literal {
@@ -1081,7 +1081,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
             case .pending: mark = "○"
             case .inProgress: mark = "▸"
             case .completed: mark = "✓"
-            case .failed: mark = "✗"
+            case .failed: mark = call.isFailure ? "✗" : "–"
             }
             let kind = call.kind.isEmpty ? "tool" : call.kind
             // (Friendly steps) VoiceOver reads the step's sentence, then the call as sent.
@@ -1158,12 +1158,12 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         ctx.addLine(to: CGPoint(x: trailX, y: bottom))
         ctx.strokePath()
         // A dot by a step that runs (a red ring) or failed (red).
-        for step in steps where step.call.status != .completed {
+        for step in steps where step.call.isFailure || [.pending, .inProgress].contains(step.call.status) {
             let center = CGPoint(x: trailX, y: details.frame.minY + step.frame.minY + 11)
             let dot = CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
             ctx.setFillColor(style.ground.cgColor(dark: dark))
             ctx.fillEllipse(in: dot)
-            if step.call.status == .failed {
+            if step.call.isFailure {
                 ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
                 ctx.fillEllipse(in: dot.insetBy(dx: 0.5, dy: 0.5))
             } else {
