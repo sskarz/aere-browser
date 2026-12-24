@@ -19,31 +19,64 @@ struct ChatView: View {
     @Environment(AppModel.self) private var app
 
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
+    private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
+
+    private var entries: [RemoteEntry] { shown?.entries.filter { $0.isOnCard != true } ?? [] }
+
+    private static let all = "all", place = "place"
+    /// How far down the reader was when earlier messages came in above. `number`: the same place may be meant twice.
+    private struct Place: Equatable { var y: CGFloat = 0, number = 0 }
+    @State private var place = Place()
+    @State private var seen = Seen()
+    /// Not observed: it changes with every frame of a scroll.
+    private final class Seen {
+        var top: CGFloat = 0
+        var isLoading = false
+    }
 
     var body: some View {
         // The box below stays with what is written there when the list is made anew.
         ZStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 15) {
-                    if let chat {
-                        if let shown { entries(of: shown, chat) }
-                        else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
-                        else if link.trouble == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
-                    } else if link.outgoing(project: project, chat: nil).isEmpty {
-                        Text("Write what you want done. The coordinator starts threads for it on \(link.name).").soft().padding(.top, 20)
+            ScrollViewReader { page in
+                ScrollView {
+                    // Not a lazy one: that guesses how tall what it hasn't drawn is, so after a very long answer the chat opened on an empty
+                    // page. What comes at once is little (`PhoneLink.firstEntries`).
+                    VStack(alignment: .leading, spacing: 15) {
+                        if let chat {
+                            if let shown { all(of: shown, chat) }
+                            else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
+                            else if link.trouble == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                        } else if outgoing.isEmpty {
+                            Text("Write what you want done. The coordinator starts threads for it on \(link.name).").soft().padding(.top, 20)
+                        }
+                        ForEach(outgoing) { OutgoingView(link: link, message: $0) }
+                        // At the end: a chat opens at its newest line, and what is above that isn't on screen.
+                        if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
-                    ForEach(link.outgoing(project: project, chat: chat)) { OutgoingView(link: link, message: $0) }
-                    // At the end: a chat opens at its newest line, and what is above that isn't on screen.
-                    if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
+                    // On a wide screen lines stay as long as they are good to read.
+                    .frame(maxWidth: 700)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
+                    .id(Self.all)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                        guard seen.isLoading, new.height > old.height else { return }
+                        seen.isLoading = false
+                        place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
+                    }
                 }
-                // On a wide screen lines stay as long as they are good to read.
-                .frame(maxWidth: 700)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.top = $0 }
+                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(.top, for: .alignment)
+                // Earlier ones came: what was at the top stays there.
+                .onChange(of: entries.first?.id) { old, new in if let old, let new, new < old { seen.isLoading = true } }
+                .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+                // Sent from further up: to the new message.
+                .onChange(of: outgoing.map(\.id)) { old, new in
+                    if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+                }
             }
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.top, for: .alignment)
             // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page.
             .id(shown == nil)
         }
@@ -57,13 +90,13 @@ struct ChatView: View {
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
     }
 
-    @ViewBuilder private func entries(of shown: RemoteChat, _ chat: UUID) -> some View {
+    @ViewBuilder private func all(of shown: RemoteChat, _ chat: UUID) -> some View {
         if (shown.hidden ?? 0) > 0 {
             Button(link.isFetching(chat) ? "Getting Them" : "Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).disabled(link.isFetching(chat) || !link.isOn).frame(maxWidth: .infinity)
         } else if shown.isCut {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
-        ForEach(shown.entries.filter { $0.isOnCard != true }) { EntryView(entry: $0, link: link, project: project, chat: chat) }
+        ForEach(entries) { EntryView(entry: $0, link: link, project: project, chat: chat) }
         ForEach(Array(shown.state.waiting.enumerated()), id: \.offset) { _, text in
             Bubble(text: text).opacity(0.6)
             Text("Waits until the agent is free").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)

@@ -244,7 +244,7 @@ final class PhoneLinkTests: XCTestCase {
         await wait("added") { link.isAdded && link.isFresh }
         link.setDraft("Half a", project: project, chat: chat)
         link.setDraft("For the coordinator", project: project, chat: nil)
-        link.setAnswer(.init(ask: "q1", picked: [], words: "secret"), in: chat)
+        link.setAnswer(.init(picked: [], words: "secret"), to: question("q1"), in: chat)
         mac[\.isMute] = true
         link.send("Lost?", project: project, chat: chat)
         macs.sleep()
@@ -298,27 +298,51 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertTrue(link.outgoing(project: project, chat: chat).isEmpty)
     }
 
-    /// An answer that is being written belongs to its question, and goes with it.
+    private func question(_ id: String, form: String? = nil, _ index: Int = 0) -> RemoteAsk {
+        var question = AgentChatQuestion(text: "Which?", options: [])
+        question.position = (index, 3)
+        return RemoteAsk(id: id, tool: RemoteTool(id: "q", title: "Q", kind: "other", status: "pending"), options: [], question: question, form: form)
+    }
+
+    /// An answer that is being written belongs to its question, and goes with it. Those of a form stay while the person goes back and on.
     @MainActor func testAnAnswerIsKeptForItsQuestion() async {
         let mac = FakeMac(), link = known(mac)
-        func asking(_ id: String?) -> RemoteChat {
+        func ask(_ ask: RemoteAsk?) -> RemoteChat {
             var chat = talk(1)
-            chat.state.ask = id.map { RemoteAsk(id: $0, tool: RemoteTool(id: "q", title: "Q", kind: "other", status: "pending"), options: []) }
+            chat.state.ask = ask
             return chat
         }
-        mac[\.chats] = [chat: asking("q1")]
+        func ids(_ id: String?) -> Bool { link.chats[self.chat]?.state.ask?.id == id }
+        let first = question("q1")
+        mac[\.chats] = [chat: ask(first)]
         link.wake()
         link.watch(chat)
-        await wait("asks") { link.chats[self.chat]?.state.ask?.id == "q1" }
-        link.setAnswer(.init(ask: "q1", picked: [1], words: "or this"), in: chat)
-        XCTAssertNil(link.answer(to: "q2", in: chat))
+        await wait("asks") { ids("q1") }
+        link.setAnswer(.init(picked: [1], words: "or this"), to: first, in: chat)
+        XCTAssertNil(link.answer(to: question("q2"), in: chat))
         link.unwatch(chat)
         link.watch(chat)
         await wait("asks again") { link.chats[self.chat] != nil }
-        XCTAssertEqual(link.answer(to: "q1", in: chat)?.words, "or this")
-        mac.send(.chat(asking("q2")))
-        await wait("another") { link.chats[self.chat]?.state.ask?.id == "q2" }
-        XCTAssertNil(link.answer(to: "q1", in: chat))
+        XCTAssertEqual(link.answer(to: first, in: chat)?.words, "or this")
+
+        // Another question. This one is the second of a form; back to its first, and on again under a new id.
+        mac.send(.chat(ask(question("a", form: "f", 1))))
+        await wait("another") { ids("a") }
+        link.setAnswer(.init(picked: [2], words: ""), to: question("a", form: "f", 1), in: chat)
+        mac.send(.chat(ask(nil)))
+        await wait("none for a moment") { ids(nil) }
+        mac.send(.chat(ask(question("b", form: "f", 0))))
+        await wait("back") { ids("b") }
+        XCTAssertNil(link.answer(to: question("b", form: "f", 0), in: chat))
+        XCTAssertEqual(link.answer(to: question("c", form: "f", 1), in: chat)?.picked, [2])
+
+        // Given: what the Mac says counts now. And one that must not be seen again is never kept.
+        link.setAnswer(nil, to: question("c", form: "f", 1), in: chat)
+        XCTAssertNil(link.answer(to: question("c", form: "f", 1), in: chat))
+        var secret = question("s")
+        secret.question?.isSecret = true
+        link.setAnswer(.init(picked: [], words: "token"), to: secret, in: chat)
+        XCTAssertNil(link.answer(to: secret, in: chat))
     }
 
     // MARK: The line

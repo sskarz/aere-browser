@@ -78,9 +78,9 @@ struct AskScreen: View {
             Group {
                 if let question = shown.question {
                     QuestionView(question: question, options: shown.options, who: who, goesOn: shown.holdsTurn == false, isOff: isOff,
-                                 kept: link.answer(to: shown.id, in: chat), keep: { link.setAnswer(.init(ask: shown.id, picked: $0, words: $1), in: chat) },
+                                 kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
                                  answer: { option, words in answer(option, words, "It goes on with your answer.") },
-                                 move: { back in send("") { .move(id: $0, chat: chat, request: shown.id, back: back) } })
+                                 move: { back in send("", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                         .id(shown.id)
                 } else {
                     PermissionView(ask: PhoneAsk(shown, mac: link.name), who: who, place: link.project(project)?.folderLine ?? "", isOff: isOff,
@@ -126,7 +126,7 @@ struct AskScreen: View {
         send(line) { .answer(id: $0, chat: chat, request: shown.id, option: option, words: words) }
     }
 
-    private func send(_ line: String, _ make: @escaping (String) -> RemoteRequest) {
+    private func send(_ line: String, isGiven: Bool = true, _ make: @escaping (String) -> RemoteRequest) {
         guard phase == .asking, !isOver else { return }
         said = line
         phase = .sending
@@ -136,7 +136,8 @@ struct AskScreen: View {
             // What comes after it is said a moment later: the next question of a form, or nothing.
             let end = Date().addingTimeInterval(2)
             while problem == nil, shown?.id == asked, current?.id == asked, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-            guard shown?.id == asked, phase == .sending else { return }
+            guard let shown, shown.id == asked, phase == .sending else { return }
+            if problem == nil, isGiven { link.setAnswer(nil, to: shown, in: chat) }
             if problem == nil, let current, follows(current) { show(current) } else { phase = .done(problem: problem) }
         }
     }
@@ -151,8 +152,9 @@ private struct PermissionView: View {
     let deny: (RemoteAsk.Option) -> Void
     /// The end of what it wants was on screen once: only then it can be allowed.
     @State private var isRead = false
-    @State private var position = ScrollPosition(edge: .top)
-    @State private var scrolled = Scrolled()
+    @State private var seen = Seen()
+    /// Where the next press of "Show More" goes: how far down the page.
+    @State private var next: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -160,22 +162,21 @@ private struct PermissionView: View {
         VStack(spacing: 0) {
             ScrollViewReader { page in
                 scroll
-                if !size.isAccessibilitySize { BottomBar { buttons { withAnimation { showMore(page) } } }.disabled(isOff) }
+                    // Once the mark is where it goes.
+                    .onChange(of: next) { go(on: page) }
+                if !size.isAccessibilitySize { BottomBar { buttons { if seen.next == next { go(on: page) } else { next = seen.next } } }.disabled(isOff) }
             }
         }
     }
 
-    private static let end = "end"
+    private static let next = "next"
+    private func go(on page: ScrollViewProxy) { withAnimation { page.scrollTo(Self.next, anchor: .top) } }
 
-    /// Where the page is, for the next press of "Show More". Not observed: it changes with every frame of a scroll.
-    private final class Scrolled { var geometry: ScrollGeometry? }
-
-    /// One screenful down, with two lines of the last one kept, so that nothing goes by unread.
-    private func showMore(_ page: ScrollViewProxy) {
-        guard let now = scrolled.geometry else { return page.scrollTo(Self.end, anchor: .bottom) }
-        let step = max(80, now.containerSize.height - now.contentInsets.top - now.contentInsets.bottom - 48)
-        let last = now.contentSize.height + now.contentInsets.bottom - now.containerSize.height
-        if now.contentOffset.y + step >= last { page.scrollTo(Self.end, anchor: .bottom) } else { position.scrollTo(y: now.contentOffset.y + step) }
+    /// Where the page's text starts and the buttons begin, on the screen. Not observed: it changes with every frame of a scroll.
+    private final class Seen {
+        var top: CGFloat = 0, bottom: CGFloat = 0
+        /// Two lines above the last one that was seen, so that nothing goes by unread.
+        var next: CGFloat { max(1, bottom - top - 48) }
     }
 
     private var scroll: some View {
@@ -194,7 +195,7 @@ private struct PermissionView: View {
                         }
                     }
                 }
-                Color.clear.frame(height: 1).id(Self.end).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { if $0 { isRead = true } }
+                Color.clear.frame(height: 1).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { if $0 { isRead = true } }
                 if ask.isCut {
                     Label("This is only the start of it. Read the rest and allow it on the Mac.", systemImage: "scissors").font(.subheadline.bold()).foregroundStyle(Color.signal)
                 }
@@ -210,9 +211,10 @@ private struct PermissionView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.next).padding(.top, next).accessibilityHidden(true) }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.top = $0 }
         }
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, new in scrolled.geometry = new }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { seen.bottom = $0 }
     }
 
     @ViewBuilder private func buttons(showMore: @escaping () -> Void) -> some View {
