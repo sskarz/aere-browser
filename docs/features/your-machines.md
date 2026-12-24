@@ -5,8 +5,9 @@ to them, and answer what agents ask. The agents, files, sign-ins and chats stay 
 no Aere account and no Aere server: Macs talk over the person's own SSH, and Tailscale is only a way to reach a Mac from
 elsewhere.
 
-Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). Not
-there yet: the list of machines in iCloud, Linux and iPhone.
+Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). A machine
+with Linux can be the home of projects too ([linux-host.md](linux-host.md); written, not offered yet). Not there yet: the list of
+machines in iCloud, and iPhone.
 
 ## What the person sees
 
@@ -125,7 +126,7 @@ The guide opens with agents off too; it says that connecting turns them on. It a
 |---|---|
 | At home | Go to the other Mac, install Aere, Set Up This Mac, copy the link, paste it here |
 | Anywhere | The same, after Tailscale is on here. A link made without Tailscale there is refused with the reason, or used at home only |
-| I already use SSH | Pick a Mac from `~/.ssh/config` or Tailscale, or type its address. No link; the person's own key and config are used |
+| I already use SSH | Pick a Mac from `~/.ssh/config` or Tailscale, or type its address. No link; the person's own key and config are used. On a machine with Linux the guide puts Aere there first |
 
 On the other Mac, **Set Up This Mac…** (`RemoteShareGuide`) looks every two seconds and ticks off by itself: Remote Login, stay
 awake, an agent that is signed in (can wait), Tailscale (only for use away from home). When Remote Login and stay awake are
@@ -195,6 +196,7 @@ project can't be opened from afar; a laptop still sleeps when its lid is closed.
 | The Mac that opens | `Aere Browser/Agents/Remote/Client/` |
 | Guide and Settings page | `Aere Browser/Agents/Remote/Setup/` |
 | Working with Aere closed | `Aere Browser/Agents/Background/` |
+| The program for a machine with Linux | `linux/` |
 
 Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`), `AgentPaneE2ETests+KeepWorking`. By hand:
 two Macs, or one Mac over `ssh localhost` with two Dev copies.
