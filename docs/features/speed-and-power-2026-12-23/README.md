@@ -8,13 +8,19 @@ what is still a guess. The numbers are from the Mac mini (M5 Pro) on December 23
 
 | | Aere before | Aere now | Chrome | Safari |
 |---|---|---|---|---|
-| Tab switch, page fully shown (median of 60) | 120 ms | 96 ms | | |
-| Tab switch, page first seen (median; slowest) | 89 ms; 165 | 64 ms; 85 | 69 ms; 78 | 96 ms; 182 |
-| Tab switches slower than 100 ms | 24 of 60 | 0 of 60 | | |
+| Tab switch, page first seen (median) | 84 ms | 64 ms | 67 ms | 98 ms |
+| Range | 58 to 170 | 53 to 81 | 52 to 79 | 79 to 179 |
+| Slower than 100 ms | 23 of 60 | 0 of 60 | 0 of 20 | 7 of 20 |
+| Tab switch, fade over (median) | 116 ms | 96 ms | 67 ms | 98 ms |
 | Speedometer 3.1 | 58.7 (December 22) | 61.5 | 61.4 (December 22) | 62.3, see below |
+| Two switches a second, ad blocking on (one run) | 0.22 W | 0.21 W | 0.23 W | |
+| Scrolling, ad blocking on (one run) | 0.30 W | 0.33 W | 0.32 W | |
 
-- Chrome and Safari are one run of 20 switches each. Every tab time carries about 55 ms of screen recording delay.
-- Tab switch "now" was measured with the trial version of the change.
+- Every tab time carries about 55 ms of screen recording delay. The trial version gave the same picture (89 to 64 ms), and so
+  did 20 switches each way with the last fix in.
+- The watts are above each browser's own idle, and close enough to count as equal.
+- Memory with two heavy tabs: about 17 MB more for the first minute.
+- For about 50 ms after going back, a page can show its picture from when it was left (seen on a running clock).
 - Speedometer: most of the gain is the first round's, and that Aere's ad lists were ready before the test began. Safari's
   three runs count as provisional: its page drew 30 frames a second, not 60.
 - New tabs: no change this round (141 ms).
@@ -28,8 +34,8 @@ the power part that way); the screen itself isn't in it:
 | Scrolling, above its own idle | 0.33 / 0.27 W | 0.32 / 0.31 W | 0.41 / 0.40 W |
 | Two tab switches a second, above the key presses alone | 0.21 / 0.20 W | 0.21 / 0.21 W | 0.41 / 0.43 W |
 
-Aere without ad blocking is level with Chrome. macOS's own drawing (WindowServer) takes 76 to 78 ms of CPU a second while Aere switches and 50 to
-52 for Chrome, probably the fade; it doesn't show in the chip's power.
+Aere is level with Chrome. macOS's own drawing (WindowServer) takes 76 to 78 ms of CPU a second while Aere switches and 50
+to 52 for Chrome, probably the fade; it doesn't show in the chip's power.
 
 ## Changed
 
@@ -78,7 +84,7 @@ Aere without ad blocking is level with Chrome. macOS's own drawing (WindowServer
 ## What the readings found, not acted on yet
 
 - **Tab switching.** A switch to any page but the one left last still waits for WebKit as before.
-- **Power while switching.** Level with Chrome with ad blocking off (above).
+- **Power while switching.** Level with Chrome, with and without ad blocking (above), so nothing is left to look for.
 - **Page loads.** Beyond the rule matching: a new tab's pool has no spare process for the first cross-site move, and
   certificate checks pass through the main thread. Both need private WebKit settings, so the owner decides.
 - **Wakeups.** About 2 mW is at stake. Left alone.
