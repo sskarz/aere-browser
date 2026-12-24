@@ -21,6 +21,7 @@ extension AgentPaneController {
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
         coordinatorBlock = nil
+        forgetChatOnItsWay()
         if let live = ProjectSpaces.coordinator(in: project.id) {
             if chats.contains(where: { $0 === live }) {
                 show(live)
@@ -98,7 +99,7 @@ extension AgentPaneController {
         showCoordinator(of: project)
     }
 
-    private func choiceToReopen(_ kind: AgentPaneAgentKind) -> AgentPaneAgentChoice? {
+    func choiceToReopen(_ kind: AgentPaneAgentKind) -> AgentPaneAgentChoice? {
         readyChoices.first { $0.kind == kind } ?? knownChoices.first { $0.kind == kind && $0.isAvailable }
     }
 
@@ -162,6 +163,7 @@ extension AgentPaneController {
     /// general new chat box. When nothing is on its way, a saved history stays with a line that says why. Nil: no
     /// project's page, a thread is starting, the window is full, the coordinator is in a window, or there is nothing to show.
     var openingPage: AgentPaneView.Opening? {
+        if chat == nil, chatOnItsWay != nil { return .chat }
         guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !isStartPending,
               ProjectSpaces.coordinator(in: project.id) == nil,
               AereSettings.shared.agentsEnabled, chats.count < Self.maxChats else { return nil }
@@ -205,7 +207,7 @@ extension AgentPaneController {
             case _ where project.isArchived: pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
             case .history: pane.composer.placeholder = "Message the coordinator…"
             case .empty: pane.composer.placeholder = "What should we work on in \(project.name)?"
-            case nil: break
+            case .chat, nil: break
             }
             if let blocked = coordinatorBlock?.project, blocked.id == project.id,
                blocked.isArchived != project.isArchived || blocked.folders != project.folders || blocked.coordinator != project.coordinator {

@@ -83,6 +83,13 @@ final class AgentPaneController {
     var readyChoices: [AgentPaneAgentChoice] { AgentPaneAgentPicking.ready(host?.knownChoices ?? knownChoices, signedOut: AgentPaneSignInMemory.load()) }
     /// Detection answered at least once since the pane opened (before that the box shows no "no agent" line).
     private(set) var choicesLoaded = false
+    /// What the pane knows of the agents is on its way (first asked for, or asked for again).
+    private var isLookingForAgents: Bool { !choicesLoaded || appliedChoices != choicesGeneration }
+    /// (2026-12-24) A saved chat clicked while the agents are still looked for (just after a launch): it opens when they are
+    /// known. An empty new chat used to open in its place.
+    private(set) var chatOnItsWay: AgentPaneLastChat? {
+        didSet { if chatOnItsWay != oldValue, chat == nil { draftFollowsChat(from: nil) } }
+    }
     /// Chats `startChat` is still preparing (a project's folder, "Work in" looking at its folder): no second start.
     private var pendingStarts = 0
     /// The pane is closing: nothing starts by itself.
@@ -248,6 +255,7 @@ final class AgentPaneController {
             if chat.isCoordinator, let project = chat.projectSpaceID { return .box(.coordinator(project: project)) }
             return chat.isNewChat && !isTryingAgain ? .box(.newChat(project: chat.projectSpaceID)) : .chat(chat)
         }
+        if let chatOnItsWay { return .box(.opening(chatOnItsWay.sessionID)) }
         guard let project = currentProjectSpaceID, !threadBoxRequested else { return .box(.newChat(project: currentProjectSpaceID)) }
         return .box(.coordinator(project: project))
     }
@@ -580,6 +588,7 @@ final class AgentPaneController {
     func leaveDesk() {
         guard isDesk else { return }
         threadBoxRequested = false  // (2026-12-16, review) + was for the page being left
+        chatOnItsWay = nil
         if deskWasTab, let browser {
             isDesk = false
             deskWasTab = false
@@ -649,7 +658,7 @@ final class AgentPaneController {
     }
 
     /// The chat's tab row title: (2026-12-16) the chat's name, as in the pane's header, or "Agent" before one is picked.
-    var tabTitle: String { chat.map(chatName(of:)) ?? "Agent" }
+    var tabTitle: String { chat.map(chatName(of:)) ?? chatOnItsWay.map(ProjectSpaces.recentTitle) ?? "Agent" }
 
     /// (Project Spaces, step 1) The pane's × and ⇧⌘A: chats that were talked in stay (they keep working, and rest when
     /// idle); empty ones end. With none left this is `close`.
@@ -706,6 +715,7 @@ final class AgentPaneController {
         // (Review) The new chat box doesn't stay running off screen (leaving the Agents side, say).
         if let box = chat, box.isNewChat { closeChat(box, ask: false, reselect: false) }
         putDraftBy()
+        chatOnItsWay = nil
         stopObserving()
         if let pane = view, browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
             browser.window?.makeFirstResponder(nil)
@@ -967,8 +977,8 @@ final class AgentPaneController {
             showPermissionCard()
         } else {
             pane.mode = .newChat
-            pane.title = "Agent"
-            pane.headerLogo.logo = nil
+            pane.title = tabTitle
+            pane.headerLogo.logo = chatOnItsWay.flatMap { AgentBrandLogo.forAgent($0.kind.rawValue) }
             refreshWorkplace()
             loadChoices()
             refreshEmpty()  // (2026-12-16) after it: a project's page knows its chat is on its way
@@ -1025,6 +1035,7 @@ final class AgentPaneController {
         knownChoices = list
         choicesLoaded = true
         appliedChoices = choicesGeneration
+        openChatOnItsWay()
         if chat == nil {
             scheduleAutoStart()
             refreshEmpty()
@@ -1048,7 +1059,7 @@ final class AgentPaneController {
             self.scheduledStarts -= 1
             // Nothing started after all: the page says what it can.
             defer { if self.chat == nil, self.isOpen { self.refreshEmpty(); self.refreshProjectPage() } }
-            guard self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
+            guard self.isOpen, !self.isClosing, self.chat == nil, self.chatOnItsWay == nil, self.pendingStarts == 0,
                   AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
                   self.threadBoxRequested || !self.coordinatorIsElsewhere,
                   self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project.id != self.currentProjectSpaceID,
@@ -1061,7 +1072,7 @@ final class AgentPaneController {
 
     private var scheduledStarts = 0
     /// (2026-12-16) The agents, or the saved chats, are still being looked for, or a start is about to happen.
-    var isCoordinatorOnItsWay: Bool { !choicesLoaded || appliedChoices != choicesGeneration || scheduledStarts > 0 }
+    var isCoordinatorOnItsWay: Bool { isLookingForAgents || scheduledStarts > 0 }
     /// The open project's coordinator can't start (its folder is gone…), and why. With the project as it was then: when
     /// it changes (Unarchive, another folder), it is tried again.
     var coordinatorBlock: (project: AereProject, why: String)?
@@ -1071,6 +1082,11 @@ final class AgentPaneController {
 
     private func showOpeningPage(in pane: AgentPaneView) {
         pane.opening = openingPage
+        if pane.opening == .chat {
+            openingRecord = nil
+            pane.transcript.hidesRelays = true
+            return pane.transcript.reload([])
+        }
         guard case .history(let record, let why) = pane.opening else { openingRecord = nil; return }
         guard openingRecord != pane.opening else { return }
         openingRecord = pane.opening
@@ -1100,6 +1116,8 @@ final class AgentPaneController {
         case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
             // (Review) Full: say so, rather than a box that does nothing.
             pane.status = "\(Self.maxChats) chats open"
+        case nil where chatOnItsWay != nil:
+            pane.status = "starting…"
         case nil:
             pane.status = !AereSettings.shared.agentsEnabled ? "off"
                 : (choicesLoaded && readyChoices.isEmpty ? "no agent ready" : "new chat")
@@ -1131,6 +1149,8 @@ final class AgentPaneController {
         // (Agents redesign PR 2) The new chat box asks the same thing whatever the agent (it may still be starting).
         if chat == nil, chats.count >= Self.maxChats {
             pane.composer.placeholder = "This window has \(Self.maxChats) chats. Close one to start another."
+        } else if chat == nil, let saved = chatOnItsWay {
+            pane.composer.placeholder = "Starting \(AereAgent(kind: saved.kind).displayName)…"
         } else if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
             pane.composer.placeholder = newChatPlaceholder
         }
@@ -1329,7 +1349,11 @@ final class AgentPaneController {
         chat.profileID = browser?.currentSpace.profileID
         let kind = choice.kind
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
-        if let resume { chat.unsentDraft = AgentPaneDrafts.takeClosed(resume.id, kind: kind) }
+        // So has one left again while it waited for the agents (`chatOnItsWay`).
+        if let resume {
+            let words = [AgentPaneDrafts.takeClosed(resume.id, kind: kind), kept.take(.box(.opening(resume.id)))].compactMap { $0 }
+            chat.unsentDraft = words.isEmpty ? nil : words.joined(separator: "\n\n")
+        }
         // (Your Machines, 2026-12-23) And on the person's other machines it is the chat it was.
         if project == nil, let resume, let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == resume.id && $0.kind == kind }) {
             chat.savedKey = saved.wireKey
@@ -1438,7 +1462,8 @@ final class AgentPaneController {
     /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
         if let chat, !chats.contains(where: { $0 === chat }) { return }
-        let changed = chat !== self.chat
+        let changed = chat !== self.chat || chatOnItsWay != nil
+        chatOnItsWay = nil  // what was picked since goes first
         self.chat = chat
         // One chat, one view: what comes here leaves the panel.
         if let chat, threadPane?.chat === chat { closePanelThread() }
@@ -3156,12 +3181,62 @@ final class AgentPaneController {
                 browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
                 return
             }
-            guard let choice = readyChoices.first(where: { $0.kind == saved.kind }) else { return }
+            guard let choice = choiceToReopen(saved.kind) else { return openWhenAgentsAreKnown(saved) }
             reopenedRecents += 1
             if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
             let project = saved.spaceID.flatMap { id in currentProjectSpaceID == id ? AgentProjectStart(spaceID: id) : nil }
             startChat(choice, resume: saved.resume, project: project)
         }
+    }
+
+    /// The agent of a saved chat that was picked isn't known (yet).
+    private func openWhenAgentsAreKnown(_ saved: AgentPaneLastChat) {
+        guard isLookingForAgents, isOpen else {
+            let name = AereAgent(kind: saved.kind).displayName
+            browser?.rootView.pageNotice.show("\(name) isn't set up on this Mac. Set it up in \(AgentPaneChat.settingsPlace) to open this chat.", kind: .problem)
+            return
+        }
+        if let current = chat {
+            if current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
+            select(nil)
+        }
+        chatOnItsWay = saved
+        // (Leaving the chat above can have asked for them, and had the answer.)
+        guard isLookingForAgents else { return openChatOnItsWay() }
+        guard let pane = view else { return }
+        pane.title = tabTitle
+        pane.headerLogo.logo = AgentBrandLogo.forAgent(saved.kind.rawValue)
+        browser?.agentChatTabTitleChanged()
+        refreshPhase()
+        refreshEmpty()
+    }
+
+    /// Something else was picked, or the chat was closed or deleted (`sessionID`: only when it is that one).
+    func forgetChatOnItsWay(_ sessionID: String? = nil) {
+        guard let saved = chatOnItsWay, sessionID == nil || saved.sessionID == sessionID else { return }
+        select(nil)
+    }
+
+    /// The agents are known: the saved chat that waited for them opens, with what was typed for it meanwhile.
+    private func openChatOnItsWay() {
+        guard let saved = chatOnItsWay else { return }
+        let typed = view.flatMap { AgentPaneDrafts.draft($0.composer.string) }
+        if typed != nil { fillBox(nil) }
+        chatOnItsWay = nil
+        recentPicked(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: "", target: .saved(saved)))
+        if let typed {
+            if let chat {
+                giveDraft(typed, to: chat)
+            } else {
+                // (The new chat box is back, maybe with words of its own.)
+                let waiting = view.flatMap { AgentPaneDrafts.draft($0.composer.string) }
+                fillBox([typed, waiting].compactMap { $0 }.joined(separator: "\n\n"))
+            }
+        }
+        guard chat == nil, let pane = view else { return }
+        pane.title = tabTitle
+        pane.headerLogo.logo = nil
+        browser?.agentChatTabTitleChanged()
     }
 
     /// Saved chats reopened from Recent (tests).

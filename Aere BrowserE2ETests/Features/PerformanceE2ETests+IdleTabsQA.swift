@@ -408,10 +408,10 @@ extension PerformanceE2ETests {
         XCTAssertTrue(gone, "Plain and reset pages sleep: plain \(plain.isLoaded) reset \(reset.isLoaded)")
         _ = await waitUntil(timeout: 12) { !xframe.isLoaded }
         // The last subject became due 1 s after `allHidden`: wait out the glance rule's hidden time, its timer's
-        // tolerance and 0.5 s from then (`BackgroundTabBudget.scheduleGlanceTimer`). 0.5 s for the pages'
+        // tolerance, a picture's wait and 0.5 s from then (`BackgroundTabBudget.scheduleGlanceTimer`). 0.5 s for the pages'
         // `checkCanSleep` answers: a kept tab leaves no record to wait for, and on a loaded machine they are slow.
         let hidden = BackgroundTabBudget.shared.configuration.glanceHiddenSeconds
-        let quietUntil = allHidden.addingTimeInterval(hidden + min(2, max(0.05, hidden * 0.1)) + 0.5)
+        let quietUntil = allHidden.addingTimeInterval(hidden + min(2, max(0.05, hidden * 0.1)) + 0.5 + SleepPictures.wait)
         try await Task.sleep(for: .seconds(max(0, quietUntil.timeIntervalSinceNow)))
         XCTAssertTrue(script.isLoaded, "A value the page set by script differs from its default: kept (documented: safe over lean)")
         XCTAssertTrue(iframe.isLoaded, "A same-origin iframe's typed field keeps the page")

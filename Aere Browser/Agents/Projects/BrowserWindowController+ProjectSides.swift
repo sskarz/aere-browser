@@ -97,7 +97,7 @@ extension BrowserWindowController {
             } else if pane.chat?.projectSpaceID != project.id {
                 if pane.isStartPending || pane.threadBoxRequested { pane.select(nil) } else { pane.returnToCoordinator(of: project) }
             }
-        } else if pane.chat == nil {
+        } else if pane.chat == nil, pane.chatOnItsWay == nil {
             pane.openForNewChat(animated: false)
         }
         refreshProjectDesk()

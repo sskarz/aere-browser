@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AppKit
 import Foundation
+import os
 import QuartzCore
 import WebKit
 import XCTest
@@ -349,6 +350,106 @@ extension MotionE2ETests {
             }
         }
         return total == 0 ? 1 : Double(white) / Double(total)
+    }
+
+    /// (2026-12-24) A tab that went to sleep left a picture of its page: it shows at once when the tab wakes, takes the clicks,
+    /// and goes when the page has painted. Without one the card is plain until then.
+    func aWakingTabShowsItsPageAsItWasUntilItIsBack() async throws {
+        SleepPictures.shared.dropAll()
+        defer { SleepPictures.shared.dropAll() }
+        let visits = OSAllocatedUnfairLock(initialState: 0)
+        fixtureServer.registerRoute("/wake/slow") { _ in
+            let visit = visits.withLock { count in count += 1; return count }
+            return .init(headers: ["Cache-Control": "no-store"],
+                         body: Data("<!doctype html><title>Slow</title><body style='margin:0;background:#20a020'><p>Slow".utf8),
+                         delay: visit == 1 ? 0 : visit == 2 ? 1.2 : 3)
+        }
+        let browser = try browser
+        let container = browser.rootView.container, pane = container.primaryPane
+        let opened = try await openTabAndWait(fixtureURL("/wake/slow"))
+        let sleeper = try XCTUnwrap(opened as? WebKitTab)
+        let other = try await openTabAndWait(fixtureURL("/page-b"))
+        AereMotion.finishAll()
+        let maySleep = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        XCTAssertTrue(maySleep)
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        XCTAssertEqual(SleepPictures.shared.count, 1, "its picture was taken")
+        XCTAssertLessThan(SleepPictures.shared.bytes, 600_000)
+        sleeper.hibernate()
+
+        browser.selectTab(id: sleeper.id)
+        let cover = try XCTUnwrap(pane.wakeCover)
+        XCTAssertTrue(cover.hasPicture)
+        XCTAssertTrue(container.tabBlendIsFading, "the page as it was fades in at once: nothing to wait for")
+        AereMotion.finishAll()
+        XCTAssertTrue(pane.wakeCover === cover, "it stays while the page loads")
+        let middle = pane.convert(NSPoint(x: pane.bounds.midX, y: pane.bounds.midY), to: pane.superview)
+        XCTAssertTrue(pane.hitTest(middle) === pane, "a click on the picture isn't for the page")
+        let painted = await waitUntil(timeout: 8) { pane.wakeCover == nil }
+        XCTAssertTrue(painted, "it goes when the page is there")
+        AereMotion.finishAll()
+        XCTAssertNil(cover.view.superview)
+        XCTAssertEqual(sleeper.state.title, "Slow")
+        XCTAssertEqual(SleepPictures.shared.count, 0, "and isn't kept")
+        XCTAssertFalse(pane.hitTest(middle) === pane)
+
+        // Left again before anything arrived: the picture goes along (the page under it is blank), and comes back with it.
+        // Force Dark's look on the page (in a light Aere) is no reason not to show it.
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        try webView(of: sleeper).appearance = NSAppearance(named: .darkAqua)
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        sleeper.hibernate()
+        browser.selectTab(id: sleeper.id)
+        AereMotion.finishAll()
+        let left = try XCTUnwrap(pane.wakeCover)
+        XCTAssertTrue(left.hasPicture)
+        browser.selectTab(id: other.id)
+        XCTAssertNil(pane.wakeCover)
+        XCTAssertNotNil(left.view.superview, "it fades with its page")
+        XCTAssertTrue(left.view.superview === container.blendGhostWebView?.superview)
+        AereMotion.finishAll()
+        XCTAssertNil(left.view.superview)
+        browser.selectTab(id: sleeper.id)
+        AereMotion.finishAll()
+        XCTAssertEqual(pane.wakeCover?.hasPicture, true)
+        // Stopped: no page is coming, so nothing stands for one.
+        _ = await waitUntil(timeout: 2) { sleeper.state.isLoading }
+        let paints = WakeCover.endedByPaint
+        sleeper.stopLoading()
+        let stopped = await waitUntil(timeout: 2.8) { pane.wakeCover == nil }
+        XCTAssertEqual(WakeCover.endedByPaint, paints, "the stop took it, not a page that came after all")
+        XCTAssertTrue(stopped, "a picture isn't left over a page that was stopped")
+        try webView(of: sleeper).appearance = nil
+        sleeper.reload()
+        let stoppedPage = try XCTUnwrap(webView(of: sleeper) as? AereWebView)
+        let reloaded = await waitUntil(timeout: 8) { stoppedPage.hasCommittedPage && !sleeper.state.isLoading }
+        XCTAssertTrue(reloaded)
+
+        // A site is forgotten: so are the pictures.
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        XCTAssertEqual(SleepPictures.shared.count, 1)
+        _ = await browser.workspace.deleteHistory(profileID: UUID(), host: "example.com")
+        XCTAssertEqual(SleepPictures.shared.count, 0)
+
+        // Memory runs short, or the tab closes: no picture stays.
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        (AereAppController.shared.memoryPressure.source as? SimulatedMemoryPressureSource)?.simulate(.warning)
+        XCTAssertEqual(SleepPictures.shared.count, 0)
+        (AereAppController.shared.memoryPressure.source as? SimulatedMemoryPressureSource)?.simulate(.normal)
+
+        // Slept without one (memory pressure, a relaunch): plain, and clicks go where they went.
+        sleeper.hibernate()
+        browser.selectTab(id: sleeper.id)
+        XCTAssertEqual(pane.wakeCover?.hasPicture, false)
+        let back = await waitUntil(timeout: 8) { pane.wakeCover == nil }
+        XCTAssertTrue(back)
+        AereMotion.finishAll()
     }
 
     /// (Perf 2026-12) A tab opened just now takes the card without a fade, once its page has painted or after the short

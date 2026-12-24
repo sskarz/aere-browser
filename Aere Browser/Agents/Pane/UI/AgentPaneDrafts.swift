@@ -41,6 +41,8 @@ final class AgentPaneDrafts {
         /// The new chat box (`project`: that project's new thread).
         case newChat(project: UUID?)
         case coordinator(project: UUID)
+        /// The page of a saved chat that is on its way (`chatOnItsWay`), by its session.
+        case opening(String)
     }
 
     private var words: [Box: String] = [:]

@@ -42,6 +42,20 @@ Reduce Motion: things fade (at most 0.1 s), nothing moves.
 
 A new thing that opens, closes or switches uses `InkSettle` too, with the feel of its size.
 
+## While something is on its way (2026-12-24)
+
+- **A sleeping tab wakes** (`BrowserShell/WakingPage.swift`). When an unused tab goes to sleep Aere keeps a picture of its page:
+  in memory only, one pixel a point, JPEG (0.1-0.2 MB), the newest 24, none under memory pressure. Selected again, that picture
+  is there at once and fades off the page when WebKit has painted it. It takes the clicks meanwhile, and stays 10 s at most.
+  Without one (a relaunch, a tab unloaded for memory) the old page stays up to 0.5 s as before, then the card is plain and the
+  page fades in. The pictures go with their tab, with Clear Browsing Data and Forget This Site, and when the page loads again.
+  Switched away from before the page is there, the picture leaves with it (the page under it is blank). It goes at once when the
+  load is stopped or the page has something to say (an error, a prompt).
+- **A saved chat clicked before the agents are known** (just after a launch): its page is up at once, with its name and an empty
+  message box, and it opens when they are (`AgentPaneController.chatOnItsWay`). Anything picked meanwhile goes first.
+- **A Space with a Sketchbook slides in** beside the page that leaves: the canvas and the push's pane clip what they draw (the
+  board's paper covered the whole card from the first frame).
+
 ## Tests
 
 - `InkSettleUnitTests`: every feel settles, hand-over without a jump, no paper at the card's edge.

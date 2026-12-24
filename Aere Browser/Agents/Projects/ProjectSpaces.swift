@@ -506,6 +506,7 @@ enum ProjectSpaces {
         }
         let openIDs = Set(allChats.compactMap(\.agentSessionID))
         let closedIDs = Set(AgentPaneClosedChats.load())
+        let onItsWay = previewsPage || showsRemote || !browser.isAgentPaneOpen ? nil : browser.agentPaneController.chatOnItsWay?.sessionID
         // (PR 3 review) Only this profile's (records from before profiles were saved aren't listed).
         for saved in AgentPaneRecentChats.load() where saved.profileID == space.profileID
             && (saved.spaceID.map({ AereProjects.project($0) == nil }) ?? true) {
@@ -513,7 +514,7 @@ enum ProjectSpaces {
             guard !openIDs.contains(saved.sessionID), !closedIDs.contains(saved.sessionID), !ProjectDeletion.isHidden(saved)
             else { continue }
             chats.append(.init(id: .recent(saved), kind: saved.kind, title: recentTitle(saved), at: saved.savedAt ?? .distantPast,
-                               needsYou: false, isSelected: false))
+                               needsYou: false, isSelected: onItsWay == saved.sessionID))
             if chats.count >= 12 { break }
         }
         model.chats = chats

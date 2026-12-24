@@ -197,6 +197,7 @@ extension BrowserWindowController {
             AgentChatRemoval.close(chat, in: owner, from: self)
         case .recent(let saved):
             AgentPaneClosedChats.add(saved.sessionID)
+            AgentPaneController.all.forEach { $0.forgetChatOnItsWay(saved.sessionID) }
             noteClosedAgentChat(saved)
             ProjectSpaces.changed()
         }

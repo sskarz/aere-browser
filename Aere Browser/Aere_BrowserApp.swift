@@ -367,6 +367,7 @@ final class AereAppController {
         memoryPressure.workspaces = { [weak self] in self?.openWorkspaces ?? [] }
         memoryPressure.pressureBegan = { [weak self] in
             self?.browserControllers.forEach { $0.rootView.container.dropKeptPage() }
+            SleepPictures.shared.dropAll()
         }
         memoryPressure.start()
         BackgroundTabBudget.shared.configuration = initialOptions.backgroundTabs(for: AereSettings.shared.storedTabSleepPace)
