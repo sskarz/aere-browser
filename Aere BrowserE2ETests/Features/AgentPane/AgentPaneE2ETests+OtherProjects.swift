@@ -103,6 +103,7 @@ extension AgentPaneE2ETests {
         rig.launcher.choiceList = [AgentPaneAgentKind.claude, .codex].map { kind in
             AgentPaneAgentChoice(kind: kind, displayName: "Agent \(kind.rawValue)", isAvailable: true, unavailableReason: nil, models: [])
         }
+        rig.launcher.historyByKind[.codex] = []  // it reopens its chats, so the site's can rest
         ProjectAnswers.resetForTests()
         addTeardownBlock { MainActor.assumeIsolated { ProjectAnswers.resetForTests() } }
         let (controller, _, space, _) = try coordinatorProject("Browser")
