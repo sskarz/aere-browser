@@ -3607,7 +3607,7 @@ From `docs/features/perf-and-dead-code-2026-12-06.md` (details and measurements 
 
 ## Test-suite consolidation, 2026-12-06 (#780–#799)
 
-From `docs/features/test-consolidation.md` (method, coverage map and before/after numbers there).
+From `docs/features/test-consolidation.md` (method and rules there; the old map is in Git).
 
 
 - **#780** — **The Networking process now restarts every 30 tests inside a class, not just in class `setUp`.** One WebKit Networking process runs out of sandbox extensions after a few hundred data stores (#242). With 30–90 tests in one merged class, the restart in class `setUp` alone would come too late, and downloads would start failing part-way through the class. (`AereE2ETestCase.networkRestartInterval`)
