@@ -9,14 +9,14 @@ throughout the browser and make sure they have smooth animations." Of two mockup
 | Change | Motion |
 |---|---|
 | The right panel (⌥⌘P), an artifact beside the chat, the pages column | Slides in from the card's edge, about 5 % past its mark, and settles in half a second; out the same way. The chat's column glides to its new middle; lines that wrap anew cross-fade. |
-| The panel fills the page (⤢) and goes back | Its left edge springs over the page; its buttons stay where they are. |
+| The panel fills the page (⤢) and goes back | Its left edge runs over the page and stops there (what is at its edges would leave the card past the mark); its buttons stay where they are. |
 | Threads, Context and Artifacts; a thread opened in the panel and ‹ | The old list goes 36 pt one way and the new one comes from the other; the tab's underline is written again. |
 | Rows that come, go or change places (threads, Resolved folded, a filter, the sidebar, Favorites, Spaces, projects) | The ones that stay glide, new ones come in, gone ones fade where they were. |
 | Tabs \| Agents | The switch's ink face slides, each word turning as it passes; the list goes along. |
 | Now playing, the update card, developer bar, page tools | Rise in or sink out; the list between them makes room. |
 | A web page, the start page, a chat, a Sketchbook or a note in the page card; another project's page | Cross-fade (0.13 s). |
 | A chat's new message, step or card | Comes in from just below and pushes the rest up. Steps unfold and fold. |
-| A new chat's first message | The box springs from the middle to its place, the heading fades. |
+| A new chat's first message | The box springs from the middle to its place, no further past it than the gap round it; the heading fades. |
 | A permission card, the plan, queued messages, the chat's menus, the Ask card, a page's dialogs | Come in, go out, and what is round them makes room. |
 
 Not moved, on purpose: text that streams in and a message box that grows with what is typed (both are being read), a window or
@@ -27,7 +27,7 @@ Reduce Motion: things fade (at most 0.1 s), nothing moves.
 
 - **`InkSettle`** (`Design/InkSettle.swift`, tokens in `AereMotion.Timing.InkSettle`): note where things are
   (`place(of:)`), make the change and lay out, `glide` each view from its old place, `arrive` or `fadeIn` what is new, let an
-  `InkGhostView` `leave` for what is gone, `start()`. Two feels: `.panel` (damping 0.70, 20 rad/s, 0.55 s) for what is as tall as
+  `InkGhostView` `leave` for what is gone, `start()`. Four feels: `.page` (0.98: no overshoot) for a panel that fills the page, `.far` (0.80) for the message box on its way down, `.panel` (damping 0.70, 20 rad/s, 0.55 s) for what is as tall as
   the page, `.quiet` (0.86, 24 rad/s, 0.34 s) for the rest.
 - **The model never waits.** Frames, hidden flags and accessibility are final at once. Only layers move, on keyframes of a
   closed-form spring, so the render server plays them. A run cut short leaves the final picture.
@@ -44,6 +44,6 @@ A new thing that opens, closes or switches uses `InkSettle` too, with the feel o
 
 ## Tests
 
-- `InkSettleUnitTests`: both feels settle, hand-over without a jump, no paper at the card's edge.
+- `InkSettleUnitTests`: every feel settles, hand-over without a jump, no paper at the card's edge.
 - `AgentPaneE2ETests+Motion`: the panel in, out, interrupted, full page, resized in the middle, on the real clock; a chat's new
   rows and menus; the sidebar's sides. After each, no ghost and no animation is left.

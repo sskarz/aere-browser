@@ -10,7 +10,7 @@ final class InkSettleUnitTests: AereUnitTestCase {
     typealias Place = InkSettle.Place
 
     func testBothFeelsSettleWithinTheirLength() {
-        for (feel, past) in [(InkSettle.Feel.panel, 0.03...0.06), (.quiet, 0.0...0.012)] {
+        for (feel, past) in [(InkSettle.Feel.panel, 0.03...0.06), (.far, 0.005...0.02), (.page, 0.0...0.002), (.quiet, 0.0...0.012)] {
             let edge = feel.edge(from: 400)
             XCTAssertEqual(edge.value(at: 0), 400)
             let furthest = M.times(1).map { edge.value(at: $0) }.min() ?? 0
@@ -24,7 +24,7 @@ final class InkSettleUnitTests: AereUnitTestCase {
     }
 
     func testAChangeInTheMiddleOfAnotherGoesOnAtItsSpeed() {
-        for feel in [InkSettle.Feel.panel, .quiet] {
+        for feel in [InkSettle.Feel.panel, .page, .far, .quiet] {
             let first = feel.edge(from: 390)
             for t in [0.02, 0.1, 0.25] {
                 let place = Place(frame: CGRect(x: 1000, y: 0, width: 390, height: 900), shift: CGVector(dx: first.value(at: t), dy: 0),
