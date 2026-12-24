@@ -98,6 +98,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(ProjectMCPTools.coordinatorNote(answers: false), ProjectMCPTools.coordinatorNote)
         XCTAssertEqual(ProjectMCPTools.coordinatorNote(answers: true), ProjectMCPTools.coordinatorNote + " " + ProjectAnswers.roleNote)
         XCTAssertLessThan(ProjectAnswers.roleNote.utf8.count, 280, "one sentence")
+        XCTAssertLessThan(ProjectMCPTools.coordinatorNote(answers: true).utf8.count, 600)
         for text in [ProjectAnswers.roleNote, ProjectAnswers.permission] {
             XCTAssertTrue(text.contains("turned on “\(ProjectAnswers.title)”"), "the note names what the line says: " + text)
         }

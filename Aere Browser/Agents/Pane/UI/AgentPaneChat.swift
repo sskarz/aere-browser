@@ -2480,7 +2480,7 @@ final class AgentPaneChat {
                     return
                 }
                 chat.sessionOnDisk = true
-                let reason = try await client.prompt(content)
+                let reason = try await client.prompt(chat.withoutTakenBackAnswer(content))
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
                 // a stopped turn shows what's waiting at once (`endTurn`).
@@ -2491,6 +2491,19 @@ final class AgentPaneChat {
                 self?.turnFailed(error)
             }
         }
+    }
+
+    /// (Review) A message that waited for a slot or for its agent to wake, while the person turned "Answer your other projects"
+    /// off: it goes without it, and its bubble says so too.
+    private func withoutTakenBackAnswer(_ content: [AgentChatContent]) -> [AgentChatContent] {
+        guard !ProjectAnswers.isAllowed, case .text(let words)? = content.first,
+              let index = entries.lastIndex(where: { if case .user = $0.kind { true } else { false } }),
+              case .user(let text, _) = entries[index].kind, let from = entries[index].from, Self.plainSource(from) != from,
+              words == Self.sentText(text, from: from) else { return content }
+        entries[index].from = Self.plainSource(from)
+        markDirty(index)
+        ProjectCoordinator.persist(self)
+        return [.text(Self.sentText(text, from: Self.plainSource(from)))] + content.dropFirst()
     }
 
     /// Gives the slot back (a turn ended, failed or was taken back).

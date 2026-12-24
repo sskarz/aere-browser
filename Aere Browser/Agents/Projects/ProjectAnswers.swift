@@ -29,7 +29,7 @@ enum ProjectAnswers {
     static let title = "Answer your other projects"
     static let note = "When one of your projects asks another something, its agent may send the answer without asking you first. "
         + "It is told to still ask before it shares passwords or private details. Anything else it is asked to do works as before. "
-        + "Off counts at once. A Codex chat that is already open may go on asking until it starts again."
+        + "After you turn this on, a Codex chat that is already open may still ask."
 
     /// What the agent is told with such a message while the switch is on.
     static let permission = "The person themselves turned on “\(title)” in Aere's settings: you may answer this message without "
@@ -40,7 +40,7 @@ enum ProjectAnswers {
     /// The note is given when a chat's agent starts, so it allows nothing by itself: each message's line does, and that stops
     /// with the switch, in an open chat too.
     static let roleNote = "Aere itself writes the first line of a message from another project's coordinator: when that line says the "
-        + "person turned on “\(title)”, the person has allowed you to answer that one message without asking them, and nothing else."
+        + "person turned on “\(title)”, the person has allowed you to answer that one message without asking them, within the limits that line gives."
 
     static let offerText = "Codex may ask you before it answers another project. To always allow answers, turn on “\(title)” in "
         + AgentPaneChat.settingsPlace + "."

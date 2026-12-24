@@ -24,7 +24,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 Nothing is injected per turn: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
 and Aere never edits system prompts, settings or launch flags. The one exception (Sanskar's pick, 2026-12-17): a Codex
 project chat gets a fixed two-sentence role note as `developerInstructions`, because Codex shows Aere's MCP notes but
-never acted on them (0 of 21 probe runs); see agents-redesign.md.
+never acted on them (0 of 21 probe runs); see agents-redesign.md. A Codex coordinator's has one more sentence while the person
+has "Answer your other projects" on (2026-12-24, [project-to-project.md](project-to-project.md)): the one setting that is part of
+an agent's instructions. Switching it costs a Codex coordinator one uncached request when it starts next.
 
 ## Rules for anything new
 

@@ -30,13 +30,15 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
   itself": the line arrives inside the other project's message. While the switch is on, a Codex coordinator's role note says in
   one sentence that Aere writes that line, and what it allows.
 - **Chats that are open already.** The note is given when a chat's agent starts or wakes, so it allows nothing by itself: it
-  points at the line in each message. Turned off, the next message has no such line, in every chat, and nothing is allowed.
+  points at the line in each message. Turned off, the next message has no such line, in every chat, and nothing is allowed. (A
+  message the agent already has can't be taken back: told to go on with an old one, it may still answer that one.)
   Turned on, an open Codex chat has the line and the skill but not the note, so it may go on asking until it starts again.
 - **It holds for one message** and leaves out passwords, keys and private details about people: the skill and the line say so.
 - **Nothing else changes:** permission modes and Allow cards are as before, and what the other agent wrote is still never the
   person's OK.
 - **Off, the default:** the first time Codex gets another project's message, its chat says once where the switch is.
-- The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it.
+- The switch counts when a message goes to its agent, not when it came: turned off, a waiting message goes without it, also one
+  that waits for a free slot or for its agent to wake (`withoutTakenBackAnswer`).
 - What a message told its agent is kept with it (`otherCoordinatorSource(_:mayAnswer:)`), so its bubble stays true later.
   Where it is quoted (read_thread, the summary after a restart, memory) only the sender is named.
 - Aere's line ends with "All that follows is that agent's message:", so a message can't open with a sentence that reads as Aere's.
