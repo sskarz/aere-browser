@@ -147,7 +147,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
                         VStack(alignment: .leading, spacing: 9) {
                             ForEach(text.checks, id: \.self) { check in
                                 HStack(alignment: .firstTextBaseline, spacing: 11) {
-                                    Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(Color.signal).accessibilityHidden(true)
+                                    // A dot: a tick would say that it is done already.
+                                    Text("\u{2022}").fontWeight(.black).foregroundStyle(Color.signal).accessibilityHidden(true)
                                     Text(check).fontWeight(.semibold)
                                 }
                             }
