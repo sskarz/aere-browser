@@ -316,6 +316,7 @@ extension AgentBridgeE2ETests {
         let early = try await act("read")
         XCTAssertTrue(early.isToolError, early.resultText)
         XCTAssertTrue(early.resultText.hasPrefix("noSuchTab:"), early.resultText)
+        XCTAssertTrue(early.resultText.contains("or page for the one the user has in front"), early.resultText)
         XCTAssertGreaterThan(early.resultText.split(separator: "\n").count, 1, "what is open comes along: \(early.resultText)")
 
         let navigate = try await act("navigate", [fixtureURL(BridgeRealPages.page).absoluteString])

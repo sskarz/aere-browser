@@ -250,7 +250,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         guard let requested else {
             pruneClosedTabs()
             guard let current = defaultTab else {
-                throw AgentError.make(.noSuchTab, "This session has no tab yet.", "Call navigate with a url first.")
+                throw AgentError.make(.noSuchTab, "This session has no tab yet.", "Call navigate with a url first, or page for the one the user has in front.")
             }
             return current
         }

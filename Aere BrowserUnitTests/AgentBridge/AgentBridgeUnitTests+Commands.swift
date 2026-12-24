@@ -71,4 +71,11 @@ extension AgentBridgeUnitTests {
         drag.to = "e9"
         XCTAssertEqual(AgentAuditText.action(for: drag), "drag e4 to e9")
     }
+
+    /// (2026-12-23, play-test) Asked to read "this page", Codex ran `tabs` in a script, heard only "none yet (call navigate)" and
+    /// asked the person for a link: the answer names `page` too.
+    func testNoTabsNamesTheUsersPage() {
+        let text = AgentBridgeFormat.blocks(for: .tabs([]), tool: .tabs, inline: false, allowsResources: false) { $0 }
+        XCTAssertTrue("\(text)".contains("page is the one the user has in front"), "\(text)")
+    }
 }
