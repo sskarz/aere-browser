@@ -285,7 +285,7 @@ final class BrowserModel {
 
     func sortTabs() {
         guard canSort else { return }
-        let space = sidebar.current, places = sidebar.places(in: space), tabs = sidebar.sortable(in: space)
+        let space = sidebar.current, places = sidebar.places(in: space), tabs = Array(sidebar.sortable(in: space).prefix(PhoneSorter.mostTabs))
         sorting = space
         dismissNote()
         sorter = Task { [weak self] in
@@ -297,7 +297,7 @@ final class BrowserModel {
             case .groups(let groups):
                 // Something was opened, closed or moved meanwhile: the answer is for a list that is gone.
                 guard sidebar.places(in: space) == places else { return say("Your tabs changed meanwhile, nothing was sorted") }
-                guard let sort = browser.change({ $0.sort(groups, in: space) }) else { return say("These tabs have no topic in common") }
+                guard let sort = browser.change({ $0.sort(groups, of: tabs.map(\.id), in: space) }) else { return say("These tabs have no topic in common") }
                 say("Sorted \(sort.tabs) tabs into \(sort.folders == 1 ? "a folder" : "\(sort.folders) folders")", button: "Undo") { [weak self] in
                     guard let self else { return }
                     if browser.change({ $0.unsort(sort) }) { dismissNote() } else { say("Your tabs changed since, so they stay as they are") }
@@ -349,7 +349,7 @@ final class BrowserModel {
         let list = old.section == .favorite ? old.profile.map { sidebar.favorites(of: $0) } : old.space.map { sidebar.pinned(in: $0, folder: old.parent) }
         let neighbor = list.flatMap { list in list.firstIndex { $0.id == id }.flatMap { $0 > 0 ? list[$0 - 1].id : nil } }
         browser.change { $0.unpin(id) }
-        say("\(old.shownTitle) is in Today now", detail: browser.sync.isOn ? "On your Macs it isn\u{2019}t pinned any more" : nil, button: "Undo") { [weak self] in
+        say("\(old.shownTitle) is in Today now", detail: browser.sync.isOn && old.entry == nil ? "On your Macs it isn\u{2019}t pinned any more" : nil, button: "Undo") { [weak self] in
             self?.browser.change { $0.pinAgain(old, after: neighbor) }
         }
     }

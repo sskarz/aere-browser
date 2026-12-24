@@ -57,7 +57,15 @@ public final class PhoneFeeds {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some sites hand out feed:// addresses.
         let plain = text.lowercased().hasPrefix("feed://") ? "https://" + text.dropFirst(7) : text
-        return AddressResolver.url(from: plain).flatMap { LiveFeedText.link($0.absoluteString, relativeTo: nil) }
+        return AddressResolver.url(from: plain).flatMap { LiveFeedText.link($0.absoluteString, relativeTo: nil) }.flatMap(secure)
+    }
+
+    /// iOS lets the app itself ask only over https (pages are another matter).
+    private static func secure(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "http", var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
+        parts.scheme = "https"
+        if parts.port == 80 { parts.port = nil }
+        return parts.url
     }
 
     /// The feeds a page says it has, for `callAsyncJavaScript`. (The Mac's `WebKitTab.feedDiscoveryScript`.)
@@ -76,7 +84,7 @@ public final class PhoneFeeds {
         #if !os(Linux)
         if let page, page.scheme == "https", page.host() == "github.com", let repository = GitHubSource(typed: page.absoluteString) { return "github.com/\(repository.slug)" }
         #endif
-        return found.lazy.compactMap { LiveFeedText.link($0, relativeTo: page)?.absoluteString }.first
+        return found.lazy.compactMap { LiveFeedText.link($0, relativeTo: page).flatMap(secure)?.absoluteString }.first
     }
 
     #if os(Linux)

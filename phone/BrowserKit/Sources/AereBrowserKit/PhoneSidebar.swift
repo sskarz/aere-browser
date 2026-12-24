@@ -87,8 +87,9 @@ extension PhoneItem {
                   parent: try box.decodeIfPresent(UUID.self, forKey: .parent), url: url(.url), title: try box.decode(String.self, forKey: .title),
                   name: try box.decodeIfPresent(String.self, forKey: .name), page: url(.page), pageTitle: try box.decodeIfPresent(String.self, forKey: .pageTitle),
                   pageStart: url(.pageStart), used: try box.decode(Date.self, forKey: .used), isExpanded: try box.decode(Bool.self, forKey: .isExpanded))
-        feed = try? box.decodeIfPresent(PhoneFeed.self, forKey: .feed)
-        entry = try? box.decodeIfPresent(PhoneFeed.Entry.self, forKey: .entry)
+        // One that can't be read is still a feed: as an ordinary folder it would go to every Mac.
+        if box.contains(.feed) { feed = (try? box.decode(PhoneFeed.self, forKey: .feed)) ?? PhoneFeed(address: URL(string: "about:blank")!) }
+        if box.contains(.entry) { entry = (try? box.decode(PhoneFeed.Entry.self, forKey: .entry)) ?? PhoneFeed.Entry(key: "", isNew: false) }
     }
 }
 
@@ -207,6 +208,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         if item.section == .today { items.removeAll { $0.id == id } } else { goHome(id) }
         for index in spaces.indices where spaces[index].selected == id { spaces[index].selected = spaces[index].id == item.space ?? current ? next : nil }
         guard item.section == .today else { return [] }
+        if let next, spaces.contains(where: { $0.selected == next }), let folder = self[next]?.parent { expand(folder, true) }
         removeEmptyFolders()
         return (folder.map { self[$0.id] == nil ? [$0] : [] } ?? []) + [item]
     }
@@ -344,8 +346,9 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
                 child.parent = item.parent
                 return child
             }
+            let before = items[..<index].count { $0.parent == id }
             items.removeAll { $0.parent == id }
-            items.insert(contentsOf: inside, at: min(index, items.count))
+            items.insert(contentsOf: inside, at: index - before)
         }
         for index in spaces.indices where spaces[index].selected.map({ $0 == id || fed.contains($0) }) == true { spaces[index].selected = nil }
         removeEmptyFolders()
@@ -436,8 +439,12 @@ extension PhoneSidebar {
     /// What the person never touched isn't worth keeping when iCloud has Spaces.
     nonisolated func isUntouched(_ space: PhoneSpace) -> Bool {
         space.name == "Home" && space.theme == "paper" && space.color == nil && space.icon == nil
-            && !items.contains { $0.space == space.id && ($0.section != .today) }
+            // A feed's folder isn't seen by the Macs, and moves along when the Space goes.
+            && !items.contains { $0.space == space.id && $0.section != .today && !isOfFeed($0) }
     }
+
+    /// A folder that fills itself, or what is in one.
+    nonisolated func isOfFeed(_ item: PhoneItem) -> Bool { item.feed != nil || self[item.parent]?.feed != nil }
 
     nonisolated static func unique(_ raw: String?, or fallback: String, taken: [String]) -> String {
         let cleaned = String(SharedSpaceText.cleaned(raw ?? "").prefix(maxName))
@@ -516,8 +523,10 @@ extension PhoneSidebar {
     /// Deleted on a Mac. The tabs that were open in it here go on in another Space of the same profile, or the first one. The last Space stays.
     nonisolated mutating func removeSpace(_ id: UUID) {
         guard spaces.count > 1, let space = space(id) else { return }
-        for item in items where item.space == id && item.section == .pinned && item.kind == .tab { removeItem(item.id) }
-        items.removeAll { $0.space == id && $0.section == .pinned }
+        for item in items where item.space == id && item.section == .pinned && item.kind == .tab && !isOfFeed(item) { removeItem(item.id) }
+        // A feed is only on this phone: it goes on in the other Space.
+        let feeds = Set(items.filter(isOfFeed).map(\.id))
+        items.removeAll { $0.space == id && $0.section == .pinned && !feeds.contains($0.id) }
         spaces.removeAll { $0.id == id }
         let heir = spaces.first { $0.profile == space.profile } ?? spaces[0]
         for index in items.indices where items[index].space == id { items[index].space = heir.id }

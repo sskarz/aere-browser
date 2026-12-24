@@ -9,7 +9,7 @@
 import Foundation
 
 public nonisolated struct PhoneFeed: Codable, Equatable, Sendable {
-    /// `https:`, `http:`, or a repository as the Mac writes it (`GitHubSource.storedAddress`).
+    /// `https:`, or a repository as the Mac writes it (`GitHubSource.storedAddress`).
     public internal(set) var address: URL
     var etag: String?
     var lastModified: String?
@@ -28,12 +28,33 @@ public nonisolated struct PhoneFeed: Codable, Equatable, Sendable {
         var date: Date?
         /// Not opened yet.
         public internal(set) var isNew = true
+
+        init(key: String, date: Date? = nil, isNew: Bool = true) { (self.key, self.date, self.isNew) = (key, date, isNew) }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            key = try box.decode(String.self, forKey: .key)
+            date = try? box.decodeIfPresent(Date.self, forKey: .date)
+            isNew = (try? box.decode(Bool.self, forKey: .isNew)) ?? false
+        }
     }
 
     static let maxTabs = LiveFeedLimits.maxItemsKept, maxGone = 200
     static let interval: TimeInterval = 30 * 60
 
     init(address: URL) { self.address = address }
+
+    /// A newer or older version may have kept more or less: only the address has to be there.
+    public init(from decoder: any Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        address = try box.decode(URL.self, forKey: .address)
+        etag = try? box.decodeIfPresent(String.self, forKey: .etag)
+        lastModified = try? box.decodeIfPresent(String.self, forKey: .lastModified)
+        readAt = try? box.decodeIfPresent(Date.self, forKey: .readAt)
+        trouble = try? box.decodeIfPresent(String.self, forKey: .trouble)
+        isNamed = (try? box.decode(Bool.self, forKey: .isNamed)) ?? true
+        gone = (try? box.decode([String].self, forKey: .gone)) ?? []
+    }
 
     mutating func leave(out entry: Entry) {
         gone.removeAll { $0 == entry.key }

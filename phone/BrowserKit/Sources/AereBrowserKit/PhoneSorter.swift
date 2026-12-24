@@ -2,8 +2,8 @@
 //  PhoneSorter.swift
 //  AereBrowserKit
 //
-//  (iPhone browser) Asks Apple's on-device model which tabs belong together, with the Mac's own prompts and checks (Tidy Tabs). Only titles
-//  and hosts are read, and nothing leaves the phone.
+//  (iPhone browser) Asks Apple's on-device model which tabs belong together, with the Mac's own prompts and checks (Tidy Tabs). Only titles,
+//  hosts and the names of their folders are read, and nothing leaves the phone.
 //
 
 #if !os(Linux)
@@ -21,7 +21,7 @@ public enum PhoneSorter {
     /// This iPhone has the model, or can get it. Else sorting isn't offered.
     public static var isOffered: Bool { AppleFoundationEngine.map(SystemLanguageModel.default.availability) != .unavailable(.deviceNotEligible) }
 
-    static let mostTabs = 400
+    public static let mostTabs = 400
 
     /// `tabs`: `PhoneSidebar.sortable`. `folder`: the name of the folder a tab is in, a hint for the model.
     public static func sort(_ tabs: [PhoneItem], folder: (PhoneItem) -> String?) async -> Answer {
@@ -85,7 +85,7 @@ nonisolated enum AIPowerRestriction: Sendable, Hashable {
     var code: String { "none" }
 }
 
-/// Where a feed may send Aere on to: never to a page without protection, or to something on this phone.
+/// Where a feed may send Aere on to: never without protection.
 nonisolated enum ChromeWebStore {
     static func isAllowedRedirect(to url: URL, from original: URL?) -> Bool { url.scheme?.lowercased() == "https" && url.host() != nil }
 }

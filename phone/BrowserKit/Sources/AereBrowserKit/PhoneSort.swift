@@ -38,9 +38,10 @@ extension PhoneSidebar {
 
     /// The groups' folders first, in their order, then the rest as it was. A folder with the name of a group is used again, one that is left
     /// without tabs goes. They stay closed, except the one with the tab on screen: a short list is what sorting is for. Nil: nothing to do.
-    public mutating func sort(_ groups: [PhoneSort.Group], in space: UUID) -> PhoneSort? {
+    /// `asked`: the tabs the model was asked about, any other stays where it is.
+    public mutating func sort(_ groups: [PhoneSort.Group], of asked: [UUID], in space: UUID) -> PhoneSort? {
         let before = allOfToday(in: space), shown = self.space(space)?.selected
-        var free = Set(sortable(in: space).map(\.id))
+        var free = Set(sortable(in: space).map(\.id)).intersection(asked)
         let sorted = free
         let groups = groups.compactMap { group in
             let tabs = group.tabs.filter { free.contains($0) }
@@ -69,7 +70,7 @@ extension PhoneSidebar {
             for id in group.tabs + stays { put(id, in: folder.id) }
         }
         // Left out by the model, from a folder that is used again.
-        for item in before where item.parent != nil && item.parent.map({ known[$0] == nil }) == true { put(item.id, in: nil) }
+        for item in before where item.parent.map({ known[$0] == nil }) == true { put(item.id, in: nil) }
         for item in today(in: space, folder: nil) where known[item.id] != nil {
             guard item.kind == .folder else { put(item.id, in: nil); continue }
             // The model left these out: they stand where their folder was.
@@ -86,10 +87,11 @@ extension PhoneSidebar {
     @discardableResult
     public mutating func unsort(_ sort: PhoneSort) -> Bool {
         guard places(in: sort.space) == sort.after else { return false }
-        // Where they are goes back, not what they show.
+        // Where they are goes back, not what they show or are called.
         replaceToday(of: sort.space, with: sort.before.map { old in
-            guard var item = self[old.id], item.kind == .tab else { return old }
+            guard var item = self[old.id] else { return old }
             item.parent = old.parent
+            item.isExpanded = old.isExpanded
             return item
         })
         return true

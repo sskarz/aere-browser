@@ -79,7 +79,32 @@ struct TodayFolderTests {
         #expect(sidebar[folder]?.isExpanded == true)
     }
 
+    @Test func ungroupingPutsTheTabsWhereTheFolderWas() {
+        var (sidebar, ids) = filled(5)
+        let folder = sidebar.moveToNewFolder(ids[2], "F")!
+        sidebar.move(ids[0], to: folder)
+        sidebar.move(ids[1], to: folder)
+        sidebar.delete(folder)
+        #expect(shown(sidebar) == ["0", "1", "2", "3", "4"])
+    }
+
+    @Test func theTabShownNextIsSeenInItsFolder() {
+        var (sidebar, ids) = filled(3)
+        let folder = sidebar.moveToNewFolder(ids[1])!
+        sidebar.expand(folder, false)
+        sidebar.show(ids[0])
+        sidebar.close(ids[0])
+        #expect(sidebar.selected?.id == ids[1] && sidebar[folder]?.isExpanded == true)
+    }
+
     // MARK: Sorting
+
+    @Test func tabsTheModelWasNotAskedAboutStay() {
+        var (sidebar, ids) = filled(4)
+        let folder = sidebar.moveToNewFolder(ids[3], "F")!
+        let made = sidebar.sort([.init(name: "A", tabs: ids)], of: Array(ids[0...1]), in: sidebar.current)
+        #expect(made?.tabs == 2 && sidebar[ids[3]]?.parent == folder && sidebar[ids[2]]?.parent == nil)
+    }
 
     @Test func sortingMakesFoldersAndUndoPutsEverythingBack() throws {
         var (sidebar, ids) = filled(6)
@@ -89,7 +114,7 @@ struct TodayFolderTests {
         sidebar.show(ids[3])
         #expect(!sidebar.sortable(in: sidebar.current).contains { $0.id == blank })
         let before = shown(sidebar), items = sidebar.items
-        let made = sidebar.sort([.init(name: "Food", tabs: [ids[3], ids[1]]), .init(name: "Trip", tabs: [ids[4], ids[2], ids[1], UUID()]), .init(name: "Alone", tabs: [ids[5]])], in: sidebar.current)
+        let made = sidebar.sort([.init(name: "Food", tabs: [ids[3], ids[1]]), .init(name: "Trip", tabs: [ids[4], ids[2], ids[1], UUID()]), .init(name: "Alone", tabs: [ids[5]])], of: sidebar.items.map(\.id), in: sidebar.current)
         let sort = try #require(made)
         #expect(shown(sidebar) == [#"Food["3", "1"]"#, #"trip["4", "2"]"#, "0", "New Tab", "5"])
         #expect(sidebar.today(in: sidebar.current).count == 7)
@@ -98,19 +123,20 @@ struct TodayFolderTests {
         #expect(folders.map(\.isExpanded) == [true, false] && folders[1].id == trip)
         #expect(sidebar.selected?.id == ids[3])
         sidebar.moved(ids[1], to: url("https://1.example/later"), title: "Later")
+        sidebar.rename(trip, to: "Mine")
         let done = sidebar.unsort(sort)
         #expect(done)
-        #expect(shown(sidebar) == before.map { $0 == "1" ? "Later" : $0 })
+        #expect(shown(sidebar) == before.map { $0 == "1" ? "Later" : $0.replacingOccurrences(of: "trip", with: "Mine") })
         #expect(sidebar.items.map(\.id) == items.map(\.id))
     }
 
     @Test func nothingIsUndoneAfterSomethingMoved() throws {
         var (sidebar, ids) = filled(4)
-        let made = sidebar.sort([.init(name: "A", tabs: [ids[0], ids[1]])], in: sidebar.current)
+        let made = sidebar.sort([.init(name: "A", tabs: [ids[0], ids[1]])], of: sidebar.items.map(\.id), in: sidebar.current)
         let sort = try #require(made)
         sidebar.close(ids[3])
         let now = sidebar
-        let undone = sidebar.unsort(sort), none = sidebar.sort([], in: sidebar.current), one = sidebar.sort([.init(name: "B", tabs: [ids[2], ids[2]])], in: sidebar.current)
+        let undone = sidebar.unsort(sort), none = sidebar.sort([], of: sidebar.items.map(\.id), in: sidebar.current), one = sidebar.sort([.init(name: "B", tabs: [ids[2], ids[2]])], of: sidebar.items.map(\.id), in: sidebar.current)
         #expect(!undone && none == nil && one == nil)
         #expect(sidebar == now)
     }
@@ -122,7 +148,7 @@ struct TodayFolderTests {
         sidebar.pin(ids[2])
         let theirs = sidebar.open(url("https://z.example/"), in: other)
         sidebar.go(to: home)
-        let made = sidebar.sort([.init(name: "A", tabs: [ids[0], ids[1], theirs, ids[2]])], in: home)
+        let made = sidebar.sort([.init(name: "A", tabs: [ids[0], ids[1], theirs, ids[2]])], of: sidebar.items.map(\.id), in: home)
         #expect(made != nil)
         #expect(sidebar.today(in: other).map(\.id) == [theirs] && sidebar.pinned(in: home).map(\.id) == [ids[2]])
         #expect(Set(sidebar.items.map(\.id)).count == sidebar.items.count)
@@ -207,6 +233,24 @@ struct FeedTests {
         #expect(!sidebar.folders(for: sidebar[tab]!).contains { $0.id == folder })
     }
 
+    @Test func aFeedThatCannotBeReadIsStillKeptFromTheMacs() throws {
+        let (sidebar, folder) = try filled(["b", "a"])
+        let text = String(decoding: try JSONEncoder().encode(sidebar), as: UTF8.self)
+        let broken = try JSONDecoder().decode(PhoneSidebar.self, from: Data(text.replacingOccurrences(of: "\"address\"", with: "\"place\"").utf8))
+        #expect(broken[folder]?.feed != nil && broken.syncEntities().allSatisfy { $0.kind != .item })
+        let other = try JSONDecoder().decode(PhoneSidebar.self, from: Data(text.replacingOccurrences(of: "\"isNamed\"", with: "\"named\"").utf8))
+        #expect(other[folder]?.feed?.address == sidebar[folder]?.feed?.address && other[folder]?.feed?.etag == "1")
+    }
+
+    @Test func itsSpaceGoesAndTheFeedStays() throws {
+        var (sidebar, folder) = try filled(["b", "a"])
+        let home = sidebar.space, other = UUID()
+        #expect(sidebar.isUntouched(home), "the Macs don't get an empty Space because of it")
+        sidebar.putSpace(PhoneSpace(id: other, name: "Work", profile: home.profile))
+        sidebar.removeSpace(home.id)
+        #expect(sidebar.current == other && titles(sidebar, folder) == ["b", "a"] && sidebar.newCount(in: folder) == 2)
+    }
+
     @Test func deletingTheFolderTakesItsTabsAndLeavesOthers() throws {
         var (sidebar, folder) = try filled(["b", "a"])
         sidebar.show(try tab(sidebar, "a"))
@@ -235,7 +279,8 @@ struct FeedTests {
         #expect(asked.isEmpty)
         #expect(await feeds.add("news.example/feed", in: browser.sidebar.current) == nil)
         let folder = try #require(browser.sidebar.items.first)
-        #expect(folder.feed?.address == url("https://news.example/feed") || folder.feed?.address == url("http://news.example/feed"))
+        #expect(folder.feed?.address == url("https://news.example/feed"))
+        #expect(PhoneFeeds.address("http://news.example/feed") == url("https://news.example/feed"))
         await feeds.read(folder.id)
         #expect(asked == [nil, "tag1"] && browser.sidebar.items.map(\.shownTitle) == ["The Feed", "2"])
         #expect(await feeds.add("news.example/broken", in: browser.sidebar.current) == "No")
