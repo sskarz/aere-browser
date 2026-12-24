@@ -37,7 +37,7 @@ struct CardView: View {
                 if let thread { Button("Open Thread") { app.path.append(.chat(mac: link.id, project: project, thread)) }.buttonStyle(.inkSmall) }
             }
             .padding(15)
-            .paperCard(.line)
+            .paperCard()
         case .permission(let thread, let title, let tool, let answer): waiting(thread, title, tool, answer)
         case .question(let thread, let title, let question, let answer): waiting(thread, title, question.text, answer)
         case .plan(let steps): plan(steps)
@@ -51,7 +51,7 @@ struct CardView: View {
             }
             .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .paperCard(.line)
+            .paperCard()
         case .other: NoticeView(text: words)
         }
     }
@@ -60,7 +60,7 @@ struct CardView: View {
         if let answer {
             NoticeView(text: "\(title): \(what)\n\(answer)")
         } else {
-            NeedCard(caption: "Needs you", title: title, line: what) { app.path.append(.ask(mac: link.id, project: project, thread)) }
+            NeedCard(title: title, line: what) { app.path.append(.ask(mac: link.id, project: project, thread)) }
         }
     }
 
@@ -97,25 +97,29 @@ struct CardView: View {
 
 /// Something waits for the person; a press shows all of it.
 struct NeedCard: View {
-    let caption: String
     let title: String
     let line: String
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(caption).font(.small).foregroundStyle(Color.signal)
-                Text(title).font(.headline)
-                if !line.isEmpty { Text(line).font(.subheadline).soft().lineLimit(3) }
+            HStack(spacing: 12) {
+                NeedDot()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).fontWeight(.semibold)
+                    if !line.isEmpty { Text(line).font(.subheadline).soft().lineLimit(3) }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote.bold()).soft()
             }
-            .multilineTextAlignment(.leading)
-            .padding(15)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
             .paperCard()
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Shows exactly what it asks")
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Needs you. Shows exactly what it asks")
     }
 }

@@ -1,6 +1,15 @@
 {
-  "originHash" : "10dbbc446ff7103c1be1adf3a3df8bb69505080be6ebd8244bae07710f18614e",
+  "originHash" : "a7369b468663bd930189c8e7deccf563db99621907abf3a9792e5ecb65cfea38",
   "pins" : [
+    {
+      "identity" : "punycodeswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gumob/PunycodeSwift.git",
+      "state" : {
+        "revision" : "30a462bdb4398ea835a3585472229e0d74b36ba5",
+        "version" : "3.0.0"
+      }
+    },
     {
       "identity" : "swift-asn1",
       "kind" : "remoteSourceControl",
@@ -62,6 +71,15 @@
       "state" : {
         "revision" : "5a9a588ad2b5cb6d563e97ba5640b0ef817eb911",
         "version" : "1.28.1"
+      }
+    },
+    {
+      "identity" : "swift-psl",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ameshkov/swift-psl",
+      "state" : {
+        "revision" : "2f179d038a851caa2bcfdaf727981817ff720a12",
+        "version" : "1.1.225"
       }
     },
     {

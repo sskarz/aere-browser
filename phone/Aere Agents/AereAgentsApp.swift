@@ -3,7 +3,8 @@
 //  Aere Agents
 //
 //  (iPhone, 2026-12-23) Reading, writing to and answering the agents that work in Aere on the person's Macs
-//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens.
+//  (docs/features/iphone-app.md). Everything it knows of a Mac is in phone/Kit; here are only the screens. They stand in for the
+//  browser (Browser/, docs/features/iphone-browser.md) while the person is with the agents.
 //
 
 import AereAgentKit
@@ -18,8 +19,10 @@ struct AereAgentsApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            BrowserRoot { RootView() }
                 .environment(app)
+                // An alert goes when its question was answered, here or anywhere else.
+                .onChange(of: app.macs.links.map { $0.isFresh ? $0.needs.map(\.thread.question) : nil }) { Task { await Alerts.shared.tidy() } }
                 .fontDesign(.rounded)
                 .tint(.signal)
         }
@@ -35,17 +38,39 @@ struct AereAgentsApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack(path: $app.path) {
-            HomeScreen()
-                .navigationDestination(for: Page.self) { page in
-                    if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
+        // Beside the page only where there is something to pick: the first pages of all explain the app.
+        let hasList = width == .regular && !app.shown.links.isEmpty
+        let swipeBack = SwipeBack(isOn: app.path.count > (hasList ? 1 : 0)).accessibilityHidden(true)
+        Panes(showsSide: hasList) {
+            HomeScreen().environment(\.isInList, true).overlay(alignment: .trailing) { Rectangle().fill(Color.line).frame(width: 1).ignoresSafeArea() }
+        } main: {
+            NavigationStack(path: $app.path) {
+                Group {
+                    if hasList { GoneView(text: "Pick a project to read and write to its agents.").environment(\.hidesBack, true) } else { HomeScreen() }
                 }
+                .withoutSideBar()
+                // Beside its list the first page picked has nothing behind it.
+                .background { swipeBack }
+                .navigationDestination(for: Page.self) { page in
+                    Group {
+                        if let link = app.shown[page.mac] { PageView(link: link, page: page) } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
+                    }
+                    // What was written for one project never ends up in another.
+                    .id(page)
+                    // Back would lead to the empty page: what was picked is beside it.
+                    .environment(\.hidesBack, hasList && app.path.first == page)
+                    .withoutSideBar()
+                    // Here too: opened from an alert, the first page is never on screen.
+                    .background { swipeBack }
+                }
+            }
         }
-        // An alert goes when its question was answered, here or anywhere else.
-        .onChange(of: app.macs.links.map { $0.isFresh ? $0.needs.map(\.thread.question) : nil }) { Task { await Alerts.shared.tidy() } }
+        // Seen in the bend of a half open phone.
+        .background(Color.paper.ignoresSafeArea())
         .sheet(item: $app.sheet) { sheet in
             Group {
                 switch sheet {
