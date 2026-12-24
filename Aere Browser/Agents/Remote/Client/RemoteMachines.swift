@@ -252,14 +252,15 @@ final class RemoteMachines {
         RemoteGuests.shared.resetForTests()
         endAll()
         links = [:]
-        loaded = nil
         successors = [:]
         lastNetwork = nil
         RemotePairing.shared.resetForTests()
         RemoteNearbyFinder.shared.resetForTests()
         RemoteDirectCenter.shared.resetForTests()
         Self.pipeOverride = nil
+        // Last: what ended above may have looked at the list, and it is read from the settings then.
         defaults.removeObject(forKey: Self.listKey)
+        loaded = nil
         follow()
     }
 }
