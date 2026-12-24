@@ -611,7 +611,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.
   - After 6 messages between threads with nothing from the person, threads may not message again until the person
-    writes. The coordinator itself isn't stopped.
+    writes. The coordinator itself isn't stopped. (2026-12-24) Two projects' coordinators are: after 6 messages between
+    them, both ways together ([project-to-project.md](project-to-project.md)).
   - A message to a busy thread waits until its turn ends (at most 5 wait).
   - Every attempt counts, including one to a thread that was asleep. If it can't be delivered (or the woken
     thread's agent can't start), that thread goes back to sleep; a message that didn't get through may be sent again.

@@ -9,7 +9,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | What | When it is in the prompt | Size (estimated) | Cache-safe because |
 |---|---|---|---|
 | Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
-| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,350, thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
+| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,600 (2026-12-18: `resolve_thread`; 2026-12-24: `message_thread`'s `project`), thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 290 (2026-12-17: + one sentence asking for `view /memories`) | fixed per connection (sent once at `initialize`) |
 | Codex project chat's role note (`ProjectMCPTools.coordinatorNote` / `threadNote`) | every request of a Codex project chat, as its developer instructions, before the person's own | ≤ 320 characters (≈ 90 tokens) | fixed per chat role; set when the thread starts or reopens |

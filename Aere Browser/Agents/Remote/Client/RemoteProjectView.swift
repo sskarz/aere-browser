@@ -203,6 +203,11 @@ final class RemoteProjectView: FlippedDrawnView {
         if let id {
             // The coordinator's own chat is here already.
             guard link?.project(next.project)?.coordinator?.id != id else { return }
+            // (2026-12-24) "Asked <project>: …": another project's coordinator, on a page of its own.
+            if let other = link?.shownProjects.first(where: { $0.coordinator?.id == id }) {
+                onNotice?("That went to \u{201C}\(other.name)\u{201D}. Open that project to read it.")
+                return
+            }
             guard link?.project(next.project)?.threads.contains(where: { $0.id == id }) == true else {
                 onNotice?("That thread isn\u{2019}t on \(link?.name ?? "that Mac") any more.")
                 return

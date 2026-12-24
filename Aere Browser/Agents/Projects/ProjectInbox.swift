@@ -389,6 +389,10 @@ enum ProjectInbox {
         scheduleDelivery(project, after: .seconds(1))
     }
 
+    /// (2026-12-24) Another project's coordinator wrote to this one's: what its threads do about it must reach it even when
+    /// the person hasn't written here for long. No endless loop: those messages are limited themselves (`ProjectMessageGuard`).
+    static func otherProjectWrote(in project: UUID) { notesSincePerson[project] = 0 }
+
     // MARK: Away mode
 
     /// Tests pretend Aere is in front (true) or not.
