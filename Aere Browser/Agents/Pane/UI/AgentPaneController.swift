@@ -2447,6 +2447,7 @@ final class AgentPaneController {
             card.agentButton.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             card.agentButton.setAccessibilityValue(chat.choice.kind.rawValue)
             card.agentButton.setAccessibilityLabel("Agent: \(chat.choice.displayName)")
+            card.agentButton.toolTip = chat.choice.displayName
         } else {
             card.agentButton.isHidden = true
         }
@@ -2482,6 +2483,8 @@ final class AgentPaneController {
             // Claude Code's fast mode, are in the same menu), so it never reads "Think: default · Fast mode: Off".
             let shown = others.first { $0.category == "thought_level" } ?? others[0]
             card.optionsButton.title = Self.optionSummary(shown)
+            card.optionsButton.shortTitle = Self.shortOption(shown)
+            card.optionsButton.toolTip = card.optionsButton.title
             card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
             card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
         }
@@ -2504,6 +2507,13 @@ final class AgentPaneController {
         case "mode": return shortName(option.currentName)
         default: return "\(shortName(option.name)): \(shortName(option.currentName))"
         }
+    }
+
+    /// The thinking level alone, where the bar is narrow: "High"; "Thinking" for the agent's own default.
+    static func shortOption(_ option: AgentChatConfigOption) -> String? {
+        guard option.category == "thought_level", !option.isBoolean else { return nil }
+        let level = shortName(option.currentName)
+        return level.lowercased() == "default" ? "Thinking" : level.prefix(1).uppercased() + level.dropFirst()
     }
 
     // MARK: Inkwell (the usage meter)

@@ -103,8 +103,8 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         // Something after it sits one gap under the line, with no hole where the second card was.
         entries += [reported("t1", "A long report"), told("t1"), said("Good.")]
         transcript.apply(entries, changed: [3, 4, 5])
-        XCTAssertEqual(transcript.rows[3].frame.minY, rows[1].frame.maxY + AgentPaneTranscriptView.rowGap)
-        XCTAssertEqual(transcript.rows[5].frame.minY, transcript.rows[3].frame.maxY + AgentPaneTranscriptView.rowGap)
+        XCTAssertEqual(transcript.rows[3].frame.minY, rows[1].frame.maxY + 4)
+        XCTAssertEqual(transcript.rows[5].frame.minY, transcript.rows[3].frame.maxY + 8)
         XCTAssertEqual(arrived, [["t2"], ["t1"]])
         XCTAssertTrue(transcript.cardRows.isEmpty)
         // Each name opens its own thread.
@@ -115,7 +115,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertTrue(transcript.noteRows[1].links[0].toolTip?.contains("A long report") ?? false)
     }
 
-    // MARK: On a project's page (2026-12-22, roomier project page)
+    // MARK: How a chat is spaced (a project's page 2026-12-22, every chat 2026-12-23)
 
     private func page(_ entries: [AgentPaneEntry], width: CGFloat = 1_200, kind: AgentPaneStyle.Kind = .page) -> AgentPaneTranscriptView {
         let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: width, height: 900))
@@ -140,6 +140,11 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual((rows[4] as? AgentPaneNoticeRow)?.isUnderMessage, true)
         let inPanel = page([person("Go"), said("Good.")], width: 440, kind: .panel).rows
         XCTAssertEqual(inPanel[1].frame.minY - inPanel[0].frame.maxY, 30)
+        let beside = page([person("Go"), worked(2), said("Good."), person("Next")], width: 380, kind: .side).rows
+        XCTAssertEqual(beside[0].frame.minY, 20)
+        XCTAssertEqual(beside[1].frame.minY - beside[0].frame.maxY, 28, "beside a web page the same, a little closer")
+        XCTAssertEqual(beside[2].frame.minY - beside[1].frame.maxY, 8)
+        XCTAssertEqual(beside[3].frame.minY - beside[2].frame.maxY, 28)
     }
 
     func testStepsNextToANoteOpenFromItsLine() throws {
@@ -181,8 +186,8 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         let rows = page([person("Go"), said(long)], width: 1_400).rows
         XCTAssertGreaterThan(rows[1].frame.width, 1_000, "the row is the column")
         XCTAssertLessThanOrEqual(rows[1].subviews.map(\.frame.width).max() ?? 0, 760)
-        XCTAssertEqual(AgentPaneStyle.compact.bodySize, 13.5, "beside a page the chat stays small")
-        XCTAssertEqual(AgentPaneStyle.compact.gap(from: .person, to: .answer), AgentPaneTranscriptView.rowGap)
+        XCTAssertEqual(AgentPaneStyle(kind: .page).bodySize, 15)
+        XCTAssertEqual(AgentPaneStyle.side.bodySize, 14, "a little smaller beside a web page")
     }
 
     func testAPageNamesThreadsWithoutTheirIds() {
@@ -205,16 +210,17 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 900, height: 900))
         transcript.reload([person("Go"), worked(1), reported("t1"), said("Good.")])
         let rows = transcript.rows
-        XCTAssertEqual(rows[1].frame.height, AgentPaneActivityRow.headerHeight)
+        let beside = rows.map(\.frame)
+        XCTAssertEqual(rows[1].frame.height, 0, "the note's line opens the steps")
         transcript.style = AgentPaneStyle(kind: .page, tint: nil)
         transcript.layoutSubtreeIfNeeded()
         XCTAssertTrue(zip(rows, transcript.rows).allSatisfy { $0 === $1 }, "the same rows")
         XCTAssertEqual(rows[1].frame.height, 0)
-        transcript.style = .compact
+        XCTAssertEqual(rows[0].frame.minY, 36)
+        XCTAssertGreaterThan(rows[3].frame.height, beside[3].height, "larger text")
+        transcript.style = .side
         transcript.layoutSubtreeIfNeeded()
-        XCTAssertEqual(rows[1].frame.height, AgentPaneActivityRow.headerHeight)
-        XCTAssertEqual(rows[2].frame.minY, rows[1].frame.maxY + AgentPaneTranscriptView.rowGap)
-        XCTAssertTrue(transcript.noteRows.first?.stepsButton.isHidden ?? false)
+        XCTAssertEqual(rows.map(\.frame), beside, "and back")
     }
 
     func testAThreadSaysWhenItReported() {

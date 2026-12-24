@@ -401,7 +401,7 @@ nonisolated enum AgentPaneMarkdownParser {
 
 @MainActor
 enum AgentPaneMarkdownStyle {
-    static var bodyFont: NSFont { AgentPaneStyle.compact.bodyFont }
+    static var bodyFont: NSFont { AgentPaneStyle.side.bodyFont }
 
     static func paragraphStyle(_ look: AgentPaneStyle, spacing: CGFloat? = nil, head: CGFloat = 0, first: CGFloat? = nil,
                                tab: CGFloat? = nil) -> NSParagraphStyle {
@@ -417,7 +417,7 @@ enum AgentPaneMarkdownStyle {
 
     /// Bold, italic, `code`, ~~strike~~ and [links](https://…) of one block's text.
     static func inline(_ text: String, font: NSFont, color: AereTheme.Swatch = .ink,
-                       style: AgentPaneStyle = .compact) -> NSMutableAttributedString {
+                       style: AgentPaneStyle = .side) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false,
                                                               interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -448,7 +448,7 @@ enum AgentPaneMarkdownStyle {
             if let url = run.link, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
                 attributes[.link] = url
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
-                attributes[.underlineColor] = style.linkUnderline
+                attributes[.underlineColor] = AereTheme.Swatch.inkFaint.nsColor
                 attributes[.toolTip] = url.absoluteString
             } else if let url = run.link, let thread = AereInlineRefs.threadID(inLink: url) {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
@@ -495,7 +495,7 @@ enum AgentPaneMarkdownStyle {
     /// What `text(_:)` puts down for `block` alone, without the line break it adds before it when text came first; nil
     /// when it puts down nothing at all, not even that break (a code block, table, rule or an empty list). Joining the
     /// pieces with "\n" the way `text(_:)` does gives exactly `text(blocks)` (`AgentPaneTextBlockView.show(blocks:)`).
-    static func piece(_ block: AgentPaneMarkdownBlock, style: AgentPaneStyle = .compact) -> NSAttributedString? {
+    static func piece(_ block: AgentPaneMarkdownBlock, style: AgentPaneStyle = .side) -> NSAttributedString? {
         switch block {
         case .code, .table, .rule: return nil
         case .list(let items) where items.isEmpty: return nil
@@ -504,7 +504,7 @@ enum AgentPaneMarkdownStyle {
     }
 
     /// Consecutive text blocks as one attributed string (one text view: selection runs across them).
-    static func text(_ blocks: [AgentPaneMarkdownBlock], style: AgentPaneStyle = .compact) -> NSAttributedString {
+    static func text(_ blocks: [AgentPaneMarkdownBlock], style: AgentPaneStyle = .side) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let bodySize = style.bodySize
         let bodyFont = style.bodyFont
@@ -547,7 +547,7 @@ enum AgentPaneMarkdownStyle {
                     if let checked = item.checked { marker = checked ? "☑" : "☐" }
                     else if let number = item.number { marker = number }
                     else { marker = item.depth == 0 ? "•" : "◦" }
-                    let markerWidth: CGFloat = (item.number != nil ? 22 : 16) + (style.isRoomy ? 4 : 0)
+                    let markerWidth: CGFloat = item.number != nil ? 26 : 20
                     let line = NSMutableAttributedString(string: marker + "\t", attributes: [
                         .font: item.number != nil ? AereTheme.nsBodyFont(size: bodySize, weight: .semibold) : bodyFont,
                         .foregroundColor: AereTheme.Swatch.ink.nsColor,
@@ -608,7 +608,7 @@ enum AgentPaneSyntax {
         return start
     }
 
-    static func highlight(_ code: String, language: String, font: NSFont = AgentPaneStyle.compact.codeFont) -> NSAttributedString {
+    static func highlight(_ code: String, language: String, font: NSFont = AgentPaneStyle.side.codeFont) -> NSAttributedString {
         let out = NSMutableAttributedString(string: code, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.ink.nsColor])
         // Very long blocks keep plain ink (colouring is a nicety, never a stall).
         guard code.utf16.count <= maxColouredLength else { return out }
@@ -675,7 +675,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     /// (2026-12-16) While the answer streams, GitHub isn't asked about the PRs in it (a number may still be growing).
     var isStreaming = false
     /// How the blocks are drawn (set before `show(blocks:)`).
-    var style = AgentPaneStyle.compact { didSet { linkTextAttributes?[.underlineColor] = style.linkUnderline } }
+    var style = AgentPaneStyle.side
 
     init() {
         let storage = NSTextStorage()
@@ -1018,7 +1018,7 @@ final class AgentPaneInnerScrollView: NSScrollView {
 /// A fenced code block: a hairline card, the language and a Copy button on top, the code below (no wrapping; it
 /// scrolls sideways), coloured lightly.
 final class AgentPaneCodeBlockView: FlippedDrawnView {
-    let languageLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .semibold), swatch: .inkSecondary,
+    let languageLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary,
                                                selectable: false)
     let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     private let scroll = AgentPaneInnerScrollView()
@@ -1027,15 +1027,16 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
     private var language = ""
     private var codeSize: NSSize = .zero
     /// The code's size (set before `show`).
-    var style = AgentPaneStyle.compact
-    static let headerHeight: CGFloat = 24
+    var style = AgentPaneStyle.side
+    static let headerHeight: CGFloat = 30
+    private static let pad: CGFloat = 14
     static let maxHeight: CGFloat = 360
 
     init(index: Int) {
         super.init(frame: .zero)
         copyButton.isBordered = false
-        copyButton.font = AereTheme.nsBodyFont(size: 10.5, weight: .bold)
-        copyButton.contentTintColor = AereTheme.Swatch.ink.nsColor
+        copyButton.font = AereTheme.nsBodyFont(size: 12, weight: .medium)
+        copyButton.contentTintColor = AereTheme.Swatch.inkSecondary.nsColor
         copyButton.target = self
         copyButton.action = #selector(copyPressed)
         copyButton.refusesFirstResponder = true
@@ -1085,14 +1086,14 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        min(Self.maxHeight, Self.headerHeight + codeSize.height + 18)
+        min(Self.maxHeight, Self.headerHeight + codeSize.height + 16)
     }
 
     override func layout() {
         super.layout()
-        languageLabel.frame = NSRect(x: 10, y: 5, width: bounds.width - 70, height: 14)
-        copyButton.frame = NSRect(x: bounds.width - 54, y: 2, width: 46, height: 20)
-        let body = NSRect(x: 10, y: Self.headerHeight + 8, width: bounds.width - 20, height: bounds.height - Self.headerHeight - 14)
+        languageLabel.frame = NSRect(x: Self.pad - 2, y: 8, width: max(0, bounds.width - Self.pad - 70), height: 16)
+        copyButton.frame = NSRect(x: bounds.width - 62, y: 6, width: 54, height: 20)
+        let body = NSRect(x: Self.pad, y: Self.headerHeight + 2, width: bounds.width - 2 * Self.pad, height: bounds.height - Self.headerHeight - 10)
         scroll.frame = body
         codeView.frame = NSRect(x: 0, y: 0, width: max(body.width, codeSize.width), height: max(body.height, codeSize.height))
         needsDisplay = true
@@ -1115,15 +1116,7 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "pane.code.\(code.prefix(16))")
-        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: -1, dy: -1), seed: seed, dark: dark,
-                                     radius: 9, offset: 2.5, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.35, anchored: true)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1)
-        ctx.move(to: CGPoint(x: 6, y: Self.headerHeight))
-        ctx.addLine(to: CGPoint(x: bounds.width - 8, y: Self.headerHeight))
-        ctx.strokePath()
+        AgentPaneStyle.drawField(ctx, bounds, radius: 12, dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }
 
@@ -1144,7 +1137,7 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
     private var measuredWidth: CGFloat = -1
     static let cellPadding: CGFloat = 8
     /// The words' size (set before `show`).
-    var style = AgentPaneStyle.compact
+    var style = AgentPaneStyle.side
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1442,7 +1435,7 @@ final class AgentPaneMarkdownView: FlippedView {
         }
     }
     /// (2026-12-22) How the answer is drawn; a change draws it all again.
-    var style = AgentPaneStyle.compact {
+    var style = AgentPaneStyle.side {
         didSet {
             // (Only the person's bubbles wear the project's colour.)
             guard style.kind != oldValue.kind, !views.isEmpty else { return }

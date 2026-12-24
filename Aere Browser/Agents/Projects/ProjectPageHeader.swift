@@ -60,7 +60,6 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         nameButton.onPress = { [weak self] in guard let self else { return }; self.onMenu?(self.nameButton) }
         nameButton.onDoubleClick = { [weak self] in self?.beginRename() }
         needsYouPill.onPress = { [weak self] in self?.onNeedsYou?() }
-        usageButton.isQuiet = true
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         panelButton.target = self
         panelButton.action = #selector(panelPressed)

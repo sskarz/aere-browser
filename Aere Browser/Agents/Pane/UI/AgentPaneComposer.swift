@@ -251,9 +251,7 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
     var glyph: Glyph { didSet { needsDisplay = true } }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
-    static let side: CGFloat = 28
-    /// (2026-12-22) On a project's page: + is a plain plus with a soft face under the pointer, and the face fills the button.
-    var isRoomy = false { didSet { if isRoomy != oldValue { needsDisplay = true } } }
+    static let side: CGFloat = 32
 
     init(glyph: Glyph, identifier: String, label: String) {
         self.glyph = glyph
@@ -290,13 +288,12 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
         let lift: CGFloat = isHighlighted ? 1 : (isHovering && isEnabled ? -0.5 : 0)
-        let edge: CGFloat = isRoomy ? 1 : 2
-        let circle = bounds.insetBy(dx: edge, dy: edge).offsetBy(dx: lift, dy: lift)
+        let circle = bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: lift, dy: lift)
         let seed = AereTheme.seed(for: identifier?.rawValue ?? "round")
         ctx.saveGState()
         if !isEnabled { ctx.setAlpha(0.35) }
         switch glyph {
-        case .plus where isRoomy:
+        case .plus:
             if isHovering || isHighlighted {
                 ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
                 ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: dark))
@@ -362,20 +359,22 @@ final class AgentPaneRoundButton: ScribbleDrawnButton {
     }
 }
 
-/// A small pill that opens a menu: "Opus 4.5 ⌄", "Think: high ⌄".
+/// One of the box's choices, opens a menu: "Opus 4.5 ⌄", "Think: high ⌄". Plain words with a soft face under the pointer.
 final class AgentPanePillButton: ScribbleDrawnButton {
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
-    /// Drawn with a red loop while its menu is open.
+    /// Keeps its face while its menu is open.
     var isOpen = false { didSet { if isOpen != oldValue { needsDisplay = true } } }
     /// (Agents redesign PR 2) A logo before the label (the agent chip).
     var logo: AgentBrandLogo? { didSet { if logo != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
-    private var logoWidth: CGFloat { logo == nil ? 0 : 18 }
+    /// What it says when the bar has no room for all four choices on one line ("High" for "Think: high"). One with a logo
+    /// shows the logo alone. The whole words stay in the tooltip and for VoiceOver.
+    var shortTitle: String? { didSet { if shortTitle != oldValue { needsDisplay = true } } }
+    /// Set by the box, from the room it has.
+    fileprivate(set) var isShort = false { didSet { if isShort != oldValue { needsDisplay = true } } }
     /// "…" while a change is on its way to the agent.
     var isBusy = false { didSet { if isBusy != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
-    static let height: CGFloat = 24
-    /// (2026-12-22) On a project's page the pill is plain words with a soft face under the pointer, no outline.
-    var style = AgentPaneStyle.compact { didSet { if style.kind != oldValue.kind { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var style = AgentPaneStyle.side { didSet { if style.kind != oldValue.kind { invalidateIntrinsicContentSize(); needsDisplay = true } } }
 
     init(identifier: String, label: String) {
         super.init(frame: .zero)
@@ -392,27 +391,25 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override var mouseDownCanMoveWindow: Bool { false }
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
-    private var labelFont: NSFont {
-        switch style.kind {
-        case .compact: AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
-        case .page: AereTheme.nsBodyFont(size: 13.5, weight: .medium)
-        case .panel: AereTheme.nsBodyFont(size: 13, weight: .medium)
-        }
-    }
-    /// Roomy: from the edge to the words (or the logo), and between the parts.
-    private var side: CGFloat { style.kind == .panel ? 5 : 9 }
-    private var partGap: CGFloat { style.kind == .panel ? 4 : 6 }
+    /// From the edge to the words (or the logo), and between the parts.
+    private var side: CGFloat { style.kind == .page ? 9 : 5 }
+    private var partGap: CGFloat { style.kind == .page ? 6 : 4 }
     private static let chevronWidth: CGFloat = 8
     private static let logoSide: CGFloat = 16
-    private var shown: String { isBusy ? "\(title)…" : title }
 
-    override var intrinsicContentSize: NSSize {
-        let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)
-        if style.isRoomy {
-            return NSSize(width: 2 * side + (logo == nil ? 0 : Self.logoSide + partGap) + w + 1 + partGap + Self.chevronWidth, height: 32)
-        }
-        return NSSize(width: w + 30 + logoWidth, height: Self.height)
+    private func words(short: Bool) -> String {
+        let words = !short ? title : logo != nil ? "" : shortTitle ?? title
+        return isBusy ? "\(words)…" : words
     }
+
+    /// The width it wants, with all its words or `short`.
+    func width(short: Bool) -> CGFloat {
+        let shown = words(short: short)
+        let text = shown.isEmpty ? 0 : ceil((shown as NSString).size(withAttributes: [.font: style.pillFont]).width) + 1 + partGap
+        return 2 * side + (logo == nil ? 0 : Self.logoSide + partGap) + text + Self.chevronWidth
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: width(short: false), height: style.pillHeight) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -428,32 +425,27 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if style.isRoomy { return drawRoomy(ctx, dark: dark) }
-        let box = bounds.insetBy(dx: 1, dy: 1.5)
-        let seed = AereTheme.seed(for: identifier?.rawValue ?? "pill")
-        let shape = ScribblePen.roughRoundedRect(box, radius: box.height / 2, seed: seed, wobble: 0.4, outline: true).cgPath
         if isHovering || isOpen || isHighlighted {
-            ctx.addPath(CGPath(roundedRect: box, cornerWidth: box.height / 2, cornerHeight: box.height / 2, transform: nil))
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
+            ctx.setFillColor((isOpen ? AereTheme.Swatch.field : .hover).cgColor(dark: dark))
             ctx.fillPath()
         }
-        ctx.addPath(shape)
-        ctx.setStrokeColor((isOpen ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
-        ctx.setLineWidth(isOpen ? 1.6 : 1.2)
-        ctx.strokePath()
-        let color = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark)
-        // Cut with "…" before the chevron when the bar gives the pill less than its natural width.
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color, .paragraphStyle: style]
-        let size = (shown as NSString).size(withAttributes: attributes)
+        var x = side
         if let logo {
-            logo.draw(in: CGRect(x: 8, y: (bounds.height - 14) / 2, width: 14, height: 14), ctx: ctx, dark: dark)
+            logo.draw(in: CGRect(x: x, y: (bounds.height - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide), ctx: ctx, dark: dark)
+            x += Self.logoSide + partGap
         }
-        let textRect = NSRect(x: 10 + logoWidth, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30 - logoWidth),
-                              height: size.height)
-        (shown as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
-        drawChevron(ctx, at: CGPoint(x: bounds.width - 15, y: bounds.height / 2 - 1.5), dark: dark)
+        let shown = words(short: isShort)
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: style.pillFont, .foregroundColor: (isEnabled ? AereTheme.Swatch.ink : .inkFaint).resolved(dark: dark), .paragraphStyle: cut,
+        ]
+        let size = (shown as NSString).size(withAttributes: attributes)
+        let right = bounds.width - side - Self.chevronWidth
+        (shown as NSString).draw(with: NSRect(x: x, y: (bounds.height - size.height) / 2, width: max(0, right - partGap - x), height: size.height),
+                                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        drawChevron(ctx, at: CGPoint(x: right, y: bounds.height / 2 - 1.5), dark: dark)
     }
 
     /// `point`: the chevron's left end.
@@ -467,38 +459,15 @@ final class AgentPanePillButton: ScribbleDrawnButton {
         ctx.setLineJoin(.round)
         ctx.strokePath()
     }
-
-    private func drawRoomy(_ ctx: CGContext, dark: Bool) {
-        if isHovering || isOpen || isHighlighted {
-            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
-            ctx.setFillColor((isOpen ? AereTheme.Swatch.field : .hover).cgColor(dark: dark))
-            ctx.fillPath()
-        }
-        var x = side
-        if let logo {
-            logo.draw(in: CGRect(x: x, y: (bounds.height - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide), ctx: ctx, dark: dark)
-            x += Self.logoSide + partGap
-        }
-        let cut = NSMutableParagraphStyle()
-        cut.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: labelFont, .foregroundColor: (isEnabled ? AereTheme.Swatch.ink : .inkFaint).resolved(dark: dark), .paragraphStyle: cut,
-        ]
-        let size = (shown as NSString).size(withAttributes: attributes)
-        let right = bounds.width - side - Self.chevronWidth
-        (shown as NSString).draw(with: NSRect(x: x, y: (bounds.height - size.height) / 2, width: max(0, right - partGap - x), height: size.height),
-                                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
-        drawChevron(ctx, at: CGPoint(x: right, y: bounds.height / 2 - 1.5), dark: dark)
-    }
 }
 
 /// A context token in the composer ("This tab ×"): what goes with the next message. × turns it off.
 final class AgentPaneTokenView: FlippedDrawnView {
     let kind: AgentPaneChipKind
     let removeButton = NSButton(title: "", target: nil, action: nil)
-    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11, weight: .semibold), selectable: false)
+    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), selectable: false)
     var onRemove: ((AgentPaneChipKind) -> Void)?
-    static let height: CGFloat = 22
+    static let height: CGFloat = 24
 
     init(kind: AgentPaneChipKind) {
         self.kind = kind
@@ -533,23 +502,16 @@ final class AgentPaneTokenView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        text.frame = NSRect(x: 22, y: 3, width: max(0, bounds.width - 40), height: 16)
-        removeButton.frame = NSRect(x: bounds.width - 18, y: 3, width: 14, height: 16)
+        text.frame = NSRect(x: 23, y: 4, width: max(0, bounds.width - 42), height: 17)
+        removeButton.frame = NSRect(x: bounds.width - 19, y: 4, width: 14, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let box = bounds.insetBy(dx: 0.75, dy: 0.75)
-        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
-        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
-        ctx.fillPath()
-        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1.1)
-        ctx.strokePath()
+        AgentPaneStyle.drawField(ctx, bounds, radius: 7, dark: dark)
         // A tiny glyph: three lines of text for the picked selection.
-        let g = CGRect(x: 7, y: 6, width: 10, height: 10)
+        let g = CGRect(x: 8, y: 7, width: 10, height: 10)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(1.3)
         ctx.setLineCap(.round)
@@ -599,14 +561,12 @@ final class AgentPaneComposerView: FlippedDrawnView {
         }
     }
 
-    /// (2026-12-22) How the chat it belongs to is drawn: on a project's page the box has more room and its choices no outlines
-    /// (the box keeps its own: the one hand-drawn line on the page).
-    var style = AgentPaneStyle.compact {
+    /// How the chat it belongs to is drawn. The box has the one hand-drawn outline there is; its choices have none.
+    var style = AgentPaneStyle.side {
         didSet {
             guard style.kind != oldValue.kind else { return }
-            textView.font = AereTheme.nsBodyFont(size: style.isRoomy ? 15 : 13)
+            textView.font = style.composerFont
             for pill in [agentButton, modelButton, permissionButton, optionsButton] { pill.style = style }
-            for button in [addButton, sendButton, stopButton] { button.isRoomy = style.isRoomy }
             needsLayout = true
             needsDisplay = true
             superview?.needsLayout = true
@@ -615,44 +575,37 @@ final class AgentPaneComposerView: FlippedDrawnView {
 
     /// The box's measures.
     private struct Metrics {
-        var left: CGFloat = 10
-        var right: CGFloat = 10
-        var top: CGFloat = 10
+        var left: CGFloat = 18
+        var right: CGFloat = 12
+        var top: CGFloat = 11  // (the text has 4 of its own)
         /// The buttons' line, to the box's edge, and one more line of choices.
-        var bar: CGFloat = 38
-        var line: CGFloat = AgentPanePillButton.height + 6
+        var bar: CGFloat = 8 + 34 + 11
+        var line: CGFloat = 34
         /// From the top of that line to its buttons and choices.
-        var buttonY: CGFloat = 7
+        var buttonY: CGFloat = 8
         var pillY: CGFloat = 9
-        /// The round buttons, and how far past the text's edges they start and end.
-        var side: CGFloat = AgentPaneRoundButton.side
-        var addSide: CGFloat = AgentPaneRoundButton.side
-        var pillHeight: CGFloat = AgentPanePillButton.height
-        var outdent: CGFloat = 4
-        var actionOutdent: CGFloat = 4
-        var afterAdd: CGFloat = 6
-        var pillGap: CGFloat = 6
-        var radius: CGFloat = 12
-        var stroke: CGFloat = AereTheme.line * 0.9
+        /// The round buttons, and how far past the text's left edge + starts.
+        var side: CGFloat = 34
+        var addSide: CGFloat = 32
+        var outdent: CGFloat = 8
+        var afterAdd: CGFloat = 2
+        var pillGap: CGFloat = 2
+        var radius: CGFloat = 17
+        var stroke: CGFloat = 1.9
 
         init(_ style: AgentPaneStyle) {
-            guard style.isRoomy else { return }
-            left = 18
-            right = 12
-            top = 11  // (the text has 4 of its own)
-            bar = 8 + 34 + 11
-            line = 34
-            buttonY = 8
-            pillY = 9
-            side = 34
-            addSide = 32
-            pillHeight = 32
-            outdent = 8
-            actionOutdent = 0
-            afterAdd = style.kind == .panel ? 0 : 2
-            pillGap = style.kind == .panel ? 0 : 2
-            radius = 17
-            stroke = 1.9
+            if style.kind != .page { afterAdd = 0; pillGap = 0 }
+            guard style.kind == .side else { return }
+            left = 15
+            right = 9
+            top = 8
+            bar = 8 + 32 + 9
+            line = 32
+            side = 32
+            addSide = 30
+            outdent = 7
+            radius = 15
+            stroke = 1.8
         }
     }
     private var metrics: Metrics { Metrics(style) }
@@ -671,7 +624,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
-        textView.font = AereTheme.nsBodyFont(size: 13)
+        textView.font = style.composerFont
         textView.textColor = AereTheme.Swatch.ink.nsColor
         textView.insertionPointColor = AereTheme.Swatch.accent.nsColor
         textView.drawsBackground = false
@@ -776,21 +729,40 @@ final class AgentPaneComposerView: FlippedDrawnView {
         [agentButton, modelButton, permissionButton, optionsButton].filter { !$0.isHidden }
     }
 
-    /// (Agents redesign PR 2) The chips line by line: the first line starts after +, every line ends before Send.
-    private func barLines(width: CGFloat) -> [[AgentPanePillButton]] {
+    /// Send shows beside Stop.
+    private var showsBoth: Bool { isTurnRunning && offersSendWhileRunning }
+
+    /// Where the choices start in the bar, and the most they may reach.
+    private func barRoom(width: CGFloat) -> (start: CGFloat, end: CGFloat) {
         let m = metrics
-        let start = m.left - m.outdent + m.addSide + m.afterAdd
-        let right = width - AereTheme.compactShadowOffset - m.right + m.actionOutdent - m.side - 8
+        return (m.left - m.outdent + m.addSide + m.afterAdd, width - AereTheme.compactShadowOffset - m.right - m.side - 8)
+    }
+
+    /// The choices that say less, so that all four stay on one line: first the thinking level ("High"), then the agent (its
+    /// logo). None when even that isn't enough: they go on to a second line, with all their words.
+    private func shortPills(width: CGFloat) -> [AgentPanePillButton] {
+        let pills = pills, room = barRoom(width: width)
+        let end = room.end - (showsBoth ? metrics.side + 6 : 0)
+        let steps: [[AgentPanePillButton]] = [[], [optionsButton], [optionsButton, agentButton]]
+        return steps.first { short in
+            let gaps = CGFloat(max(0, pills.count - 1)) * metrics.pillGap
+            return room.start + pills.reduce(gaps) { $0 + $1.width(short: short.contains($1)) } <= end
+        } ?? []
+    }
+
+    /// (Agents redesign PR 2) The choices line by line: the first line starts after +, every line ends before Send.
+    private func barLines(width: CGFloat) -> [[AgentPanePillButton]] {
+        let short = shortPills(width: width), room = barRoom(width: width)
         var lines: [[AgentPanePillButton]] = [[]]
-        var x = start
+        var x = room.start
         for pill in pills {
-            let w = pill.intrinsicContentSize.width
-            if !lines[lines.count - 1].isEmpty, x + w > right {
+            let w = pill.width(short: short.contains(pill))
+            if !lines[lines.count - 1].isEmpty, x + w > room.end {
                 lines.append([])
-                x = start
+                x = room.start
             }
             lines[lines.count - 1].append(pill)
-            x += w + m.pillGap
+            x += w + metrics.pillGap
         }
         return lines
     }
@@ -811,21 +783,22 @@ final class AgentPaneComposerView: FlippedDrawnView {
         let barTop = bounds.height - off - barHeight(width: bounds.width)
         let side = m.side
         addButton.frame = NSRect(x: m.left - m.outdent, y: barTop + m.buttonY + floor((side - m.addSide) / 2), width: m.addSide, height: m.addSide)
-        let start = addButton.frame.maxX + m.afterAdd
-        let right = bounds.width - off - m.right + m.actionOutdent
+        let (start, end) = barRoom(width: bounds.width)
+        let right = bounds.width - off - m.right
         let action = isTurnRunning ? stopButton : sendButton
-        let both = isTurnRunning && offersSendWhileRunning
+        let both = showsBoth
         sendButton.isHidden = isTurnRunning && !both
         stopButton.isHidden = !isTurnRunning
-        let room = right - side - 8 - (both ? side + 6 : 0)
-        // (Agents redesign PR 2) Chips that don't fit go on to the next line (full labels; no short ones).
+        let room = end - (both ? side + 6 : 0)
+        let short = shortPills(width: bounds.width)
+        pills.forEach { $0.isShort = short.contains($0) }
         let lines = barLines(width: bounds.width)
         var x = start
         for (index, line) in lines.enumerated() {
             x = start
             for pill in line {
-                let w = min(pill.intrinsicContentSize.width, max(40, room - x))
-                pill.frame = NSRect(x: x, y: barTop + m.pillY + CGFloat(index) * m.line, width: w, height: m.pillHeight)
+                let w = min(pill.width(short: pill.isShort), max(40, room - x))
+                pill.frame = NSRect(x: x, y: barTop + m.pillY + CGFloat(index) * m.line, width: w, height: style.pillHeight)
                 x += w + m.pillGap
             }
         }

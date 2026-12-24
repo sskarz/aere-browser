@@ -31,7 +31,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
     var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
-    private var cardRect: NSRect = .zero
+
+    /// Room in the card's frame round the sheet for its shadow; the pointer passes through it.
+    static let margins = NSEdgeInsets(top: 8, left: 10, bottom: 14, right: 10)
+    static let radius: CGFloat = 18
+    private static let pad: CGFloat = 16
+    /// The card itself.
+    var sheetRect: NSRect {
+        let margins = Self.margins
+        return NSRect(x: margins.left, y: margins.top, width: max(1, bounds.width - margins.left - margins.right),
+                      height: max(1, bounds.height - margins.top - margins.bottom))
+    }
 
     /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
     init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
@@ -45,14 +55,14 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
         titleLabel.stringValue = title
-        titleLabel.font = AereTheme.nsTitleFont(size: 14, weight: .bold)
+        titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.maximumNumberOfLines = 3
         // (Review R3-1) The whole title, when the card shows less of it (a long command).
         let fullTitle = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 4000)
         if !fullTitle.isEmpty, !title.contains(fullTitle) { titleLabel.toolTip = fullTitle }
         detailLabel.stringValue = shown.detail
-        detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 12) : NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 3
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
@@ -121,12 +131,29 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         onAnswer?(match.option.id)
     }
 
-    /// The height the card needs at `width`.
+    /// The margins belong to what is under them.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview, sheetRect.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point)
+    }
+
+    private static func inner(_ width: CGFloat) -> CGFloat { max(40, width - margins.left - margins.right - 2 * pad) }
+
+    /// The whole frame's height at `width`, both with the margins.
     func height(forWidth width: CGFloat) -> CGFloat {
-        let inner = max(40, width - 32)
+        let inner = Self.inner(width)
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
         let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height + 6
-        return 14 + titleHeight + detailHeight + 12 + placedButtons(inner: inner).height + 14 + AereTheme.shadowOffset
+        return Self.margins.top + 14 + titleHeight + detailHeight + 14 + placedButtons(inner: inner).height + 14 + Self.margins.bottom
+    }
+
+    /// Its frame at the bottom of `room`: the sheet as wide as `room`, the margins outside it.
+    func frame(over room: NSRect) -> NSRect {
+        let margins = Self.margins, width = room.width + margins.left + margins.right
+        let wanted = height(forWidth: width)
+        // Never past the top of the chat: a question's rows scroll then.
+        let height = request.question == nil ? wanted : min(wanted, max(120, room.height) + margins.bottom)
+        return NSRect(x: room.minX - margins.left, y: room.maxY + margins.bottom - height, width: width, height: height)
     }
 
     /// (PR agent commands) Where the buttons go, rows from the left, from (0, 0): a button wider than the card wraps its
@@ -148,22 +175,20 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         super.layout()
         guard request.question == nil else { return }
         noteWhereItIs()
-        let off = AereTheme.shadowOffset
-        cardRect = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
-        let inner = max(40, cardRect.width - 32)
-        var y: CGFloat = 14
+        let inner = Self.inner(bounds.width), left = sheetRect.minX + Self.pad
+        var y = sheetRect.minY + 14
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
-        titleLabel.frame = NSRect(x: 16, y: y, width: inner, height: titleHeight)
+        titleLabel.frame = NSRect(x: left, y: y, width: inner, height: titleHeight)
         y += titleHeight
         if !detailLabel.isHidden {
             y += 6
             let h = detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
-            detailLabel.frame = NSRect(x: 16, y: y, width: inner, height: h)
+            detailLabel.frame = NSRect(x: left, y: y, width: inner, height: h)
             y += h
         }
-        y += 12
+        y += 14
         for (button, frame) in zip(buttons, placedButtons(inner: inner).frames) {
-            button.button.frame = frame.offsetBy(dx: 16, dy: y)
+            button.button.frame = frame.offsetBy(dx: left, dy: y)
         }
         needsDisplay = true
     }
@@ -171,10 +196,25 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "aere.agentPane.permissionCard")
-        ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: seed, dark: dark, anchored: true)
-        let width = min(titleLabel.frame.width, titleLabel.attributedStringValue.size().width + 6)
-        ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: width, seed: seed, dark: dark)
+        drawShadow(ctx, dark: dark)
+        ScribbleCardPainter.drawCard(ctx, rect: sheetRect, seed: Self.seed, dark: dark, radius: Self.radius, offset: 0, anchored: true)
+    }
+
+    static let seed = AereTheme.seed(for: "aere.agentPane.permissionCard")
+
+    /// A soft shadow, picked for this card against the theme's rule. Light mode's ink in dark mode too: a shadow is never
+    /// chalk.
+    func drawShadow(_ ctx: CGContext, dark: Bool) {
+        let ink = AereTheme.Swatch.ink.resolved(dark: false)
+        let shape = CGPath(roundedRect: sheetRect, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        for (drop, blur, alpha) in [(CGFloat(1), CGFloat(3), dark ? CGFloat(0.4) : 0.1), (5, 12, dark ? 0.6 : 0.2)] {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -drop), blur: blur, color: ink.withAlphaComponent(alpha).cgColor)
+            ctx.addPath(shape)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
     }
 }
 
