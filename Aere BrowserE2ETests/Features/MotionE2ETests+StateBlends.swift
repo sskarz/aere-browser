@@ -427,6 +427,29 @@ extension MotionE2ETests {
         let reloaded = await waitUntil(timeout: 8) { stoppedPage.hasCommittedPage && !sleeper.state.isLoading }
         XCTAssertTrue(reloaded)
 
+        // Looked at for a moment, it loads out of sight and sleeps again: nobody saw a newer page, so the picture still stands.
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        _ = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        _ = await waitUntil(timeout: 3) { SleepPictures.shared.count == 1 }
+        sleeper.hibernate()
+        browser.selectTab(id: sleeper.id)
+        AereMotion.finishAll()
+        let unseen = try XCTUnwrap(webView(of: sleeper) as? AereWebView)
+        browser.selectTab(id: other.id)
+        AereMotion.finishAll()
+        let loadedUnseen = await waitUntil(timeout: 8) { unseen.hasCommittedPage && !sleeper.state.isLoading }
+        XCTAssertTrue(loadedUnseen)
+        let sleepsAgain = await withCheckedContinuation { answer in sleeper.checkCanSleep { answer.resume(returning: $0) } }
+        XCTAssertTrue(sleepsAgain)
+        XCTAssertEqual(SleepPictures.shared.count, 1)
+        sleeper.hibernate()
+        browser.selectTab(id: sleeper.id)
+        XCTAssertEqual(pane.wakeCover?.hasPicture, true)
+        _ = await waitUntil(timeout: 8) { pane.wakeCover == nil }
+        AereMotion.finishAll()
+        XCTAssertEqual(SleepPictures.shared.count, 0, "seen now")
+
         // A site is forgotten: so are the pictures.
         browser.selectTab(id: other.id)
         AereMotion.finishAll()

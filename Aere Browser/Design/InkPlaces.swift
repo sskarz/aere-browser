@@ -17,11 +17,13 @@ struct InkPlaces {
     private var ghosts: [InkGhostView] = []
 
     /// nil: the change is instant. `views` are subviews of `host`; `next` is what they stand for after the change; `earlier` is
-    /// the last run (over once this one has taken the views from it).
+    /// the last run (over once this one has taken the views from it). (2026-12-24) While that one still runs, the same views in
+    /// the same places are a change too: made anew, they would be there at once, and the rest of the way was cut off.
     init?(_ views: [(id: AnyHashable, view: NSView)], in host: NSView, next: [AnyHashable], earlier: InkSettle?) {
-        guard views.map(\.id) != next, let run = InkSettle(in: host) else { return nil }
+        guard views.map(\.id) != next || earlier?.isFinished == false, let run = InkSettle(in: host) else { return nil }
         (self.host, self.run) = (host, run)
         for (id, view) in views where !view.isHidden { places[id] = InkSettle.place(of: view) }
+        run.takeLeaving(from: earlier)
         run.take(over: earlier)
         let kept = Set(next)
         ghosts = views.compactMap { id, view in
