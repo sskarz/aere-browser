@@ -45,7 +45,7 @@ browser/
 ├── Aere Browser.xcodeproj/          # `project.xcproj` (JSON). Schemes: "Aere Browser" (app + E2E), "Aere Browser Unit" (app + unit)
 ├── Aere AgentKit/                   # Framework shared by the app and the helper: agent protocols, sign-ins, credentials
 ├── aere/                            # The `aere` helper in Contents/Helpers: MCP relay and command line
-├── phone/                           # The iPhone app; Kit/ also links into the Mac app's sources, SSHTest/ is for a Linux container
+├── phone/                           # The iPhone apps; Kit/ and BrowserKit/ also link into the Mac app's sources, SSHTest/ is for a Linux container
 ├── Aere BrowserUnitTests/<Feature>/ # Tests without a window (`tools/unit.sh`); Support/ has the base class
 ├── Aere BrowserE2ETests/            # Tests in the real app (`tools/e2e.sh`)
 │   ├── Features/                    # One class per feature, `+<Topic>` files; merged tests run named scenarios (features/test-consolidation.md)

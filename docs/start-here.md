@@ -8,7 +8,7 @@ Aere is a native macOS 26+ browser in Swift on the system's WebKit (AppKit shell
 |---|---|
 | `Aere Browser/` | The app: `BrowserShell/`, `Engine/` (WebKit), `Features/<feature>/`, `Agents/`, `Persistence/`, `Design/` |
 | `Aere AgentKit/`, `aere/` | Agent protocols; the `aere` helper (MCP, command line) |
-| `phone/` | The iPhone app for the agents |
+| `phone/` | The iPhone apps: for the agents, and the browser |
 | `Aere BrowserUnitTests/`, `Aere BrowserE2ETests/` | Tests without a window; tests in the real app |
 | `tools/`, `docs/` | Scripts (each explains itself at its top); documentation |
 
@@ -53,7 +53,7 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Agents using pages | `m18-agent-driver.md`, `agent-reach.md`; permissions: `m18-agent-safety.md` |
 | MCP, `aere` command | `m18-agent-bridge.md`, `agent-script.md` |
 | Agent chats, projects | `m18-agent-pane.md`, `agents-redesign.md`, `context-budget.md` |
-| Other Macs, iPhone, sync | `your-machines.md`, `iphone-app.md`, `sync-design.md` |
+| Other Macs, iPhone, sync | `your-machines.md`, `iphone-app.md`, `iphone-browser.md`, `sync-design.md` |
 | Speed, memory | `many-tab-idle.md`, `speed-and-power-2026-12-23/README.md` |
 | Releases | `updates-and-releases.md` |
 
