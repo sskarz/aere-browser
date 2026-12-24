@@ -23,6 +23,8 @@ nonisolated enum AgentSkillVersions {
             "48aac0adcfdd4f809a0d1803a402b5d831eccf77aa6f19553226bc56a2ca306a",  // The same (path with spaces)
             "d400407c8b72fa3131c3f8c235ffd17d602f2125dd790b08ab25b427780b4c40",  // rows, whole reads in scripts (plain path)
             "46473908eeabd7a8134a3776727f6968efa6b61e9cd77ebfaaae80ee5ecbfee6",  // The same (path with spaces)
+            "858c030c1680a0552d61d080cde8228b1fa22faefcbfacf4f065868d3b866a08",  // Names outlast a reload, drag in a script (plain path)
+            "3be9971280234e3a254d835fa93d63174159d471ab624f5cfaa41e7bb7cfc282",  // The same (path with spaces)
         ],
         "aere-projects": [
             "b3ae8134d7e18fdc93612165bf31f39f13f09fa5965946ec99346bb1e7f3c9eb",

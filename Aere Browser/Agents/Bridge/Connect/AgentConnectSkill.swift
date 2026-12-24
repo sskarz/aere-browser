@@ -51,14 +51,14 @@ nonisolated enum AgentConnectSkill {
         ## Commands (in a script: `aere.<command>(args…, {option: value})`)
 
         - `navigate <url> [--new-tab]` · `read [ref] [--mode overview|interactive|text|full]` · `rows [ref]` (a table, a list or a CSV page as objects) · `find <words>`
-        - `click <ref> [--double]` · `hover <ref>` · `drag <ref> <onto ref> [--before|--after]`
+        - `click <ref> [--double]` · `hover <ref>` · `drag <ref> <onto ref> [--before|--after]` (script: `aere.drag("b7", "b9", {after: true})`)
         - `type <ref> <text> [--submit] [--append | --replace "old words"]` · `fill <ref>=<value>…` (lists and checkboxes too; script: `aere.fill({b7: "x"})`)
         - `select <ref> <value>…` · `key <key>` · `scroll <up|down|left|right> [ref]` · `wait <navigation|quiet|text|ref|time> [value]`
         - `tabs` · `screenshot [ref] [--out file]` · `handoff` (the user logs in or solves a CAPTCHA, then you go on)
         - `browser` (what the user has open) · `page` (the user's page) · `history [words]`: look there instead of asking the user to paste it.
         - `aere help`, `aere script --help`: every command and option.
 
-        `read` gives refs like `b7`. Where a ref goes, a name works too: `aere click 'button "Edit" in "Order 7"'`. Actions say what changed. Read again only when you need to, or on `staleRef`. In a script, `aere.read()` is the whole page, to search with `split`, `filter` or `match`.
+        `read` gives refs like `b7`. Where a ref goes, a name works too: `aere click 'button "Edit" in "Order 7"'`. A name still works after the page loads again or redraws, a ref doesn't. Actions say what changed. Read again only when you need to, or on `staleRef`. In a script, `aere.read()` is the whole page, to search with `split`, `filter` or `match`.
 
         ## Rules
 

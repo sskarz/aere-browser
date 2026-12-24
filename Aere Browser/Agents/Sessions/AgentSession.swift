@@ -617,15 +617,19 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             safety?.beginOpening(destination, id)
             defer { safety?.endOpening(destination, id) }
             let loading: WebKitTab
+            // (2026-12-24) A tab opened beside another says which one that was: agents listed their tabs each time to go back.
+            var beside = ""
             if let existing {
                 loading = existing
                 existing.load(destination)
             } else {
+                let before = quiet ? nil : liveTabs.first { $0.id == currentTabID && lentTabIDs.contains($0.id) } ?? lastUsedOwnTab
                 loading = try await manager.openAgentTab(url: destination, for: self, driver: driver)
                 if quiet {
                     quietTab = (loading.id, false)
                     safety?.quietTabs.insert(loading.id)
                 }
+                if let before { beside = " in a new tab, \(AgentTabID(loading.id)) (the tab before it: \(AgentTabID(before.id)))" }
             }
             target = loading
             call.tab(loading)
@@ -648,7 +652,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let shownURL = AgentUntrustedText.line((loading.state.currentItemURL ?? loading.state.url)?.absoluteString ?? url, limit: 300)
             let title = loading.state.title
             let ms = Int(Date().timeIntervalSince(started) * 1000)
-            let reply = AgentActionReply(effect: "ok navigate \(shownURL)\(title.isEmpty ? "" : " → \"\(title)\"") (\(ms) ms)",
+            let reply = AgentActionReply(effect: "ok navigate \(shownURL)\(beside)\(title.isEmpty ? "" : " → \"\(title)\"") (\(ms) ms)",
                                          diff: nil, revision: nil, elapsedMilliseconds: ms, navigated: true)
             checker.audit(step, on: loading, session: self, decision: "allowed", authorization: authorization)
             return reply
