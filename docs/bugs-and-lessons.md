@@ -6459,3 +6459,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A `<br>` is a space in the words around it.
 - **Verification:** `testRowsKeepTheirHeadersAndWordsApart`, `testTextModeKeepsTheLinesOfCode`.
 - **Lesson:** Compare what a page says with what a person sees between the words too, not only with the words.
+
+### 2390. On Linux a program that had ended was waited for without end (2026-12-24)
+- **Area:** Linux host, starting programs
+- **Symptom:** With `eval "$(ssh-agent -s)"` in a start-up file Aere on a Linux machine found no agents, and nothing written to it was answered. Of six threads started together one now and then stayed on "Starting…".
+- **Root Cause:** Foundation's `Process` on Linux learns of the end through a socket that the child gets a copy of, and so does everything the child leaves running or that is started meanwhile. `waitUntilExit` returns when the last of them is gone, also after a timeout. A second trap beside it: after `dispatchMain()` the main actor runs on Dispatch's threads, which have nearly every signal blocked, and a child started there keeps that, so SIGTERM did nothing.
+- **Files / Symbols:** `aere_spawn` in `linux/Sources/CAereLinux`, `HostRun.runNow`, `AgentChatProcess.start`.
+- **Fix / Mitigation:** Programs are started with fork and exec in C: every other file closed, no signal blocked, an own process group. Aere waits for that one program, takes the output that is there, and ends the group after the time limit.
+- **Verification:** `HostSafetyTests.testAStartUpFileThatLeavesAProgramRunning`, `.testAStartUpFileThatNeverEndsHoldsNothingUpForLong`, `.testAnAgentStartsWithNoSignalBlockedAndNoFileOfAeres`, `.testSixThreadsStartedTogetherAllWork`.
