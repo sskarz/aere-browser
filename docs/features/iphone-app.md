@@ -82,6 +82,8 @@ And in the app:
   it (`isPatch`). That is never guessed from the text: a new file can look like a patch and hide lines that way.
 - **"Needs you" leads to what waits.** A question the phone can answer opens its page. Something only the Mac can settle (MCP servers of a
   folder, a site for the browser) opens the chat, which says so (`PhoneText.waitsAtTheMac`).
+- **An agent that failed.** A turn that ended with an error (`AgentPaneChat.turnProblem`) is under "Needs you" with its reason until somebody looks at it or writes again. After a crash the
+  chat takes a message as always, and that message starts the agent again (`AgentPaneController.startAgain(forRemote:)`): the same chat, its messages and settings. The Mac shows it where it showed the old one.
 - **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
 - Letters that hide or reorder text in a command are shown as their codes (`PhoneText.visible`).
 
@@ -100,6 +102,8 @@ And in the app:
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are
   kept for as long as the question may come back, but never in the file, and none that must not be seen again (`hidesAnswer`).
+  New Message isn't any one Mac's: what is written there is kept by the app (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
+  What is written to the pretend Mac is kept nowhere.
 - **Addresses change.** After each start the Mac says where it is now (`RemoteProjects.addresses`), so Tailscale turned on later, or another
   network, needs no new setup. A Mac without Tailscale just then doesn't take its Tailscale names away.
 - **What is wrong is said by its cause** (`PhoneTroubleText`): no network, iOS's Local Network switch off for this app, Remote Login probably off

@@ -55,7 +55,7 @@ struct StopButton: View {
             Button("Stop") { isAsking = true }
                 .disabled(isSending || !link.isOn)
                 .confirmationDialog("Stop what it is doing?", isPresented: $isAsking, titleVisibility: .visible) {
-                    Button("Stop", role: .destructive) {
+                    Button("Stop") {
                         isSending = true
                         Task {
                             problem = await link.press { .stop(id: $0, chat: chat) }
@@ -64,6 +64,7 @@ struct StopButton: View {
                     }
                 } message: { Text("It keeps what it did so far. You can write to it again.") }
                 .alert("It may still be running", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(problem ?? "") }
+                .inkQuestion()
         }
     }
 }
@@ -84,7 +85,7 @@ private struct ThreadsList: View {
                 ForEach(Self.groups, id: \.0) { key, title in group(title, project.threads.filter { $0.group == key }, isUrgent: key == "needsYou") }
                 let resolved = project.threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }
                 if !resolved.isEmpty {
-                    DisclosureGroup(isExpanded: $showsResolved) { ForEach(resolved) { row($0) } } label: { Text("Resolved, \(resolved.count)").font(.small).soft() }.padding(.top, 14)
+                    DisclosureGroup(isExpanded: $showsResolved) { ForEach(resolved, id: \.place) { row($0) } } label: { Text("Resolved, \(resolved.count)").font(.small).soft() }.padding(.top, 14)
                 }
             }
             .padding(.horizontal, 20)
@@ -92,14 +93,14 @@ private struct ThreadsList: View {
             .motion(value: project.threads.map { $0.group + $0.id.uuidString })
         }
         // The bar's Back leads out of the project: from here that is one page too far.
-        .safeAreaInset(edge: .bottom, spacing: 0) { FloatingBar { Button { toChat() } label: { BarMark(symbol: "chevron.left") }.buttonStyle(.plain).accessibilityLabel("Back to the chat"); Spacer() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { BackBar(says: "Back to the chat", action: toChat) }
         .onPaper()
     }
 
     @ViewBuilder private func group(_ title: String, _ threads: [RemoteThread], isUrgent: Bool) -> some View {
         if !threads.isEmpty {
             Text(title).font(.small).foregroundStyle(isUrgent ? Color.signal : .inkSoft).padding(.top, 12).accessibilityAddTraits(.isHeader)
-            ForEach(threads) { row($0) }
+            ForEach(threads, id: \.place) { row($0) }
         }
     }
 
@@ -109,7 +110,7 @@ private struct ThreadsList: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text([thread.label, thread.title].compactMap { $0 }.joined(separator: ", ")).bold().multilineTextAlignment(.leading)
                     Spacer()
-                    if let since = thread.since { Text(since, format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.caption).soft() }
+                    if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption).soft() } }
                     if thread.isUnseen == true { Circle().fill(Color.signal).frame(width: 8, height: 8).accessibilityLabel("New") }
                 }
                 if !thread.line.isEmpty { Text(thread.line).font(.subheadline).soft().lineLimit(2).multilineTextAlignment(.leading) }
@@ -119,4 +120,9 @@ private struct ThreadsList: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+private extension RemoteThread {
+    /// A row that goes to another group is a new one: the same one moved there with its old words.
+    var place: String { group + id.uuidString }
 }

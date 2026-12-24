@@ -21,7 +21,7 @@ struct ChatView: View {
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
     private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
 
-    private var entries: [RemoteEntry] { shown?.entries.filter { $0.isOnCard != true } ?? [] }
+    private var entries: [RemoteEntry] { PhoneText.shown(shown?.entries ?? []) }
 
     private static let all = "all", place = "place"
     /// How far down the reader was when earlier messages came in above. `number`: the same place may be meant twice.
@@ -31,6 +31,8 @@ struct ChatView: View {
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
         var top: CGFloat = 0
+        /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
+        var end: CGFloat = 0, bottom: CGFloat = 0
         /// The first message there was when the page last changed its size.
         var first: Int?
     }
@@ -62,6 +64,7 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                        seen.end = new.height == old.height ? new.maxY : old.maxY
                         // While it only scrolls nothing came, or it isn't laid out yet.
                         if seen.first != nil, new.height == old.height { return }
                         // Asked here: `onChange` of the messages comes only after this.
@@ -71,11 +74,18 @@ struct ChatView: View {
                         place = Place(y: max(0, seen.top - old.minY) + new.height - old.height, number: place.number + 1)
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.top = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                    seen.top = new.minY
+                    seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
+                }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+                // A question comes in below: to it, unless the person reads further up.
+                .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                // The line broke: said at the end, which the box and the keyboard may cover.
+                .onChange(of: link.troubleText != nil) { if link.troubleText != nil { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // Sent from further up: to the new message.
                 .onChange(of: outgoing.map(\.id)) { old, new in
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
@@ -111,6 +121,8 @@ struct ChatView: View {
             }
         } else if let what = PhoneText.waitsAtTheMac(shown.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
+        } else if shown.state.status == "failed", shown.state.closed == nil {
+            Text("Your next message starts the agent again.").font(.small).soft()
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini)
@@ -134,7 +146,8 @@ private struct OutgoingView: View {
                 Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
                 HStack(spacing: 9) {
                     Button("Remove") { link.discard(message.id) }.buttonStyle(.inkSmall)
-                    Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall)
+                    Button("Edit") { link.edit(message.id) }.buttonStyle(.inkSmall)
+                    if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
                 }
             } else {
                 Text("Sending to \(link.name)").font(.small).soft()
@@ -153,20 +166,27 @@ private struct WriteBox: View {
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.hidesBack) private var hidesBack
+    /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
+    @ScaledMetric(relativeTo: .body) private var line = 22.0
+    private var tall: CGFloat { max(Floating.height, line + 22) }
 
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         FloatingBar(isWriting: isWriting) {
-            BackMark()
-            TextField(placeholder, text: $draft, axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
+            BackMark(height: tall)
+            TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
+                // Above and below the line too.
+                .contentShape(.rect).onTapGesture { isWriting = true }
             Button {
                 send(draft)
                 draft = ""
             } label: {
-                if isEmpty { BarMark(symbol: "arrow.up") } else {
-                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle).frame(width: 48, height: Floating.height).contentShape(.rect)
+                if isEmpty { BarMark(symbol: "arrow.up", height: tall) } else {
+                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle)
+                        // (Its circle doesn't grow.)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 48, height: tall).contentShape(.rect)
                 }
             }
             .buttonStyle(.plain)

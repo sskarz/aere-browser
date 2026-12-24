@@ -43,6 +43,8 @@ nonisolated struct HostRecord: Codable, Sendable {
     var hasDropped = false
     /// A turn runs. Still so after a restart: it was cut off.
     var isInTurn: Bool?
+    /// The agent was in the mode in which it only plans: so it is again when it comes back.
+    var isPlanning: Bool?
 }
 
 @MainActor
@@ -176,6 +178,14 @@ final class HostChat {
         var outcome = "Finished"
         do {
             let summary = try await wake()
+            guard !stopAsked else { return endTurn("Stopped") }
+            // Its mode first (at most two seconds): a turn that began before it was set ran in the agent's own default. An agent
+            // may list no modes, so only one that planned is waited for that long.
+            for round in 0..<100 {
+                guard isSettingMode || !hasSetMode && (record.isPlanning == true || round < 2) else { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            if owesPlan { throw HostAgents.Failure.because("\(kind.name) didn't go back to its Plan mode, so your message wasn't sent. Write again to try once more.") }
             guard !stopAsked else { return endTurn("Stopped") }
             guard let client else { throw AgentChatError.closed }
             let text = ([summary].compactMap { $0 } + messages.map(Self.forAgent)).joined(separator: "\n\n")
@@ -335,6 +345,9 @@ final class HostChat {
     /// Ends the program; the chat stays.
     func letGo() {
         hasSetMode = false
+        isSettingMode = false
+        saidMeanwhile = nil
+        owesPlan = false
         let old = client
         client = nil
         listening?.cancel()
@@ -403,11 +416,34 @@ final class HostChat {
     }
 
     private var hasSetMode = false
+    private var isSettingMode = false
+    /// It planned before its program ended, and doesn't yet again: no message goes.
+    private var owesPlan = false
+    /// What it said while its mode was being set.
+    private var saidMeanwhile: [AgentChatConfigOption]?
     private func take(_ options: [AgentChatConfigOption]) {
-        guard !hasSetMode, let client, let mode = HostAgents.autoMode(in: options) else { return }
-        hasSetMode = true
-        guard options.first(where: { $0.id == mode.id })?.currentValue != mode.value else { return }
-        Task { _ = try? await client.setConfigOption(mode.id, value: mode.value) }
+        if isSettingMode { return saidMeanwhile = options }
+        guard let client, let modes = HostAgents.modes(in: options) else { return }
+        let plan = HostAgents.planMode(in: modes)
+        if modes.currentValue == plan { owesPlan = false }
+        guard hasSetMode else {
+            hasSetMode = true
+            owesPlan = record.isPlanning == true && plan != nil && modes.currentValue != plan
+            guard let mode = (record.isPlanning == true ? plan : nil) ?? HostAgents.autoMode(in: modes), mode != modes.currentValue else { return }
+            isSettingMode = true
+            Task {
+                let isSet = (try? await client.setConfigOption(modes.id, value: mode)) != nil
+                guard self.client === client else { return }
+                isSettingMode = false
+                if isSet { owesPlan = false }
+                if let said = saidMeanwhile { saidMeanwhile = nil; take(said) }
+            }
+            return
+        }
+        let isPlanning = modes.currentValue == plan
+        guard !owesPlan, isPlanning != (record.isPlanning ?? false) else { return }
+        record.isPlanning = isPlanning ? true : nil
+        center.save(self)
     }
 
     private func hearText(_ text: String) {

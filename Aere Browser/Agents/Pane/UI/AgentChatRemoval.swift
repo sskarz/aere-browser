@@ -296,6 +296,7 @@ enum AgentChatRemoval {
         for session in gone {
             AgentDeletedChats.add(session.id, kind: session.kind)
             AgentChatNames.set(nil, of: session.id, kind: session.kind)
+            AgentChatModes.set(nil, of: session.id, kind: session.kind)
             AgentPaneClosedChats.remove(session.id)
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
@@ -513,6 +514,7 @@ enum AgentChatRemoval {
         AereSettings.shared.defaults.removeObject(forKey: deletesKey)
         AgentDeletedChats.clear()
         AgentChatNames.clear()
+        AgentChatModes.clear()
         lastOutcome = nil
         agentDeletes = [:]
         resumesAgain = false

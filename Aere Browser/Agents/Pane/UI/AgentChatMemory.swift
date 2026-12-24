@@ -3,14 +3,16 @@
 //  Aere Browser
 //
 //  (Managing things) What Aere itself remembers about the agents' chats, beside the few saved ones
-//  (`AgentPaneRecentChats`). Both are kept in Aere's defaults, per agent and bounded, and hold only the agent's id of the
-//  chat (and the name the person gave it), never anything said in it:
+//  (`AgentPaneRecentChats`). All are kept in Aere's defaults, per agent and bounded, and hold only the agent's id of the
+//  chat (and the name the person gave it, or its mode), never anything said in it:
 //
 //  - `AgentDeletedChats`: the chats the person deleted. An agent that can't delete its sessions (Antigravity) goes on listing
 //    them, so every list in Aere leaves these out, also after a relaunch. Written when the delete is final: until then
 //    `AgentChatRemoval.pending` hides the chat, and Undo has nothing to take back here.
 //  - `AgentChatNames`: the names the person gave to chats, shown wherever a chat is listed (the agent's own list has only the
 //    agent's title for it).
+//  - `AgentChatModes`: the permission mode each chat was in last (`AgentPaneChat.keepMode`). An agent starts a reopened
+//    session in its own default, so a chat that only planned would come back in Settings' mode for new chats, and act.
 //
 
 import Foundation
@@ -81,6 +83,36 @@ enum AgentChatNames {
         if let name { list.insert(Entry(kind: kind.rawValue, id: sessionID, name: name), at: 0) }
         guard let data = try? JSONEncoder().encode(Array(list.prefix(maxKept))) else { return }
         AereSettings.shared.defaults.set(data, forKey: defaultsKey)
+    }
+
+    static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
+}
+
+@MainActor
+enum AgentChatModes {
+    static let defaultsKey = "aere.agentPane.chatModes"
+    /// The ones used last, this many per agent.
+    static let maxKept = 300
+
+    /// Per agent, the one used last first: a chat's id and the agent's own value for its mode.
+    private static func load() -> [String: [[String]]] {
+        AereSettings.shared.defaults.dictionary(forKey: defaultsKey) as? [String: [[String]]] ?? [:]
+    }
+
+    static func mode(of sessionID: String, kind: AgentPaneAgentKind) -> String? {
+        load()[kind.rawValue]?.first { $0.count == 2 && $0[0] == sessionID }?[1]
+    }
+
+    /// nil forgets it (the chat was deleted).
+    static func set(_ mode: String?, of sessionID: String, kind: AgentPaneAgentKind) {
+        guard !sessionID.isEmpty else { return }
+        var all = load()
+        let old = all[kind.rawValue] ?? []
+        var list = old.filter { $0.first != sessionID }
+        if let mode { list.insert([sessionID, mode], at: 0) }
+        guard list != old else { return }
+        all[kind.rawValue] = Array(list.prefix(maxKept))
+        AereSettings.shared.defaults.set(all, forKey: defaultsKey)
     }
 
     static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }

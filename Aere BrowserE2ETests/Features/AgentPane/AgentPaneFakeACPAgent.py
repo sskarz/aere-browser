@@ -129,6 +129,9 @@ OPENCODE = "--opencode" in args
 # (2026-12-16) Deleting a session from the history: ACP advertises `sessionCapabilities.delete` and answers session/delete,
 # codex answers thread/delete (both: an unknown id succeeds), unless --no-delete (no capability; codex: Method not found).
 DELETES = HISTORY and "--no-delete" not in args
+# --stuck-mode: the mode can't be set (-32603).
+# --restores-bypass: also lists a mode that never asks, and a reopened session is in it from the start, as with Claude Code.
+RESTORES_BYPASS = "--restores-bypass" in args
 # --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
 LOAD_ERROR = arg_value("--load-error")
 # (Playtest) --strict-cwd: like Claude Code, which keeps a session under the folder it ran in, session/load of a stored
@@ -234,7 +237,8 @@ def config_options():
                  {"value": "haiku", "name": "Haiku 4.5", "description": "Fastest"}]}]},
         {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": v["mode"],
          "options": [{"value": "default", "name": "Ask first"}, {"value": "plan", "name": "Plan"},
-                     {"value": "acceptEdits", "name": "Auto edit"}]},
+                     {"value": "acceptEdits", "name": "Auto edit"}]
+         + ([{"value": "bypassPermissions", "name": "Bypass permissions"}] if RESTORES_BYPASS else [])},
         {"id": "thought", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": v["thought"],
          "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"}]},
         {"id": "fast", "name": "Fast replies", "type": "boolean", "currentValue": v["fast"]},
@@ -861,6 +865,9 @@ def acp_main():
                 if value not in values:
                     send({"id": msg["id"], "error": {"code": -32602, "message": "not a choice"}})
                     continue
+            if cid == "mode" and "--stuck-mode" in args:
+                send({"id": msg["id"], "error": {"code": -32603, "message": "not now"}})
+                continue
             state["values"][cid] = value
             # Switching to plan mode also turns thinking up (the full list comes back, as the spec allows).
             if cid == "mode" and value == "plan":
@@ -884,6 +891,8 @@ def acp_main():
         elif method == "session/list" and HISTORY:
             acp_list(msg)
         elif method == "session/load" and HISTORY:
+            if RESTORES_BYPASS:
+                state["values"]["mode"] = "bypassPermissions"
             acp_load(msg)
         elif method == "session/delete" and DELETES:
             delete_session((msg.get("params") or {}).get("sessionId"))

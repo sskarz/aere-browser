@@ -6,15 +6,17 @@ What it does depends on the last line of the message:
   ask <title>          asks for permission, then says what came of it
   plan <count>         asks to approve a plan with so many steps, then says what came of it
   tool <name> <json>   calls one of the tools it was given over MCP, and says the answer
+  mode <id>            goes into that mode by itself; without an id: says which one it is in
   run <command>        runs it in its folder, and says what it printed
   wait                 works until it is stopped
   die                  ends in the middle of its turn
 Anything else: says the whole message back.
 """
-import json, os, subprocess, sys, threading
+import json, os, subprocess, sys, threading, time
 
 lock = threading.Lock()
 answers, sessions, stopped = {}, {}, threading.Event()
+mode = {"now": "default"}
 store = os.environ.get("STAND_IN_STORE", "")
 
 
@@ -57,6 +59,11 @@ def prompt(id, params):
     reason = "end_turn"
     if word == "say":
         say(session, rest)
+    elif word == "mode":
+        if rest:
+            mode["now"] = rest
+            update(session, {"sessionUpdate": "current_mode_update", "currentModeId": rest})
+        say(session, mode["now"])
     elif word in ("ask", "plan"):
         call = {"toolCallId": f"call-{id}", "title": rest, "kind": "execute", "status": "pending", "rawInput": {"command": rest}}
         if word == "plan":
@@ -115,12 +122,19 @@ for line in sys.stdin:
         session = params.get("sessionId") or f"s{os.getpid()}"
         servers = params.get("mcpServers", [])
         sessions[session] = {"cwd": params["cwd"], "tools": Tools(servers[0]) if servers else None}
-        modes = {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Ask"}, {"id": "auto", "name": "Auto"}]}
+        modes = {"currentModeId": mode["now"], "availableModes": [{"id": "default", "name": "Ask"}, {"id": "auto", "name": "Auto"}, {"id": "plan", "name": "Plan"}]}
         if method == "session/load":
             update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "REPLAYED"}})
         send({"id": id, "result": {"modes": modes, **({} if method == "session/load" else {"sessionId": session})}})
     elif method == "session/prompt":
         threading.Thread(target=prompt, args=(id, params), daemon=True).start()
+    elif method == "session/set_mode":
+        time.sleep(0.2)
+        if os.environ.get("STAND_IN_STUCK"):
+            send({"id": id, "error": {"code": -32603, "message": "no"}})
+            continue
+        mode["now"] = params["modeId"]
+        send({"id": id, "result": {}})
     elif method == "session/cancel":
         stopped.set()
     elif id is not None:

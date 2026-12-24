@@ -232,6 +232,7 @@ private struct Questions: ViewModifier {
 extension View {
     /// For what has a box on it: red letters are hard to read on its glass, so no button in a box has the destructive role (iOS keeps that one red).
     /// What a box says below its title is iOS's own grey, whatever color it is given: what matters goes into the title.
+    /// Always an alert, in the middle: a confirmation dialog points at what it hangs on, which here is the whole screen.
     func inkButtons() -> some View { tint(.ink) }
 }
 

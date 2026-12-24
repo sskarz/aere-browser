@@ -35,8 +35,9 @@ struct BrowserSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .background {
-                Color.clear.confirmationDialog("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing, titleVisibility: .visible) {
+                Color.clear.alert("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing) {
                     Button("Clear") { Task { await model.clearWebsiteData() } }
+                    Button("Cancel", role: .cancel) {}
                 } message: { Text("Your Macs keep theirs.") }
                 .inkButtons()
             }
@@ -94,11 +95,12 @@ struct HistoryList: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .bottomBar) { Button("Clear All", role: .destructive) { isClearing = true }.disabled(visits?.isEmpty != false) } }
         .background {
-            Color.clear.confirmationDialog("Clear all of History?", isPresented: $isClearing, titleVisibility: .visible) {
+            Color.clear.alert("Clear all of History?", isPresented: $isClearing) {
                 Button("Clear All") {
                     model.forgetHistory()
                     visits = []
                 }
+                Button("Cancel", role: .cancel) {}
             } message: { Text("Only on this iPhone. Your Macs keep theirs.") }
             .inkButtons()
         }

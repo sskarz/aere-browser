@@ -445,6 +445,9 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     public var text: String
     /// Who sent a "user" entry that isn't the person ("the coordinator").
     public var from: String?
+    /// Aere's own notes to a coordinator about its threads, and what the person picked on a question card, as the agent gets them: not
+    /// for people to read.
+    public static let threadUpdates = "Aere \u{00B7} thread updates", cardAnswers = "Aere \u{00B7} answers on the question card"
     /// The chips that went with a message ("This tab").
     public var context: String?
     /// Names of the files that went with it. The files stay on the host.

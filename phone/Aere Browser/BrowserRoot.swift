@@ -55,8 +55,9 @@ private struct BrowserView: View {
         .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
         .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
         .background {
-            Color.clear.confirmationDialog(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, titleVisibility: .visible, presenting: model.deleting) { item in
+            Color.clear.alert(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, presenting: model.deleting) { item in
                 Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }
+                Button("Cancel", role: .cancel) {}
             }
             .inkButtons()
         }

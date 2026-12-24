@@ -71,6 +71,8 @@ public final class PhoneLink: Identifiable {
         public var problem: String?
         /// That Mac has it, and the chat with it is about to come.
         public internal(set) var isThere = false
+        /// Sending it again as it is can't work.
+        public var isTooLong: Bool { text.count > RemoteWire.maxMessageCharacters }
 
         private enum CodingKeys: String, CodingKey { case id, project, chat, text, problem }
     }
@@ -766,6 +768,14 @@ public final class PhoneLink: Identifiable {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         discard(message)
         send(old.text, project: old.project, chat: old.chat)
+    }
+
+    /// Back in the box, to be changed: for one that is too long, or that was meant for something else.
+    public func edit(_ message: UUID) {
+        guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
+        let written = draft(project: old.project, chat: old.chat)
+        setDraft(written.isEmpty ? old.text : old.text + "\n\n" + written, project: old.project, chat: old.chat)
+        discard(message)
     }
 
     public func discard(_ message: UUID) { if outgoing.contains(where: { $0.id == message }) { outgoing.removeAll { $0.id == message } } }

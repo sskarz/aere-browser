@@ -174,11 +174,17 @@ final class HostAgents {
 
     /// The mode in which an agent works on its own and asks when something is risky, as new chats on the Mac start. Nil: the agent
     /// lists none, and keeps its own default.
-    static func autoMode(in options: [AgentChatConfigOption]) -> (id: String, value: String)? {
-        guard let option = options.first(where: { $0.category == "mode" && !$0.isBoolean && !$0.choices.isEmpty }) else { return nil }
-        func words(_ choice: AgentChatConfigOption.Choice) -> String { (choice.value + " " + choice.name).lowercased() }
+    static func autoMode(in option: AgentChatConfigOption) -> String? {
         func edits(_ text: String) -> Bool { text.contains("accept") || text.contains("edit") }
-        let value = option.choices.first { words($0).contains("auto") && !edits(words($0)) } ?? option.choices.first { edits(words($0)) && !words($0).contains("plan") }
-        return value.map { (option.id, $0.value) }
+        return (option.choices.first { words($0).contains("auto") && !edits(words($0)) } ?? option.choices.first { edits(words($0)) && !words($0).contains("plan") })?.value
     }
+
+    /// The mode in which it only plans.
+    static func planMode(in option: AgentChatConfigOption) -> String? { option.choices.first { words($0).contains("plan") }?.value }
+
+    static func modes(in options: [AgentChatConfigOption]) -> AgentChatConfigOption? {
+        options.first { $0.category == "mode" && !$0.isBoolean && !$0.choices.isEmpty }
+    }
+
+    private static func words(_ choice: AgentChatConfigOption.Choice) -> String { (choice.value + " " + choice.name).lowercased() }
 }

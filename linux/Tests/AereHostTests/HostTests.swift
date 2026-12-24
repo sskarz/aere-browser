@@ -166,6 +166,44 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.texts(chat)[1].contains("You: the word is plum"), mac.texts(chat)[1])
     }
 
+    func testAnAgentThatOnlyPlannedPlansWhenItComesBack() throws {
+        machine = try Machine(keepsSessions: true)
+        let identity = RemoteIdentity()
+        var mac = try allowedMac(identity)
+        let (project, chat) = try start(mac, "mode plan")
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat) == ["plan"] })
+        func again(_ text: String, _ count: Int) throws {
+            mac.close()
+            machine.restart()
+            mac = try connect(identity)
+            _ = mac.watch(chat)
+            XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: text) })
+            XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == count })
+        }
+        try again("mode", 2)
+        XCTAssertEqual(mac.texts(chat).last, "plan", "before its first turn")
+        // It can't go back to it: nothing is sent, and it is not forgotten.
+        machine.environment["STAND_IN_STUCK"] = "yes"
+        mac.close()
+        machine.restart()
+        machine.environment["STAND_IN_STUCK"] = nil
+        mac = try connect(identity)
+        _ = mac.watch(chat)
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say acted") })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.status == "failed" })
+        XCTAssertEqual(mac.chats[chat]?.entries.last?.text.contains("Plan mode"), true)
+        XCTAssertEqual(mac.texts(chat).count, 2)
+        try again("mode", 3)
+        XCTAssertEqual(mac.texts(chat).last, "plan")
+        // Its plan was approved: it plans no more.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "mode default") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).count == 4 })
+        try again("mode auto", 5)
+        try again("say on", 6)
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "mode") })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) && mac.texts(chat).last == "auto" })
+    }
+
     func testPermissionStopAndAnAgentThatDies() throws {
         machine = try Machine()
         let mac = try allowedMac()
