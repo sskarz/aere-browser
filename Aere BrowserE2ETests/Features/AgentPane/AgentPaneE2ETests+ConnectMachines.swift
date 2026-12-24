@@ -30,7 +30,10 @@ final class TestWire: RemoteDirectSocket {
         guard !isClosed, !isSilent else { return }
         var data = data
         if spoils, !data.isEmpty { data[data.index(before: data.endIndex)] ^= 1 }
-        DispatchQueue.main.async { MainActor.assumeIsolated { if let other = self.other, !other.isClosed { other.onData?(data) } } }
+        DispatchQueue.main.async { MainActor.assumeIsolated {
+            // What was still on its way when the Wi-Fi went is lost too.
+            if !self.isSilent, let other = self.other, !other.isClosed { other.onData?(data) }
+        } }
     }
 
     func close() {
@@ -839,6 +842,9 @@ extension AgentPaneE2ETests {
         let choice = try XCTUnwrap(view.remoteChoice)
         _ = await waitUntil(timeout: 5) { choice.rows.count == 1 }
         XCTAssertEqual(choice.rows.map(\.folder.name), ["aere"], "what was used there last")
+        let fits = { abs(sheet.frame.height - view.fittingSize(width: view.bounds.width).height) < 1 }
+        _ = await waitUntil(timeout: 2) { fits() }
+        XCTAssertTrue(fits(), "no empty strip below the buttons, also when the folders come while it changes its height")
 
         // All its folders, one level at a time.
         try press(choice.otherButton)

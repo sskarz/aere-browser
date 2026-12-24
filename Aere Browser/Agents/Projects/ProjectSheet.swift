@@ -435,7 +435,9 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
         frame.origin.y += frame.height - size.height
         frame.size.height = size.height
         guard animated, window.isVisible, !AereTheme.reduceMotion else { return window.setFrame(frame, display: true, animate: false) }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.18; window.animator().setFrame(frame, display: true) }
+        // What changes the sheet meanwhile, such as the folders of that machine, stops the movement halfway: it ends at the right height anyway.
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; window.animator().setFrame(frame, display: true) },
+                                             completionHandler: { [weak self] in MainActor.assumeIsolated { self?.relayout() } })
     }
 
     func controlTextDidChange(_ obj: Notification) {
