@@ -33,7 +33,9 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Space swipe](features/interactive-space-swipe.md) ·
 [back / forward swipe (Ink Nudge)](features/history-swipe.md) ·
 [Zen-style swipe](features/zen-space-swipe.md) ·
-[instant Space switch](features/instant-space-switch.md)
+[instant Space switch](features/instant-space-switch.md) ·
+[Space keys, archive time, pinned-tab Peek](features/space-keys-archive-pinned-peek.md) ·
+[Delete Folder deletes what is inside](features/folder-delete.md)
 
 **Browsing features**
 [Split View, Peek, Little Arc, page tools, media](features/split-peek-littlearc-chrome-media.md) ·
@@ -44,13 +46,20 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Easel canvas](features/easel-canvas.md) ·
 [Easels in the sidebar](features/ui-fixes-easels-sidebar.md) ·
 [deferred features (M9)](features/deferred-features.md) ·
-[daily-driver basics (M12)](features/daily-driver-basics.md) ·
+[history and clearing data](features/history.md) ·
+[printing, PDF, saving pages](features/printing.md) ·
+[passwords](features/passwords.md) ·
+[addresses](features/addresses.md) ·
+[translation](features/translation.md) ·
+[website notifications](features/notifications.md) ·
 [shortcuts, site search, PiP (M13b)](features/m13b-shortcuts-search-pip.md) ·
 [Notes](features/m14-notes.md) ·
 [Live Folders](features/m14-live-folders.md) ·
 [Capture](features/m14-capture.md) ·
-[Library](features/m14-library.md) ·
+[Library drawer](features/library-drawer-2026-12-14.md) ·
 [onboarding and import](features/onboarding.md) ·
+[First Ink: the first-launch welcome](features/first-ink.md) ·
+[disk image window and install card](features/install-card.md) ·
 [importers on real data](features/importers-real-data.md) ·
 [Sign-in Slip: other apps' sign-ins](features/sign-in-slip-2026-12-14.md)
 
@@ -64,7 +73,9 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [media controls: skip, scrub, tracks, system PiP](features/media-controls-2026-12-13.md) ·
 [miniplayer gestures, removing extensions, address pill](features/miniplayer-extensions-pill-2026-12-09.md) ·
 [download activity + tooltips](features/download-activity-2026-12-10.md) ·
-[download pause, resume, try again](features/download-pause-retry-2026-12-13.md)
+[download pause, resume, try again](features/download-pause-retry-2026-12-13.md) ·
+[download notice](features/download-notice-2026-12-11.md) ·
+[back / forward cache, miniplayer corners and pinch](features/backforward-miniplayer-2026-12-11.md)
 
 **On-device AI**
 [design](features/m16-ai-draft.md) ·
@@ -80,7 +91,9 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [page edge on collapse](features/page-edge-collapse.md) ·
 [state blending](features/state-blending-transitions.md) ·
 [faster motion](features/faster-motion.md) ·
-[smoothness demo video](features/smoothness-demo-video.md)
+[smoothness demo video](features/smoothness-demo-video.md) ·
+[Ink spring: how Split View moves](features/split-spring.md) ·
+[Ink Pop: toasts and notices](features/toast-motion.md)
 
 **Gap rounds (2026-12-10)**
 [shell](features/shell-2026-12-10.md) ·
@@ -88,6 +101,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [system](features/system-2026-12-10.md) ·
 [sync between Macs](features/sync-design.md) ·
 [security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·
+[security audit](features/security-audit-2026-12-12.md) ·
 [Report Bug (crash reports to GitHub issues)](features/bug-reports.md) ·
 [reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·
 [apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md) ·
@@ -110,18 +124,44 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 
+**Agent chats and projects**
+[agents redesign: Settings, chat box, projects, coordinator](features/agents-redesign.md) ·
+[the chat pane and how agents are launched](features/m18-agent-pane.md) ·
+[several chats, in real folders](features/agent-chats-and-folders.md) ·
+[the project page](features/agent-experience-page.md) ·
+[coordinator inbox and decision cards](features/coordinator-inbox.md) ·
+[the person's own message in threads](features/forwarded-messages.md) ·
+[queue, steer, interrupt](features/agent-queue-steer.md) ·
+[artifacts](features/artifacts.md) ·
+[project memory](features/project-memory.md) ·
+[project models](features/project-models.md) ·
+[deleting a project or a thread](features/project-delete.md) ·
+[threads don't overwrite each other](features/thread-safety.md) ·
+[context budget and the prompt cache](features/context-budget.md) ·
+[Inkwell: the usage meter](features/inkwell.md) ·
+[agent sign-in without Terminal](features/agent-sign-in-sheet-2026-12-16.md) ·
+[how long agent tools take](features/agent-tool-timing/README.md) ·
+[old model: Spaces as projects](features/project-spaces.md) ·
+[old model: the Lead](features/project-lead.md)
+
 **Performance**
 [benchmarks vs Safari / Chrome / Zen](features/m17-performance.md) ·
 [many-tab idle](features/many-tab-idle.md) ·
 [perf and dead code](features/perf-and-dead-code-2026-12-06.md) ·
 [core](features/overnight-perf-core.md) ·
 [shell](features/overnight-perf-shell.md) ·
-[features](features/overnight-perf-features.md)
+[features](features/overnight-perf-features.md) ·
+[overnight run, 2026-12-12](features/overnight-perf-2026-12-12.md) ·
+[benchmark against five browsers: plan](features/benchmark-2026-12-18-plan.md) ·
+[its results](features/benchmark-2026-12-18-results/README.md) ·
+[speed and power, 2026-12-22](features/speed-and-power-2026-12-22/README.md) ·
+[speed and power, 2026-12-23](features/speed-and-power-2026-12-23/README.md)
 
 **Building, testing, releasing**
 [build flavors and parallel tests](features/build-flavors-and-parallel-testing.md) ·
 [updates and releases](features/updates-and-releases.md) ·
-[E2E suite and hardening](features/e2e-suite-and-hardening.md) ·
+[unit tier](features/unit-tier.md) ·
+[waiting without fixed sleeps](features/test-sleeps.md) ·
 [test consolidation](features/test-consolidation.md) ·
 [QA coverage](features/qa-coverage.md) ·
 [README media](features/readme-media.md)

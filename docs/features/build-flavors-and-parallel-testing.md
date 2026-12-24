@@ -283,56 +283,9 @@ tools/install-dev.sh --dest /some/folder  # → /some/folder/Aere Browser Dev.ap
 
 ---
 
-## Proof runs (2026-12-03)
-
-All runs below used the non-intrusive E2E target only (`tools/e2e.sh`, which always passes `-only-testing:"Aere BrowserE2ETests…"`).
-
-**Two slots at once, pair 1.** Started in the same second:
-- `tools/e2e.sh --slot 1 -only-testing:"Aere BrowserE2ETests/NotificationsSmokeE2ETests"`
-- `tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/AdversarialAddressesE2ETests"`
-
-The suites overlapped: 18:48:00–18:48:15 and 18:48:00–18:48:39.
-
-| Slot | Bundle id | Result | Data stores left |
-|---|---|---|---|
-| 1 | `com.sanskarthapa.Aere-Browser.dev.slot1` | 10 / 10 passed | 0 |
-| 2 | `com.sanskarthapa.Aere-Browser.dev.slot2` | 11 / 11 passed | 0 |
-
-**Two slots at once, pair 2.**
-- Slot 1: `CrossFeatureProfilesE2ETests` + `LittleArcSmokeE2ETests` (extra profiles, the Little Arc pasteboard): 9 / 9 passed, 0 stores left.
-- Slot 2: `SettingsAuditE2ETests` + `ProfilesSmokeE2ETests` (the Dev default-browser labels must fit; profile stores created and deleted): 12 / 12 passed, 0 stores left.
-
-**Full suite, default slot** (`tools/e2e.sh`, about 9 minutes):
-- First run: 346 tests (342 + 4 new `BuildIdentitySmokeE2ETests`), 320 passed, 25 opt-in skips, **1 failed**: `DesignSystemSmokeE2ETests.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed` looked up `AppIcon` in the Dev host (#184). Fixed; the class then passed 6 / 6.
-- Second run (19:03–19:13): **346 tests, 321 passed, 0 failed, 25 opt-in skips**.
-- Data stores left in `~/Library/WebKit/com.sanskarthapa.Aere-Browser.dev/WebsiteDataStore/`: 0.
-
-**XCTest parallel workers** (`tools/e2e.sh --slot 3 -parallel-testing-enabled YES -parallel-testing-worker-count 2` on `ProfilesSmokeE2ETests`, `HistorySmokeE2ETests`, `CrossFeatureProfilesE2ETests`):
-- Xcode started two Dev hosts with the same bundle id (pids 66905 and 66909) and gave each whole classes.
-- 19 / 19 passed, 0 stores left. The pid-aware ledger (#180) is what makes this safe; before it, the second host's class `setUp` would sweep the first host's live stores.
-- **Not adopted.** The two workers share one bundle id, so they share the default UserDefaults domain, WebKit's default content-rule-list folder and the slot's snapshot folder. This was one small sample. Separate slots are the supported way to run things in parallel.
-
-**Release vs Dev identity** (`PlistBuddy` on the built `Info.plist`):
-
-| Build | Product | `CFBundleIdentifier` | `CFBundleName` / `CFBundleDisplayName` | `CFBundleIconName` | `AereBuildFlavor` |
-|---|---|---|---|---|---|
-| `xcodebuild -configuration Release build` | `Aere Browser.app` | `com.sanskarthapa.Aere-Browser` | Aere Browser / Aere Browser | AppIcon | release |
-| `tools/make-aere-browser-dmg.sh` (universal x86_64 + arm64, signed, `dist/Aere-Browser-1.0.dmg`, 7.7 MB) | `Aere Browser.app` | `com.sanskarthapa.Aere-Browser` (checked by the script) | Aere Browser | AppIcon | release |
-| Debug (`build-for-testing`, the test host) | `Aere Browser Dev.app` | `com.sanskarthapa.Aere-Browser.dev` | Aere Browser Dev / Aere Browser Dev | AppIconDev | dev |
-| `tools/install-dev.sh --dest <scratch>` (Release configuration, arm64) | `Aere Browser Dev.app` | `com.sanskarthapa.Aere-Browser.dev` | Aere Browser Dev / Aere Browser Dev | AppIconDev | dev |
-| `tools/e2e.sh --slot 2` | `Aere Browser Dev.app` | `com.sanskarthapa.Aere-Browser.dev.slot2` | Aere Browser Dev | AppIconDev | dev |
-
-None of these apps or the `.dmg` was opened or launched. `~/Applications` was not touched.
-
----
-
 ## Risks and gaps
 
 - **Code signing for new bundle ids.** Automatic signing with the "Apple Development" identity works for `…dev` and `…dev.slotN` because the entitlements (camera, microphone, location) need no provisioning profile. An entitlement that needs a profile (for example the passkey browser entitlement in `docs/roadmap.md`) would need one App ID per slot, or slots signed "to run locally".
-- **XCTest's own parallel testing** (`-parallel-testing-enabled YES`) is not adopted; see the proof section.
-- **Test runs still leave empty preference files (an older leak, not caused by this change).** `~/Library/Preferences/<bundle id>.uitest.<id>.plist` files of 42 bytes (an empty dictionary) reappear after teardown deletes them. cfprefsd seems to write the emptied domain back after the file was removed.
-  - Earlier runs under the Release id left 1,194 files named `com.sanskarthapa.Aere-Browser.uitest.*`. They were left in place; they are empty, and safe for the owner to delete.
-  - Under the Dev id, a full run added about 38 (44 → 82).
-  - They hold no data and never collide (unique names), but they pile up. A sweep of empty `<bundle id>.uitest.*` files at class setUp would fix it.
-- **The old shared ledger** `/tmp/aere-test-datastores.txt` is no longer read or written. It is harmless and can be deleted.
+- **XCTest's own parallel testing** (`-parallel-testing-enabled YES`) is not adopted. Two workers passed once (2026-12-03, 19 tests), but they share one bundle id, and with it the default UserDefaults domain, WebKit's content-rule-list folder and the slot's snapshot folder. Separate slots are the way to run things in parallel.
+- **Empty preference files.** cfprefsd writes a test's emptied `<bundle id>.uitest.<id>.plist` back after teardown deleted it. `tools/e2e.sh` removes its slot's empty ones after a run.
 - **The scheme's product reference** still says `Aere Browser.app`. Xcode resolves the real product name from the build settings, so builds, tests and `TEST_HOST` are unaffected. It is cosmetic in the Products group.

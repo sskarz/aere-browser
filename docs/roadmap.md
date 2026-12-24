@@ -53,7 +53,7 @@ Run as two parallel worktrees (m13a sidebar and layout, slot 1; m13b shortcuts, 
 | Feature | What "done" means | Status |
 |---|---|---|
 | Notes | Plain rich-text notes as sidebar items (Arc's Notes), separate from Easels, persisted and searchable from the Command Bar. | Done (`docs/features/m14-notes.md`): schema v17, ⌃⌘N, refused in incognito, no images |
-| Library | One card for Downloads, Easels, Notes, media and Spaces (Arc's Library). | Done (`docs/features/m14-library.md`): ⇧⌘L, search across sections, two-press delete, Downloads only in incognito |
+| Library | One card for Downloads, Easels, Notes, media and Spaces (Arc's Library). | Done (now a drawer: `docs/features/library-drawer-2026-12-14.md`): ⇧⌘L, search across sections, two-press delete, Downloads only in incognito |
 | Capture | A screenshot tool for a region or the whole page, saved to an Easel, the clipboard or a file. | Done (`docs/features/m14-capture.md`): ⇧⌘2, whole page cut at 16,384 pt, captures kept for the Library |
 | Live Folders | Pinned folders that refresh from a feed (RSS/Atom first; GitHub pull requests later need a token). | Done for RSS/Atom (`docs/features/m14-live-folders.md`): schema v18; GitHub pull requests still need a token |
 

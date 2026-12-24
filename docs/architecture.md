@@ -231,13 +231,19 @@ Full write-up: `docs/features/atc-blocking-boosts-extensions-easels.md`.
 
 ## 10. E2E Suite & Hardening (M7)
 
-Full write-up: `docs/features/e2e-suite-and-hardening.md`.
+The M7 suite (features crossed, journeys, hostile input) has since been merged by feature: `docs/features/test-consolidation.md`. What it hardened, with the root causes in lessons #61–#70:
 
-- **`Aere BrowserE2ETests/Suite/`** holds Tier 3 (features crossed), Tier 4 (journeys) and Tier 5 (adversarial) tests in the same TEST_HOST target as `Smoke/`: 126 tests, about 120 s.
 - **Untrusted text is cleaned at the boundary.** `PageText` (in `TabWebState.swift`) makes page titles single-line, bidi-free and ≤ 300 characters before they reach any chrome, history or FTS; dialog messages are capped at 2 000. The address pill shows `URLComponents.encodedHost` (punycode) and never `user:password@`.
-- **Untrusted input is refused early.** `AddressResolver` never resolves `javascript:`; `AereAppController` accepts only http/https with a host from Launch Services; `WebKitTab` refuses page-initiated top-level navigations to `file:`/`data:`, caps popup bursts (4 per 2 s), and offers "Block Dialogs" from a page's second dialog.
+- **Untrusted input is refused early.** `AddressResolver` never resolves `javascript:`; `AereAppController` accepts only http/https with a host (≤ 2 MB) from Launch Services, and local web documents opened from Finder (#1710); `WebKitTab` refuses page-initiated top-level navigations to `file:`/`data:`, caps popup bursts (4 per 2 s), and offers "Block Dialogs" from a page's second dialog.
 - **Files from outside stay inside their folder.** `DownloadCenter.sanitizedFilename` + reserved destinations for downloads; `SafeZip` (strict, size-limited, CRC-checked) for extension archives and the zips of Antigravity's plugins.
 - **The store opens no matter what.** `AereStore.openRecovering` moves a damaged file aside, leaves a newer schema untouched, and runs unsaved when it must; `StoreIssueCard` tells the user.
+- **Flight Paths (ATC) regexes are bounded.** Patterns are at most 512 characters, nested quantifiers are refused with an explanation, and a regex sees at most 2,048 characters of the address (#68).
+- **Extension popups** size themselves from the page, between 120 × 40 and 800 × 600 (#65).
+- **Accepted limits.**
+  - The popup cap is per tab and by time: a page that opens one popup every 600 ms is not stopped. WebKit's need for a click is the main defence.
+  - The nested-quantifier check also refuses some harmless patterns, such as `(ab+)+c`.
+  - Punycode is shown for every international domain, also honest ones: there is no guessing about look-alike letters.
+  - No test uses a real camera, microphone or location grant, so sleep sparing a tab that records was never driven end to end.
 
 
 ---
@@ -325,14 +331,14 @@ Details: `docs/features/space-colour.md`. No new layers.
 
 ## 15. History and Clearing Browsing Data (M12a)
 
-Details: `docs/features/daily-driver-basics.md`. No new layers and no schema change.
+Details: `docs/features/history.md`. No new layers and no schema change.
 - **Store.** `AereStore.historyEntries` (newest visit first, optional FTS5 match through the same `ftsQuery` sanitiser as the Command Bar) and three deletes: by URLs, by host (URLs parsed in Swift, host or subdomain, never `LIKE` on raw text) and by `last_visit_at >= since`. All run on the store queue; the `history_ad` trigger keeps `history_fts` in sync.
 - **Workspace.** `Workspace.clearBrowsingData` and `forgetSite` are the mutation points: history through the store, website data through two new `TabEngine` requirements (`clearWebsiteData`, `forgetWebsiteData`) that `WebKitTabEngine` runs on the profile's cached `WKWebsiteDataStore` (`removeData(ofTypes:modifiedSince:)`; `dataRecords` → `displayName` match → `removeData(ofTypes:for:)`). Incognito workspaces have no store, so every wrapper is a no-op there.
 - **Shell.** `HistoryCard` and `ClearBrowsingDataCard` (`Features/History/`) are centered overlay cards; `BrowserWindowController.showHistory()` / `showClearBrowsingData(returnToHistory:)` own them. ⌘Y is a `BrowserShortcut`; the History menu and two `AppCommand`s reach the same methods. Forget This Site lives in the site settings card and in Settings ▸ Websites & Extensions ▸ All websites.
 
 ## 16. Print, Export as PDF, Save Page As, Ask Where to Save (M12b)
 
-Details: `docs/features/daily-driver-basics.md` (12b). No new layers and no schema change.
+Details: `docs/features/printing.md`. No new layers and no schema change.
 - **Engine.** `Engine/PageOutput.swift` holds the page work as `WebKitTab` extensions (`makePrintOperation`, `makePDF` (whole-page `createPDF`, then line-aware slices joined with PDFKit), `makeWebArchive`, `pageOutputProblem`) and the two panels as `WebKitTabEngine` extensions: `presentSavePanel` (an `NSSavePanel` sheet, or the `savePanelResponder` test hook) and `runPrint` (window-modal `runModal(for:…)`, or the `printResponder` hook that saves the job as a PDF with no panels). Every request is recorded (`savePanelRequests`, `printRequests`).
 - **Downloads.** `DownloadCenter.asksWhereToSave` (read per download from `AereSettings.askWhereToSaveDownloads`) and `savePanelPresenter` (the engine's `presentSavePanel`): the save panel decides the destination; Cancel cancels the `WKDownload` before it writes and drops its row. A file chosen to replace is set aside in a temporary folder until the download finishes and restored if it fails or is cancelled; a folder is never replaced (#123).
 - **PDF slicing (QA).** `makePDF` measures the page from all of WebKit's PDF pages (a page over 14 400 pt comes back as several, #121), cuts in real gaps between line boxes (#124), and checks a per-document token in the `"aere"` world after every slice so a navigation stops the export with `.pageChanged` (#122). Test hook `savePanelDeferredResponder` answers a save panel later.
@@ -340,7 +346,7 @@ Details: `docs/features/daily-driver-basics.md` (12b). No new layers and no sche
 
 ## 17. Passwords (M12c)
 
-Details: `docs/features/daily-driver-basics.md` (12c). One schema change (v11 `password_exceptions`). No new content world and no new message handler.
+Details: `docs/features/passwords.md`. One schema change (v11 `password_exceptions`). No new content world and no new message handler.
 - **Storage.** The `PasswordStore` protocol (`Features/Passwords/PasswordStore.swift`; `nonisolated`, async) has two backends:
   - `KeychainPasswordStore` in the app: login keychain (`kSecUseDataProtectionKeychain: false`), service `com.sanskarthapa.Aere-Browser.passwords.<profile>`, account `"<origin> <user>"`, JSON metadata in `kSecAttrGeneric`, on a private serial queue. It refuses to run under the test host, and **no test runs it**.
   - `InMemoryPasswordStore` under XCTest or `--ui-testing`: one per storage id for the life of the process, so `relaunchSession(storageID:)` keeps logins.
@@ -355,7 +361,7 @@ Details: `docs/features/daily-driver-basics.md` (12c). One schema change (v11 `p
 
 ## 18. Translate Pages on This Mac (M12d)
 
-Details: `docs/features/daily-driver-basics.md` (12d). No schema change, no new content world, no new message handler; two `AereSettings` keys (`aere.translation.target`, `aere.translation.alwaysTranslate`).
+Details: `docs/features/translation.md`. No schema change, no new content world, no new message handler; two `AereSettings` keys (`aere.translation.target`, `aere.translation.alwaysTranslate`).
 - **Page side.** `TranslationPageScript.source` is spliced into `AerePageScript` after the password script, so it runs in the isolated `"aere"` world, main frame only. `window.__aereTranslate` (`sample`, `begin`, `apply`, `restore`, `active`) is called by native code through `WebKitTab.evaluateInAereWorld(_:arguments:)` (callAsyncJavaScript in the aere world, values as arguments). Ids and originals live in a `Map` / `WeakMap` in that world, so nothing but the text itself is written to the DOM. While translated, a throttled `MutationObserver` posts `translateMore` / `translateLimit` through the one `aere` handler; `WebKitTab.didReceivePageMessage` hands them to the manager.
 - **Manager.** `PageTranslationManager` (`@MainActor`, `Features/Translation/PageTranslationManager.swift`) is owned by `WebKitTabEngine.translation` (one for every window, incognito included). It detects the language after each `didFinish` (`<html lang>`, else `NLLanguageRecognizer` in a detached task), keeps one job per tab (session number, queue, counts), sends batches of ≤ 120 strings / 4000 characters to the translator, writes them back, and ends the job on every commit, crash or tear-down (`WebKitTab.documentSerial` guards late answers). State is per tab: `TabWebState.pageLanguage` and `TabWebState.translation` (`PageTranslationState`), never app-wide.
 - **Translator seam.** `PageTranslator` (`Features/Translation/PageTranslator.swift`): `AppleTranslator` in the app (Translation framework: `LanguageAvailability`, `TranslationSession(installedSource:target:)`, and a hidden SwiftUI `.translationTask` host for `prepareTranslation()` downloads); `FakePageTranslator` under the XCTest host and `--ui-testing`. `AereAppController.makeEngine` picks one. **No E2E test runs `AppleTranslator`.**
@@ -363,7 +369,7 @@ Details: `docs/features/daily-driver-basics.md` (12d). No schema change, no new 
 
 ## 19. Website Notifications (M12e)
 
-Details: `docs/features/daily-driver-basics.md` (12e). Schema v12 (`site_settings.notifications`, `notifications_at`), one `AereSettings` key (`aere.notifications.allowRequests`), and the **single page-world script** in Aere.
+Details: `docs/features/notifications.md`. Schema v12 (`site_settings.notifications`, `notifications_at`), one `AereSettings` key (`aere.notifications.allowRequests`), and the **single page-world script** in Aere.
 - **Page side.** `NotificationPageScript` (`Features/Notifications/NotificationPageScript.swift`) is a `WKUserScript` at document start, in every frame, in `WKContentWorld.page`, added by `WebKitTabEngine.addPageScripts(to:for:)` after the aere-world scripts (so a Boost / rebuild keeps it). It defines `window.Notification` only in secure contexts (https, or http on 127.0.0.1 / [::1] / localhost) whose `window.origin` equals `location.origin` (not in documents the site sandboxes, #163); a same-origin iframe gets the top window's object, a cross-origin one gets none. It captures `window.webkit.messageHandlers.aereNotifications` in a closure and sets `window.webkit` to `undefined` for the page. Requests, shows and closes are `postMessage` calls answered through `WKScriptMessageHandlerWithReply`; one long-poll `sync` message per document carries permission changes and the click / close events of that document's origin back (events for another origin wait in the tab's queue, #162; a page back from the back-forward cache listens again, #164).
 - **The baked permission.** `Notification.permission` is synchronous, so the shim starts from a value baked into its source (`NotificationBake`: origin + permission). `WebKitTab.prepareNotificationShim` runs in `decidePolicyFor navigationResponse` for the main frame and, when the bake for the response's origin differs from the installed one, rebuilds the tab's user scripts (`WebContentConfigurator.rebuildUserScripts(of:)`) before the document is created. A popup shares its opener's `WKUserContentController`, so it starts with the opener's bake and a rebuild updates the bake of every tab on that controller (#161). Incognito bakes `"*"` / denied once at configuration.
 - **Manager.** `NotificationManager` (`Features/Notifications/NotificationManager.swift`, `@MainActor`, owned by `WebKitTabEngine.notifications`, created in `AereAppController.makeEngine`) validates every message (`NotificationPolicy.parse`: strict types, allowed keys, lengths), takes the origin from `WKScriptMessage.frameInfo.securityOrigin` (main frame only), checks the secure context, the user's gesture (`AereWebView.lastUserInputAt`, a real `NSEvent` other than Esc within 5 s, cleared when a new document commits, #160), the permission, rate limits (20 shown per origin per minute, 200 messages per tab per second), and one prompt per tab. It keeps a content-free `events` log for tests.
@@ -374,7 +380,7 @@ Details: `docs/features/daily-driver-basics.md` (12e). Schema v12 (`site_setting
 
 ## 20. Address Autofill (M12f)
 
-Details: `docs/features/daily-driver-basics.md` (12f). The milestone adds schema v13 (the `addresses` table) and one `AereSettings` key (`aere.addresses.offer`). It adds no content world, no message handler and no page-world script. Credit cards are excluded by the owner's decision.
+Details: `docs/features/addresses.md`. The milestone adds schema v13 (the `addresses` table) and one `AereSettings` key (`aere.addresses.offer`). It adds no content world, no message handler and no page-world script. Credit cards are excluded by the owner's decision.
 - **Page side.** `AddressPageScript.source` (`Features/Addresses/AddressPageScript.swift`) is spliced into `AerePageScript` before the translation script, so it runs in the isolated `"aere"` world, main frame only.
   - It classifies fields: `autocomplete` tokens first (any `cc-*` marks a card field, never touched), then English name / id / label / placeholder heuristics. It groups them by form, `section-*` and shipping / billing.
   - It posts `addressFieldFocused` / `addressFieldMoved` / `addressFieldBlur` / `addressFieldKey` and `addressSubmitted` through the one `aere` handler.
@@ -544,7 +550,7 @@ Owner's report: the sidebar collapse flashed the page and wasn't smooth; the two
 
 ## 29. M14 Arc Extras, Easel Canvas and Importers (2026-12-05)
 
-Owner's requests plus M14, built as six streams (each: build → review → adversarial QA), merged as a linear chain; details in `docs/features/importers-real-data.md`, `easel-canvas.md`, `m14-notes.md`, `m14-live-folders.md`, `m14-capture.md`, `m14-library.md`, lessons #520–#611.
+Owner's requests plus M14, built as six streams (each: build → review → adversarial QA), merged as a linear chain; details in `docs/features/importers-real-data.md`, `easel-canvas.md`, `m14-notes.md`, `m14-live-folders.md`, `m14-capture.md`, `library-drawer-2026-12-14.md`, lessons #520–#611.
 
 - **Schema.** v17 Notes: `sidebar_items` rebuilt (new table, copy, drop, rename) so `kind` may be `note`, plus `notes` (integer `seq` key, JSON runs body, plain text) and `notes_fts` kept by triggers. `AereStore.migrate` now turns `PRAGMA foreign_keys` off around all pending migrations (a rebuild must not cascade into `windows` and others) and back on after. v18 Live Folders: `live_folders` and `live_folder_items`, both cascading from `sidebar_items`. Both use IF NOT EXISTS for objects they create, because the downgrade tests set `user_version` back without dropping tables (#560, #566). A later rename-old-first rebuild of `sidebar_items` would retarget these foreign keys to the old name: rebuild with new-table-then-rename.
 - **Selected item kinds.** The page card shows a web page, an Easel (`EaselCanvasView`) or a Note (`NoteEditorView`). `BrowserWindowController.hasNoPageSelected` (an Easel or Note selected, no Peek) is the one switch for page-only actions: `BrowserShortcut.actsOnSelectedPage` keys are swallowed and counted, `AppCommand.selectedPageCommands` aren't offered, `PageMenuModel.pageActionsEnabled` disables the menu items. Zoom keys go to the Easel canvas instead.
@@ -583,7 +589,7 @@ Owner's decisions of 2026-12-04 (draft `docs/features/m16-ai-draft.md`, now merg
 
 - **AI off is zero work.** `AIService` takes engine and power-source factories and builds them, plus the availability watcher, only when the AI switch is on or something asks for the model (`isActive`). After `shutDown()` a late read builds the engine but never restarts the power source or watcher. `historyIndex` is built only with AI and history search on. Details: `docs/features/perf-and-dead-code-2026-12-06.md`.
 - **Many-tab idle cost is WebKit's, not ours.** Hidden WebContent processes of pages shown once cost ~0.03 % CPU and 1.6 wakeups/s each (decaying over minutes); never-shown pages and the app process stay near zero. `tools/bench` now splits each idle window by process kind (app, front content, hidden content, GPU, networking).
-- **E2E layout.** One class per feature in `Aere BrowserE2ETests/Features/` (`+Topic` extension files), whole-app classes in `Suite/`, demo videos in `Smoke/`. Old tests live on as named `scenario(…)` blocks; sessions leave their data stores to sweeps every 30 tests and at class end (#781), and the Networking process restarts every 30 tests (#780). Method, coverage map and rules for new tests: `docs/features/test-consolidation.md`.
+- **E2E layout.** One class per feature in `Aere BrowserE2ETests/Features/` (`+Topic` extension files), whole-app classes in `Suite/`, demo videos in `Smoke/`. Old tests live on as named `scenario(…)` blocks; sessions leave their data stores to sweeps every 30 tests and at class end (#781), and the Networking process restarts every 30 tests (#780). Method and rules for merged tests: `docs/features/test-consolidation.md`.
 
 ## 33. Many-Tab Idle and AI Extras (2026-12-07)
 
