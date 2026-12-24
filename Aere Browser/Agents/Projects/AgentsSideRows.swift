@@ -116,12 +116,6 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
     }
 
     private var pointerInside = false
-    /// Made anew under a resting pointer: AppKit says so a frame or two later, and the row went pale until then.
-    func lookForPointer() {
-        guard let window, window.isKeyWindow else { return }
-        pointerInside = visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-        refreshHoverForCapture()
-    }
     override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
     override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
     func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
