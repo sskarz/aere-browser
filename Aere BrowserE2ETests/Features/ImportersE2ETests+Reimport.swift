@@ -183,6 +183,23 @@ extension ImportersE2ETests {
         XCTAssertEqual(payload.spaces.map { $0.pinned.map(\.title) }, [["emu", "More Favorites"], ["emu"], ["koala"]])
         XCTAssertEqual(payload.favorites.map(\.title), Array(many.prefix(24)))
         XCTAssertEqual(payload.spaces[0].pinned.last?.children.map(\.title), Array(many.suffix(6)))
+
+        // A damaged file: folders that are inside themselves and each other end, and what they hold is there once.
+        let loopSpaces: [Any] = ["s", ["id": "s", "title": "Loop", "newContainerIDs": [pinned, "pins"]]]
+        var loopItems: [Any] = container("pins", ["f"]) + tab("emu") + tab("koala")
+        loopItems += ["f", ["id": "f", "title": "F", "childrenIds": ["g", "g", "f", "emu"]]] as [Any]
+        loopItems += ["g", ["id": "g", "title": "G", "childrenIds": ["f", "g", "f", "koala"]]] as [Any]
+        let loops: [String: Any] = ["spaces": loopSpaces, "items": loopItems]
+        func read(_ content: [String: Any]) throws -> (spaces: [ImportedSpace], favorites: [ImportedBookmark]) {
+            try BrowserImportFormats.arcSidebar(JSONSerialization.data(withJSONObject: ["sidebar": ["containers": [content]]]))
+        }
+        let folder = try XCTUnwrap(try read(loops).spaces.first?.pinned.first)
+        XCTAssertEqual(folder.children.map(\.title), ["G", "emu"])
+        XCTAssertEqual(folder.children.first?.children.map(\.title), ["koala"])
+
+        // Favorites come without any Space too.
+        let alone: [String: Any] = ["items": container("top", ["emu"]) + tab("emu"), "topAppsContainerIDs": [["default": true], "top"] as [Any]]
+        XCTAssertEqual(try read(alone).favorites.map(\.title), ["emu"])
     }
 
     func partArcTwiceReusesItsSpacesEvenRenamed() async throws {

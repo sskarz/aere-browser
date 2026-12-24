@@ -787,6 +787,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             load(failed)
         } else if let url = webView.url, PracticePage.isPractice(url, profileID: profile.id) {
             load(url)
+        } else if webView.url == nil, !webView.isLoading, let current = webView.backForwardList.currentItem {
+            // A woken tab was stopped before its page arrived. It keeps its Back and Forward.
+            webView.go(to: current)
         } else if webView.url == nil, !webView.isLoading, let url = state.url ?? userInitiatedURL {
             // The tab's first page was stopped before it arrived: WebKit has nothing to reload.
             load(url)

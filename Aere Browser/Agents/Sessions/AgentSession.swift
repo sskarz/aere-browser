@@ -991,6 +991,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             // brings it up) stays: the driver looks for it when that step runs and asks `checkLate` before it acts on it.
             var waiting: [Int: AgentAuthorization] = [:]
             var covered: [Int: AgentAuthorization] = [:]
+            let called = steps
             for index in steps.indices {
                 let named = try await naming(steps[index], on: target, checker: checker, mayComeLater: true, isFirst: index == 0)
                 steps[index] = named.step
@@ -1031,10 +1032,13 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                 let page = target.state.currentItemURL ?? target.webView?.url
                 let isOrdinary = page.flatMap { AgentHardBlocks.reason(for: $0) } == nil
                 (checker as? AgentSafety)?.addressDidChange(target)
-                guard late[index] != nil || !isOrdinary else { return }
-                let covered = late[index] ?? given[index]
-                try self.ensureNotPaused(target)
-                _ = try await checker.authorize(step.withoutNames, on: target, session: self, covered: covered)
+                if late[index] != nil || !isOrdinary {
+                    let covered = late[index] ?? given[index]
+                    try self.ensureNotPaused(target)
+                    _ = try await checker.authorize(step.withoutNames, on: target, session: self, covered: covered)
+                }
+                guard index > 0, late[index] == nil, called[index] != named[index] else { return }
+                try await self.ensureStillNamed(called[index], as: named[index], on: target, allowed: batchAllowed)
             }
             do {
                 let reply = try await guarded(tab: target.id) {

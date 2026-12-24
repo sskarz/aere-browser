@@ -597,6 +597,43 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(placed, 1, done)
     }
 
+    /// A list that reuses its rows: once the first is deleted, the second's button belongs to the third.
+    func testABatchNeverActsOnARowThatChangedUnderIt() async throws {
+        fixtureServer.registerRoute("/bridge/rows") { _ in
+            .html("""
+            <!doctype html><html><head><title>Rows</title></head><body><ul><li><span></span><button>Delete</button></li>
+            <li><span></span><button>Delete</button></li><li><span></span><button>Delete</button></li></ul><button id="other">Refresh</button><script>
+            window.left = ['Apples', 'Bananas', 'Cherries'];
+            var rows = document.querySelectorAll('li');
+            function draw() { rows.forEach(function (row, i) { row.hidden = i >= left.length; row.firstElementChild.textContent = left[i] || '' }) }
+            rows.forEach(function (row, i) { row.lastElementChild.onclick = function () { left.splice(i, 1); draw() } });
+            draw();
+            </script></body></html>
+            """)
+        }
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        _ = try required(await client.call("navigate", ["url": fixtureURL("/bridge/rows").absoluteString]))
+        let tab = try await realAgentTab()
+        func click(_ names: String...) async throws -> String {
+            try required(await client.call("batch", ["steps": names.map { ["tool": "click", "ref": $0] }])).resultText
+        }
+        func left() async throws -> String? { try await pageValue(tab, "window.left.join()") as? String }
+        let refused = try await click("\"Delete\" in \"Apples\"", "\"Delete\" in \"Bananas\"")
+        XCTAssertTrue(refused.contains("batch step 2 of 2") && refused.contains("changed what"), refused)
+        var now = try await left()
+        XCTAssertEqual(now, "Bananas,Cherries")
+        // What an earlier step left alone is still pressed.
+        let fine = try await click("button \"Refresh\"", "\"Delete\" in \"Cherries\"")
+        XCTAssertTrue(fine.hasPrefix("ok batch"), fine)
+        now = try await left()
+        XCTAssertEqual(now, "Bananas")
+    }
+
     /// (2026-12-22) A CSV export opened by the agent comes back line by line, and `find` searches its rows.
     func testNavigateReadsACSVExport() async throws {
         let rows = (1...300).map { "\($0),Person \($0),\($0 * 3)" }.joined(separator: "\n")

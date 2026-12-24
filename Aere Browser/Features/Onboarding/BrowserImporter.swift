@@ -516,9 +516,10 @@ nonisolated enum BrowserImporter {
                 if favorites.count > favoriteLimit, !payload.spaces.isEmpty {
                     payload.spaces[0].pinned.append(.folder("More Favorites", Array(favorites.dropFirst(favoriteLimit))))
                 }
-            } catch let error as BrowserImportError {
-                throw error
+            } catch BrowserImportError.permissionDenied(let kind) {
+                throw BrowserImportError.permissionDenied(kind)
             } catch {
+                // The history can still come.
                 payload.problems.append("the Arc sidebar")
             }
         }

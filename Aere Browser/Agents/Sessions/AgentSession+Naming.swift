@@ -75,4 +75,24 @@ extension AgentSession {
         }
         return named
     }
+
+    /// Just before a batch step runs: what `step` called by name is still the element that `named` has for it. The steps before
+    /// it may have changed the page, and a list that reuses its rows shows another entry in the same element.
+    func ensureStillNamed(_ step: AgentStep, as named: AgentStep, on tab: WebKitTab, allowed: Set<String>) async throws {
+        let driver = try requireDriver(), tabID = AgentTabID(tab.id)
+        func check(_ name: AgentRef?, _ ref: AgentRef?, as use: AgentNameUse) async throws {
+            guard let name, name != ref else { return }
+            var now: AgentRef?
+            do {
+                now = try await driver.named(name.rawValue, as: use, in: tabID, allowedFrameOrigins: allowed, strict: true)
+            } catch let error as AgentError where [.staleRef, .invalidArguments].contains(error.code) {}
+            guard now == ref else {
+                throw AgentError(code: .staleRef, message: "The steps before it changed what \(AgentUntrustedText.line(name.rawValue, limit: 80)) is, so nothing was done with it.",
+                                 nextStep: "Read the page, then send the rest as a new call.")
+            }
+        }
+        try await check(step.ref, named.ref, as: AgentNameUse(step.tool))
+        try await check(step.to, named.to, as: .element)
+        for (field, known) in zip(step.fields ?? [], named.fields ?? []) { try await check(field.ref, known.ref, as: .field) }
+    }
 }

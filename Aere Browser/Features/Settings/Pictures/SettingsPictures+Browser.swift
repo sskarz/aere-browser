@@ -117,13 +117,8 @@ extension PictureKit {
     private func tabSleep() -> PictureLayer {
         func sleeper(_ y: CGFloat, _ icon: TabIcon, wakes: Bool = false) -> [PictureLayer] {
             let until: Double = wakes ? 72 : 100
-            let wake: [PictureMoment] = wakes ? [.init(77, 100, .home)] : [], unfold: [PictureMoment] = wakes ? [.init(77, 100, .scaled(0, opacity: 0))] : []
-            return [
-                group(still: .opacity(0.42), [.init(0, 28, .home), .init(36, until, .opacity(0.42))] + wake) { tab(30, y, 54, icon: icon) },
-                group(pivot: CGPoint(x: 84, y: y + 1), [.init(0, 28, .scaled(0, opacity: 0)), .init(36, until, .home)] + unfold) {
-                    pen("M84 \(y + 1)v8l-8-8z", .red)
-                },
-            ]
+            let wake: [PictureMoment] = wakes ? [.init(77, 100, .home)] : []
+            return [group(still: .opacity(0.42), [.init(0, 28, .home), .init(36, until, .opacity(0.42))] + wake) { tab(30, y, 54, icon: icon) }]
         }
         return scene {
             window {

@@ -815,10 +815,12 @@ nonisolated enum BrowserImportFormats {
                 if let id = item["id"] as? String { items[id] = item }
             }
         }
-        guard !spaces.isEmpty else { throw FormatError() }
+        guard !spaces.isEmpty || !favoriteContainers.isEmpty else { throw FormatError() }
 
+        /// Each item once in a list: in a damaged file a folder can be inside itself.
+        var listed = Set<String>()
         func bookmark(_ id: String, depth: Int) -> ImportedBookmark? {
-            guard depth < 32, let item = items[id] else { return nil }
+            guard depth < 32, let item = items[id], listed.insert(id).inserted else { return nil }
             let data = item["data"] as? [String: Any] ?? [:]
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             if let tab = data["tab"] as? [String: Any] {
@@ -841,6 +843,7 @@ nonisolated enum BrowserImportFormats {
             }
             let name = (space["title"] as? String).map { PageText.singleLine($0, limit: 60) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? "Arc Space \(result.count + 1)"
+            listed = []
             let pinned = pinnedID.flatMap { id in items[id] }.map { container in
                 (container["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } }
             } ?? []
@@ -856,6 +859,7 @@ nonisolated enum BrowserImportFormats {
             }
         }
         for id in favoriteContainers {
+            listed = []
             addLinks((items[id]?["childrenIds"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap { bookmark($0, depth: 0) } })
         }
         return (result, favorites)
