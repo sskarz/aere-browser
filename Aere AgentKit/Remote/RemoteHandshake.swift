@@ -115,6 +115,12 @@ nonisolated public struct RemoteIdentity: Sendable {
         Data((kind == .mac ? "aere-allowed \(device)" : "aere-allowed \(kind.rawValue) \(device)").utf8)
     }
 
+    /// "I am here", on the direct line with this `binding` and no other (`RemoteDirectWord.itsMe`).
+    public func presence(on binding: String) -> String { sign(Self.here(binding)) }
+    /// Whether the machine with the key `id` said so.
+    public static func isPresence(_ proof: String, of id: String, on binding: String) -> Bool { isSigned(here(binding), by: id, proof) }
+    private static func here(_ binding: String) -> Data { Data("aere-direct here \(binding)".utf8) }
+
     /// For the Keychain only.
     public var secret: Data { key.rawRepresentation }
 

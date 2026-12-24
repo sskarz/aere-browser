@@ -87,10 +87,11 @@ nonisolated public enum RemoteDirectWord: Codable, Equatable, Sendable {
     case whoAreYou
     /// Nil: its page isn't open, so it doesn't say.
     case me(RemoteNearby?)
-    /// Is the machine with this sign here (`RemoteDirect.sign`)? Another Mac may have its address now. Only somebody who knows its key
-    /// can ask that.
+    /// Is the machine with this sign here (`RemoteDirect.sign`)? Another Mac may have its address now.
     case areYou(sign: String)
-    case itsMe(Bool)
+    /// Its word for that, signed for this very line (`RemoteIdentity.presence`): signs can be read off the network, so anybody could say
+    /// yes. Nil: it is another one.
+    case itsMe(proof: String?)
 }
 
 nonisolated public enum RemoteDirect {

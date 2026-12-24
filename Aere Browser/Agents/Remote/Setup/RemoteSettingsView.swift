@@ -183,7 +183,7 @@ final class RemoteSettingsView: SettingsFormView {
 
     /// While it is the other Mac's turn, whichever began.
     private static func cancel() {
-        if let waiting = RemoteHost.shared.unconfirmed { RemoteHost.shared.remove(waiting.device) } else { RemotePairing.shared.cancel() }
+        if RemoteHost.shared.unconfirmed != nil { RemoteHost.shared.cancelUnconfirmed() } else { RemotePairing.shared.cancel() }
     }
 
     private func refreshPairing() {
@@ -380,7 +380,9 @@ final class RemoteSettingsView: SettingsFormView {
         lookingRow.notes.first?.stringValue = words.1
         help?.isHidden = words.2 == nil
         if let title = words.2, let help, help.title != title { help.title = title }
-        lookingSpinner.isSpinning = isOn && !finder.isOffline && !finder.isDenied
+        lookingSpinner.isSpinning = words.2 == nil && !finder.isOffline
+        // Then there is one thing to do first.
+        notThereButton.isHidden = !lookingSpinner.isSpinning && helpGroup.isHidden
         // With one to connect in sight there is no need to say that Aere goes on looking.
         lookingRow.isHidden = isOn && !finder.isDenied && !finder.isOffline && list.contains(where: \.isReady)
         lookingRow.needsLayout = true
@@ -477,12 +479,16 @@ final class RemoteSettingsView: SettingsFormView {
 /// A spinner where the other rows have their machine; empty while Aere can't look.
 private final class RemoteLookingMark: NSView {
     private let spinner = AgentPaneSpinnerView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
-    var isSpinning = true { didSet { spinner.isHidden = !isSpinning } }
+    /// While Aere can't look: what it would look for.
+    private let picture = RemoteMachineIconView(.mac)
+    var isSpinning = true { didSet { spinner.isHidden = !isSpinning; picture.isHidden = isSpinning } }
 
     init() {
         super.init(frame: .zero)
         setAccessibilityElement(false)
-        addSubview(spinner)
+        picture.isHidden = true
+        picture.alphaValue = 0.5
+        [spinner, picture].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -491,6 +497,7 @@ private final class RemoteLookingMark: NSView {
     override func layout() {
         super.layout()
         spinner.frame = NSRect(x: (bounds.width - 20) / 2, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        picture.frame = bounds
     }
 }
 
@@ -543,7 +550,10 @@ enum RemoteSettings {
     }
 
     static func remove(_ machine: RemoteMachine, at anchor: NSView) {
-        ItemDeleteConfirm.ask(machine.direct != nil
+        let isThere = RemoteMachines.shared.link(machine.id)?.isOn == true
+        ItemDeleteConfirm.ask(machine.direct != nil && !isThere
+                                ? "Remove \(machine.name)? It isn\u{2019}t reachable now, so it still has this Mac in its list. Remove it there too."
+                                : machine.direct != nil
                                 ? "Remove \(machine.name)? Neither Mac opens the other\u{2019}s projects any more. The projects themselves stay where they are."
                                 : "Remove \(machine.name)? Its projects leave this sidebar. On \(machine.name) nothing changes.",
                               identifier: "aere.machine.removeConfirm", deleteTitle: "Remove", at: anchor) {

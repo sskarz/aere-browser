@@ -38,24 +38,27 @@ enum RemoteHostProjects {
     /// macOS may ask on this Mac's screen whether Aere may look into Documents, Desktop or Downloads, and makes it wait until somebody
     /// answers: then the other Mac is told, not left waiting.
     static func folders(_ path: String?) async -> RemoteFolders {
-        let home = home, recent = recentFolders()
-        return await withTaskGroup(of: RemoteFolders?.self) { group in
-            group.addTask { await Self.offMain { RemoteFolderLook.list(path, home: home, recent: recent) } }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(6))
-                return nil
+        let home = home, recent = recentFolders(), whole = path.map { RemoteFolderLook.whole($0, home: home) } ?? home
+        let silent = RemoteFolders(path: whole, parent: whole == "/" ? nil : (whole as NSString).deletingLastPathComponent, folders: [],
+                                   problem: "\(RemoteFolderLook.short(whole, home: home)) doesn\u{2019}t answer. macOS may be asking on \(RemoteMac.name)\u{2019}s screen whether Aere may look into it. Answer there once.")
+        // Each that waits for macOS holds a thread.
+        guard looks < 8 else { return silent }
+        looks += 1
+        return await withCheckedContinuation { continuation in
+            var waits: CheckedContinuation<RemoteFolders, Never>? = continuation
+            func answer(_ folders: RemoteFolders) {
+                waits?.resume(returning: folders)
+                waits = nil
             }
-            for await first in group {
-                group.cancelAll()
-                if let first { return first }
-                let whole = path.map { RemoteFolderLook.whole($0, home: home) } ?? home
-                let name = RemoteMac.name, short = RemoteFolderLook.short(whole, home: home)
-                return RemoteFolders(path: whole, parent: whole == "/" ? nil : (whole as NSString).deletingLastPathComponent, folders: [],
-                                     problem: "\(short) doesn\u{2019}t answer. macOS may be asking on \(name)\u{2019}s screen whether Aere may look into it. Answer there once.")
+            Task { @MainActor in
+                let found = await Self.offMain { RemoteFolderLook.list(path, home: home, recent: recent) }
+                looks -= 1
+                answer(found)
             }
-            return RemoteFolders(folders: [])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { MainActor.assumeIsolated { answer(silent) } }
         }
     }
+    private static var looks = 0
 
     /// On a thread of its own: one that waits for macOS' question must not hold up others.
     nonisolated private static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {

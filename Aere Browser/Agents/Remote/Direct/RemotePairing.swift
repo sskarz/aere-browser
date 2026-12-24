@@ -39,6 +39,8 @@ final class RemotePairing {
     private var link: RemoteMachineLink?
     private var iSaidYes = false
     private var askedAgain = false
+    /// Both said yes, and that Mac is asked whether it is still there.
+    private var isFinishing = false
     private var patience: DispatchWorkItem?
 
     private init() {}
@@ -85,7 +87,7 @@ final class RemotePairing {
             if case .asks(_, let code, _) = state {
                 // The other Mac's person was faster.
                 if iSaidYes { finish(link, host) } else { state = .asks(name: name, code: code, iSaidYes: false) }
-            } else if Self.isKnown(host) {
+            } else if let identity = link.identity, RemoteHost.shared.isVouched(host, by: identity) {
                 finish(link, host)
             } else if askedAgain {
                 stop(.failed(name: name, .other(nil)))
@@ -101,11 +103,6 @@ final class RemotePairing {
             if why == .tryLater, let asking = RemoteHost.shared.asking, RemoteDirect.sign(of: asking.device) == target.sign { return stop(.idle) }
             stop(.failed(name: name, why))
         }
-    }
-
-    /// Its key was checked by the person before: when they let it in here, or opened it from here.
-    private static func isKnown(_ host: String) -> Bool {
-        RemoteHost.shared.devices.contains { $0.id == host && !$0.isPhone } || RemoteMachines.shared.list.contains { $0.host == host }
     }
 
     // MARK: The person here
@@ -133,25 +130,27 @@ final class RemotePairing {
         old?.onChange = nil
         old?.close()
         iSaidYes = false
+        isFinishing = false
         state = end
         if end == .idle { target = nil }
     }
 
     private func finish(_ link: RemoteMachineLink, _ host: String) {
-        link.onChange = nil
-        self.link = nil
-        Task { @MainActor [weak self] in
-            guard let identity = await RemoteMac.identity(), link.isOn else {
-                link.close()
-                self?.stop(.failed(name: link.machine.name, .lost))
-                return
-            }
+        guard !isFinishing else { return }
+        isFinishing = true
+        // It may have fallen asleep since it said yes: what is kept here is kept there.
+        link.checkIsThere { [weak self, weak link] isThere in
+            guard let self, let link, self.link === link else { return }
+            self.isFinishing = false
+            guard isThere, let identity = link.identity else { return self.stop(.failed(name: link.machine.name, .lost)) }
+            link.onChange = nil
+            self.link = nil
             RemoteHost.shared.allow(host, name: link.machine.name, by: identity)
             link.pairing = nil
             RemoteMachines.shared.add(link.machine, link: link)
             link.saysItIsMutual()
-            self?.target = nil
-            self?.state = .done(machine: link.id)
+            self.target = nil
+            self.state = .done(machine: link.id)
         }
     }
 
@@ -187,6 +186,12 @@ final class RemotePairing {
         guard device < own else { return false }
         stop(.idle)
         return true
+    }
+
+    /// This Mac goes to sleep.
+    func lineIsGone() {
+        guard isRunning, let target else { return }
+        stop(.failed(name: target.name, .lost))
     }
 
     func wasLeft(by name: String) { if !isRunning { state = .left(name: name) } }

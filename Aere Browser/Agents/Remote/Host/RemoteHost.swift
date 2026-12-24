@@ -28,6 +28,9 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     var alerts: Bool?
     /// It connects directly, without SSH (`RemoteDirectCenter`).
     var isDirect: Bool?
+    /// Allowed here, while its own person hasn't said yes yet (`RemoteHost.unconfirmed`). Aere may have ended in between: then it is as if
+    /// nobody had asked.
+    var isUnconfirmed: Bool?
 
     var isPhone: Bool { kind != nil && kind != RemoteDeviceKind.mac.rawValue }
 }
@@ -57,7 +60,7 @@ final class RemoteHost {
         @MainActor var powers: String {
             isPhone ? "It can then read chats, send messages, stop agents and answer their questions. What always holds is still only allowed here."
                 : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
-                : "It can then read chats, send messages, answer questions from agents and open sites and servers that run here."
+                : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
         var itself: String { isPhone ? "iPhone" : "other Mac" }
         @MainActor var isDirect: Bool { connection.isDirect }
@@ -114,6 +117,24 @@ final class RemoteHost {
 
     func isConnected(_ device: String) -> Bool { connections.contains { $0.device == device } }
 
+    /// Whether the person here allowed that Mac: the list alone can be written by any program of this user.
+    func isVouched(_ device: String, by identity: RemoteIdentity) -> Bool {
+        devices.contains { $0.id == device && !$0.isPhone && $0.isUnconfirmed != true && identity.vouched(for: device, $0.voucher) }
+    }
+
+    /// Aere ended before the other Mac's person had said yes.
+    func forgetUnconfirmed() {
+        let left = devices.filter { $0.isUnconfirmed == true && $0.id != unconfirmed?.device }
+        if !left.isEmpty { setDevices(devices.filter { !left.contains($0) }) }
+    }
+
+    /// The person here doesn't wait for the other Mac's yes any longer.
+    func cancelUnconfirmed() {
+        guard let device = unconfirmed?.device else { return }
+        unconfirmed = nil
+        remove(device)
+    }
+
     /// It is disconnected at once, has to ask again, and the SSH key made for it stops working.
     func remove(_ device: String) {
         for connection in connections where connection.device == device { connection.end(.removed) }
@@ -165,8 +186,17 @@ final class RemoteHost {
 
     /// The person there allowed this Mac too: now each opens the other's projects.
     func isMutual(_ device: String, about: RemoteAbout) {
-        guard let known = devices.first(where: { $0.id == device }) else { return }
+        var list = devices
+        guard let index = list.firstIndex(where: { $0.id == device }) else { return }
+        let known = list[index]
         if unconfirmed?.device == device { unconfirmed = nil }
+        if known.isUnconfirmed == true {
+            list[index].isUnconfirmed = nil
+            setDevices(list)
+            RemoteReach.wasConnected()
+            // What an earlier try ended with is over.
+            RemotePairing.shared.dismiss()
+        }
         RemoteMachines.shared.isMutual(device, name: known.name, about: about)
         changed()
     }
@@ -212,7 +242,8 @@ final class RemoteHost {
         if let peer = connection.line?.peer, peer != device { return connection.refuse(.wrongProof) }
         if connection.isDirect, !mayAsk(device) { return connection.refuse(.notLooking) }
         var list = devices
-        if let index = list.firstIndex(where: { $0.id == device }), connection.identity?.vouched(for: device, kind: list[index].isPhone ? .phone : .mac, list[index].voucher) == true {
+        // With the switch off it is as if nobody had ever been allowed: the person is asked, and their yes turns it on.
+        if isSharing, let index = list.firstIndex(where: { $0.id == device && $0.isUnconfirmed != true }), connection.identity?.vouched(for: device, kind: list[index].isPhone ? .phone : .mac, list[index].voucher) == true {
             list[index].lastSeen = Date()
             list[index].name = name
             if connection.isDirect { list[index].isDirect = true }
@@ -226,6 +257,8 @@ final class RemoteHost {
         guard asking == nil, unconfirmed == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
         // Both people pressed Connect: one of the two is enough.
         guard !connection.isDirect || RemotePairing.shared.yields(to: device, own: connection.identity?.id ?? "") else { return connection.refuse(.tryLater) }
+        // What the last try ended with is over.
+        RemotePairing.shared.dismiss()
         asking = Asking(connection: connection, device: device, name: name, code: code, isPhone: kind == .phone,
                         usedSetupLink: RemoteSetupHost.shared.hasOpenLink)
         connection.wait(code)
@@ -260,12 +293,10 @@ final class RemoteHost {
         var list = devices.filter { $0.id != asking.device }
         list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
                                         voucher: asking.connection.identity?.voucher(for: asking.device, kind: asking.isPhone ? .phone : .mac),
-                                        kind: asking.isPhone ? RemoteDeviceKind.phone.rawValue : nil, isDirect: asking.isDirect ? true : nil))
-        if asking.isDirect {
-            RemoteReach.wasConnected()
-            // A Mac is asked back by its own person; a phone only opens this one.
-            if !asking.isPhone { unconfirmed = (asking.device, asking.name) }
-        }
+                                        kind: asking.isPhone ? RemoteDeviceKind.phone.rawValue : nil, isDirect: asking.isDirect ? true : nil,
+                                        // A Mac is asked back by its own person; a phone only opens this one.
+                                        isUnconfirmed: asking.isDirect && !asking.isPhone ? true : nil))
+        if asking.isDirect { if asking.isPhone { RemoteReach.wasConnected() } else { unconfirmed = (asking.device, asking.name) } }
         if asking.usedSetupLink { mayRegister.insert(asking.device) }
         asking.connection.welcome(asking.device, isPhone: asking.isPhone)
         setDevices(list)

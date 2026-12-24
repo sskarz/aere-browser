@@ -11,6 +11,7 @@ import Darwin
 import Foundation
 import IOKit
 import IOKit.ps
+import Network
 import SystemConfiguration
 
 @MainActor
@@ -64,13 +65,24 @@ enum RemoteMac {
         return name + Array(addresses { $0.hasPrefix("en") }.filter { !$0.hasPrefix("169.254.") }.prefix(3))
     }
 
+    /// Whether whoever comes from there is on this very Mac.
+    static func isOwn(_ host: NWEndpoint.Host) -> Bool {
+        /// "fe80::1%en0" and "::ffff:192.168.1.7" as "fe80::1" and "192.168.1.7".
+        func plain(_ address: String) -> String {
+            let bare = address.prefix { $0 != "%" }.lowercased()
+            return bare.hasPrefix("::ffff:") && bare.contains(".") ? String(bare.dropFirst(7)) : bare
+        }
+        let there = plain("\(host)")
+        return there.hasPrefix("127.") || there == "::1" || (addresses { _ in true } + addresses(ipv6: true) { _ in true }).contains { plain($0) == there }
+    }
+
     /// (Tests)
     static var tailscaleOverride: Bool?
     /// Tailscale is on: a tunnel has one of its addresses.
     static var isOnTailscale: Bool { tailscaleOverride ?? addresses { $0.hasPrefix("utun") }.contains(where: RemoteWhere.isTailscale) }
 
     /// Of the interfaces that are up. Wi-Fi and cables are "en0" and so on.
-    private static func addresses(_ isWanted: (String) -> Bool) -> [String] {
+    private static func addresses(ipv6: Bool = false, _ isWanted: (String) -> Bool) -> [String] {
         var found: [String] = []
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return found }
@@ -78,7 +90,7 @@ enum RemoteMac {
         var next = list
         while let item = next?.pointee {
             next = item.ifa_next
-            guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), item.ifa_flags & UInt32(IFF_UP) != 0,
+            guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(ipv6 ? AF_INET6 : AF_INET), item.ifa_flags & UInt32(IFF_UP) != 0,
                   isWanted(String(cString: item.ifa_name)) else { continue }
             var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
