@@ -164,7 +164,7 @@ checked live over the protocol with the versions named:
 |---|---|---|---|
 | Claude Code (`claude-agent-acp` 0.117.1) | In its question: a `switch_mode` call, `rawInput.plan` | `session/request_permission`: manually approve edits, auto mode, bypass permissions, keep planning | `AgentChatToolCall.plan` (at most 200,000 characters, apart from the 4 KB `detail`). The card shows it in `AgentPaneApprovalPlanView`, which scrolls; the card ends at the top of the chat and the answers always show |
 | Codex | An item of its own, `plan`, only in its experimental Plan mode, which Aere doesn't offer (not checked live, read from the 0.180.0 schema) | No request: the person writes back | Part of the answer, in a turn and when a chat from Terminal is opened |
-| Antigravity (`agy` 1.6.1) | A file of its own (`implementation_plan.md`, a write with `ArtifactMetadata.RequestFeedback`); the answer only links to it | No request: the person writes back | The file's text is part of the answer (`ACPClient.showWrittenPlan`) |
+| Antigravity (`agy` 1.6.1) | A file of its own (`implementation_plan.md`, a write with `ArtifactMetadata.RequestFeedback`); the answer only links to it | No request: the person writes back | The file's text is part of the answer (`ACPClient.showWrittenPlan`). When it changes the file later (`edit_file`), the new text is in the call's diff and stands at the end of the answer |
 | OpenCode (2.6.6) | The answer | No request: the person writes back | Nothing to do |
 
 - What such a call sends besides its plan stands above it on the card. The step in the chat ("Plan: Add hello.txt") has the plan until
