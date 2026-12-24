@@ -30,8 +30,9 @@ nonisolated enum SyncJoin {
         var hasNothingOfItsOwn: Bool { tabsHere == tabsOnBoth && spacesOnlyHere.isEmpty }
     }
 
-    /// Matches this Mac's things with `ledger`, which holds what is in iCloud. Answers what has to go from this Mac.
-    static func match(_ entities: [SyncEntity], in ledger: inout SyncLedger, way: Way, now: Date) -> [SyncPlan.Removal] {
+    /// Matches this Mac's things with `ledger`, which holds what is in iCloud. Answers what has to go from this Mac. `addingOwn`:
+    /// keeping both, a name or icon only this Mac has goes to iCloud (nil: the sidebar isn't synced).
+    static func match(_ entities: [SyncEntity], in ledger: inout SyncLedger, way: Way, addingOwn now: Date? = nil) -> [SyncPlan.Removal] {
         var left: [SyncEntity] = []
 
         func shared(_ kind: SyncKind, _ localID: String?) -> String? {
@@ -90,9 +91,10 @@ nonisolated enum SyncJoin {
         each(.item, { $0["type"] == "folder" ? text($0["title"]) : nil }, { $0.payload["type"] == "folder" ? text($0.payload["title"]) : nil }) {
             isSamePlace($0, $1) && isSameFolder($0, $1)
         }
-        for sameFolder in [true, false] {
+        // (Two tabs with one address: the one with the same name first.)
+        for (sameFolder, sameName) in [(true, true), (true, false), (false, false)] {
             each(.item, { $0["type"] == "tab" ? address($0["url"]) : nil }, { $0.payload["type"] == "tab" ? address($0.payload["url"]) : nil }) {
-                isSamePlace($0, $1) && (!sameFolder || isSameFolder($0, $1))
+                isSamePlace($0, $1) && (!sameFolder || isSameFolder($0, $1)) && (!sameName || $0["name"] == $1.payload["name"])
             }
         }
         each(.keyword, { text($0["keyword"]) }, { text($0.payload["keyword"]) })
@@ -126,7 +128,7 @@ nonisolated enum SyncJoin {
         preview.tabsHere = entities.count { $0.kind == .item && $0["type"] == "tab" }
         let spaces = ledger.records.values.filter { $0.kind == .space && $0.isAlive }
         preview.spacesInCloud = spaces.sorted { ($0.payload["order"] ?? "", $0.name) < ($1.payload["order"] ?? "", $1.name) }.compactMap { $0.payload["name"] }
-        _ = match(entities, in: &copy, way: .keepBoth, now: .now)
+        _ = match(entities, in: &copy, way: .keepBoth)
         preview.tabsOnBoth = copy.records.values.count { isTab($0) && $0.isHere }
         preview.spacesOnlyHere = entities.filter { $0.kind == .space && !$0.isShipped && copy.record(.space, id: $0.id)?.isHere != true }.compactMap { $0["name"] }
         return preview

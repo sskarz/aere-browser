@@ -150,6 +150,10 @@ final class BugReportUnitTests: AereUnitTestCase {
         let plain = BugReportScrubber(ownNames: [])
         for frame in frames { XCTAssertEqual(plain.scrub(frame), frame) }
         XCTAssertEqual(F.scrubber.scrub(String(repeating: "word ", count: 100), limit: 20).count, 21)
+        // A long link that goes brings no half address into the report.
+        let link = "https://example.com/" + String(repeating: "a", count: 1000) + " "
+        let cut = F.scrubber.scrub(link + String(repeating: "w ", count: 113) + "jane.doe@gmail.com" + String(repeating: " x", count: 300), limit: 1000)
+        XCTAssertFalse(cut.contains("jane"), String(cut.suffix(40)))
     }
 
     // MARK: Crash reports

@@ -26,7 +26,7 @@ Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub 
    word): found, it adds a "Seen again" comment (at most 20 a day on one issue with `COUNTS`; later ones are answered
    `added: false`, which the app tells the person); not found, it files a new issue
    labelled `bug-report` + `crash` / `problem` / `from-app`.
-5. Answers `{ ok, number, url, repeat, added }`. It stores no report (only the counters above) and logs only GitHub and KV errors.
+5. Answers `{ ok, number, url, repeat, added }`. It stores no report (only the counters above; a sender's holds the IP address and goes after 48 hours) and logs only GitHub and KV errors, without the address.
 
 KV writes: two per filed report (the day's shared counts in one key, `g:<day>`, and the sender's, `s:<day>:<sender>`),
 none for a report that is refused or that GitHub didn't take. The 200-a-day cap is about 400 writes, inside the free

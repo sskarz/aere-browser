@@ -202,7 +202,9 @@ test('a flood of reports from many senders: new issues stop at their own budget,
   assert.equal(repeat.status, 200, 'a real repeat still gets through');
   // And the NEW_ISSUES limiter, when bound, holds new issues back too.
   const limitedNew = { ...env, NEW_ISSUES: fakeLimiter(0) };
-  assert.equal((await handle(post(manual), limitedNew, gh.fetchImpl)).status, 429);
+  const minute = await handle(post(manual), limitedNew, gh.fetchImpl);
+  assert.equal(minute.status, 429);
+  assert.equal(minute.headers.get('Retry-After'), '60');
   assert.equal((await handle(post(crash()), limitedNew, gh.fetchImpl)).status, 200);
 });
 
@@ -255,6 +257,17 @@ test('a refused report costs no KV write, and the counters are written only afte
   assert.equal(puts, 2);
   assert.deepEqual(JSON.parse(store.get(`g:${day}`)).c, { 12: 1 });
   assert.equal(store.get(`s:${day}:203.0.113.9`), '1');
+});
+
+test('a count that could not be read is not written back as zero', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const { store } = fakeKV();
+  store.set(`g:${day}`, JSON.stringify({ d: 150, nd: 70 }));
+  let reads = 0;
+  const COUNTS = { get: async (k) => { if (++reads > 2) throw new Error('KV is away'); return store.get(k) ?? null; }, put: async (k, v) => { store.set(k, v); } };
+  assert.equal((await handle(post(crash()), { ...env, COUNTS }, repeatsOf12().fetchImpl)).status, 200);
+  assert.deepEqual(JSON.parse(store.get(`g:${day}`)), { d: 150, nd: 70 });
+  assert.equal(store.size, 1);
 });
 
 test('KV failing never stops a report', async () => {

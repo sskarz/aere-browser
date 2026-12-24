@@ -132,6 +132,19 @@ test('long text is cut', () => {
   assert.equal(report.description.length, 4001);
 });
 
+test('cleaning a long link away brings no half address or key into the report', () => {
+  const link = `https://example.com/${'a'.repeat(3_000)} `;
+  for (const secret of ['jane.doe@gmail.com', `sk-${'x'.repeat(45)}`]) {
+    // The first cut falls into the address or key, wherever it does.
+    for (let part = 1; part < secret.length; part++) {
+      const words = 'word '.repeat(300).slice(0, 4_000 + 256 - link.length - part - 1) + ' ';
+      const { description } = validate({ ...crash(), description: link + words + secret + ' tail'.repeat(100) });
+      assert.ok(!description.includes(secret.slice(0, 4)), description.slice(-40));
+      assert.ok(description.endsWith('…'));
+    }
+  }
+});
+
 test('the issue is inert: no mentions, links, HTML or broken fences escape', () => {
   const input = crash();
   input.description = '@sskarz ~~~~\n<img src=x onerror=alert(1)> [click](javascript:alert(1)) ```';

@@ -97,10 +97,12 @@ nonisolated struct BugReportScrubber: Sendable {
     }
 
     /// Cleaned and cut to `limit` characters (an ellipsis marks the cut). The text is cut to the limit and a margin first,
-    /// so the rules never scan more than that (the margin keeps an address or a key across the final cut whole).
+    /// so the rules never scan more than that. The margin goes again after cleaning: at its end may be half an address or key
+    /// that no rule knows, and cleaning may have made the text in front of it much shorter.
     func scrub(_ text: String, limit: Int) -> String {
         let wasCut = text.count > limit + 256
         let clean = scrub(wasCut ? String(text.prefix(limit + 256)) : text)
-        return clean.count > limit || wasCut ? String(clean.prefix(limit)) + "…" : clean
+        guard wasCut || clean.count > limit else { return clean }
+        return String(clean.prefix(wasCut ? min(limit, max(0, clean.count - 256)) : limit)) + "…"
     }
 }

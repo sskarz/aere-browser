@@ -13,7 +13,7 @@ const json = (status, body, extra = {}) => new Response(JSON.stringify(body), {
   status,
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra },
 });
-/// A 429 that won't clear within a minute; the app tells the person to try again later.
+/// A 429 with the seconds until it clears; from more than a minute the app tells the person to try again later.
 const later = (error, seconds) => json(429, { ok: false, error }, { 'Retry-After': String(seconds) });
 
 // Caps over longer spans than the rate limiters' minute, when a COUNTS KV namespace is bound (wrangler.toml). KV is
@@ -39,12 +39,14 @@ const DAY_TTL = 172_800;
 const dayOf = (now) => now.toISOString().slice(0, 10);
 const hourOf = (now) => now.toISOString().slice(11, 13);
 
+/// Undefined when KV failed (null: there is nothing yet), so a count that couldn't be read is never written back as zero.
+/// The log names the kind of key only: a sender's key holds an IP address.
 async function kvGet(env, key) {
   try {
     return await env.COUNTS.get(key);
   } catch (error) {
-    console.error('aere-bug-relay: KV read failed', key, error?.message ?? error);
-    return null;
+    console.error('aere-bug-relay: KV read failed', key.slice(0, 1), error?.message ?? error);
+    return undefined;
   }
 }
 
@@ -52,7 +54,7 @@ async function kvPut(env, key, value) {
   try {
     await env.COUNTS.put(key, value, { expirationTtl: DAY_TTL });
   } catch (error) {
-    console.error('aere-bug-relay: KV write failed', key, error?.message ?? error);
+    console.error('aere-bug-relay: KV write failed', key.slice(0, 1), error?.message ?? error);
   }
 }
 
@@ -80,17 +82,21 @@ async function record(env, sender, now, filed) {
   if (!env.COUNTS) return;
   const day = dayOf(now);
   const hour = hourOf(now);
-  const counts = await readCounts(env, now);
-  counts.d += 1;
-  counts.h[hour] = (Number(counts.h[hour]) || 0) + 1;
-  if (!filed.repeat) {
-    counts.nd += 1;
-    counts.nh[hour] = (Number(counts.nh[hour]) || 0) + 1;
-  } else if (filed.added) {
-    counts.c[filed.number] = (Number(counts.c[filed.number]) || 0) + 1;
+  const shared = await kvGet(env, `g:${day}`);
+  if (shared !== undefined) {
+    const counts = parseCounts(shared);
+    counts.d += 1;
+    counts.h[hour] = (Number(counts.h[hour]) || 0) + 1;
+    if (!filed.repeat) {
+      counts.nd += 1;
+      counts.nh[hour] = (Number(counts.nh[hour]) || 0) + 1;
+    } else if (filed.added) {
+      counts.c[filed.number] = (Number(counts.c[filed.number]) || 0) + 1;
+    }
+    await kvPut(env, `g:${day}`, JSON.stringify(counts));
   }
-  await kvPut(env, `g:${day}`, JSON.stringify(counts));
-  await kvPut(env, `s:${day}:${sender}`, String((await readSent(env, sender, now)) + 1));
+  const sent = await kvGet(env, `s:${day}:${sender}`);
+  if (sent !== undefined) await kvPut(env, `s:${day}:${sender}`, String((Number(sent) || 0) + 1));
 }
 
 /// Seconds to the next UTC hour or day, for Retry-After.
@@ -184,10 +190,15 @@ export async function handle(request, env, fetchImpl = fetch) {
     // A failure many people hit gets a comment per report, up to a day's cap; after that the report isn't added and the
     // answer says so. New issues have their own minute limiter and hour and day budget.
     const mayComment = async (number) => (Number(counts.c[number]) || 0) < MOST_REPEATS_A_DAY;
-    const mayOpen = async () => !(await limited(env, 'NEW_ISSUES', 'all'))
-      && counts.nd < MOST_NEW_A_DAY && (Number(counts.nh[hourOf(now)]) || 0) < MOST_NEW_AN_HOUR;
+    let wait = 0;
+    const mayOpen = async () => {
+      if (counts.nd >= MOST_NEW_A_DAY) wait = secondsToNextDay(now);
+      else if ((Number(counts.nh[hourOf(now)]) || 0) >= MOST_NEW_AN_HOUR) wait = secondsToNextHour(now);
+      else if (await limited(env, 'NEW_ISSUES', 'all')) wait = 60;
+      return wait === 0;
+    };
     const filed = await file(report, env, fetchImpl, { mayComment, mayOpen });
-    if (!filed) return later('the relay has taken all the new reports it can for now, try again later', secondsToNextHour(now));
+    if (!filed) return later('the relay has taken all the new reports it can for now, try again later', wait);
     await record(env, sender, now, filed);
     return json(filed.repeat ? 200 : 201, { ok: true, ...filed });
   } catch (error) {

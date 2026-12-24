@@ -6561,5 +6561,5 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** None reported; found by reading. "Keep everything from both" dropped a tab's name or a Space's icon when iCloud had the same tab or Space without one.
 - **Root Cause:** For two matched things iCloud's version won as a whole, also where it had nothing to say.
 - **Files / Symbols:** `SyncLedger.match(_:with:addingOwn:)`, `SyncJoin.match`.
-- **Fix / Mitigation:** With "keep both", a name or icon iCloud doesn't have is taken from this Mac and sent. Not for a thing that is matched by its id: there it may have been taken away on the other Mac.
+- **Fix / Mitigation:** With "keep both", a name or icon iCloud doesn't have is taken from this Mac and sent. Not for a thing that is matched by its id: there it may have been taken away on the other Mac. (For one matched by its address that can't be told: the name comes back.)
 - **Verification:** `SyncMacsUnitTests.testNamesAndIconsOnlyThisMacGaveAreKeptWhenItJoins`.

@@ -73,12 +73,14 @@ function str(value, max, { required = false, field } = {}) {
   }
   if (typeof value !== 'string') throw new ReportError(`${field} must be text`);
   // Cut to the field's size (and a margin) first, so cleaning never scans more than that; then cleaned, then cut again.
-  // The margin keeps an address or a key across the final cut whole while its pattern looks at it.
+  // The margin goes again after cleaning: at its end may be half an address or key that no rule knows, and cleaning may
+  // have made the text in front of it much shorter.
   const cut = value.length > max + CLEAN_MARGIN ? value.slice(0, max + CLEAN_MARGIN) : value;
   // Control characters other than newline and tab go.
   const clean = cut.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '');
   const scrubbed = scrub(clean);
-  return scrubbed.length > max || cut !== value ? scrubbed.slice(0, max) + '…' : scrubbed;
+  if (cut !== value) return scrubbed.slice(0, Math.min(max, Math.max(0, scrubbed.length - CLEAN_MARGIN))) + '…';
+  return scrubbed.length > max ? scrubbed.slice(0, max) + '…' : scrubbed;
 }
 
 function int(value, min, max, field) {
