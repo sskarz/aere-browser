@@ -821,6 +821,13 @@ public final class PhoneLink: Identifiable {
         presses[id] = Press(request: request, at: Date(), wasSent: isOn, done: done)
         order.append(id)
         ask(request)
+        // The next try to connect can be a minute away: the person hears that it didn't go when it is given up, not then.
+        let seconds = Self.pressLifetime * world.second
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !self.isOn else { return }
+            self.dropOldPresses()
+        }
     }
 
     private var unsent: String { "It wasn\u{2019}t sent: \(name) can\u{2019}t be reached now." }
