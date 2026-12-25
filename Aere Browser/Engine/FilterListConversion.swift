@@ -14,6 +14,8 @@ nonisolated extension FilterListConverter {
     /// Chunk size for ContentBlockerConverter.convertArray so large lists never hit SafariCbBuilder's 150k cap.
     static let maxLinesPerConverterBatch = 40_000
     static let maxLineLength = 8192
+    /// Rules with a scriptlet name thousands of sites in one line.
+    static let maxScriptletLineLength = 65_536
 
     /// `trusted` is false for a list the user subscribed to by address: scriptlets that rewrite responses or assign
     /// arbitrary strings are then dropped (`ScriptletCatalog.isAllowedFromUntrustedList`, skipped as
@@ -43,10 +45,12 @@ nonisolated extension FilterListConverter {
         }
 
         text.enumerateLines { rawLine, _ in
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { return }
             if line == "#" || line.hasPrefix("# ") { return }
-            guard line.utf8.count <= maxLineLength else { return skip("too-long") }
+            let isScriptlet = line.contains("#+js(")
+            guard line.utf8.count <= (isScriptlet ? maxScriptletLineLength : maxLineLength) else { return skip("too-long") }
+            if isScriptlet, let written = ScriptletCatalog.adguardLine(line) { line = written }
 
             // Intercept $removeparam rules (not emitted by SafariConverterLib).
             if RemoveParamEngine.isRemoveParamLine(line) {
@@ -377,6 +381,67 @@ nonisolated extension FilterListConverter {
 // MARK: - The rules a page gets
 
 nonisolated extension ScriptletCatalog {
+    /// uBlock Origin's `site##+js(name, argument)` in AdGuard's way of writing it. The package can do that too, but loses backslashes, and all
+    /// rules with a quote inside an argument. Nil: it isn't one, or is one without a name.
+    static func adguardLine(_ line: String) -> String? {
+        for (mark, new) in [("##+js(", "#%#//scriptlet("), ("#@#+js(", "#@%#//scriptlet(")] {
+            guard line.hasSuffix(")"), let start = line.range(of: mark) else { continue }
+            let arguments = uboArguments(line[start.upperBound...].dropLast())
+            guard arguments.first?.isEmpty == false else { return nil }
+            let quoted = arguments.map { "\"" + $0.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }
+            return "\(line[..<start.lowerBound])\(new)\(quoted.joined(separator: ", ")))"
+        }
+        return nil
+    }
+
+    /// Split at commas. One inside an argument is written `\,`, or the argument stands in quotes, which aren't part of it then.
+    static func uboArguments(_ text: Substring) -> [String] {
+        var found: [String] = [], rest = text.drop { $0 == " " }
+        while true {
+            let argument: String
+            if let quote = rest.first, "\"'`".contains(quote), let (inside, after) = quotedArgument(rest.dropFirst(), quote) {
+                (argument, rest) = (inside, after)
+            } else {
+                var isEscaped = false, end = rest.startIndex
+                while end < rest.endIndex, isEscaped || rest[end] != "," {
+                    isEscaped = !isEscaped && rest[end] == "\\"
+                    end = rest.index(after: end)
+                }
+                argument = unescaped(rest[..<end], ",").trimmingCharacters(in: .whitespaces)
+                rest = rest[end...]
+            }
+            found.append(argument)
+            if rest.isEmpty { return found }
+            rest = rest.dropFirst().drop { $0 == " " }
+        }
+    }
+
+    /// Nil: the quote is a part of the argument, as in `"wall":true`.
+    private static func quotedArgument(_ text: Substring, _ quote: Character) -> (String, Substring)? {
+        var isEscaped = false
+        for place in text.indices {
+            if !isEscaped, text[place] == quote {
+                let after = text[text.index(after: place)...].drop { $0 == " " }
+                return after.isEmpty || after.first == "," ? (unescaped(text[..<place], quote), after) : nil
+            }
+            isEscaped = !isEscaped && text[place] == "\\"
+        }
+        return nil
+    }
+
+    /// Without the backslashes before `mark`, and only those.
+    private static func unescaped(_ text: Substring, _ mark: Character) -> String {
+        var new = "", isEscaped = false
+        for one in text {
+            if isEscaped {
+                if one != mark { new.append("\\") }
+                new.append(one)
+                isEscaped = false
+            } else if one == "\\" { isEscaped = true } else { new.append(one) }
+        }
+        return isEscaped ? new + "\\" : new
+    }
+
     static func parse(_ rule: CosmeticRule) -> ScriptletRule? {
         guard rule.isScript, rule.isScriptlet else { return nil }
         guard let parsed = try? ScriptletParser.parse(cosmeticRuleContent: rule.content),
@@ -385,8 +450,7 @@ nonisolated extension ScriptletCatalog {
         }
         return ScriptletRule(
             name: canonical,
-            // (uBO writes a comma inside an argument as `\,`. In a pattern such as `{1\,10}` it would mean something else.)
-            args: parsed.args.map { $0.contains("\\,") ? $0.replacing(#/\\(.)/#) { $0.1 == "," ? "," : $0.0 } : $0 },
+            args: parsed.args,
             isException: rule.isWhiteList,
             permittedDomains: rule.permittedDomains.map { $0.lowercased() },
             restrictedDomains: rule.restrictedDomains.map { $0.lowercased() },

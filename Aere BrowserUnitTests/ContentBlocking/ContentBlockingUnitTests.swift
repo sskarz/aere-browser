@@ -20,6 +20,32 @@ final class ContentBlockingUnitTests: AereUnitTestCase {
         XCTAssertTrue(text.contains(state.fetchedAt!.formatted(.dateTime.month(.abbreviated).day())), text)
     }
 
+    /// Backslashes, quotes and commas in uBlock Origin's scriptlets arrive as written there (all from real rules).
+    func testScriptletArgumentsArriveAsTheListWritesThem() {
+        func arguments(_ line: String) -> [String]? { FilterListConverter.convert(line).scriptlets.first?.args }
+        XCTAssertEqual(arguments(#"a.example##+js(rmnt, script, /\\x|_blank/)"#), ["script", #"/\\x|_blank/"#])
+        XCTAssertEqual(arguments(#"a.example##+js(rmnt, script, admiral, excludes, \,\")"#), ["script", "admiral", "excludes", #",\""#])
+        XCTAssertEqual(arguments(#"a.example##+js(rmnt, script, admiral, excludes, '/,\\"|self\.__next/')"#), ["script", "admiral", "excludes", #"/,\\"|self\.__next/"#])
+        XCTAssertEqual(arguments(#"a.example##+js(rmnt, script, '"Anzeige"')"#), ["script", #""Anzeige""#])
+        XCTAssertEqual(arguments(#"a.example##+js(nostif, /a{1\,2}\(/, 10)"#), [#"/a{1,2}\(/"#, "10"])
+        XCTAssertEqual(arguments(#"a.example##+js(trusted-replace-argument, JSON.parse, 0, repl:/"wall":true/"wall":false/, condition, wall)"#),
+                       ["JSON.parse", "0", #"repl:/"wall":true/"wall":false/"#, "condition", "wall"])
+        XCTAssertEqual(arguments(#"a.example##+js(trusted-replace-argument, parseInt, 0, json:"9", condition, 1)"#), ["parseInt", "0", #"json:"9""#, "condition", "1"])
+        XCTAssertEqual(arguments("a.example##+js(json-prune-fetch-response, ads, , propsToMatch, url:/x)"), ["ads", "", "propsToMatch", "url:/x"])
+        XCTAssertEqual(arguments("a.example##+js(nowoif)"), [])
+
+        // An exception takes away the same rule.
+        let both = FilterListConverter.convert(#"""
+        a.example##+js(rmnt, script, a\,b)
+        a.example#@#+js(rmnt, script, a\,b)
+        """#).scriptlets
+        XCTAssertEqual(both.map(\.isException).sorted { !$0 && $1 }, [false, true])
+        XCTAssertEqual(ScriptletCatalog.matchingRules(from: both, for: URL(string: "https://a.example/")!), [])
+
+        let sites = (0..<900).map { "site-number-\($0).example" }.joined(separator: ",")
+        XCTAssertEqual(FilterListConverter.convert(sites + "##+js(rmnt, script, wall)").scriptlets.first?.permittedDomains.count, 900, "a long line")
+    }
+
     func testSiteHidingRulesGetTheirOwnShardsAndStayOffOtherSites() {
         let list = """
         [Adblock Plus 2.0]

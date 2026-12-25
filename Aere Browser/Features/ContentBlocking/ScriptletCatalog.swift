@@ -217,6 +217,8 @@ nonisolated enum ScriptletCatalog {
             }
             return false;
           };
+          // (Kept from before a rule or the page changes them.)
+          const { apply } = Reflect, { includes: hasText } = String.prototype, { test: hasMatch } = RegExp.prototype;
           const toRegex = (pattern) => {
             if (!pattern || !pattern.startsWith('/')) return null;
             const last = pattern.lastIndexOf('/');
@@ -230,7 +232,7 @@ nonisolated enum ScriptletCatalog {
             if (s.startsWith('!')) { negated = true; s = s.slice(1); }
             const re = toRegex(s);
             return (text) => {
-              const hit = re ? re.test(text) : text.includes(s);
+              const hit = re ? apply(hasMatch, re, [text]) : apply(hasText, text, [s]);
               return negated ? !hit : hit;
             };
           };
@@ -818,8 +820,9 @@ nonisolated enum ScriptletCatalog {
               });
             },
 
-            // Empties inline scripts (and other nodes) with a certain text before the page runs them. It only ever takes
-            // text away: scriptlets that put text into a page's scripts (uBO's rpnt) would run code from a list.
+            // Empties inline scripts (and other nodes) with a certain text before the page runs them; one that the page itself
+            // writes has run by then. It only ever takes text away: scriptlets that put text into a page's scripts (uBO's
+            // rpnt) would run code from a list.
             'remove-node-text': (args) => {
               const name = String(args[0] || '').trim().toLowerCase();
               const pattern = String(args[1] || '');
@@ -828,10 +831,21 @@ nonisolated enum ScriptletCatalog {
               const includes = pairArg(args, 'includes'), excludes = pairArg(args, 'excludes'), condition = pairArg(args, 'condition');
               const hasMore = [includes, condition].filter(Boolean).map(parseMatchExpr);
               const isLeftOut = excludes ? parseMatchExpr(excludes) : () => false;
+              // A long script comes in pieces: what was taken away so far counts too, and is put back if the rest says so.
+              const taken = new WeakMap();
               const check = (node) => {
                 if (!node || String(node.nodeName).toLowerCase() !== name) return;
-                const text = node.textContent || '';
-                if (!text || !isHit(text) || isLeftOut(text) || !hasMore.every((m) => m(text))) return;
+                const before = taken.get(node) || '', now = node.textContent || '';
+                if (!now) return;
+                const text = before + now;
+                if (text.length > 2000000 || !isHit(text) || isLeftOut(text) || !hasMore.every((m) => m(text))) {
+                  if (!before) return;
+                  taken.delete(node);
+                  if (node.nodeType === Node.TEXT_NODE) node.data = text;
+                  else node.insertBefore(document.createTextNode(before), node.firstChild);
+                  return;
+                }
+                taken.set(node, text);
                 if (node.nodeType === Node.TEXT_NODE) { node.data = ''; return; }
                 while (node.firstChild) node.removeChild(node.firstChild);
               };
@@ -844,7 +858,7 @@ nonisolated enum ScriptletCatalog {
                 while (walker.nextNode()) { if (isText || String(walker.currentNode.nodeName).toLowerCase() === name) found.push(walker.currentNode); }
                 found.forEach(check);
               };
-              // The parser tells about a script once all of its text is there and before it runs.
+              // The parser tells about a script before it runs.
               const look = (records) => {
                 for (const record of records) {
                   if (record.type === 'characterData') { check(record.target); check(record.target.parentNode); continue; }
@@ -861,8 +875,9 @@ nonisolated enum ScriptletCatalog {
               else stop();
             },
 
-            // Another value for one argument of a function of the page or of the browser. The value is a piece of text, a
-            // number or one of the words below. A list can't bring a function or an object of its own.
+            // Another value for one argument of a function of the page or of the browser: a piece of text, a number or one of
+            // the words below. It isn't there to bring code, but text can become code in many places of a page, so only the
+            // built-in lists may use it (`trustedOnlyNames`), and what takes code as text never gets any from it.
             'trusted-replace-argument': (args) => {
               const parts = String(args[0] || '').split('.').filter(Boolean);
               const place = String(args[1] ?? '').trim();
@@ -895,6 +910,7 @@ nonisolated enum ScriptletCatalog {
               const key = parts[parts.length - 1];
               const original = owner[key];
               if (typeof original !== 'function') return;
+              const takesCode = [window.eval, window.setTimeout, window.setInterval, Function].includes(original);
               const isHit = parseMatchExpr(pairArg(args, 'condition'));
               const offset = place === 'this' ? 0 : Number(place);
               // (What is replaced may be what this itself uses, such as `String.prototype.includes`.)
@@ -902,7 +918,10 @@ nonisolated enum ScriptletCatalog {
               const swapped = (old) => {
                 if (isBusy) return old;
                 isBusy = true;
-                try { return isHit(String(old)) ? replace(old) : old; } catch (e) { return old; } finally { isBusy = false; }
+                try {
+                  const next = isHit(String(old)) ? replace(old) : old;
+                  return takesCode && typeof next === 'string' ? old : next;
+                } catch (e) { return old; } finally { isBusy = false; }
               };
               const changed = (list) => {
                 const index = offset < 0 ? list.length + offset : offset;

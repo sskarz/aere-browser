@@ -117,10 +117,10 @@ extension ContentBlockingE2ETests {
     /// (2026-12-25) Pages that lock themselves with "please allow ads", as Allrecipes and Daily Mail do.
     static let wallList = #"""
     [Adblock Plus 2.0]
-    127.0.0.1##+js(rmnt, script, /wall-one|wall-two/, excludes, \,")
+    127.0.0.1##+js(rmnt, script, /wall-one|wall-two/, excludes, '/,"keep/')
     127.0.0.1##+js(trusted-replace-argument, Element.prototype.setAttribute, 1, , condition, '/error-report|location\.href/')
-    127.0.0.1##+js(trusted-replace-argument, JSON.parse, 0, repl:/true/false/, condition, wall)
-    127.0.0.1##+js(trusted-replace-argument, String.prototype.includes, 0, , condition, unlock)
+    127.0.0.1##+js(trusted-replace-argument, JSON.parse, 0, repl:/"wall":true/"wall":false/, condition, wall)
+    127.0.0.1##+js(trusted-replace-argument, String.prototype.includes, 0, json:"b", condition, unlock)
     """#
 
     func testScriptletsAgainstWallsWorkBeforeThePagesOwnScriptsRun() async throws {
@@ -133,13 +133,13 @@ extension ContentBlockingE2ETests {
             <script>window.one = 1; /* wall-one */</script>
             <script>window.two = 1; /* \(String(repeating: "x", count: 300_000)) wall-two */</script>
             <script>window.kept = 1; /* wall-one [1,"keep"] */</script>
-            </head><body><script>document.write('<scr' + 'ipt>window.written = 1; /* wall-one */</scr' + 'ipt>');</script>
+            </head><body><script>document.write('<scr' + 'ipt>window.written = 1; /* wall-' + 'one */</scr' + 'ipt>');</script>
             <div id="results">PENDING</div><script>
               const a = document.createElement('a');
               a.setAttribute('onerror', 'location.href = "/wall"');
               a.setAttribute('title', 'fine');
               document.getElementById('results').textContent = JSON.stringify({
-                one: window.one === undefined, two: window.two === undefined, kept: window.kept === 1, written: window.written === undefined,
+                one: window.one === undefined, two: window.two === undefined, kept: window.kept === 1, written: window.written === 1,
                 attribute: a.getAttribute('onerror'), other: a.getAttribute('title'), json: JSON.parse('{"wall":true}').wall,
                 own: 'abc'.includes('unlock'), looksNative: String(Element.prototype.setAttribute).includes('[native code]')
               });
@@ -164,8 +164,8 @@ extension ContentBlockingE2ETests {
         }
         let res = try await results(secondary: false)
         XCTAssertEqual(res["one"] as? Bool, true, "remove-node-text: the script never ran")
-        XCTAssertEqual(res["two"] as? Bool, true, "…nor a long one, whose end comes later")
-        XCTAssertEqual(res["written"] as? Bool, true, "…nor one the page wrote")
+        XCTAssertEqual(res["two"] as? Bool, true, "…nor a long one, which comes in pieces")
+        XCTAssertEqual(res["written"] as? Bool, true, "One that the page itself writes runs at once: nothing can be earlier")
         XCTAssertEqual(res["kept"] as? Bool, true, "…but what is excluded did")
         XCTAssertEqual(res["attribute"] as? String, "", "trusted-replace-argument")
         XCTAssertEqual(res["other"] as? String, "fine", "…only what meets the condition")
