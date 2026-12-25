@@ -43,6 +43,7 @@ final class BrowserStage {
     var searchHeight: CGFloat = 130
     var menuHeight: CGFloat = 314
     var editHeight: CGFloat = 168
+    var askHeight: CGFloat = 150
     /// The site's name, which is all that stays while the person reads.
     var nameWidth: CGFloat = 120
     /// The Spaces that are drawn. More than the neighbors only while it goes past them.
@@ -190,9 +191,9 @@ struct StageLayout: Equatable {
         return (x, end - x)
     }
 
-    enum Bar: Equatable { case address, name, fold, hide, tabs, search, menu, space }
+    enum Bar: Equatable { case address, name, fold, hide, ask, tabs, search, menu, space }
 
-    func bar(_ kind: Bar, search: CGFloat, menu: CGFloat, name: CGFloat, edit: CGFloat) -> CGRect {
+    func bar(_ kind: Bar, search: CGFloat, menu: CGFloat, name: CGFloat, edit: CGFloat, ask: CGFloat) -> CGRect {
         let pane = pane
         func middle(_ width: CGFloat, _ height: CGFloat, _ bottom: CGFloat) -> CGRect {
             let width = min(width, pane.width - 16)
@@ -201,6 +202,7 @@ struct StageLayout: Equatable {
         switch kind {
         case .address, .fold: return middle(min(pane.width - 28, 460), address, low)
         case .hide: return middle(268, Self.bar, low)
+        case .ask: return middle(min(pane.width - 28, 440), min(ask, mostAsk), max(low, keyboard + 8))
         case .name: return middle(min(max(name + 32, 96), pane.width - 60), 34, max(8, low - 6))
         case .tabs:
             let x = tabs.x + Self.gap, width = tabs.width - 2 * Self.gap
@@ -220,6 +222,11 @@ struct StageLayout: Equatable {
 
     /// How far up a search goes, and the menu.
     var searchTop: CGFloat { max(12, safe.top + 6) + (hasNote ? 68 : 0) }
+    /// The page stays in sight over it, where there is room for both.
+    var mostAsk: CGFloat {
+        let room = size.height - max(low, keyboard + 8) - searchTop
+        return min(room, max(room * 0.6, 260))
+    }
     var mostMenu: CGFloat { size.height - low - max(12, safe.top + 6) }
 }
 
@@ -293,7 +300,7 @@ struct BrowserStageView: View {
         }
         .sensoryFeedback(.selection, trigger: model.sidebar.current)
         .sensoryFeedback(.impact(weight: .light), trigger: model.isLifted)
-        .accessibilityAction(.escape) { if model.isOnTabs { model.leaveTabs() } else if ![.page, .tabs].contains(model.screen) { model.leaveSearch() } else if let page = model.page, page.isHiding { page.stopHiding() } else if model.isFolded { model.closeFold() } }
+        .accessibilityAction(.escape) { if model.isOnTabs { model.leaveTabs() } else if ![.page, .tabs].contains(model.screen) { model.leaveSearch() } else if let page = model.page, page.isHiding || page.asking != nil { page.putDown() } else if model.isFolded { model.closeFold() } }
     }
 
     /// On an iPhone Duo a page has all of the screen. Closed, the clock comes back with the tabs: there is nothing else at the top then.
@@ -445,6 +452,7 @@ private struct StageParts: View {
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)
         .animation(Feel.quiet.moving(isCalm), value: layout.isListening)
         .animation(Feel.quiet.moving(isCalm), value: stage.searchHeight)
+        .animation(Feel.quiet.moving(isCalm), value: stage.askHeight)
         .background { ClockInk(style: clock, isHidden: hidesClock).accessibilityHidden(true) }
     }
 
@@ -465,6 +473,7 @@ private struct StageParts: View {
         case .space: .space
         case .tabs where !model.isWide: .tabs
         case .page where model.page?.isHiding == true, .tabs where model.page?.isHiding == true: .hide
+        case .page where model.page?.asking != nil, .tabs where model.page?.asking != nil: .ask
         case .page where model.isFolded, .tabs where model.isFolded: .fold
         case .page, .tabs: model.page?.isReading == true && model.page?.problem == nil ? .name : .address
         }
@@ -485,8 +494,8 @@ private struct StageParts: View {
 
     private var bar: CGRect {
         var layout = layout
-        if let pair = model.pair, let base = model.base, [.address, .name, .fold, .hide, .menu].contains(kind) { layout.focus = pair.left == base ? halves.left : halves.right }
-        return layout.bar(kind, search: stage.searchHeight, menu: stage.menuHeight, name: stage.nameWidth, edit: stage.editHeight)
+        if let pair = model.pair, let base = model.base, [.address, .name, .fold, .hide, .ask, .menu].contains(kind) { layout.focus = pair.left == base ? halves.left : halves.right }
+        return layout.bar(kind, search: stage.searchHeight, menu: stage.menuHeight, name: stage.nameWidth, edit: stage.editHeight, ask: stage.askHeight)
     }
 
     /// Between two Spaces: between the heights of their tabs.
@@ -521,7 +530,7 @@ private struct StageParts: View {
     /// The bar goes up and the card comes along, or the card is pulled down again. Sideways: the next Space.
     private var pull: FingerPan {
         FingerPan { way, speed in
-            guard !model.isWide, !isCovered, model.page?.isFinding != true, model.page?.isHiding != true else { return false }
+            guard !model.isWide, !isCovered, model.page?.isFinding != true, model.page?.isHiding != true, model.page?.asking == nil else { return false }
             if way == .sideways { return model.screen == .tabs && model.sidebar.spaces.count > 1 }
             // (Up from the page, down from the tabs: the other way there is nothing.)
             guard model.page != nil, model.isLifted ? speed > 0 : speed < 0 else { return false }

@@ -134,6 +134,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **Hide a Part** ("…" › More › the site, `PhoneParts`): what is pressed on the page is crossed out in red and gone, until ✓. Undo brings the last one back, "Show Hidden Parts" all of those on the page.
   A clear element over the page takes the finger, so the site hears nothing of it and still scrolls. What is hidden is the largest thing that looks like what was pressed: a box that lies over the page goes whole, and the page can be scrolled again. A part with a name of its own (an id, or a bar that stays in place) is hidden on all of the site's pages, any other only on that page.
   Kept for each site on this phone only (Touch-ups don't sync), in a private tab until it closes, and forgotten with the website data. The rules are in the page before it is drawn (`PhonePageBlocking.prepare`).
+- **Ask About Page** ("…", `PageAsk`, `PhoneAsker`; only with Apple Intelligence, never in a private tab): the bar grows into a card with the page in three points and a field for a question. Apple's model on the phone reads it, with [the Mac's prompts and checks](m16-summarise-ask.md); of a long page four pieces for the points, and for a question those that match it.
+  An answer counts only with a sentence of the page behind it, else "The page doesn't say." Pressed, that sentence is underlined on the page (`PhoneQuoteScript`; the page itself isn't changed). Nothing is kept: another page, another tab or × ends it.
 - **Files** (`PhoneFiles`, `PageDownloads`, `DownloadsScreen`; "Downloads" in the gear menu) stay in `Arrived` in the app's own folder, in no backup, until the person deletes them. One that arrives opens by itself in iOS's viewer, once nothing else is in front; several at once only say so.
   - **Pausing and going on** works as on the Mac (docs/features/download-pause-retry-2026-12-13.md): Aere asks for the rest itself (`Range`, `If-Range`), and what isn't all there is never under the file's name. What a form gave, or a page made itself, can't be asked for again.
   - iOS stops them about half a minute after the app is left, and an offline phone stops them too: they go on by themselves, and stop trying after a few times without getting further until the person comes back to the app.
@@ -159,8 +161,8 @@ the few names stand for that aren't linked (the Mac's `AIService`, for one) is a
     xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' build
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
-com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
-`folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`. `private`, `space`, `closed` and
+com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `fold`, `pair`, `work`, `search`, `settings`, `history`, `join`,
+`folders`, `sorted` and `ask` (with made-up answers; `-model YES` asks the real model for both, which the simulator borrows from the Mac), `feed`. `private`, `space`, `closed` and
 `many` (100 tabs with long names) are there too, and `-open <address>` opens a page. The simulator can neither translate nor show a small video window: `-translation made-up`
 and `-smallvideo made-up` stand in for iOS's.
 

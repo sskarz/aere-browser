@@ -40,7 +40,7 @@ final class BrowserModel {
     var screen: Screen {
         didSet {
             if screen == .page || screen == .tabs { under = screen }
-            if screen != oldValue, !(isWide && screen == .tabs) { page?.stopHiding() }
+            if screen != oldValue, !(isWide && screen == .tabs) { page?.putDown() }
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
             if oldValue == .space, screen != .space { keepSpaceName() }
@@ -826,7 +826,7 @@ final class BrowserModel {
             parts.forgetPrivate()
             TabPage.forgetPages()
         }
-        for page in pages.values where page.isHiding && page.id != sidebar.space.selected { page.stopHiding() }
+        for page in pages.values where page.id != sidebar.space.selected { page.putDown() }
         // (What is under or beside it first: the one the person is in was used last.)
         let shown = sidebar.space.selected
         for id in onScreen.filter({ $0 != shown }) + [shown].compactMap(\.self) { if let item = sidebar[id] { ready(item) } }
@@ -1251,6 +1251,14 @@ final class BrowserModel {
         case "settings": screen = .tabs; sheet = .settings
         case "history": screen = .tabs; sheet = .history
         case "downloads": screen = .tabs; downloads.showDemo(); sheet = .downloads
+        case "ask": screen = .page; page?.startAsking()
+        case "pair":
+            screen = .page
+            if let other = sidebar.today(in: sidebar.current).first(where: { $0.id != sidebar.space.selected && $0.url != nil }) { showBeside(other.id, onLeft: false) }
+        case "fold":
+            screen = .page
+            if let page { browser.change { $0.pin(page.id) } }
+            if let page { _ = openFold(URL(string: "https://example.com")!, from: page) }
         default: screen = .page
         }
     }

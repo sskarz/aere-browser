@@ -37,7 +37,7 @@ final class TabPage: NSObject {
     private(set) var isLoading = false
     private(set) var canGoBack = false
     private(set) var canGoForward = false
-    private(set) var problem: PhonePageRules.Problem?
+    private(set) var problem: PhonePageRules.Problem? { didSet { if problem != nil { putDown() } } }
     /// What is behind the page, in its own color.
     private(set) var ground = Ground(color: .card, isDark: false)
     /// The same behind a Duo's camera, in a corner of the page. Nil: a picture, or nobody knows yet.
@@ -55,6 +55,8 @@ final class TabPage: NSObject {
     /// What the person presses on it is hidden (`PageParts.swift`).
     var isHiding = false
     var justHidden: [PhonePart] = []
+    /// What it says is in the bar (`PageAsk.swift`).
+    var asking: PageAsk?
     /// What the page asks with a box of its own.
     private(set) var question: Question?
     /// A video plays in it, or in iOS's small window.
@@ -263,7 +265,10 @@ final class TabPage: NSObject {
         let isElsewhere = url != item.url
         url = item.url
         // (A site can go from page to page without loading one. What is hidden on one of them only is another thing there.)
-        if isElsewhere, !isLoading { writeParts() }
+        if isElsewhere, !isLoading {
+            stopAsking()
+            writeParts()
+        }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
         let title = web.title ?? ""
         model.browser.change { $0.moved(id, to: url, title: title, from: item.initialURL) }
@@ -612,8 +617,9 @@ final class TabPage: NSObject {
     func fetch(_ url: URL) {
         let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)
         Task { [weak self] in
-            guard let download = await self?.web.startDownload(using: request) else { return }
-            self?.model?.downloads.take(download)
+            guard let self else { return }
+            let download = await web.startDownload(using: request)
+            model?.downloads.take(download, website: website, isPrivate: !web.configuration.websiteDataStore.isPersistent)
         }
     }
 
@@ -640,6 +646,12 @@ final class TabPage: NSObject {
         return content
     }
 
+    /// What the bar has for this page alone ends.
+    func putDown() {
+        stopHiding()
+        stopAsking()
+    }
+
     func openReader() {
         let commit = commits
         Task { [weak self] in
@@ -650,7 +662,7 @@ final class TabPage: NSObject {
             stopReading()
             // (What plays or is written there goes on, unseen: only the keyboard goes.)
             web.endEditing(true)
-            stopHiding()
+            putDown()
             reader = content
         }
     }
@@ -674,6 +686,7 @@ final class TabPage: NSObject {
 
     /// iOS's own box for it, above the keyboard.
     func find() {
+        putDown()
         // It looks in the page.
         closeReader()
         Task { [weak self] in
@@ -1006,6 +1019,7 @@ extension TabPage: WKNavigationDelegate {
         findText()
         // (One that comes back with Back is as it was left, with the glass over it.)
         (isHiding, justHidden) = (false, [])
+        stopAsking()
         Task { _ = await run("window.aereParts?.stop()") }
         writeParts()
         model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
@@ -1050,6 +1064,7 @@ extension TabPage: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         answer(nil)
+        putDown()
         isDrawn = false
         // Once by itself. A page that ends again within a minute would go on doing so.
         if model?.onScreen.contains(id) == true, UIApplication.shared.applicationState == .active {

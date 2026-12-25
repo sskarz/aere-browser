@@ -27,6 +27,7 @@ struct TheBar: View {
             if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .hide { HideFace().frame(width: frame.width, height: StageLayout.bar).modifier(Grounded()).transition(face) }
+            if kind == .ask, let asking = model.page?.asking { AskFace(asking: asking, most: layout.mostAsk).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -46,7 +47,7 @@ struct TheBar: View {
         .accessibilityHidden(isAway)
         .animation(Feel.quiet.moving(isCalm), value: isAway)
         // What stands in it has to fit. The address is in the search too, as large as the person likes.
-        .dynamicTypeSize(...(kind == .search || kind == .menu ? .accessibility5 : .accessibility1))
+        .dynamicTypeSize(...([.search, .menu, .ask].contains(kind) ? .accessibility5 : .accessibility1))
     }
 
     /// One goes up as the next one comes from below.
@@ -488,6 +489,7 @@ private struct MenuFace: View {
                         .accessibilityAddTraits(page.reader != nil ? .isSelected : [])
                 }
                 if page.url != nil, page.problem == nil, !page.isFile { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
+                if page.canBeAsked { row("Ask About Page", .ask) { page.startAsking() } }
                 if page.problem == nil, page.translation.state != .original { row(page.translation.state == .translating ? "Stop Translating" : "Show Original", .translate) { page.translation.stop() } } else if page.problem == nil, let language = page.translation.offer {
                     row("Translate to \(language)", .translate) { page.translation.start() }
                 }
