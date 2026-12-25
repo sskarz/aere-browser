@@ -83,7 +83,7 @@ private struct AddressFace: View {
         HStack(spacing: 0) {
             Button { model.pressTabs() } label: {
                 // Beside the page they are a sidebar: this puts it away, and brings it back.
-                ZStack { if model.isWide { PenMark(.sidebar, side: 24).transition(.opacity) } else { TabsMark(url: page?.url, isLoading: isLoading, side: 27).transition(.opacity) } }.frame(width: 52, height: 52).motion(value: model.isWide)
+                ZStack { if model.isWide { PenMark(.sidebar, side: 24).transition(.opacity) } else { TabsMark(url: page?.url, isLoading: isLoading || page?.translation.state == .translating, side: 27).transition(.opacity) } }.frame(width: 52, height: 52).motion(value: model.isWide)
             }
                 .buttonStyle(.press).disabled(model.isWide && page == nil).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
             Button { if let page, isName { page.stopReading() } else { model.search() } } label: {
@@ -137,7 +137,7 @@ private struct PageAddress: View {
     }
 }
 
-/// The site on screen, and the way to all the others. While its page comes the pen goes round.
+/// The site on screen, and the way to all the others. While its page comes, or is translated, the pen goes round.
 struct TabsMark: View {
     let url: URL?
     let isLoading: Bool
