@@ -93,7 +93,7 @@ struct ClearDataPage: View {
     private var chosen: [Bool] { [takesHistory, takesCookies, takesFiles] }
 
     var body: some View {
-        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
+        let profile = model.sidebar.profile(model.sidebar.keptSpace.profile)?.name ?? ""
         SettingsPage(scene: .clear(chosen, isSwept: false)) {
             SettingsChoice(label: "Time", values: PhoneSiteData.ranges.map { ($0, $0.word, $0.name) }, chosen: $range)
             SettingsCard {

@@ -15,6 +15,10 @@ enum SettingsScene: Hashable {
     case sync(isOn: Bool, tabs: Bool, isBusy: Bool)
     case search(engine: String, suggests: Bool)
     case history
+    /// Tabs nobody uses go into the drawer, or stay.
+    case putAway(isOff: Bool)
+    /// Another page comes, and the video goes on in a corner, or goes with its own.
+    case smallVideo(isOn: Bool)
     case ads(isBlocking: Bool)
     case cookies(isRejecting: Bool)
     /// The first few sites that keep something here.
@@ -24,7 +28,7 @@ enum SettingsScene: Hashable {
 
     fileprivate var length: Double {
         switch self {
-        case .sync, .history: 3.6
+        case .sync, .history, .putAway, .smallVideo: 3.6
         case .search: 3.2
         case .ads: 3.8
         case .cookies: 4
@@ -192,6 +196,8 @@ private struct Moment: View {
             pen.sync(t, isOn: isOn, tabs: tabs, busy: now(before ? 1 : 0, isBusy ? 1 : 0), seconds: date?.timeIntervalSince(began) ?? 0, sites: sites.count)
         case let .search(engine, suggests): pen.search(t, engine: engine, suggests: suggests)
         case .history: pen.history(t, sites: sites.count)
+        case let .putAway(isOff): pen.putAway(t, isOff: isOff)
+        case let .smallVideo(isOn): pen.smallVideo(t, isOn: isOn)
         case let .ads(isBlocking): pen.ads(t, isBlocking: isBlocking)
         case let .cookies(isRejecting): pen.cookies(t, isRejecting: isRejecting)
         case let .sites(urls): pen.sites(t, count: min(5, urls.count))
@@ -366,6 +372,52 @@ private extension SettingsPen {
                 pen.site(index, 5, 4.5, 16)
                 pen.rule(29, 10, width)
             }
+        }
+    }
+
+    /// Time goes by, and the tabs go into the drawer one after the other. The one that is read stays.
+    func putAway(_ t: Double, isOff: Bool) {
+        dot(57, 74, 37, .shade)
+        dot(53, 70, 37, .inkLine)
+        dot(53, 70, 34.4, .sheet)
+        for hour in 0..<12 { at(53, 70, turn: Double(hour) * 30) { $0.line("M0 -30V-27.5", .inkLine, 2) } }
+        let on = eased(span(t, 0.05, 0.8))
+        at(53, 70, turn: on * 720) { $0.line("M0 0V-22", .inkLine, 2.8) }
+        at(53, 70, turn: on * 60 - 40) { $0.line("M0 0V-15", .penRed, 3.4) }
+        dot(53, 70, 3.2, .inkLine)
+        box(216, 104, 112, 34, .shade, corner: 8, line: 0)
+        box(212, 94, 112, 14, .rule, corner: 5, line: 2.2)
+        for (index, width) in [48.0, 36, 52, 42].enumerated() {
+            let start = 0.26 + Double(index) * 0.14, gone = isOff || index == 3 ? 0 : eased(span(t, start, start + 0.16)), come = landing(t, Double(index) * 0.03, 0.06)
+            guard gone < 1 else { continue }
+            at(mix(112, 232, gone), mix(12 + Double(index) * 25, 98, gone) - sin(.pi * gone) * 26 + (1 - come) * 30, scale: mix(1, 0.8, gone), turn: gone * 14, opacity: come * 2) { pen in
+                pen.box(0, 0, 88, 20, .sheet, corner: 7)
+                pen.site(index, 4, 3, 14)
+                pen.rule(24, 8, width)
+            }
+        }
+        box(212, 100, 112, 34, .coral, corner: 8, line: 2.6)
+        box(256, 113, 24, 7, .sheet, corner: 4)
+    }
+
+    func smallVideo(_ t: Double, isOn: Bool) {
+        box(99, 14, 150, 116, .shade, corner: 12, line: 0)
+        box(95, 10, 150, 116, .sheet, corner: 12, line: 2.6)
+        let turn = eased(span(t, 0.36, 0.52)), fly = isOn ? turn : 0
+        at(0, 0, opacity: 1 - turn) { pen in
+            for (index, width) in [96.0, 122, 70].enumerated() { pen.rule(105, 90 + Double(index) * 11, width) }
+        }
+        at(mix(14, 0, turn), 0, opacity: turn) { pen in
+            pen.rule(105, 22, 76, high: 8)
+            for (index, width) in [126.0, 118, 130, 104, 122, 88].enumerated() { pen.rule(105, 42 + Double(index) * 13, width) }
+        }
+        // A sun that goes up and down behind a hill: it plays all the while.
+        at(mix(105, 186, fly), mix(20, 86, fly) - sin(.pi * fly) * 10, scale: mix(1, 0.72, fly), opacity: isOn ? 1 : 1 - turn) { pen in
+            let way = span(t, 0.04, 0.96)
+            pen.box(0, 0, 130, 60, .sky, corner: 8, line: 2.6)
+            pen.dot(18 + way * 94, 40 - sin(.pi * way) * 24, 8, .sun)
+            pen.box(3, 44, 124, 13, .coral, corner: 5, line: 0)
+            pen.line("M3 44H127", .inkLine, 2.2)
         }
     }
 

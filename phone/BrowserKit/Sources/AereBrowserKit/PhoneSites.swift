@@ -38,6 +38,13 @@ nonisolated struct PhoneSites: Codable, Equatable, Sendable {
     /// Those of profiles that are gone go too.
     mutating func forget(but known: Set<UUID>) { profiles = profiles.filter { id, sites in !sites.isEmpty && UUID(uuidString: id).map(known.contains) == true } }
 
+    /// What is written down: not what was chosen in private tabs.
+    func without(_ profile: UUID?) -> PhoneSites {
+        var kept = self
+        if let profile { kept.profiles[profile.uuidString] = nil }
+        return kept
+    }
+
     /// What was chosen while the file couldn't be read counts more.
     mutating func add(_ newer: PhoneSites) { profiles.merge(newer.profiles) { $0.merging($1) { $1 } } }
 }

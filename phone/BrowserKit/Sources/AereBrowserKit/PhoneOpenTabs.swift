@@ -52,7 +52,8 @@ extension PhoneSidebar {
 extension PhoneBrowser {
     /// What stands under Today of a Space.
     public func devices(in space: UUID, now: Date = Date()) -> [PhoneDevice] {
-        sync.others.open(in: space.uuidString, of: sidebar.spaces.map(\.id.uuidString)).map { device in
+        guard !sidebar.isPrivate(space: space) else { return [] }
+        return sync.others.open(in: space.uuidString, of: sidebar.kept.spaces.map(\.id.uuidString)).map { device in
             var times: [String: Int] = [:]
             let kind: PhoneDevice.Kind = switch device.kind { case .laptop: .laptop; case .desktop: .desktop; case .phone: .phone }
             return PhoneDevice(id: device.id, name: device.name, kind: kind, age: device.age(now: now), tabs: device.tabs.map { tab in
