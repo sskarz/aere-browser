@@ -4,7 +4,7 @@ import Foundation
 import WebKit
 import XCTest
 
-/// (Privacy round 2026-12-10) Cookie-banner rejection: offline fixtures that imitate twelve consent platforms prove
+/// (Privacy round 2026-12-10) Cookie-banner rejection: offline fixtures that imitate fourteen consent platforms prove
 /// the handlers reject and never accept (traps included); the switches (Site Settings card, global, incognito,
 /// relaunch) and the Content Blocking card line are driven the way a user does.
 ///
@@ -46,6 +46,11 @@ final class CookieBannersE2ETests: AereE2ETestCase {
         let frameNoReject = CookieBannerFixtures.sourcepointFrame(withReject: false)
         fixtureServer.registerRoute("/cb/sp-frame") { _ in .html(frameHTML) }
         fixtureServer.registerRoute("/cb/sp-frame-noreject") { _ in .html(frameNoReject) }
+        for (name, html) in [("pay", CookieBannerFixtures.sourcepointPayFrame), ("purposes", CookieBannerFixtures.sourcepointPurposesFrame)] {
+            let page = CookieBannerFixtures.page("Sourcepoint \(name)", CookieBannerFixtures.sourcepoint(frameURL: "\(frame)/cb/sp-frame-\(name)"))
+            fixtureServer.registerRoute("/cb/sourcepoint-\(name)") { _ in .html(page) }
+            fixtureServer.registerRoute("/cb/sp-frame-\(name)") { _ in .html(html) }
+        }
         let simple: [(String, String, String, String)] = [
             ("/cb/onetrust-settings", "OneTrust settings", CookieBannerFixtures.oneTrustSettings, ""),
             ("/cb/quantcast-settings", "Quantcast settings", CookieBannerFixtures.quantcastSettings, ""),
@@ -194,6 +199,23 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             XCTAssertEqual(log, [])
             let hidden = try await gone(web, selector: "#sp_message_container_9")
             XCTAssertTrue(hidden)
+        }
+        try await scenario("Yes or pay: its settings aren't opened, container hidden") {
+            let (tab, web) = try await open("/cb/sourcepoint-pay")
+            let outcome = try await handled(tab)
+            XCTAssertEqual(outcome, CookieBannerManager.Result(cmp: "Sourcepoint", outcome: .hidden))
+            try await waitForCookieSchedule(of: tab)
+            let log = try await clicks(web)
+            XCTAssertEqual(log, [])
+            let hidden = try await gone(web, selector: "#sp_message_container_9")
+            XCTAssertTrue(hidden)
+        }
+        try await scenario("A Reject for every purpose: all of them, then saved") {
+            let (tab, web) = try await open("/cb/sourcepoint-purposes")
+            let outcome = try await handled(tab)
+            XCTAssertEqual(outcome, CookieBannerManager.Result(cmp: "Sourcepoint", outcome: .rejected))
+            let log = try await clicks(web)
+            XCTAssertEqual(log, ["a", "b", "save"])
         }
         try await scenario("Hostile: a page element with a platform id and an accept-only button") {
             let (tab, web) = try await open("/cb/trap-fake-id")

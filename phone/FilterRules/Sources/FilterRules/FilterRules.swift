@@ -55,6 +55,7 @@ import Foundation
         var plan = FilterListConverter.plan(FilterListConverter.merge(outputs), genericHiding: false)
         guard plan.filters >= fewest else { throw Problem(description: "Only \(plan.filters) filters") }
         plan = try await checked(plan)
+        plan.scriptlets += ScriptletCatalog.own
 
         for (part, hash) in zip(plan.shards, plan.hashes) {
             guard !part.contains(where: { $0.contains(where: \.isNewline) }) else { throw Problem(description: "\(hash): a rule with more than one line") }

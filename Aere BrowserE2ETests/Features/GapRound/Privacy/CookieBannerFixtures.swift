@@ -92,6 +92,21 @@ enum CookieBannerFixtures {
           <button id="acc" class="iubenda-cs-accept-btn" onclick="ACC()">Accept</button>
           <button id="rej" class="iubenda-cs-reject-btn" onclick="done('rejected')">Reject</button></div>
         """),
+        ("Ketch", "/cb/ketch", """
+        <div id="lanyard_root" data-root><div id="ketch-consent-banner" style="\(bar)">
+          <button id="ketch-banner-button-primary" onclick="done('settings')">Manage Settings</button>
+          <button id="ketch-banner-button-secondary" onclick="ACC()">I Accept</button>
+          <button id="ketch-banner-button-tertiary" onclick="done('rejected')">I Decline</button></div></div>
+        """),
+        ("IKEA", "/cb/ikea", """
+        <ikea-cookie-consent data-root></ikea-cookie-consent>
+        <script>
+        var r = document.querySelector('ikea-cookie-consent').attachShadow({mode: 'open'});
+        r.innerHTML = '<section id="consent-banner" style="\(bar)"><ccm-button id="consent-banner-accept-all">Alle Cookies akzeptieren</ccm-button> <ccm-button id="consent-banner-reject-optional">Optionale Cookies ablehnen</ccm-button></section>';
+        r.getElementById('consent-banner-accept-all').addEventListener('click', ACC);
+        r.getElementById('consent-banner-reject-optional').addEventListener('click', function () { done('rejected'); });
+        </script>
+        """),
     ]
 
     /// Sourcepoint: the banner is a cross-origin iframe (`frameHost` is the other loopback host).
@@ -118,6 +133,27 @@ enum CookieBannerFixtures {
         </body></html>
         """
     }
+
+    /// spiegel.de's: yes, pay, or settings without a no.
+    static let sourcepointPayFrame = """
+    <!doctype html><html><head><meta charset="utf-8"><title>sp pay</title></head><body>
+    <button class="sp_choice_type_11" onclick="parent.postMessage({click: 'acc', result: 'ACCEPTED'}, '*')">Consent and continue</button>
+    <button class="sp_choice_type_9" onclick="parent.postMessage({click: 'pay'}, '*')">Subscribe now</button>
+    <button class="sp_choice_type_12" title="Preferences" onclick="parent.postMessage({click: 'settings'}, '*')">Preferences</button>
+    </body></html>
+    """
+
+    /// Settings in a frame of their own, with a "Reject" for every purpose: nothing is answered before they are saved.
+    static let sourcepointPurposesFrame = """
+    <!doctype html><html><head><meta charset="utf-8"><title>sp purposes</title></head><body>
+    <button onclick="no('a')">Reject</button> <button onclick="no('b')">Reject</button>
+    <button class="sp_choice_type_11" onclick="parent.postMessage({click: 'acc', result: 'ACCEPTED'}, '*')">Accept all</button>
+    <button id="save" class="sp_choice_type_SAVE_AND_EXIT" disabled onclick="parent.postMessage({click: 'save', result: 'rejected'}, '*')">Apply settings</button>
+    <script>
+    var said = {};
+    function no(p) { said[p] = 1; parent.postMessage({click: p}, '*'); document.getElementById('save').disabled = !(said.a && said.b); }
+    </script></body></html>
+    """
 
     // MARK: Settings paths (no reject button: settings → untick → save)
 

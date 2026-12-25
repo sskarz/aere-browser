@@ -36,7 +36,7 @@ nonisolated enum CookieBannerScript {
     /// The platforms the script has handlers for (the names it reports).
     static let platforms: Set<String> = [
         "OneTrust", "Cookiebot", "Didomi", "Quantcast", "TrustArc", "Sourcepoint", "Usercentrics",
-        "Funding Choices", "Osano", "Complianz", "CookieYes", "Iubenda",
+        "Funding Choices", "Osano", "Complianz", "CookieYes", "Iubenda", "Ketch", "IKEA",
     ]
 
     static let source = AerePageScript.compact(#"""
@@ -63,6 +63,7 @@ nonisolated enum CookieBannerScript {
       const REJECT = /\b(reject\w*|refus\w*|decline\w*|deny|denied|disagree\w*|do not (accept|consent|agree)|don't (accept|consent|agree)|only (necessary|essential|required)|(necessary|essential|required) only|use necessary|continue without|without accepting|ablehn\w*|nur notwendige|nur erforderliche|nur essenzielle|weiter ohne|continuer sans|uniquement necessaires|seulement necessaires|rechaz\w*|solo necesarias|solo esenciales|rifiut\w*|solo necessari|recus\w*|apenas necessarios|weiger\w*|alleen noodzakelijke|avvisa|endast nodvandiga|afvis\w*|kun nodvendige)\b/;
       const SAVE = /\b(save|confirm|apply|submit|speichern|bestatigen|enregistrer|valider|confirmer|guardar|confirmar|salva|conferma|opslaan|bevestig\w*|spara|tallenna)\b/;
       const OPEN = /\b(manage|options|settings|preferences|customi[sz]e|configur\w*|more info\w*|einstellung\w*|optionen|verwalten|gerer|personnaliser|parametr\w*|opciones|ajustes|impostazioni|personalizza|instellingen|alternativ\w*)\b/;
+      const PAY = /\b(subscribe|abonn\w*|abo|suscri\w*|abbona\w*|pur)\b/;
       const ESSENTIAL = /necessar|essential|required|strictly|mandatory|notwendig|erforderlich|essenziell|necessaire|essentiel|obligatoire|esencial|essenzial|noodzakelijk|nodvandig|nodvendig/;
       const textsOf = (el) => {
         const out = [el.innerText, el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), el.value];
@@ -227,8 +228,13 @@ nonisolated enum CookieBannerScript {
           hide: ['.cky-consent-container', '.cky-modal', '.cky-overlay'] },
         { id: 'Iubenda', box: ['#iubenda-cs-banner'], area: ['#iubenda-cs-banner'],
           reject: ['.iubenda-cs-reject-btn'], open: ['.iubenda-cs-customize-btn'], save: [], hide: ['#iubenda-cs-banner'] },
+        // (Its buttons' ids say only first, second and third, so their words decide.)
+        { id: 'Ketch', box: ['#ketch-consent-banner'], area: ['#ketch-consent-banner'], reject: [], open: [], save: [], hide: ['#lanyard_root'] },
+        // IKEA's own, in all its shops.
+        { id: 'IKEA', scope: () => { const h = document.querySelector('ikea-cookie-consent'); return h && h.shadowRoot; },
+          box: ['#consent-banner'], reject: ['#consent-banner-reject-optional'], open: [], save: [], hide: ['ikea-cookie-consent'] },
       ];
-      const QUICK = CMPS.filter((c) => !c.scope).flatMap((c) => c.box.concat(c.frameBox || [])).join(',') + ',#usercentrics-root,#usercentrics-cmp-ui';
+      const QUICK = CMPS.filter((c) => !c.scope).flatMap((c) => c.box.concat(c.frameBox || [])).join(',') + ',#usercentrics-root,#usercentrics-cmp-ui,ikea-cookie-consent';
 
       const areasOf = (c, scope) => {
         const found = (c.area || []).flatMap((sel) => all(scope, sel));
@@ -242,8 +248,18 @@ nonisolated enum CookieBannerScript {
       const attempt = async (c, scope, st) => {
         const areas = areasOf(c, scope);
         if (pressFirst(areas, c.reject)) { return 'rejected'; }
+        // Settings with a "Reject" for every purpose (in a frame of their own): one of them answers nothing before they are saved.
+        const saves = () => first(scope, c.save.join(',') || 'x-none');
+        const each = saves() ? areas.flatMap((a) => all(a, 'button,[role="button"]')).filter((el) => shown(el) && textsOf(el).some((t) => REJECT.test(t))) : [];
+        if (each.length > 1) {
+          // once: every press changes the page, and that brings the next look
+          if (!st.refused) { st.refused = each.filter(press).length > 0; await sleep(120); }
+          return pressFirst(areas, c.save) || (st.refused && !saves()) ? 'rejected' : null;
+        }
         if (pressByLabel(areas, REJECT)) { return 'rejected'; }
-        if (!st.opened && (pressFirst(areas, c.open) || pressByLabel(areas, OPEN))) {
+        // Accept or pay (spiegel.de): there is no "no" behind its settings either, so they aren't opened.
+        const isPaid = areas.some((a) => all(a, CLICKABLE).some((el) => shown(el) && textsOf(el).some((t) => PAY.test(t))));
+        if (!st.opened && !isPaid && (pressFirst(areas, c.open) || pressByLabel(areas, OPEN))) {
           st.opened = true;
           await waitFor(() => first(scope, c.reject.concat(c.save).join(',') || 'x-none') || null, 1800);
           await sleep(120);

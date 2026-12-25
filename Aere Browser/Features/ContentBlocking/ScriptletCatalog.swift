@@ -52,7 +52,13 @@ nonisolated enum ScriptletCatalog {
         "json-prune-xhr-response",
         "remove-node-text",
         "trusted-replace-argument",
+        "aere-youtube-no-wait",
     ]
+
+    /// Aere's own, beside those of the lists. YouTube's server tells the player to wait for as long as the ad would have been (4 to
+    /// 24 s on 2026-12-25, a black picture), unless the page asks for the video the way uBlock Origin's list has the computer's page
+    /// ask (`"params":"eAFgAQ"`): then it plans no ad. The list has nothing for the phone's page.
+    static let own = [ScriptletRule(name: "aere-youtube-no-wait", args: [], isException: false, permittedDomains: ["m.youtube.com"], restrictedDomains: [], pathRegex: nil)]
 
     /// Lower-cased name → vetted name: every vetted name itself, plus the short and older names lists use for it.
     private static let aliases: [String: String] = Dictionary(uniqueKeysWithValues: vettedNames.map { ($0.lowercased(), $0) })
@@ -83,7 +89,7 @@ nonisolated enum ScriptletCatalog {
     /// (Security audit 2026-12-12) Scriptlets that rewrite what a site's own code receives. uBO and AdGuard run them
     /// only from lists they trust; here only from the built-in lists, never from a list the user subscribed to by
     /// address (a hostile or hijacked custom list could otherwise rewrite, say, a bank's API answers on any site).
-    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response", "trusted-replace-argument"]
+    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response", "trusted-replace-argument", "aere-youtube-no-wait"]
 
     /// `set-constant` values a custom list may use: the keywords the runtime knows and small numbers (uBO's and
     /// AdGuard's rule for their non-trusted `set-constant`). Any other text would be assigned as a string, so a list
@@ -944,6 +950,22 @@ nonisolated enum ScriptletCatalog {
                 const old = Object.getOwnPropertyDescriptor(owner, key);
                 Object.defineProperty(owner, key, { value: stand, writable: true, configurable: true, enumerable: old ? old.enumerable : false });
               } catch (e) {}
+            },
+
+            // (`own`.) What a tap on a video sends: `{ playerRequest: { params, … }, watchNextRequest: … }`.
+            'aere-youtube-no-wait': () => {
+              const asked = (value) => value && value.playerRequest && value.playerRequest.playbackContext && value.playerRequest.videoId
+                ? { ...value, playerRequest: { ...value.playerRequest, params: 'eAFgAQ' } } : value;
+              JSON.stringify = new Proxy(JSON.stringify, {
+                apply: (target, self, list) => {
+                  try { if (list.length > 0) list[0] = asked(list[0]); } catch (e) {}
+                  return Reflect.apply(target, self, list);
+                },
+                get: (target, name) => {
+                  const value = Reflect.get(target, name);
+                  return name === 'toString' && typeof value === 'function' ? value.bind(target) : value;
+                }
+              });
             }
           };
 
