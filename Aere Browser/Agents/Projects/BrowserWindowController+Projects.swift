@@ -521,6 +521,8 @@ extension BrowserWindowController {
         text.isRichText = false
         text.font = AereTheme.nsBodyFont(size: 12)
         text.string = note
+        // (Mini, 2026-12-25) The sheet scrolled down to the cursor, which stood at the end.
+        text.setSelectedRange(NSRange(location: 0, length: 0))
         text.autoresizingMask = [.width]
         text.isVerticallyResizable = true
         text.textContainer?.widthTracksTextView = true

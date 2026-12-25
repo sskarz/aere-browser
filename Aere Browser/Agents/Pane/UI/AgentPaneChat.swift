@@ -2830,6 +2830,17 @@ final class AgentPaneChat {
         onChange?(.name)
     }
 
+    /// It goes on from `earlier` and keeps the name that one was given (by the person, its agent or this Mac's model): the new agent
+    /// doesn't rename it. Only a name made of the first words can still get better.
+    func keepName(of earlier: AgentPaneChat) {
+        guard earlier !== self, projectSpaceID == nil, earlier.projectSpaceID == nil, let name = earlier.title, !name.isEmpty,
+              earlier.titleSource > .words || earlier.firstWords.map({ AgentChatTitle.words(of: $0) }) != name else { return }
+        title = name
+        titleSource = .person
+        endNaming()
+        keepName()
+    }
+
     /// The name is kept with the agent's id of the chat (`AgentChatNames`, for Earlier chats), as soon as there is one.
     private func keepName() {
         guard titleSource == .person, projectSpaceID == nil, let title, let id = agentSessionID ?? resume?.id else { return }

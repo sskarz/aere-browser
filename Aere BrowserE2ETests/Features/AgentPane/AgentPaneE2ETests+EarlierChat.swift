@@ -91,6 +91,14 @@ extension AgentPaneE2ETests {
         EarlierChats.forget([first.projectKey])
         let gone = await projectCall(backMCP, EarlierChatTool.name, ["query": "blue"])
         XCTAssertFalse(gone.text.contains("make it blue"), gone.text)
+
+        // A name it was given stays, whatever the next agent would call the chat.
+        back.rename("Export button")
+        let again = try await switchAgent(to: .codex, rig, panes, window)
+        rig.launcher.clients.last?.emitForTests(.title("Something Else Entirely"))
+        rig.launcher.clients.last?.emitForTests(.messageChunk("heard"))
+        _ = await waitUntil(timeout: 3) { again.entries.contains { if case .agent(let text) = $0.kind { text.contains("heard") } else { false } } }
+        XCTAssertEqual(again.title, "Export button")
     }
 
     func testChatsOutsideProjectsShareAMemoryUntilItIsSwitchedOff() async throws {

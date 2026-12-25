@@ -96,6 +96,7 @@ enum EarlierChats {
     static func carry(from chat: AgentPaneChat, to next: AgentPaneChat) {
         carry(ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), key: chat.projectKey, kind: chat.choice.kind,
               title: ProjectSpaces.title(of: chat), isInProject: chat.projectSpaceID != nil, to: next.projectKey)
+        next.keepName(of: chat)
     }
 
     /// The same from a saved chat's rows. `key` and `to` are the same for a chat that goes on in a new session.

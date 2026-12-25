@@ -12,7 +12,8 @@ history and its own memories in a folder of its own, where no other harness look
 | Files in the folder, `AGENTS.md`, `CLAUDE.md` | the folder | whoever works there |
 | A harness's own memory, plans and settings | the harness | only that harness; Aere never reads or changes them |
 
-A chat that goes on from another keeps its name (`EarlierChats.title(in:)` reads it from the note), so names don't nest at every switch.
+A chat that goes on from another keeps its name (`EarlierChats.title(in:)` reads it from the note), so names don't nest at every switch. A name the chat
+was given, by the person or its agent, is not replaced by the next agent (`AgentPaneChat.keepName(of:)`); one made of its first words can still get better.
 
 ## The earlier chat
 
