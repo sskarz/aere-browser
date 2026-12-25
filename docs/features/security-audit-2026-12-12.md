@@ -26,7 +26,7 @@ messaging, certificate handling, private-window storage and the Sparkle wiring h
 | SC-2 | Medium | Release and Dev builds reused fixed `/tmp` build folders another account could pre-seed | Patched (dmg, install-dev, e2e and bench scripts) |
 | SC-3 | Medium | The Sparkle private key sits as a plain file in the home folder | Partly patched (script refuses loose permissions); **owner action: keep it in the Keychain and delete the file** |
 | AG-6 | Medium | Agent adapters' npm dependencies aren't lock-pinned; Aere's `node_modules/.bin` is first on the agent's PATH | Versions patched 2026-12-24: `npm install --before` the review day (`AgentAdapterInstaller.packagesReviewed`); PATH order stays |
-| DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Partly patched: `Replaced-*` folders go after 30 days; scrubbing or deleting backups on Clear History needs a product decision |
+| DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Patched 2026-12-24 for history: Clear History and Forget This Site reach the backups and `Replaced-*` (`BackupHistory.swift`), which go after 30 days. A deleted profile and deleted notes stay in the backups until they are rotated out |
 | SC-4 | Low | Sparkle's `SUVerifyUpdateBeforeExtraction` was off | Patched (`Info.plist`); signed feed left for later |
 | BR-2 | Low | The `aere` helper sent its key to whatever listened at the socket path | Patched (`getpeereid` owner check) |
 | EX-6 | Low | Extension-triggered permission cards could be answered by an instant Return | Patched (press guard; the install card unchanged) |
