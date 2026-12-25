@@ -58,6 +58,7 @@ extension AgentPaneE2ETests {
             let ended = await paneWaitTurn(controller)
             XCTAssertTrue(ended)
         }
+        chat.flush()
         window.layoutIfNeeded()
         let transcript = pane.transcript, clip = transcript.contentView
         let document = try XCTUnwrap(transcript.documentView), ledge = try XCTUnwrap(pane.cueLedge)

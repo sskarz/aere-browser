@@ -590,7 +590,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         }
         // The chat goes on behind Cue, down to what he looks over. (What waits has no paper of its own: it ends above that.)
         let edge = card.map { $0.frame.minY + $0.sheetRect.minY } ?? (composerCard.isHidden || !waitingLabel.isHidden ? nil : composerCard.frame.minY)
-        let behind = edge == nil ? 0 : AgentPaneTranscriptView.behind
+        // (The box of a closed chat is see-through.)
+        let behind = edge == nil || (card == nil && composerCard.isArchivedOff) ? 0 : AgentPaneTranscriptView.behind
         let end = (edge ?? bottom) + behind
         placeCue(x: x + 54, bottom: &bottom)
         transcript.column = .init(x: x, width: width)

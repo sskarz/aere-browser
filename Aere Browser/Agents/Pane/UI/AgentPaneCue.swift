@@ -139,6 +139,12 @@ final class CuePerchView: CueStageView {
             if old != nil { pose() }
             return cancel(.blink)
         }
+        // (What is behind him there, the chat says once it is laid out.)
+        let isBack = isAside && (isOther || new.isNew)
+        if isBack {
+            isAside = false
+            cancel(.comeBack)
+        }
         // Another chat: he goes down and comes up in it. (Where he can't move, he is just there.)
         let swaps = isOther && old != nil && feel == nil && !isResized && figure.canMove
         let isMoved = old.map { $0.point != new.point || $0.scale != new.scale } ?? true
@@ -169,7 +175,7 @@ final class CuePerchView: CueStageView {
                 }
             }
         }
-        guard old != new || swaps else { return watch() }
+        guard old != new || swaps || isBack else { return watch() }
         pose()
         if swaps, isMoved { figure.blink() }
     }
@@ -245,9 +251,9 @@ final class CuePerchView: CueStageView {
     /// He stands over `transcript`, which goes on behind him.
     func standsOver(_ transcript: AgentPaneTranscriptView) {
         hasWords = { [weak self, weak transcript] rect in self.flatMap { transcript?.hasWords(in: rect, of: $0) } ?? false }
-        transcript.onScroll = { [weak self] in self?.makeWay() }
+        transcript.onWordsMoved = { [weak self] in self?.makeWay() }
         transcript.onSelecting = { [weak self] in
-            guard let self, let event = NSApp.currentEvent, event.window === window, event.type == .leftMouseDragged else { return }
+            guard let self, let event = NSApp.currentEvent, event.window === self.window, event.type == .leftMouseDragged else { return }
             pointer = convert(event.locationInWindow, from: nil)
             makeWay()
         }
@@ -256,10 +262,10 @@ final class CuePerchView: CueStageView {
     /// Down while the pointer is on him and words are behind him, so that they can be read and selected. At the end of a chat
     /// there are none, and he stays.
     private func makeWay() {
-        guard let ledge, !ledge.isNew, pointer != nil || isAside else { return }
+        guard let ledge, pointer != nil || isAside else { return }
         let width = CueArt.size.width * ledge.scale + 12
         let spot = NSRect(x: ledge.point.x - width / 2, y: ledge.point.y - up - 4, width: width, height: up + 4)
-        if let pointer, spot.contains(pointer), hasWords(spot) {
+        if let pointer, !ledge.isNew, spot.contains(pointer), hasWords(spot) {
             cancel(.comeBack)
             guard !isAside else { return }
             isAside = true

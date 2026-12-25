@@ -212,6 +212,13 @@ final class CueFigureUnitTests: AereUnitTestCase {
         try point(200, 385)
         let isBack = await waitUntil(timeout: CuePerchView.backAfter + 2) { cue.figure.up == 52 }
         XCTAssertTrue(isBack)
+        // Down, and a new chat comes with the pointer where it was.
+        try point(100, 385)
+        XCTAssertTrue(cue.isAside)
+        let new = CuePerchView.Ledge(point: CGPoint(x: 300, y: 300), isNew: true)
+        cue.stand(on: new, feel: nil, isResized: false)
+        XCTAssertFalse(cue.isAside)
+        XCTAssertEqual(cue.figure.up, new.up)
     }
 
     /// A box that grows line by line in a short window: the gap closes by as much as the box takes, never in one jump.

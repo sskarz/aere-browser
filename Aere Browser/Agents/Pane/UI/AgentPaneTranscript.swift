@@ -38,6 +38,8 @@ class AgentPaneRowView: FlippedView {
 
     func update(_ entry: AgentPaneEntry) { self.entry = entry }
     func height(forWidth width: CGFloat) -> CGFloat { 0 }
+    /// Where in the row something is.
+    var wordsRect: NSRect { bounds }
 
     static func label(_ text: String, font: NSFont, swatch: AereTheme.Swatch = .ink, selectable: Bool = true) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
@@ -231,6 +233,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
             context.frame = NSRect(x: isFromAgent ? 2 : width - cw, y: y + contextGap, width: cw, height: contextHeight)
         }
         needsDisplay = true
+    }
+
+    override var wordsRect: NSRect {
+        (files.map(\.frame) + [bubbleRect, context.isHidden ? .zero : context.frame]).filter { !$0.isEmpty }.reduce(.null) { $0.union($1) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1489,20 +1495,26 @@ final class AgentPaneTranscriptView: NSScrollView {
             needsLayout = true
         }
         if scrollerInsets.bottom != behind { scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: behind, right: 0) }
+        isPlacing = true
         self.frame = frame
+        isPlacing = false
     }
+    private var isPlacing = false
 
-    /// The person scrolls, or selects words: something else may be behind Cue, or under the pointer.
-    var onScroll: (() -> Void)?
+    /// The chat scrolled or was laid out, or the person selects words: something else may be behind Cue, or under the pointer.
+    var onWordsMoved: (() -> Void)?
     var onSelecting: (() -> Void)?
 
-    @objc private func scrolled() { onScroll?() }
+    /// (Not while its frame changes: what is round it isn't there yet. The layout says it.)
+    @objc private func scrolled() { if !isPlacing { onWordsMoved?() } }
 
     /// Whether something of the chat is in `rect` of `view`.
     func hasWords(in rect: NSRect, of view: NSView) -> Bool {
         guard !isHidden else { return false }
         let spot = document.convert(rect, from: view)
-        return (rows as [NSView] + [working]).contains { !$0.isHidden && $0.frame.height > 0 && $0.frame.intersects(spot) }
+        return (!working.isHidden && working.frame.intersects(spot)) || rows.contains { row in
+            !row.isHidden && row.frame.height > 0 && row.frame.intersects(spot) && document.convert(row.wordsRect, from: row).intersects(spot)
+        }
     }
 
     /// (2026-12-22, roomier project page) How the rows are drawn and how far apart they are.
@@ -1842,6 +1854,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     override func layout() {
         super.layout()
+        defer { onWordsMoved?() }
         let width = rowWidth
         let pending = followAfterResize
         followAfterResize = nil
