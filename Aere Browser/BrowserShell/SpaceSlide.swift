@@ -388,6 +388,10 @@ final class SpaceSlideController: NSObject {
             owner.performSwitch(to: id)
             // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
             owner.showProjectPageNow()
+            if owner.hasAgentPaneController, let pane = owner.agentPaneController.view, pane.window != nil {
+                (pane.superview ?? pane).layoutSubtreeIfNeeded()
+                pane.cue.arrive()
+            }
             owner.rootView.container.suppressNextTabBlend = false
             owner.rootView.container.endSpacePreview()
             owner.rootView.suppressNextSpaceLookFade = false

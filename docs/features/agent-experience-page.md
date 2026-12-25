@@ -228,8 +228,8 @@ Aere adds no prompts of its own: the instructions are the person's words, unchan
 
 ### Empty project, narrow window, archived project
 
-- **Never talked to**: the chat shows a 56 pt stamp, the name at 28 pt and "Coordinator · <agent>"
-  (`aere.project.empty*`). Below them sits a 640 pt composer with the placeholder "What should we work on in <name>?",
+- **Never talked to**: the chat shows "What's next for <name>?" at 28 pt (`aere.project.empty*`; until 2026-12-24 a 56 pt stamp,
+  the name and "Coordinator · <agent>"), and [Cue](cue-mascot.md) under it. He stands on a 640 pt composer with the placeholder "What should we work on in <name>?",
   and under it the folder line and "Change in Context".
 - **Project composers**: a project's composer has no folder or own-copy chips.
 - **Under 1,100 pt wide**: the panel lies over the chat from the right, with the hard checker shadow.

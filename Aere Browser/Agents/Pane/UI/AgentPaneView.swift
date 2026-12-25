@@ -189,14 +189,11 @@ final class AgentPaneExternalLine: ScribbleDrawnButton {
     }
 }
 
-/// (Agents redesign PR 2) The new chat box's heading: the Aere mark and "What should we work on?". With no agent ready,
-/// one quiet line under it links to Settings ▸ AI Agents (`aere.agentPane.noAgent`) and nothing more.
+/// (Agents redesign PR 2) The new chat box's heading, "What should we work on?"; Cue stands under it (`CuePerchView`). With no
+/// agent ready, one quiet line under it links to Settings ▸ AI Agents (`aere.agentPane.noAgent`) and nothing more.
 final class AgentPaneEmptyView: FlippedDrawnView {
     /// In a tab, where there is room for a large heading.
     var isLarge = false { didSet { if isLarge != oldValue { setFonts() } } }
-    private var markSize: NSSize { isLarge ? NSSize(width: 66, height: 46) : NSSize(width: 54, height: 38) }
-    private var markGap: CGFloat { isLarge ? 14 : 12 }
-    let mark = AereBrowserMarkView()
     let title = AgentPaneRowView.label("What should we work on?", font: AereTheme.nsTitleFont(size: 22, weight: .bold), selectable: false)
     let noAgentLink = AgentPaneLinkButton(frame: .zero)
     var onOpenSettings: (() -> Void)?
@@ -215,7 +212,7 @@ final class AgentPaneEmptyView: FlippedDrawnView {
         noAgentLink.action = #selector(settingsPressed)
         ScribbleLabels.identify(noAgentLink, "aere.agentPane.noAgent", label: AgentPaneAgentPicking.noAgentLine)
         noAgentLink.isHidden = true
-        [mark, title, noAgentLink].forEach(addSubview)
+        [title, noAgentLink].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -241,24 +238,19 @@ final class AgentPaneEmptyView: FlippedDrawnView {
 
     func preferredHeight(width: CGFloat) -> CGFloat {
         let inner = max(40, width - 16)
-        var h: CGFloat = markSize.height + markGap + AgentPaneRowView.textHeight(title, width: inner)
         // (The last 6: the heading's underline.)
-        return h + (link == nil ? 6 : 14 + 20)
+        return AgentPaneRowView.textHeight(title, width: inner) + (link == nil ? 6 : 14 + 20)
     }
 
     override func layout() {
         super.layout()
         let width = bounds.width
         let inner = max(40, width - 16)
-        var y: CGFloat = 0
-        mark.frame = NSRect(x: (width - markSize.width) / 2, y: y, width: markSize.width, height: markSize.height)
-        y += markSize.height + markGap
         let th = AgentPaneRowView.textHeight(title, width: inner)
-        title.frame = NSRect(x: 8, y: y, width: inner, height: th)
-        y += th + 14
+        title.frame = NSRect(x: 8, y: 0, width: inner, height: th)
         if let link {
             let w = min(inner, link.textWidth + 4)
-            link.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 20)
+            link.frame = NSRect(x: (width - w) / 2, y: th + 14, width: w, height: 20)
         }
         needsDisplay = true
     }
@@ -274,48 +266,34 @@ final class AgentPaneEmptyView: FlippedDrawnView {
     }
 }
 
-/// (Agent experience PR A) A project's page before its first message (design.md "Page states"): the project's stamp
-/// (56 pt), its name (28 pt, underlined in red), "Coordinator · <agent>", then (under the composer) where threads work
-/// and "Change in Context".
+/// (Agent experience PR A) A project's page before its first message: "What's next for aere-docs?" (28 pt, underlined in red);
+/// Cue stands between it and the composer, and under that is where threads work and "Change in Context".
 final class ProjectEmptyHeroView: FlippedDrawnView {
-    let stamp = ProjectIconView(frame: .zero)
     let nameLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 28, weight: .bold), selectable: false)
-    let agentLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
-    static let stampSize: CGFloat = 56
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.project.empty", label: "New project")
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingMiddle
-        agentLabel.alignment = .center
-        agentLabel.lineBreakMode = .byTruncatingTail
         ScribbleLabels.identify(nameLabel, "aere.project.empty.name", label: "Project")
-        ScribbleLabels.identify(agentLabel, "aere.project.empty.coordinator", label: "Coordinator")
-        stamp.setAccessibilityElement(false)
-        [stamp, nameLabel, agentLabel].forEach(addSubview)
+        addSubview(nameLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(name: String, icon: ProjectIcon, agent: String) {
-        stamp.icon = icon
-        nameLabel.stringValue = name
-        nameLabel.setAccessibilityValue(name)
-        agentLabel.stringValue = agent.isEmpty ? "Coordinator" : "Coordinator · \(agent)"
-        agentLabel.setAccessibilityValue(agentLabel.stringValue)
+    func show(name: String) {
+        nameLabel.stringValue = "What\u{2019}s next for \(name)?"
         needsLayout = true
         needsDisplay = true
     }
 
-    var preferredHeight: CGFloat { Self.stampSize + 16 + 38 + 10 + 18 }
+    var preferredHeight: CGFloat { 36 + 6 }
 
     override func layout() {
         super.layout()
-        stamp.frame = NSRect(x: (bounds.width - Self.stampSize) / 2, y: 0, width: Self.stampSize, height: Self.stampSize)
         let nameWidth = min(bounds.width, ceil(nameLabel.attributedStringValue.size().width) + 8)
-        nameLabel.frame = NSRect(x: (bounds.width - nameWidth) / 2, y: stamp.frame.maxY + 14, width: nameWidth, height: 36)
-        agentLabel.frame = NSRect(x: 0, y: nameLabel.frame.maxY + 12, width: bounds.width, height: 17)
+        nameLabel.frame = NSRect(x: (bounds.width - nameWidth) / 2, y: 0, width: nameWidth, height: 36)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -332,8 +310,6 @@ final class AgentPaneView: ScribbleDrawnView {
     struct ProjectPage: Equatable {
         var name: String
         var icon: ProjectIcon
-        /// The coordinator's agent ("Antigravity").
-        var agent: String
         var isCoordinator: Bool
         /// Where threads work, under the empty state's composer ("aere-docs · own copy per thread").
         var folderLine: String
@@ -344,7 +320,7 @@ final class AgentPaneView: ScribbleDrawnView {
         didSet {
             guard projectPage != oldValue else { return }
             if let page = projectPage {
-                projectHero.show(name: page.name, icon: page.icon, agent: page.agent)
+                projectHero.show(name: page.name)
                 folderLineLabel.stringValue = page.folderLine
                 folderLineLabel.setAccessibilityValue(page.folderLine)
             }
@@ -462,6 +438,9 @@ final class AgentPaneView: ScribbleDrawnView {
         needsLayout = true
     }
     let transcript = AgentPaneTranscriptView(frame: .zero)
+    /// Cue, over what stands under the transcript (docs/features/cue-mascot.md), and where he stands.
+    let cue = CuePerchView()
+    private(set) var cueLedge: CuePerchView.Ledge?
     /// (Agents redesign PR 2) The new chat box's heading, and "Recent" under the box.
     let empty = AgentPaneEmptyView(frame: .zero)
     let recentList = AgentPaneRecentList(frame: .zero)
@@ -596,9 +575,14 @@ final class AgentPaneView: ScribbleDrawnView {
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
         [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, workplaceButton, statusDot, statusLabel, usageButton, historyButton, placementButton, newChatButton, closeButton,
-         unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
+         unavailableLabel, turnOnButton, transcript, cue, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
         queueView.isHidden = true
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
+        cue.pen = { [weak self] in
+            guard let self, !self.transcript.working.isHidden else { return nil }
+            return self.cue.convert(AgentPaneWorkingView.penPoint, from: self.transcript.working)
+        }
+        cue.caret = { [weak self] in self.flatMap { $0.composer.caret(in: $0.cue) } }
         refreshStyle()
     }
 
@@ -877,6 +861,9 @@ final class AgentPaneView: ScribbleDrawnView {
         let isBox = (mode == .newChat && !opensHistory) || (mode == .chat && showsEmpty)
         let isHero = onPage && isBox && page?.isCoordinator == true && (mode == .chat || opening == .empty)
         var bottom = bodyBottom
+        cue.frame = bounds
+        let hasCue = !isThreadPane && mode != .unavailable && page?.isArchived != true
+        cueLedge = nil
         let canWrite = switch opening { case .history(_, let why): why == nil; case .empty, .chat: true; case nil: false }
         let showsComposer = mode == .chat || canWrite
         settleQuestionBox()
@@ -919,6 +906,15 @@ final class AgentPaneView: ScribbleDrawnView {
             plan.frame = NSRect(x: composerX, y: bottom - h, width: fieldWidth, height: h)
             bottom -= h + 8
         }
+        // Cue looks over the topmost of them, while that leaves enough of the chat.
+        if hasCue, !isBox, showsComposer {
+            let top = !plan.isHidden ? plan.frame.minY : permissionCard.map { $0.frame.minY + $0.sheetRect.minY }
+                ?? (queueHeight > 0 ? queueView.frame.minY : composerCard.frame.minY)
+            if bottom - CuePerchView.room - y > 90 {
+                cueLedge = .init(point: CGPoint(x: composerX + 54, y: top))
+                bottom -= CuePerchView.room
+            }
+        }
         // Middle: the transcript, the new chat box, or the off note.
         transcript.isHidden = (mode != .chat && !opensHistory) || isBox
         empty.isHidden = !isBox || isHero
@@ -945,15 +941,17 @@ final class AgentPaneView: ScribbleDrawnView {
             }
         }
         if isHero {
-            // Centred: the stamp, the name, the coordinator line; the composer; where threads work.
+            // Centred: the heading, Cue on the composer, where threads work.
             let room = max(0, bottom - y)
             let hh = projectHero.preferredHeight
             let ch = composerCard.height(forWidth: composerWidth)
-            let fixed = hh + 24 + ch + 14 + 18
+            let gap = hasCue && room - hh - ch - 32 >= CuePerchView.newRoom(isLarge: true) + 16 ? CuePerchView.newRoom(isLarge: true) : 24
+            let fixed = hh + gap + ch + 14 + 18
             var top = y + max(16, (room - fixed) * 0.45)
             projectHero.frame = NSRect(x: floor(shownMidX - shownWidth / 2), y: top, width: max(0, shownWidth), height: hh)
-            top += hh + 24
+            top += hh + gap
             composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
+            if gap > 24 { cueLedge = .init(point: CGPoint(x: composerCard.frame.midX, y: top), isNew: true, isLarge: true) }
             top += ch + 14
             let linkWidth = changeInContextButton.textWidth + 4
             let lineWidth = folderLineLabel.isHidden ? 0 : min(composerWidth - linkWidth - 24, ceil(folderLineLabel.attributedStringValue.size().width) + 4)
@@ -965,8 +963,14 @@ final class AgentPaneView: ScribbleDrawnView {
             let room = max(0, bottom - y)
             let eh = empty.preferredHeight(width: inner)
             let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
+            // Cue stands on the box, or whole under the heading while there is no box. Not without room for him.
+            let isWhole = ch == 0
+            let ledge = CuePerchView.Ledge(point: .zero, isNew: true, isLarge: isInTab, isWhole: isWhole)
+            let cueRoom = isWhole ? 24 + ledge.up : CuePerchView.newRoom(isLarge: isInTab)
+            let standsHere = hasCue && room - eh - ch >= cueRoom + 16
+            let gap = standsHere ? cueRoom : isWhole ? 0 : 24
             // Recent shows the rows that fit under the box.
-            let fixed = eh + (ch > 0 ? 24 + ch : 0)
+            let fixed = eh + gap + ch
             var rows = min(recentList.rows.count, 5)
             while rows > 0, fixed + 22 + recentList.height(forRows: rows) > room - 16 { rows -= 1 }
             recentList.maxRows = rows
@@ -974,9 +978,9 @@ final class AgentPaneView: ScribbleDrawnView {
             let rh = recentList.isHidden ? 0 : 22 + recentList.height(forRows: rows)
             var top = y + max(16, (room - fixed - rh) * 0.38)
             empty.frame = NSRect(x: left + pad, y: top, width: inner, height: eh)
-            top += eh
+            top += eh + gap
+            if standsHere { cueLedge = .init(point: CGPoint(x: floor(shownMidX), y: top), isNew: true, isLarge: isInTab, isWhole: isWhole) }
             if showsComposer {
-                top += 24
                 composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
                 top += ch
             }
@@ -993,7 +997,10 @@ final class AgentPaneView: ScribbleDrawnView {
     }
 
     /// Composer text or attachments changed (its height may change).
-    func composerDidChange() { needsLayout = true }
+    func composerDidChange() {
+        needsLayout = true
+        cue.typed()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
