@@ -129,6 +129,18 @@ private actor Site {
         #expect(icons.icon(for: other, profile: me) == shown)
     }
 
+    @Test func aPageWithoutAnIconLeavesItToTheGuess() async {
+        let site = Site(), icons = store(site), page = url("https://a.com/")
+        await site.say(.none)
+        icons.want(page, profile: me)
+        icons.said(nil, page: page, profile: me)
+        let turn = icons.turn
+        #expect(await eventually { icons.turn != turn })
+        await site.say(.icon(Data([3])))
+        icons.want(page, profile: me)
+        #expect(await eventually { icons.icon(for: page, profile: me)?.png == Data([3]) })
+    }
+
     @Test func whatWasOutOfReachIsAskedForAgainWithAConnection() async {
         let site = Site(), icons = store(site), page = url("https://a.com/")
         await site.say(.unreachable)
@@ -154,6 +166,9 @@ private actor Site {
         #expect(await eventually { first.icon(for: page, profile: me) != nil && first.icon(for: other, profile: me) != nil && first.icon(for: page, profile: you) != nil })
         let second = store(site, folder: folder)
         #expect(second.icon(for: page, profile: me)?.png == Data([1]))
+        // (A tab is still open there, at the site's address for phones.)
+        second.forget(profile: me, [page], tabs: [url("https://m.a.com/x")])
+        #expect(second.icon(for: page, profile: me) != nil)
         second.forget(profile: me, [page])
         #expect(second.icon(for: page, profile: me) == nil)
         #expect(second.icon(for: other, profile: me) != nil)

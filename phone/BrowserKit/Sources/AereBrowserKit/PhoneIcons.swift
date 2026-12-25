@@ -111,9 +111,9 @@ public final class PhoneIcons {
         turn += 1
     }
 
-    /// The person deleted what sites left on this phone, or History. `urls`: nil is all of the profile's.
-    public func forget(profile: UUID, _ urls: [URL]? = nil) {
-        let keys = urls.map { Set($0.compactMap { Self.key($0, profile) }) }
+    /// The person deleted what sites left on this phone, or History. `urls`: nil is all of the profile's. `tabs`: what the person still has open there keeps its icon then.
+    public func forget(profile: UUID, _ urls: [URL]? = nil, tabs: [URL] = []) {
+        let kept = Set(tabs.compactMap { Self.key($0, profile) }), keys = urls.map { Set($0.compactMap { Self.key($0, profile) }).subtracting(kept) }
         drop { $0.profile == profile && keys?.contains($0) != false }
         guard let folder else { return }
         if let keys { keys.forEach { file($0).map { try? FileManager.default.removeItem(at: $0) } } } else { try? FileManager.default.removeItem(at: folder.appending(path: profile.uuidString)) }
@@ -182,6 +182,8 @@ public final class PhoneIcons {
         busy[key] = nil
         guard case .icon(let png) = answer else {
             rests[asked] = now + (answer == .unreachable ? Self.restsUnreached : 3600)
+            // (The guess it took the place of may still find one.)
+            if !isGuess, entry(key) == nil { turn += 1 }
             return
         }
         rests[asked] = nil

@@ -586,8 +586,8 @@ final class BrowserModel {
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
         // (A site the person still has a tab of keeps its icon.)
-        let hosts = Set(sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url?.host(), $0.address?.host()] })
-        browser.icons.forget(profile: profile.id, urls?.filter { !hosts.contains($0.host()) })
+        let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
+        browser.icons.forget(profile: profile.id, urls, tabs: tabs)
         forgetPlaces(of: profile.website)
     }
 
