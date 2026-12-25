@@ -9,6 +9,7 @@ import AereAgentKit
 import AppKit
 import AVFoundation
 import ImageIO
+import UniformTypeIdentifiers
 
 nonisolated final class AgentPanePicture: @unchecked Sendable {
     let image: CGImage
@@ -36,7 +37,7 @@ nonisolated final class AgentPanePicture: @unchecked Sendable {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let size = size(in: source) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: min(maxPixels, max(size.width, size.height))]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, best(in: source), options as CFDictionary) else { return nil }
         return AgentPanePicture(image: image, size: size,
                                 moves: [.gif, .png, .webp].contains(type) && size.width * size.height <= maxMovingArea && CGImageSourceGetCount(source) > 1)
     }
@@ -46,8 +47,17 @@ nonisolated final class AgentPanePicture: @unchecked Sendable {
 
     static func size(of data: Data) -> NSSize? { CGImageSourceCreateWithData(data as CFData, nil).flatMap(size(in:)) }
 
+    /// An icon holds the same picture in several sizes: the biggest.
+    private static func best(in source: CGImageSource) -> Int {
+        guard CGImageSourceGetType(source) as String? == UTType.ico.identifier else { return 0 }
+        func width(_ index: Int) -> Int {
+            ((CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        }
+        return (0..<min(32, CGImageSourceGetCount(source))).max { width($0) < width($1) } ?? 0
+    }
+
     private static func size(in source: CGImageSource) -> NSSize? {
-        guard let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let width = (about[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+        guard let about = CGImageSourceCopyPropertiesAtIndex(source, best(in: source), nil) as? [CFString: Any], let width = (about[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (about[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, width >= 1, height >= 1, width * height <= maxArea else { return nil }
         let turned = ((about[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
         return turned ? NSSize(width: height, height: width) : NSSize(width: width, height: height)
