@@ -693,6 +693,9 @@ struct SetupVeil: View {
     let isOn: Bool
     let close: () -> Void
     var body: some View {
-        Color.black.opacity(isDark ? 0.22 : 0).ignoresSafeArea().contentShape(.rect).allowsHitTesting(isOn).onTapGesture(perform: close).animation(.fade, value: isDark).accessibilityHidden(true)
+        Color.black.opacity(isDark ? 0.22 : 0).ignoresSafeArea().contentShape(.rect).allowsHitTesting(isOn).onTapGesture(perform: close)
+            // Pulled down, as a keyboard is.
+            .gesture(FingerPan(begins: { way, direction in isOn && way == .upright && direction > 0 }, moved: { _, by in if by.height > 24 { close() } }, ended: { _, _, _ in }))
+            .animation(.fade, value: isDark).accessibilityHidden(true)
     }
 }
