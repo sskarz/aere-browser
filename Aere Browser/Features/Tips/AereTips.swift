@@ -36,7 +36,7 @@ extension AereTip {
         case .fold: ("Just having a look?", "Hold ⇧ and click to open the link over this page.", "Show Me")
         case .pin: ("Keep it close", "You keep coming back to \(site).",
                     site.count <= 14 ? "Pin \(site)" : "Pin It")
-        case .reopen: ("Closed it by accident?", "These bring it back, just as it was.", "Bring It Back")
+        case .reopen: ("Closed it by accident?", "Bring it back, just as it was.", "Bring It Back")
         case .reader: ("Hard to read?", "Just the words, at any size.", "Open Reader")
         }
         return CueCard(title: words.title, text: words.text, keys: move.keys, button: words.button, other: "Not Now")

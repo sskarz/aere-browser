@@ -46,7 +46,7 @@ newest.
 | `aere.agentMonitor.pill` | the pill (press = unfold; value = its text) |
 | `aere.agentMonitor.thumbnail.<n>` | thumbnail, 0-based, start order (label = agent name, value `selected` on the shown one) |
 | `aere.agentMonitor.cursor` | the agent's cursor (value = tip `x,y` in the viewport) |
-| `aere.settings.agents.monitor` / `.showMonitor` / `.monitorNote` | Settings ▸ Agents section, switch, note |
+| `aere.settings.agents.monitor` / `.showMonitor` | Settings ▸ Agents section, switch |
 
 ### Setting
 

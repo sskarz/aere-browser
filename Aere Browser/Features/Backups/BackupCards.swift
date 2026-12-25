@@ -112,7 +112,7 @@ final class BackupRestoreCard: OverlayCardView {
     private static let visibleRows = 8
 
     private(set) var listings: [BackupListing] = []
-    private let intro = ScribbleLabels.body("Pick a backup to restore. Aere checks it now and swaps it in the next time it starts; your current data is moved aside, never deleted.",
+    private let intro = ScribbleLabels.body("It’s swapped in the next time Aere starts. Your current data is moved aside, never deleted.",
                                             size: 12)
     private let emptyLabel = ScribbleLabels.body("No backups yet.", size: 12)
     private let statusLabel = ScribbleLabels.body("", size: 12, swatch: .ink)

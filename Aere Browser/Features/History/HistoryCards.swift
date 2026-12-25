@@ -512,6 +512,7 @@ final class ClearBrowsingDataCard: OverlayCardView {
         for (toggle, labels) in zip(toggles, toggleLabels) {
             toggle.frame = NSRect(x: r.minX - 3, y: y + 2, width: 24, height: 24)
             labels.title.frame = NSRect(x: r.minX + 28, y: y + 3, width: r.width - 28, height: 18)
+            labels.detail.isHidden = labels.detail.stringValue.isEmpty
             labels.detail.frame = NSRect(x: r.minX + 28, y: y + 21, width: r.width - 28, height: 16)
             y += rowHeight(labels.detail)
         }

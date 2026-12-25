@@ -11,12 +11,11 @@
 //    Artifacts), each a 22 pt Scribble glyph
 //    over a small label; a red hand-drawn loop round the chosen one; the back arrow at the bottom closes
 //    (`aere.library.close`).
-//  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, a one-line subtitle, History's filter
+//  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, History's filter
 //    (Everything / Tabs put away / Pages visited, `aere.library.historyFilter.<raw>`), a search field
 //    ("Search <Section>…", `aere.librarySearchField`, filters the section), the list (`aere.libraryList`: rows
 //    `aere.libraryRow.<section>.<id>`, headings `aere.library.header.<slug>`), the Captures detail pane
-//    (`aere.libraryCaptureDetail`) and a footer line (`aere.libraryNotice`; Downloads: "Click to open · drag a file
-//    anywhere", Open folder `aere.library.openDownloadsFolder`, Clear `aere.library.clearDownloads`).
+//    (`aere.libraryCaptureDetail`) and a footer line (`aere.libraryNotice`; Downloads: Open folder `aere.library.openDownloadsFolder`, Clear `aere.library.clearDownloads`).
 //
 //  Sections:
 //  - Downloads: a file-type tag, the name, "size · Done · time", grouped Today / Earlier. A click on a finished row opens

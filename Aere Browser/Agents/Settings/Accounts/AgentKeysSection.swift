@@ -652,7 +652,7 @@ final class AgentKeyAddCard: ScribbleDrawnView {
             }
         case .connectOpenRouter:
             titleLabel.stringValue = "Connect OpenRouter"
-            bodyLabel.stringValue = "Makes a key for Aere in your browser, with a $10 limit that expires in 30 days."
+            bodyLabel.stringValue = "Makes a key for Aere in your browser: $10 limit, expires in 30 days."
         }
         let usesField = kind != .connectOpenRouter
         fieldBox.isHidden = !usesField

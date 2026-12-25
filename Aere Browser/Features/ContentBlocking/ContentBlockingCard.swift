@@ -47,7 +47,7 @@ final class ContentBlockingCard: OverlayCardView {
     let genericToggle: ScribbleToggle
     private let genericLabel = ScribbleLabels.body("Hide ad boxes on every site", size: 12, swatch: .ink, weight: .medium)
     private let genericNote = ScribbleLabels.body(
-        "Slows every page a little.", size: 10.5)
+        "Slows every page by about 9 %.", size: 10.5)
     private(set) var updateButton: ScribbleNSButton!
 
     // Per-list toggles.
@@ -105,7 +105,6 @@ final class ContentBlockingCard: OverlayCardView {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         addSubview(scrollView)
-
 
         spaceToggle.target = self
         spaceToggle.action = #selector(spaceToggled)

@@ -29,7 +29,7 @@ final class AISettingsPageView: SettingsFormView {
         var groups: [(title: String, features: [AIFeature])] = [
             ("When you ask", [.tidyTabs, .tidyTitles, .summarise, .askPage, .linkPreview, .askTabsHistory]),
             ("History", [.historySearch, .historyPageText]),
-            ("Automatically · only when plugged in or above 50 % battery", [.awaySummary, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
+            ("Automatically", [.awaySummary, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
             ("Experimental", [.voiceControl]),
         ]
         let placed = Set(groups.flatMap(\.features))
@@ -126,7 +126,7 @@ final class AISettingsPageView: SettingsFormView {
         case .linkPreview: ("Link previews", "Previews a link while you hold ⇧ over it.")
         case .askTabsHistory: ("Find tabs and History", "Finds open tabs and History pages by topic in the Command Bar.")
         case .historySearch: ("Search by meaning", "Remembers page titles on this Mac so History finds pages by topic.")
-        case .historyPageText: ("Index page text", "Reads pages open 20 s or more.")
+        case .historyPageText: ("Index page text", "Reads pages open 20 s or more. Cleared with History.")
         case .tidyTitlesAutomatic: ("Shorten new titles", "Shortens the titles of new pages as they load.")
         case .tidyDownloads: ("Name downloads", "Renames finished downloads readably; Undo keeps the original.")
         case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")

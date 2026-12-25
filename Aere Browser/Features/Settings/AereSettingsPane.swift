@@ -38,7 +38,6 @@ final class AereSettingsPaneView: SettingsFormView {
 
     let group: Group
     private let rowSet = SettingsRowSet()
-    /// What pressing "Make Aere Your Default Browser" just did (nil: not pressed).
     let askTemplate = SettingsAskTemplateView()
     /// The search keywords, on the Search page.
     private(set) var siteSearch: SiteSearchEditorView?
@@ -133,9 +132,10 @@ final class AereSettingsPaneView: SettingsFormView {
 
     /// A row with one button.
     private func button(_ name: String, _ label: String, _ title: String, notes: [SettingsNote] = [], tutorial: SettingsTutorial? = nil,
-                        isEnabled: @escaping @MainActor () -> Bool = { true }, _ action: @escaping @MainActor () -> Void) -> SettingsRowSpec {
+                        isEnabled: @escaping @MainActor () -> Bool = { true }, otherWords: String = "",
+                        _ action: @escaping @MainActor () -> Void) -> SettingsRowSpec {
         SettingsRowSpec(label: label, control: .buttons([.init(identifier: "aere.settings.\(name)", title: title, isEnabled: isEnabled, action: action)]),
-                        notes: notes, tutorial: tutorial)
+                        notes: notes, tutorial: tutorial, otherWords: otherWords)
     }
 
     private func note(_ name: String, _ text: String) -> SettingsNote { SettingsNote("aere.settings.\(name)") { text } }
@@ -173,7 +173,7 @@ final class AereSettingsPaneView: SettingsFormView {
                   isEnabled: { Self.app.updater.isActive }),
             onOff("autoInstallToggle", "Download and install updates automatically", { Self.app.updater.automaticallyDownloadsUpdates },
                   { Self.app.updater.automaticallyDownloadsUpdates = $0 },
-                  isEnabled: { Self.app.updater.isActive && Self.app.updater.automaticallyChecksForUpdates }),
+                  isEnabled: { Self.app.updater.isActive && Self.app.updater.automaticallyChecksForUpdates }, otherWords: "quit"),
         ]),
         ("Help make Aere better", [
             onOff("offerBugReportsToggle", "Offer to report problems to the Aere team", { Self.settings.offersBugReports },
@@ -184,10 +184,12 @@ final class AereSettingsPaneView: SettingsFormView {
 
     private var generalRows: [Section] {
         [(nil, [
-            button("defaultBrowserButton", "Default browser", "Make \(AereBuildIdentity.current.shortName) Your Default Browser") { Self.app.requestDefaultBrowser() },
+            button("defaultBrowserButton", "Default browser", "Make \(AereBuildIdentity.current.shortName) Your Default Browser", notes: [
+                SettingsNote("aere.settings.defaultBrowserNote") { Self.app.isDefaultBrowser ? "\(AereBuildIdentity.current.shortName) is your default browser." : "" },
+            ], isEnabled: { !Self.app.isDefaultBrowser }, otherWords: "macOS links from other apps") { Self.app.requestDefaultBrowser() },
             button("importButton", "Import from another browser", "Import…") { Self.app.presentOnboarding(replay: true, startAt: .importData) },
             // (Managing things) Everything a person can make has a plainly named way in from here.
-            button("profilesButton", "Profiles", "Manage…") { Self.open { $0.showProfilesManager() } },
+            button("profilesButton", "Profiles", "Manage…", otherWords: "separate sign-ins work personal") { Self.open { $0.showProfilesManager() } },
             button("replayOnboardingButton", "Welcome tour", "Replay") { Self.app.presentOnboarding(replay: true) },
         ]),
         ("Learning Aere", [
@@ -243,7 +245,7 @@ final class AereSettingsPaneView: SettingsFormView {
             SettingsRowSpec(label: "Put unused tabs to sleep", control: .menu(
                 identifier: "aere.settings.tabSleep", choices: TabSleepPace.allCases.map { ($0.rawValue, $0.label) },
                 selected: { Self.settings.tabSleepPace.rawValue },
-                set: { raw in TabSleepPace(rawValue: raw).map { Self.settings.setTabSleepPace($0) } }), tutorial: .tabSleep),
+                set: { raw in TabSleepPace(rawValue: raw).map { Self.settings.setTabSleepPace($0) } }), tutorial: .tabSleep, otherWords: "battery memory"),
         ]),
         ("Links from other apps", [
             button("flightPathsButton", "Flight Paths", "Edit…", tutorial: .flightPaths) { Self.open { $0.showAirTrafficControl() } },
@@ -268,8 +270,14 @@ final class AereSettingsPaneView: SettingsFormView {
                 identifier: "aere.settings.ai.askProvider", choices: AskProvider.allCases.map { ($0.rawValue, $0.title) },
                 selected: { Self.settings.askProvider.rawValue },
                 set: { raw in AskProvider(rawValue: raw).map { Self.settings.setAskProvider($0) } }),
-                notes: [note("ai.askNote", "Your question goes to this site.")],
-                detail: askTemplate),
+                notes: [SettingsNote("aere.settings.ai.askNote") {
+                    switch Self.settings.askProvider {
+                    case .none: ""
+                    case .custom: "Your question goes to that site."
+                    default: "Your question goes to \(Self.settings.askProvider.title)."
+                    }
+                }],
+                detail: askTemplate, otherWords: "Command Bar question"),
         ])]
     }
 
@@ -341,12 +349,12 @@ final class AereSettingsPaneView: SettingsFormView {
                   tutorial: .developerBar, otherWords: "localhost web inspector"),
         ]),
         ("Site by site", [
-            button("allWebsitesButton", "All websites", "Show All…") { [weak self] in
+            button("allWebsitesButton", "All websites", "Show All…", otherWords: "permissions camera microphone location website data") { [weak self] in
                 self?.enclosing(AereSettingsTabsView.self)?.select("websiteList")
             },
         ]),
         ("Add-ons", [
-            button("manageExtensionsButton", "Extensions", "Manage…") { Self.app.showExtensionsManager() },
+            button("manageExtensionsButton", "Extensions", "Manage…", otherWords: "add-ons turn on off remove") { Self.app.showExtensionsManager() },
             button("manageWebAppsButton", "Web apps", "Manage…") { Self.open { $0.showWebApps() } },
         ])]
     }

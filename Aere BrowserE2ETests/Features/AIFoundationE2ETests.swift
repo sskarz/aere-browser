@@ -104,7 +104,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             let page = try XCTUnwrap(driver.findView(identifier: "aere.settings.page.ai", in: lowWindow) as? AISettingsPageView)
             page.refresh()
             let groups = page.groups.map(\.heading).filter { $0.hasPrefix("Automatically") }
-            XCTAssertEqual(groups, ["Automatically · only when plugged in or above 50 % battery · paused now: battery at 30 %"])
+            XCTAssertEqual(groups, ["Automatically · paused now: battery at 30 %"])
             XCTAssertEqual(AISettingsPageView.pausedReason(nil), nil)
             // Every section fits the sidebar at the window's shortest height.
             lowWindow.setContentSize(AereSettingsTabsView.minimumSize)
@@ -185,7 +185,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             let (window, _) = openSettings()
             defer { window.orderOut(nil) }
             let cases: [(AIAvailability, String, String, Bool)] = [
-                (.available, "available", "Status: Available", false),
+                (.available, "available", "Available", false),
                 (.unavailable(.appleIntelligenceOff), "appleIntelligenceOff", "Turn on Apple Intelligence", true),
                 (.unavailable(.modelNotReady), "modelNotReady", "Model downloading", false),
                 (.unavailable(.deviceNotEligible), "deviceNotEligible", "This Mac can't run it", false),

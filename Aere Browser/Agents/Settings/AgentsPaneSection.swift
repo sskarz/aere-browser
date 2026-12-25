@@ -94,8 +94,9 @@ final class AgentsRunLimitSection: AgentsRowsSection {
     init() {
         super.init(title: "Agents working at once", identifier: "aere.settings.agents.runLimitSection")
         runLimitPicker.menuProvider = { [weak self] in self?.runLimitMenu() ?? NSMenu() }
-        setRows([SettingsRowView(rowID: "aere.settings.agents.runLimit", label: "Agents working at once",
-                                 controls: [runLimitPicker])])
+        let row = SettingsRowView(rowID: "aere.settings.agents.runLimit", label: "Agents working at once", controls: [runLimitPicker])
+        row.otherWords = "limit wait idle memory"
+        setRows([row])
         refresh()
     }
 

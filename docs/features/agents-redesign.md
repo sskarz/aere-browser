@@ -272,8 +272,7 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 ### Switch agent (mid-chat)
 
 - After the first message the chip's menu is **"Switch agent"**: the current agent says "This chat", the others
-  "Continue in a new chat", with the note "Each agent keeps its own memory of a chat, so switching starts a new chat
-  that gets a short summary of this one. Nothing is lost here."
+  "Continue in a new chat".
 - Picking one starts a new chat in the same folder (and branch, for an own copy) whose first message is Hand to's
   summary (`BrowserWindowController.handOffNote(for:)`), shown in the transcript as Aere's message "From your chat
   with <agent>". Nothing is injected into how the agent runs. The old chat stays in the strip.
@@ -386,7 +385,7 @@ Tests: `AgentPaneE2ETests+ProjectFlipSide.swift`.
 
 From + by Projects, the Command Bar ("New Project"), File ▸ New Project…, the + menu by the Space dots, or folders
 dropped on the sidebar (a folder that already has its project opens that project). The sheet
-(`ProjectSheet.swift`): "New project", "A name, an icon, and the folders agents may work in.", the name, the 12
+(`ProjectSheet.swift`): "New project", the name, the 12
 stamps and 6 colours ("or drop in any picture"), "Folders agents can work in" with + Add folder (each row: name,
 parent path · git / plain folder, the mode menu, ×), the note about scratch folders, the coordinator menu ("The one
 you used last. Threads can use any agent."), Cancel and Create project. Only the name is required.

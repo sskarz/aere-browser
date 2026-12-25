@@ -125,7 +125,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
     }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let github = isGitHubMode ? 30 + 8 + 38 + 8 + (hasSavedToken ? 32 + 8 + 30 : 56) : 0
+        let github = isGitHubMode ? 30 + 8 + 38 + 8 + (hasSavedToken ? 16 + 8 + 30 : 44) : 0
         let h = 16 + titleLabel.fittingSize.height + 14 + 38 + 8 + CGFloat(github) + (errorLabel.isHidden ? 0 : 22) + 8 + 30
             + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(380, maxWidth), height: h)
@@ -140,7 +140,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
             let size = stateButton.intrinsicContentSize
             stateButton.frame = NSRect(x: r.minX, y: y + 4, width: min(r.width, size.width), height: 30)
             tokenBox.frame = NSRect(x: r.minX, y: stateButton.frame.maxY + 8, width: r.width, height: 38)
-            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: hasSavedToken ? 32 : 56)
+            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: hasSavedToken ? 16 : 44)
             y = tokenHint.frame.maxY
             if hasSavedToken {
                 let remove = removeTokenButton.intrinsicContentSize

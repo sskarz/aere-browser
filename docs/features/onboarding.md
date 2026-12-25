@@ -338,5 +338,5 @@ The test also checks the result by reading the file back with `AVURLAsset`: trac
 Owner: "is the onboarding flow still up to date with all the new features?" Text and Customize brought up to date; no scene added (each drawn scene is a lot of drawing for a tour that is already eight scenes).
 - **Import header:** "Bookmarks, history and open tabs from the browsers on this Mac, plus Spaces from Zen." (open tabs named when a Chrome-based browser, Firefox or Dia is here; Spaces for Arc, Zen and Dia; 2026-12-19) (was "Bookmarks and history from browsers on this Mac, in a few seconds."). The import privacy note adds that passwords can come later from a CSV file (Tools ▸ Import Passwords…).
 - **Customize:** see §6 (always-on note, search suggestions switch, shorter AI note "Runs on this Mac only; nothing is sent to Apple.", reduce motion removed).
-- **Done:** a second line, "⌃Tab flips to recent tabs; ⇧⌘L opens the Library with your Notes, Easels and Reading List."
+- **Done:** a second line about ⌃Tab and the Library (gone again, 2026-12-24).
 

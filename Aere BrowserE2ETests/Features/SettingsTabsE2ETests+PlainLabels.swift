@@ -4,8 +4,8 @@ import Foundation
 import XCTest
 
 /// (Polish 2026-12-13) Plain labels instead of jargon. Story: in Settings ▸ Privacy I read "Use extra ad and tracker
-/// lists" with one plain line under it (the lists' names only there); in Settings ▸ Websites & Extensions "Show a developer bar on
-/// sites running on this Mac" with a line saying what it shows, not "Developer mode for local pages". Each label is
+/// lists"; in Settings ▸ Websites & Extensions "Show a developer bar on
+/// sites running on this Mac" not "Developer mode for local pages". Each label is
 /// whole (not cut off) in Light and Dark.
 @MainActor
 extension SettingsTabsE2ETests {

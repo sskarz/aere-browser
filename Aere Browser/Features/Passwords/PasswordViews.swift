@@ -291,7 +291,7 @@ final class PasswordsCard: OverlayCardView {
     @objc func checkClicked() {
         guard let manager = healthManager, let profileID = healthProfileID, checkButton.isEnabled else { return }
         checkButton.isEnabled = false
-        setStatus("Checking known data breaches. Your passwords never leave this Mac.")
+        setStatus("Checking… Have I Been Pwned gets 5 characters of each password’s hash.")
         Task { @MainActor [weak self] in
             let ok = await manager.checkPasswords(profileID: profileID)
             guard let self else { return }

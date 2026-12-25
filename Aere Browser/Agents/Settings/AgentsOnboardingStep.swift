@@ -217,6 +217,7 @@ final class AgentsOnboardingStepView: NSView {
     func markConnected(_ target: AgentConnectTarget) {
         connected.insert(target)
         if let row = rows.first(where: { $0.target == target }) { row.status.stringValue = "✓ Connected" }
+        needsLayout = true
     }
 
     func setAgents(_ found: [AgentConnectTargetStatus], picked: Set<AgentConnectTarget>, editable: Bool, target: AnyObject,

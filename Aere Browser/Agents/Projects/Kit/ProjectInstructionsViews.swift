@@ -77,8 +77,6 @@ final class ProjectInstructionsRowView: KeyedItemView {
 final class ProjectInstructionsCard: OverlayCardView {
     let bodyBox = ScribbleCodeBox(identifier: "aere.instructionsCard.body", placeholder: "Like: Keep posts short and friendly. Show me a draft before you post.",
                                   font: AereTheme.nsBodyFont(size: 13), scrolls: true)
-    private let subtitle: NSTextField
-    private let hint = ScribbleLabels.body("For new chats.", size: 11.5)
     let countLabel = ScribbleLabels.body("", size: 11.5)
     private let openChats = ScribbleLabels.body("Open chats may keep the old words.", size: 11.5)
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
@@ -88,14 +86,12 @@ final class ProjectInstructionsCard: OverlayCardView {
     var save: ((String) -> String?)?
     var onSaved: (() -> Void)?
 
-    init(project: String, text: String) {
-        subtitle = ScribbleLabels.body("For every chat in \(project), with any agent.", size: 12.5)
+    init(text: String) {
         super.init(identifier: "aere.instructionsCard", title: "Instructions")
         bodyBox.text = text
         bodyBox.onChange = { [weak self] in self?.edited() }
-        subtitle.lineBreakMode = .byTruncatingTail
         countLabel.alignment = .right
-        for label in [hint, openChats, errorLabel] {
+        for label in [openChats, errorLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
@@ -104,7 +100,7 @@ final class ProjectInstructionsCard: OverlayCardView {
         ScribbleLabels.identify(errorLabel, "aere.instructionsCard.error")
         saveButton = .make("Save", identifier: "aere.instructionsCard.save", style: .primary, target: self, action: #selector(saveClicked))
         cancelButton = .make("Cancel", identifier: "aere.instructionsCard.cancel", target: self, action: #selector(cancelClicked))
-        [subtitle, bodyBox, hint, countLabel, openChats, errorLabel, saveButton, cancelButton].forEach(addSubview)
+        [bodyBox, countLabel, openChats, errorLabel, saveButton, cancelButton].forEach(addSubview)
         openChats.isHidden = text.isEmpty
         edited()
         focus(bodyBox.field)
@@ -147,7 +143,7 @@ final class ProjectInstructionsCard: OverlayCardView {
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let width = min(520, maxWidth), inner = width - AereTheme.shadowOffset - 2 - 2 * Self.padding
-        var h = 16 + titleLabel.fittingSize.height + 14 + 24 + Self.boxHeight + 8 + height(of: hint, width: inner - 100) + 6
+        var h = 16 + titleLabel.fittingSize.height + 14 + Self.boxHeight + 8 + 16 + 6
         for label in [openChats, errorLabel] {
             let height = height(of: label, width: inner)
             if height > 0 { h += height + 6 }
@@ -159,15 +155,11 @@ final class ProjectInstructionsCard: OverlayCardView {
     override func layout() {
         super.layout()
         let r = contentRect
-        var y = r.minY - 4
-        subtitle.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
-        y += 28
+        var y = r.minY
         bodyBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: Self.boxHeight)
         y += Self.boxHeight + 8
-        let hintHeight = height(of: hint, width: r.width - 100)
-        hint.frame = NSRect(x: r.minX, y: y, width: r.width - 100, height: hintHeight)
-        countLabel.frame = NSRect(x: r.maxX - 96, y: y, width: 96, height: 16)
-        y += hintHeight + 6
+        countLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
+        y += 16 + 6
         for label in [openChats, errorLabel] {
             let height = height(of: label, width: r.width)
             label.frame = NSRect(x: r.minX, y: y, width: r.width, height: height)
@@ -189,7 +181,7 @@ extension BrowserWindowController {
     func editProjectInstructions() {
         guard let project = openProject, !project.isArchived else { return }
         let id = project.id, before = ProjectInstructions.text(in: id)
-        let card = ProjectInstructionsCard(project: project.name, text: before)
+        let card = ProjectInstructionsCard(text: before)
         card.save = { text in
             guard AereProjects.project(id) != nil else { return "This project is gone." }
             return ProjectInstructions.save(text, in: id) ? nil : ProjectKit.saveFailure

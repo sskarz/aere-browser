@@ -67,8 +67,9 @@ final class AgentsAutoConnectSection: AgentsRowsSection {
         autoToggle = ScribbleToggle(identifier: "aere.settings.agents.autoConnect", label: "Connect agents automatically",
                                     target: self, action: #selector(autoToggled))
         autoToggle.look = .onOff
-        setRows([SettingsRowView(rowID: "aere.settings.agents.autoConnect", label: "Connect agents automatically",
-                                 controls: [autoToggle])])
+        let row = SettingsRowView(rowID: "aere.settings.agents.autoConnect", label: "Connect agents automatically", controls: [autoToggle])
+        row.otherWords = "new agent browse"
+        setRows([row])
         refresh()
     }
 

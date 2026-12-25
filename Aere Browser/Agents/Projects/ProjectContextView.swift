@@ -583,8 +583,8 @@ final class ProjectContextView: FlippedDrawnView {
         addFolderButton.frame = NSRect(x: inner - addWidth, y: sy, width: addWidth, height: 22)
         sy += Self.headingHeight
         if model.folders.isEmpty {
-            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 38)
-            sy += 40
+            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 20)
+            sy += 24
             addFirstFolderButton.frame = NSRect(x: 0, y: sy, width: addFirstFolderButton.preferredWidth, height: 22)
             sy += 26
         }
@@ -607,8 +607,8 @@ final class ProjectContextView: FlippedDrawnView {
         allowedHeading.frame = NSRect(x: 0, y: sy, width: inner, height: 22)
         sy += Self.headingHeight
         if model.allowed.isEmpty {
-            noAllowed.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
-            sy += 34
+            noAllowed.frame = NSRect(x: 0, y: sy, width: inner, height: 20)
+            sy += 20
         }
         for row in allowedRows {
             row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: 34)

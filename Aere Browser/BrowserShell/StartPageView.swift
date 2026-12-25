@@ -25,8 +25,8 @@ struct StartPageView: View {
                     .foregroundStyle(AereTheme.ink)
 
                 Text(isIncognito
-                     ? "Nothing is kept after you close it."
-                     : "Press ⌘T to open a page or search. ⌘S tucks the sidebar away.")
+                     ? "No history, cookies or tabs are kept."
+                     : "Press ⌘T to open a page or search.")
                     .font(AereTheme.bodyFont(.title3))
                     .foregroundStyle(AereTheme.inkSecondary)
                     .multilineTextAlignment(.center)

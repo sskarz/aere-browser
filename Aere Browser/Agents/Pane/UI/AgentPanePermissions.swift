@@ -67,7 +67,6 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         if let value = match(option), let choice = option.choices.first(where: { $0.value == value }) {
             return "New chats start in \(choice.name) \(settings)."
         }
-        if self == .agentDefault { return "New chats start as \(agent)'s own settings say." }
         return "New chats start as \(agent)'s own settings say."
     }
 

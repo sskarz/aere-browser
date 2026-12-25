@@ -16,7 +16,6 @@
 //    `aere.settings.agents.disconnectAsk`            (Managing things) the shared question before Disconnect; it takes out
 //                                                    Aere's own entry and skills only (`AgentConnectFlow.disconnect`)
 //    `aere.settings.agents.connectMessage`           the result of the last action ("Codex is connected.", or what failed)
-//    `aere.settings.agents.connectNote`              what connecting does, in one line
 //    `aere.settings.agents.tools.<target>`           (PR MCP servers & skills) "Tools & skills" on Claude Code, Codex, OpenCode
 //                                                    and Antigravity when they are on this Mac: their MCP servers and skills
 //                                                    (`AgentToolsSheetController`); also "Tools & Skills…" in the row's menu,
@@ -46,9 +45,8 @@
 //  connect for browsing (GitHub Copilot) says so plainly under its row (`aere.settings.agents.limit.<agent>`).
 //  The old "Not on this Mac: …" line (`connectMissing`) is gone: every agent has its row.
 //
-//  (Agents redesign PR 1, 2026-12-14) Block 1 of the page, "Your agents" (subtitle `aere.settings.agents.connectSubtitle`,
-//  "New chats start with the one you used last"): Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot (Cursor
-//  is gone). Each row's status says, in plain words, how the agent signs in (`readyLine`): "✓ Ready · signs itself in
+//  (Agents redesign PR 1, 2026-12-14) Block 1 of the page, "Your agents": Claude Code, Codex, Antigravity,
+//  OpenCode and GitHub Copilot (Cursor is gone). Each row's status says, in plain words, how the agent signs in (`readyLine`): "✓ Ready · signs itself in
 //  — Uses your Claude plan", "✓ Ready — Uses your Google account", "✓ Ready · uses the keys below — 2 services"; Codex's
 //  ChatGPT sign-in is its accessory line. An agent not on this Mac says "Not on this Mac yet" with "Set it up". The old
 //  "Agent programs on this Mac" section is folded into these rows: "Check again" (`aere.settings.agents.detectRefresh`)
