@@ -119,18 +119,15 @@ enum PageLook {
 
     /// Main-frame navigation decision: bakes the destination's answer for the script rebuild that follows and gives the
     /// web view its look before the new page starts to load. An address that isn't a website's (a file, an extension's
-    /// page) switches everything off.
-    static func prepare(_ tab: WebKitTab, destination url: URL?, isHistoryNavigation: Bool = false) {
+    /// page) switches everything off. `loadsPage`: false for a jump within the page, which nothing would uncover.
+    static func prepare(_ tab: WebKitTab, destination url: URL?, isHistoryNavigation: Bool = false, loadsPage: Bool = true) {
         let state = state(of: tab)
         state.generation &+= 1
         state.reconcileOnCommit = isHistoryNavigation
         apply(to: tab, url: url)
         guard wanted(tab, url: url) == .dark else { return uncover(tab) }
-        // A jump within the page loads nothing, so nothing would lift the cover.
-        if url?.fragment() == nil || withoutFragment(url) != withoutFragment(tab.webView?.url) { cover(tab) }
+        if loadsPage { cover(tab) }
     }
-
-    private static func withoutFragment(_ url: URL?) -> Substring? { url?.absoluteString.prefix { $0 != "#" } }
 
     /// (QA) A decision that never commits (a download, a cancelled or failed load) leaves the page on screen: its own
     /// answer is applied again, so the web view's look and the next script rebuild's bake are not the destination's.
@@ -162,8 +159,9 @@ enum PageLook {
     /// A frame has loaded (or came back with its page from the history); `on`: whether its script is.
     static func frameSaidHello(_ tab: WebKitTab, frame: WKFrameInfo, on: Bool) {
         let state = state(of: tab)
-        // A page can make frames without end; those past the limit keep the look they loaded with.
-        if state.frames.count < 300 { state.frames.append(frame) }
+        // A frame that loads again and again (an ad) is here each time: the oldest go first.
+        if state.frames.count >= 300 { state.frames.removeFirst() }
+        state.frames.append(frame)
         if on != state.bake { run(in: frame, of: tab, on: state.bake) }
     }
 

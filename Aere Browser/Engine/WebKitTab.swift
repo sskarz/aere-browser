@@ -287,7 +287,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.pageZoom = pageZoom
         if AereLaunchOptions.current.isNonIntrusiveTesting { Self.ignoreWindowOcclusion(webView) }
         self.webView = webView
-        PageLook.prepare(self, destination: url)
+        // A page's own window without an address keeps the look of the page that writes it.
+        if let url { PageLook.prepare(self, destination: url) }
         if state.isHibernated { state.isHibernated = false }
         startObserving()
         // (M13a) Sound: WebKit's "playing audio" flag, and the tab's mute carried over to a new web view.
@@ -1613,7 +1614,7 @@ extension WebKitTab: WKNavigationDelegate {
     /// (Quick settle) Whether a main-frame navigation action loads a new document: everything except a plain GET to the
     /// same address with only the fragment changed (`#section` links). Reloads, resubmissions and back/forward always
     /// count, even to the same address.
-    private static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
+    static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
         switch action.navigationType {
         case .reload, .formResubmitted, .backForward: return true
         default: break

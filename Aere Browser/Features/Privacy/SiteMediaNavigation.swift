@@ -31,15 +31,17 @@ extension WebKitTab {
             }
             // Also a local file or a page's own data: they are shown as they are, in a tab that showed a website too.
             let isPage = isWeb || ["file", "data", "blob", "about"].contains(url?.scheme?.lowercased() ?? "")
-            if isMainFrame, isPage {
-                PageLook.prepare(self, destination: url, isHistoryNavigation: navigationAction.navigationType == .backForward)
+            // Not for a new tab or window (no target frame yet): this page stays, and the new one is asked for itself.
+            let changesLook = isPage && navigationAction.targetFrame?.isMainFrame == true
+            if changesLook {
+                PageLook.prepare(self, destination: url, isHistoryNavigation: navigationAction.navigationType == .backForward,
+                                 loadsPage: Self.loadsNewDocument(navigationAction, current: webView.backForwardList.currentItem?.url))
             }
             let generation = PageLook.state(of: self).generation
-            let lookNeedsRestore = isMainFrame && isPage
             self.webView(webView, decidePolicyFor: navigationAction) { [weak self] policy in
                 decisionHandler(policy, preferences)
                 // A cancelled or download decision leaves the old page on screen with its own look.
-                if lookNeedsRestore, policy != .allow, let self, PageLook.state(of: self).generation == generation {
+                if changesLook, policy != .allow, let self, PageLook.state(of: self).generation == generation {
                     PageLook.restoreCurrentPage(self)
                 }
             }

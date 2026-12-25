@@ -94,25 +94,29 @@ nonisolated enum PageLookScript {
         const words = own && own !== 'normal' ? own : (meta && meta.content) || '';
         return new RegExp('\\b(only|' + target + ')\\b', 'i').test(words);
       };
-      const covers = (box) => box.width >= innerWidth * 0.9 && box.height >= Math.max(innerHeight, document.documentElement.scrollHeight) * 0.9;
-      /// The colour the page is painted on: the root's or body's, else that of a block that holds the whole page. What
-      /// lies over the page (a dialog, a menu) or fills only its first screen says nothing about the page.
+      /// The blocks in `el` that hold content, through wrappers without a box of their own (`display: contents`).
+      const blocks = (el) => [...el.children].slice(0, 60).filter((x) => !SKIP.test(x.tagName))
+        .flatMap((x) => { const style = getComputedStyle(x); return style.display === 'contents' ? blocks(x) : [{ el: x, style, box: x.getBoundingClientRect() }]; });
+      /// The colour the page is painted on: body's, the root's, else that of what fills the whole page (one block, or
+      /// several of the same look). What lies over the page (a dialog, a menu) or fills only its first screen doesn't say.
       const pageGround = () => {
-        const root = document.documentElement;
-        let el = document.body, c = ground(getComputedStyle(root)) || ground(getComputedStyle(el));
-        for (let depth = 0; !c && el && depth < 8; depth += 1) {
-          let next = null;
-          for (const child of [...el.children].slice(0, 30)) {
-            if (SKIP.test(child.tagName) || !covers(child.getBoundingClientRect())) { continue; }
-            const style = getComputedStyle(child);
-            if (style.position === 'fixed' || style.position === 'absolute') { continue; }
-            next = child;
-            c = ground(style);
-            break;
-          }
-          el = next;
+        const root = ground(getComputedStyle(document.documentElement)), body = ground(getComputedStyle(document.body));
+        const full = Math.max(innerHeight, document.documentElement.scrollHeight) * 0.9, wide = innerWidth * 0.9;
+        if (root && body) { return document.body.getBoundingClientRect().height >= full ? body : root; }
+        if (root || body) { return root || body; }
+        let el = document.body;
+        for (let depth = 0; depth < 8; depth += 1) {
+          const all = blocks(el), flow = all.filter((b) => !/fixed|absolute/.test(b.style.position) && b.box.height > 0);
+          // An app that is one positioned block has nothing else on its page.
+          const wideOnes = (flow.length ? flow : all).filter((b) => b.box.width >= wide);
+          const grounds = wideOnes.map((b) => ground(b.style)), painted = grounds.filter(Boolean);
+          const height = wideOnes.reduce((sum, b, k) => sum + (grounds[k] ? b.box.height : 0), 0);
+          if (height >= full && painted.every((c) => groundFits(c) === groundFits(painted[0]))) { return painted[0]; }
+          const next = wideOnes.find((b) => b.box.height >= full);
+          if (!next || ground(next.style)) { return null; }
+          el = next.el;
         }
-        return c;
+        return null;
       };
       /// A page in a frame that is a player or a picture: its black isn't a look.
       const isStage = (c) => {
@@ -216,7 +220,8 @@ nonisolated enum PageLookScript {
       };
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
-        if (el === document.body) { return kept; }
+        // Body's ground is the page's, unless the root has one of its own.
+        if (el === document.body && !ground(getComputedStyle(document.documentElement))) { return kept; }
         const fits = groundState(style.backgroundColor);
         if (fits !== null) { return fits; }
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them.
@@ -322,9 +327,13 @@ nonisolated enum PageLookScript {
           wear(document, sheet);
         }
         if (pageFits()) { mode = 'scheme'; return; }
+        if (!CSS.supports('-apple-color-filter', 'apple-invert-lightness()')) { clear(); mode = 'native'; return; }
         mode = 'turned';
         sheet.replaceSync(css());
         markSheet = make('@media screen{' + marks() + '}');
+        // A root that shows around body and has the look already.
+        const root = ground(getComputedStyle(document.documentElement));
+        if (root && groundFits(root)) { mark(document.documentElement, 'keep'); }
         queue.add(document.body);
         plan();
       };
