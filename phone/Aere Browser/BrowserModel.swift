@@ -36,7 +36,13 @@ final class BrowserModel {
 
     let browser: PhoneBrowser
     let isDemo: Bool
-    var screen: Screen { didSet { if screen == .page || screen == .tabs { under = screen } } }
+    var screen: Screen {
+        willSet {
+            // The keyboard goes first, in one movement. The field is still there while the search fades: it would call the keyboard back, and drop it at the end.
+            if screen == .search, newValue != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        }
+        didSet { if screen == .page || screen == .tabs { under = screen } }
+    }
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
