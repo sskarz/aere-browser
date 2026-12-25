@@ -62,6 +62,7 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
             return await RemoteHostOptions.pick(value, for: option, in: chat)
         case .edit(_, let chat, let edit): return await RemoteHostEdits.make(edit, in: chat)
+        case .queue(_, let chat, let item, let text, let edit): return RemoteHostEdits.make(edit, of: item, saying: text, in: chat)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .changeNote(_, let change): return isPhone ? RemoteHostNotes.change(change) : RemotePhoneLimits.onlyOnTheMac
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)

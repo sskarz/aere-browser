@@ -220,9 +220,12 @@ struct ChatView: View {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
         ForEach(entries) { EntryView(entry: $0, link: link, project: project, chat: chat) }
-        ForEach(Array(link.waiting(in: shown).enumerated()), id: \.offset) { _, text in
-            Bubble(text: text).opacity(0.6)
-            Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
+        ForEach(link.waiting(in: shown)) { one in
+            VStack(spacing: 15) {
+                Bubble(text: one.text, acts: { app.acts(for: one, in: shown, on: link) }).opacity(0.6)
+                Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .transition(.opacity)
         }
         if let ask = shown.state.ask {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
@@ -281,7 +284,10 @@ private struct OutgoingView: View {
             let files = message.files ?? [], shown = files.filter(SentPictures.areShown), others = files.filter { !SentPictures.areShown($0) }
             VStack(alignment: .trailing, spacing: 8) {
                 if !shown.isEmpty { SentPictures(files: shown, copies: link.files).padding(.leading, 50) }
-                Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "))
+                Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "), acts: {
+                    guard let one = link.waiting(as: message), let chat = (message.chat ?? link.project(message.project)?.coordinator?.id).flatMap({ link.chats[$0] }) else { return [] }
+                    return app.acts(for: one, in: chat, on: link, as: message.id)
+                })
             }
             .opacity(message.problem == nil ? 0.6 : 1)
             if let problem = message.problem {
@@ -366,7 +372,10 @@ private struct WriteBox: View {
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }
             setup = new
         }
+        let steps = state?.steps ?? []
         VStack(alignment: .leading, spacing: 5) {
+            // (The room over the keyboard is for what is said.)
+            if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
@@ -393,7 +402,7 @@ private struct WriteBox: View {
                         // What is written while it works waits in line. Stop stays beside it.
                         if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
-                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
+                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.takingBack.contains) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
                                 if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
                                 if let chat, next != nil {
                                     // A correction that iOS still has for the last word belongs to it.
@@ -417,6 +426,9 @@ private struct WriteBox: View {
             .offersCommands(in: box, isWriting: isWriting, setup: $setup)
             if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: steps.isEmpty)
+        // A new turn begins without one.
+        .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
         .onChange(of: isWriting) {

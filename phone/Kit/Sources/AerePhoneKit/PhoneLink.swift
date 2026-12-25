@@ -1427,18 +1427,98 @@ public final class PhoneLink: Identifiable {
 
     /// Its Mac has it, and the agent will get it after its turn.
     public func isInLine(_ message: Outgoing) -> Bool {
-        message.isThere && message.files?.isEmpty == false && chats.values.contains { belongs(message, to: $0.id) && $0.state.waiting.contains(message.text) }
+        message.isThere && message.files?.isEmpty == false && chats.values.contains { belongs(message, to: $0.id) && $0.state.waiting.contains(RemoteWire.inLine(message.text)) }
     }
 
+    /// A message that waits in line there.
+    public struct Waiting: Identifiable, Equatable, Sendable {
+        /// Its place in line (from the end) if there is no better one.
+        public let id: Int
+        public let text: String
+        /// Nil: it only waits.
+        public let held: RemoteHeld?
+    }
+    /// Taken away or back here, until that Mac says so too.
+    private var takenFromLine: [UUID: Set<Int>] = [:]
+    /// Chats with a message in the box that their Mac hasn't given up yet. Sent now, it could go twice.
+    public private(set) var takingBack: Set<UUID> = []
+
     /// What waits in line there and isn't on the page as a message from here.
-    public func waiting(in chat: RemoteChat) -> [String] {
-        var waiting = chat.state.waiting
-        for message in outgoing where belongs(message, to: chat.id) && isInLine(message) { if let index = waiting.firstIndex(of: message.text) { waiting.remove(at: index) } }
-        return waiting
+    public func waiting(in chat: RemoteChat) -> [Waiting] {
+        let own = Set(ownPlaces(in: chat).values), taken = takenFromLine[chat.id] ?? []
+        return chat.state.waiting.indices.filter { !own.contains($0) }.map { waiting(at: $0, in: chat) }.filter { $0.held.map { !taken.contains($0.id) } ?? true }
+    }
+
+    /// The same for one that is on the page as a message from here.
+    public func waiting(as message: Outgoing) -> Waiting? {
+        guard let chat = message.chat.flatMap({ chats[$0] }) ?? project(message.project)?.coordinator.flatMap({ chats[$0.id] }) else { return nil }
+        return ownPlaces(in: chat)[message.id].map { waiting(at: $0, in: chat) }
+    }
+
+    private func waiting(at place: Int, in chat: RemoteChat) -> Waiting {
+        let all = chat.state.waiting, held = chat.state.held.flatMap { $0.indices.contains(place) ? $0[place] : nil }
+        return Waiting(id: held?.id ?? place - all.count, text: all[place], held: held)
+    }
+
+    private func ownPlaces(in chat: RemoteChat) -> [UUID: Int] {
+        var free = Array(chat.state.waiting.indices), places: [UUID: Int] = [:]
+        let own = outgoing.filter { belongs($0, to: chat.id) && isInLine($0) }
+        func held(_ place: Int) -> RemoteHeld? { chat.state.held.flatMap { $0.indices.contains(place) ? $0[place] : nil } }
+        for message in own {
+            if let at = free.firstIndex(where: { held($0)?.files == message.files?.map(\.id) }) { places[message.id] = free.remove(at: at) }
+        }
+        // The agent has it already, or an older Aere's: by what it says. Nothing can be done with it then.
+        for message in own where places[message.id] == nil {
+            if let at = free.firstIndex(where: { held($0) == nil && chat.state.waiting[$0] == RemoteWire.inLine(message.text) }) { places[message.id] = free.remove(at: at) }
+        }
+        return places
+    }
+
+    /// It can be changed here: all that goes with it is here too.
+    public func mayTakeBack(_ waiting: Waiting, as message: UUID? = nil) -> Bool { waiting.held != nil && (waiting.held?.hasMore != true || message != nil) }
+
+    /// `message`: it is on the page as this one. Taken back it is in the box at once, so that it is never nowhere. `answer`: why that Mac
+    /// didn't do it.
+    public func change(_ waiting: Waiting, in chat: RemoteChat, _ edit: RemoteQueueEdit, as message: UUID? = nil, answer: @escaping (String?) -> Void) {
+        guard let held = waiting.held else { return }
+        let old = message.flatMap { id in outgoing.first { $0.id == id } }, words = draft(project: chat.project, chat: chat.id), with = draftFiles(project: chat.project, chat: chat.id)
+        var put: (words: String, files: [PhoneFile])?
+        if edit != .sendNow { takenFromLine[chat.id, default: []].insert(held.id) }
+        if edit == .takeBack {
+            let mine = old?.files ?? [], text = old?.text ?? waiting.text, said = mine.isEmpty || text != RemoteWire.filesOnly(mine.count) ? [text] : []
+            let new = ((said + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n"), mine + with)
+            put = new
+            takingBack.insert(chat.id)
+            setDraft(new.0, project: chat.project, chat: chat.id)
+            setDraftFiles(new.1, project: chat.project, chat: chat.id)
+            outgoing.removeAll { $0.id == message }
+        }
+        press({ .queue(id: $0, chat: chat.id, item: held.id, text: waiting.text, edit) }) { [weak self] problem in
+            guard let self else { return }
+            if edit == .takeBack { takingBack.remove(chat.id) }
+            if problem == nil { if edit == .remove, let message { letGo { $0.id == message } } } else {
+                takenFromLine[chat.id]?.remove(held.id)
+                // The agent has it: it doesn't stay in the box as well, unless something was made of it. (Nor if nobody knows whether the
+                // press arrived: then it may be nowhere else.)
+                if let put, problem != unsure, draft(project: chat.project, chat: chat.id) == put.words, draftFiles(project: chat.project, chat: chat.id) == put.files {
+                    setDraft(words, project: chat.project, chat: chat.id)
+                    setDraftFiles(with, project: chat.project, chat: chat.id)
+                    if let old, !outgoing.contains(where: { $0.id == old.id }) {
+                        outgoing.append(old)
+                        chats[chat.id].map(tidy)
+                    }
+                }
+            }
+            answer(problem)
+        }
     }
 
     /// `chat` came or changed: what it shows now isn't on its way any more, and an answer to an earlier question is over.
     private func tidy(after chat: RemoteChat) {
+        if let taken = takenFromLine[chat.id] {
+            let left = taken.intersection((chat.state.held ?? []).compactMap { $0?.id })
+            takenFromLine[chat.id] = left.isEmpty ? nil : left
+        }
         if let kept = answers[chat.id] {
             if let ask = chat.state.ask { answers[chat.id]?[Self.place(of: ask).form]?.asked = Date() }
             for (form, one) in kept where Date().timeIntervalSince(one.asked) > 5 * 60 { answers[chat.id]?[form] = nil }
@@ -1451,9 +1531,9 @@ public final class PhoneLink: Identifiable {
             func name(of file: PhoneFile) -> RemoteMediaName? {
                 last.lazy.flatMap { $0.media ?? [] }.first { $0.target.lowercased() == (RemoteMediaName.sentScheme + file.id.uuidString).lowercased() }
             }
-            let isShown = files.isEmpty ? chat.state.waiting.contains(message.text) || last.contains { $0.text == message.text }
+            let isShown = files.isEmpty ? chat.state.waiting.contains(RemoteWire.inLine(message.text)) || last.contains { $0.text == message.text }
                 : files.contains { name(of: $0) != nil } || last.contains { $0.text == message.text && $0.media?.isEmpty != false && $0.files?.count == files.count }
-                    || (message.isSettled && !chat.state.waiting.contains(message.text))
+                    || (message.isSettled && !chat.state.waiting.contains(RemoteWire.inLine(message.text)))
             guard isShown else { return false }
             // (What it had is on the page at once, not only when that Mac has given it back.)
             for file in files {

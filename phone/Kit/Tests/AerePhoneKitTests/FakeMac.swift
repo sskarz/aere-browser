@@ -40,6 +40,8 @@ final class FakeMac: @unchecked Sendable {
         var stopsAt = Int.max
         /// What it says to the next press instead of doing it.
         var refusal: String? = nil
+        /// False: its answers to presses are lost.
+        var answersPresses = true
         var chats: [UUID: RemoteChat] = [:]
         /// By target. Of what is `here`, `data` has the bytes.
         var media: [String: RemoteMedia] = [:]
@@ -129,7 +131,7 @@ final class FakeMac: @unchecked Sendable {
             case .note(let id, _, let file): if !kept.isMute { line.send(.note(id: id, text: kept.noteTexts[file])) }
             case .usage: for usage in kept.usage ?? [] { line.send(.usage(usage)) }
             default:
-                guard let id = request.pressID else { return }
+                guard let id = request.pressID, kept.answersPresses else { return }
                 if let refusal = kept.refusal {
                     kept.refusal = nil
                     line.send(.done(id: id, problem: refusal))

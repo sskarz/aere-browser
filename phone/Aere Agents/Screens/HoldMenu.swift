@@ -374,6 +374,15 @@ extension AppModel {
         return [HoldAct(name: "Copy", icon: .copy, ticks: true) { UIPasteboard.general.string = text }, HoldAct(name: "Share", icon: .share) { self.share(text) }]
     }
 
+    /// Of a message that waits in line on its Mac.
+    func acts(for waiting: PhoneLink.Waiting, in chat: RemoteChat, on link: PhoneLink, as message: UUID? = nil) -> [HoldAct] {
+        guard link.isOn, waiting.held != nil else { return [] }
+        func act(_ name: String, _ icon: PenIcon, _ edit: RemoteQueueEdit) -> HoldAct {
+            HoldAct(name: name, icon: icon) { withAnimation(.fade) { link.change(waiting, in: chat, edit, as: message) { if let problem = $0 { self.editProblem = problem } } } }
+        }
+        return [act("Send Now", .send, .sendNow)] + (link.mayTakeBack(waiting, as: message) ? [act("Edit", .pencil, .takeBack)] : []) + acts(for: waiting.text) + [act("Remove", .bin, .remove)]
+    }
+
     /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
     private func share(_ text: String) {
         let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first

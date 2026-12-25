@@ -165,7 +165,7 @@ final class PhoneFilesTests: XCTestCase {
         await wait("in line") { link.chats[chat]?.state.waiting.count == 2 }
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(link.outgoing.map(link.isInLine), [true])
-        XCTAssertEqual(link.waiting(in: try XCTUnwrap(link.chats[chat])), ["Mine"], "not twice")
+        XCTAssertEqual(link.waiting(in: try XCTUnwrap(link.chats[chat])).map(\.text), ["Mine"], "not twice")
         XCTAssertTrue(isKept(file, link))
         var change = RemoteChatChange(chat: chat, revision: 3), entry = RemoteEntry(id: 1, kind: "user", text: "Look")
         entry.media = [RemoteMediaName(target: RemoteMediaName.sentScheme + file.id.uuidString, words: "a.jpg")]
@@ -194,6 +194,92 @@ final class PhoneFilesTests: XCTestCase {
         XCTAssertTrue(link.draft(project: none, chat: new).isEmpty && link.draftFiles(project: none, chat: new).isEmpty && link.start(of: new) == nil)
         XCTAssertTrue(isKept(file, link) && isKept(later, link))
         link.sleep()
+    }
+
+    /// What waits there is sent now, taken back into the box or removed from here.
+    @MainActor func testWhatWaitsIsChanged() async throws {
+        let mac = FakeMac(), link = await known(mac)
+        let file = try link.files.add(bytes(50), name: "a.jpg")
+        link.watch(chat)
+        await wait("chat") { link.chats[chat] != nil }
+        link.send("Look", files: [file], project: project, chat: chat)
+        await wait("there") { link.outgoing.first?.isThere == true }
+        var state = try XCTUnwrap(link.chats[chat]?.state), revision = 1
+        func say(_ waiting: [String], _ held: [RemoteHeld?]) async {
+            revision += 1
+            var change = RemoteChatChange(chat: chat, revision: revision)
+            (state.waiting, state.held) = (waiting, held)
+            change.state = state
+            mac.send(.changed(change))
+            await wait("said") { link.chats[chat]?.state.waiting == waiting }
+        }
+        // (One that says the same, with another picture, is another one.)
+        await say(["Look"], [RemoteHeld(id: 2, hasMore: true, files: [UUID()])])
+        XCTAssertNil(link.waiting(as: try XCTUnwrap(link.outgoing.first)))
+        await say(["Look", "Mine", "With a file", "Read"], [RemoteHeld(id: 3, hasMore: true, files: [file.id]), RemoteHeld(id: 4), RemoteHeld(id: 5, hasMore: true, files: [UUID()]), nil])
+        func now() -> [PhoneLink.Waiting] { link.chats[chat].map(link.waiting) ?? [] }
+        func change(_ one: PhoneLink.Waiting, _ edit: RemoteQueueEdit, as message: UUID? = nil) async -> String? {
+            guard let there = link.chats[chat] else { return "gone" }
+            return await withCheckedContinuation { answer in link.change(one, in: there, edit, as: message) { answer.resume(returning: $0) } }
+        }
+        XCTAssertEqual(now().map(\.id), [4, 5, -1])
+        XCTAssertEqual(now().map { link.mayTakeBack($0) }, [true, false, false], "that file is only there")
+        let own = try XCTUnwrap(link.outgoing.first), look = try XCTUnwrap(link.waiting(as: own))
+        XCTAssertEqual(look.held?.id, 3)
+        XCTAssertTrue(link.mayTakeBack(look, as: own.id))
+
+        // The agent has it by now: it goes back where it was, and out of the box.
+        link.setDraft("And", project: project, chat: chat)
+        mac[\.refusal] = "Too late."
+        let mine = now()[0], refused = await change(mine, .takeBack)
+        XCTAssertEqual(refused, "Too late.")
+        XCTAssertEqual(link.draft(project: project, chat: chat), "And")
+        XCTAssertEqual(now().map(\.id), [4, 5, -1])
+        mac[\.refusal] = nil
+
+        let one = await change(mine, .takeBack)
+        XCTAssertNil(one)
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Mine\n\nAnd")
+        XCTAssertEqual(now().map(\.id), [5, -1], "before that Mac's list says so")
+        XCTAssertTrue(mac.requests.contains { if case .queue(_, chat, 4, "Mine", .takeBack) = $0 { true } else { false } })
+        let two = await change(now()[0], .remove)
+        XCTAssertNil(two)
+        XCTAssertEqual(now().map(\.id), [-1])
+
+        // Its picture comes back with it, and stays with it if the agent has it.
+        mac[\.refusal] = "Too late."
+        let late = await change(look, .takeBack, as: own.id)
+        XCTAssertEqual(late, "Too late.")
+        XCTAssertEqual(link.outgoing.map(\.id), [own.id])
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Mine\n\nAnd")
+        XCTAssertEqual(link.draftFiles(project: project, chat: chat), [])
+        mac[\.refusal] = nil
+        let three = await change(look, .takeBack, as: own.id)
+        XCTAssertNil(three)
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Look\n\nMine\n\nAnd")
+        XCTAssertEqual(link.draftFiles(project: project, chat: chat), [file])
+        XCTAssertTrue(link.outgoing.isEmpty && isKept(file, link))
+        await say(["Read", "New"], [nil, RemoteHeld(id: 4)])
+        XCTAssertEqual(now().map(\.text), ["Read"], "until its list was without it")
+        await say(["Read"], [nil])
+        XCTAssertEqual(link.chats[chat]?.state.held, [nil])
+        await say(["Read", "New"], [nil, RemoteHeld(id: 4)])
+        XCTAssertEqual(now().map(\.text), ["Read", "New"])
+
+        // The answer never came: it stays in the box, for it may be nowhere else.
+        link.setDraft("", project: project, chat: chat)
+        link.setDraftFiles([], project: project, chat: chat)
+        mac[\.answersPresses] = false
+        let there = try XCTUnwrap(link.chats[chat]), new = now()[1]
+        var said: String??
+        link.change(new, in: there, .takeBack) { said = $0 }
+        XCTAssertEqual(link.takingBack, [chat], "nothing goes from this box meanwhile")
+        await wait("asked") { mac.requests.contains { if case .queue(_, _, _, "New", .takeBack) = $0 { true } else { false } } }
+        link.sleep()
+        await wait("given up") { said != nil }
+        XCTAssertNotNil(said ?? nil)
+        XCTAssertEqual(link.draft(project: project, chat: chat), "New")
+        XCTAssertEqual(link.takingBack, [])
     }
 
     @MainActor func testFilesOfAGoneChatGo() async throws {

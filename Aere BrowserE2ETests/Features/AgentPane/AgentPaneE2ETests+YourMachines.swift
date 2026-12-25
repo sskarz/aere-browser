@@ -1978,6 +1978,50 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }, ["Hello", "/compact the plan"])
     }
 
+    /// (iPhone, 2026-12-25) The buttons of a message in line: only of one that Aere still holds, and only of that one.
+    func testThePhoneChangesWhatWaits() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, phone = try await allowedPhone(), key = UUID()
+        phone.ask(.newChat(id: "n1", chat: key, folder: nil, agent: "claude", text: "[slow] go"))
+        phone.ask(.watch(chat: key, have: nil, most: 40))
+        _ = await waitUntil(timeout: 8) { panes.chats.first { $0.projectKey == key }?.isRunning == true }
+        let chat = try XCTUnwrap(panes.chats.first { $0.projectKey == key }), client = try XCTUnwrap(rig.launcher.clients.last)
+        let long = String(repeating: "Water. ", count: 1_000)
+        ["One", "Two", "Three", long].forEach { chat.queue($0, delivery: .afterTurn) }
+        func now() -> RemoteChatState? { phone.chatNow?.state }
+        _ = await waitUntil(timeout: 5) { now()?.waiting.count == 4 }
+        XCTAssertEqual(now()?.waiting.prefix(3), ["One", "Two", "Three"])
+        let held = try XCTUnwrap(now()?.held).compactMap { $0 }
+        XCTAssertEqual(held.map(\.hasMore), [nil, nil, nil, true], "the end of the long one is only here")
+
+        // The agent's to-do list comes along, and goes with the next turn.
+        XCTAssertNil(now()?.steps)
+        client.emitForTests(.plan([.init(content: "Measure\nthe beds", status: .completed), .init(content: "Draw them", status: .inProgress), .init(content: "Buy seeds", status: .pending)]))
+        _ = await waitUntil(timeout: 5) { now()?.steps != nil }
+        XCTAssertEqual(now()?.steps, [RemoteStep("Measure the beds", state: RemoteStep.done), RemoteStep("Draw them", state: RemoteStep.now), RemoteStep("Buy seeds")])
+
+        phone.ask(.queue(id: "q1", chat: key, item: held[0].id, text: "One", .takeBack))
+        // (An id that belongs to another message by now.)
+        phone.ask(.queue(id: "q2", chat: key, item: held[1].id, text: "One", .remove))
+        phone.ask(.queue(id: "q3", chat: key, item: held[3].id, text: try XCTUnwrap(now()?.waiting.last), .remove))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "q3") != nil && now()?.waiting.count == 2 }
+        XCTAssertEqual(phone.answer(to: "q1"), .some(nil))
+        XCTAssertNotNil(phone.answer(to: "q2") ?? nil)
+        XCTAssertEqual(phone.answer(to: "q3"), .some(nil))
+        XCTAssertEqual(now()?.waiting, ["Two", "Three"])
+        XCTAssertNil(chat.draftToRestore?.text, "nothing in this Mac's box")
+
+        phone.ask(.queue(id: "q4", chat: key, item: held[2].id, text: "Three", .sendNow))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "q4") != nil && client.prompts.count > 1 }
+        XCTAssertEqual(phone.answer(to: "q4"), .some(nil))
+        XCTAssertEqual(chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.dropFirst().first?.hasPrefix("Three"), true)
+        _ = await waitUntil(timeout: 5) { now()?.steps == nil }
+        XCTAssertNil(now()?.steps)
+        phone.ask(.queue(id: "q5", chat: key, item: held[2].id, text: "Three", .remove))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "q5") != nil }
+        XCTAssertNotNil(phone.answer(to: "q5") ?? nil, "the agent has it")
+    }
+
     /// (iPhone, 2026-12-25) A thread that is started on the phone: as Start on the New thread card here, under the id it has there.
     func testThePhoneStartsAThread() async throws {
         let (_, controller, window, space, coordinator, _) = try await machinesRig()

@@ -471,6 +471,7 @@ public final class PhoneDemo: @unchecked Sendable {
         change(id) {
             $0.state.status = "working"
             $0.state.turnSeconds = 0
+            $0.state.steps = [RemoteStep("Read the message", state: RemoteStep.done), RemoteStep(step, state: RemoteStep.now), RemoteStep("Say what came of it")]
             $0.entries.append(Self.activity(($0.entries.last?.id ?? 0) + 1, step, isRunning: true))
         }
         queue.asyncAfter(deadline: .now() + 2.5) { [weak self] in
@@ -482,6 +483,7 @@ public final class PhoneDemo: @unchecked Sendable {
                 }
                 chat.state.status = "ready"
                 chat.state.turnSeconds = nil
+                chat.state.steps = chat.state.steps?.map { RemoteStep($0.text, state: RemoteStep.done) }
             }
             say(text, kind: "agent", in: id)
             sayUsage(of: id)

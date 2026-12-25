@@ -30,6 +30,24 @@ enum RemoteHostEdits {
         }
     }
 
+    /// Not while its agent starts: a new chat without its first message is none, and would be gone for whoever took it back.
+    static func changesQueue(of chat: AgentPaneChat) -> Bool { ![.idle, .starting].contains(chat.phase) }
+
+    /// The buttons of a message that waits here, above this chat's box.
+    static func make(_ edit: RemoteQueueEdit, of item: Int, saying text: String, in key: UUID) -> String? {
+        guard case .live(let chat) = RemoteHostChats.find(key), let message = chat.personQueue.held.first(where: { $0.id == item && RemoteWire.inLine($0.text) == text }) else {
+            return "That message isn\u{2019}t waiting any more."
+        }
+        guard changesQueue(of: chat) else { return "The agent is still starting. Your message goes right after." }
+        switch edit {
+        case .sendNow: chat.sendQueuedNow(item)
+        // (Never into the box here: whoever asked has the words.)
+        case .takeBack where !message.context.isEmpty || (!message.files.isEmpty && !message.isFromAfar): return "What goes with that message is only on this Mac."
+        case .takeBack, .remove: chat.removeQueued(item)
+        }
+        return nil
+    }
+
     private static func isDeleted(_ key: UUID) -> Bool {
         if ProjectDeletion.isHidden(thread: key) { return true }
         return ProjectChatStore.record(key) == nil && !ProjectSpaces.allChats.contains { $0.projectKey == key && $0.phase != .closed }

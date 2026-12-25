@@ -26,6 +26,8 @@ enum Setup: Hashable {
     case usage
     /// What "/" offers.
     case commands
+    /// The agent's own to-do list.
+    case steps
 }
 
 extension RemoteOption {
@@ -375,6 +377,7 @@ struct SetupCard: View {
             case .own: own
             case .usage: if let link, let chat { UsageOfChat(link: link, chat: chat) }
             case .commands: commands
+            case .steps: if let link, let chat { StepsOfChat(steps: link.chats[chat]?.state.steps ?? []) }
             case .again:
                 row("New chat here", isPicked: false) { PenMark(.write, side: 21) } action: {
                     setup = nil
@@ -837,7 +840,7 @@ private struct WithSetupCard: ViewModifier {
 
     private func start(of asks: Setup) -> CGFloat {
         switch asks {
-        case .add, .commands: 0.06
+        case .add, .commands, .steps: 0.06
         case .who, .mac, .again: 0.12
         case .folder: 0.45
         case .own: 0.75

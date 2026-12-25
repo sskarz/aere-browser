@@ -140,6 +140,11 @@ And in the app:
   (`RemoteAgent.isSignedOut`): Settings ▸ AI Agents says so, the phone's chip reads "Sign in to Codex", and it is asked again once it is signed
   in. That can be out of date, so Send stays on. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
   Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
+- **What waits in line** can be sent now, changed or removed from the phone too (`RemoteRequest.queue`), as with its row above the Mac's box. Only what the Mac still
+  holds (`RemoteChatState.held`): the agent may have read the rest. Edit puts it in the phone's box at once, so that it is never nowhere, and takes it out again if the Mac says
+  that it is too late (`PhoneLink.change`). One with files, or with something of a page, that only the Mac has can't be changed from here.
+- **The agent's to-do list** (`RemoteChatState.steps`, what the pane on the Mac shows as Plan): the step it is at stands above the box, and a press opens all of them. It stays
+  until the next turn, and not over the keyboard.
 - **"/" commands and skills** (`RemoteEvent.commands`, `RemoteHostCommands`) are what the Mac lists for a chat, also skills that came since. For a new chat: what its
   agent listed last in a chat without a folder (`AgentPaneCommandsMemory`), since a folder can have skills of its own; one of those still works when it is typed.
   A command of the agent's terminal that is [Aere's control](m18-agent-pane.md) on the Mac travels with what it does (`RemoteAgentCommand.Act`), and the phone does it

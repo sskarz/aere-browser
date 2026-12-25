@@ -190,8 +190,14 @@ enum RemoteHostChats {
                                     waiting: waiting,
                                     ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
+        let held = chat.personQueue.items.map { item in
+            item.state == .held && RemoteHostEdits.changesQueue(of: chat)
+                ? RemoteHeld(id: item.id, hasMore: item.files.isEmpty && item.context.isEmpty ? nil : true, files: item.files.isEmpty ? nil : item.files.map(\.id)) : nil
+        }
+        if held.contains(where: { $0 != nil }) { state.held = held + Array(repeating: nil, count: waiting.count - held.count) }
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
+        state.steps = RemoteStep.all(chat.plan)
         if let folder = chat.workplace.folder, !AereProjects.isScratchFolder(folder), !AereProjects.isThreadScratch(folder) {
             state.folder = RemoteFolderLook.short(folder.path, home: RemoteHostProjects.home)
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
