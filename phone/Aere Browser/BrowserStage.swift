@@ -323,7 +323,7 @@ private struct StageParts: View {
         // Put away, they go a little to the side while the page comes over them.
         let aside = room > 0 && !isBeside && !isCalm ? -room * 0.25 : 0
         // The search covers the tabs it came from. Between it and the keyboard a slice of them would be left.
-        let isSearched = kind == .search && room == 0
+        let cut = kind == .search && room == 0 ? min(list.height, max(0, bar.maxY - 18 - list.minY)) : nil
         ZStack(alignment: .topLeading) {
             SpaceGround()
             // Between the parts of the tabs, and around them.
@@ -334,9 +334,11 @@ private struct StageParts: View {
                     // (On a phone on its side it is seen beside the search, and ends softly there.)
                     VStack(spacing: 0) {
                         Rectangle()
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: isSearched ? 24 : 0)
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: cut == nil ? 0 : 24)
                     }
-                    .frame(height: isSearched ? min(list.height, max(0, bar.maxY - 18 - list.minY)) : list.height)
+                    .frame(height: cut ?? list.height)
+                    // (With the search, also when that goes up only once the keyboard comes.)
+                    .animation(Feel.far.moving(isCalm), value: cut)
                 }
                 .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
@@ -347,7 +349,7 @@ private struct StageParts: View {
                 Tray(width: tray.width)
                     .frame(width: tray.width, height: StageLayout.tray)
                     .offset(x: tray.minX + aside, y: tray.minY + behind * 1.5)
-                    .opacity(isSearched ? 0 : shown)
+                    .opacity(cut == nil ? shown : 0)
                     .allowsHitTesting(shown > 0.5 && !isCovered)
                     .accessibilityHidden(!hasTabs || isCovered)
                     .gesture(swipe)
