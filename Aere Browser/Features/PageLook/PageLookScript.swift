@@ -161,6 +161,7 @@ nonisolated enum PageLookScript {
         '[' + MARK + '=turn]{-apple-color-filter:' + TURN[target] + '!important}' +
         '[' + MARK + '=keep]{-apple-color-filter:none!important}' +
         ':where([' + MARK + '=link]){color:#1a0dab}' +
+        '[' + MARK + '=faint]{opacity:.1!important}' +
         '[' + MARK + '=halo]{filter:' + HALO[target] + '!important}' +
         '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}';
       /// Constructed sheets: a page's Content-Security-Policy blocks a <style> element, not these.
@@ -222,6 +223,7 @@ nonisolated enum PageLookScript {
             if (el.tagName !== 'PICTURE') { continue; }
           }
           const style = getComputedStyle(el), color = style.color;
+          if (!kept && isBackdrop(el, style)) { mark(el, 'faint'); continue; }
           const keep = keeps(el, style, color, kept, ink);
           mark(el, keep !== kept ? (keep ? 'keep' : 'turn') : !keep && isPlainLink(el, color) ? 'link' : null);
           // What a person writes: marks in it would be saved or sent with it.
@@ -241,8 +243,10 @@ nonisolated enum PageLookScript {
         if (isCovered(style)) { return true; }
         const fits = groundState(style.backgroundColor);
         if (fits !== null) { return fits; }
-        // Light words on a ground that turns dark stand on something we can't see: a picture behind them.
-        return kept || hasPhoto(style) || (color !== ink && inkState(color)) || overPicture(el, style) || standsOnKept(el, style);
+        // Light words on a ground that turns dark stand on something we can't see: a picture behind them. (Not a button's
+        // black that nobody chose: on a dark page there is only an icon in it.)
+        const odd = color !== ink && inkState(color) && !(target === 'light' && el.localName === 'button');
+        return kept || hasPhoto(style) || odd || overPicture(el, style) || standsOnKept(el, style);
       };
       /// The first picture in an element; looked up once until the page adds something.
       let pictures = new WeakMap();
@@ -270,9 +274,21 @@ nonisolated enum PageLookScript {
         }
         return false;
       };
+      /// See-through blocks that stay on screen while the page moves under them: looked at again when it did.
+      const floating = new Set();
+      let scrolling = 0;
+      const scrolled = () => {
+        if (scrolling || !floating.size) { return; }
+        scrolling = setTimeout(() => {
+          scrolling = 0;
+          for (const el of floating) { if (el.isConnected) { restyled.add(el); } else { floating.delete(el); } }
+          plan();
+        }, 150);
+      };
       /// What a see-through block lies on when that isn't its parent: a page's header over its first picture.
       const standsOnKept = (el, style) => {
         if ((style.position === 'static' && style.zIndex === 'auto') || el.childElementCount === 0) { return false; }
+        if (/fixed|sticky/.test(style.position)) { floating.add(el); }
         const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
         if (box.width < 40 || box.height < 16 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) { return false; }
         const below = el.getRootNode().elementsFromPoint(x, y);
@@ -281,11 +297,19 @@ nonisolated enum PageLookScript {
           if (other.contains(el)) { return false; }
           if (/^(IMG|VIDEO|CANVAS)$/.test(other.tagName)) { return !(other.tagName === 'CANVAS' && isGlow(other)); }
           const css = getComputedStyle(other);
+          if (isBackdrop(other, css)) { continue; }
           if (isCovered(css)) { return true; }
           const fits = groundState(css.backgroundColor);
           if (fits !== null) { return fits; }
         }
         return false;
+      };
+      /// An empty block with a picture that lies under the page's content and ends before it does: decoration, not a
+      /// ground for the words on it. It stays as a faint pattern (as `veil` does with the page's own picture).
+      const isBackdrop = (el, style) => {
+        if (el.childElementCount || !/absolute|fixed/.test(style.position) || !style.backgroundImage.includes('url(') || el.textContent.trim()) { return false; }
+        const box = el.getBoundingClientRect();
+        return box.width >= innerWidth * 0.9 && !!el.offsetParent && el.offsetParent.scrollHeight > Math.max(box.height * 1.5, innerHeight);
       };
       /// A picture that fills its block.
       const isCovered = (style) => style.backgroundImage.includes('url(') && /cover|100%/.test(style.backgroundSize);
@@ -453,6 +477,7 @@ nonisolated enum PageLookScript {
           if (queue.size || restyled.size || rescan) { plan(); }
         });
         document.addEventListener('load', loaded, true);
+        document.addEventListener('scroll', scrolled, { capture: true, passive: true });
         if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', again, { once: true }); }
         if (document.readyState !== 'complete') { addEventListener('load', () => { again(); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
         // Before the first frame is drawn (style sheets in the head hold it back until they are here).
@@ -462,6 +487,10 @@ nonisolated enum PageLookScript {
         mode = 'off';
         if (watcher) { watcher.disconnect(); watcher = null; }
         document.removeEventListener('load', loaded, true);
+        document.removeEventListener('scroll', scrolled, { capture: true });
+        clearTimeout(scrolling);
+        scrolling = 0;
+        floating.clear();
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         clear();
         for (const map of [logos, grounds, inks, others]) { map.clear(); }
