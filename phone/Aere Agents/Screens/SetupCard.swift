@@ -109,6 +109,7 @@ struct WhereLine: View {
     /// The next new chat: all of it can be picked.
     var isNew = false
     @Binding var setup: Setup?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         if let link {
@@ -119,8 +120,8 @@ struct WhereLine: View {
                 }
                 .foregroundStyle(link.isOn ? Color.ink : .inkSoft)
                 .accessibilityLabel("On \(link.name)\(link.isOn ? "" : link.trouble == nil ? ", connecting" : ", away")")
-                // A long name shares the room with the folder's: "fern" was only "f". A short one stays whole.
-                .layoutPriority(link.name.count > 12 ? 0 : 1)
+                // A long name, or large letters, share the room with the folder's: "fern" was only "f". A short one stays whole.
+                .layoutPriority(link.name.count > 12 || textSize > .xLarge ? 0 : 1)
                 if folder != nil || (isNew && link.takesPicks) {
                     part(isNew ? .folder : .again, hint: isNew ? "Picks the folder it works in" : "Offers a new chat here") {
                         PenMark(.folder, side: 16, weight: 2.4)
