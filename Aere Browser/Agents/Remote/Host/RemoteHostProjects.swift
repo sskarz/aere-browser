@@ -33,7 +33,7 @@ enum RemoteHostProjects {
     private static func look() async {
         let list = if let override = AgentPaneServices.testChoicesOverride { override } else { await AgentPaneServices.launcher?.choices() ?? [] }
         ready = AgentPaneAgentPicking.ready(list, signedOut: AgentPaneSignInMemory.load())
-        let now = ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.displayName) }
+        let now = ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.displayName, isSignedOut: AgentPaneSignInMemory.signedOutInSettings.contains($0.kind) ? true : nil) }
         guard now != agents else { return }
         agents = now
         RemoteHost.shared.projectsChanged()

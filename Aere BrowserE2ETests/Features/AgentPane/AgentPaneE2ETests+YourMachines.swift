@@ -1805,12 +1805,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(said("claude")?.isComing, true, "the phone can say that it is coming")
         rig.launcher.holdsStart = false
         rig.launcher.clients.forEach { $0.releaseStart() }
-        _ = await waitUntil(timeout: 8) { said("claude")?.options.isEmpty == false && said("codex")?.isComing == nil && AgentPaneSignInMemory.signedOutInSettings.contains(.codex) }
+        _ = await waitUntil(timeout: 8) { said("claude")?.options.isEmpty == false && said("codex")?.isComing == nil && phone.projects.compactMap(\.agents).last?.last?.isSignedOut == true }
         XCTAssertEqual(said("claude")?.options.contains { $0.kind == "model" }, true)
         XCTAssertNil(said("claude")?.isComing)
         XCTAssertNil(said("codex")?.isComing)
         XCTAssertEqual(said("codex")?.options, [])
-        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.kind), ["claude", "codex"], "Codex says that it is signed out once somebody writes to it")
+        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.kind), ["claude", "codex"], "Codex stays")
+        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.isSignedOut), [nil, true], "and the phone can say why")
         XCTAssertEqual(AgentPaneSignInMemory.load(), [], "nor does it leave this Mac's own menu")
         XCTAssertEqual(rig.launcher.clients.count, before + 2)
 
@@ -1826,7 +1827,8 @@ extension AgentPaneE2ETests {
         rig.launcher.signedOut = []
         rig.launcher.optionsByKind[.codex] = FakePaneChatClient.sampleOptions
         AgentPaneSignInMemory.set(.codex, needsSignIn: false)
-        _ = await waitUntil(timeout: 8) { said("codex")?.options.isEmpty == false }
+        _ = await waitUntil(timeout: 8) { said("codex")?.options.isEmpty == false && phone.projects.compactMap(\.agents).last?.last?.isSignedOut == nil }
+        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.isSignedOut), [nil, nil])
         XCTAssertEqual(said("codex")?.options.contains { $0.kind == "model" }, true)
         XCTAssertEqual(rig.launcher.clients.count, before + 3)
 

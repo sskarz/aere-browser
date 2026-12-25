@@ -158,10 +158,13 @@ nonisolated public struct RemoteAgent: Codable, Equatable, Sendable, Identifiabl
     /// As `RemoteThread.agent`.
     public var kind: String
     public var name: String
+    /// It said last that it isn't signed in there. Only a hint: somebody may have signed in since, so a chat with it can still be tried.
+    public var isSignedOut: Bool?
     public var id: String { kind }
-    public init(kind: String, name: String) {
+    public init(kind: String, name: String, isSignedOut: Bool? = nil) {
         self.kind = kind
         self.name = name
+        self.isSignedOut = isSignedOut
     }
 }
 

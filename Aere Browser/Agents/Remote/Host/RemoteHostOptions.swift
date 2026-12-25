@@ -69,10 +69,11 @@ enum RemoteHostOptions {
 
     private static var isAPhoneHere: Bool { RemoteHost.shared.connections.contains(where: \.isPhone) }
 
-    /// A list without models is one that came incomplete (Codex' just after the Mac woke). Three tries: some agent may have none to list.
+    /// A list without models is one that came incomplete (Codex' just after the Mac woke). Three tries an hour: some agent may have none
+    /// to list, and this Mac may have been without internet.
     private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
         guard !AgentPaneOptionsMemory.last(for: kind).contains(where: \.isModel) else { return false }
-        return tries[kind].map { $0.times < 3 && Date().timeIntervalSince($0.last) > 60 } ?? true
+        return tries[kind].map { Date().timeIntervalSince($0.last) > ($0.times < 3 ? 60 : 3600) } ?? true
     }
 
     private static func askNext(_ profile: UUID) async {
@@ -86,7 +87,8 @@ enum RemoteHostOptions {
     }
 
     private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
-        tries[choice.kind] = ((tries[choice.kind]?.times ?? 0) + 1, Date())
+        let times = tries[choice.kind]?.times ?? 0
+        tries[choice.kind] = (times < 3 ? times + 1 : 1, Date())
         // In no window's list: nobody here sees it.
         let chat = AgentPaneChat(choice: choice, model: choice.models.first)
         chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
@@ -97,13 +99,8 @@ enum RemoteHostOptions {
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         // The list comes right behind, if it has one, and the modes may come after the models.
         end = Date().addingTimeInterval(5)
-        while chat.phase == .ready, Date() < end {
-            if chat.configOptions.contains(where: \.isModel) {
-                if AgentPanePermissionDefault.option(in: chat.configOptions) != nil { break }
-                end = min(end, Date().addingTimeInterval(1.5))
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
+        func isWhole() -> Bool { chat.configOptions.contains(where: \.isModel) && AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
+        while chat.phase == .ready, !isWhole(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
         chat.close()
     }
