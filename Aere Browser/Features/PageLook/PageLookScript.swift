@@ -370,11 +370,14 @@ nonisolated enum PageLookScript {
           getComputedStyle(x).backgroundImage.includes('url('));
         return alike.length < 2 && isUnderWords(el, box);
       };
-      /// At half of its points or more: a banner that a card reaches into isn't one.
+      /// At half of its points or more: a banner that a card reaches into isn't one. The points are in the part that is on
+      /// screen, when that is most of it (or of the window): the last strip of a banner says nothing.
       const isUnderWords = (el, box) => {
+        const top = Math.max(0, box.top), height = Math.min(innerHeight, box.bottom) - top;
+        if (height < box.height / 2 && height < innerHeight * 0.6) { return false; }
         let seen = 0, under = 0;
         for (const [x, y] of [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]]) {
-          const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, box.y + box.height * y);
+          const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, top + height * y);
           if (!all.length) { continue; }
           seen += 1;
           const at = all.findIndex((other) => other.contains(el));
