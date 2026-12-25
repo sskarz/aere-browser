@@ -6686,3 +6686,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The list keeps 1,000 plain chats by when they were last used, with threads counted apart. Rows are made as they come into view. Past 8 running agents the oldest idle chat rests; no chat is refused.
 - **Verification:** `testEveryChatIsListedHoweverOldAndNoneOfAProject`, `testOneMoreChatJustOpensAndTheOldestIdleOneSleeps`, `testSavedChatsAreKeptByWhenTheyWereUsedAndThreadsPushNoneOut`.
 - **Lesson:** Limit what costs something (a running program, a view), not what the person has. Never tell them to tidy up for a limit Aere can handle itself.
+
+### 2425. Chat rows stayed lit while the long list scrolled (2026-12-24)
+- **Area:** Agents side of the sidebar, Chats
+- **Symptom:** After scrolling, up to five rows kept their hover outline. A chat from last December showed "19 Dec".
+- **Root Cause:** 2348 again: `AgentsSideRowView` replaced its tracking area on each update instead of using `refreshHoverArea`. With 12 rows nobody scrolled far enough to see it.
+- **Files / Symbols:** `AgentsSideRowView.updateTrackingAreas`, `AgentsSideRowView.ago`.
+- **Fix / Mitigation:** The row uses `refreshHoverArea`. From a year on the date is "Dec 2025".
+- **Verification:** `testAChatRowKeepsItsHoverAreaWhileTheListScrolls`, `testAChatOverAYearOldShowsItsYear`, and a real scroll through 60 chats.
+- **Lesson:** Hover in a list is only tested once the list scrolls under a still pointer.

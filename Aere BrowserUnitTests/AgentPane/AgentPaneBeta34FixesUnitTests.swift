@@ -8,6 +8,34 @@ import XCTest
 /// relaunch, and the update card's one line.
 @MainActor
 final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
+    // MARK: The sidebar's chat rows
+
+    /// (#2348, play-test 2026-12-24) Scrolling asks each row for its hover area again: a new one never hears that the pointer
+    /// left, so rows stayed lit all the way down a long list.
+    func testAChatRowKeepsItsHoverAreaWhileTheListScrolls() throws {
+        let row = AgentsSideRowView(leading: .agent(.claude), title: "Plan dinners", identifier: "aere.agents.chat.0")
+        // (The tooltip has an area of its own.)
+        func areas() -> [NSTrackingArea] { row.trackingAreas.filter { $0.owner as AnyObject? === row } }
+        row.updateTrackingAreas()
+        let area = try XCTUnwrap(areas().first)
+        row.setFrameOrigin(NSPoint(x: 0, y: 340))
+        row.updateTrackingAreas()
+        XCTAssertEqual(areas().count, 1)
+        XCTAssertTrue(areas().first === area)
+    }
+
+    /// A chat from last December doesn't read as one from this December.
+    func testAChatOverAYearOldShowsItsYear() throws {
+        let calendar = Calendar.current
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 12)))
+        func ago(_ year: Int, _ month: Int, _ day: Int) throws -> String {
+            AgentsSideRowView.ago(try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))), now: now)
+        }
+        let old = try ago(2025, 12, 19), recent = try ago(2026, 1, 2)
+        XCTAssertTrue(old.hasSuffix(" 2025"), old)
+        XCTAssertTrue(recent.hasPrefix("2 "), recent)
+    }
+
     // MARK: Antigravity's report card
 
     /// Antigravity asks before every MCP tool, with its own envelope. A thread's real report carries `done`, which Aere's
