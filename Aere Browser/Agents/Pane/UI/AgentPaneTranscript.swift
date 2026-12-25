@@ -1743,6 +1743,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         /// Where this place was scrolled to, and where its row began then.
         var y: CGFloat
         var rowY: CGFloat = 0
+        /// How high the row was: a share of it (no text there) is another place once it grew.
+        var rowHeight: CGFloat = 0
     }
     private var heldPlace: ReadingPlace?
 
@@ -1751,7 +1753,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func readingPlace() -> ReadingPlace? {
         let top = contentView.bounds.minY
         if let heldPlace, let row = heldPlace.row, row.superview === document, abs(heldPlace.y - top) < 0.5,
-           abs(heldPlace.rowY - row.frame.minY) < 0.5 { return heldPlace }
+           abs(heldPlace.rowY - row.frame.minY) < 0.5, heldPlace.text != nil || abs(heldPlace.rowHeight - row.frame.height) < 0.5 { return heldPlace }
         guard top > 0.5, let row = rows.filter({ $0.frame.height > 0 && $0.frame.maxY > top }).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
         var place = ReadingPlace(row: row, share: (top - row.frame.minY) / row.frame.height, y: top)
         if let text = textBlock(at: top, in: row), let layout = text.layoutManager, let container = text.textContainer, layout.numberOfGlyphs > 0 {
@@ -1790,6 +1792,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         heldPlace = place
         heldPlace?.y = contentView.bounds.minY
         heldPlace?.rowY = row.frame.minY
+        heldPlace?.rowHeight = row.frame.height
     }
 
     /// Shows the working mark with `phrase` (nil hides it).

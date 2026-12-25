@@ -3227,7 +3227,7 @@ final class AgentPaneController {
             reopenedRecents += 1
             if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
             let project = saved.spaceID.flatMap { id in currentProjectSpaceID == id ? AgentProjectStart(spaceID: id) : nil }
-            startChat(choice, resume: saved.resume, project: project)
+            startChat(choice, resume: saved.resume, project: project, profileID: saved.profileID)
         }
     }
 

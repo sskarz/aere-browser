@@ -149,7 +149,7 @@ enum RemoteHostProjects {
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
-        return pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false) == nil ? RemoteHostActions.full : nil
+        return pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false, profileID: saved.profileID) == nil ? RemoteHostActions.full : nil
     }
 
     static func resetForTests() {

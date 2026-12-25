@@ -75,6 +75,7 @@ final class UpdateCardView: FlippedDrawnView {
         ScribbleLabels.identify(titleLabel, "aere.updateCard.title")
         ScribbleLabels.identify(noteLabel, "aere.updateCard.note")
         ScribbleLabels.identify(percentLabel, "aere.updateCard.progress")
+        titleLabel.lineBreakMode = .byTruncatingTail
         noteLabel.lineBreakMode = .byWordWrapping
         noteLabel.maximumNumberOfLines = 3
         noteLabel.cell?.truncatesLastVisibleLine = true
@@ -131,6 +132,8 @@ final class UpdateCardView: FlippedDrawnView {
         }
         titleLabel.stringValue = title
         noteLabel.stringValue = note
+        titleLabel.toolTip = title.isEmpty ? nil : title
+        noteLabel.toolTip = note.isEmpty ? nil : note
         noteLabel.isHidden = note.isEmpty
         primaryButton.isHidden = primary == nil
         if let primary {
