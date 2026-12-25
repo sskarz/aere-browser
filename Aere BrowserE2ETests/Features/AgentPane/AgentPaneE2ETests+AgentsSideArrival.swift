@@ -131,7 +131,19 @@ extension AgentPaneE2ETests {
         panes.putAway(animated: false)
         XCTAssertEqual(controller.projectSide, .tabs)
         XCTAssertTrue(panes.isOpen && !panes.isInTab && panes.chat === beside)
+        // Closed beside the page as well: ⌘J still has the Space's own.
+        panes.putAway(animated: false)
         controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
+        controller.flipProjectSide()
+        XCTAssertTrue(panePressShortcut(in: window))
+        panes.select(beside)
+        // Straight from one Space's Agents side to the other Space's page.
+        controller.switchToSpace(first)
+        ProjectSides.set(.agents, for: second)
+        controller.switchToSpace(second)
+        _ = await waitUntil(timeout: 3) { controller.showsProjectDesk }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
         controller.switchToSpace(first)
         XCTAssertTrue(panes.isOpen && !panes.isInTab, "beside the page again")
         XCTAssertTrue(panes.chat === beside, "with the chat that was there")
@@ -168,6 +180,18 @@ extension AgentPaneE2ETests {
         panes.putAway(animated: false)
         controller.flipProjectSide()
         XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
+
+        // Words not sent in a new chat come first.
+        controller.flipProjectSide()
+        XCTAssertTrue(panePressShortcut(in: window))
+        panes.openForNewChat(animated: false)
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        window.makeFirstResponder(try paneView(controller).composer)
+        driver.typeKeys("Book a table", in: window)
+        panes.putAway(animated: false)
+        controller.flipProjectSide()
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        XCTAssertEqual(panes.view?.composer.string, "Book a table")
     }
 
     func testALinkFromAnotherAppOpenedInASpaceOnItsAgentsSideShowsThePage() async throws {

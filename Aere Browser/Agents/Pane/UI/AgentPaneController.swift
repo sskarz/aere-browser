@@ -712,11 +712,15 @@ final class AgentPaneController {
     func putAway(animated: Bool) {
         // Over the chat the person had beside a page: that one comes back, with the page.
         if isDesk, deskSwappedChat, let browser, browser.projectSide == .agents { return browser.setProjectSide(.tabs) }
-        if let space = browser?.currentSpaceID, let chat, chat.projectSpaceID == nil, !chat.isNewChat { deskChats[space] = DeskChat(chat: chat) }
+        // (Not one that only came back beside the page after the Space's own.)
+        if let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat, isDesk || !opensOwnChat(in: space) {
+            deskChats[space.id] = DeskChat(chat: chat)
+        }
         // (Play-test) Words that weren't sent show again when the pane opens, not the chat used before.
         // (The box can still be without its chat: the agents are being looked for, or none is ready.)
         let isPlainBox = chat.map { $0.isNewChat && $0.projectSpaceID == nil } ?? (draftHome(of: nil) == .box(.newChat(project: nil)))
         let boxComesBack = isPlainBox && newChatBoxHasDraft
+        if boxComesBack, let space = browser?.currentSpaceID { deskChats[space] = nil }
         for chat in chats where chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
         if !boxComesBack, chat == nil || !chats.contains(where: { $0 === chat }) { chat = lastUsedChat() }
