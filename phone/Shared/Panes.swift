@@ -84,14 +84,22 @@ nonisolated private extension GeometryProxy {
         guard isLeading || all.maxX > size.width - 4, all.width < size.width / 2 else { return nil }
         return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading)
     }
+
+    /// Only the camera in it, with a little room around. An open iPhone Duo names none.
+    var duoCamera: ClockCorner? {
+        guard #available(iOS 27.1, *), let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: { $0.minY >= 4 && $0.maxY < 100 && ($0.maxX < 100 || $0.minX > size.width - 100) }) else { return nil }
+        let isLeading = hole.midX < size.width / 2
+        return ClockCorner(size: CGSize(width: (isLeading ? hole.maxX : size.width - hole.minX) + 16, height: hole.maxY + 16), isLeading: isLeading)
+    }
 }
 
 private struct FindsClockCorner: ViewModifier {
     @State private var corner: ClockCorner?
+    @State private var camera: ClockCorner?
     func body(content: Content) -> some View {
-        content.findsClockStrip().environment(\.clockCorner, corner)
+        content.findsClockStrip().environment(\.clockCorner, corner).environment(\.duoCamera, camera)
             // (Measured inside, where it is as large as the screen. Outside of `ignoresSafeArea` it is only as large as the safe area.)
-            .background { Color.clear.onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.ignoresSafeArea().accessibilityHidden(true) }
+            .background { Color.clear.onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.onGeometryChange(for: ClockCorner?.self) { $0.duoCamera } action: { camera = $0 }.ignoresSafeArea().accessibilityHidden(true) }
     }
 }
 
@@ -104,6 +112,8 @@ private struct FindsClockStrip: ViewModifier {
 extension EnvironmentValues {
     /// Nil on every phone that has no such corner, or has it at the bottom.
     @Entry var clockCorner: ClockCorner?
+    /// The corner with the camera of a closed iPhone Duo. It stays the same whether the clock is there or not.
+    @Entry var duoCamera: ClockCorner?
     /// The side with iOS's strip: closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery one below the other there. iOS keeps the
     /// app's screens clear of it, as of any edge, so all there is to do is to paint what is behind it.
     @Entry var clockStrip: HorizontalEdge?

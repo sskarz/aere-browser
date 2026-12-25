@@ -19,6 +19,7 @@ struct BrowserRoot: View {
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
             .environment(model)
+            .withoutStrip()
             .findsHomeRoom()
             .findsClockCorner()
             // A Mac changed something, or the person did.
@@ -32,6 +33,13 @@ struct BrowserRoot: View {
                 default: break
                 }
             }
+    }
+}
+
+private extension View {
+    /// No strip with the clock beside the page on an iPhone Duo, as iOS has it: the width is the page's (`BrowserStageView.wantsClock`).
+    @ViewBuilder func withoutStrip() -> some View {
+        if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
     }
 }
 

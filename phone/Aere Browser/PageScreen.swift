@@ -15,17 +15,17 @@ import WebKit
 /// Only the page: where it is and how large, and the bar over it, are the stage's (`BrowserStageView`).
 struct PageScreen: View {
     let layout: StageLayout
-    /// The clock's, where it lies on the page: an open iPhone Duo that stands upright.
+    /// The camera's, on a closed iPhone Duo.
     let corner: ClockCorner?
     @Environment(BrowserModel.self) private var model
     @Environment(\.phoneScheme) private var phone
 
     var body: some View {
-        let isBeside = layout.side > 0, hasStrip = layout.strip != nil
-        let safe = EdgeInsets(top: hasStrip ? 0 : layout.safe.top, leading: hasStrip || isBeside ? 0 : layout.safe.leading, bottom: 0, trailing: hasStrip ? 0 : layout.safe.trailing)
+        let isBeside = layout.side > 0
+        let safe = EdgeInsets(top: layout.safe.top, leading: isBeside ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
         ZStack {
             if let page = model.page {
-                OpenPage(page: page, room: PageRoom(safe: safe, row: hasStrip ? nil : corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: hasStrip ? 44 : StageLayout.bar), hasStrip: hasStrip).id(page.id).transition(.opacity)
+                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: StageLayout.bar)).id(page.id).transition(.opacity)
             } else { StartPage(top: safe.top).transition(.opacity) }
         }
         // Another tab fades over the one before.
@@ -75,7 +75,6 @@ private struct StartPage: View {
 private struct OpenPage: View {
     let page: TabPage
     let room: PageRoom
-    let hasStrip: Bool
     @Environment(BrowserModel.self) private var model
     @Environment(\.layoutDirection) private var direction
 
@@ -89,17 +88,14 @@ private struct OpenPage: View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
-                  corner: corner(isMirrored: isMirrored), hasStrip: hasStrip)
+                  corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
             .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil).transition(.opacity) } }
             .animation(.fade, value: page.problem == nil)
             .overlay(alignment: .top) {
-                if page.problem == nil, !hasStrip, room.safe.top > 0, room.row == nil || !page.isCornerFree { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
-            }
-            .overlay {
-                if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, depth: page.cornerDepth, color: page.clockGround(inCorner: true).color, strength: page.cornerGround == nil ? 0.55 : 0.85) }
+                if page.problem == nil, room.safe.top > 0, room.row == nil { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
             }
             .modifier(Questions(page: page))
     }
@@ -121,7 +117,6 @@ private struct WebHolder: UIViewRepresentable {
     let least: UIEdgeInsets
     let most: UIEdgeInsets
     let corner: PageCorner?
-    let hasStrip: Bool
 
     func makeUIView(context: Context) -> WebRoom { WebRoom() }
 
@@ -131,12 +126,10 @@ private struct WebHolder: UIViewRepresentable {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.addSubview(web)
         }
-        room.arrange = { [page, insets, least, most, corner, hasStrip] room in
+        room.arrange = { [page, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
             page.web.frame = room.bounds
-            // (Beside the strip nothing is free: the clock is there.)
-            let clear = { hasStrip ? $0 : room.withoutFreeEnd($0) }
-            page.keepClear(clear(insets), least: clear(least), most: clear(most))
+            page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
             page.makeRoom(for: corner)
         }
         room.setNeedsLayout()

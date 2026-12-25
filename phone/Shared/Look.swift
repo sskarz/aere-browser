@@ -159,22 +159,6 @@ struct ClockFade: View {
     }
 }
 
-/// The same where the clock has only a corner of the page.
-struct CornerFade: View {
-    let row: TopRow
-    /// How much of its height, from the top. (It is soft at its end, so it ends a little before.)
-    var depth = 1.0
-    let color: Color
-    var strength = 0.85
-    var body: some View {
-        RoundedRectangle(cornerRadius: 24).fill(color.opacity(strength)).frame(width: row.taken, height: max(0, depth < 1 ? row.height * depth - 8 : row.height)).blur(radius: 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: row.isLeading ? .topLeading : .topTrailing)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
 /// Where the person is, in one line. `mark`: the picture of what it belongs to.
 struct TitleLine<Mark: View, Trailing: View>: View {
     let title: String

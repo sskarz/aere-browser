@@ -53,9 +53,10 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
 - **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
-- **The strip.** Closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery in a strip beside the page (docs/features/iphone-app.md, "iPhone Duo"), as in Safari. The page ends there and its ground, not its header's color, goes on
-  behind them (`SpaceGround`, the Space's color). The tabs and the search rise beside the strip, not under it.
-- **The corner.** Open and upright, an iPhone Duo has its clock and battery in one corner, so a page starts at the very top of the screen, and what its header has in that corner
+- **The whole screen on an iPhone Duo.** iOS would keep a strip beside the page for the clock, Wi-Fi and battery. Sanskar wants that width for the page (2026-12-24), so the app turns the strip off (`withoutStrip`) and hides the
+  clock while a page is there (`BrowserStageView.wantsClock`). Both are needed: without the clock only, the strip stays and is empty, without the strip only, the clock has a row of 82 points above the page. Closed, the clock comes back with the tabs. Pulling down from the top opens iOS's own things as ever.
+- **Open, the tabs stand beside the page or go away** with the bar's first button, and the page has the whole width (`showsSidebar`). "Desktop Websites" in "…" asks sites for what a computer gets (`wantsDesktop`). It counts for every site, and only while the phone is open. Folding loads nothing: what is written on a page would be gone.
+- **The corner.** A closed iPhone Duo has its camera in one corner (`duoCamera`; an open one names none). A page starts at the very top of the screen, and what its header has in that corner
   moves beside it (`PhoneCornerScript`: the header gets a padding on that side, so its color goes on to the edge; what is placed by its distance to the edge is
   shifted, and what stands beside it goes just as far). Only the rows beside the clock make room, and only things to read or press move, not pictures. Pages it
   can't do that for (text from edge to edge, a grid of buttons, a header that would get too tight on the closed Duo) start below the corner, as

@@ -34,8 +34,6 @@ final class TabPage: NSObject {
     private(set) var ground = Ground(color: .card, isDark: false)
     /// The same behind the clock, where it stands in a corner of the page. Nil: a picture, or nobody knows yet.
     private(set) var cornerGround: Ground?
-    /// How much of that corner's height has it: a header can be lower.
-    private(set) var cornerDepth = 1.0
     /// What the page starts with where it starts below the clock: its color goes on up to the edge.
     private(set) var topGround: Ground?
     /// That is to be seen, not scrolled on.
@@ -125,6 +123,11 @@ final class TabPage: NSObject {
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
 
+    /// Sites give it what a computer gets, from the next page on.
+    @ObservationIgnored var isDesktop = false { didSet { web.customUserAgent = isDesktop ? Self.desktopAgent : nil } }
+    /// Safari's on a Mac. (WebKit would add this app's own words to its desktop one, "Mobile" among them.)
+    private static let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Safari/605.1.15"
+
     init(id: UUID, website: UUID, model: BrowserModel, configuration given: WKWebViewConfiguration? = nil) {
         self.id = id
         self.website = website
@@ -147,6 +150,9 @@ final class TabPage: NSObject {
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
+        // (In here `didSet` isn't called.)
+        isDesktop = model.isDesktop
+        web.customUserAgent = isDesktop ? Self.desktopAgent : nil
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -292,7 +298,6 @@ final class TabPage: NSObject {
 
     private func startCorner() {
         cornerGround = nil
-        cornerDepth = 1
         isCornerFree = known == nil
         paintTop(known ?? nil)
     }
@@ -334,7 +339,7 @@ final class TabPage: NSObject {
         return PhoneCornerScript.corner(width: corner.width, height: corner.height, isLeft: corner.isLeft, page: corner.page, isKnown: known != nil, isRow: corner.isRow)
     }
 
-    fileprivate func heard(isFree: Bool, isAtTop: Bool, color: [Double]?, depth: Double, address: String, width: Double) {
+    fileprivate func heard(isFree: Bool, isAtTop: Bool, color: [Double]?, address: String, width: Double) {
         // Said about the page before, or before the phone was folded.
         let url = web.backForwardList.currentItem?.url, name = crowdedName(of: url)
         guard let corner, abs(corner.page - width) < 1, let there = URL(string: address), pageName(of: there) == pageName(of: url) else { return }
@@ -346,7 +351,6 @@ final class TabPage: NSObject {
             if !isCornerFree { isCornerFree = true }
             if topGround != nil { paintTop(nil) }
             cornerGround = new
-            cornerDepth = depth
         } else {
             // (Scrolled on, its beginning can't be asked for its color.)
             let kept = isAtTop ? new : new ?? Self.crowded[name] ?? nil
@@ -558,7 +562,7 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard let page, message.frameInfo.isMainFrame else { return (nil, nil) }
         if let news = message.body as? [String: Any] {
-            page.heard(isFree: news["isFree"] as? Bool ?? false, isAtTop: news["isAtTop"] as? Bool ?? false, color: news["color"] as? [Double], depth: news["depth"] as? Double ?? 1,
+            page.heard(isFree: news["isFree"] as? Bool ?? false, isAtTop: news["isAtTop"] as? Bool ?? false, color: news["color"] as? [Double],
                        address: news["address"] as? String ?? "", width: news["page"] as? Double ?? 0)
             return (nil, nil)
         }
@@ -619,6 +623,7 @@ extension TabPage: UIGestureRecognizerDelegate {
 extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.shouldPerformDownload { return (.download, preferences) }
+        preferences.preferredContentMode = isDesktop ? .desktop : .mobile
         if action.targetFrame?.isMainFrame == true {
             let scroll = web.scrollView, isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top + 1
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil

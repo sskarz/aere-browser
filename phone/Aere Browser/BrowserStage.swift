@@ -62,39 +62,29 @@ struct StageLayout: Equatable {
     var safe: EdgeInsets
     /// From the bottom of the screen, 0 while it is away.
     var keyboard: CGFloat
-    /// iOS's strip with the clock, on an iPhone Duo.
-    var strip: HorizontalEdge?
-    /// How far down the clock goes there.
-    var clock: CGFloat
     /// The tabs beside the page, 0 without them.
     var side: CGFloat
     /// The bend of a phone that is half open, where the page goes across it.
     var bend: CGRect?
     var hasTray: Bool
+    /// A closed iPhone Duo on its side has its camera there: the tabs start beside it.
+    var camera: CGFloat = 0
     /// A word stands over the bar: a search leaves room for it.
     var hasNote = false
 
     static let bar: CGFloat = 52, tabsBar: CGFloat = 56, tray: CGFloat = 58, gap: CGFloat = 14
 
-    var stripWidth: CGFloat { strip == .leading ? safe.leading : strip == .trailing ? safe.trailing : 0 }
-    var stripX: CGFloat { strip == .leading ? 0 : size.width - stripWidth }
-    /// Where the app's own things may be, sidebar and page together.
-    var left: CGFloat { strip == .leading ? stripWidth : 0 }
-    var width: CGFloat { size.width - stripWidth }
     /// Too low for the page above its tabs: they stand side by side.
     var isLow: Bool { size.height < 500 }
     /// How far the bar is from the bottom.
-    var low: CGFloat { strip == nil ? Floating.belowBar(safe.bottom) : 14 }
+    var low: CGFloat { Floating.belowBar(safe.bottom) }
 
     /// The page when it fills the screen. Beside the tabs it is a card of its own.
-    var page: CGRect {
-        let inset: CGFloat = side > 0 && strip != nil ? 7 : 0
-        return CGRect(x: left + side, y: inset, width: width - side, height: size.height - 2 * inset)
-    }
+    var page: CGRect { CGRect(x: side, y: 0, width: size.width - side, height: size.height) }
 
     /// Clear of the camera on a phone on its side.
-    private var clearLeft: CGFloat { strip == nil ? safe.leading : 0 }
-    private var clearRight: CGFloat { strip == nil ? safe.trailing : 0 }
+    private var clearLeft: CGFloat { max(safe.leading, isLow && side == 0 ? camera : 0) }
+    private var clearRight: CGFloat { safe.trailing }
     /// Beside the page the tabs end where the bend begins, and the page starts behind it.
     private var fold: CGFloat { side > 0 ? bend?.width ?? 0 : 0 }
 
@@ -102,19 +92,19 @@ struct StageLayout: Equatable {
 
     /// The list of a Space, and what belongs to it.
     var tabs: (x: CGFloat, width: CGFloat) {
-        if side > 0 { return (left + clearLeft, max(0, side - clearLeft - fold)) }
-        if isLow { return (left + clearLeft, (width - clearLeft - clearRight) * 0.5) }
-        return (left, width)
+        if side > 0 { return (clearLeft, max(0, side - clearLeft - fold)) }
+        if isLow { return (clearLeft, (size.width - clearLeft - clearRight) * 0.5) }
+        return (0, size.width)
     }
     private var trayRoom: CGFloat { hasTray ? Self.tray + 8 : 0 }
     private var foot: CGFloat { low + Self.tabsBar + 16 }
 
     /// The page lifted, over tabs that are `tabs` high: it has what they leave.
     func card(over tabs: CGFloat) -> CGRect {
-        if isLow { return CGRect(x: self.tabs.x + self.tabs.width + 6, y: 16, width: width - self.tabs.width - clearLeft - clearRight - 20, height: size.height - 16 - low - 8) }
-        let top = strip == nil ? max(Self.gap, safe.top) : Self.gap, least: CGFloat = strip == nil ? 150 : 104
+        if isLow { return CGRect(x: self.tabs.x + self.tabs.width + 6, y: 16, width: size.width - self.tabs.width - clearLeft - clearRight - 20, height: size.height - 16 - low - 8) }
+        let top = max(Self.gap, safe.top), least: CGFloat = 150
         let room = size.height - top - foot - trayRoom - 18
-        return CGRect(x: left + Self.gap, y: top, width: width - 2 * Self.gap, height: max(least, room - tabs))
+        return CGRect(x: Self.gap, y: top, width: size.width - 2 * Self.gap, height: max(least, room - tabs))
     }
 
     func list(under card: CGRect) -> CGRect {
@@ -123,7 +113,7 @@ struct StageLayout: Equatable {
         return CGRect(x: tabs.x, y: top, width: tabs.width, height: max(40, (side > 0 ? size.height - low - 48 - 12 - trayRoom : end) - top))
     }
     /// Beside the page the list starts at the top, unless the clock is there.
-    private var sideTop: CGFloat { strip == nil && safe.top > 30 ? sideClock : 12 }
+    private var sideTop: CGFloat { safe.top > 30 ? sideClock : 12 }
     var sideClock: CGFloat = 12
 
     var trayPlace: CGRect {
@@ -137,7 +127,7 @@ struct StageLayout: Equatable {
 
     /// Where it may be: over the page, and never in the bend.
     private var pane: (x: CGFloat, width: CGFloat) {
-        let x = left + side + (side > 0 ? 0 : clearLeft), end = size.width - (strip == .trailing ? stripWidth : clearRight)
+        let x = side + (side > 0 ? 0 : safe.leading), end = size.width - clearRight
         if side == 0, let bend, bend.maxX < end { return (bend.maxX, end - bend.maxX) }
         return (x, end - x)
     }
@@ -151,8 +141,7 @@ struct StageLayout: Equatable {
             return CGRect(x: pane.x + (pane.width - width) / 2, y: size.height - bottom - height, width: width, height: height)
         }
         switch kind {
-        // With iOS's strip the buttons are in there, and the address is all that is left.
-        case .address: return strip == nil ? middle(min(pane.width - 28, 460), Self.bar, low) : middle(240, 44, low)
+        case .address: return middle(min(pane.width - 28, 460), Self.bar, low)
         case .name: return middle(min(max(name + 32, 96), pane.width - 60), 34, max(8, low - 6))
         case .tabs:
             let x = tabs.x + Self.gap, width = tabs.width - 2 * Self.gap
@@ -170,12 +159,6 @@ struct StageLayout: Equatable {
     /// How far up a search goes, and the menu.
     var searchTop: CGFloat { max(12, safe.top + 6) + (hasNote ? 68 : 0) }
     var mostMenu: CGFloat { size.height - low - max(12, safe.top + 6) }
-
-    /// The site's icon and the other buttons in iOS's strip, below the clock.
-    var stripButtons: CGRect {
-        let top = max(clock, 20) + 6
-        return CGRect(x: stripX, y: top, width: stripWidth, height: size.height - top - 20)
-    }
 }
 
 // MARK: - All of it
@@ -183,7 +166,11 @@ struct StageLayout: Equatable {
 struct BrowserStageView: View {
     @State private var stage = BrowserStage()
     @Environment(BrowserModel.self) private var model
-    @Environment(\.clockStrip) private var strip
+    @Environment(\.duoCamera) private var camera
+    @Environment(\.verticalSizeClass) private var height
+    /// Once one of its corners was seen. (With the clock hidden an open one has none.)
+    @State private var isDuo = false
+    @State private var hidesClock = false
     @Environment(\.clockCorner) private var corner
     @Environment(\.homeRoom) private var homeRoom
     @Environment(\.dynamicTypeSize) private var textSize
@@ -193,7 +180,7 @@ struct BrowserStageView: View {
     var body: some View {
         GeometryReader { space in
             let layout = layout(space)
-            StageParts(layout: layout, side: sideWidth(space), corner: corner)
+            StageParts(layout: layout, side: sideWidth(space), corner: corner, camera: camera, hidesClock: hidesClock)
                 // (As large as the screen, in numbers: otherwise the Space's color ends above the bottom while the card moves.)
                 .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
                 // From here on every place is counted from the corner of the screen.
@@ -203,13 +190,21 @@ struct BrowserStageView: View {
         // Everything is on the Space's color, and as light or dark as that.
         .modifier(SpaceInk(look: model.sidebar.space.look))
         .environment(\.phoneScheme, scheme)
+        // (On its side an iPhone has none.)
+        .statusBarHidden(hidesClock || height == .compact)
+        .onChange(of: corner != nil || camera != nil, initial: true) { _, isSeen in if isSeen { isDuo = true } }
+        .task(id: isDuo && !wantsClock) {
+            let hides = isDuo && !wantsClock
+            // It comes when the page is out of its way, and goes before the page is there.
+            if !hides, hidesClock { try? await Task.sleep(for: .milliseconds(isCalm ? 0 : 220)) }
+            if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { hidesClock = hides } }
+        }
         .onChange(of: model.isLifted, initial: true) { old, isLifted in
             if isLifted, stage.lift < 0.02 { stage.rise() }
             settle(isLifted)
         }
         .onChange(of: model.sidebar.current, initial: true) { follow() }
         .onChange(of: model.sidebar.spaces.map(\.id)) { follow() }
-        .onChange(of: strip, initial: true) { model.hasStrip = strip != nil }
         .onChange(of: model.sidebar.current) { model.coach.did("swipe") }
         .onChange(of: model.sidebar.space.selected) { model.coach.did("open") }
         .onChange(of: model.screen) { _, screen in
@@ -227,12 +222,15 @@ struct BrowserStageView: View {
         .accessibilityAction(.escape) { if model.isOnTabs { model.leaveTabs() } else if model.screen != .page { model.leaveSearch() } }
     }
 
+    /// On an iPhone Duo a page has all of the screen. Closed, the clock comes back with the tabs: there is nothing else at the top then.
+    private var wantsClock: Bool { model.firstRun?.run != nil || !model.isWide && (model.isLifted || model.page == nil) }
+
     private func settle(_ isLifted: Bool) { withAnimation(Feel.far.moving(isCalm)) { stage.lift = isLifted ? 1 : 0 } }
     private func follow() { stage.go(to: model.spaceIndex, isCalm: isCalm) }
 
     private func sideWidth(_ space: GeometryProxy) -> CGFloat {
         guard model.isBesideTabs else { return 0 }
-        let clear = strip == nil ? space.safeAreaInsets.leading : 0
+        let clear = space.safeAreaInsets.leading
         // Half open like a book: one on each half, and nothing in the bend.
         return space.upright.map { $0.maxX + clear } ?? min(textSize.isAccessibilitySize ? 340 : 304, space.size.width * 0.42) + clear
     }
@@ -241,10 +239,11 @@ struct BrowserStageView: View {
         let all = space.safeAreaInsets, keyboard = all.bottom > homeRoom + 1 ? all.bottom : 0
         let safe = EdgeInsets(top: all.top, leading: all.leading, bottom: homeRoom, trailing: all.trailing)
         var layout = StageLayout(size: CGSize(width: space.size.width + all.leading + all.trailing, height: space.size.height + all.top + all.bottom), safe: safe, keyboard: keyboard,
-                                 strip: strip, clock: corner?.size.height ?? 0, side: sideWidth(space), bend: space.upright.map { $0.offsetBy(dx: all.leading, dy: 0) },
+                                 side: sideWidth(space), bend: space.upright.map { $0.offsetBy(dx: all.leading, dy: 0) },
                                  hasTray: !model.sidebar.favorites(of: model.sidebar.space.profile).isEmpty)
         // An open iPhone Duo that stands upright has its clock in a corner: at the page's side the list starts at the top.
         layout.hasNote = model.note != nil
+        layout.camera = camera?.isLeading == true ? camera?.size.width ?? 0 : 0
         layout.sideClock = corner.map { $0.isLeading ? $0.size.height : 12 } ?? all.top
         return layout
     }
@@ -263,6 +262,8 @@ private struct StageParts: View {
     let layout: StageLayout
     let side: CGFloat
     let corner: ClockCorner?
+    let camera: ClockCorner?
+    let hidesClock: Bool
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -291,7 +292,7 @@ private struct StageParts: View {
                     .transition(.opacity)
             }
             if isBeside {
-                SpacesRow(width: layout.sideBar.width, hasPlus: layout.strip == nil)
+                SpacesRow(width: layout.sideBar.width)
                     .frame(width: layout.sideBar.width, height: layout.sideBar.height)
                     .offset(x: layout.sideBar.minX, y: layout.sideBar.minY)
                     // iOS's box for Find in Page is there then.
@@ -299,14 +300,8 @@ private struct StageParts: View {
                     .allowsHitTesting(!model.isFinding)
                     .transition(.opacity)
             }
-            PageCard(layout: layout, corner: corner, frame: card, lift: lift, isBeside: isBeside, drag: pull)
+            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, drag: pull)
                 .accessibilityHidden(isCovered)
-            if layout.strip != nil {
-                StripButtons()
-                    .frame(width: layout.stripButtons.width, height: layout.stripButtons.height)
-                    .offset(x: layout.stripButtons.minX, y: layout.stripButtons.minY)
-                    .transition(.opacity)
-            }
             Veil(isOn: isCovered) { model.leaveSearch() }
             Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
@@ -314,12 +309,11 @@ private struct StageParts: View {
             Lesson(layout: layout, bar: bar)
         }
         .animation(Feel.panel.moving(isCalm), value: side)
-        .animation(Feel.page.moving(isCalm), value: layout.strip)
         .animation(Feel.far.moving(isCalm), value: kind)
         .animation(Feel.quiet.moving(isCalm), value: stage.heights)
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)
         .animation(Feel.quiet.moving(isCalm), value: stage.searchHeight)
-        .background { ClockInk(style: clock).accessibilityHidden(true) }
+        .background { ClockInk(style: clock, isHidden: hidesClock).accessibilityHidden(true) }
     }
 
     private var hasTabs: Bool { side > 0 || model.isOnTabs }
@@ -351,7 +345,7 @@ private struct StageParts: View {
     private var clock: UIStatusBarStyle? {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
-        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = layout.strip != nil || (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
+        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
         let isDark = isOnSpace ? space : model.page?.clockGround(inCorner: corner != nil).isDark ?? space
@@ -464,10 +458,10 @@ private struct Lesson: View {
     @Environment(BrowserStage.self) private var stage
 
     var body: some View {
-        let x = layout.left + layout.side + 14, width = min(440, layout.width - layout.side - 28), top = layout.strip == nil ? layout.safe.top + 4 : 14
+        let x = layout.side + 14, width = min(440, layout.size.width - layout.side - 28), top = layout.safe.top + 4
         ZStack(alignment: .topLeading) {
             if let move = model.coach.move, !model.coach.isDone, model.sheet == nil, model.screen != .search, model.screen != .menu, let way = way(move.id) { DrawnFinger(from: way.from, to: way.to).id(move.id).transition(.opacity) }
-            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (layout.width - layout.side - 28 - width) / 2, y: top)
+            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (layout.size.width - layout.side - 28 - width) / 2, y: top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: model.coach.isDone)
@@ -488,11 +482,9 @@ private struct Lesson: View {
             let each = max(39, (layout.trayPlace.width - 10) / CGFloat(max(1, sidebar.favorites(of: sidebar.space.profile).count)))
             return (CGPoint(x: layout.trayPlace.minX + 5 + each / 2, y: layout.trayPlace.midY), nil)
         case "pull":
-            if layout.strip != nil { return (CGPoint(x: layout.stripButtons.midX, y: layout.stripButtons.minY + 26), nil) }
             return (CGPoint(x: bar.midX, y: bar.midY), CGPoint(x: bar.midX, y: bar.midY - 214))
         case "type":
             if model.isWide { return (CGPoint(x: bar.midX, y: bar.midY), nil) }
-            if layout.strip != nil { return (CGPoint(x: layout.stripButtons.midX, y: layout.stripButtons.maxY - 26), nil) }
             return model.isOnTabs ? (CGPoint(x: bar.maxX - 27, y: bar.midY), nil) : nil
         default: return nil
         }
@@ -513,19 +505,18 @@ private struct PageCard: View {
     @Environment(BrowserStage.self) private var stage
 
     var body: some View {
-        let whole = layout.page, line = max(min(1, lift * 3), isBeside ? 1 : 0, layout.strip == nil ? 0 : 1)
-        let round: CGFloat = 16 * min(1, max(0, lift * 3)), screen: CGFloat = layout.strip == nil ? 0 : 15
-        let shape = UnevenRoundedRectangle(topLeadingRadius: isBeside ? 15 : max(round, layout.strip == .leading ? screen : 0), bottomLeadingRadius: isBeside ? 15 : max(round, layout.strip == .leading ? screen : 0),
-                                           bottomTrailingRadius: max(round, layout.strip == .trailing ? screen : 0), topTrailingRadius: max(round, layout.strip == .trailing ? screen : 0), style: .continuous)
+        let whole = layout.page, line = max(min(1, lift * 3), isBeside ? 1 : 0)
+        let round: CGFloat = 16 * min(1, max(0, lift * 3)), left: CGFloat = isBeside ? 15 : round
+        let shape = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left, bottomTrailingRadius: round, topTrailingRadius: round, style: .continuous)
         // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
         let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
-        let away = layout.strip == nil ? CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: layout.safe.top * 0.75) : .zero
+        let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: corner != nil && model.page?.isCornerFree == true ? 0 : layout.safe.top * 0.75)
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
                 .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
                 .scaleEffect(scale, anchor: .topLeading)
-                // Lifted, what was behind the clock, or beside the camera, is out of the card.
+                // Lifted, what was behind the clock is out of the card. (Beside a Duo's camera is the page's header.)
                 .offset(x: -away.width * lift * scale, y: -away.height * lift * scale)
                 .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                 .background(Color.card)

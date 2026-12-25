@@ -13,14 +13,20 @@ import UIKit
 /// The clock in dark or light letters, whatever the phone is. Nil: as iOS has it.
 struct ClockInk: UIViewRepresentable {
     let style: UIStatusBarStyle?
+    let isHidden: Bool
 
     func makeUIView(context: Context) -> ClockHolder { ClockHolder() }
-    func updateUIView(_ holder: ClockHolder, context: Context) { holder.style = style }
+    func updateUIView(_ holder: ClockHolder, context: Context) {
+        holder.isAway = isHidden
+        holder.style = style
+    }
     static func dismantleUIView(_ holder: ClockHolder, coordinator: ()) { holder.style = nil }
 }
 
 final class ClockHolder: UIView {
     var style: UIStatusBarStyle? { didSet { if style != oldValue { apply() } } }
+    /// (Asked of the topmost window too.)
+    var isAway = false { didSet { if isAway != oldValue { apply() } } }
     private var cover: UIWindow?
 
     override func didMoveToWindow() {
@@ -38,18 +44,22 @@ final class ClockHolder: UIView {
         self.cover = cover
         let asked = cover.rootViewController as? ClockAnswer ?? ClockAnswer()
         asked.style = style
+        asked.isAway = isAway
         cover.rootViewController = asked
         cover.windowLevel = .normal + 1
         cover.backgroundColor = .clear
         cover.isUserInteractionEnabled = false
         cover.accessibilityElementsHidden = true
         cover.isHidden = false
-        asked.setNeedsStatusBarAppearanceUpdate()
+        UIView.animate(withDuration: 0.2) { asked.setNeedsStatusBarAppearanceUpdate() }
     }
 }
 
 private final class ClockAnswer: UIViewController {
     var style = UIStatusBarStyle.default
+    var isAway = false
     override var preferredStatusBarStyle: UIStatusBarStyle { style }
+    override var prefersStatusBarHidden: Bool { isAway || super.prefersStatusBarHidden }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
 }

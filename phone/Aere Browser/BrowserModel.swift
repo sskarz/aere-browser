@@ -79,6 +79,18 @@ final class BrowserModel {
     private(set) var isWide = false
     /// There, the whole width is the page's until the person asks for the tabs.
     private(set) var showsSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(showsSidebar, forKey: Self.sidebarKey) } } }
+    /// Open, an iPhone Duo is wide enough for the pages that computers get. Folded, sites give the phone's again with the next page.
+    var wantsDesktop: Bool {
+        didSet {
+            guard wantsDesktop != oldValue else { return }
+            if !isDemo { UserDefaults.standard.set(wantsDesktop, forKey: Self.desktopKey) }
+            askForDesktop()
+            page?.reload()
+        }
+    }
+    var isDesktop: Bool { isWide && wantsDesktop }
+    /// (Nothing is loaded by it: what is written on a page would be gone.)
+    private func askForDesktop() { for page in pages.values { page.isDesktop = isDesktop } }
     /// With no page there is nothing to make room for.
     var isBesideTabs: Bool { isWide && (showsSidebar || page == nil) }
     /// The tabs are all there is on screen.
@@ -97,7 +109,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", noMacKey = "browser.hasNoMac"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", noMacKey = "browser.hasNoMac"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -122,6 +134,7 @@ final class BrowserModel {
         #endif
         downloads = PageDownloads(folder: folder.appending(path: "Arrived", directoryHint: .isDirectory))
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
+        wantsDesktop = !isDemo && UserDefaults.standard.bool(forKey: Self.desktopKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
         under = screen
@@ -220,6 +233,7 @@ final class BrowserModel {
     func resize(isWide: Bool) {
         guard isWide != self.isWide else { return }
         self.isWide = isWide
+        askForDesktop()
         guard isWide, under == .tabs else { return }
         showsSidebar = true
         guard page != nil else { return }
@@ -254,7 +268,6 @@ final class BrowserModel {
 
     /// Right after the first run, in the real thing.
     func teach(hasSpaces: Bool) {
-        let isStrip = isWide || hasStrip
         var moves: [Coach.Move] = []
         if hasSpaces {
             if sidebar.spaces.count > 1 { moves.append(.init(id: "swipe", words: "Swipe sideways to your next Space")) }
@@ -262,13 +275,10 @@ final class BrowserModel {
         } else {
             moves.append(sidebar.favorites(of: sidebar.space.profile).isEmpty ? .init(id: "type", words: "Tap + to go somewhere") : .init(id: "open", words: "Tap one of your sites"))
         }
-        if !isWide { moves.append(.init(id: "pull", words: isStrip ? "Your tabs are under this icon" : "Pull the bar up for your tabs")) }
+        if !isWide { moves.append(.init(id: "pull", words: "Pull the bar up for your tabs")) }
         if moves.first?.id != "type" { moves.append(.init(id: "type", words: isWide ? "Tap the address to search" : "Tap + to go somewhere new")) }
         coach.run(moves)
     }
-
-    /// iOS's strip with the clock is there, and the buttons are in it.
-    @ObservationIgnored var hasStrip = false
 
     func showTabs() { if isWide { showsSidebar = true } else { screen = .tabs } }
 
