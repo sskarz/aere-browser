@@ -22,7 +22,9 @@
 //    - Claude Code's adapter brings Claude Code itself (its SDK ships the `claude` program), so it installs even on a Mac
 //      without Claude Code; signing in happens in Aere's sign-in sheet (`AgentSignInSheetController`).
 //
-//  Each install is `npm install --prefix <that folder> --ignore-scripts --no-audit --no-fund <package>@<pinned version>`,
+//  Each install is `npm install --prefix <that folder> --ignore-scripts --before=<the day the versions were reviewed>
+//  <package>@<pinned version>`: what a package is built on comes as it was that day, never newer (the registry lets nobody
+//  replace a version); the install is
 //  run with the chosen Node first on PATH, and only when the user asks (a press, or finishing onboarding with agents on).
 //  `--ignore-scripts`: no package runs code at install time. npm checks every package against the registry's integrity
 //  hash. The user's own copy of a program (on the login PATH) always wins over Aere's.
@@ -47,6 +49,9 @@ nonisolated enum AgentAdapterInstaller {
         /// For people: "Claude Code", "Codex", …
         var displayName: String
     }
+
+    /// (AG-6) Nothing published after this gets in with a package. Moves with `packages`: npm refuses a version newer than it.
+    static let packagesReviewed = "2026-12-12T00:00:00Z"
 
     /// What one press installs for each pane agent. Bump a version to move it (and check its `engines.node`).
     static let packages: [AgentPaneAgentKind: Package] = [
@@ -188,7 +193,7 @@ nonisolated enum AgentAdapterInstaller {
         }
         progress("Installing \(package.displayName)… this can take a minute.")
         let result = await AgentDetector.run(npm, ["install", "--prefix", folder.path, "--ignore-scripts", "--no-audit", "--no-fund",
-                                                   "--loglevel=error", "\(package.name)@\(package.version)"],
+                                                   "--loglevel=error", "--before=\(packagesReviewed)", "\(package.name)@\(package.version)"],
                                              environment: env, timeout: timeout, keepsTail: true, includeErrors: true)
         if let launchError = result.launchError { throw Failure.installFailed("npm couldn't start (\(launchError)).") }
         if result.timedOut { throw Failure.installFailed("npm took too long. Check your connection and try again.") }
