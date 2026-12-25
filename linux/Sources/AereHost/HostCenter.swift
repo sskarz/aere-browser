@@ -483,6 +483,7 @@ enum HostOut {
                                     waiting: record.waiting.filter { !$0.isHidden && $0.from == nil }.map(\.text),
                                     ask: chat.asks.first.map { ask(chat, $0) }, asksMore: max(0, chat.asks.count - 1))
         if record.isUnseen { state.isUnseen = true }
+        if chat.wentWell { state.wentWell = true }
         return RemoteChat(id: record.key, project: record.project, revision: 1, state: state, entries: record.entries, isCut: record.hasDropped).fitted()
     }
 

@@ -945,13 +945,13 @@ final class AgentPaneView: ScribbleDrawnView {
             let room = max(0, bottom - y)
             let hh = projectHero.preferredHeight
             let ch = composerCard.height(forWidth: composerWidth)
-            let gap = hasCue && room - hh - ch - 32 >= CuePerchView.newRoom(isLarge: true) + 16 ? CuePerchView.newRoom(isLarge: true) : 24
+            let (gap, standsHere) = hasCue ? CuePerchView.gap(isLarge: true, in: room - hh - ch - 32) : (24, false)
             let fixed = hh + gap + ch + 14 + 18
             var top = y + max(16, (room - fixed) * 0.45)
             projectHero.frame = NSRect(x: floor(shownMidX - shownWidth / 2), y: top, width: max(0, shownWidth), height: hh)
             top += hh + gap
             composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
-            if gap > 24 { cueLedge = .init(point: CGPoint(x: composerCard.frame.midX, y: top), isNew: true, isLarge: true) }
+            if standsHere { cueLedge = .init(point: CGPoint(x: composerCard.frame.midX, y: top), isNew: true, isLarge: true) }
             top += ch + 14
             let linkWidth = changeInContextButton.textWidth + 4
             let lineWidth = folderLineLabel.isHidden ? 0 : min(composerWidth - linkWidth - 24, ceil(folderLineLabel.attributedStringValue.size().width) + 4)
@@ -966,9 +966,11 @@ final class AgentPaneView: ScribbleDrawnView {
             // Cue stands on the box, or whole under the heading while there is no box. Not without room for him.
             let isWhole = ch == 0
             let ledge = CuePerchView.Ledge(point: .zero, isNew: true, isLarge: isInTab, isWhole: isWhole)
-            let cueRoom = isWhole ? 24 + ledge.up : CuePerchView.newRoom(isLarge: isInTab)
-            let standsHere = hasCue && room - eh - ch >= cueRoom + 16
-            let gap = standsHere ? cueRoom : isWhole ? 0 : 24
+            let (gap, standsHere): (CGFloat, Bool) = if isWhole {
+                hasCue && room - eh >= 24 + ledge.up + 16 ? (24 + ledge.up, true) : (0, false)
+            } else {
+                hasCue ? CuePerchView.gap(isLarge: isInTab, in: room - eh - ch) : (24, false)
+            }
             // Recent shows the rows that fit under the box.
             let fixed = eh + gap + ch
             var rows = min(recentList.rows.count, 5)

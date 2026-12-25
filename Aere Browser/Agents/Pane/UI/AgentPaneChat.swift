@@ -3793,7 +3793,10 @@ final class AgentPaneChat {
             // prompt's own failure path returns early and never reaches `endTurn`.
             let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none || holdBeforeMessage != .none
             turnStartedAt = nil
-            if wasInTurn { lastTurnEndedAt = Date() }
+            if wasInTurn {
+                lastTurnEndedAt = Date()
+                lastTurnWentWell = false
+            }
             dropOpenForms()
             forgetForms()
             if !permissionQueue.isEmpty {

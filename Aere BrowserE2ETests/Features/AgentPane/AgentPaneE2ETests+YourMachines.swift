@@ -236,6 +236,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { coordinator.hasUnseenFinish && link.chats[key]?.state.isUnseen == true }
         XCTAssertTrue(coordinator.hasUnseenFinish, "its window there is in the background")
         XCTAssertEqual(link.chats[key]?.state.isUnseen, true)
+        XCTAssertEqual(link.chats[key]?.state.wentWell, true)
 
         // The connection drops and comes back while the window is in front.
         isInFront = true
@@ -1499,6 +1500,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { chat.hasFailed && phone.chatNow?.id == key && phone.chatNow?.state.status == "failed" }
         XCTAssertEqual(phone.chatNow?.state.status, "failed")
         XCTAssertNil(phone.chatNow?.state.closed, "it can be written to")
+        XCTAssertNil(phone.chatNow?.state.wentWell)
         XCTAssertGreaterThan(try XCTUnwrap(chat.lastTurnEndedAt), before, "the lists say when it crashed, not when it last answered")
         typed()
 
