@@ -164,6 +164,12 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var picks = 0
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
 
+    /// That Mac gives the pictures, videos and sounds of its chats.
+    public private(set) var showsMedia = false
+    @ObservationIgnored public private(set) lazy var media = PhoneMedia(self)
+    @ObservationIgnored private var mediaAsks: [String: CheckedContinuation<RemoteMedia?, Never>] = [:]
+    var second: Double { world.second }
+
     @ObservationIgnored private let world: PhoneWorld
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
     @ObservationIgnored private var setupKey: Data?
@@ -444,6 +450,7 @@ public final class PhoneLink: Identifiable {
             if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
             for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) ? nil : chats[key]?.mark, most: most[key])) }
+            for key in watching.keys { media.lookAgain(key) }
             sendWaitingPresses()
             if digits == nil || isAdded { beat() }
         }
@@ -647,6 +654,7 @@ public final class PhoneLink: Identifiable {
             startedChatsAreThere()
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
+            if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
@@ -660,6 +668,7 @@ public final class PhoneLink: Identifiable {
             guard watching[chat.id] != nil else { return }
             gone.remove(chat.id)
             fetching.remove(chat.id)
+            media.comes(chat)
             chats[chat.id] = chat
             tidy(after: chat)
         case .changed(let change):
@@ -683,6 +692,8 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
+        case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.resume(returning: one)
+        case .mediaChanged(let chat): media.changed(chat)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
@@ -711,8 +722,11 @@ public final class PhoneLink: Identifiable {
         chatOptions[chat] = nil
         pickProblems[chat] = nil
         gone.remove(chat)
+        media.leaves(chat)
         ask(.unwatch(chat: chat))
     }
+
+    func isWatching(_ chat: UUID) -> Bool { watching[chat] != nil }
 
     /// Earlier entries, as far as that Mac has them.
     public func showMore(_ chat: UUID) {
@@ -777,9 +791,24 @@ public final class PhoneLink: Identifiable {
     }
 
     private func endLookings() {
-        let waiting = lookings.values
-        lookings = [:]
+        let waiting = lookings.values, media = mediaAsks.values
+        (lookings, mediaAsks) = ([:], [:])
         waiting.forEach { $0.resume(returning: nil) }
+        media.forEach { $0.resume(returning: nil) }
+    }
+
+    /// Nil: no answer. (That Mac may have to ask a slow website first.)
+    func media(_ one: RemoteMediaAsk, in chat: UUID) async -> RemoteMedia? {
+        guard isOn else { return nil }
+        let id = UUID().uuidString, seconds = 70 * world.second
+        return await withCheckedContinuation { continuation in
+            mediaAsks[id] = continuation
+            ask(.media(id: id, chat: chat, one))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.mediaAsks.removeValue(forKey: id)?.resume(returning: nil)
+            }
+        }
     }
 
     // MARK: Alerts

@@ -28,6 +28,13 @@ final class FakeMac: @unchecked Sendable {
         /// What it says to the next press instead of doing it.
         var refusal: String? = nil
         var chats: [UUID: RemoteChat] = [:]
+        /// By target. Of what is `here`, `data` has the bytes.
+        var media: [String: RemoteMedia] = [:]
+        var data: [String: Data] = [:]
+        /// What a press makes of one that waits.
+        var pressed: [String: RemoteMedia] = [:]
+        var partBytes = 1_000
+        var mark = "1"
         /// Nil: an Aere from before alerts.
         var offer: RemoteAlertOffer? = nil
     }
@@ -88,6 +95,13 @@ final class FakeMac: @unchecked Sendable {
                 line.send(.chat(most.map { chat.ending($0) } ?? chat))
                 kept.chatOptions[id].map { line.send(.options(RemoteOptions(agent: chat.state.agent, chat: id, options: $0))) }
             } else { line.send(.gone(chat: id)) }
+            case .media(let id, _, let ask):
+                if ask.press != nil, let new = kept.pressed[ask.target] { kept.media[ask.target] = new }
+                var one = kept.media[ask.target] ?? RemoteMedia(.missing)
+                if let part = ask.part, let all = kept.data[ask.target], one.state == .here {
+                    one.part = .init(from: part.from, total: all.count, mark: kept.mark, type: one.mediaType ?? .jpeg, data: Data(all.dropFirst(part.from).prefix(kept.partBytes)))
+                }
+                if !kept.isMute { line.send(.media(id: id, one)) }
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
             default:
                 guard let id = request.pressID else { return }
@@ -154,7 +168,7 @@ final class FakeMac: @unchecked Sendable {
                     }
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
-                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true)))
+                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }

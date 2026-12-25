@@ -29,6 +29,8 @@ public final class PhoneDemo: @unchecked Sendable {
     /// What a new chat with each agent starts with, and what the chats are on.
     private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
     private var picked: [UUID: [RemoteOption]] = [:]
+    /// The pictures of websites that the person pressed.
+    private var pressed: Set<String> = []
 
     @MainActor public static func macs() -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
@@ -138,7 +140,7 @@ public final class PhoneDemo: @unchecked Sendable {
             trip: chat(trip, RemoteWire.noProject, "A weekend in Porto", status: "ready", [
                 entry(1, "user", "Plan two days in Porto, mostly on foot, with one rainy afternoon."),
                 activity(2, "Searched the web", "Read 5 pages"),
-                entry(3, "agent", "**Saturday:** Ribeira in the morning, then over the bridge to Gaia.\n\n**Sunday:** Foz by the sea. If it rains, the Soares dos Reis museum is open until 18:00."),
+                entry(3, "agent", "**Saturday:** Ribeira in the morning, then over the bridge to Gaia.\n\n![The bridge](\(PhoneDemoPictures.bridge))\n\n**Sunday:** Foz by the sea. If it rains, the Soares dos Reis museum is open until 18:00.\n\n![The museum\u{2019}s garden](\(PhoneDemoPictures.garden))"),
             ]),
             taxes: inFolder("~/Documents/Receipts", chat(taxes, RemoteWire.noProject, "Sort the receipts folder", status: "ready", [
                 entry(1, "user", "Name the receipts in Downloads by date and shop."),
@@ -174,7 +176,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true)
+        }, takesPicks: true, showsMedia: true)
     }
 
     /// The list goes out when something in it changed.
@@ -195,6 +197,11 @@ public final class PhoneDemo: @unchecked Sendable {
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))
             sayOptions(of: id)
         case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path)))
+        case .media(let id, _, let ask):
+            if ask.press == .show { pressed.insert(ask.target) }
+            let answer = PhoneDemoPictures.answer(ask, isPressed: pressed.contains(ask.target))
+            // As long as a website takes.
+            queue.asyncAfter(deadline: .now() + (ask.press == nil ? 0 : 0.8)) { [weak self] in self?.line?.send(.media(id: id, answer)) }
         case .option(let press, let chat, let option, let value):
             var options = options(of: chat)
             if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0) }) { options[index].value = value }

@@ -41,7 +41,7 @@ nonisolated enum AgentPaneMediaFound: Equatable, Sendable {
 final class AgentPaneMediaDesk {
     /// The person pressed a picture: others of its site may show too (the object is the desk).
     static let didAllowNotification = Notification.Name("aere.agentPane.media.didAllow")
-    nonisolated static let scheme = "aere-media:"
+    private nonisolated static let scheme = AgentPaneMediaItem.keptScheme
     nonisolated static let maxPictureBytes = 24 * 1024 * 1024
     nonisolated static let maxVectorBytes = 2 * 1024 * 1024
 
@@ -176,19 +176,19 @@ final class AgentPaneMediaDesk {
     func knownSize(of item: AgentPaneMediaItem) -> NSSize? {
         if let size = sizes[item.target] { return size }
         // (Only what Aere keeps itself is opened here. Anything else goes through `find`.)
-        let size = (keptFile(item.target) ?? Self.webAddress(item.target).flatMap { keptWebPictures[Self.webName($0)] }).flatMap { AgentPanePicture.size(of: $0) }
+        let size = (keptFile(item.target) ?? item.webAddress.flatMap { keptWebPictures[Self.webName($0)] }).flatMap { AgentPanePicture.size(of: $0) }
         sizes[item.target] = size
         return size
     }
 
     /// The picture when it was drawn before and can't have changed since (what Aere keeps is never written again).
     func drawn(_ item: AgentPaneMediaItem) -> AgentPanePicture? {
-        keptFile(item.target) != nil || Self.webAddress(item.target) != nil ? pictures.object(forKey: item.target as NSString) : nil
+        keptFile(item.target) != nil || item.webAddress != nil ? pictures.object(forKey: item.target as NSString) : nil
     }
 
     func picture(of item: AgentPaneMediaItem, in file: URL, _ type: AgentMediaType) async -> AgentPanePicture? {
         var key = item.target
-        if keptFile(key) == nil, Self.webAddress(key) == nil {
+        if keptFile(key) == nil, AgentPaneMediaItem.webAddress(key) == nil {
             // (The person's file: another version of it is another picture.)
             key = await Task.detached(priority: .userInitiated) {
                 let about = try? FileManager.default.attributesOfItem(atPath: file.path)
@@ -318,7 +318,7 @@ final class AgentPaneMediaDesk {
         case .asks, .offline, .missing:
             finding[item.target] = nil
             waitsForFiles = true
-            if found == .asks, waiting.count < 500, let url = Self.webAddress(item.target) { waiting.insert(url.absoluteString) }
+            if found == .asks, waiting.count < 500, let url = item.webAddress { waiting.insert(url.absoluteString) }
         default: break
         }
         return found
@@ -335,7 +335,7 @@ final class AgentPaneMediaDesk {
 
     /// What was found but gives no picture. (One of the web is there, so its address may still show it.)
     func unshown(_ item: AgentPaneMediaItem) -> AgentPaneMediaFound {
-        tookTooLong.contains(item.target) ? .offline : Self.webAddress(item.target).map(AgentPaneMediaFound.link) ?? .missing
+        tookTooLong.contains(item.target) ? .offline : item.webAddress.map(AgentPaneMediaFound.link) ?? .missing
     }
 
     func gaveUp(on item: AgentPaneMediaItem) { tookTooLong.insert(item.target) }
@@ -345,7 +345,7 @@ final class AgentPaneMediaDesk {
 
     /// The person pressed it: it shows, and so do others of its host that wait beside it.
     func allow(_ item: AgentPaneMediaItem) {
-        if let url = Self.webAddress(item.target) {
+        if let url = item.webAddress {
             let host = url.host()?.lowercased()
             pressed.insert(url.absoluteString)
             let others = waiting.filter { URL(string: $0)?.host()?.lowercased() == host }
@@ -358,29 +358,10 @@ final class AgentPaneMediaDesk {
         NotificationCenter.default.post(name: Self.didAllowNotification, object: self)
     }
 
-    /// The kind as far as its address tells (a web address without an ending is most likely a picture).
-    nonisolated static func kind(of target: String) -> AgentMediaType.Kind {
-        if target.prefix(5).lowercased() == "data:" {
-            return AgentMediaType(mime: String(target.dropFirst(5).prefix { $0 != ";" && $0 != "," }))?.kind ?? .picture
-        }
-        let path = target.contains("://") ? URL(string: target)?.path ?? target : target
-        return AgentMediaType(fileName: path)?.kind ?? .picture
-    }
-
-    /// What the person reads for one that isn't shown.
-    nonisolated static func name(of item: AgentPaneMediaItem) -> String {
-        if !item.words.isEmpty { return item.words }
-        if item.target.hasPrefix(scheme) || item.target.prefix(5).lowercased() == "data:" { return "" }
-        let path = webAddress(item.target)?.path ?? item.target
-        return ((path.removingPercentEncoding ?? path) as NSString).lastPathComponent
-    }
-
-    /// The https address (an http one is asked for over https); nil for anything else.
-    nonisolated static func webAddress(_ target: String) -> URL? {
-        guard let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host()?.isEmpty == false else { return nil }
-        guard scheme == "http", url.port == nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        parts.scheme = "https"
-        return parts.url ?? url
+    /// macOS may ask about the file's folder before it can be shown, and only somebody at this Mac can answer. (Pressed on a phone.)
+    func needsItsMac(_ item: AgentPaneMediaItem) async -> Bool {
+        guard item.webAddress == nil, let path = Self.path(item.target, base: roots.base) else { return false }
+        return await AgentPaneMediaGate.finding.run(atMost: 10) { AgentPaneMediaPlaces.needsItsMac(path) } ?? true
     }
 
     /// The file an address names ("/…", "~/…", "file:", or one from `base`).
@@ -415,7 +396,7 @@ final class AgentPaneMediaDesk {
                 return .file(folder.appendingPathComponent(file), media.type)
             }.value
         }
-        if let url = Self.webAddress(target) { return await web(url, in: folder) }
+        if let url = AgentPaneMediaItem.webAddress(target) { return await web(url, in: folder) }
         let (base, roots) = roots
         guard let path = Self.path(target, base: base) else { return .missing }
         let isNamed = allowedFiles.contains(path) || Self.namesFile(path, in: chat?.entries ?? [])
@@ -510,7 +491,7 @@ final class AgentPaneMediaDesk {
     /// The addresses in the input's own fields for them, not those in a question that goes with them.
     static func fetched(by call: AgentChatToolCall) -> [URL] {
         fields(of: call).filter { ["url", "urls", "uri"].contains($0.key.lowercased()) }.values
-            .flatMap { ($0 as? String).map { [$0] } ?? $0 as? [String] ?? [] }.compactMap(webAddress)
+            .flatMap { ($0 as? String).map { [$0] } ?? $0 as? [String] ?? [] }.compactMap(AgentPaneMediaItem.webAddress)
     }
 
     private static func hasQuestion(_ call: AgentChatToolCall) -> Bool {
@@ -525,7 +506,7 @@ final class AgentPaneMediaDesk {
         return plain.matches(of: #/https?://[^\s"'<>()\[\]\\`]+/#.ignoresCase()).prefix(2000).compactMap { match in
             var address = match.output
             while let last = address.last, ".,;:!?*".contains(last) { address.removeLast() }
-            return webAddress(String(address))?.absoluteString
+            return AgentPaneMediaItem.webAddress(String(address))?.absoluteString
         }
     }
 
@@ -661,10 +642,23 @@ nonisolated enum AgentPaneMediaPlaces {
     static func chatFolders(_ roots: [URL], home: URL) -> [URL] {
         func real(_ url: URL) -> URL { url.standardizedFileURL.resolvingSymlinksInPath() }
         let home = real(home)
-        let own = Set(["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"].map { home.appendingPathComponent($0).path })
+        let own = Set(personsFolders.map { home.appendingPathComponent($0).path })
         return roots.filter { root in
             let root = real(root)
             return !ArtifactFiles.isInside(home, root) && root.path != "/" && !own.contains(root.path)
+        }
+    }
+
+    private static let personsFolders = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"]
+
+    /// In a folder macOS asks the person about, on another disk or only in iCloud. Nothing there is opened to find out.
+    static func needsItsMac(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        let places = personsFolders.map { home.appendingPathComponent($0, isDirectory: true) } + [URL(fileURLWithPath: "/Volumes", isDirectory: true)]
+        return Set([path, path.removingPercentEncoding ?? path]).contains { spelling in
+            let plain = URL(fileURLWithPath: spelling).standardizedFileURL
+            guard !places.contains(where: { ArtifactFiles.isInside(plain, $0) }) else { return true }
+            let file = plain.resolvingSymlinksInPath()
+            return places.contains { ArtifactFiles.isInside(file, $0) || ArtifactFiles.isInside(file, $0.resolvingSymlinksInPath()) } || isFar(file)
         }
     }
 

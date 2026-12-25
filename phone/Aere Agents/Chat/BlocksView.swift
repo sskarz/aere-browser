@@ -14,10 +14,15 @@ struct BlocksView: View {
     var isStreaming = false
     /// For what the person is asked to approve: nothing is left out, and nothing stands beside the screen.
     var showsAll = false
+    /// Where the pictures named in it come from. Nil: they stay text.
+    var media: ChatMedia?
 
     var body: some View {
+        let blocks = PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll, findsMedia: media?.isShown == true)
         VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { BlockView(block: $0.element, showsAll: showsAll) }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                if case .media(let names) = block, let media { MediaView(names: names, from: media) } else { BlockView(block: block, showsAll: showsAll) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
@@ -88,6 +93,8 @@ private struct BlockView: View {
                 .font(.subheadline)
                 .padding(.vertical, 4)
             }
+        // (`BlocksView` shows them.)
+        case .media: EmptyView()
         case .rule:
             Rectangle().fill(Color.line).frame(height: 1.5)
         }

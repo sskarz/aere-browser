@@ -3,7 +3,7 @@
 //  AerePhoneKit
 //
 //  (iPhone, 2026-12-23) An agent's answer as blocks to draw, read by the Mac app's own parser. The text is the agent's, so it is
-//  never trusted: no pictures, no HTML, and only web and mail links can be pressed.
+//  never trusted: no HTML, only web and mail links can be pressed, and what a picture named in it may load is its Mac's to say (`PhoneMedia`).
 //
 
 import AereAgentKit
@@ -26,11 +26,19 @@ public enum PhoneBlock: Equatable, Sendable {
     case code(language: String, String)
     case table(header: [String], rows: [[String]])
     case rule
+    /// Pictures, videos and sounds that stand together.
+    case media([PhoneMediaName])
 
-    /// `showsAll`: for what the person is asked to approve (`AgentPaneMarkdownParser.parse`).
-    public static func read(_ text: String, isStreaming: Bool = false, showsAll: Bool = false) -> [PhoneBlock] {
-        AgentPaneMarkdownParser.parse(text, finished: !isStreaming, showsAll: showsAll).map { block in
-            switch block {
+    /// `showsAll`: for what the person is asked to approve (`AgentPaneMarkdownParser.parse`). `findsMedia`: otherwise a picture stays the
+    /// text it is written as.
+    public static func read(_ text: String, isStreaming: Bool = false, showsAll: Bool = false, findsMedia: Bool = false) -> [PhoneBlock] {
+        let blocks = AgentPaneMarkdownParser.parse(text, finished: !isStreaming, showsAll: showsAll)
+        return (findsMedia && !showsAll ? AgentPaneMediaText.pieces(blocks) : blocks.map(AgentPaneMediaText.Piece.block)).map { piece in
+            guard case .block(let block) = piece else {
+                if case .media(let items) = piece { return .media(items.map(PhoneMediaName.init)) }
+                return .media([])
+            }
+            return switch block {
             case .heading(let level, let text): .heading(level: level, text)
             case .paragraph(let text): .paragraph(text)
             case .list(let items): .list(items.map { Item(number: $0.number, depth: $0.depth, isChecked: $0.checked, text: $0.text) })
@@ -50,6 +58,13 @@ public enum PhoneText {
     /// person is asked to allow.
     public static func visible(_ text: String) -> String {
         RemoteAskText.visible(text)
+    }
+
+    /// The names of a message's files that aren't shown themselves.
+    public static func files(of entry: RemoteEntry, showsMedia: Bool) -> [String] {
+        var names = entry.files ?? []
+        for one in showsMedia ? entry.media ?? [] : [] { if let index = names.firstIndex(of: one.words) { names.remove(at: index) } }
+        return names
     }
 
     /// One step of an agent's work, in the words that say most.
