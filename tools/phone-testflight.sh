@@ -105,8 +105,7 @@ for name in $APPS; do
   export="$OUT/$name-$BUILD"
   echo "==> $app, build $BUILD"
   rm -rf "$archive" "$export"
-  # The ad-block converter in Aere Browser stamps its version with a build plug-in, which Xcode asks about first.
-  run "$OUT/$name-archive.log" xcodebuild archive -skipPackagePluginValidation -project "phone/$app.xcodeproj" -scheme "$app" -configuration Release \
+  run "$OUT/$name-archive.log" xcodebuild archive -project "phone/$app.xcodeproj" -scheme "$app" -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$OUT/DerivedData-$name" \
     -allowProvisioningUpdates $AUTH CURRENT_PROJECT_VERSION="$BUILD"
   run "$OUT/$name-export.log" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export" \
