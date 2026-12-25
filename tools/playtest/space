@@ -203,8 +203,9 @@ setup_agents() {
   print "==> Installing the agents (or updating them)"
   guest /bin/zsh -lc '
     export HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ANALYTICS=1
-    brew update --quiet && brew install --quiet node opencode && brew install --quiet --cask claude-code codex antigravity-cli \
-      && brew upgrade --quiet node opencode && brew upgrade --quiet --cask claude-code codex antigravity-cli \
+    # The image has node@24 first on its PATH; left at its old version it breaks when node renews a library they share.
+    brew update --quiet && brew install --quiet node node@24 opencode && brew install --quiet --cask claude-code codex antigravity-cli \
+      && brew upgrade --quiet node node@24 opencode && brew upgrade --quiet --cask claude-code codex antigravity-cli \
       && npm install --global --ignore-scripts --no-audit --no-fund --loglevel=error "@agentclientprotocol/claude-agent-acp@$1"' \
     - "$adapter" || die "could not install the agents"
   guest /bin/zsh -lc 'for a in claude codex agy opencode claude-agent-acp; do
@@ -264,7 +265,8 @@ cmd_signin() {
   local a
   local -A title=(claude "Claude Code" codex Codex agy Antigravity)
   # Each prints a link and takes or shows a code, so the pages open in the owner's own browser, not in the virtual Mac.
-  local -A login=(claude "claude auth login --claudeai" codex "codex login --device-auth" agy "agy login --no-browser")
+  # Claude Code would open its page in the guest's Safari as well; BROWSER stops that.
+  local -A login=(claude "BROWSER=/usr/bin/true claude auth login --claudeai" codex "codex login --device-auth" agy "agy login --no-browser")
   [[ -t 0 && -t 1 ]] || die "signing in needs a person at a Terminal window"
   vm_exists "$VM_AGENTS" || die "no agents' virtual Mac yet; run: tools/playtest/space setup --agents"
   mine >/dev/null && die "this checkout has space $(mine); space stop first"
