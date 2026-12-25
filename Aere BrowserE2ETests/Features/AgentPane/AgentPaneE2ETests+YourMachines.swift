@@ -75,6 +75,7 @@ extension AgentPaneE2ETests {
         addTeardownBlock {
             MainActor.assumeIsolated {
                 RemoteShareGuide.shown?.view.onClose?()
+                RemotePhoneGuide.shown?.view.onClose?()
                 RemoteJoinGuide.shown?.view.onClose?()
                 RemoteMachines.shared.resetForTests()
                 RemoteHost.shared.resetForTests()

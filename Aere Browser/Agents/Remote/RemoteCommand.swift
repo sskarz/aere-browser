@@ -41,9 +41,13 @@ nonisolated enum RemoteCommand {
 
     /// Tailscale's command line tool: its own, or the app's program asked to act as one.
     static func tailscale(_ arguments: [String]) async -> Answer? {
+        var said: Answer?
         for path in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"] {
-            if let answer = await run(path, arguments, environment: ["TAILSCALE_BE_CLI": "1"]) { return answer }
+            guard let answer = await run(path, arguments, environment: ["TAILSCALE_BE_CLI": "1"]) else { continue }
+            if answer.status == 0 { return answer }
+            // One that was left from an earlier install finds nothing it could ask, and the app's own does.
+            said = said ?? answer
         }
-        return nil
+        return said
     }
 }

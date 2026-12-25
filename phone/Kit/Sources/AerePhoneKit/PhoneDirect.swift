@@ -15,15 +15,30 @@ public struct PhoneFoundMac: Codable, Equatable, Identifiable, Sendable {
     public var kind: RemoteMachineKind
     /// The short mark of its key (`RemoteDirect.sign`). Two Macs may have one name, never one sign.
     public var sign: String
+    /// Where it may be besides this network: its addresses on Tailscale, or all that its code said.
+    public var route: RemoteDirectRoute
+    /// Its Aere is from before it said whether it is on Tailscale.
+    public var isOlder = false
     public var id: String { sign }
 
-    public init(name: String, kind: RemoteMachineKind, sign: String) {
+    public init(name: String, kind: RemoteMachineKind, sign: String, route: RemoteDirectRoute = RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound), isOlder: Bool = false) {
         self.name = name
         self.kind = kind
         self.sign = sign
+        self.route = route
+        self.isOlder = isOlder
     }
 
-    init(_ nearby: RemoteNearby) { self.init(name: nearby.name, kind: RemoteMachineKind(said: nearby.kind), sign: nearby.sign) }
+    init(_ nearby: RemoteNearby) {
+        self.init(name: nearby.name, kind: RemoteMachineKind(said: nearby.kind), sign: nearby.sign, route: nearby.route, isOlder: nearby.addresses == nil)
+    }
+
+    init(_ invite: RemoteDirectInvite) {
+        self.init(name: invite.name, kind: RemoteMachineKind(said: invite.kind), sign: invite.sign, route: invite.route)
+    }
+
+    /// Why it doesn't answer, most likely.
+    func apart(hasTailscale: Bool) -> RemoteWhere.Apart { RemoteWhere.apart(there: isOlder ? nil : route.addresses, hasTailscale: hasTailscale) }
 }
 
 /// Where a Mac is looked for, and which one it has to be.

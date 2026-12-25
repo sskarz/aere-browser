@@ -222,7 +222,7 @@ public final class PhoneLink: Identifiable {
 
     /// One that was found on this network. `known`: as it is kept here already.
     init(meet found: PhoneFoundMac, known: PhoneMac?, world: PhoneWorld) {
-        let mac = PhoneMac(found, host: known?.host)
+        let mac = PhoneMac(found, known: known)
         id = known?.id ?? mac.id
         self.mac = mac
         self.world = world
@@ -584,7 +584,7 @@ public final class PhoneLink: Identifiable {
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
                 mac.kind = RemoteMachineKind(said: about.kind).rawValue
-                if let route = about.route?.cleaned { mac.direct = route }
+                if let route = about.route?.cleaned { mac.direct = route.keepingTailscale(of: mac.direct) }
             }
             mac.seen = Date()
             isFresh = true
