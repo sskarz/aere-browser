@@ -304,6 +304,8 @@ private struct ShellMarks: View {
     let plan: ShellPlan
     let out: CGFloat
     let hasTabs: Bool
+    /// What iOS gives a strip at the least.
+    private static let strip: CGFloat = 84
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
@@ -355,7 +357,8 @@ private struct ShellMarks: View {
 
     /// Below the clock.
     private func inStrip(_ edge: HorizontalEdge, _ space: GeometryProxy) -> some View {
-        let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading : safe.trailing
+        // Beside another app the half without the clock has a strip too, but only its navigation stack keeps clear of it, not the screen.
+        let safe = space.safeAreaInsets, kept = edge == .leading ? safe.leading : safe.trailing, width = max(kept, Self.strip)
         return VStack(spacing: 11) {
             Pill(acts: app.lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: app.acts, isUpright: true)
@@ -366,7 +369,7 @@ private struct ShellMarks: View {
         .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
         .padding(.bottom, 24)
         .frame(width: width, height: space.size.height + safe.top + safe.bottom)
-        .offset(x: edge == .leading ? -width : space.size.width, y: -safe.top)
+        .offset(x: edge == .leading ? -kept : space.size.width + kept - width, y: -safe.top)
         .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.lead)
     }
 }
