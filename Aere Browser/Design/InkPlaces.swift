@@ -44,7 +44,7 @@ struct InkPlaces {
                 let shift = CGVector(dx: place.shown.minX - view.frame.minX, dy: way.from)
                 run.glide(view, by: shift, to: way.to, speed: place.speed)
                 // It ends below what is in sight, maybe far: AppKit doesn't draw a view there, wherever its layer is. A picture goes for it.
-                if view.frame.minY + way.to >= host.visibleRect.maxY, !run.reduced, place.shown.intersects(host.visibleRect),
+                if way.to != 0 || view.frame.minY >= host.visibleRect.maxY, !run.reduced, place.shown.intersects(host.visibleRect),
                    let picture = InkPicture(of: view)?.ghost(view.bounds, frame: view.frame.offsetBy(dx: 0, dy: way.to)) {
                     view.alphaValue = 0
                     run.then { view.alphaValue = 1 }

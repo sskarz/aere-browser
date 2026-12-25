@@ -381,10 +381,11 @@ extension AgentPaneE2ETests {
             assertAtRest(window, "no tabs")
 
             // Another side in the middle of it: nothing of the list stays over the tabs.
-            model.isThisMacFolded = true
+            show(NSRect(x: 0, y: 0, width: 10, height: 10))
+            model.machines[0].showsAll = true
             section.apply(model, settles: true)
             // (The list's own: the switch at the top has pictures of its face while that slides.)
-            XCTAssertTrue(section.subviews.contains { $0 is InkGhostView })
+            XCTAssertTrue(section.subviews.contains { $0 is InkGhostView && $0.subviews.isEmpty }, "a picture of what goes out of sight")
             var tabs = model
             tabs.side = .tabs
             section.apply(tabs)
