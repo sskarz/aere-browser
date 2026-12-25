@@ -10,7 +10,6 @@
 import AereAgentKit
 import AerePhoneKit
 import Foundation
-import GameController
 import SwiftUI
 
 /// From the edge of what iOS leaves the app.
@@ -38,6 +37,8 @@ private struct ShellPlan: Equatable {
 struct Shell: View {
     /// How far the sidebar is out while a finger holds it, 0 to 1.
     @State private var held: CGFloat?
+    /// With a real keyboard iOS shows only a small bar, which stays.
+    @State private var hasSmallBar = false
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
@@ -96,8 +97,12 @@ struct Shell: View {
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
+                guard let frame = $0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let screen = $0.object as? UIScreen else { return }
+                hasSmallBar = screen.coordinateSpace.bounds.maxY - frame.minY < 140
+            }
             .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 1
-                && (space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line || GCKeyboard.coalesced != nil))
+                && (space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line || hasSmallBar))
             .environment(\.clockRoom, space.safeAreaInsets.top)
             .environment(\.keyboardHeight, max(0, space.safeAreaInsets.bottom - homeRoom))
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
