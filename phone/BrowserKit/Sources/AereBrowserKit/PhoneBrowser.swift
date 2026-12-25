@@ -30,6 +30,12 @@ public final class PhoneBrowser {
         self.icons = icons ?? PhoneIcons(folder: nil)
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        archiveAfter = defaults.string(forKey: Self.archiveKey).flatMap(TodayArchiveAfter.init(rawValue:)) ?? .twelveHours
+        // (The first time: what is open already gets the whole time from now.)
+        if let start = defaults.object(forKey: Self.archiveStartKey) as? Double { archiveStart = Date(timeIntervalSinceReferenceDate: start) } else {
+            archiveStart = Date()
+            defaults.set(archiveStart.timeIntervalSinceReferenceDate, forKey: Self.archiveStartKey)
+        }
         openDevices = Set(defaults.stringArray(forKey: Self.openDevicesKey) ?? [])
         // (Never an empty one instead: sync would take it for tabs the person deleted.)
         sync.sidebar = { [unowned self] in sidebar }
@@ -107,6 +113,28 @@ public final class PhoneBrowser {
     private static let openDevicesKey = "browser.openDevices"
     /// Those whose tabs are unfolded, by id.
     public var openDevices: Set<String> { didSet { defaults.set(openDevices.sorted(), forKey: Self.openDevicesKey) } }
+
+    // MARK: Old tabs (`PhoneClosed`)
+
+    private static let archiveKey = "browser.archiveAfter", archiveStartKey = "browser.archiveStart"
+    private(set) var archiveAfter: TodayArchiveAfter
+    /// Tabs used before then count from then.
+    @ObservationIgnored private(set) var archiveStart: Date
+
+    /// One of `archiveChoices`. A shorter time counts from now, as on the Mac: it never closes a pile of tabs at once.
+    public var archiveID: String {
+        get { archiveAfter.rawValue }
+        set { setArchive(TodayArchiveAfter(rawValue: newValue) ?? archiveAfter) }
+    }
+
+    func setArchive(_ choice: TodayArchiveAfter, now: Date = Date()) {
+        if choice.seconds ?? .infinity < archiveAfter.seconds ?? .infinity {
+            archiveStart = now
+            defaults.set(now.timeIntervalSinceReferenceDate, forKey: Self.archiveStartKey)
+        }
+        archiveAfter = choice
+        defaults.set(choice.rawValue, forKey: Self.archiveKey)
+    }
 
     // MARK: Search
 

@@ -240,7 +240,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     // MARK: History
 
     /// As it reads after a round through the file, so that what is shown can be deleted.
-    private static func key(_ url: URL) -> String {
+    static func key(_ url: URL) -> String {
         let text = URLDisplay.withoutCredentials(url).absoluteString
         return URL(string: text)?.absoluteString ?? text
     }

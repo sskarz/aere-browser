@@ -15,6 +15,8 @@ enum SettingsScene: Hashable {
     case sync(isOn: Bool, tabs: Bool, isBusy: Bool)
     case search(engine: String, suggests: Bool)
     case history
+    /// Tabs nobody uses go into the drawer, or stay.
+    case putAway(isOff: Bool)
     case ads(isBlocking: Bool)
     case cookies(isRejecting: Bool)
     /// The first few sites that keep something here.
@@ -24,7 +26,7 @@ enum SettingsScene: Hashable {
 
     fileprivate var length: Double {
         switch self {
-        case .sync, .history: 3.6
+        case .sync, .history, .putAway: 3.6
         case .search: 3.2
         case .ads: 3.8
         case .cookies: 4
@@ -189,6 +191,7 @@ private struct Moment: View {
             pen.sync(t, isOn: isOn, tabs: tabs, busy: now(before ? 1 : 0, isBusy ? 1 : 0), seconds: date?.timeIntervalSince(began) ?? 0, sites: sites.count)
         case let .search(engine, suggests): pen.search(t, engine: engine, suggests: suggests)
         case .history: pen.history(t, sites: sites.count)
+        case let .putAway(isOff): pen.putAway(t, isOff: isOff)
         case let .ads(isBlocking): pen.ads(t, isBlocking: isBlocking)
         case let .cookies(isRejecting): pen.cookies(t, isRejecting: isRejecting)
         case let .sites(urls): pen.sites(t, count: min(5, urls.count))
@@ -364,6 +367,31 @@ private extension SettingsPen {
                 pen.rule(29, 10, width)
             }
         }
+    }
+
+    /// Time goes by, and the tabs go into the drawer one after the other. The one that is read stays.
+    func putAway(_ t: Double, isOff: Bool) {
+        dot(57, 74, 37, .shade)
+        dot(53, 70, 37, .inkLine)
+        dot(53, 70, 34.4, .sheet)
+        for hour in 0..<12 { at(53, 70, turn: Double(hour) * 30) { $0.line("M0 -30V-27.5", .inkLine, 2) } }
+        let on = eased(span(t, 0.05, 0.8))
+        at(53, 70, turn: on * 720) { $0.line("M0 0V-22", .inkLine, 2.8) }
+        at(53, 70, turn: on * 60 - 40) { $0.line("M0 0V-15", .penRed, 3.4) }
+        dot(53, 70, 3.2, .inkLine)
+        box(216, 104, 112, 34, .shade, corner: 8, line: 0)
+        box(212, 94, 112, 14, .rule, corner: 5, line: 2.2)
+        for (index, width) in [48.0, 36, 52, 42].enumerated() {
+            let start = 0.26 + Double(index) * 0.14, gone = isOff || index == 3 ? 0 : eased(span(t, start, start + 0.16)), come = landing(t, Double(index) * 0.03, 0.06)
+            guard gone < 1 else { continue }
+            at(mix(112, 232, gone), mix(12 + Double(index) * 25, 98, gone) - sin(.pi * gone) * 26 + (1 - come) * 30, scale: mix(1, 0.8, gone), turn: gone * 14, opacity: come * 2) { pen in
+                pen.box(0, 0, 88, 20, .sheet, corner: 7)
+                pen.site(index, 4, 3, 14)
+                pen.rule(24, 8, width)
+            }
+        }
+        box(212, 100, 112, 34, .coral, corner: 8, line: 2.6)
+        box(256, 113, 24, 7, .sheet, corner: 4)
     }
 
     /// Crossed out by the red pen, and the page closes up. Without it they stay and wave.

@@ -11,42 +11,12 @@
 //  from that moment or from their last use, whichever is later (so 1 week → 12 hours archives nothing for 12 hours,
 //  then each tab 12 hours after its last use or the change). Items opened or used after the change are unaffected.
 //
+//  The choices themselves are in `TodayArchiveAfter`, which Aere Browser for iPhone uses too.
+//
 //  `--archive-threshold-seconds=N` (tests) shortens only the default choice; the other choices are their real lengths.
 //
 
 import Foundation
-
-nonisolated enum TodayArchiveAfter: String, CaseIterable, Sendable {
-    case twelveHours, oneDay, oneWeek, oneMonth, never
-
-    /// Seconds a Today item may sit unused (nil: never archived). A month is 30 days.
-    var seconds: TimeInterval? {
-        switch self {
-        case .twelveHours: 12 * 3600
-        case .oneDay: 24 * 3600
-        case .oneWeek: 7 * 24 * 3600
-        case .oneMonth: 30 * 24 * 3600
-        case .never: nil
-        }
-    }
-
-    /// The picker's label.
-    var label: String {
-        switch self {
-        case .twelveHours: "12 hours"
-        case .oneDay: "1 day"
-        case .oneWeek: "1 week"
-        case .oneMonth: "1 month"
-        case .never: "Never"
-        }
-    }
-
-    /// The Workspace's archive threshold for this choice (0 = never). The default choice uses the launch's value
-    /// (12 h, or a test's `--archive-threshold-seconds`).
-    func threshold(launchDefault: TimeInterval) -> TimeInterval {
-        self == .twelveHours ? launchDefault : (seconds ?? 0)
-    }
-}
 
 extension AereSettings {
     static let todayArchiveAfterKey = "aere.tabs.archiveTodayAfter"

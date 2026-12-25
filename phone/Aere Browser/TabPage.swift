@@ -47,6 +47,14 @@ final class TabPage: NSObject {
     /// What the page asks with a box of its own.
     private(set) var question: Question?
 
+    /// It plays, or has the camera or the microphone.
+    var isBusy: Bool {
+        get async {
+            if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+            return await web.requestMediaPlaybackState() == .playing
+        }
+    }
+
     struct Ground: Equatable {
         let color: Color
         let isDark: Bool

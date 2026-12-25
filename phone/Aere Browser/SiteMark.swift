@@ -87,5 +87,15 @@ extension BrowserModel {
         return image
     }
 
+    /// For one of iOS's own menus, which takes a picture as large as it is.
+    func menuIcon(for url: URL?) -> Image {
+        guard let icon = icon(for: url) else { return Image(systemName: "globe") }
+        let place = CGRect(x: 0, y: 0, width: 24, height: 24)
+        return Image(uiImage: UIGraphicsImageRenderer(size: place.size).image { _ in
+            UIBezierPath(roundedRect: place, cornerRadius: 5.3).addClip()
+            icon.draw(in: place)
+        }.withRenderingMode(.alwaysOriginal))
+    }
+
     func wantIcon(for url: URL?) { browser.icons.want(url, profile: sidebar.space.profile) }
 }

@@ -162,12 +162,35 @@ struct SpacesRow: View {
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
                 .accessibilityLabel("Settings and more")
             Switcher(width: max(40, width - 100))
-            Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab")
+            NewTabButton()
         }
         .padding(.horizontal, 4)
         .foregroundStyle(Color.ink)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
+}
+
+/// Held, it has the tabs that were closed or put away.
+private struct NewTabButton: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        let closed = model.sidebar.closed.prefix(8)
+        Group {
+            if closed.isEmpty { Button { model.newTab() } label: { mark } } else {
+                Menu {
+                    Section("Closed") {
+                        ForEach(closed) { tab in Button { model.reopen(tab.id) } label: { Label { Text(tab.title).lineLimit(1) } icon: { model.menuIcon(for: tab.url) } } }
+                    }
+                } label: { mark.foregroundStyle(Color.ink) } primaryAction: { model.newTab() }
+                    .menuStyle(.button)
+            }
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel("New Tab")
+    }
+
+    private var mark: some View { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48).contentShape(.rect) }
 }
 
 private struct Switcher: View {

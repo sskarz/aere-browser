@@ -12,11 +12,11 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | Screen | What |
 |---|---|
 | A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
-| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab. A swipe goes to the next Space |
+| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab (held: the tabs that were closed). A swipe goes to the next Space |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
+| Settings (`BrowserSettings`) | Sync, search engine, suggestions, when old tabs are put away, History, website data. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
 On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -27,7 +27,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
-"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, extensions, an iPad layout.
+"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -38,6 +38,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **Something lost on the phone is never a deletion on a Mac.** The sidebar and sync's records are written together, in one transaction
   (`PhoneStore.keep`). If either can't be read, both are forgotten on the disk too, and the phone joins again.
 - **Today, History and sign-ins stay on the phone.** What a Mac deletes while it is open here goes on in Today.
+- **Old tabs put themselves away** (`PhoneClosed`), by the Mac's rule and with its choices (`TodayArchiveAfter`; 12 hours, or what Settings ▸ Tabs says): tabs in Today
+  that weren't used for so long, never the one on screen, one that plays, or one that has the camera or the microphone. A shorter time counts from when it was chosen. They and the ones the person closed
+  can be had back for 30 days, by holding +. The list is a part of the sidebar's value, so a tab is always in one of the two; it isn't synced, and goes with History.
 - **What is open on the Macs is a list under Today** (`PhoneOpenTabs`, `DeviceLists`), and what is open here is one there. A press opens the page here; no list
   opens or closes a tab anywhere. Search offers up to two of them. Settings ▸ Sync ▸ Open Tabs turns it off for this phone. The rules are [sync's](sync-design.md#open-tabs-2026-12-25).
 - **The same rules as the Mac, not similar ones.** What counts as an address, which row is first, what may go to a search engine, how two

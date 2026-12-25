@@ -23,6 +23,7 @@ struct BrowserSettings: View {
             SettingsPage {
                 if !isWide { sync }
                 SearchCard()
+                TabsCard()
                 PrivacyCard()
             }
         }
@@ -52,6 +53,17 @@ private struct SearchCard: View {
             EnginePicker(engine: Binding { browser.engineID } set: { browser.engineID = $0; show.play(.search(engine: $0, suggests: browser.suggests)) })
             SettingsSwitch(.letters, "Suggestions While You Type", isOn: $browser.suggests) { .search(engine: browser.engineID, suggests: $0) }
             SettingsLink(.clock, "History", to: .history)
+        }
+    }
+}
+
+private struct TabsCard: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        @Bindable var browser = model.browser
+        SettingsCard("Tabs") {
+            SettingsMenu(.drawer, "Put Old Tabs Away", choices: PhoneBrowser.archiveChoices.map { .init(id: $0.id, name: $0.name) }, chosen: $browser.archiveID) { .putAway(isOff: $0 == PhoneBrowser.neverArchive) }
         }
     }
 }

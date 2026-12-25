@@ -124,7 +124,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac", putAwayKey = "browser.saidPutAway"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -180,6 +180,7 @@ final class BrowserModel {
     func wake() {
         endExtraTime()
         browser.wake()
+        putAwayOldTabs()
         // iOS may have ended the page while the app was away.
         page?.showAgain()
         loadWaitingPages()
@@ -188,7 +189,10 @@ final class BrowserModel {
             // As the Mac does: a push that says "something is new" doesn't always come.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
-                if !Task.isCancelled { self?.browser.wake() }
+                if !Task.isCancelled {
+                    self?.browser.wake()
+                    self?.putAwayOldTabs()
+                }
             }
         }
         lookForMacOnce()
@@ -392,6 +396,7 @@ final class BrowserModel {
     /// Only a file came: there is nothing to put back.
     func closeEmpty(_ id: UUID) {
         close(id)
+        browser.change { $0.forgetClosed([id]) }
         dismissNote()
     }
 
@@ -442,6 +447,37 @@ final class BrowserModel {
             guard let read, sidebar[read] != nil, gone.contains(where: { $0.id == read }) else { return }
             openers[read] = opener
             show(read)
+        }
+    }
+
+    /// One that was closed, or put away.
+    func reopen(_ id: UUID) {
+        browser.change { $0.reopen(id) }
+        showSelected()
+        screen = .page
+    }
+
+    /// What nobody used for as long as Settings says (`PhoneClosed`). As on the Mac, a page that plays or listens stays.
+    private func putAwayOldTabs() {
+        guard !isDemo else { return }
+        browser.change { $0.stillShown() }
+        let old = browser.unusedTabs()
+        guard !old.isEmpty else { return }
+        Task { [weak self] in
+            var ids = Set<UUID>()
+            for item in old {
+                let page = self?.pages[item.id]
+                if await page?.isBusy != true { ids.insert(item.id) }
+            }
+            guard let self else { return }
+            // (It took a moment: what was used meanwhile stays too.)
+            ids.formIntersection(browser.unusedTabs().map(\.id))
+            let gone = browser.change { $0.putAway(ids) }
+            gone.forEach { forget($0.id) }
+            guard !gone.isEmpty, note == nil, !UserDefaults.standard.bool(forKey: Self.putAwayKey) else { return }
+            // Once: from then on the person knows where they are.
+            UserDefaults.standard.set(true, forKey: Self.putAwayKey)
+            say("Old tabs are put away", detail: "Hold + to get one back")
         }
     }
 
@@ -668,6 +704,7 @@ final class BrowserModel {
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
+        browser.change { $0.forgetClosed(of: profile.id, urls) }
         // (A site the person still has a tab of keeps its icon.)
         let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
         browser.icons.forget(profile: profile.id, urls, tabs: tabs)
@@ -715,6 +752,7 @@ final class BrowserModel {
         showSelected()
         switch name {
         case "tabs", "work", "folders", "sorted": screen = .tabs
+        case "closed": screen = .tabs; clearToday()
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings
