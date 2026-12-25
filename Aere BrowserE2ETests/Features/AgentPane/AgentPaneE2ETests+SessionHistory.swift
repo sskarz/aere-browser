@@ -253,13 +253,22 @@ extension AgentPaneE2ETests {
     func testAReopenedChatNeverComesBackInBypassWithTheAgentsOwnDefault() async throws {
         try await reopensOutOfBypass(settings: .agentDefault, mode: "default")
     }
+    func testAReopenedChatNeverComesBackInBypassWhenTheModesComeLater() async throws {
+        try await reopensOutOfBypass(settings: .agentDefault, mode: "default", modesLate: true)
+    }
+    /// The chat is the first thing this agent does in Aere.
+    func testAReopenedChatNeverComesBackInBypassFromAnAgentNeverSeen() async throws {
+        try await reopensOutOfBypass(settings: .agentDefault, mode: "default", modesLate: true, forgetsAgent: true)
+    }
 
-    private func reopensOutOfBypass(settings: AgentPanePermissionDefault, mode: String) async throws {
+    private func reopensOutOfBypass(settings: AgentPanePermissionDefault, mode: String, modesLate: Bool = false,
+                                    forgetsAgent: Bool = false) async throws {
         AgentPanePermissionDefault.current = settings
         AgentPaneOptionsMemory.clear()
         let scratch = try makeScratch()
         let store = try writeHistory([], scratch: scratch)
-        try await historySetup(codex: false, ["--sessions", store, "--config", "--restores-bypass"], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--config", "--restores-bypass"] + (modesLate ? ["--modes-late"] : []),
+                               scratch: scratch)
         let first = try await startHistoryChat(codex: false)
         await historySend(first, "stream", expect: "Hello, world")
         let id = try XCTUnwrap(first.agentSessionID)
@@ -267,6 +276,7 @@ extension AgentPaneE2ETests {
         let kept = await waitUntil { AgentChatModes.mode(of: id, kind: .claude) == "bypassPermissions" }
         XCTAssertTrue(kept)
         first.close()
+        if forgetsAgent { AgentPaneOptionsMemory.clear() }
 
         let again = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
         let asks = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == mode }

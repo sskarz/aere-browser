@@ -42,7 +42,8 @@ nonisolated extension BackupFiles {
         // (And a backup that never got done. One that began since the clearing is being written.)
         for name in names where name.hasSuffix(".partial") && isBackupFolderName(String(name.dropLast(".partial".count))) {
             let url = root.appendingPathComponent(name)
-            if let modified = modificationDate(of: url), modified < clearing.date { try? FileManager.default.removeItem(at: url) }
+            let began = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
+            if let began, began < clearing.date { try? FileManager.default.removeItem(at: url) }
         }
         var isDone = true
         for name in names where isBackupFolderName(name) || name.hasPrefix(replacedPrefix) {

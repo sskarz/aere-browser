@@ -33,6 +33,9 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
     private(set) var next: Load?
     /// The main-frame load that was decided last. It counts (`load`) once it is allowed: one that is stopped changes nothing.
     private var decided = Load.byItself
+    /// It counts as a press only because of the press that led to the page it leaves. A page that goes on by itself, again and
+    /// again, gets no new minute.
+    private var isPassedOn = false
     /// The main-frame load on its way.
     private(set) var load = Load.byItself
     /// The page on screen was reached by a press, and that hasn't paid for a download yet.
@@ -48,14 +51,19 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
 
     /// Aere loads an address: the person's, unless it is the first one of a tab a press on a link opened.
     mutating func willLoadAddress() {
-        if next != .press { next = .address }
+        guard next != .press else { return }
+        next = .address
+        isPassedOn = false
     }
 
     /// The address is on the page that is open (`#part`): nothing is loaded.
     mutating func staysOnPage() { next = nil }
 
     /// A press on a link opened this tab.
-    mutating func openedByPress() { next = .press }
+    mutating func openedByPress() {
+        next = .press
+        isPassedOn = false
+    }
 
     /// The load being decided is cancelled and made again at another address (https, a cleaned address, another Mac's).
     mutating func carriesOn() { next = decided }
@@ -66,10 +74,10 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
         defer { next = nil }
         if let next {
             decided = next
-        } else if !history, pressed || isUnspent(lastPress, now) || doesArrivalPay(now) {
-            decided = .press
         } else {
-            decided = .byItself
+            let isPress = !history && (pressed || isUnspent(lastPress, now))
+            isPassedOn = !history && !isPress && doesArrivalPay(now)
+            decided = isPress || isPassedOn ? .press : .byItself
         }
     }
 
@@ -78,7 +86,7 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
 
     mutating func pageDidCommit(now: TimeInterval = uptime) {
         arrivalPays = load == .press
-        arrivedAt = now
+        if !(arrivalPays && isPassedOn) { arrivedAt = now }
         load = .byItself
         decided = .byItself
         answer = nil

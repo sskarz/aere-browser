@@ -22,8 +22,8 @@ with the ids, setting keys and accessibility values of what it draws. Lessons #1
 ## Finding the agents (`AgentDetector`)
 
 - A Finder-launched app has launchd's short PATH, so the login shell is asked for its own (5 s; the last line that isn't empty, so
-  rc-file noise does no harm). When it fails, hangs or is missing, the usual folders are searched instead; the installers' folders
-  are always searched too. Only absolute folders and regular executable files count.
+  rc-file noise does no harm). When it fails, hangs or is missing, the usual folders are searched instead; Antigravity's
+  own folders always are. Only absolute folders and regular executable files count.
 - `--version` has 3 s per program; one that hangs is found without a version. Children write to a temporary file, not a pipe.
   Colour codes, control and bidi characters are taken out of the answer.
 - Under the test host nothing real runs: without `AgentSettingsHooks.detectorEnvironment` there is no shell and no folder.

@@ -36,6 +36,16 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         XCTAssertEqual(own(&arrived, now: 1_200), .ask, "nor the press that led to the page")
     }
 
+    func testAPageThatReloadsItselfGetsNoNewMinute() {
+        var starts = page(by: .press)
+        for now in [50.0, 100.0] {
+            starts.decides(redirect: false, history: false, pressed: false, lastPress: nil, now: now)
+            starts.wasAllowed()
+            starts.pageDidCommit(now: now)
+        }
+        XCTAssertEqual(own(&starts, now: 110), .ask)
+    }
+
     func testATypedAddressThatIsAFileStarts() {
         var starts = PageDownloadStarts()
         starts.willLoadAddress()

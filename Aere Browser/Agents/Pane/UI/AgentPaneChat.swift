@@ -2478,14 +2478,14 @@ final class AgentPaneChat {
     }
 
     /// (Instant agent switch) Until the picks the chips show reached the agent (and, for an agent that listed settings
-    /// before, its first list came): at most a few seconds, then the message goes anyway.
+    /// before, its first list came; for a reopened chat also its modes): at most a few seconds, then the message goes anyway.
     private func waitForPicks() async {
         let until = Date().addingTimeInterval(5)
         let listWait = Date().addingTimeInterval(1)
         let listedBefore = !listNeverCame && !AgentPaneOptionsMemory.last(for: choice.kind).isEmpty
         while Date() < until {
             let waitingForList = listedBefore && !appliedRememberedOptions && Date() < listWait
-            guard !pendingPicks.isEmpty || waitingForList, phase == .running, !stopAskedThisTurn else { break }
+            guard !pendingPicks.isEmpty || waitingForList || modeComesLater, phase == .running, !stopAskedThisTurn else { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         // (Review) Never again for this chat: no list came (the picks can't go), or picks the agent never answered.
@@ -2494,6 +2494,7 @@ final class AgentPaneChat {
             pendingPicks = [:]
             onChange?(.options)
         } else if Date() >= until {
+            listNeverCame = modeComesLater
             pendingPicks = [:]
             onChange?(.options)
         }
@@ -3383,7 +3384,8 @@ final class AgentPaneChat {
 
     /// The first time the agent lists its settings, the person's earlier picks for this agent are applied (when the
     /// agent still offers them).
-    private func applyRememberedOptions() {
+    /// `knownMode`: the mode setting it listed in an earlier chat.
+    private func applyRememberedOptions(knownMode: AgentChatConfigOption?) {
         let modeOption = AgentPanePermissionDefault.option(in: configOptions), isFirst = !appliedRememberedOptions
         guard isFirst || (!appliedMode && modeOption != nil), let client else { return }
         appliedRememberedOptions = true
@@ -3410,8 +3412,8 @@ final class AgentPaneChat {
         }
         // The chips show the picks while they go (no flip to the agent's defaults and back).
         // One for a mode that isn't listed yet waits for it.
-        let known = Set(options.map(\.id))
-        pendingPicks = pendingPicks.filter { !isFirst && !known.contains($0.key) }.merging(wanted) { _, new in new }
+        let known = Set(options.map(\.id)), laterMode = modeOption == nil ? knownMode?.id : nil
+        pendingPicks = pendingPicks.filter { isFirst ? $0.key == laterMode : !known.contains($0.key) }.merging(wanted) { _, new in new }
         if let mode = reopenedMode(in: options), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
         // (In a mode that never asks no message goes before the other one is there.)
         if neverAsks, let modeOption, let value = pendingPicks[modeOption.id] { owedMode = value }
@@ -3438,6 +3440,12 @@ final class AgentPaneChat {
                 self.onChange?(.options)
             }
         }
+    }
+
+    /// A reopened chat whose agent listed its settings without the modes it has: no message goes in a mode nobody knows.
+    private var modeComesLater: Bool {
+        appliedRememberedOptions && !appliedMode && !listNeverCame && resume != nil && !reopenFailed
+            && AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind)) != nil
     }
 
     /// The mode a reopened chat was in, for the agent's `options`.
@@ -3703,11 +3711,12 @@ final class AgentPaneChat {
             ProjectCoordinator.permissionsChanged(self)
         case .configOptions(let list):
             configOptions = list
+            let knownMode = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))
             // (Review) The agent's own defaults come only from a fresh session's first list; later lists (a pick, a
             // reopened session) refresh what it offers but never stand for its defaults.
             AgentPaneOptionsMemory.remember(list, for: choice.kind, asDefaults: !appliedRememberedOptions && resume == nil && !isWaking
                                                 && model == choice.models.first)
-            applyRememberedOptions()
+            applyRememberedOptions(knownMode: knownMode)
             onChange?(.options)
             // (Project models) The Context tab's Models rows name models from this list.
             if projectSpaceID != nil { ProjectSpaces.changed() }
@@ -4342,6 +4351,7 @@ final class AgentPaneChat {
         }
         wakeCount += 1
         let settings = shownOptions.map { (id: $0.id, value: $0.currentValue) }  // with what was picked while it rested
+        let modeID = permissionOption?.id
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
@@ -4385,6 +4395,12 @@ final class AgentPaneChat {
                 // The chat's own picks (model, mode…) come back too; the agent may start a reopened session on its defaults.
                 // (Project models) The project's model as it is now: another one picked, or a newer one listed, meanwhile.
                 let ours = self.projectModel(in: self.configOptions)
+                // Its modes can come in a later list than the rest: the chat's own is set then, before any message goes.
+                if AgentPanePermissionDefault.option(in: self.configOptions) == nil, let mode = settings.first(where: { $0.id == modeID }) {
+                    self.appliedMode = false
+                    self.owedMode = mode.value
+                    self.pendingPicks[mode.id] = mode.value
+                }
                 for (id, saved) in settings {
                     let value = ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
                     guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
@@ -4397,7 +4413,7 @@ final class AgentPaneChat {
                     guard self.phase == .starting else { return }
                 }
                 if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
-                self.pendingPicks = [:]
+                self.pendingPicks = self.pendingPicks.filter { !self.appliedMode && $0.key == modeID }
                 self.setStartingNote(nil)
                 self.setPhase(.ready)
                 self.sendContentAfterWake()

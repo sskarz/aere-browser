@@ -32,17 +32,24 @@ enum AgentPaneOptionsMemory {
 
     /// Keeps `options` as the list `kind` last sent (nothing for an empty list). `asDefaults`: its current values are the
     /// agent's own defaults (a fresh session's first list); otherwise (a chat's picks, a reopened session) the values
-    /// kept earlier stay, so one chat's mode or model never shows as the next chat's.
+    /// kept earlier stay, so one chat's mode or model never shows as the next chat's. Such a list can leave out the modes at
+    /// first (they stay as they were), and a mode that never asks is never taken for the agent's default.
     static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true) {
         guard !options.isEmpty else { return }
         var options = options
         if !asDefaults {
-            let earlier = Dictionary(last(for: kind).map { ($0.id, $0.currentValue) }, uniquingKeysWith: { first, _ in first })
+            let before = last(for: kind), mode = AgentPanePermissionDefault.option(in: options)
+            let earlier = Dictionary(before.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { first, _ in first })
             options = options.map { option in
                 var kept = option
-                if let value = earlier[option.id], isValid(value, for: option) { kept.currentValue = value }
+                if let value = earlier[option.id], isValid(value, for: option) {
+                    kept.currentValue = value
+                } else if option.id == mode?.id, AgentPanePermissionDefault.reopened(option.currentValue, in: option) == nil {
+                    kept.currentValue = AgentPanePermissionDefault.ask.match(option) ?? option.currentValue
+                }
                 return kept
             }
+            if mode == nil, let known = AgentPanePermissionDefault.option(in: before) { options.append(known) }
         }
         let stored = options.map { option in
             Stored(id: option.id, name: option.name, category: option.category, description: option.description,

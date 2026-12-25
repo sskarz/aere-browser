@@ -195,7 +195,8 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         let new = root.appendingPathComponent(BackupFiles.timestampName(now) + ".partial", isDirectory: true)
         for (folder, date) in [(old, day(-1)), (new, day(0.001))] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: folder.path)
+            // (Written to after the clearing: what counts is when it began.)
+            try FileManager.default.setAttributes([.creationDate: date, .modificationDate: day(0.002)], ofItemAtPath: folder.path)
         }
         XCTAssertTrue(clear(.since(nil)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))

@@ -4742,7 +4742,7 @@ Details: `docs/features/m18-agent-monitor.md`. Used: #1610–#1620, #1630–#163
 
 ### M18 review round: fixes of the three reviews + adversarial QA (2026-12-11, #1645–#1705)
 
-Details: the "Review round (2026-12-11)" sections at the end of `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-bridge.md`, `m18-agent-settings.md`. Used: #1645, #1646, #1647, #1648, #1649, #1650, #1651, #1652, #1653, #1654, #1655, #1656, #1657, #1658, #1660, #1661, #1662, #1663, #1664, #1665, #1666, #1667, #1670, #1671, #1672, #1673, #1674, #1675, #1676, #1677, #1685, #1686, #1687, #1688, #1689, #1690, #1691, #1692, #1693, #1694, #1695, #1696, #1697, #1698, #1699, #1700, #1701, #1702, #1703, #1704, #1705, #1706.
+Details: the "Review round (2026-12-11)" sections at the end of `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-bridge.md`. Used: #1645, #1646, #1647, #1648, #1649, #1650, #1651, #1652, #1653, #1654, #1655, #1656, #1657, #1658, #1660, #1661, #1662, #1663, #1664, #1665, #1666, #1667, #1670, #1671, #1672, #1673, #1674, #1675, #1676, #1677, #1685, #1686, #1687, #1688, #1689, #1690, #1691, #1692, #1693, #1694, #1695, #1696, #1697, #1698, #1699, #1700, #1701, #1702, #1703, #1704, #1705, #1706.
 
 - **#1645 Cancel the call, then check before every side effect.** Cancelling the caller's task stops nothing an unstructured inner task is doing; a step that sends real events must re-check (cancelled, paused, same session) right before each one, since the user's press arrives between two awaits.
 - **#1646 A page call must end with its tab and its caller.** `callAsyncJavaScript` on a closing web view may never answer; a continuation resumed by the answer, the tab's close callback or cancellation (whichever first) keeps nothing alive and lets the driver run its steps in the caller's own task.
@@ -6695,3 +6695,30 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The row uses `refreshHoverArea`. From a year on the date is "Dec 2025".
 - **Verification:** `testAChatRowKeepsItsHoverAreaWhileTheListScrolls`, `testAChatOverAYearOldShowsItsYear`, and a real scroll through 60 chats.
 - **Lesson:** Hover in a list is only tested once the list scrolls under a still pointer.
+
+### 2440. A reopened chat could stay in a mode that never asks (2026-12-24)
+- **Area:** Agent pane, chats opened again or woken from rest
+- **Symptom:** A chat last used in "Bypass permissions" came back in it with nobody picking it, and a first message could run in it.
+- **Root Cause:** Claude Code restores the mode by itself, and its first list of settings after a reopen can leave the modes out. Aere set the chat's mode once, on the first list. The restored mode was also stored as the agent's default, so the fallback was the same mode.
+- **Files / Symbols:** `AgentPaneChat.applyRememberedOptions(knownMode:)`, `modeComesLater`, `waitForPicks`, `AgentPaneOptionsMemory.remember`.
+- **Fix / Mitigation:** The mode is set on the first list that has modes, and a message waits up to 5 s for that list. A reopened chat's list never drops the modes known before, and a mode that never asks is never stored as a default.
+- **Verification:** `testAReopenedChatNeverComesBackInBypass…` (four cases), `testAReopenedChatIsInItsModeWhenTheModesComeLater`, `testAReopenedChatsModeNeverBecomesTheAgentsDefault`.
+- **Lesson:** "The first time it lists" is not "the first time it lists this". A fallback must not be read from what the thing it guards against has just written.
+
+### 2441. An old click paid for an ad's file (2026-12-24)
+- **Area:** Downloads a page starts by itself
+- **Symptom:** A file could start without a question long after the person's last click on the page.
+- **Root Cause:** A press counted until something spent it, and a page that goes on by itself passed it to the next one without end.
+- **Files / Symbols:** `PageDownloadStarts.pressCounts`, `isPassedOn`.
+- **Fix / Mitigation:** A press counts for a minute, and a page that only passes it on keeps the old time.
+- **Verification:** `testAnOldPressPaysForNothing`, `testAPageThatReloadsItselfGetsNoNewMinute`.
+- **Lesson:** Whatever a press allows needs an end, and handing it on must not start its time again.
+
+### 2442. Clear History left what agents had visited (2026-12-24)
+- **Area:** Clear Browsing Data, Forget This Site
+- **Symptom:** Pages opened by agents stayed in history and in the backups.
+- **Root Cause:** They belong to the hidden Agent profile, and clearing took only the window's.
+- **Files / Symbols:** `Workspace.profilesToClearHistory(with:)`, `BackupCenter.clearHistory(_:of:)`.
+- **Fix / Mitigation:** Clearing covers both profiles, also in backups. Other profiles keep theirs.
+- **Verification:** `testClearingHistoryTakesThePagesAgentsVisited`.
+- **Lesson:** A hidden profile has no window to clear it from: every "clear" must name it.
