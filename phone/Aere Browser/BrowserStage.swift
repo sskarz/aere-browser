@@ -337,8 +337,8 @@ private struct StageParts: View {
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: cut == nil ? 0 : 24)
                     }
                     .frame(height: cut ?? list.height)
-                    // (With the search, also when that goes up only once the keyboard comes.)
-                    .animation(Feel.far.moving(isCalm), value: cut)
+                    // (Under the search all the way: a little ahead of its lower edge, also when that goes up only once the keyboard comes.)
+                    .animation(.easeOut(duration: 0.16), value: cut)
                 }
                 .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
