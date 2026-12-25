@@ -112,6 +112,8 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     private func picture(high: CGFloat, hasRoom: Bool) -> some View {
         SettingsPicture(isSeen: hasRoom).frame(height: high).padding(.horizontal, 18)
             .scaleEffect(hasRoom || isCalm ? 1 : 0.9, anchor: .top)
+            // (As one: or the checked paper behind it shows through.)
+            .compositingGroup()
             .opacity(hasRoom ? 1 : 0)
             .allowsHitTesting(hasRoom)
             .frame(height: hasRoom ? high + 8 : 0, alignment: .top)
