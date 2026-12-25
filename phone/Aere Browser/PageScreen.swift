@@ -371,7 +371,7 @@ private struct LoadingLine: View {
     }
 }
 
-/// The site's letter on the Space's color: what is open, and the way to the rest.
+/// The site's mark on the Space's color: what is open, and the way to the rest.
 struct TabsMark: View {
     let url: URL?
     @Environment(BrowserModel.self) private var model
@@ -379,7 +379,9 @@ struct TabsMark: View {
 
     var body: some View {
         let look = model.sidebar.space.look, isDark = look.isDark(scheme == .dark)
-        Text(PhonePageRules.letter(for: url)).font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+        SitePicture(url: url, letter: PhonePageRules.letter(for: url), size: 13, picture: 18, mayAsk: false)
+            .padding(2)
+            .background { if isDark, model.icon(for: url) != nil { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.card).environment(\.colorScheme, .light) } }
             .frame(width: 26, height: 26)
             .background { SpacePaper(look: look).clipShape(.rect(cornerRadius: 8, style: .continuous)) }
             .environment(\.colorScheme, isDark ? .dark : .light)

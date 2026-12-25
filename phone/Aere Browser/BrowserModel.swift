@@ -561,17 +561,19 @@ final class BrowserModel {
         for id in pages.keys where !known.contains(id) { forget(id) }
         openers = openers.filter { known.contains($0.key) }
         browser.store.forgetPlaces(but: known)
+        browser.icons.forget(but: Set(sidebar.profiles.map(\.id)))
         showSelected()
         if sidebar.selected == nil, screen == .page { screen = .tabs }
     }
 
     /// Everything sites kept on this phone for the Space's profile: cookies, sign-ins, caches.
     func clearWebsiteData() async {
-        let website = sidebar.profile(sidebar.space.profile)?.website
+        let profile = sidebar.space.profile, website = sidebar.profile(profile)?.website
         guard let website else { return }
         let shown = pages.values.filter { $0.website == website }
         dismissNote()
         await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        browser.icons.forget(profile: profile)
         forgetPlaces(of: website)
         shown.forEach { $0.reloadByItself() }
     }
@@ -582,6 +584,9 @@ final class BrowserModel {
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
+        // (A site the person still has a tab of keeps its icon.)
+        let hosts = Set(sidebar.items.flatMap { [$0.url?.host(), $0.address?.host()] })
+        browser.icons.forget(profile: profile.id, urls?.filter { !hosts.contains($0.host()) })
         forgetPlaces(of: profile.website)
     }
 
