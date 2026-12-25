@@ -299,12 +299,15 @@ final class SearchSuggestionsE2ETests: AereE2ETestCase {
         for index in 0..<6 { _ = try await openTabAndWait(fixtureURL(index.isMultiple(of: 2) ? "/ss/notes" : "/page-a")) }
         let text = "webkit layout engine"
 
-        func measure() async throws -> [Double] {
+        // Per key: the time that passed, and how long this thread really worked (a busy Mac adds only to the first).
+        func measure() async throws -> (passed: [Double], worked: [Double]) {
             let panel = try openBar(in: browser)
-            var times: [Double] = []
+            var times: [Double] = [], work: [Double] = []
             for (index, character) in text.enumerated() {
                 let start = ContinuousClock.now
+                let workStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
                 driver.typeKeys(String(character), in: panel)
+                work.append(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - workStart) / 1e6)
                 let elapsed = ContinuousClock.now - start
                 times.append(Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000)
                 // Every fourth key waits past the debounce, so requests start and are cancelled mid-typing.
@@ -312,20 +315,20 @@ final class SearchSuggestionsE2ETests: AereE2ETestCase {
             }
             closeBar(panel)
             try await Task.sleep(for: .milliseconds(200))
-            return times
+            return (times, work)
         }
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
 
         _ = try await measure()  // warm up
-        let off = try await measure()
+        let off = try await measure().passed
         AereSettings.shared.setSearchSuggestionsEnabled(true)
-        let on = try await measure()
-        let onAgain = try await measure()
+        let (on, work) = try await measure()
         XCTAssertGreaterThan(browser.commandBar.webSuggestions.requestsStarted, 0, "Suggestions were on")
-        print(String(format: "SUGGEST-METRIC typing ms per key: off median %.2f max %.2f | on (1 s server) median %.2f max %.2f",
-                     median(off), off.max() ?? 0, median(on), on.max() ?? 0))
+        print(String(format: "SUGGEST-METRIC typing ms per key: off median %.2f max %.2f | on (1 s server) median %.2f max %.2f, work max %.2f",
+                     median(off), off.max() ?? 0, median(on), on.max() ?? 0, work.max() ?? 0))
         XCTAssertLessThan(median(on), median(off) + 3, "No measurable cost per key")
-        // A key that waits for the network waits both times; a busy Mac holds up another one each time.
-        XCTAssertLessThan(zip(on, onAgain).map(min).max() ?? 0, 100, "No key waits for the network \(on) \(onAgain)")
+        // The server answers after 1 s, so a key that waited for it would take 800 ms or more; a busy Mac holds one up 200.
+        XCTAssertLessThan(on.max() ?? 0, 500, "No key waits for the network \(on)")
+        XCTAssertLessThan(work.max() ?? 0, 100, "No key is much work \(work)")
     }
 }
