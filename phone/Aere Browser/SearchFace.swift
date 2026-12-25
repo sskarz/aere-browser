@@ -112,7 +112,7 @@ private struct RowView: View {
 
     // (What tells suggestions apart is often their end.)
     private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion ? 2 : 1) }
-    @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 2 : 1).truncationMode(row.kind == .tab ? .tail : .head) } }
+    @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 2 : 1).truncationMode(row.kind == .tab || row.kind == .elsewhere ? .tail : .head) } }
 
     var body: some View {
         Button(action: action) {
@@ -121,7 +121,7 @@ private struct RowView: View {
                     switch row.kind {
                     case .search, .suggestion: PenMark(.search, side: 20).soft()
                     case .history: PenMark(.clock, side: 20).soft()
-                    case .address, .site, .tab: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab)
+                    case .address, .site, .tab, .elsewhere: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab || row.kind == .elsewhere)
                     }
                 }
                 .frame(width: side)

@@ -25,6 +25,7 @@ struct SyncSection: View {
                 }
                 .accessibilityElement(children: .combine)
                 if sync.needsNewerAere { Text("Some things in iCloud need a newer Aere. Update this app to see them.") }
+                Toggle("Open Tabs", isOn: Binding { sync.sharesTabs } set: { sync.setSharesTabs($0) })
                 Button("Turn Off on This iPhone", role: .destructive) { isTurningOff = true }.disabled(isLeaving)
                     .background {
                         Color.clear.alert("Turn sync off on this iPhone?", isPresented: $isTurningOff) {

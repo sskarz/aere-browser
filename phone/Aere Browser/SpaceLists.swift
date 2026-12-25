@@ -3,7 +3,7 @@
 //  Aere Browser (iPhone)
 //
 //  The Mac's sidebar, below the page or beside it on an open iPhone Duo: what is pinned and Today, one list for each Space. The essential
-//  tabs are in the tray (`Tray`), the Spaces in the bar (`SpacesRow`).
+//  tabs are in the tray (`Tray`), the Spaces in the bar (`SpacesRow`), what the other devices have open in `DeviceLists`.
 //
 
 import AereBrowserKit
@@ -48,6 +48,7 @@ private struct SpaceList: View {
 
     var body: some View {
         let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
+        let devices = model.browser.devices(in: space.id)
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -60,6 +61,9 @@ private struct SpaceList: View {
                         TodayHeading(space: space.id).rises(pinned.count + 1)
                         TodayList(items: today, space: space.id, start: pinned.count + 2)
                     }
+                    if !devices.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, 10).transition(.opacity)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
@@ -68,6 +72,8 @@ private struct SpaceList: View {
                 .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
                 .animation(Feel.panel.moving(isCalm), value: space.selected)
                 .animation(Feel.panel.moving(isCalm), value: notes)
+                .animation(Feel.panel.moving(isCalm), value: devices)
+                .animation(Feel.panel.moving(isCalm), value: model.browser.openDevices)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.measured($0, of: space.id) }
             }
             .scrollIndicators(.hidden)
