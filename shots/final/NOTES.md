@@ -35,3 +35,16 @@ BrowserKit: `swift test`, 128 of 128.
 ## Not tried
 
 A tab whose guess found no icon getting one when its page opens (no real site did this). Half open, large text, no network, right-to-left, a real Duo.
+
+## Again on 33be5cfb, after the merge with main (#326)
+
+Both iPhone apps build. BrowserKit `swift test` 129 of 129. Mac app `tools/unit.sh --quick` 1118 of 1118.
+`g-*`, closed Duo, upright. First runs: the clean build. `g-del*`: the same code plus the uncommitted remote control, used only to make the Favorite, open pages and switch screens; the entries
+were deleted by hand in History.
+
+| Pictures | What they show |
+| --- | --- |
+| `g-br-first-closed-up`, `g-ag-first-closed-up` | The name on one line, the cursor right behind it, nothing covered |
+| `g-ag-wait-1`, `-2` | "Open Aere on your Mac", which waits for the Mac: the cursor is off, then on |
+| `g-del-*` | www.youtube.com Favorite, opened (it goes on to m.youtube.com), one m.youtube.com entry deleted: the tile keeps its icon |
+| `g-del2-*` | The Favorite never opened, m.youtube.com visited in a tab that was closed, one of its two entries deleted: the tile keeps its icon, also after a restart. The Wikipedia entry, with no tab left, was deleted too, and its icon file went |
