@@ -73,6 +73,9 @@ enum PageLook {
         /// A back / forward navigation: the page may come from the history cache with the script state it had when it
         /// was left, so the current answer is sent to it once it commits.
         var reconcileOnCommit = false
+        /// Adaptive Dark Mode was switched while the tab had pages: those in its history cache still have the look they
+        /// were left in.
+        var switchedAdaptive = false
         var originalBackground: NSColor?
         weak var coveredWeb: WKWebView?
         /// The page's own frames, which said hello (a script can't reach a frame of another site by itself).
@@ -154,6 +157,11 @@ enum PageLook {
         guard state.reconcileOnCommit else { return }
         state.reconcileOnCommit = false
         tab.callInAereWorld(PageLookScript.source(on: state.bake, makesDark: !hasAdaptiveDarkMode))
+        // WebKit draws a cached page again only when the switch changes while it is on screen.
+        guard hasAdaptiveDarkMode, state.switchedAdaptive, let web = tab.webView else { return }
+        let preferences = web.configuration.preferences, on = wanted(tab, url: web.url) == .dark
+        set(adaptiveDarkMode, !on, in: preferences)
+        set(adaptiveDarkMode, on, in: preferences)
     }
 
     /// A frame has loaded (or came back with its page from the history); `on`: whether its script is.
@@ -207,7 +215,9 @@ enum PageLook {
         // Only an answer needs an appearance of its own: the others have Aere's already, and follow it.
         web.appearance = answer(tab, url: url)?.appearance
         set(colorFilter, look != nil, in: web.configuration.preferences)
-        set(adaptiveDarkMode, look == .dark && hasAdaptiveDarkMode, in: web.configuration.preferences)
+        let adaptive = look == .dark && hasAdaptiveDarkMode
+        if web.url != nil, WebKitTabEngine.isFeatureOn(adaptiveDarkMode, in: web.configuration.preferences) == !adaptive { state.switchedAdaptive = true }
+        set(adaptiveDarkMode, adaptive, in: web.configuration.preferences)
     }
 
     private static func set(_ feature: NSObject?, _ on: Bool, in preferences: WKPreferences) {

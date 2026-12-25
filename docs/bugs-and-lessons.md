@@ -6695,3 +6695,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The row uses `refreshHoverArea`. From a year on the date is "Dec 2025".
 - **Verification:** `testAChatRowKeepsItsHoverAreaWhileTheListScrolls`, `testAChatOverAYearOldShowsItsYear`, and a real scroll through 60 chats.
 - **Lesson:** Hover in a list is only tested once the list scrolls under a still pointer.
+
+### 2428. Back to a dark site showed it white (2026-12-24)
+- **Area:** Light and dark pages, back and forward
+- **Symptom:** With Aere in Light, one site was set to dark. After a visit to another site, Back showed it white. The other way round, a page left dark could come back dark in Light.
+- **Root Cause:** WebKit keeps a page in its history cache as it was last drawn. Adaptive Dark Mode is a switch of the web view: turned off for the next site and on again for the way back, it changes while the page isn't there, and the page isn't drawn again for it.
+- **Files / Symbols:** `PageLook.didCommit`, `PageLook.State.switchedAdaptive`.
+- **Fix / Mitigation:** When a back or forward page commits in a tab whose switch has changed since it had a page, the switch goes to and fro once more. Other tabs are left alone, so they can't flash.
+- **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
+- **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).

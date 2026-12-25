@@ -242,7 +242,8 @@ nonisolated enum PageLookScript {
       };
       /// Words laid over a picture beside them (a caption, a page's first screen).
       const overPicture = (el, style) => {
-        if (style.position === 'static' || !el.parentElement) { return false; }
+        // A flex item can have a layer of its own (a z-index) without being positioned.
+        if ((style.position === 'static' && style.zIndex === 'auto') || !el.parentElement) { return false; }
         let box = null;
         for (const other of [...el.parentElement.children].slice(0, 8)) {
           const picture = other === el ? null : pictureIn(other);

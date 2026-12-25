@@ -39,16 +39,18 @@ Changes are live, without a reload. That includes macOS changing its look while 
 | A bundled extension (Dark Reader, MIT) | It rewrites every style sheet in script: about a third slower in Speedometer in one published Chrome test. Its light mode doesn't turn dark sites light |
 | `filter: invert()` on the root (Aere before) | A second picture of the whole page, poorer text, `position: fixed` breaks, frames stayed light |
 
-## Two traps
+## Three traps
 
 - A tab that a page opens gets its opener's configuration with the very same `WKPreferences`, so it gets a copy (`separatePreferences`).
 - Until schema v33 `force_dark` 0 meant "not forced". v34 clears those answers, or they would now force light.
+- WebKit brings a page back from its history cache as it was last drawn, also when Adaptive Dark Mode was switched meanwhile. In a tab where it was, a back or forward commit switches it to and fro (`didCommit`, lesson 2428).
 
 ## Known limits
 
 - A page that says `color-scheme: light only` comes out mixed under Adaptive Dark Mode: its ground stays white, controls and frames turn.
 - Aere's script leaves some things alone on purpose: pages with a picture as their background, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
 - Pages drawn on a canvas (documents, maps) keep their colours. A wide canvas that takes no clicks is decoration (YouTube's ambient light) and is turned with the page.
+- An icon in a see-through header over a picture elsewhere on the page turns with the page and can vanish on the picture.
 - Export as PDF shows what is on screen.
 
 ## Tests
