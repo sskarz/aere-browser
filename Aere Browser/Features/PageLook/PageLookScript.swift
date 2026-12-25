@@ -242,6 +242,7 @@ nonisolated enum PageLookScript {
         }
       };
       const judge = (el, style, color, kept, ink) => {
+        if (isMask(el, style)) { return null; }
         if (!kept && style.backgroundImage.includes('url(') && el.childElementCount === 0 && !el.textContent.trim()) {
           if (isBackdrop(el, style)) { return 'faint'; }
           if (isIcon(el, style)) { return 'halo'; }
@@ -249,6 +250,8 @@ nonisolated enum PageLookScript {
         const keep = keeps(el, style, color, kept, ink);
         return keep === kept ? null : keep ? 'keep' : 'turn';
       };
+      /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
+      const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && el.childElementCount === 0 && !el.textContent.trim();
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
@@ -537,20 +540,23 @@ nonisolated enum PageLookScript {
       /// It makes words bright enough only on a ground painted inside body. A strong blue link right on the page's own
       /// ground stays hard to read (#22e: 2.5 to 1), while a darker blue is turned into a lighter one (#00a: 4.7 to 1). So
       /// such a link is written in that. "check" lets its own colour be read, without a fade.
-      const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}}';
+      const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}' +
+        '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}}';
       const help = (why) => {
         if (declares() || pageFits()) { clear(); mode = 'native'; return; }
         if (mode !== 'lifted') { mode = 'lifted'; sheet = make(LIFT); } else if (why < 2 || !isTime(why)) { return; }
         queue.add(document.body);
         plan();
       };
+      /// Links, and what can be an icon cut out by a mask: WebKit takes its ink for a ground that is dark already.
+      const HELPED = 'a[href],span:empty,i:empty,div:empty';
       const links = new Set();
       const lift = (until) => {
         wear(document, sheet);
         for (const el of queue) {
           if (!el.isConnected) { continue; }
-          if (el.matches('a[href]')) { links.add(el); }
-          for (const link of el.querySelectorAll('a[href]')) { links.add(link); }
+          if (el.matches(HELPED)) { links.add(el); }
+          for (const link of el.querySelectorAll(HELPED)) { links.add(link); }
         }
         queue.clear();
         const known = new Map();
@@ -563,10 +569,22 @@ nonisolated enum PageLookScript {
             if (el.isConnected && !(el.getAttribute(MARK) === 'ink' && el.matches(':hover'))) { some.push(el); }
           }
           for (const el of some) { if (el.getAttribute(MARK) === 'ink') { el.setAttribute(MARK, 'check'); } }
-          for (const el of some) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+          for (const el of some) { mark(el, el.localName !== 'a' ? (isDarkIcon(el) ? 'invert' : null) : isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
           writeMarks();
         } while (links.size && performance.now() < until);
         if (links.size) { plan(); }
+      };
+      /// A dark icon on a ground that WebKit turns dark (not on a dark or a strongly coloured one).
+      const isDarkIcon = (el) => {
+        const style = getComputedStyle(el);
+        if (!isMask(el, style)) { return false; }
+        const c = parse(style.backgroundColor);
+        if (!c || c.a < 0.3 || lightness(c) > 0.45 || chroma(c) > 0.35 || (style.filter !== 'none' && markOf(el) !== 'invert')) { return false; }
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          const g = ground(getComputedStyle(up));
+          if (g) { return lightness(g) > 0.62 && chroma(g) < 0.35; }
+        }
+        return true;
       };
       const isWeakLink = (el) => {
         const style = getComputedStyle(el), c = parse(style.color);

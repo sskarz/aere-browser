@@ -252,7 +252,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
             .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>body{margin:0;background:#fff;color:#222}
             p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none;transition:color .2s}.active{background:#1a56db;color:#fff}</style></head>
-            <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p></body></html>
+            <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p>
+            <span id="icon" style="display:block;width:40px;height:40px;background:#404244;mask-image:linear-gradient(#000,#000)"></span></body></html>
             """)
         }
         let url = fixtureURL("/sm/links"), tab = try await openTabAndWait(url)
@@ -265,9 +266,11 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertTrue(readable, "The blue is light enough on the dark ground")
         let ids = "[...document.querySelectorAll('[data-aere-look]')].map((e) => e.id).join()"
         let marks = try await js(ids, in: tab) as? String
-        XCTAssertEqual(marks, "link,tab", "Only the blue ones")
+        XCTAssertEqual(marks, "link,tab,icon", "Only the blue ones, and the icon")
+        let icon = try await pixel(of: "#icon", in: tab)
+        XCTAssertGreaterThan(luminance(icon), 0.6, "A dark icon cut out by a mask is light on the dark ground (\(icon))")
         _ = try await js("document.getElementById('tab').className = 'active'; 0", in: tab)
-        let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link" }
+        let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
         XCTAssertTrue(left, "A tab that is selected keeps the page's own white on blue")
         try forceDark(false, for: url, profile: tab.profile)
         let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }

@@ -22,7 +22,7 @@ Changes are live, without a reload. That includes macOS changing its look while 
 
 **Adaptive Dark Mode** is the engine behind [Safari 27.3's setting](https://webkit.org/blog/18541/introducing-adaptive-dark-mode/) of that name. Aere switches it on per web view through `_features`, key `AXCustomColorModeEnabled`. It only darkens. It also darkens in a light window, so Aere switches it off whenever dark isn't wanted.
 
-It makes words bright enough only on a ground painted by a block inside `body`. Measured on macOS 27.3: a `#22e` link right on the page's own ground comes out as `#4040f3` on `#1f1f1f`, 2.5 to 1; in a block with a ground, 4.5 to 1. Only strong blues are that dark. A darker blue is turned into a lighter one (`#00a`: 4.7 to 1), so the script writes such links in `#00a` (`help` and `lift`, mode "lifted"), and looks again when a class or a style sheet changes. Visited links keep their violet, and under the pointer a link has the page's own colour. What didn't work: a nearly clear ground (WebKit counts it from 20 percent on), `background-clip: text`, `-apple-color-filter`. A full ground on the link works too, but covers what is behind it (the line above, a tab's moving pill).
+It makes words bright enough only on a ground painted by a block inside `body`. Measured on macOS 27.3: a `#22e` link right on the page's own ground comes out as `#4040f3` on `#1f1f1f`, 2.5 to 1; in a block with a ground, 4.5 to 1. Only strong blues are that dark. A darker blue is turned into a lighter one (`#00a`: 4.7 to 1), so the script writes such links in `#00a` (`help` and `lift`, mode "lifted"), and looks again when a class or a style sheet changes. Visited links keep their violet, and under the pointer a link has the page's own colour. The other thing it helps with is dark icons cut out of a block by a CSS mask (Wikipedia): WebKit takes their ink for a ground that is dark already (`isDarkIcon`). What didn't work: a nearly clear ground (WebKit counts it from 20 percent on), `background-clip: text`, `-apple-color-filter`. A full ground on the link works too, but covers what is behind it (the line above, a tab's moving pill).
 
 **Aere's script** uses WebKit's own colour filter (`-apple-color-filter: apple-invert-lightness()`, from Mail's dark mode; `_features` key `ColorFilterEnabled`). It is inherited and applied to each colour as WebKit draws it: lightness turns over, hues stay, pictures aren't touched, and the page can't see it in its styles.
 
@@ -54,7 +54,7 @@ It makes words bright enough only on a ground painted by a block inside `body`. 
 
 ## Known limits
 
-- A page that says `color-scheme: light only` comes out mixed under Adaptive Dark Mode: its ground stays white, controls and frames turn.
+- A page that says `color-scheme: only light` (apple.com) stays light in Dark: its makers asked for that. Its controls and frames can turn all the same.
 - Aere's script leaves some things alone on purpose: pages whose background is only a picture, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
 - A block that holds a whole page and has a picture of its own (Discord's home page) stays as made, with everything in it.
 - Violet links right on the page's ground stay a bit dark under Adaptive Dark Mode: only blues are helped.
