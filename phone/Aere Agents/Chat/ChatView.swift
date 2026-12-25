@@ -65,16 +65,12 @@ struct ChatView: View {
                         } else if outgoing.isEmpty {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
-                        if let chat, entries.isEmpty, let earlier = link.earlier(of: chat) { FromEarlier(agent: earlier.agentName, text: "", link: link, chat: chat) }
+                        if entries.isEmpty, let chat { from(chat) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
-                    // On a wide screen lines stay as long as they are good to read.
-                    .frame(maxWidth: 700)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
+                    .modifier(OnThePage())
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
@@ -119,10 +115,19 @@ struct ChatView: View {
             // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page. (A chat that was asleep comes
             // without them first, and stayed at its top.)
             .id(entries.isEmpty)
+            .opacity(next == nil ? 1 : 0)
+            // As the next page begins, until it takes this one's place.
+            if let next {
+                VStack(alignment: .leading, spacing: 15) {
+                    from(next)
+                    ForEach(link.outgoing(project: project, chat: next)) { OutgoingView(link: link, message: $0) }
+                }
+                .modifier(OnThePage())
+                .frame(maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
+            }
         }
-        .modifier(ComesLate(waits: chat.map { link.earlier(of: $0) != nil } == true))
-        .opacity(app.goingOn != nil && app.goingOn?.chat == chat ? 0 : 1)
-        .animation(.fade, value: app.goingOn?.chat)
+        .animation(.fade, value: next)
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -136,6 +141,13 @@ struct ChatView: View {
         .onPaper()
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
+    }
+
+    /// The chat that goes on from this one and is about to be here.
+    private var next: UUID? { app.goingOn.flatMap { $0.chat == chat ? $0.next : nil } }
+
+    @ViewBuilder private func from(_ chat: UUID) -> some View {
+        if let earlier = link.earlier(of: chat) { FromEarlier(agent: earlier.agentName, text: "", link: link, chat: chat) }
     }
 
     private var jump: some View {
@@ -169,6 +181,13 @@ struct ChatView: View {
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
             WorkingLine(text: shown.state.line.isEmpty ? "Working" : shown.state.line).font(.subheadline).soft()
         }
+    }
+}
+
+private struct OnThePage: ViewModifier {
+    func body(content: Content) -> some View {
+        // On a wide screen lines stay as long as they are good to read.
+        content.frame(maxWidth: 700).frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 8)
     }
 }
 

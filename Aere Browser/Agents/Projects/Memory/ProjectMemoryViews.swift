@@ -246,6 +246,15 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     }
     override var staysForClickBeside: Bool { leaveForm() }
 
+    /// ⌘Return saves, also from the text, where Return is a new line.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        guard isReturn, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command, window?.isKeyWindow == true,
+              (superview as? OverlayView)?.isOutgoing != true else { return super.performKeyEquivalent(with: event) }
+        saveClicked()
+        return true
+    }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     var result: Result {
