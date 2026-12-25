@@ -45,7 +45,7 @@ nonisolated enum PageLookScript {
       const MARK = 'data-aere-look';
       const prefersDark = matchMedia('(prefers-color-scheme: dark)');
       const TURN = { dark: 'apple-invert-lightness() contrast(1.25)', light: 'apple-invert-lightness() contrast(1.1)' };
-      const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fffa)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000a)' };
+      const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)' };
       const SLICE = 6;
       let target = 'off', mode = 'off', sheet = null, markSheet = null, watcher = null, watched = '', frame = 0, rescan = false;
       let shadows = new Set(), roomFor = 200;
@@ -227,15 +227,30 @@ nonisolated enum PageLookScript {
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them.
         return kept || hasPhoto(style) || (color !== ink && inkState(color)) || overPicture(el, style);
       };
-      /// A caption laid over a picture beside it.
+      /// The first picture in an element; looked up once (`undefined`: not yet).
+      const pictures = new WeakMap();
+      const pictureIn = (el) => {
+        let picture = pictures.get(el);
+        if (picture === undefined || (picture && !picture.isConnected)) {
+          picture = /^(IMG|VIDEO|CANVAS)$/.test(el.tagName) ? el : el.querySelector('img,video,canvas');
+          pictures.set(el, picture);
+        }
+        return picture;
+      };
+      /// Words laid over a picture beside them (a caption, a page's first screen).
       const overPicture = (el, style) => {
-        if (style.position !== 'absolute' || !el.parentElement) { return false; }
-        const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
-        return [...el.parentElement.children].slice(0, 8).some((other) => {
-          const picture = other === el ? null : /^(IMG|VIDEO|CANVAS)$/.test(other.tagName) ? other : other.querySelector('img,video,canvas');
-          const r = picture && picture.getBoundingClientRect();
-          return r && r.width > 80 && r.height > 60 && r.left <= x && r.right >= x && r.top <= y && r.bottom >= y;
-        });
+        if (style.position === 'static' || !el.parentElement) { return false; }
+        let box = null;
+        for (const other of [...el.parentElement.children].slice(0, 8)) {
+          const picture = other === el ? null : pictureIn(other);
+          if (!picture) { continue; }
+          const r = picture.getBoundingClientRect();
+          if (r.width <= 80 || r.height <= 60) { continue; }
+          box = box || el.getBoundingClientRect();
+          const x = box.x + box.width / 2, y = box.y + box.height / 2;
+          if (r.left <= x && r.right >= x && r.top <= y && r.bottom >= y) { return true; }
+        }
+        return false;
       };
       const hasPhoto = (style) => {
         const image = style.backgroundImage;
