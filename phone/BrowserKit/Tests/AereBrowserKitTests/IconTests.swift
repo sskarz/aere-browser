@@ -47,12 +47,35 @@ private actor Site {
         #expect(await site.asked.count == 1)
     }
 
+    @Test func aPhonesOwnAddressIsTheSameSite() async {
+        let site = Site(html: "<link rel=icon sizes=144x144 href=/144.png>", at: "https://m.video.com/"), icons = store(site)
+        icons.want(url("https://www.video.com/"), profile: me)
+        #expect(await eventually { icons.icon(for: url("https://video.com/watch"), profile: me) != nil })
+        #expect(await site.asked == ["https://m.video.com/144.png"])
+        #expect(icons.icon(for: url("https://m.video.com/"), profile: me) != nil)
+        // These are other sites.
+        #expect(["https://music.video.com/", "https://www.video.com:8443/"].allSatisfy { icons.icon(for: url($0), profile: me) == nil })
+        icons.said(nil, page: url("https://m.co.uk/"), profile: me)
+        #expect(await eventually { icons.icon(for: url("https://m.co.uk/"), profile: me) != nil })
+        #expect(icons.icon(for: url("https://co.uk/"), profile: me) == nil)
+    }
+
+    @Test func aSmallIconIsOnlyTheLastResort() {
+        func icons(_ sizes: String, _ rel: String = "icon", _ file: String = "i.png") -> [String] {
+            PhoneIcons.icons([DeclaredIcon(href: "https://a.com/\(file)", rel: rel, sizes: sizes, type: "")], origin: "https://a.com").map(\.path)
+        }
+        #expect(icons("32x32") == ["/apple-touch-icon.png", "/i.png", "/favicon.ico"])
+        #expect(icons("", "icon", "i.svg") == ["/apple-touch-icon.png", "/favicon.ico"])
+        #expect(icons("96x96") == ["/i.png", "/favicon.ico"])
+        #expect(icons("", "apple-touch-icon") == ["/i.png", "/favicon.ico"])
+    }
+
     @Test func aSignInPageElsewhereDoesntLendItsIcon() async {
         let site = Site(html: "<link rel=icon href=/login.png>", at: "https://accounts.mail.com/")
         let icons = store(site)
         icons.want(url("https://inbox.mail.com/"), profile: me)
         #expect(await eventually { icons.icon(for: url("https://inbox.mail.com/"), profile: me) != nil })
-        #expect(await site.asked == ["https://inbox.mail.com/favicon.ico"])
+        #expect(await site.asked == ["https://inbox.mail.com/apple-touch-icon.png"])
     }
 
     @Test func theOpenPageKnowsBetterThanAGuess() async {
@@ -65,7 +88,7 @@ private actor Site {
         // Said by the page, it stays for a week.
         icons.said([["href": "https://cdn.a.com/new.png", "rel": "icon", "sizes": "64x64"]], page: page, profile: me)
         try? await Task.sleep(for: .milliseconds(50))
-        #expect(await site.asked == ["https://a.com/favicon.ico", "https://cdn.a.com/i.png"])
+        #expect(await site.asked == ["https://a.com/apple-touch-icon.png", "https://cdn.a.com/i.png"])
     }
 
     @Test func aFailureKeepsTheIconAndIsntRepeatedAtOnce() async {

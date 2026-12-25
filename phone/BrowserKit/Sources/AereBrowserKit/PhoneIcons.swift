@@ -32,7 +32,8 @@ public final class PhoneIcons {
 
     private nonisolated struct Key: Hashable {
         let profile: UUID
-        let origin: String
+        /// The same with and without "www." or "m.": a phone is often sent from one to the other.
+        let site: String
     }
 
     /// The page that is open and a guess about it don't stand in each other's way.
@@ -62,7 +63,7 @@ public final class PhoneIcons {
     /// What is on its way, by its number: an answer that isn't waited for any more is dropped.
     @ObservationIgnored private var busy: [Key: (number: Int, isGuess: Bool)] = [:]
     @ObservationIgnored private var lastNumber = 0
-    @ObservationIgnored private var waiting: [(key: Key, page: URL, number: Int)] = []
+    @ObservationIgnored private var waiting: [(key: Key, origin: String, number: Int)] = []
     @ObservationIgnored private var guessing = 0
     /// Not asked again before then.
     @ObservationIgnored private var rests: [Asked: Date] = [:]
@@ -87,17 +88,17 @@ public final class PhoneIcons {
 
     /// The person has a tab there. Nothing happens when its icon is known.
     public func want(_ url: URL?, profile: UUID, now: Date = Date()) {
-        guard let url, let key = Self.key(url, profile), let start = URL(string: key.origin + "/"), Self.isPublic(url), mayAsk(key, isGuess: true, now) else { return }
+        guard let url, let key = Self.key(url, profile), let origin = Self.origin(url), Self.isPublic(url), mayAsk(key, isGuess: true, now) else { return }
         if let entry = entry(key), now.timeIntervalSince(entry.date) < Self.staysNew + Self.staysGuessed { return }
-        waiting.append((key, start, begin(key, isGuess: true)))
+        waiting.append((key, origin, begin(key, isGuess: true)))
         goOn()
     }
 
     /// A page is there and named its icons. `message`: as `script` sends it, so whatever the page likes.
     public func said(_ message: Any?, page: URL?, profile: UUID, now: Date = Date()) {
-        guard let page, let key = Self.key(page, profile), Self.isPublic(page), mayAsk(key, isGuess: false, now) else { return }
+        guard let page, let key = Self.key(page, profile), let origin = Self.origin(page), Self.isPublic(page), mayAsk(key, isGuess: false, now) else { return }
         if let entry = entry(key), now.timeIntervalSince(entry.date) < Self.staysNew { return }
-        let icons = Self.icons(Self.declared(message), origin: key.origin)
+        let icons = Self.icons(Self.declared(message), origin: origin)
         // (It knows better than a guess that is on its way.)
         waiting.removeAll { $0.key == key }
         let number = begin(key, isGuess: false)
@@ -153,10 +154,10 @@ public final class PhoneIcons {
     /// A few at a time: a Mac can bring a hundred tabs at once.
     private func goOn() {
         while guessing < Self.mostAtOnce, !waiting.isEmpty {
-            let (key, page, number) = waiting.removeFirst()
+            let (key, origin, number) = waiting.removeFirst()
             guessing += 1
             Task { [read, fetch] in
-                let answer = await Self.guess(page, origin: key.origin, read, fetch)
+                let answer = await Self.guess(origin, read, fetch)
                 guessing -= 1
                 arrived(answer, for: key, number)
                 goOn()
@@ -167,7 +168,8 @@ public final class PhoneIcons {
     /// Off the main actor: what is downloaded is decoded on the way.
     @concurrent private nonisolated static func get(_ icons: [URL], _ fetch: Fetch) async -> Answer { await fetch(icons) }
 
-    @concurrent private nonisolated static func guess(_ page: URL, origin: String, _ read: Read, _ fetch: Fetch) async -> Answer {
+    @concurrent private nonisolated static func guess(_ origin: String, _ read: Read, _ fetch: Fetch) async -> Answer {
+        guard let page = URL(string: origin + "/") else { return .none }
         let start = await read(page)
         // Sent on to another site, often to sign in: its icons aren't this one's.
         let said = start.flatMap { isSameSite($0.address, page) ? links(in: $0.html, at: $0.address) : nil } ?? []
@@ -203,7 +205,7 @@ public final class PhoneIcons {
         return entry
     }
 
-    private func file(_ key: Key) -> URL? { folder?.appending(path: key.profile.uuidString).appending(path: Self.fileName(key.origin)) }
+    private func file(_ key: Key) -> URL? { folder?.appending(path: key.profile.uuidString).appending(path: Self.fileName(key.site)) }
 
     // MARK: What a page says
 
@@ -282,7 +284,9 @@ public final class PhoneIcons {
 
     /// Best first. iOS lets the app itself ask only over https, and a page can't send it into the person's own network.
     nonisolated static func icons(_ declared: [DeclaredIcon], origin: String) -> [URL] {
-        SiteIconCandidates.ordered(declared, origin: origin).urls.filter(isPublic).compactMap { icon in
+        // Nothing said to be sharp: where iOS itself looks for one.
+        let touch = declared.contains { !$0.isSVG && $0.side >= 64 } ? nil : URL(string: origin + "/apple-touch-icon.png")
+        return ([touch].compactMap { $0 } + SiteIconCandidates.ordered(declared, origin: origin).urls).filter(isPublic).compactMap { icon in
             guard icon.scheme?.lowercased() == "http", var parts = URLComponents(url: icon, resolvingAgainstBaseURL: true) else { return icon }
             parts.scheme = "https"
             if parts.port == 80 { parts.port = nil }
@@ -293,10 +297,29 @@ public final class PhoneIcons {
     // MARK: Addresses
 
     private nonisolated static func key(_ url: URL?, _ profile: UUID) -> Key? {
-        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
-        // (One picture for both, and asked for over https.)
-        let port = url.port.flatMap { [80, 443].contains($0) ? nil : ":\($0)" } ?? ""
-        return Key(profile: profile, origin: "https://\(host)\(port)")
+        guard let url, let host = Self.host(of: url), let port = Self.port(of: url) else { return nil }
+        return Key(profile: profile, site: site(host) + port)
+    }
+
+    /// (One picture for http and https, and asked for over https.)
+    private nonisolated static func origin(_ url: URL) -> String? {
+        guard let host = Self.host(of: url), let port = Self.port(of: url) else { return nil }
+        return "https://\(host)\(port)"
+    }
+
+    private nonisolated static func host(of url: URL) -> String? { url.host().flatMap { $0.isEmpty ? nil : $0.lowercased() } }
+
+    /// Nil: no web page.
+    private nonisolated static func port(of url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return url.port.flatMap { [80, 443].contains($0) ? nil : ":\($0)" } ?? ""
+    }
+
+    /// "youtube.com" for www.youtube.com and m.youtube.com.
+    private nonisolated static func site(_ host: String) -> String {
+        let labels = host.split(separator: ".").map(String.init)
+        guard let first = labels.first, ["www", "m", "mobile"].contains(first), labels.count > URLDisplay.registrableLabelCount(labels) else { return host }
+        return labels.dropFirst().joined(separator: ".")
     }
 
     /// Not a router, a printer or this iPhone: asking those would bring up iOS's question about the local network.
@@ -313,22 +336,16 @@ public final class PhoneIcons {
         return URL(string: "\(scheme)://\(host)\(port > 0 ? ":\(port)" : "")/")
     }
 
-    private nonisolated static func isSameSite(_ one: URL, _ other: URL) -> Bool {
-        func name(_ url: URL) -> String {
-            let host = url.host()?.lowercased() ?? ""
-            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        }
-        return name(one) == name(other)
-    }
+    private nonisolated static func isSameSite(_ one: URL, _ other: URL) -> Bool { host(of: one).map(site) == host(of: other).map(site) }
 
     // MARK: The server
 
     #if os(Linux)
-    private nonisolated static func fileName(_ origin: String) -> String { origin.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() }
+    private nonisolated static func fileName(_ site: String) -> String { site.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() }
     private nonisolated static let askServer: Fetch = { _ in .none }
     private nonisolated static let askSite: Read = { _ in nil }
     #else
-    private nonisolated static func fileName(_ origin: String) -> String { SiteIconFetch.fileStem(for: origin) + ".png" }
+    private nonisolated static func fileName(_ site: String) -> String { SiteIconFetch.fileStem(for: site) + ".png" }
 
     private nonisolated static let askServer: Fetch = { icons in
         let outcome = await SiteIconFetch.fetchFirst(icons, userAgent: PhoneBrowser.userAgent, redirects: StaysPublic())

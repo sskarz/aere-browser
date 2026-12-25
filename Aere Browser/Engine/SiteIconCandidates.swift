@@ -14,6 +14,19 @@ nonisolated struct DeclaredIcon: Sendable, Equatable {
     let rel: String
     let sizes: String
     let type: String
+
+    /// Nothing here draws one.
+    var isSVG: Bool { type.lowercased().contains("svg") || URL(string: href)?.path.lowercased().hasSuffix(".svg") == true }
+
+    /// The largest it says it has, in pixels. When it says nothing, what is usual for its kind.
+    var side: Int {
+        let said = sizes.lowercased().split(separator: " ").compactMap { token -> Int? in
+            let parts = token.split(separator: "x")
+            guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else { return nil }
+            return max(w, h)
+        }.max() ?? 0
+        return said == 0 ? (rel.lowercased().contains("apple-touch-icon") ? 180 : 32) : said
+    }
 }
 
 nonisolated enum SiteIconCandidates {
@@ -31,17 +44,11 @@ nonisolated enum SiteIconCandidates {
                 skipped.append("refused:\(String(icon.href.prefix(80)))")
                 continue
             }
-            if icon.type.lowercased().contains("svg") || url.path.lowercased().hasSuffix(".svg") {
+            if icon.isSVG {
                 skipped.append("svg:\(url.absoluteString)")
                 continue
             }
-            let rel = icon.rel.lowercased()
-            var size = icon.sizes.lowercased().split(separator: " ").compactMap { token -> Int? in
-                let parts = token.split(separator: "x")
-                guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else { return nil }
-                return max(w, h)
-            }.max() ?? 0
-            if size == 0 { size = rel.contains("apple-touch-icon") ? 180 : 32 }
+            let size = icon.side
             // Closest to 64 px from above wins; then bigger ones; small ones last.
             let score = size >= 64 ? 100_000 - (size - 64) : size
             scored.append((url, score, order))
