@@ -142,9 +142,9 @@ final class TabPage: NSObject {
         }
         // Its own, also in a window that a page opened: that one comes with its opener's.
         let scripts = WKUserContentController()
-        scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
-        // (Before the place: what a page does about its new size comes first.)
+        // (The first one: it keeps a wrong size from all the others.)
         scripts.addUserScript(WKUserScript(source: PhoneSizeScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
@@ -289,8 +289,9 @@ final class TabPage: NSObject {
         let old = size, now = web.bounds.size
         size = now
         if old.width > 0, now.width > 0, old != now {
-            // WebKit can tell a page the size it had, and never the one it has.
-            web.callAsyncJavaScript("window.aereSize?.watch()", in: nil, in: .corner)
+            // WebKit can tell a page a wrong size, and never the right one.
+            let sides = web.obscuredContentInsets.left + web.obscuredContentInsets.right
+            web.callAsyncJavaScript("window.aereSize?.watch(sides)", arguments: ["sides": Double(sides)], in: nil, in: .corner)
             // The line that is read stays where it is.
             if abs(old.width - now.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
         }

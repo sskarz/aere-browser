@@ -44,7 +44,7 @@ addEventListener("orientationchange", event => say(event.type));
 visualViewport?.addEventListener("resize", () => say("view"));
 new ResizeObserver(() => say("root")).observe(root);
 /** What a test asks: does everything fill the page? */
-window.check = () => ({ ok: Math.abs(frame.offsetWidth - (by === "inner" ? innerWidth : root.clientWidth)) < 2 && Math.abs(frame.offsetTop + frame.offsetHeight - (by === "inner" ? innerHeight : root.clientHeight)) < 2, sets, ...size() });
+window.check = () => ({ ok: innerWidth - root.clientWidth < 2 && Math.abs(frame.offsetWidth - (by === "inner" ? innerWidth : root.clientWidth)) < 2 && Math.abs(frame.offsetTop + frame.offsetHeight - (by === "inner" ? innerHeight : root.clientHeight)) < 2, sets, ...size() });
 let before = "";
 setInterval(() => {
   const now = check(), text = JSON.stringify(now);
