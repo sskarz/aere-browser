@@ -4,6 +4,8 @@
 memory that the coordinator, every thread (on any harness) and the person share. It copies Claude Code's own auto
 memory: plain Markdown files, an index with one line per note, the same limits, and the same "update, don't add" habit.
 
+Chats outside projects have a memory of their own with the same rules: [earlier-chat-and-memory.md](earlier-chat-and-memory.md).
+
 ## Files
 
 `<storage>/Project Memory/<project id>/` (folder 0700, files 0600), removed with the project:

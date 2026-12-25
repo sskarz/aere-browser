@@ -13,10 +13,7 @@ import Foundation
 
 nonisolated enum ArtifactSkill {
     static let folderName = "aere-artifacts"
-
-    static func relativeFolder(for kind: AgentPaneAgentKind) -> String? {
-        ProjectSkill.relativeFolder(for: kind).map { ($0 as NSString).deletingLastPathComponent + "/" + folderName }
-    }
+    static let file = AereSkillFile(name: folderName, text: text)
 
     static let text = """
     ---
@@ -78,36 +75,4 @@ nonisolated enum ArtifactSkill {
     - Threads: keep your panel line current with update_status when your focus changes.
 
     """
-
-    /// Brings installed copies up to date (only Aere's own file, only when its text changed). Off the main thread.
-    static func migrateInstalled(home given: URL? = nil) {
-        if given == nil && ProjectSkill.homeOverride == nil && !ProjectSkill.mayWriteRealHome { return }
-        let home = given ?? ProjectSkill.homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
-        for kind in AgentPaneAgentKind.allCases {
-            guard let relative = relativeFolder(for: kind) else { continue }
-            let file = home.appendingPathComponent(relative, isDirectory: true).appendingPathComponent("SKILL.md")
-            guard let existing = try? String(contentsOf: file, encoding: .utf8), existing != text,
-                  existing.hasPrefix("---\nname: aere-artifacts\n") else { continue }
-            install(for: kind, home: home)
-        }
-    }
-
-    /// Writes the skill for `kind` under `home` unless it's already there with this text. Returns where (nil: none).
-    @discardableResult
-    static func install(for kind: AgentPaneAgentKind, home given: URL? = nil) -> String? {
-        if given == nil && ProjectSkill.homeOverride == nil && !ProjectSkill.mayWriteRealHome { return nil }
-        let home = given ?? ProjectSkill.homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
-        guard let relative = relativeFolder(for: kind) else { return nil }
-        let file = home.appendingPathComponent(relative, isDirectory: true).appendingPathComponent("SKILL.md")
-        let existing = try? String(contentsOf: file, encoding: .utf8)
-        if existing == text { return file.path }
-        let ours = existing?.hasPrefix("---\nname: aere-artifacts\n") ?? true
-        do {
-            try AgentConnectFiles.write(Data(text.utf8), to: file, home: home, backup: !ours, insideHome: true)
-            return file.path
-        } catch {
-            AgentPaneLog.notice("couldn't write the Aere artifacts skill for \(kind.rawValue): \(error.localizedDescription)")
-            return nil
-        }
-    }
 }

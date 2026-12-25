@@ -12,7 +12,7 @@
 //    2. Your own keys (AgentKeysSectionView): the services the user added for agents that use them (today, OpenCode),
 //       each checked before it is saved.
 //    3. What agents can do (`aere.settings.agents.permissions`): Browse with Aere (AgentsBrowseRow; its "N sites ›"
-//       unfolds AgentsSitesSection), the signed-in sessions switch (AgentsProfileSection), history in the agent chat
+//       unfolds AgentsSitesSection), Remember across chats (AgentsMemoryRow; its "N notes ›" unfolds AgentsMemorySection), the signed-in sessions switch (AgentsProfileSection), history in the agent chat
 //       and the default for new chats (AgentsPaneSection) and the floating monitor (AgentsMonitorSection).
 //    4. More (`aere.settings.agents.moreToggle`, value "shown" | "hidden", remembered in
 //       `aere.settings.agents.showAdvanced`, folded by default):
@@ -54,6 +54,8 @@ final class AgentsSettingsPageView: SettingsFormView {
     let keys = AgentKeysSectionView()
     let browse = AgentsBrowseRow()
     let sites = AgentsSitesSection()
+    let remember = AgentsMemoryRow()
+    let memory = AgentsMemorySection()
     let profile = AgentsProfileSection()
     let strict = AgentsStrictSection()
     /// (M18 Phase 5) The Agent pane's shortcut, history switch and the default for new chats.
@@ -70,19 +72,23 @@ final class AgentsSettingsPageView: SettingsFormView {
     /// What is under "More", for search while it is folded.
     static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
     private var sections: [AgentsSectionView] {
-        [connect, keys, browse, sites, profile, strict, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
+        [connect, keys, browse, sites, remember, memory, profile, strict, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
     }
     private var mainGroups: [SettingsGroupView] = []
     /// The groups behind "More", in page order.
     private var moreGroups: [SettingsGroupView] = []
     /// The sites list, under its row.
     private var sitesBox: AgentsSectionBox!
+    /// The notes, under theirs.
+    private var notesBox: AgentsSectionBox!
     private var observer: NSObjectProtocol?
 
     /// Whether the sections under "More" are on the page (remembered across launches).
     private(set) var showsMore: Bool
     /// Whether the sites list under "Browse with Aere" is unfolded (folded each time the page is made).
     private(set) var showsSites = false
+    /// The same for the notes under "Remember across chats".
+    private(set) var showsNotes = false
 
     override init(frame frameRect: NSRect) {
         showsMore = AereSettings.shared.defaults.bool(forKey: Self.showAdvancedKey)
@@ -104,9 +110,15 @@ final class AgentsSettingsPageView: SettingsFormView {
             guard let self else { return }
             self.browse.update(count: count, shown: self.showsSites)
         }
+        remember.onToggleNotes = { [weak self] in self?.notesPressed() }
+        memory.onNotesCounted = { [weak self] count in
+            guard let self else { return }
+            self.remember.update(count: count, shown: self.showsNotes)
+        }
         autoConnect.onTurnedOn = { [weak self] in self?.connect.connectFoundAgents() }
         sitesBox = AgentsSectionBox(sites, left: SettingsMetrics.rowInset + SettingsMetrics.indent)
-        let permissions = SettingsGroupView("What agents can do", [browse, sitesBox, monitor, profile, strict, pane])
+        notesBox = AgentsSectionBox(memory, left: SettingsMetrics.rowInset + SettingsMetrics.indent)
+        let permissions = SettingsGroupView("What agents can do", [browse, sitesBox, remember, notesBox, monitor, profile, strict, pane])
         ScribbleLabels.identify(permissions.headingLabel, "aere.settings.agents.permissions")
         let moreRow = SettingsRowView(rowID: "aere.settings.agents.moreToggle", label: "More", controls: [moreButton])
         moreRow.otherWords = Self.moreWords
@@ -143,6 +155,9 @@ final class AgentsSettingsPageView: SettingsFormView {
         sitesBox.isHidden = !showsSites
         sites.isHidden = !showsSites
         browse.update(count: sites.siteCount, shown: showsSites)
+        notesBox.isHidden = !showsNotes
+        memory.isHidden = !showsNotes
+        remember.update(count: memory.noteCount, shown: showsNotes)
         moreButton.title = showsMore ? "Hide" : "Show"
         moreButton.setAccessibilityLabel("More")
         moreButton.setAccessibilityValue(showsMore ? "shown" : "hidden")
@@ -164,6 +179,19 @@ final class AgentsSettingsPageView: SettingsFormView {
         showsSites = shown
         placeSections()
         sitesBox.settingsHeightChanged()
+    }
+
+    /// Folds or unfolds the notes under "Remember across chats".
+    func setShowsNotes(_ shown: Bool) {
+        guard shown != showsNotes else { return }
+        showsNotes = shown
+        placeSections()
+        notesBox.settingsHeightChanged()
+    }
+
+    private func notesPressed() {
+        setShowsNotes(!showsNotes)
+        if showsNotes { reveal(memory) }
     }
 
     @objc private func morePressed() {
