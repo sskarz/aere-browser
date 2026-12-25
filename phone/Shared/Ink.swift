@@ -416,7 +416,8 @@ struct FingerPan: UIGestureRecognizerRepresentable {
     /// Where it was let go, and where it was on its way to by then. 0 when it was on its way back: it started this, and it takes it back.
     static func aim(_ by: CGFloat, _ velocity: CGFloat) -> CGFloat {
         let end = by + velocity * 0.18
-        return by * end > 0 ? end : 0
+        // (A very short flick has nothing but its speed.)
+        return by == 0 || by * end > 0 ? end : 0
     }
 
     final class Judge: NSObject, UIGestureRecognizerDelegate {
@@ -431,7 +432,18 @@ struct FingerPan: UIGestureRecognizerRepresentable {
             let way = pan.translation(in: pan.view?.window), speed = pan.velocity(in: pan.view?.window)
             let by = way == .zero ? speed : way
             self.way = abs(by.x) > abs(by.y) ? .sideways : .upright
+            if self.way == .sideways, slides(under: pan) { return false }
             return begins(self.way, self.way == .sideways ? by.x : by.y)
+        }
+
+        /// A row that has more than fits goes sideways itself.
+        private func slides(under pan: UIPanGestureRecognizer) -> Bool {
+            var view = pan.view?.hitTest(pan.location(in: pan.view), with: nil)
+            while let one = view {
+                if let row = one as? UIScrollView, row.isScrollEnabled, row.contentSize.width > row.bounds.width + 1 { return true }
+                view = one.superview
+            }
+            return false
         }
     }
 }

@@ -49,7 +49,8 @@ final class BrowserStage {
 
     /// `by`: how much of a Space the finger has moved.
     func slide(_ by: Double, count: Int) {
-        let start = acrossStart ?? acrossNow, last = Double(count - 1)
+        // (No further than the next one: there would be nothing drawn. And what was let go in the middle goes on from where it is.)
+        let by = min(1, max(-1, by)), start = acrossStart ?? acrossNow + by, last = Double(count - 1)
         if acrossStart == nil {
             acrossStart = start
             // (The one it was going to may be further away than its neighbor.)
@@ -227,8 +228,11 @@ struct BrowserStageView: View {
         .onChange(of: model.sidebar.current) { model.coach.did("swipe") }
         .onChange(of: model.sidebar.space.selected) { model.coach.did("open") }
         .onChange(of: model.isBesideTabs) { _, isBeside in
-            if !isBeside { model.coach.did("away") } else if ["away", "beside"].contains(model.coach.move?.id) { model.coach.did("beside") }
+            stage.letGo()
+            guard model.isWide else { return }
+            if !isBeside { model.coach.did("away") } else if model.coach.isNow("beside") { model.coach.did("beside") }
         }
+        .onChange(of: model.isWide) { _, isWide in model.coach.leaveOut(isWide ? ["pull", "drop"] : ["away", "beside"]) }
         .onChange(of: model.screen) { _, screen in
             // (A link from another app can take away what the finger is on.)
             stage.letGo()
@@ -236,7 +240,7 @@ struct BrowserStageView: View {
             case .page:
                 model.coach.did("open")
                 // (Only once the page was up: one that was just opened wasn't pulled down.)
-                if ["pull", "drop"].contains(model.coach.move?.id) { model.coach.did("drop") }
+                if model.coach.isNow("drop") { model.coach.did("drop") }
             case .tabs: model.coach.did("pull")
             case .search: model.coach.did("type")
             case .menu: break
@@ -448,8 +452,11 @@ private struct StageParts: View {
     private func slide(_ by: CGFloat) { stage.slide(by / max(1, layout.tabs.width), count: model.sidebar.spaces.count) }
 
     private func drop(_ by: CGFloat, _ velocity: CGFloat) {
+        let aim = FingerPan.aim(by, velocity), index = model.spaceIndex, isCancelled = by == 0 && velocity == 0
+        // (One that was caught on its way and hardly moved goes to where it is nearest.)
+        let near = isCancelled ? index : Int((stage.across - velocity * 0.18 / max(1, layout.tabs.width)).rounded())
+        let next = aim < -80 ? index + 1 : aim > 80 ? index - 1 : min(index + 1, max(index - 1, near))
         stage.letGo()
-        let aim = FingerPan.aim(by, velocity), index = model.spaceIndex, next = index + (aim < -80 ? 1 : aim > 80 ? -1 : 0)
         guard next != index, model.sidebar.spaces.indices.contains(next) else { return stage.go(to: index, isCalm: isCalm) }
         model.go(to: model.sidebar.spaces[next].id)
     }
@@ -543,7 +550,7 @@ private struct Lesson: View {
         case "away", "beside":
             guard model.isWide, model.page != nil, model.isBesideTabs == (move == "away") else { return nil }
             let far: CGFloat = move == "away" ? -110 : 110
-            return (CGPoint(x: card.minX + PageCard.grip(isBeside: model.isBesideTabs), y: card.midY), CGPoint(x: card.minX + far, y: card.midY))
+            return (CGPoint(x: card.minX + PageCard.grip(isBeside: model.isBesideTabs) + (model.isBesideTabs ? 0 : layout.safe.leading), y: card.midY), CGPoint(x: card.minX + far, y: card.midY))
         case "drop":
             return model.isOnTabs ? (CGPoint(x: card.midX, y: card.maxY - 20), CGPoint(x: card.midX, y: min(card.maxY + 190, layout.size.height - 30))) : nil
         case "type":
@@ -622,7 +629,7 @@ private struct PageCard: View {
                 Grip(way: .init(width: isBeside ? -1 : 1, height: 0)).modifier(Handle()).frame(width: 16, height: 52)
                     .onTapGesture { model.pressTabs() }
                     .gesture(edge)
-                    .position(x: Self.grip(isBeside: isBeside) - (isThere ? 0 : 24), y: frame.height / 2)
+                    .position(x: Self.grip(isBeside: isBeside) + (isBeside ? 0 : layout.safe.leading) - (isThere ? 0 : 24), y: frame.height / 2)
                     .opacity(isThere ? 1 : 0)
                     .allowsHitTesting(isThere)
                     .animation(.easeOut(duration: 0.2), value: isThere)
@@ -646,6 +653,8 @@ private struct Handle: ViewModifier {
 /// Here the page can be pulled. Until that was done once, it says so by moving a little that way when it comes.
 struct Grip: View {
     let way: CGSize
+    /// It is new here: that alone wouldn't start it.
+    @State private var isHere = false
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -657,7 +666,7 @@ struct Grip: View {
             .frame(width: 30, height: 6)
             .rotationEffect(.degrees(way.width == 0 ? 0 : 90))
             .frame(width: way.width == 0 ? 30 : 6, height: way.width == 0 ? 6 : 30)
-            .keyframeAnimator(initialValue: 0.0, trigger: Nudge(page: model.page?.id, way: way)) { grip, by in
+            .keyframeAnimator(initialValue: 0.0, trigger: Nudge(isHere: isHere, isLifted: model.isLifted, page: model.page?.id, way: way)) { grip, by in
                 grip.offset(x: by * far.width, y: by * far.height)
             } keyframes: { _ in
                 LinearKeyframe(0, duration: 0.9)
@@ -666,10 +675,12 @@ struct Grip: View {
                 CubicKeyframe(4, duration: 0.22)
                 SpringKeyframe(0, duration: 0.5, spring: Feel.panel.spring)
             }
+            .onAppear { isHere = true }
             .accessibilityHidden(true)
     }
 
     private struct Nudge: Equatable {
+        let isHere, isLifted: Bool
         let page: UUID?
         let way: CGSize
     }
