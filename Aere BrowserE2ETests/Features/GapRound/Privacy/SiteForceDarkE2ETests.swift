@@ -608,6 +608,52 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         XCTAssertEqual(mode, "native")
     }
 
+    /// A dark shop with pictures under the whole page (Steam) turns light, its pictures only a faint pattern. The menu icon
+    /// in a clear header stays white over the first picture (Discord) and turns once the page has moved under it.
+    func testPicturesUnderThePageAndAHeaderOverOneTurnReadable() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerPages()
+        fixtureServer.registerRoute("/look/dark.svg") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><rect width=\"80\" height=\"80\" fill=\"#101a80\"/></svg>".utf8))
+        }
+        fixtureServer.registerRoute("/look/shop") { _ in
+            .html("""
+            <!doctype html><title>Shop</title><style>body{margin:0;color:#ccd;background:url(/look/dark.svg) repeat,#1b2838}
+            #back{position:absolute;inset:0;max-height:500px;background:url(/look/dark.svg) center/cover}#words{position:relative;height:3000px}</style>
+            <body><div id="ground" style="height:60px"></div><div style="position:relative"><div id="back"></div>
+            <div id="words"><svg id="ink" width="80" height="80" style="position:absolute;top:100px;color:#fff"><rect width="80" height="80" fill="currentColor"/></svg><i id="over" style="position:absolute;top:300px;width:80px;height:80px"></i></div></div>
+            """)
+        }
+        fixtureServer.registerRoute("/look/header") { _ in
+            .html("""
+            <!doctype html><title>Header</title><style>body{margin:0;background:#1a2081;color:#fff}header{position:fixed;inset:0 0 auto;z-index:9;height:60px}
+            button{margin:10px;padding:0;border:0;background:#ffffff1a}svg{display:block}#hero{height:400px;background:url(/look/dark.svg) center/cover}</style>
+            <body><header><div style="position:relative;z-index:2"><button><svg id="icon" width="40" height="40"><rect width="40" height="40" fill="white"/></svg></button></div></header>
+            <div id="hero"><h1 style="margin:0;padding-top:120px">Hero</h1></div><div style="height:3000px">Words</div>
+            """)
+        }
+        let shop = try await openTabAndWait(fixtureURL("/look/shop"))
+        _ = await waitUntil { (try? self.webView(of: shop).window) != nil }
+        let turned = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: shop)).map { self.light($0) > 0.7 } ?? false }
+        XCTAssertTrue(turned, "A picture with a dark ground under it doesn't keep the page dark")
+        let over = try await color(of: "#over", in: shop), ink = try await color(of: "#ink", in: shop)
+        XCTAssertGreaterThan(light(over), 0.6, "The picture behind the words is faint (\(over))")
+        XCTAssertLessThan(light(ink), 0.2, "The white words are dark (\(ink))")
+
+        let page = try await openTabAndWait(fixtureURL("/look/header"))
+        _ = await waitUntil { (try? self.webView(of: page).window) != nil }
+        let done = await waitUntilAsync(timeout: 5) { await self.mode(of: page) == "turned" }
+        XCTAssertTrue(done)
+        let stays = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) > 0.9 } ?? false }
+        XCTAssertTrue(stays, "White on the dark first picture")
+        _ = try await js("scrollTo(0, 900); 0", in: page)
+        let follows = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) < 0.2 } ?? false }
+        XCTAssertTrue(follows, "Dark on the page's light ground")
+        _ = try await js("scrollTo(0, 0); 0", in: page)
+        let again = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) > 0.9 } ?? false }
+        XCTAssertTrue(again)
+    }
+
     /// A tab that a page opens has switches of its own: its look doesn't change its opener's.
     func testATabOpenedByAPageHasSwitchesOfItsOwn() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])

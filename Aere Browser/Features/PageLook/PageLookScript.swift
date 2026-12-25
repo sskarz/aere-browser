@@ -4,8 +4,9 @@
 //
 //  The page script of PageLook: turns a page that was made in one look into the other, with WebKit's own colour filter.
 //  In the isolated "aere" world, in every frame, from document start; a frame reports itself, so that `PageLook` can reach
-//  it later. `window.__aereLook.set(true|false)` starts / stops it, `.mode` is "off" | "pending" | "native" (the page has the look by itself) | "scheme" (its colours follow
-//  `color-scheme`) | "turned".
+//  it later. `window.__aereLook.set(true|false)` starts / stops it, `.mode` is "off" | "pending" | "native" (the page has
+//  the look by itself) | "scheme" (its colours follow `color-scheme`) | "turned" | "lifted" (WebKit makes it dark, its
+//  links are helped).
 //
 //  `-apple-color-filter: apple-invert-lightness()` is inherited and changes each colour as WebKit draws it: dark and light
 //  swap, hues stay, pictures aren't touched. One rule on the root turns the page. What must not turn (a dark header on a
@@ -40,7 +41,7 @@ nonisolated enum PageLookScript {
       /* on */
       const type = document.contentType;
       if (type && type !== 'text/html' && type !== 'application/xhtml+xml') { return; }
-      /// The looks this script makes (WebKit makes the others): "dark", "light".
+      /// The looks this script makes: "dark", "light". Where WebKit makes the dark one, only its links are helped (`lift`).
       const MAKES = '__MAKES__'.split(' ');
       const MARK = 'data-aere-look';
       const prefersDark = matchMedia('(prefers-color-scheme: dark)');
@@ -329,7 +330,7 @@ nonisolated enum PageLookScript {
       /// A style="" that changed (often every frame, by an animation): what is inside is looked at only when this flips.
       const recheck = (el) => {
         const [, kept, ink] = entry(el), style = getComputedStyle(el);
-        const value = keeps(el, style, style.color, kept, ink) === kept ? null : kept ? 'turn' : 'keep';
+        const value = !kept && isBackdrop(el, style) ? 'faint' : keeps(el, style, style.color, kept, ink) === kept ? null : kept ? 'turn' : 'keep';
         const now = markOf(el);
         if ((now === 'link' ? null : now) !== value) { queue.add(el); }
       };
@@ -361,6 +362,7 @@ nonisolated enum PageLookScript {
         if (rescan || mode === 'pending') { rescan = false; decide(); }
         if (mode === 'pending') { plan(); return; }
         watch();
+        if (mode === 'lifted') { lift(performance.now() + SLICE); }
         if (mode !== 'turned') { return; }
         // A page that sets its own list of sheets drops ours.
         wear(document, sheet);
@@ -393,6 +395,7 @@ nonisolated enum PageLookScript {
       /// follow `color-scheme` (light-dark()); its colours turned.
       const decide = () => {
         if (!document.body || settled || (mode === 'pending' && styling())) { return; }
+        if (!MAKES.includes(target)) { help(); return; }
         if (mode === 'turned') {
           // Its makers' switch was used: start over. (A page that goes back and forth on its own is left alone in the end.)
           if (pageFits()) { switches += 1; settled = switches > 6; clear(); mode = 'native'; again(); }
@@ -413,6 +416,65 @@ nonisolated enum PageLookScript {
         if (root && groundFits(root)) { mark(document.documentElement, 'keep'); }
         queue.add(document.body);
         plan();
+      };
+      // ---- WebKit's Adaptive Dark Mode
+      /// It makes words bright enough only for a ground painted inside body. A blue link right on the page's own ground
+      /// stays hard to read (#22e: 2.9 to 1 instead of 5.1), so such a link gets that same ground itself.
+      const help = () => {
+        const text = declares() || pageFits() ? '' : liftCSS();
+        if (text && text === lifted) { return; }
+        clear();
+        lifted = text;
+        mode = text ? 'lifted' : 'native';
+        if (!text) { return; }
+        sheet = make(text);
+        wear(document, sheet);
+        queue.add(document.body);
+        plan();
+      };
+      /// Nothing for a page on a picture, or on a colour that isn't its own (a clear frame).
+      const liftCSS = () => {
+        const styles = [document.body, document.documentElement].map((el) => getComputedStyle(el));
+        if (styles.some((style) => style.backgroundImage !== 'none')) { return ''; }
+        const own = styles.map((style) => style.backgroundColor).find((value) => { const c = parse(value); return !c || c.a > 0; });
+        const c = own ? parse(own) : null;
+        if (own ? !c || c.a < 1 : window !== top) { return ''; }
+        return '@media screen{[' + MARK + '=ground]{background-color:' + (own || '#fff') + '}}';
+      };
+      let links = [], lifted = '';
+      const lift = (until) => {
+        wear(document, sheet);
+        for (const el of queue) {
+          if (!el.isConnected) { continue; }
+          if (el.matches('a[href]')) { links.push(el); }
+          links.push(...el.querySelectorAll('a[href]'));
+        }
+        queue.clear();
+        const known = new Map();
+        for (let n = 0; links.length && ((n & 15) !== 0 || performance.now() < until); n += 1) {
+          const el = links.shift();
+          if (el.isConnected && !el.hasAttribute(MARK) && isWeakLink(el) && isOnPage(el.parentElement, known)) { mark(el, 'ground'); }
+        }
+        writeMarks();
+        if (links.length) { plan(); }
+      };
+      /// Blue words in the text. (A clear link laid over a whole card would hide it.)
+      const isWeakLink = (el) => {
+        const style = getComputedStyle(el), c = parse(style.color);
+        return !!c && c.b > 0.7 && c.b - c.g > 0.25 && c.b - c.r > 0.25 && style.backgroundImage === 'none' && groundState(style.backgroundColor) === null &&
+          /static|relative/.test(style.position) && style.zIndex === 'auto' && !!el.textContent.trim() && !el.isContentEditable;
+      };
+      /// Whether there is nothing painted between an element and the page's own ground. `known`: answers of this round.
+      const isOnPage = (el, known) => {
+        if (el === document.body) { return true; }
+        if (!el) { return false; }
+        let answer = known.get(el);
+        if (answer === undefined) {
+          const style = getComputedStyle(el), c = parse(style.backgroundColor);
+          answer = !!c && c.a === 0 && style.backgroundImage === 'none' && /static|relative/.test(style.position) && isOnPage(el.parentElement, known);
+          known.set(el, answer);
+        }
+        return answer;
       };
       /// The picture under the whole page would stay as it is behind turned words. A veil in the page's own ground colour,
       /// which turns with it, leaves it as a faint pattern.
@@ -435,6 +497,8 @@ nonisolated enum PageLookScript {
         restyled.clear();
         marked.clear();
         stack = [];
+        links = [];
+        lifted = '';
         if (!sheet) { return; }
         shed(document, sheet);
         for (const root of [document, ...shadows]) {
@@ -460,11 +524,12 @@ nonisolated enum PageLookScript {
       const again = () => { if (target !== 'off') { rescan = true; plan(); } };
       /// A page that needs nothing is only watched for its makers' own switch (a class or style on html or body).
       const watch = () => {
-        const wants = mode === 'turned' ? 'all' : 'roots';
+        const wants = mode === 'turned' ? 'all' : mode === 'lifted' ? 'added' : 'roots';
         if (wants === watched) { return; }
         watched = wants;
         watcher.disconnect();
         if (wants === 'all') { watcher.observe(document, { ...WATCH, attributeOldValue: true }); return; }
+        if (wants === 'added') { watcher.observe(document, { childList: true, subtree: true }); }
         for (const el of [document.documentElement, document.body]) {
           if (el) { watcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'], attributeOldValue: true }); }
         }
@@ -501,7 +566,7 @@ nonisolated enum PageLookScript {
       /// The web view's appearance is the look the page should have, so `prefers-color-scheme` tells it, in every frame.
       const follow = () => {
         const look = prefersDark.matches ? 'dark' : 'light';
-        const next = on && MAKES.includes(look) ? look : 'off';
+        const next = on ? look : 'off';
         if (next === target) { return; }
         if (target !== 'off') { stop(); }
         target = next;
