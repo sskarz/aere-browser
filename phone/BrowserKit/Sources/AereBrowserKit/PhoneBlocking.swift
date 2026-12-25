@@ -2,12 +2,12 @@
 //  PhoneBlocking.swift
 //  AereBrowserKit
 //
-//  (iPhone browser) Blocks ads and trackers with the same lists and the same rules as the Mac, and says where cookie banners may be rejected.
+//  (iPhone browser) Blocks ads and trackers with the Mac's most important lists, and says where cookie banners may be rejected.
 //  WebKit does the blocking: it gets the rules once and never tells what a page asked for.
 //
 //  The Mac makes the rules itself. Here they come finished, from the `filter-rules` branch of Aere's repository, where phone/FilterRules puts
-//  them every day: an index, and beside it the rules in parts named by what is in them, so that only the parts that changed are loaded. Until
-//  the new ones are all there, the old ones stay. What a page gets of it: `PhonePageBlocking`.
+//  them every day: an index, and beside it the rules in parts named by what is in them. A part the phone has isn't loaded again. Until the
+//  new ones are all there, the old ones stay. What a page gets of it: `PhonePageBlocking`.
 //
 
 #if canImport(WebKit)
@@ -29,12 +29,17 @@ public final class PhoneBlocking {
 
     /// When the rules were asked for, kept beside them.
     struct Asked: Codable, Equatable {
-        /// Of the index that is in use.
+        /// Of the index that is in use, if all of it is.
         var etag: String?
+        /// When the parts were last brought up to date.
+        var parts: Date?
         /// The last answer, whether there was something new or not.
         var answered: Date?
-        /// Since then nothing came.
+        /// Since then nothing came, or iOS ended the app in the middle of it, so many times one after the other.
         var failed: Date?
+        var failures = 0
+        /// Because there was no connection.
+        var wasOffline = false
     }
 
     nonisolated static let index = "index.json"
@@ -116,7 +121,10 @@ public final class PhoneBlocking {
 
     /// There is a connection again.
     public func askAgain() {
-        asked?.failed = nil
+        if asked?.wasOffline == true {
+            asked?.failed = nil
+            asked?.failures = 0
+        }
         if isAwake { work() }
     }
 
@@ -125,6 +133,7 @@ public final class PhoneBlocking {
         isOn = defaults.object(forKey: Self.onKey) as? Bool ?? isOn
         rejectsBanners = defaults.object(forKey: Self.bannersKey) as? Bool ?? rejectsBanners
         readSites()
+        asked = nil
         changed()
     }
 
@@ -178,12 +187,17 @@ public final class PhoneBlocking {
 
     // MARK: The work, one thing after the other
 
-    /// Once a day, or a while after nothing came. Without any rules: each time the app is opened.
+    private static func isOver(_ time: TimeInterval, since date: Date?, now: Date = Date()) -> Bool { date.map { now.timeIntervalSince($0) >= time || $0 > now } ?? true }
+
+    /// Every day: some sites, YouTube first of all, change what the scripts have to do that often. At once without any rules. After a failure
+    /// it waits, longer each time.
     static func isDue(_ asked: Asked, hasRules: Bool, now: Date = Date()) -> Bool {
-        func isOver(_ time: TimeInterval, since date: Date?) -> Bool { date.map { now.timeIntervalSince($0) >= time || $0 > now } ?? true }
-        guard hasRules else { return true }
-        return isOver(24 * 3600, since: asked.answered) && isOver(15 * 60, since: asked.failed)
+        let pauses: [TimeInterval] = [0, 1, 5, 15, 60, 360]
+        guard isOver(pauses[min(max(asked.failures, 1), pauses.count - 1)] * 60, since: asked.failed, now: now) else { return false }
+        return !hasRules || isOver(24 * 3600, since: asked.answered, now: now)
     }
+    /// The parts only every three days: mostly all with rules that block are new then, some two megabytes, and WebKit has work with them.
+    static func wantsParts(_ asked: Asked, now: Date = Date()) -> Bool { isOver(3 * 24 * 3600, since: asked.parts, now: now) }
 
     private func work() {
         guard blocker != nil else { return }
@@ -220,31 +234,41 @@ public final class PhoneBlocking {
         guard isAwake, isOn, Self.isDue(asked, hasRules: rules != nil) else { return }
         // (Low Power Mode is no time for an update, only for the first load.)
         guard rules == nil || !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let before = asked
+        // (Written down first: if iOS ends the app because the rules take too much memory, that counts as a failure too.)
+        (asked.failed, asked.failures, asked.wasOffline) = (Date(), asked.failures + 1, false)
+        Self.write(asked, in: folder)
         do {
             switch await fetch(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
-            case .notModified: if rules == nil { throw CocoaError(.fileReadCorruptFile) }
-            case .failure: throw CocoaError(.fileReadUnknown)
+            case .notModified: if rules == nil { throw Problem.other } else { asked.parts = Date() }
+            case .failure(let reason): throw reason == "network error" ? Problem.offline : .other
             case .success(let data, let etag, _):
-                guard let new = await Self.index(data) else { throw CocoaError(.fileReadCorruptFile) }
-                if new.key != rules?.key {
+                guard var new = await Self.index(data) else { throw Problem.other }
+                asked.etag = etag
+                if let old = rules?.plan, old.hashes != new.hashes, !Self.wantsParts(asked) {
+                    // What is for single pages is used today, the parts are for later. (No etag: that isn't all of the index.)
+                    (new.hashes, new.siteHidingDomains, asked.etag) = (old.hashes, old.siteHidingDomains, nil)
+                } else { asked.parts = Date() }
+                if new.key != rules?.key || new.hashes != rules?.plan.hashes {
                     let rules = try await install(new, blocker, loads: true)
-                    guard isOn else { return }
+                    guard isOn else { throw Problem.other }
                     use(rules)
-                    await Self.keep(data, in: folder)
+                    await Self.keep(new, in: folder)
                     await blocker.removeFilterShards(keeping: Set(new.hashes.map { "f" + $0 }))
                 }
-                asked.etag = etag
             }
-            asked.answered = Date()
-            asked.failed = nil
+            (asked.answered, asked.failed, asked.failures) = (Date(), nil, 0)
         } catch {
-            // (Put away in the middle of it: that says nothing about the connection. What is there already isn't loaded twice.)
-            guard isAwake, isOn else { return }
-            asked.failed = Date()
+            // (Put away or turned off in the middle of it is no failure. What is there already isn't loaded twice.)
+            let failed = asked
+            asked = before
+            if isAwake, isOn { (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline) }
         }
         self.asked = asked
         Self.write(asked, in: folder)
     }
+
+    private enum Problem: Error { case offline, other }
 
     /// All parts or none.
     private func install(_ new: FilterListManager.PlanCache, _ blocker: ContentBlocker, loads: Bool) async throws -> Rules {
@@ -255,8 +279,14 @@ public final class PhoneBlocking {
                 shards.append(shard)
                 continue
             }
-            guard loads, isAwake, isOn, case .success(let data, _, _) = await fetch(source.appending(path: hash + ".txt"), nil), let part = await Self.part(data, named: hash) else { throw CocoaError(.fileReadUnknown) }
-            shards.append(try await blocker.filterShard(rules: part, hash: "f" + hash))
+            guard loads, isAwake, isOn else { throw Problem.other }
+            switch await fetch(source.appending(path: hash + ".txt"), nil) {
+            case .success(let data, _, _):
+                guard let part = await Self.part(data, named: hash) else { throw Problem.other }
+                shards.append(try await blocker.filterShard(rules: part, hash: "f" + hash))
+            case .failure("network error"): throw Problem.offline
+            default: throw Problem.other
+            }
         }
         let plan = new.placeholderPlan
         return Rules(key: new.key, plan: plan, shards: shards, filed: await Self.file(plan))
@@ -275,7 +305,7 @@ public final class PhoneBlocking {
         guard let data = try? Data(contentsOf: folder.appending(path: index)) else { return nil }
         return await index(data)
     }
-    @concurrent private nonisolated static func keep(_ index: Data, in folder: URL) async { try? index.write(to: folder.appending(path: Self.index), options: .atomic) }
+    @concurrent private nonisolated static func keep(_ index: FilterListManager.PlanCache, in folder: URL) async { try? JSONEncoder().encode(index).write(to: folder.appending(path: Self.index), options: .atomic) }
 
     /// Nil: it isn't one, but for example a page that says "log in to this Wi-Fi".
     @concurrent nonisolated static func index(_ data: Data) async -> FilterListManager.PlanCache? {

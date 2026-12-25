@@ -65,7 +65,9 @@ import WebKit
 private actor Server {
     private var files: [String: Data] = [:]
     private var asked: [String] = []
+    private var isOffline = false
 
+    func isOffline(_ new: Bool) { isOffline = new }
     func put(_ plan: FilterListConverter.ShardPlan) throws {
         files = ["index.json": try JSONEncoder().encode(FilterListManager.PlanCache(key: FilterListConverter.hash(plan.hashes.joined()), plan: plan))]
         for (part, hash) in zip(plan.shards, plan.hashes) { files[hash + ".txt"] = Data(part.joined(separator: "\n").utf8) }
@@ -77,6 +79,7 @@ private actor Server {
     }
     func answer(_ url: URL, _ etag: String?) -> FilterListManager.FetchResult {
         asked.append(url.lastPathComponent)
+        guard !isOffline else { return .failure("network error") }
         guard url.deletingLastPathComponent().absoluteString == PhoneBrowser.adRules.absoluteString, let file = files[url.lastPathComponent] else { return .failure("HTTP 404") }
         let tag = FilterListConverter.hash(String(decoding: file, as: UTF8.self))
         return etag == tag ? .notModified : .success(file, etag: tag, lastModified: nil)
@@ -103,12 +106,12 @@ private actor Server {
         return (PhonePageBlocking(blocking, controller: controller) { me }, controller)
     }
 
+    func asked() throws -> PhoneBlocking.Asked { try JSONDecoder().decode(PhoneBlocking.Asked.self, from: Data(contentsOf: kept.appending(path: "asked.json"))) }
     /// Another day.
     func age(_ change: (inout PhoneBlocking.Asked) -> Void) throws {
-        let file = kept.appending(path: "asked.json")
-        var asked = try JSONDecoder().decode(PhoneBlocking.Asked.self, from: Data(contentsOf: file))
+        var asked = try asked()
         change(&asked)
-        try JSONEncoder().encode(asked).write(to: file)
+        try JSONEncoder().encode(asked).write(to: kept.appending(path: "asked.json"))
     }
 }
 
@@ -146,7 +149,7 @@ private actor Server {
         #expect(await phone.server.take() == ["index.json"] + rules.hashes.map { $0 + ".txt" })
         #expect(blocking.rules?.plan.hashes == rules.hashes)
         #expect(!blocking.isMissing)
-        #expect(await eventually { FileManager.default.fileExists(atPath: phone.kept.appending(path: "asked.json").path) })
+        #expect(await eventually { (try? phone.asked())?.answered != nil })
 
         blocking = phone.start()
         blocking.wake()
@@ -162,11 +165,11 @@ private actor Server {
         try await phone.server.put(old)
         var blocking = phone.start()
         blocking.wake()
-        #expect(await eventually { FileManager.default.fileExists(atPath: phone.kept.appending(path: "asked.json").path) })
+        #expect(await eventually { (try? phone.asked())?.answered != nil })
         _ = await phone.server.take()
 
-        // A day later there is nothing new.
-        try phone.age { $0.answered = Date(timeIntervalSinceNow: -25 * 3600) }
+        // Three days later there is nothing new.
+        try phone.age { ($0.answered, $0.parts) = (Date(timeIntervalSinceNow: -73 * 3600), Date(timeIntervalSinceNow: -73 * 3600)) }
         blocking = phone.start()
         blocking.wake()
         #expect(await eventually { await phone.server.take() == ["index.json"] })
@@ -174,7 +177,7 @@ private actor Server {
 
         // And then there is.
         try await phone.server.put(new)
-        #expect(await eventually { (try? phone.age { $0.answered = Date(timeIntervalSinceNow: -25 * 3600) }) != nil })
+        #expect(await eventually { (try? phone.age { ($0.answered, $0.parts) = (Date(timeIntervalSinceNow: -73 * 3600), Date(timeIntervalSinceNow: -73 * 3600)) }) != nil })
         blocking = phone.start()
         blocking.wake()
         #expect(await eventually { blocking.rules?.plan.hashes == new.hashes })
@@ -183,21 +186,47 @@ private actor Server {
         #expect(await phone.server.take() == ["index.json"] + changed.map { $0 + ".txt" })
     }
 
+    @Test func scriptsAreNewEveryDayAndThePartsLater() async throws {
+        let phone = Phone(), old = plan("ads.example"), new = plan("ads.example", "more.example", scriptlet: "json-prune")
+        try await phone.server.put(old)
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { (try? phone.asked())?.answered != nil })
+        try await phone.server.put(new)
+
+        for day in 1...2 {
+            _ = await phone.server.take()
+            try phone.age { ($0.answered, $0.parts) = (Date(timeIntervalSinceNow: -25 * 3600), Date(timeIntervalSinceNow: Double(day) * -25 * 3600)) }
+            blocking = phone.start()
+            blocking.wake()
+            #expect(await eventually { blocking.rules?.plan.scriptlets.first?.name == "json-prune" && (try? phone.asked())?.etag == nil })
+            #expect(await eventually { (try? phone.asked())?.failed == nil })
+            #expect(blocking.rules?.plan.hashes == old.hashes)
+            #expect(await phone.server.take() == ["index.json"])
+        }
+        try phone.age { ($0.answered, $0.parts) = (Date(timeIntervalSinceNow: -25 * 3600), Date(timeIntervalSinceNow: -73 * 3600)) }
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.rules?.plan.hashes == new.hashes })
+        #expect(await eventually { (try? phone.asked())?.etag != nil })
+    }
+
     @Test func whatIsWrongLeavesTheOldRules() async throws {
         let phone = Phone(), old = plan("ads.example"), new = plan("more.example")
         try await phone.server.put(old)
         var blocking = phone.start()
         blocking.wake()
-        #expect(await eventually { FileManager.default.fileExists(atPath: phone.kept.appending(path: "asked.json").path) })
+        #expect(await eventually { (try? phone.asked())?.answered != nil })
 
         func again(_ name: String, _ text: String?) async throws {
             try await phone.server.put(new)
             await phone.server.put(name, text)
             _ = await phone.server.take()
-            try phone.age { $0 = .init(etag: $0.etag, answered: Date(timeIntervalSinceNow: -25 * 3600)) }
+            try phone.age { $0 = .init(etag: $0.etag, answered: Date(timeIntervalSinceNow: -73 * 3600)) }
             blocking = phone.start()
             blocking.wake()
-            #expect(await eventually { (try? JSONDecoder().decode(PhoneBlocking.Asked.self, from: Data(contentsOf: phone.kept.appending(path: "asked.json"))))?.failed != nil })
+            #expect(await eventually { await phone.server.take().contains(name) })
+            try await Task.sleep(for: .milliseconds(100))
             #expect(blocking.rules?.plan.hashes == old.hashes)
             #expect(!blocking.isMissing)
         }
@@ -206,8 +235,15 @@ private actor Server {
         try await again(new.hashes[0] + ".txt", nil)
         try await again(new.hashes[0] + ".txt", "{}")
 
+        #expect(try phone.asked().failures == 1)
         // Not asked again at once, but when there is a connection again.
         try await phone.server.put(new)
+        await phone.server.isOffline(true)
+        try phone.age { $0 = .init(etag: $0.etag) }
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { (try? phone.asked())?.wasOffline == true })
+        await phone.server.isOffline(false)
         _ = await phone.server.take()
         blocking.wake()
         try await Task.sleep(for: .milliseconds(200))
@@ -218,17 +254,16 @@ private actor Server {
 
     @Test func itSaysWhenThereAreNoRules() async throws {
         let phone = Phone(), blocking = phone.start()
+        await phone.server.isOffline(true)
         blocking.wake()
         #expect(await eventually { blocking.isMissing })
+        await phone.server.isOffline(false)
         blocking.isOn = false
         #expect(await eventually { !blocking.isMissing })
         blocking.isOn = true
         try await phone.server.put(plan("ads.example"))
-        // Without any it tries each time the app is opened.
-        #expect(await eventually {
-            blocking.wake()
-            return blocking.rules != nil
-        })
+        blocking.askAgain()
+        #expect(await eventually { blocking.rules != nil })
         #expect(await eventually { !blocking.isMissing })
     }
 
@@ -331,19 +366,39 @@ private actor Server {
         #expect(isHandled() == false)
     }
 
-    @Test func rulesAreAskedForOnceADay() {
+    @Test func rulesAreAskedForWhenTheyAreOld() {
         let now = Date()
-        func isDue(_ answered: Double?, _ failed: Double? = nil, hasRules: Bool = true) -> Bool {
-            PhoneBlocking.isDue(.init(answered: answered.map { now.addingTimeInterval(-3600 * $0) }, failed: failed.map { now.addingTimeInterval(-3600 * $0) }), hasRules: hasRules, now: now)
+        func isDue(_ days: Double?, _ failed: Double? = nil, failures: Int = 1, hasRules: Bool = true) -> Bool {
+            PhoneBlocking.isDue(.init(answered: days.map { now.addingTimeInterval(-86400 * $0) }, failed: failed.map { now.addingTimeInterval(-60 * $0) }, failures: failures), hasRules: hasRules, now: now)
         }
         #expect(isDue(nil))
-        #expect(!isDue(23))
-        #expect(isDue(25))
-        #expect(!isDue(25, 0.1))
-        #expect(isDue(25, 0.5))
-        #expect(isDue(1, 0.1, hasRules: false))
+        #expect(!isDue(0.9))
+        #expect(isDue(1))
+        #expect(isDue(0.1, hasRules: false))
+        #expect(PhoneBlocking.wantsParts(.init()))
+        #expect(!PhoneBlocking.wantsParts(.init(parts: now.addingTimeInterval(-2.9 * 86400)), now: now))
+        #expect(PhoneBlocking.wantsParts(.init(parts: now.addingTimeInterval(-3 * 86400)), now: now))
+        // Longer each time, with rules or without.
+        #expect(!isDue(4, 0.5))
+        #expect(isDue(4, 1))
+        #expect(!isDue(nil, 4, failures: 2, hasRules: false))
+        #expect(isDue(nil, 5, failures: 2, hasRules: false))
+        #expect(!isDue(nil, 300, failures: 99, hasRules: false))
+        #expect(isDue(nil, 361, failures: 99, hasRules: false))
         // The phone's clock was wrong.
-        #expect(isDue(-48))
+        #expect(isDue(-2))
+    }
+
+    @Test func anAppThatWasEndedInTheMiddleWaitsToo() async throws {
+        let phone = Phone()
+        try await phone.server.put(plan("ads.example"))
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(), failures: 3)).write(to: phone.kept.appending(path: "asked.json"))
+        let blocking = phone.start()
+        blocking.wake()
+        blocking.askAgain()
+        #expect(await eventually { blocking.isMissing })
+        #expect(await phone.server.take().isEmpty)
     }
 
     @Test func sitesAreFoundByTheirNames() {

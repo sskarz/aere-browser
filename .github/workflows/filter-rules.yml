@@ -1,14 +1,20 @@
 name: iPhone Filter Rules
 
 # Turns the lists of ads and trackers into finished rules for the iPhone browser and puts them on the branch `filter-rules`
-# (docs/features/iphone-browser.md, "Ads"). If a list is missing or WebKit refuses a rule it fails, and the old rules stay.
+# (docs/features/iphone-browser.md, "Ads"). If a list is missing or something looks wrong it fails, and the old rules stay.
 
 on:
   schedule:
     - cron: "23 9 * * *"
   push:
     branches: [main]
-    paths: ["phone/FilterRules/**", ".github/workflows/filter-rules.yml"]
+    paths:
+      - "phone/FilterRules/**"
+      - ".github/workflows/filter-rules.yml"
+      - "Aere Browser/Engine/FilterList*.swift"
+      - "Aere Browser/Features/ContentBlocking/ScriptletCatalog.swift"
+      - "Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift"
+      - "Aere Browser/Features/ContentBlocking/RemoveParamEngine.swift"
   workflow_dispatch:
 
 permissions:
@@ -46,30 +52,49 @@ jobs:
         with:
           name: rules
           path: new
+      - name: Put it together
+        env:
+          ADDRESS: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          # Only plain files with names we know: what else is in there never meets git or the token.
+          mkdir branch
+          cp new/README.md new/LICENSE branch/
+          printf '\nMade on %s from [%s](%s/%s/tree/%s/phone/FilterRules).\n' "$(date -u +%F)" "${GITHUB_SHA:0:7}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> branch/README.md
+          for folder in 1 lists; do
+            mkdir "branch/$folder"
+            find "new/$folder" -maxdepth 1 -type f \( -name '*.txt' -o -name index.json \) -exec cp {} "branch/$folder/" \;
+          done
+          test -s branch/1/index.json
+          # 2: there is no such branch yet. Any other problem stops here, or what older apps need would be lost.
+          found=0
+          git ls-remote --exit-code --heads "$ADDRESS" filter-rules > /dev/null || found=$?
+          if [ "$found" = 0 ]; then
+            git clone -q --depth 1 --branch filter-rules "$ADDRESS" old
+            for folder in old/[0-9]*; do
+              name="$(basename "$folder")"
+              if [ -d "branch/$name" ]; then
+                # A phone may have read yesterday's index a moment ago: its parts stay one more day.
+                for hash in $(jq -r '.hashes[] | select(test("^[0-9a-f]+$"))' "$folder/index.json"); do
+                  if [ -f "$folder/$hash.txt" ] && [ ! -e "branch/$name/$hash.txt" ]; then cp "$folder/$hash.txt" "branch/$name/"; fi
+                done
+              else
+                # For apps that read an older format.
+                cp -R "$folder" branch/
+              fi
+            done
+          elif [ "$found" != 2 ]; then
+            exit 1
+          fi
       - name: Push the branch
         env:
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          address="https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git"
-          if git clone -q --depth 1 --branch filter-rules "$address" old; then
-            for folder in old/[0-9]*; do
-              name="$(basename "$folder")"
-              if [ -d "new/$name" ]; then
-                # A phone may have read yesterday's index a moment ago: its parts stay one more day.
-                jq -r '.hashes[]' "$folder/index.json" | grep -xE '[0-9a-f]+' | while read -r hash; do
-                  if [ -f "$folder/$hash.txt" ]; then cp -n "$folder/$hash.txt" "new/$name/" || true; fi
-                done
-              else
-                # For apps that read an older format.
-                cp -R "$folder" new/
-              fi
-            done
-          fi
           # Always one commit, or the repository would grow by megabytes a day.
-          cd new
+          cd branch
           git init -q -b filter-rules
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Filter rules of $(date -u +%F)" -m "Made from $GITHUB_SHA by .github/workflows/filter-rules.yml"
-          git push -q --force "$address" filter-rules
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" filter-rules

@@ -23,6 +23,7 @@ import Foundation
     static let lists = ["ublock-filters", "ublock-quick-fixes", "easylist", "easyprivacy"]
     /// All of them together had 162,000 in December 2026.
     static let fewest = 100_000
+    static let mostRefused = 50
 
     struct Problem: Error, CustomStringConvertible { let description: String }
 
@@ -41,7 +42,7 @@ import Foundation
         let rules = folder.appending(path: "\(format)"), texts = folder.appending(path: "lists")
         for new in [rules, texts] { try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true) }
 
-        var outputs: [FilterListConverter.Output] = [], names: [String] = []
+        var outputs: [FilterListConverter.Output] = []
         for id in lists {
             guard let source = FilterListManager.defaultSources.first(where: { $0.id == id }) else { throw Problem(description: "\(id): not a list of the Mac app's") }
             let text = try await load(source, from: given), output = FilterListConverter.convert(text)
@@ -49,22 +50,18 @@ import Foundation
             print("\(source.name): \(output.converted) filters, \(output.skippedTotal) skipped")
             try Data(text.utf8).write(to: texts.appending(path: id + ".txt"))
             outputs.append(output)
-            names.append(FilterListConverter.hash(text))
         }
         // (Generic hiding is off, as on the Mac: those thousands of rules cost every page more than they hide.)
-        let plan = FilterListConverter.plan(FilterListConverter.merge(outputs), genericHiding: false)
+        var plan = FilterListConverter.plan(FilterListConverter.merge(outputs), genericHiding: false)
         guard plan.filters >= fewest else { throw Problem(description: "Only \(plan.filters) filters") }
-        try await check(plan)
+        plan = try await checked(plan)
 
         for (part, hash) in zip(plan.shards, plan.hashes) {
             guard !part.contains(where: { $0.contains(where: \.isNewline) }) else { throw Problem(description: "\(hash): a rule with more than one line") }
             try Data(part.joined(separator: "\n").utf8).write(to: rules.appending(path: hash + ".txt"))
         }
-        let index = FilterListManager.PlanCache(key: FilterListConverter.hash((names + plan.hashes).joined(separator: " ")), plan: plan)
-        guard FilterListManager.isPlausible(index) else { throw Problem(description: "The phone wouldn't take this index") }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(index).write(to: rules.appending(path: "index.json"))
+        guard FilterListManager.isPlausible(FilterListManager.PlanCache(key: "", plan: plan)) else { throw Problem(description: "The phone wouldn't take this index") }
+        try index(plan).write(to: rules.appending(path: "index.json"))
         print("\(plan.ruleCount) rules in \(plan.shards.count) parts, \(plan.scriptlets.count) scriptlets, \(plan.extendedCss.count) styles, \(plan.removeParamRules.count) for addresses")
     }
 
@@ -80,13 +77,32 @@ import Foundation
         return text
     }
 
-    /// WebKit takes a part as a whole or not at all, and phones would have to look for the rule it doesn't like.
-    static func check(_ plan: FilterListConverter.ShardPlan) async throws {
+    /// The same bytes for the same rules, and a `key` for what is in it.
+    static func index(_ plan: FilterListConverter.ShardPlan) throws -> Data {
+        let encoded = try JSONEncoder().encode(FilterListManager.PlanCache(key: "", plan: plan))
+        guard var index = try JSONSerialization.jsonObject(with: encoded) as? [String: Any], let domains = index["siteHidingDomains"] as? [String: [String]] else { throw Problem(description: "No index") }
+        // (Sets there, in a new order each time.)
+        index["siteHidingDomains"] = domains.mapValues { $0.sorted() }
+        let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+        index["key"] = FilterListConverter.hash(String(decoding: try JSONSerialization.data(withJSONObject: index, options: options), as: UTF8.self))
+        return try JSONSerialization.data(withJSONObject: index, options: options)
+    }
+
+    /// WebKit takes a part as a whole or not at all, and phones would have to look for the rule it doesn't like. So it isn't in there.
+    static func checked(_ plan: FilterListConverter.ShardPlan) async throws -> FilterListConverter.ShardPlan {
         let folder = FileManager.default.temporaryDirectory.appending(path: "filter-rules-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: folder) }
         let blocker = ContentBlocker(directory: folder)
         for (part, hash) in zip(plan.shards, plan.hashes) { _ = try await blocker.filterShard(rules: part, hash: "f" + hash) }
-        guard blocker.rejectedFilterRules == 0 else { throw Problem(description: "WebKit refuses \(blocker.rejectedFilterRules) rules") }
+        let refused = Set(blocker.refusedFilterRules)
+        guard !refused.isEmpty else { return plan }
+        refused.forEach { print("WebKit refuses \($0)") }
+        guard refused.count <= mostRefused else { throw Problem(description: "WebKit refuses \(refused.count) rules") }
+        var new = plan
+        new.shards = plan.shards.map { $0.filter { !refused.contains($0) } }
+        new.hashes = new.shards.map { FilterListConverter.hash($0.joined(separator: ",")) }
+        new.siteHidingDomains = Dictionary(uniqueKeysWithValues: zip(plan.hashes, new.hashes).compactMap { old, hash in plan.siteHidingDomains[old].map { (hash, $0) } })
+        return new
     }
 }
 

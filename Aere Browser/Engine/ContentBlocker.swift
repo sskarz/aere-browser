@@ -174,6 +174,8 @@ final class ContentBlocker {
 
     /// Rules WebKit refused in filter shards (found by bisection), and probe compiles spent finding them.
     private(set) var rejectedFilterRules = 0
+    /// The rules themselves (phone/FilterRules leaves them out of what it publishes).
+    private(set) var refusedFilterRules: [String] = []
     private(set) var probeCompiles = 0
     private(set) var filterShardCompileCount = 0
     /// (Tests / diagnostics) The hashes of the shards actually compiled (not found in the store) this session.
@@ -223,6 +225,7 @@ final class ContentBlocker {
                 good.append(contentsOf: slice)
             } else if slice.count == 1 {
                 rejected += 1
+                refusedFilterRules.append(contentsOf: slice)
             } else {
                 let middle = slice.startIndex + slice.count / 2
                 try await isolate(slice[slice.startIndex..<middle])

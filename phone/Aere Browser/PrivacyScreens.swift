@@ -17,8 +17,8 @@ struct PrivacySection: View {
         Section {
             Toggle(isOn: $blocking.isOn) {
                 Text("Block Ads and Trackers")
-                // Nothing is blocked yet, whatever the switch says.
-                if blocking.isMissing { Text("Waiting for a connection").soft().transition(.opacity) }
+                // Its rules didn't load so far, whatever the switch says.
+                if blocking.isMissing { Text("Not blocking yet").soft().transition(.opacity) }
             }
             .animation(.default, value: blocking.isMissing)
             Toggle("Reject Cookie Banners", isOn: $blocking.rejectsBanners)
