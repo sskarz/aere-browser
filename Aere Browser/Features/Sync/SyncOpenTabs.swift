@@ -85,6 +85,8 @@ extension SyncTab {
         guard address.utf8.count <= SyncTabFields.maxAddress, let url = SharedSpaceText.address(address) else { return nil }
         self.init(url: url, title: SharedSpaceText.line(title, limit: SyncTabFields.maxTitle), space: space)
     }
+
+    nonisolated var shownTitle: String { title.isEmpty ? URLDisplay.host(of: url) : title }
 }
 
 extension SyncLedger {

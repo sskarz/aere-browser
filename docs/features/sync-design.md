@@ -10,7 +10,8 @@ Spaces, pinned tabs, folders, Favorites and the choices made in Settings, the sa
 |---|---|
 | Profiles (their names), Spaces (name, theme, colour, icon, order), pinned tabs, the names given to them, folders, Favorites | Website sign-ins, passwords, addresses, history, private windows, downloads, what a site may do |
 | Search engine, search keywords, changed shortcuts, Flight Paths | Agents: chats, projects, permissions, keys. The Agent profile and its tabs |
-| The names of the person's Macs and when each was last used | Today tabs, notes, Sketchbooks, Live Folders, Boosts (some may come later) |
+| The names of the person's Macs and when each was last used | Notes, Sketchbooks, Live Folders, Boosts (some may come later) |
+| What is open in Today, as a list for the other devices ("Open tabs" below) | The Today tabs themselves: nothing done on one device opens or closes one on another |
 
 A profile that is deleted on one Mac stays on the others: its sign-ins, history and passwords exist only there.
 
@@ -28,6 +29,17 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 - **The names given to tabs can't be read on one Mac:** it takes iCloud's instead of deleting them everywhere, and the unreadable file is kept (lesson 2412).
 - **A new Mac:** after the welcome screens, when iCloud has something, a card offers to bring it in.
 
+## Open tabs (2026-12-25)
+
+Under Today of each Space stands a line for every other Mac and iPhone that has something open there. It is folded until the person looks, and shows five tabs before "Show more". A press opens the page here, or goes to the tab that shows it already. The Command Bar offers up to two such pages ("On MacBook Pro") after what is open here. Settings ▸ Sync ▸ "Open tabs, listed under Today" is each device's own switch: off, it neither sends its list nor shows the others'.
+
+- **A list, never tabs.** Each device writes its own into its `mac` record (`SyncOpenTabs.swift`) and only reads the others'. The lists never go through `plan`, so one that is lost, old or empty can't open or close anything.
+- **What is on it:** Today's tabs with a web address, the one used last first, 200 at most. Not private windows, agents' tabs, tabs with website data of their own, pinned tabs (they sync anyway), notes and chats, or an address with a sign-in in it.
+- **When it is sent:** ten seconds after something was opened or closed, then every two minutes at most, every hour while Aere is behind other apps, and at once when the person leaves it or the Mac goes to sleep. A new title or order alone is no reason to send.
+- **How old:** a list that is two hours old or more says so ("yesterday"). After 30 days without its device it goes, from iCloud too, and is back when the device is. A device that is removed or turns sync off takes its list along.
+- **A Space this device doesn't have:** its tabs stand in the first one.
+- **An older Aere** keeps the fields as they are and shows nothing.
+
 ## How it is made (`Features/Sync/`)
 
 | File | |
@@ -39,6 +51,7 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 | `Workspace+Sync`, `SyncChoices` | The sidebar and the settings as records, and a plan carried out through the same functions the person's own actions use |
 | `SyncTransport` | The line between the rules and iCloud. `CloudKitSyncTransport` is the real one (`CKSyncEngine`, the private database), `PracticeSyncTransport` the pretend one |
 | `SyncTurn` | Whose turn it is to join |
+| `SyncOpenTabs` | What is open on each device: the fields, when they are sent, and the others' lists. `Features/Sidebar/DeviceTabsView` shows them |
 | `SyncCenter` | Runs a round: notes changes two seconds after they happen, sends, takes in, carries out when no mouse button is down |
 | `SyncSetup`, `SyncCard`, `SyncSettingsView`, `SyncText` | What the person sees |
 
@@ -58,7 +71,7 @@ The agreed state is in the tables `sync_records` and `sync_state` (schema 33), w
 
 ## Tests
 
-`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same. That last one runs 6 sequences; `AERE_SEQUENCES` and `AERE_FIRST_SEED` run more or others.
+`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same (`SyncOpenTabsUnitTests`: what is open, as lists). That last one runs 6 sequences; `AERE_SEQUENCES` and `AERE_FIRST_SEED` run more or others.
 
 `Aere BrowserE2ETests/Features/Sync/SyncE2ETests` checks the Sync page and every card in a real window, light and dark, against another Mac that is only a ledger. Its pictures are in `docs/pr-screenshots/sync/`.
 

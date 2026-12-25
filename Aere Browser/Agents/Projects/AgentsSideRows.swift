@@ -21,6 +21,8 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         case archive
         /// (Your Machines) "Show more": its chevron points down, and up once they are all there.
         case more(isOpen: Bool)
+        /// (Sync) A page on another device: its site's `favicon`, or this letter.
+        case site(letter: String)
     }
 
     static let height: CGFloat = 32
@@ -42,6 +44,8 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
     private let iconView = ProjectIconView()
     /// (Your Machines) On "Show more".
     private(set) var chevron: InkChevronView?
+    /// Of a `.site`.
+    var favicon: NSImage? { didSet { if favicon !== oldValue { needsDisplay = true } } }
     let badge: Int
     let isSelected: Bool
     let faded: Bool
@@ -201,6 +205,10 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(1.2)
             ctx.strokePath()
+        case .site(let letter):
+            if let favicon {
+                favicon.draw(in: mark, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            } else { TabRowView.drawLetter(letter, in: mark, seed: seed, faded: false, ctx, dark: dark) }
         case .icon, .more:
             break
         }

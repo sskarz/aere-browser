@@ -82,6 +82,8 @@ struct SidebarContent {
     var staples: [SidebarStaple] = []
     /// (Project Spaces, step 2) The project section at the top of a project Space (nil: an ordinary Space).
     var project: ProjectSectionModel? = nil
+    /// (Sync) What is open on the person's other devices, under Today.
+    var devices: [SidebarDevice] = []
 }
 
 /// Something in the sidebar that has a context menu.
@@ -162,6 +164,7 @@ final class SidebarView: FlippedDrawnView {
     let tidyThreads = TidyThreadsView()
     let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
     let todaySection = FlippedView()
+    let devicesSection = DeviceTabsView()
     private let todayHeader = SectionHeaderView(title: "Today")
     let newTabButton = NewTabRowButton()
     let scrollView = NSScrollView()
@@ -343,7 +346,7 @@ final class SidebarView: FlippedDrawnView {
         [pinnedHeader, newFolderButton, pinnedPlaceholder].forEach(pinnedSection.addSubview)
         [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton, tidyThreads].forEach(todaySection.addSubview)
         tidyThreads.sidebar = self
-        [projectSection, pinnedSection, todaySection].forEach(listView.addSubview)
+        [projectSection, pinnedSection, todaySection, devicesSection].forEach(listView.addSubview)
         projectSection.isHidden = true
         extensionsToolbar.isHidden = true
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, incognitoTag,
@@ -694,6 +697,7 @@ final class SidebarView: FlippedDrawnView {
         for row in newToday where row.superview !== todaySection { todaySection.addSubview(row) }
         pinnedPlaceholder.isHidden = !content.pinned.isEmpty
         let goneStaples = syncStapleViews()
+        devicesSection.apply(content.devices, settles: sameSpace && settlesChanges && !hidesTabSections)
 
         setSpaces(content.spaces, current: content.currentSpaceID, settles: sameSpace && settlesChanges)
         incognitoTag.isHidden = !content.isIncognito || content.isPractice
@@ -706,7 +710,7 @@ final class SidebarView: FlippedDrawnView {
         let cut = projectSection.takeCutAbove()
         if let place { scrollList(to: place) } else if keepsChats, side == nil {
             if cut > 0 { scrollList(to: scrolled - cut) }
-            settleList(from: scrolled - cut)
+            if hidesTabSections { settleList(from: scrolled - cut) }
         }
         if let side { settleSide(side) } else if sameSpace { blendRows(from: before) }
         fadeGoneRows(goneRows)
@@ -721,6 +725,17 @@ final class SidebarView: FlippedDrawnView {
         if !hidesTabSections, let selected = rows.first(where: \.isSelected) ?? selectedEasel {
             listView.scrollToVisible(selected.convert(selected.bounds, to: listView))
         }
+    }
+
+    /// (Sync) Only what the other devices have open changed, or how much of it shows: the list stays where it is.
+    func apply(devices: [SidebarDevice]) {
+        guard devices != content.devices else { return }
+        content.devices = devices
+        let scrolled = scrollView.contentView.bounds.minY
+        devicesSection.apply(devices, settles: settlesChanges && !hidesTabSections)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if !hidesTabSections { settleList(from: scrolled) }
     }
 
     /// Where Tabs and Agents were scrolled to in the Space shown.
@@ -746,7 +761,7 @@ final class SidebarView: FlippedDrawnView {
     /// Fewer rows than before, and the list was near its end: it has moved down by what isn't there any more, and settles there.
     private func settleList(from scrolled: CGFloat) {
         let moved = scrollView.contentView.bounds.minY - scrolled
-        guard settlesChanges, hidesTabSections, moved < -0.5 else { return }
+        guard settlesChanges, moved < -0.5 else { return }
         let place = InkSettle.place(of: listView)
         guard let run = InkSettle(in: self) else { return }
         run.take(over: listMotion)
@@ -1080,6 +1095,7 @@ final class SidebarView: FlippedDrawnView {
         var views: [NSView] = []
         var pinnedSectionY: CGFloat = 0
         var todaySectionY: CGFloat = 0
+        var devicesSectionY: CGFloat = 0
         var isEmpty: Bool { rows.isEmpty }
     }
     private var rowRun: AereMotion.Run?
@@ -1102,6 +1118,7 @@ final class SidebarView: FlippedDrawnView {
         }
         result.pinnedSectionY = pinnedSection.frame.minY + drawn(pinnedSection).dy
         result.todaySectionY = todaySection.frame.minY + drawn(todaySection).dy
+        result.devicesSectionY = devicesSection.frame.minY + drawn(devicesSection).dy
         return result
     }
 
@@ -1116,7 +1133,7 @@ final class SidebarView: FlippedDrawnView {
         var steps: [AereMotion.Step] = []
         func translation(_ dy: CGFloat) -> NSValue { NSValue(caTransform3D: CATransform3DMakeTranslation(0, dy, 0)) }
         if !plan.reduced {
-            for (section, y) in [(pinnedSection, before.pinnedSectionY), (todaySection, before.todaySectionY)] {
+            for (section, y) in [(pinnedSection, before.pinnedSectionY), (todaySection, before.todaySectionY), (devicesSection, before.devicesSectionY)] {
                 let delta = y - section.frame.minY
                 guard abs(delta) > 0.5 else { continue }
                 section.wantsLayer = true
@@ -1170,6 +1187,7 @@ final class SidebarView: FlippedDrawnView {
         let showsTabs = !hidesTabSections
         pinnedSection.isHidden = !showsTabs
         todaySection.isHidden = !showsTabs
+        devicesSection.isHidden = !showsTabs || content.devices.isEmpty
         stapleViews.values.forEach { $0.isHidden = !showsTabs }
         guard showsTabs else {
             let contentHeight = top + 8
@@ -1213,7 +1231,9 @@ final class SidebarView: FlippedDrawnView {
         tidyThreads.frame = NSRect(x: 0, y: 0, width: min(width, AereMotion.Timing.TidyThreads.marginWidth), height: ty)
         tidyThreads.layoutThreads()
         layoutStaples()
-        let contentHeight = todaySection.frame.maxY + 8
+        // (Placed without a device too, so that the first one doesn't come from somewhere else.)
+        devicesSection.frame = NSRect(x: 0, y: todaySection.frame.maxY + 10, width: width, height: devicesSection.layout(width: width))
+        let contentHeight = (devicesSection.isHidden ? todaySection : devicesSection).frame.maxY + 8
         listView.frame = NSRect(x: 0, y: 0, width: width, height: max(contentHeight, scrollView.contentSize.height))
         scrollView.verticalScrollElasticity = contentHeight > scrollView.contentSize.height + 1 ? .allowed : .none
     }

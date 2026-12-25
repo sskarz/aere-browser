@@ -304,10 +304,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
         commandBar.isTesting = isTesting
         commandBar.entriesProvider = { [weak self] in self?.commandBarEntries() ?? [] }
-        commandBar.faviconProvider = { [weak self] url in
-            guard let self, let profile = self.currentProfile?.tabProfile else { return nil }
-            return self.workspace.engine.favicon(for: url, profile: profile)
-        }
+        commandBar.elsewhereProvider = { [weak self] in self?.commandBarElsewhere ?? [] }
+        commandBar.faviconProvider = { [weak self] url in self.flatMap { $0.siteIcon(url, in: $0.currentSpace) } }
         commandBar.spaceIconProvider = { [weak self] id in self?.workspace.space(id)?.icon }
         commandBar.spaceLookProvider = { [weak self] id in
             self?.workspace.space(id).map { SpaceIcon.Look(color: $0.color, theme: $0.theme) }
@@ -418,6 +416,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onNewEasel = { [weak self] in self?.newEasel() }
         sidebar.onTidyTabs = { [weak self] in self?.tidyToday() }
         sidebar.onCancelTidy = { [weak self] in self?.cancelTidy() }
+        setUpSidebarDevices()
         observeTidySettings()
         beginTidyTitles()
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
@@ -1844,6 +1843,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
         content.isIncognito = isIncognito
         content.isPractice = workspace.isPractice
+        content.devices = sidebarDevices(in: space)
         return content
     }
 

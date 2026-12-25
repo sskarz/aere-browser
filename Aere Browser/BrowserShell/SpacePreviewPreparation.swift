@@ -95,6 +95,7 @@ struct PreviewSignature: Equatable {
     var splitIDs: Set<UUID> = []
     /// (2026-12-17) The Agents side's projects and chats: a stock made before they changed is stale.
     var project: ProjectSectionModel?
+    var devices: [SidebarDevice] = []
 }
 
 extension SidebarContent {
@@ -123,7 +124,7 @@ extension SidebarContent {
         return PreviewSignature(favorites: favorites.map(ObjectIdentifier.init), pinned: pinned.map(row),
                                 today: today.map(row), spaces: spaces, currentSpaceID: currentSpaceID,
                                 profileName: profileName, isIncognito: isIncognito, selectedID: selectedID,
-                                splitIDs: splitIDs, project: project.map(Self.stable))
+                                splitIDs: splitIDs, project: project.map(Self.stable), devices: devices)
     }
 }
 

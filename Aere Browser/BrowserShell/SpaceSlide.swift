@@ -516,6 +516,7 @@ final class SpaceSlideController: NSObject {
         ghost.setAccessibilityLabel("Next Space")
         ghost.setAccessibilityValue(space.name)
         clip.addSubview(ghost)
+        ghost.devicesSection.iconProvider = { [weak owner] in owner?.siteIcon($0, in: space) }
         ghost.apply(inputs.content)
         // (2026-12-13) Downloads shows in the footer only while active: the preview's footer matches the live one.
         ghost.libraryButton.activity = sidebar.libraryButton.activity
@@ -565,6 +566,7 @@ final class SpaceSlideController: NSObject {
         var trimmed = content
         trimmed.pinned = Array(content.pinned.prefix(capacity))
         trimmed.today = Array(content.today.prefix(max(0, capacity - trimmed.pinned.count)))
+        trimmed.devices = []
         return trimmed
     }
 

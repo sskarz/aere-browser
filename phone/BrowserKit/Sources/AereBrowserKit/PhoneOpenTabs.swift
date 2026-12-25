@@ -27,10 +27,6 @@ public nonisolated struct PhoneDevice: Equatable, Identifiable, Sendable {
     public let tabs: [Tab]
 }
 
-extension SyncTab {
-    nonisolated var shownTitle: String { title.isEmpty ? URLDisplay.host(of: url) : title }
-}
-
 extension PhoneSidebar {
     /// Everything open in Today, for the other devices.
     nonisolated var openTabs: [SyncTab] {

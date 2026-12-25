@@ -25,6 +25,8 @@ final class SyncCenter {
 
     /// What the Sync page shows may have changed.
     static let didChangeNotification = Notification.Name("AereSyncDidChange")
+    /// `others` changed, or how much of them the windows show (`DeviceFolds`).
+    static let othersDidChangeNotification = Notification.Name("AereSyncOthersDidChange")
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "sync")
 
     /// Why it is off although it was on.
@@ -70,6 +72,18 @@ final class SyncCenter {
     private(set) var isOpen = false
     private(set) var isOn = false
     private(set) var parts = Set(SyncPart.allCases)
+    /// Whether what is open here is shown on the other devices, and theirs here.
+    private(set) var sharesTabs = true
+    /// What is open on the person's other devices.
+    private(set) var others: [SyncTabDevice] = []
+    private var tabSender = SyncTabSender()
+    private var tabReader = SyncTabReader()
+    private var tabsLater: Task<Void, Never>?
+    private var isPersonLeaving = false
+    private var sleepObserver: NSObjectProtocol?
+    var isInFront: () -> Bool = { NSApp.isActive }
+    /// Tabs an agent opened, whatever data they use.
+    var agentTabs: () -> Set<UUID> = { Set(AgentSessionManager.shared.sessions.values.flatMap(\.ownTabIDs)) }
     private(set) var problem: SyncProblem?
     private(set) var offReason: OffReason?
     private(set) var ledger = SyncLedger(mac: "")
@@ -134,7 +148,7 @@ final class SyncCenter {
     // MARK: Launch and quit
 
     private enum StateKey {
-        static let isOn = "on", parts = "parts", mac = "mac", account = "account", engine = "engine", machine = "machine", offReason = "offReason", arrival = "arrival"
+        static let isOn = "on", parts = "parts", mac = "mac", account = "account", engine = "engine", machine = "machine", offReason = "offReason", arrival = "arrival", noTabs = "noTabs"
     }
 
     /// Set when a backup was swapped in before the database opened.
@@ -149,6 +163,7 @@ final class SyncCenter {
         macID = text(StateKey.mac) ?? ""
         offReason = text(StateKey.offReason).flatMap(OffReason.init(rawValue:))
         if let kept = state[StateKey.parts].flatMap({ try? JSONDecoder().decode(Set<SyncPart>.self, from: $0) }) { parts = kept }
+        sharesTabs = state[StateKey.noTabs] == nil
         let wasOn = text(StateKey.isOn) == "1"
         isOpen = true
         if settings.defaults.bool(forKey: Self.restoredKey) {
@@ -201,7 +216,13 @@ final class SyncCenter {
         watch(NSApplication.didBecomeActiveNotification, nil) { $0.appBecameActive() }
         watch(TabTitleCenter.didSetNameNotification, TabTitleCenter.center(for: workspace)) { $0.somethingChanged() }
         // For whatever isn't announced, leaving the app is a good moment to look.
-        watch(NSApplication.didResignActiveNotification, nil) { $0.somethingChanged() }
+        watch(NSApplication.didResignActiveNotification, nil) {
+            $0.isPersonLeaving = true
+            $0.somethingChanged()
+        }
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.macFallsAsleep() }
+        }
         // Pushes to a Mac can come late or not at all. So Aere also looks by itself: every five minutes in front, else every hour.
         let timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.someTimePassed() }
@@ -233,6 +254,10 @@ final class SyncCenter {
         retry = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        sleepObserver.map(NSWorkspace.shared.notificationCenter.removeObserver)
+        sleepObserver = nil
+        tabsLater?.cancel()
+        tabsLater = nil
         pending?.cancel()
         pending = nil
         regularly?.invalidate()
@@ -260,6 +285,7 @@ final class SyncCenter {
         askForLostNames()
         let hasNew = ledger.observe(entities(), parts: parts, now: now())
         noteThisMac()
+        noteTabs()
         save()
         if hasNew { changed() }
     }
@@ -285,6 +311,50 @@ final class SyncCenter {
         guard ms - seen > 1_800_000 || ledger.records[macRecord]?.payload["name"] != macName || ledger.records[macRecord]?.payload.isDeleted == true else { return }
         guard ledger.records[macRecord]?.payload["removed"] != "1" else { return }
         ledger.write(macRecord, ["name": macName, "seen": String(Int64(ms))], now: now())
+    }
+
+    // MARK: Open tabs (`SyncOpenTabs`)
+
+    /// What is open here for the others, and what is open there.
+    private func noteTabs(_ moment: SyncTabSender.Moment? = nil) {
+        guard !isLeaving else { return }
+        let moment = moment ?? (isInFront() ? .inFront : isPersonLeaving ? .leaving : .behind)
+        isPersonLeaving = false
+        tabsLater?.cancel()
+        let due = tabSender.note(sharesTabs ? workspace.syncOpenTabs(besides: agentTabs()) : nil, as: macRecord, kind: RemoteMac.hasBattery ? .laptop : .desktop, in: &ledger, moment, now: now())
+        tabsLater = due.map { due in
+            Task { [weak self, wait = due.timeIntervalSince(now())] in
+                try? await Task.sleep(for: .seconds(max(wait, 0)))
+                guard !Task.isCancelled, let self else { return }
+                self.noteChanges()
+                self.transport.changesAreWaiting()
+            }
+        }
+        let new = tabReader.devices(in: &ledger, besides: macRecord, now: now())
+        setOthers(sharesTabs ? new : [])
+    }
+
+    private func setOthers(_ new: [SyncTabDevice]) {
+        guard others != new else { return }
+        others = new
+        NotificationCenter.default.post(name: Self.othersDidChangeNotification, object: self)
+    }
+
+    /// The lid was closed over it: there is only a moment.
+    private func macFallsAsleep() {
+        guard isOn, !isApplying else { return }
+        noteTabs(.leaving)
+        save()
+        if isConnected, ledger.records[macRecord]?.needsUpload == true { Task { await transport.syncNow() } }
+    }
+
+    func setSharesTabs(_ on: Bool) {
+        guard sharesTabs != on else { return }
+        sharesTabs = on
+        save([StateKey.noTabs: on ? nil : Data("1".utf8)])
+        noteChanges()
+        transport.changesAreWaiting()
+        changed()
     }
 
     private func save(_ state: [String: Data?] = [:]) { store.saveSync(ledger.takeUnsaved(), dropped: ledger.takeDropped(), state: state) }
@@ -571,6 +641,7 @@ final class SyncCenter {
                                       StateKey.machine: Data(machine.utf8), StateKey.parts: try? JSONEncoder().encode(parts), StateKey.offReason: nil,
                                       StateKey.arrival: arrival.map { Data($0.rawValue.utf8) }]
         state[StateKey.engine] = .some(nil)
+        state[StateKey.noTabs] = .some(sharesTabs ? nil : Data("1".utf8))
         save(state)
         begin()
         connect(found.account)
@@ -602,6 +673,7 @@ final class SyncCenter {
         guard isOn, !isLeaving else { return }
         isLeaving = true
         noteChanges()
+        ledger.clearTabs(of: macRecord, now: now())
         ledger.delete(macRecord, now: now())
         if hasTurn { ledger.write(SyncTurn.name, [SyncTurn.mac: nil], now: now()) }
         // The person doesn't wait for a bad connection.
@@ -622,6 +694,7 @@ final class SyncCenter {
         isOn = false
         problem = nil
         offReason = reason
+        setOthers([])
         save([StateKey.isOn: Data("0".utf8), StateKey.offReason: reason.map { Data($0.rawValue.utf8) }])
         changed()
     }
@@ -638,14 +711,17 @@ final class SyncCenter {
         turnSeen = nil
         ledger = SyncLedger(mac: "")
         offReason = reason
+        setOthers([])
         store.forgetSync()
-        store.saveSync([], state: [StateKey.parts: try? JSONEncoder().encode(parts), StateKey.offReason: reason.map { Data($0.rawValue.utf8) }])
+        store.saveSync([], state: [StateKey.parts: try? JSONEncoder().encode(parts), StateKey.noTabs: sharesTabs ? nil : Data("1".utf8), StateKey.offReason: reason.map { Data($0.rawValue.utf8) }])
         changed()
     }
 
     func remove(mac id: String) {
         guard isOn, id != macID else { return }
         ledger.write(SyncKind.mac.recordName(id), ["removed": "1"], now: now())
+        ledger.clearTabs(of: SyncKind.mac.recordName(id), now: now())
+        noteTabs()
         save()
         transport.changesAreWaiting()
         changed()

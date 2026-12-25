@@ -224,8 +224,12 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
     func testOnlyWhatShouldLeaveTheMacDoes() async throws {
         let (a, _) = try await pair()
         a.pin("bread")
+        // (What is open in Today goes along as a list: `SyncOpenTabsUnitTests`.)
         let today = a.workspace.openTab(url: URL(string: "https://private.example/")!, in: a.home, after: nil, load: false)
         XCTAssertEqual(today.section, .today)
+        a.center.setSharesTabs(false)
+        rounds()
+        a.clockError = 3600
         rounds()
         let records = cloud.changes(since: 0).records
         XCTAssertFalse(records.contains { $0.payload?.fields.values.contains { $0.value?.contains("private.example") == true } ?? true })
