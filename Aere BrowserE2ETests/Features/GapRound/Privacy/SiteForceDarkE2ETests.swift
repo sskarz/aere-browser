@@ -252,7 +252,9 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
             .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>body{margin:0;background:#fff;color:#222}
             p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none;transition:color .2s}.active{background:#1a56db;color:#fff}</style></head>
-            <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p></body></html>
+            <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p>
+            <span id="icon" style="display:block;width:40px;height:40px;background:#404244;mask-image:linear-gradient(#000,#000)"></span>
+            <span id="shade" style="display:block;width:300px;height:40px;background:#111;mask-image:linear-gradient(#000,#000)"></span></body></html>
             """)
         }
         let url = fixtureURL("/sm/links"), tab = try await openTabAndWait(url)
@@ -265,10 +267,39 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertTrue(readable, "The blue is light enough on the dark ground")
         let ids = "[...document.querySelectorAll('[data-aere-look]')].map((e) => e.id).join()"
         let marks = try await js(ids, in: tab) as? String
-        XCTAssertEqual(marks, "link,tab", "Only the blue ones")
+        XCTAssertEqual(marks, "link,tab,icon", "Only the blue ones, and the icon, not the wide shade")
+        let icon = try await pixel(of: "#icon", in: tab)
+        XCTAssertGreaterThan(luminance(icon), 0.6, "A dark icon cut out by a mask is light on the dark ground (\(icon))")
         _ = try await js("document.getElementById('tab').className = 'active'; 0", in: tab)
-        let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link" }
+        let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
         XCTAssertTrue(left, "A tab that is selected keeps the page's own white on blue")
+        // The shade behind a dialog: on its own, then with the dialog in it.
+        for (id, inside) in [("back", ""), ("holder", "<b>Dialog</b>")] {
+            _ = try await js("document.body.insertAdjacentHTML('beforeend', '<div id=\"\(id)\" style=\"position:fixed;inset:0;background:rgba(0,0,0,.4)\">\(inside)</div>'); 0", in: tab)
+            let darker = await waitUntilAsync(timeout: 5) {
+                guard let shade = try? await self.pixel(of: "#\(id)", in: tab) else { return false }
+                return self.luminance(shade) < 0.1
+            }
+            XCTAssertTrue(darker, "\(id): a shade makes the dark page darker, not lighter")
+            // A white close button beside the shade, on top of it.
+            _ = try await js("document.getElementById('\(id)').insertAdjacentHTML('afterend', '<div><svg id=\"close\" style=\"position:fixed;right:40px;top:40px;width:60px;height:60px\"><rect width=\"60\" height=\"60\" fill=\"#fff\"/></svg></div>'); 0", in: tab)
+            let light = await waitUntilAsync(timeout: 5) {
+                guard let close = try? await self.pixel(of: "#close", in: tab) else { return false }
+                return self.luminance(close) > 0.6
+            }
+            XCTAssertTrue(light, "\(id): a white icon on the shade stays light")
+            _ = try await js("document.getElementById('close').parentElement.remove(); 0", in: tab)
+            _ = try await js("document.getElementById('\(id)').style.background = 'transparent'; 0", in: tab)
+            let gone = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
+            XCTAssertTrue(gone, "\(id): a shade the page clears is gone")
+        }
+        // A shade that is closed by its opacity says nothing about the icons after it, and one dark shape isn't a light icon.
+        _ = try await js("""
+        document.body.insertAdjacentHTML('beforeend', '<div id="closed" style="position:fixed;inset:0;background:rgba(0,0,0,.6);opacity:0;visibility:hidden"></div>' +
+          '<div><svg id="dark" width="24" height="24"><rect width="24" height="24" fill="#111"/><defs><clipPath id="clip"><rect width="24" height="24" fill="white"/></clipPath></defs></svg></div>'); 0
+        """, in: tab)
+        let seen = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon,closed" }
+        XCTAssertTrue(seen)
         try forceDark(false, for: url, profile: tab.profile)
         let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }
         XCTAssertTrue(clean)

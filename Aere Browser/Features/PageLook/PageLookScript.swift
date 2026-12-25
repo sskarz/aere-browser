@@ -52,7 +52,7 @@ nonisolated enum PageLookScript {
       /// Why the page is judged again: 1 its root was styled, 2 a sheet or a picture came, 3 its root got another class.
       let rescan = 0;
       let shadows = new Set(), roomFor = 200;
-      const logos = new Map(), grounds = new Map(), inks = new Map(), others = new Map();
+      const logos = new Map(), grounds = new Map(), inks = new Map(), pales = new Map(), others = new Map();
       let pen = null;
       let stack = [], switches = 0, settled = false;
       const queue = new Set(), restyled = new Set();
@@ -165,6 +165,7 @@ nonisolated enum PageLookScript {
       const marks = () =>
         '[' + MARK + '=turn]{-apple-color-filter:' + TURN[target] + '!important}' +
         '[' + MARK + '=keep]{-apple-color-filter:none!important}' +
+        '[' + MARK + '=deep]{-apple-color-filter:' + TURN[target] + ' brightness(.5)!important}' +
         ':where([' + MARK + '=link]){color:#1a0dab}' +
         '[' + MARK + '=faint]{filter:opacity(.1)!important}' +
         '[' + MARK + '=halo]{filter:' + HALO[target] + '!important}' +
@@ -229,7 +230,7 @@ nonisolated enum PageLookScript {
           }
           const style = getComputedStyle(el), color = style.color;
           const value = judge(el, style, color, kept, ink), keep = value === 'keep' || (kept && value !== 'turn');
-          mark(el, value || (!keep && isPlainLink(el, color) ? 'link' : null));
+          mark(el, value || (keep ? null : inkMark(el, style, color)));
           if (value === 'faint') { continue; }
           // What a person writes: marks in it would be saved or sent with it.
           if (edits(style)) { continue; }
@@ -241,6 +242,7 @@ nonisolated enum PageLookScript {
         }
       };
       const judge = (el, style, color, kept, ink) => {
+        if (isMask(el, style)) { return null; }
         if (!kept && style.backgroundImage.includes('url(') && el.childElementCount === 0 && !el.textContent.trim()) {
           if (isBackdrop(el, style)) { return 'faint'; }
           if (isIcon(el, style)) { return 'halo'; }
@@ -248,6 +250,8 @@ nonisolated enum PageLookScript {
         const keep = keeps(el, style, color, kept, ink);
         return keep === kept ? null : keep ? 'keep' : 'turn';
       };
+      /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
+      const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none' && el.childElementCount === 0 && !el.textContent.trim();
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
@@ -367,13 +371,32 @@ nonisolated enum PageLookScript {
         // One of several is a slide or a tile.
         const alike = [...(el.parentElement || el).children].slice(0, 20).filter((x) => x.localName === el.localName && !x.childElementCount && x.offsetWidth >= innerWidth * 0.9 &&
           getComputedStyle(x).backgroundImage.includes('url('));
-        return alike.length < 2 && isUnderWords(el, box);
+        return alike.length < 2 && isUnderWords(el, box, fills);
       };
-      const isUnderWords = (el, box) => [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]].some(([x, y]) => {
-        const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, box.y + box.height * y);
-        const at = all.findIndex((other) => other.contains(el));
-        return all.slice(0, Math.max(at, 0)).some((other) => PICTURE.test(other.tagName) || !!other.textContent.trim());
-      });
+      /// At half of its points or more: a banner that a card reaches into isn't one. (Behind a window's whole content a
+      /// column of words is enough, a caption isn't.) A strip of it says nothing: most of the points have to be on screen, or, when it is taller than the
+      /// window, most of the window has to show it.
+      const isUnderWords = (el, box, fills) => {
+        const tall = box.height > innerHeight, top = tall ? Math.max(0, box.top) : box.top;
+        const height = tall ? Math.min(innerHeight, box.bottom) - top : box.height;
+        if (height < Math.min(box.height, innerHeight) * 0.6) { return false; }
+        let seen = 0, under = 0;
+        for (const [x, y] of [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]]) {
+          const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, top + height * y);
+          if (!all.length) { continue; }
+          seen += 1;
+          const at = all.findIndex((other) => other.contains(el));
+          if (all.slice(0, Math.max(at, 0)).some((other) => (PICTURE.test(other.tagName) || !!other.textContent.trim()) && !floats(other, el))) { under += 1; }
+        }
+        return under > 0 && (fills ? under > 2 : seen > 4 && under * 2 >= seen);
+      };
+      /// Whether `el` is in a low bar that stays on screen: it only passes over what is `beside` it (Steam's menu).
+      const floats = (el, beside) => {
+        for (let up = el; up && !up.contains(beside); up = up.parentElement) {
+          if (/fixed|sticky/.test(getComputedStyle(up).position) && up.offsetHeight < innerHeight / 3) { return true; }
+        }
+        return false;
+      };
       /// A button's icon drawn as a background: its pixels can't be read, so it gets an outline. Only a few alike are a
       /// button's (arrows); many are emoji or stars.
       const isIcon = (el, style) => {
@@ -393,6 +416,28 @@ nonisolated enum PageLookScript {
       /// WebKit's own link blue turns into one that is hard to read on a dark ground. (`color` is ours once it is marked.)
       const isPlainLink = (el, color) => target === 'dark' && el.localName === 'a' &&
         (color === 'rgb(0, 0, 238)' || (color === 'rgb(26, 13, 171)' && markOf(el) === 'link'));
+      /// Words that need more than to be turned with the ground.
+      const inkMark = (el, style, color) => (isPlainLink(el, color) ? 'link' : isPale(el, style, color) ? 'deep' : null);
+      /// How light a colour is once its lightness is turned over.
+      const turnedLightness = (c) => {
+        const by = 1 - Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), turned = (v) => Math.min(1, Math.max(0, v + by));
+        return lightness({ r: turned(c.r), g: turned(c.g), b: turned(c.b) });
+      };
+      /// The ground painted nearest to an element, among its parents.
+      const groundUnder = (el) => {
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          const c = ground(getComputedStyle(up));
+          if (c) { return c; }
+        }
+        return null;
+      };
+      /// Words in a glaring colour (#ff0, #cf0) are as light when their lightness is turned over: they need more than that,
+      /// where their ground turns light (a strong blue one doesn't).
+      const isPale = (el, style, color) => target === 'light' && el.childElementCount === 0 && groundState(style.backgroundColor) === null &&
+        cached(pales, color, () => {
+          const c = parse(color);
+          return !!c && c.a >= 0.5 && chroma(c) > 0.35 && turnedLightness(c) > 0.52;
+        }) && !!el.textContent.trim() && turnedLightness(groundUnder(el) || { r: 0, g: 0, b: 0 }) > 0.75;
       const edits = (style) => /write/.test(style.webkitUserModify);
       const inEditor = (el) => { const up = el.parentElement; return !!up && edits(getComputedStyle(up)); };
       const entry = (el) => {
@@ -402,9 +447,8 @@ nonisolated enum PageLookScript {
       /// A style="" that changed (often every frame, by an animation): what is inside is looked at only when this flips.
       const recheck = (el) => {
         const [, kept, ink] = entry(el), style = getComputedStyle(el);
-        const value = judge(el, style, style.color, kept, ink);
-        const now = markOf(el);
-        if ((now === 'link' ? null : now) !== value) { queue.add(el); }
+        const value = judge(el, style, style.color, kept, ink) || (kept ? null : inkMark(el, style, style.color));
+        if (markOf(el) !== value) { queue.add(el); }
       };
       const closestMark = (el) => {
         while (el) {
@@ -459,14 +503,14 @@ nonisolated enum PageLookScript {
         if (r.type === 'childList') {
           if (r.addedNodes.length) { pictures = new WeakMap(); }
           for (const n of r.addedNodes) { if (isElement(n)) { queue.add(n); } }
-          if (r.addedNodes.length && isElement(r.target) && /faint|halo/.test(markOf(r.target))) { queue.add(r.target); }
+          if (r.addedNodes.length && isElement(r.target) && /faint|halo|deep|invert|dim/.test(markOf(r.target))) { queue.add(r.target); }
           if ([...r.addedNodes, ...r.removedNodes].some((n) => /^(STYLE|LINK)$/.test(n.nodeName))) { rescan = Math.max(rescan, 2); }
           // No frame is drawn in a hidden tab: what waits must not grow without end.
           if (queue.size > 2000 && document.body) { queue.clear(); queue.add(document.body); }
         } else if (r.target === document.documentElement || r.target === document.body) {
           // A theme switch of the page's own.
           if (r.attributeName !== MARK && r.oldValue !== r.target.getAttribute(r.attributeName)) { rescan = Math.max(rescan, r.attributeName === 'style' ? 1 : 3); }
-        } else if (r.attributeName === 'style' && !PICTURE.test(r.target.tagName)) { restyled.add(r.target); }
+        } else if (r.attributeName === 'style' && mode !== 'lifted' && !PICTURE.test(r.target.tagName)) { restyled.add(r.target); }
         else { queue.add(r.target); }
       };
       /// Some pages style their root in every frame, or add sheets all the time: what is marked is looked at again only
@@ -513,23 +557,47 @@ nonisolated enum PageLookScript {
       /// It makes words bright enough only on a ground painted inside body. A strong blue link right on the page's own
       /// ground stays hard to read (#22e: 2.5 to 1), while a darker blue is turned into a lighter one (#00a: 4.7 to 1). So
       /// such a link is written in that. "check" lets its own colour be read, without a fade.
-      const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}}';
+      const OVER = ['', '* '].map((inside) => ':is([' + MARK + '=shade],[' + MARK + '=dim],[' + MARK + '=dark])~' + inside + '[' + MARK + '=light]').join();
+      const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}' +
+        '[' + MARK + '=shade]{background-color:rgba(0,0,0,.5)!important}' +
+        ':is([' + MARK + '=invert],[' + MARK + '=dim],' + OVER + '){filter:invert(1) hue-rotate(180deg)!important}}';
       const help = (why) => {
         if (declares() || pageFits()) { clear(); mode = 'native'; return; }
         if (mode !== 'lifted') { mode = 'lifted'; sheet = make(LIFT); } else if (why < 2 || !isTime(why)) { return; }
         queue.add(document.body);
         plan();
       };
+      /// Links, and what can be an icon cut out by a mask: WebKit takes its ink for a ground that is dark already.
+      const ICONS = 'span:empty,i:empty,div:empty,a:empty';
+      const HELPED = 'a[href],[' + MARK + '],' + ICONS;
+      /// What a click, the pointer or the keyboard can restyle: an icon in it often has the colour of its words.
+      const BUTTON = 'a,button,summary,[role=button],[role=tab],[role=menuitem]';
+      const STATES = ['aria-pressed', 'aria-selected', 'aria-expanded', 'aria-current', 'data-state'];
+      const lookAtIcons = (el) => {
+        if (mode !== 'lifted' || !isElement(el)) { return; }
+        if (el.matches(ICONS)) { links.add(el); }
+        for (const icon of el.querySelectorAll(ICONS)) { links.add(icon); }
+        if (links.size) { plan(); }
+      };
+      const TOUCHES = ['pointerover', 'pointerout', 'focusin', 'focusout'];
+      const touched = (event) => {
+        const button = mode === 'lifted' && isElement(event.target) && event.target.closest(BUTTON);
+        if (button && !(event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) { lookAtIcons(button); }
+      };
       const links = new Set();
       const lift = (until) => {
         wear(document, sheet);
         for (const el of queue) {
           if (!el.isConnected) { continue; }
-          if (el.matches('a[href]')) { links.add(el); }
-          for (const link of el.querySelectorAll('a[href]')) { links.add(link); }
+          for (const link of el.querySelectorAll(HELPED)) { links.add(link); if (shades.has(link)) { lookAfterFade(); } }
+          if (shades.has(el)) { lookAfterFade(); }
+          // A shade is the block itself, or in a holder of its own.
+          links.add(el);
+          for (const child of el === document.body || el.childElementCount < 4 ? [...el.children].slice(-40) : []) { links.add(child); }
         }
         queue.clear();
         const known = new Map();
+        let icons = 0;
         do {
           const some = [];
           for (const el of links) {
@@ -538,11 +606,92 @@ nonisolated enum PageLookScript {
             // Under the pointer it has another colour for the moment.
             if (el.isConnected && !(el.getAttribute(MARK) === 'ink' && el.matches(':hover'))) { some.push(el); }
           }
-          for (const el of some) { if (el.getAttribute(MARK) === 'ink') { el.setAttribute(MARK, 'check'); } }
-          for (const el of some) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+          for (const el of some) { if (/ink|shade/.test(el.getAttribute(MARK))) { el.setAttribute(MARK, 'check'); } }
+          for (const el of some) {
+            if (el instanceof SVGElement) { continue; }
+            if (el.localName === 'a' && el.textContent.trim()) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+            // (Some pages have thousands of empty blocks.)
+            else if (++icons > 16 && performance.now() > until && el.getAttribute(MARK) !== 'check') { links.add(el); }
+            else { const style = getComputedStyle(el); mark(el, isDarkIcon(el, style) ? 'invert' : shadeMark(el, style)); }
+          }
           writeMarks();
         } while (links.size && performance.now() < until);
-        if (links.size) { plan(); }
+        if (links.size) { plan(); } else if (shades.size) { lightIcons(); }
+      };
+      /// The shade behind a dialog or an opened photo: WebKit turns a see-through black into a see-through white, a fog, but
+      /// only below half (measured on macOS 27.3: 0.495 gets lighter, 0.5 stays). So it gets the half. One whose own colour
+      /// fades would start over each time: that is turned back when it is empty.
+      const shadeMark = (el, style) => {
+        if (style.position !== 'fixed' || style.backgroundImage !== 'none') { return null; }
+        const c = parse(style.backgroundColor);
+        if (!c || c.a < 0.05 || lightness(c) > 0.35) { return null; }
+        // Many are opened and closed by their style="".
+        watcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', ...STATES] });
+        if (el.offsetWidth < innerWidth * 0.95 || el.offsetHeight < innerHeight * 0.95) { return null; }
+        if (!shades.has(el)) { shades.add(el); lookAfterFade(); }
+        if (c.a >= 0.5) { return 'dark'; }
+        if (!/all|background/.test(style.transitionProperty) || !/[1-9]/.test(style.transitionDuration)) { return 'shade'; }
+        const free = (style.filter === 'none' || markOf(el) === 'dim') && (style.backdropFilter || style.webkitBackdropFilter || 'none') === 'none';
+        return free && el.matches(ICONS) ? 'dim' : null;
+      };
+      /// Light icons laid over a shade that they aren't in (a photo's close button): WebKit turns them dark, for the page's
+      /// own ground. (Words it gets right.) The sheet turns them back as long as the shade is there.
+      const shades = new Set();
+      /// Shades open and close with a fade: looked at once more when it is over.
+      let fading = 0;
+      const lookAfterFade = () => {
+        if (fading) { return; }
+        fading = setTimeout(() => {
+          fading = 0;
+          for (const shade of shades) { links.add(shade); }
+          if (mode === 'lifted') { plan(); }
+        }, 600);
+      };
+      const isOpen = (shade) => {
+        if (!/shade|dim|dark/.test(markOf(shade)) || !shade.checkVisibility({ opacityProperty: true, visibilityProperty: true })) { return false; }
+        const box = shade.getBoundingClientRect();
+        return box.left < innerWidth / 4 && box.right > innerWidth * 0.75 && box.top < innerHeight / 4 && box.bottom > innerHeight * 0.75;
+      };
+      const lightIcons = () => {
+        for (const shade of shades) {
+          if (!shade.isConnected) { shades.delete(shade); continue; }
+          const icons = isOpen(shade) ? 'svg' : 'svg[' + MARK + ']';
+          let left = 40;
+          for (let beside = shade.nextElementSibling; beside && left > 0; beside = beside.nextElementSibling) {
+            for (const icon of beside.matches(icons) ? [beside] : beside.querySelectorAll(icons)) {
+              if (--left < 0) { break; }
+              mark(icon, icons === 'svg' && isLightIcon(icon, beside) ? 'light' : null);
+            }
+          }
+        }
+        writeMarks();
+      };
+      /// All that is drawn in it is light, and so far WebKit has only the page's ground to go by.
+      const isLightIcon = (icon, holder) => {
+        if (icon.parentElement.closest('svg')) { return false; }
+        const inks = [...icon.querySelectorAll('path,circle,ellipse,rect,line,polyline,polygon,use,text,image')]
+          .filter((el) => !el.closest('defs,clipPath,mask,symbol,pattern')).slice(0, 12)
+          .flatMap((el) => { const style = getComputedStyle(el); return el.localName === 'image' ? ['image'] : [style.fill, style.stroke]; })
+          .filter((ink) => ink !== 'none' && parse(ink)?.a !== 0);
+        if (!inks.length || !inks.every((ink) => { const c = /^(url|image)/.test(ink) ? null : parse(ink); return !!c && lightness(c) > 0.65 && chroma(c) < 0.35; })) { return false; }
+        if (getComputedStyle(icon).filter !== 'none' && markOf(icon) !== 'light') { return false; }
+        let above = false;
+        for (let up = icon; up && up !== document.body; up = up.parentElement) {
+          const style = getComputedStyle(up), c = parse(style.backgroundColor);
+          if (!c || style.backgroundImage !== 'none') { return false; }
+          // (Around the shade and its neighbour a light ground is as good as the page's.)
+          if (c.a >= 0.2 && (!above || lightness(c) < 0.62)) { return false; }
+          above = above || up === holder;
+        }
+        return true;
+      };
+      /// A dark icon on a ground that WebKit turns dark (not on a dark or a strongly coloured one).
+      const isDarkIcon = (el, style) => {
+        if (!isMask(el, style) || el.offsetWidth > 64 || el.offsetHeight > 64) { return false; }
+        const c = parse(style.backgroundColor);
+        if (!c || c.a < 0.3 || lightness(c) > 0.45 || chroma(c) > 0.35 || (style.filter !== 'none' && markOf(el) !== 'invert')) { return false; }
+        const under = groundUnder(el);
+        return !under || (lightness(under) > 0.62 && chroma(under) < 0.35);
       };
       const isWeakLink = (el) => {
         const style = getComputedStyle(el), c = parse(style.color);
@@ -590,6 +739,9 @@ nonisolated enum PageLookScript {
         stack = [];
         links.clear();
         floating.clear();
+        shades.clear();
+        clearTimeout(fading);
+        fading = 0;
         if (!sheet) { return; }
         shed(document, sheet);
         for (const root of [document, ...shadows]) {
@@ -604,7 +756,7 @@ nonisolated enum PageLookScript {
       const styling = () => document.readyState === 'loading' && performance.now() < 3000 &&
         [...document.querySelectorAll('link[rel~="stylesheet" i]')].some((l) => !l.sheet && !l.disabled && matchMedia(l.media || 'all').matches);
       const loaded = (event) => {
-        if (event.target.tagName === 'LINK') { again(); }
+        if (event.target.tagName === 'LINK') { if (/stylesheet/i.test(event.target.rel)) { again(3); } }
         else if (mode === 'turned' && event.target.tagName === 'IMG') {
           const img = event.target, holder = (img.offsetParent || img).parentElement;
           queue.add(img);
@@ -616,7 +768,10 @@ nonisolated enum PageLookScript {
       };
       const again = (why) => { if (target !== 'off') { rescan = Math.max(rescan, why > 0 ? why : 2); plan(); } };
       /// The page's own ground has faded into another.
-      const faded = (event) => { if (event.target === document.documentElement || event.target === document.body) { again(); } };
+      const faded = (event) => {
+        if (event.target === document.documentElement || event.target === document.body) { again(); }
+        else if (/color/.test(event.propertyName)) { lookAtIcons(event.target); }
+      };
       /// A page that needs nothing is only watched for its makers' own switch (an attribute of html or body, a style sheet).
       const watch = () => {
         const wants = mode === 'turned' ? 'all' : mode === 'lifted' ? 'links' : 'roots';
@@ -624,7 +779,7 @@ nonisolated enum PageLookScript {
         watched = wants;
         watcher.disconnect();
         if (wants === 'all') { watcher.observe(document, { ...WATCH, attributeOldValue: true }); }
-        if (wants === 'links') { watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); }
+        if (wants === 'links') { watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', ...STATES] }); }
         if (wants === 'roots' && document.head) { watcher.observe(document.head, { childList: true }); }
         for (const el of [document.documentElement, document.body]) {
           if (el) { watcher.observe(el, { attributes: true, attributeOldValue: true }); }
@@ -640,8 +795,9 @@ nonisolated enum PageLookScript {
         document.addEventListener('load', loaded, true);
         document.addEventListener('scroll', scrolled, { capture: true, passive: true });
         document.addEventListener('transitionend', faded, true);
+        for (const name of TOUCHES) { document.addEventListener(name, touched, { capture: true, passive: true }); }
         if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', again, { once: true }); }
-        if (document.readyState !== 'complete') { addEventListener('load', () => { again(); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
+        if (document.readyState !== 'complete') { addEventListener('load', () => { again(3); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
         // Before the first frame is drawn (style sheets in the head hold it back until they are here).
         plan();
       };
@@ -651,12 +807,13 @@ nonisolated enum PageLookScript {
         document.removeEventListener('load', loaded, true);
         document.removeEventListener('scroll', scrolled, { capture: true });
         document.removeEventListener('transitionend', faded, true);
+        for (const name of TOUCHES) { document.removeEventListener(name, touched, { capture: true }); }
         clearTimeout(scrolling);
         clearTimeout(lookWait);
         scrolling = lookWait = looked = waiting = 0;
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         clear();
-        for (const map of [logos, grounds, inks, others]) { map.clear(); }
+        for (const map of [logos, grounds, inks, pales, others]) { map.clear(); }
         switches = 0;
         settled = false;
       };
