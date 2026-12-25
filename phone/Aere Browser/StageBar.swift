@@ -29,9 +29,12 @@ struct TheBar: View {
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).transition(face) }
             if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).transition(face) }
         }
+        // What comes in it moves with it from the start.
+        .geometryGroup()
         .frame(width: frame.width, height: frame.height, alignment: .bottom)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
         .onInk(corner: min(18, frame.height / 2))
+        .geometryGroup()
         .offset(x: frame.minX, y: frame.minY + (isAway ? 90 : 0))
         .opacity(isAway ? 0 : 1)
         .allowsHitTesting(!isAway)
@@ -43,7 +46,7 @@ struct TheBar: View {
 
     /// One goes up as the next one comes from below.
     private var face: AnyTransition {
-        isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.07)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.1)).combined(with: .offset(y: -14)))
+        isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.02)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.1)).combined(with: .offset(y: -14)))
     }
 }
 
@@ -164,12 +167,19 @@ private struct Switcher: View {
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
+    /// How much of the name there is room for. All of them are in sight if that is possible at all: then the name gets shorter, or only its icon is left.
+    private var most: CGFloat {
+        let count = CGFloat(model.sidebar.spaces.count), icons = count * 42 + (count - 1) * 7 + 8, room = width - icons - 14
+        return room >= 44 ? min(room, width - 60) : icons <= width ? 0 : width - 60
+    }
+
     var body: some View {
+        let most = most
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing: 7) {
                     ForEach(Array(model.sidebar.spaces.enumerated()), id: \.element.id) { index, space in
-                        SpaceTile(space: space, amount: max(0, 1 - abs(Double(index) - stage.across)), most: width - 60) { if !stage.isHeld { model.go(to: space.id) } }
+                        SpaceTile(space: space, amount: max(0, 1 - abs(Double(index) - stage.across)), most: most) { if !stage.isHeld { model.go(to: space.id) } }
                     }
                 }
                 .padding(.horizontal, 4)
@@ -201,7 +211,7 @@ private struct SpaceTile: View {
             HStack(spacing: 0) {
                 SpaceMark(space: space).frame(width: 42, height: 40)
                 Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).frame(maxWidth: written, alignment: .leading)
-                    .frame(width: amount * (written + 14), alignment: .leading).clipped().opacity(amount * 2 - 1)
+                    .frame(width: written > 0 ? amount * (written + 14) : 0, alignment: .leading).clipped().opacity(amount * 2 - 1)
             }
             .foregroundStyle(Color.ink)
             .modifier(SpaceInk(look: space.look))
