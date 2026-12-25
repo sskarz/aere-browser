@@ -67,6 +67,8 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                 NavigationStack(path: $path) {
                     root(isWide).settingsPlace(isFirst: true).navigationDestination(for: SettingsPlace.self) { $0.page.settingsPlace() }
                 }
+                // (Beside the picture they start in the middle of the sheet.)
+                .environment(\.headingEdge, isWide ? 0 : screen.safeAreaInsets.leading)
                 .fadesAtTop()
             }
         }
@@ -156,8 +158,20 @@ private extension View {
 
     func settingsPlace(isFirst: Bool = false) -> some View {
         // (Also behind the keyboard, whose corners are round.)
-        background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
+        modifier(StartsAtHeading()).background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
     }
+}
+
+private extension EnvironmentValues {
+    /// What the heading keeps clear at its start, on an iPhone on its side.
+    @Entry var headingEdge: CGFloat = 0
+}
+
+/// As the left of two apps on an iPhone Duo iOS keeps another 84 points clear, for a strip with nothing in it, but only inside a `NavigationStack`: a page
+/// would start further in than the heading above it.
+private struct StartsAtHeading: ViewModifier {
+    @Environment(\.headingEdge) private var edge
+    func body(content: Content) -> some View { content.safeAreaPadding(.leading, edge).ignoresSafeArea(.container, edges: .leading) }
 }
 
 // MARK: - Pages
