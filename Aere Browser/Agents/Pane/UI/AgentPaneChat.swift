@@ -557,6 +557,8 @@ final class AgentPaneChat {
     /// (Agent experience PR B) Closed because it or its project is being deleted: its copy stays through the Undo, and
     /// `ProjectDeletion` settles it when the delete is final.
     var isBeingDeleted = false
+    /// Its delete asks the agent for the session itself once the Undo is over: closing it leaves even an unused one alone.
+    var leavesSessionToDelete = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
     /// The person said no to the plan the agent asked about in this turn: the transcript's last row then, and how many steps it had.
@@ -4608,7 +4610,7 @@ final class AgentPaneChat {
 
     /// The agent's session when this chat made it and never sent anything to it, and the agent can delete sessions.
     private var unusedSessionID: String? {
-        guard !sessionOnDisk, let id = agentSessionID, unsavedLastChat?.sessionID == id, agentInfo?.canDeleteSessions == true else { return nil }
+        guard !leavesSessionToDelete, !sessionOnDisk, let id = agentSessionID, unsavedLastChat?.sessionID == id, agentInfo?.canDeleteSessions == true else { return nil }
         return id
     }
 

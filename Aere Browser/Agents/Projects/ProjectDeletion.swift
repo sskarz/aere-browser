@@ -564,12 +564,14 @@ enum ProjectDeletion {
         return true
     }
 
-    /// Stops `chats` (their transcripts are saved: Undo brings them back asleep). Their copies stay as they are.
+    /// Stops `chats` (their transcripts are saved: Undo brings them back asleep). Their copies stay as they are, and so do
+    /// their agents' sessions (`keepsSessions`): Undo may need them, and `finish` asks for them.
     @discardableResult
-    private static func close(_ chats: [AgentPaneChat]) -> [AgentPaneChat] {
+    private static func close(_ chats: [AgentPaneChat], keepsSessions: Bool = true) -> [AgentPaneChat] {
         let open = chats.filter { $0.phase != .closed }
         for chat in open {
             chat.isBeingDeleted = true
+            chat.leavesSessionToDelete = keepsSessions
             guard let controller = ProjectSpaces.controller(of: chat) else { continue }
             if controller.chat === chat { emptied.append(controller) }
             controller.closeChat(chat, ask: false, reselect: false)
@@ -741,7 +743,7 @@ enum ProjectDeletion {
             if let files = box?.attachments.handOverPending() {
                 unsentFiles.updateValue(files, forKey: entry.projectID)?.discard()
             }
-            close([box].compactMap { $0 })
+            close([box].compactMap { $0 }, keepsSessions: false)
             emptied = []
         } else {
             ProjectSpaces.coordinator(in: entry.projectID)?.endCardsAside(of: key, back: true)
