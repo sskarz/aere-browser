@@ -175,7 +175,7 @@ final class LearnUnitTests: AereUnitTestCase {
             }
             let end = PracticeWalk.Step.end.card(in: steps)
             XCTAssertEqual([end.button, end.other], ["Start Browsing", "See Them All"])
-            XCTAssertTrue(end.text.contains("\(42 - count) more moves"), end.text)
+            XCTAssertTrue(end.text.contains("\(42 - count) more"), end.text)
         }
     }
 

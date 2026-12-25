@@ -58,11 +58,11 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     private var generation = 0
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.keys.focusMark")
 
-    let noteLabel = ScribbleLabels.body("Optional. Only for agents that use them (today, OpenCode). Keys stay in your Mac's Keychain.",
+    let noteLabel = ScribbleLabels.body("For OpenCode. Kept in your Keychain.",
                                         size: 12, swatch: .settingsInkSecondary)
     let profileLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let addPicker = ScribbleMenuButton.flat(identifier: "aere.settings.agents.keys.add", title: "+ Add a service")
-    let emptyLabel = ScribbleLabels.body("Nothing added yet. OpenCode also finds Ollama and LM Studio on this Mac by itself.",
+    let emptyLabel = ScribbleLabels.body("No keys yet.",
                                          size: 12, swatch: .settingsInkSecondary)
     private var columnLabels: [NSTextField] = []
     private var rowViews: [AgentKeyService: KeyRowView] = [:]
@@ -366,15 +366,15 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         let rows = keyRows ?? []
         let profiles = AereAppController.shared.browserControllers.flatMap { $0.workspace.profiles.filter { !$0.isIncognito } }
         if let target, Set(profiles.map(\.id)).count > 1 {
-            profileLabel.stringValue = "For the profile “\(target.name)”, the one in your front window. Each profile keeps its own."
+            profileLabel.stringValue = "For the profile “\(target.name)”."
         } else {
             profileLabel.stringValue = ""
         }
         profileLabel.setAccessibilityHelp(target?.name ?? "")
         if keyRows != nil, target == nil {
-            emptyLabel.stringValue = "Open a browser window first: keys belong to the profile you use there."
+            emptyLabel.stringValue = "Open a browser window first."
         } else {
-            emptyLabel.stringValue = "Nothing added yet. OpenCode also finds Ollama and LM Studio on this Mac by itself."
+            emptyLabel.stringValue = "No keys yet."
         }
         emptyLabel.isHidden = !rows.isEmpty || keyRows == nil
         columnLabels.forEach { $0.isHidden = rows.isEmpty }
@@ -639,21 +639,20 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         switch kind {
         case .key(let service, let changing):
             titleLabel.stringValue = changing ? "Change your \(service.title) key" : "Add \(service.title)"
-            bodyLabel.stringValue = "Paste your \(service.title) key. Aere checks it with \(service.provider.displayName) before saving it in your Keychain."
+            bodyLabel.stringValue = "Checked with \(service.provider.displayName), then kept in your Keychain."
             field.placeholderString = service.keyPrefix.isEmpty ? "Paste a key" : "Paste a key (it starts with \(service.keyPrefix))"
         case .address(let server):
             if let server, !change {
                 titleLabel.stringValue = "Add \(server.title)"
-                bodyLabel.stringValue = "Aere found \(server.title) on this Mac at this address. Aere asks it for its models before adding it."
+                bodyLabel.stringValue = "Found on this Mac."
             } else {
                 titleLabel.stringValue = change ? "Change the address" : "Add an OpenAI-style address"
                 // (Nightly review) Only the card with a key field speaks of a key (Ollama / LM Studio have none).
-                bodyLabel.stringValue = "The address of a server that speaks the OpenAI API, on this Mac or your network. Aere asks it for its models before adding it."
-                    + (server == nil ? " A key is sent only over https or to this Mac." : "")
+                bodyLabel.stringValue = server == nil ? "A key is sent only over https or to this Mac." : ""
             }
         case .connectOpenRouter:
             titleLabel.stringValue = "Connect OpenRouter"
-            bodyLabel.stringValue = "Opens OpenRouter in your browser to make a key for Aere, with a $10 limit that expires in 30 days. You can change both on OpenRouter."
+            bodyLabel.stringValue = "Makes a key for Aere in your browser: $10 limit, expires in 30 days."
         }
         let usesField = kind != .connectOpenRouter
         fieldBox.isHidden = !usesField

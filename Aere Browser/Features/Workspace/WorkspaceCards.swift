@@ -649,7 +649,6 @@ final class NewMenuCard: OverlayCardView {
                              action: #selector(sharedClicked))
         projectButton = .make("New Project…", identifier: "aere.menu.newProject", target: self,
                               action: #selector(projectClicked))
-        projectButton.toolTip = "A name, an icon, and the folders agents may work in"
         archiveButton = .make("Archived Tabs", identifier: "aere.menu.archivedTabs", target: self,
                               action: #selector(archiveClicked))
         downloadsButton = .make("Downloads", identifier: "aere.menu.downloads", target: self,
@@ -706,7 +705,7 @@ final class NewMenuCard: OverlayCardView {
 final class NewProfileCard: OverlayCardView, ErrorLabelCard {
     let nameBox = ScribbleFieldBox(identifier: "aere.newProfileNameInput", placeholder: "Profile name")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
-    private let note = ScribbleLabels.body("Its own passwords, history, cookies and tabs. Nothing is shared with your other profiles.",
+    private let note = ScribbleLabels.body("Shares nothing with your other profiles.",
                                            size: 11.5)
     private(set) var createButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!
@@ -736,7 +735,7 @@ final class NewProfileCard: OverlayCardView, ErrorLabelCard {
     private let width: CGFloat = 340
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        var h: CGFloat = 16 + titleLabel.fittingSize.height + 14 + 38 + 10 + 48 + 8
+        var h: CGFloat = 16 + titleLabel.fittingSize.height + 14 + 38 + 10 + 16 + 8
         if !errorLabel.isHidden { h += 22 }
         h += 36 + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
@@ -748,8 +747,8 @@ final class NewProfileCard: OverlayCardView, ErrorLabelCard {
         var y = r.minY
         nameBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 38)
         y += 38 + 10
-        note.frame = NSRect(x: r.minX, y: y, width: r.width, height: 48)
-        y += 48 + 8
+        note.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
+        y += 16 + 8
         if !errorLabel.isHidden {
             errorLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
             y += 22

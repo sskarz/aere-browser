@@ -49,6 +49,7 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Passwords, addresses | `passwords.md`, `addresses.md`, `security-2026-12-10.md` |
 | Privacy; web apps | `privacy-2026-12-10.md`; `apps-2026-12-10.md` |
 | Settings | `settings-tabs.md` |
+| How much text the UI shows | `less-text.md` |
 | On-device AI | `m16-ai-foundation.md`; Arch 31 |
 | Agents using pages | `m18-agent-driver.md`, `agent-reach.md`; permissions: `m18-agent-safety.md` |
 | MCP, `aere` command | `m18-agent-bridge.md`, `agent-script.md` |

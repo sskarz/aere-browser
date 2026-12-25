@@ -100,9 +100,9 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(loaded)
 
         try await scenario("empty: one line, no columns, and the menu offers each service plus Ollama found on this Mac") {
-            XCTAssertEqual(keysText("empty", window), "Nothing added yet. OpenCode also finds Ollama and LM Studio on this Mac by itself.")
+            XCTAssertEqual(keysText("empty", window), "No keys yet.")
             XCTAssertFalse(keysShown("column.service", window))
-            XCTAssertTrue(try XCTUnwrap(keysText("note", window)).contains("Keys stay in your Mac's Keychain"))
+            XCTAssertTrue(try XCTUnwrap(keysText("note", window)).contains("Kept in your Keychain"))
             let found = await waitUntil(timeout: 5) { self.keysMenu(window).contains("aere.settings.agents.keys.add.ollama") }
             XCTAssertTrue(found, "\(keysMenu(window))")
             XCTAssertEqual(keysMenu(window), ["openrouter", "anthropic", "openai", "gemini", "ollama", "other"]

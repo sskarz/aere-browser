@@ -37,7 +37,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(asked)
         let section = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect", in: window) as? AgentsConnectSection)
         section.refresh()
-        XCTAssertNotEqual(agentText(id, in: window), "Not on this Mac yet · install it, then press Check again")
+        XCTAssertNotEqual(agentText(id, in: window), "Install it, then press Check again")
         XCTAssertNotEqual(agentValue("aere.settings.agents.connectStatus.codex", in: window), "connected", "nothing is shown before both are in")
         launcher.answerChoices()
         let shown = await waitUntil(timeout: 5) { self.agentText(id, in: window) == "Not on this Mac yet" }
@@ -90,7 +90,7 @@ extension AgentSettingsE2ETests {
         let id = "aere.settings.agents.connectStatus.claudeCode"
         let flagged = await waitUntil(timeout: 5) { self.agentValue(id, in: window) == "connectedNeedsSetup" && launcher.setUps.count == 1 }
         XCTAssertTrue(flagged, "value: \(agentValue(id, in: window) ?? "nil")")
-        XCTAssertEqual(agentText(id, in: window), "On this Mac · needs a one-time setup")
+        XCTAssertEqual(agentText(id, in: window), "Needs a one-time setup")
         XCTAssertTrue((agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("didn't match"))
         let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect.claudeCode", in: window) as? NSButton)
         XCTAssertEqual(button.title, "Set it up")

@@ -30,17 +30,13 @@ final class AgentsAllowedClientsSection: AgentsSectionView {
 
     private var rows: [Row] = []
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.allowedClientFocusMark")
-    let emptyLabel = ScribbleLabels.body("No agent is allowed without asking.", size: 12, swatch: .settingsInkSecondary)
-    let noteLabel = ScribbleLabels.body("Agents you answered \"Always\" for. Forget one and Aere asks it again next time.",
-                                        size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("None yet.", size: 12, swatch: .settingsInkSecondary)
 
     init() {
         super.init(title: "Agents that connect without asking", identifier: "aere.settings.agents.allowedClients")
         ScribbleLabels.identify(emptyLabel, "aere.settings.agents.allowedClientsEmpty")
-        ScribbleLabels.identify(noteLabel, "aere.settings.agents.allowedClientsNote")
         AgentsLayout.wrap(emptyLabel)
-        AgentsLayout.wrap(noteLabel)
-        [noteLabel, emptyLabel].forEach(addSubview)
+        [emptyLabel].forEach(addSubview)
         render()
     }
 
@@ -117,9 +113,6 @@ final class AgentsAllowedClientsSection: AgentsSectionView {
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
         y += headerBlock(width: width, apply: apply)
-        let noteHeight = AgentsLayout.height(of: noteLabel, width: width)
-        if apply { noteLabel.frame = NSRect(x: 0, y: y, width: width, height: noteHeight) }
-        y += noteHeight + 8
         if !emptyLabel.isHidden {
             let height = AgentsLayout.height(of: emptyLabel, width: width)
             if apply { emptyLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }

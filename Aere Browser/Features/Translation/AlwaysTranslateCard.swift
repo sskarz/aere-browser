@@ -45,7 +45,7 @@ final class AlwaysTranslateRowView: KeyedItemView {
 }
 
 final class AlwaysTranslateCard: OverlayCardView {
-    private let intro = ScribbleLabels.body("Pages in these languages are translated by themselves. To add one, use Translate on a page in it.", size: 12)
+    private let intro = ScribbleLabels.body("To add one, turn on “Always translate” on a page in it.", size: 12)
     private let emptyLabel = ScribbleLabels.body("No language yet.", size: 12.5)
     private let scrollView = NSScrollView()
     private let list = FlippedView()

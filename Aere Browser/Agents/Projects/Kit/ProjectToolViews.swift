@@ -159,9 +159,9 @@ final class ProjectToolCard: OverlayCardView {
 
     let nameBox = ScribbleFieldBox(identifier: "aere.toolCard.name", placeholder: "Name, like Discord")
     let targetBox = ScribbleFieldBox(identifier: "aere.toolCard.target", placeholder: "Command or web address")
-    private let targetHint = ScribbleLabels.body("The command it runs, like npx -y some-mcp-server, or an address that starts with https.", size: 11.5)
+    private let targetHint = ScribbleLabels.body("Like npx -y some-mcp-server", size: 11.5)
     let addKeyButton = ProjectTextLinkButton(title: "+ Add a key", identifier: "aere.toolCard.addKey")
-    private let keyHint = ScribbleLabels.body("Saved in your Keychain. It stays out of your chats and the project’s folder.", size: 11.5)
+    private let keyHint = ScribbleLabels.body("Kept in your Keychain.", size: 11.5)
     let statusLabel = ScribbleLabels.body("", size: 12, swatch: .ink)
     private(set) var saveButton: ScribbleNSButton!
     private(set) var checkButton: ScribbleNSButton!

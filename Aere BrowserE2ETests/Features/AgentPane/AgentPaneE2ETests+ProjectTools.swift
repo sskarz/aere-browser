@@ -218,7 +218,7 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         let context = controller.projectDesk.threadsPanel.context
-        XCTAssertEqual(context.noToolsLine?.hasPrefix("Nothing yet. Add a tool"), true)
+        XCTAssertEqual(context.noToolsLine, "No tools yet.")
 
         // + Add: what is missing is said in the card; a tool that doesn't work isn't added by the first press.
         press("aere.context.tools.add", in: window)

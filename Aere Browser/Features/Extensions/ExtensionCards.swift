@@ -281,7 +281,7 @@ final class ExtensionsManagerCard: OverlayCardView {
     let errorBanner = ScribbleBanner(identifier: "aere.extensionErrorBanner")
     private let updateStatusLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
     private let caption = ScribbleLabels.body("Installed in this profile", size: 11, weight: .semibold)
-    private let emptyLabel = ScribbleLabels.body("No extensions yet. Load an unpacked folder, a .zip, .xpi or a .crx.", size: 12)
+    private let emptyLabel = ScribbleLabels.body("No extensions yet.", size: 12)
     private let installedScrollView = NSScrollView()
     private let list = FlippedView()
     private(set) var rows: [ExtensionRowView] = []
@@ -541,7 +541,6 @@ final class ExtensionPermissionCard: OverlayCardView {
         var lines: [String] = []
         if !permissions.isEmpty { lines.append("It asks for: \(permissions.joined(separator: ", ")).") }
         if !patterns.isEmpty { lines.append("It wants to read and change: \(patterns.joined(separator: ", ")).") }
-        lines.append("You can remove it any time from Extensions.")
         summary = ScribbleLabels.body(lines.joined(separator: "\n"), size: 12, swatch: .ink)
         super.init(identifier: "aere.extensionPermissionCard", title: "Allow “\(name)”?")
         summary.maximumNumberOfLines = 0
@@ -723,8 +722,8 @@ final class ExtensionSiteAccessCard: OverlayCardView {
     init(name: String, sites: [String], isPrivate: Bool = false) {
         let list = sites.prefix(4).joined(separator: ", ") + (sites.count > 4 ? " and \(sites.count - 4) more" : "")
         let memory = isPrivate ? "Answers here last until your private windows close."
-            : "“Always” is remembered for this extension; you can remove it from Extensions."
-        summary = ScribbleLabels.body("It wants to read and change \(list). \(memory)", size: 12, swatch: .ink)
+            : ""
+        summary = ScribbleLabels.body("It wants to read and change \(list)." + (memory.isEmpty ? "" : " " + memory), size: 12, swatch: .ink)
         let title = sites.count == 1 ? "Allow “\(name)” on \(sites[0])?" : "Allow “\(name)” on these sites?"
         super.init(identifier: "aere.extensionSiteAccessCard", title: title)
         summary.maximumNumberOfLines = 0

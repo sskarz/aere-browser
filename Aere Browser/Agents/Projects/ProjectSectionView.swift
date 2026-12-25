@@ -63,7 +63,7 @@ final class ProjectSectionView: FlippedView {
     private(set) var thisMacHeading: MachineHeadingView?
     private let chatsLabel = ProjectSectionView.smallCaps("CHATS")
     private let chatsEmpty = ScribbleLabels.body("Chats outside projects show up here.", size: 11.5)
-    private let projectsEmpty = ScribbleLabels.body("Group work by project: a name and its folders.", size: 11.5)
+    private let projectsEmpty = ScribbleLabels.body("No projects yet.", size: 11.5)
     /// (Beta 34 fix) No key beside it: it showed ⌘N, which opens a new window (ManagedItems gap "New chat ⌘N" label).
     let newChatRow = AgentsSideRowView(leading: .plus, title: "New chat", identifier: "aere.agents.newChat")
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")

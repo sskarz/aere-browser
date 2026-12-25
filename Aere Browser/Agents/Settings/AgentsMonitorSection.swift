@@ -7,7 +7,6 @@
 //    `aere.settings.agents.showMonitor`   "Show a floating monitor while an agent works" (key `aere.agents.showMonitor`,
 //                                         ON by default). Off: no monitor panel or pill at all (an open one closes);
 //                                         on again while a task runs: it comes back.
-//    `aere.settings.agents.monitorNote`   what the monitor is, in one line
 //
 
 import AppKit
@@ -30,7 +29,6 @@ final class AgentsMonitorSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private(set) var toggle: ScribbleToggle!
-    let noteLabel = SettingsText.note("Pause, stop or take over at any time.")
 
     init() {
         super.init(title: "Watch agents work", identifier: "aere.settings.agents.monitor")
@@ -38,9 +36,8 @@ final class AgentsMonitorSection: AgentsRowsSection {
                                 label: "Show a floating monitor while an agent works",
                                 target: self, action: #selector(toggled))
         toggle.look = .onOff
-        ScribbleLabels.identify(noteLabel, "aere.settings.agents.monitorNote")
         setRows([SettingsRowView(rowID: "aere.settings.agents.showMonitor", label: "Show a floating monitor while an agent works",
-                                 notes: [noteLabel], controls: [toggle], tutorial: .agentMonitor)])
+                                 controls: [toggle], tutorial: .agentMonitor)])
         refresh()
     }
 

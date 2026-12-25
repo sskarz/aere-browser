@@ -210,7 +210,6 @@ extension AgentPaneE2ETests {
         slots.chosenLimit = nil
         section.refresh()
         XCTAssertEqual(section.runLimitPicker.title, "Automatic (3)")
-        XCTAssertTrue(section.runLimitNote.stringValue.contains("wait their turn"))
 
         // Slots go oldest first.
         var order: [Int] = []
