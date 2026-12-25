@@ -90,6 +90,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 **Gap rounds (2026-12-10)**
 [shell](features/shell-2026-12-10.md) ·
 [privacy](features/privacy-2026-12-10.md) ·
+[light and dark pages](features/page-look.md) ·
 [system](features/system-2026-12-10.md) ·
 [sync between Macs](features/sync-design.md) ·
 [security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·

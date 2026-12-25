@@ -285,7 +285,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.pageZoom = pageZoom
         if AereLaunchOptions.current.isNonIntrusiveTesting { Self.ignoreWindowOcclusion(webView) }
         self.webView = webView
-        ForceDark.prepare(self, destination: state.url)
+        PageLook.prepare(self, destination: state.url)
         if state.isHibernated { state.isHibernated = false }
         startObserving()
         // (M13a) Sound: WebKit's "playing audio" flag, and the tab's mute carried over to a new web view.
@@ -2095,7 +2095,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        ForceDark.navigationEndedWithoutCommit(self)
+        PageLook.navigationEndedWithoutCommit(self)
         // (2026-12-22) The agent's text file: never one of the person's downloads.
         if let url = textFileURL, url == navigationResponse.response.url, let open = AgentNavigationHooks.openAsText {
             textFileURL = nil
@@ -2174,7 +2174,7 @@ extension WebKitTab: WKNavigationDelegate {
         commitWaiters.values.forEach { $0() }
         // (Privacy) Upgraded / fell back to http (`state.httpsUpgradeStatus`).
         privacyNavigation.didCommit(navigation, tab: self)
-        ForceDark.didCommit(self)
+        PageLook.didCommit(self)
         // (M16d) The link under the pointer belonged to the old page.
         if hoveredLinkURL != nil { handleLinkHover(url: nil, flags: []) }
         restoreSkipsURLs = []
@@ -2229,6 +2229,7 @@ extension WebKitTab: WKNavigationDelegate {
                     """)
             }
         }
+        PageLook.didFinish(self)
         detectReaderAvailability()
         detectFeed()
         engine?.translation?.tabDidFinishLoading(self)
@@ -2239,7 +2240,7 @@ extension WebKitTab: WKNavigationDelegate {
         isRestoringSession = false
         restoreDidCommit = false
         restoreSkipsURLs = []
-        ForceDark.navigationEndedWithoutCommit(self)
+        PageLook.navigationEndedWithoutCommit(self)
         // (Privacy) An upgraded https load that failed falls back to http instead of showing the error.
         firstLoadHeaderNames = []
         if privacyNavigation.didFailProvisional(navigation, error: error, tab: self) { return }
@@ -2258,6 +2259,7 @@ extension WebKitTab: WKNavigationDelegate {
         // The restored page failed after it committed: no finish will consume the restore flag.
         isRestoringSession = false
         restoreDidCommit = false
+        PageLook.navigationEndedWithoutCommit(self)
         handleFailure(error)
     }
 

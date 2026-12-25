@@ -106,12 +106,12 @@ final class PrivacySurfacesE2ETests: AereE2ETestCase {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         _ = try await openTabAndWait(fixtureURL("/page-a?title=Night"))
-        XCTAssertEqual(ForceDark.isOn(in: browser), false)
+        XCTAssertEqual(PageLook.isDark(in: browser), false)
         try runCommand("dark", in: browser)
-        let flipped = await waitUntil { ForceDark.isOn(in: browser) == true }
+        let flipped = await waitUntil { PageLook.isDark(in: browser) == true }
         XCTAssertTrue(flipped, "Running the command turns the site dark")
         try runCommand("dark appearance for this site", in: browser)
-        let back = await waitUntil { ForceDark.isOn(in: browser) == false }
+        let back = await waitUntil { PageLook.isDark(in: browser) == false }
         XCTAssertTrue(back, "And back")
 
         _ = try XCTUnwrap(browser.newEasel())

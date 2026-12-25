@@ -4182,7 +4182,7 @@ Three areas (shell, privacy, system) plus the Lead's shared-file work. Details: 
 - #1185 Generated passwords only fit a field if the page's own regular expression says so; the native side cannot evaluate `pattern`, so the script receives several candidates and picks the first all fields accept.
 - #1186 A bare media document is exempt from the autoplay policy in WebKit (real-site run); test autoplay with elements in pages.
 - #1187 The suggestions card's `SavedLogin` row model is reused for the strong-password row through a marker user name that never reaches the store; every consumer (`PasswordSuggestionKind.row`, `choosePasswordSuggestion`) checks `isStrongPasswordRow`.
-- #1188 A decision-time side effect (`ForceDark.prepare` sets appearance and bake) needs an undo on every path that does NOT commit: cancel, download, failure. Guard with a generation so a late failure of an old load never undoes a newer decision's look.
+- #1188 A decision-time side effect (`PageLook.prepare` sets appearance and bake) needs an undo on every path that does NOT commit: cancel, download, failure. Guard with a generation so a late failure of an old load never undoes a newer decision's look.
 - #1189 `<meta name="color-scheme">` is not visible in the computed `color-scheme` of WebKit; read the tag, and only call the canvas dark when `prefers-color-scheme: dark` matches in the page.
 - #1190 A page restored from the history cache keeps its script state; per-site state changed meanwhile must be re-sent at `didCommit` of a back / forward navigation.
 - #1191 `XCTUnwrap` records its failure even inside `try?`: never wrap a helper that unwraps in `try?` to "maybe click"; capture the point first.

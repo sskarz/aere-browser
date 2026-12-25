@@ -292,7 +292,7 @@ final class WebKitTabEngine: TabEngine {
             NotificationPageScript.addScript(in: configuration.userContentController, bake: tab.notificationBake)
         }
         if !isExtensionConfig {
-            ForceDark.addScript(in: configuration.userContentController, for: tab, url: targetURL)
+            PageLook.addScript(in: configuration.userContentController, for: tab, url: targetURL)
             AutoplayApplier.configureFallback(configuration)
         }
         Self.enablePictureInPicture(configuration.preferences)
@@ -313,7 +313,7 @@ final class WebKitTabEngine: TabEngine {
     func addPageScripts(to controller: WKUserContentController, for tab: WebKitTab) {
         AerePageScript.addScripts(in: controller)
         if notifications != nil { NotificationPageScript.addScript(in: controller, bake: tab.notificationBake) }
-        ForceDark.addScript(in: controller, for: tab)
+        PageLook.addScript(in: controller, for: tab)
     }
 
     /// Rebuilds `tab`'s user scripts (with its Boosts when content services run).
@@ -386,11 +386,16 @@ final class WebKitTabEngine: TabEngine {
     /// (M17 pass 2) Pages render at the display's full refresh rate (on) or near 60 fps (off, WebKit's default), through
     /// WKPreferences' private `_setEnabled:forFeature:` on the feature above. A no-op if this WebKit lacks either.
     static func setMatchesDisplayRefreshRate(_ on: Bool, in preferences: WKPreferences) {
+        setFeature(near60FPSFeature, !on, in: preferences)
+    }
+
+    /// Turns a feature of `webKitFeature(_:)` on or off, live. A no-op if this WebKit lacks it.
+    static func setFeature(_ feature: NSObject?, _ on: Bool, in preferences: WKPreferences) {
         let selector = NSSelectorFromString("_setEnabled:forFeature:")
-        guard let feature = near60FPSFeature, preferences.responds(to: selector) else { return }
+        guard let feature, preferences.responds(to: selector) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
         let setter = unsafeBitCast(preferences.method(for: selector), to: Setter.self)
-        setter(preferences, selector, !on, feature)
+        setter(preferences, selector, on, feature)
     }
 
     /// Whether `preferences` render near 60 fps (WebKit's default) — nil if this WebKit can't say. Tests read it.

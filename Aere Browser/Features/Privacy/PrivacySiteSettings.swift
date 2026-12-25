@@ -142,7 +142,7 @@ final class PrivacySiteSettings {
         return value(column, profileID: profile.id, site: site)
     }
 
-    /// The global default of a flag column (`forceDark`: off).
+    /// The global default of a flag column (`forceDark` has none: `PageLook.standard(for:)`).
     func globalFlag(_ column: PrivacySiteColumn) -> Bool {
         switch column {
         case .httpsUpgrade: AereSettings.shared.httpsUpgradeEnabled
@@ -154,7 +154,12 @@ final class PrivacySiteSettings {
 
     /// The site's answer, else the global default.
     func effectiveFlag(_ column: PrivacySiteColumn, profile: TabProfile, url: URL?) -> Bool {
-        value(column, profile: profile, url: url)?.flag ?? globalFlag(column)
+        value(column, profile: profile, url: url)?.flag ?? standardFlag(column, url: url)
+    }
+
+    /// What a site without an answer gets.
+    private func standardFlag(_ column: PrivacySiteColumn, url: URL?) -> Bool {
+        column == .forceDark ? PageLook.standard(for: url) == .dark : globalFlag(column)
     }
 
     func effectiveAutoplay(profile: TabProfile, url: URL?) -> AutoplayPolicy {
@@ -192,7 +197,7 @@ final class PrivacySiteSettings {
     /// Sets a flag; an answer equal to the global default is stored as "no answer" (follows the switch later).
     func setFlag(_ on: Bool, _ column: PrivacySiteColumn, profile: TabProfile, url: URL?) {
         guard let site = Self.siteKey(for: url) else { return }
-        set(on == globalFlag(column) && column != .forceDark ? nil : .flag(on), column, profileID: profile.id, site: site,
+        set(on == standardFlag(column, url: url) ? nil : .flag(on), column, profileID: profile.id, site: site,
             isIncognito: profile.isIncognito)
     }
 
