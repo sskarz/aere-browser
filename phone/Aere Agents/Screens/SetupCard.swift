@@ -423,7 +423,7 @@ struct SetupCard: View {
 
     private var macs: some View {
         ForEach(app.shown.links) { link in
-            row(link.name, note: link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
+            row(link.name, note: app.isWithoutAgents(link) ? "No agent signed in" : link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
                 app.address(link)
                 close()
             }

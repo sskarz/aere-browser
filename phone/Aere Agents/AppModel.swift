@@ -211,9 +211,13 @@ final class AppModel {
     /// start chats has only its projects.
     func addressees(on link: PhoneLink) -> [Addressee] {
         if let agents = link.agents, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
+        if isWithoutAgents(link) { return [] }
         if link.isFresh, !link.looksForAgents { return link.projects.map { .project(mac: link.id, $0.id) } }
         return last.map { $0.mac == link.id ? [$0] : [] } ?? []
     }
+
+    /// Somebody has to sign in to one there first.
+    func isWithoutAgents(_ link: PhoneLink) -> Bool { link.isFresh && !link.looksForAgents && link.agents?.isEmpty == true }
 
     /// Who gets the message that is being written: whoever was picked, or got the last one. What is written may have been for one that is gone:
     /// that one isn't swapped.
