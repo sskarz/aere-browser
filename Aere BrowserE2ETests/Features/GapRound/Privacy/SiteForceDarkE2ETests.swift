@@ -281,7 +281,9 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
                 return self.luminance(shade) < 0.1
             }
             XCTAssertTrue(darker, "\(id): a shade makes the dark page darker, not lighter")
-            _ = try await js("document.getElementById('\(id)').remove(); 0", in: tab)
+            _ = try await js("document.getElementById('\(id)').style.background = 'transparent'; 0", in: tab)
+            let gone = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
+            XCTAssertTrue(gone, "\(id): a shade the page clears is gone")
         }
         try forceDark(false, for: url, profile: tab.profile)
         let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }

@@ -373,8 +373,8 @@ nonisolated enum PageLookScript {
           getComputedStyle(x).backgroundImage.includes('url('));
         return alike.length < 2 && isUnderWords(el, box, fills);
       };
-      /// At half of its points or more: a banner that a card reaches into isn't one. (Behind a window's whole content one
-      /// is enough.) A strip of it says nothing: most of the points have to be on screen, or, when it is taller than the
+      /// At half of its points or more: a banner that a card reaches into isn't one. (Behind a window's whole content a
+      /// column of words is enough, a caption isn't.) A strip of it says nothing: most of the points have to be on screen, or, when it is taller than the
       /// window, most of the window has to show it.
       const isUnderWords = (el, box, fills) => {
         const tall = box.height > innerHeight, top = tall ? Math.max(0, box.top) : box.top;
@@ -388,7 +388,7 @@ nonisolated enum PageLookScript {
           const at = all.findIndex((other) => other.contains(el));
           if (all.slice(0, Math.max(at, 0)).some((other) => (PICTURE.test(other.tagName) || !!other.textContent.trim()) && !floats(other, el))) { under += 1; }
         }
-        return under > 0 && (fills || (seen > 4 && under * 2 >= seen));
+        return under > 0 && (fills ? under > 2 : seen > 4 && under * 2 >= seen);
       };
       /// Whether `el` is in a low bar that stays on screen: it only passes over what is `beside` it (Steam's menu).
       const floats = (el, beside) => {
@@ -510,7 +510,7 @@ nonisolated enum PageLookScript {
         } else if (r.target === document.documentElement || r.target === document.body) {
           // A theme switch of the page's own.
           if (r.attributeName !== MARK && r.oldValue !== r.target.getAttribute(r.attributeName)) { rescan = Math.max(rescan, r.attributeName === 'style' ? 1 : 3); }
-        } else if (r.attributeName === 'style' && !PICTURE.test(r.target.tagName)) { restyled.add(r.target); }
+        } else if (r.attributeName === 'style' && mode !== 'lifted' && !PICTURE.test(r.target.tagName)) { restyled.add(r.target); }
         else { queue.add(r.target); }
       };
       /// Some pages style their root in every frame, or add sheets all the time: what is marked is looked at again only
@@ -567,7 +567,7 @@ nonisolated enum PageLookScript {
         plan();
       };
       /// Links, and what can be an icon cut out by a mask: WebKit takes its ink for a ground that is dark already.
-      const ICONS = 'span:empty,i:empty,div:empty';
+      const ICONS = 'span:empty,i:empty,div:empty,a:empty';
       const HELPED = 'a[href],[' + MARK + '],' + ICONS;
       /// What a click, the pointer or the keyboard can restyle: an icon in it often has the colour of its words.
       const BUTTON = 'a,button,summary,[role=button],[role=tab],[role=menuitem]';
@@ -590,7 +590,9 @@ nonisolated enum PageLookScript {
           if (!el.isConnected) { continue; }
           if (el.matches(HELPED)) { links.add(el); }
           for (const link of el.querySelectorAll(HELPED)) { links.add(link); }
-          for (const shade of [el, ...[...el.children].slice(-40)]) { if (shadeMark(shade)) { links.add(shade); } }
+          // A shade is the block itself, or in a holder of its own.
+          links.add(el);
+          for (const child of el === document.body || el.childElementCount < 4 ? [...el.children].slice(-40) : []) { links.add(child); }
         }
         queue.clear();
         const known = new Map();
@@ -605,30 +607,31 @@ nonisolated enum PageLookScript {
           }
           for (const el of some) { if (/ink|shade/.test(el.getAttribute(MARK))) { el.setAttribute(MARK, 'check'); } }
           for (const el of some) {
-            if (el.localName === 'a') { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+            if (el.localName === 'a' && el.textContent.trim()) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
             // (Some pages have thousands of empty blocks.)
             else if (++icons > 16 && performance.now() > until) { links.add(el); }
-            else { mark(el, isDarkIcon(el) ? 'invert' : shadeMark(el)); }
+            else { const style = getComputedStyle(el); mark(el, isDarkIcon(el, style) ? 'invert' : shadeMark(el, style)); }
           }
           writeMarks();
         } while (links.size && performance.now() < until);
         if (links.size) { plan(); }
       };
       /// The shade behind a dialog or an opened photo: WebKit turns a see-through black into a see-through white, a fog, but
-      /// only below half (measured on macOS 27.3: 0.495 gets lighter, 0.5 stays). One without anything in it is turned back;
-      /// one that holds the dialog gets the half, unless its own colour fades (that would start over each time).
-      const shadeMark = (el) => {
-        const style = getComputedStyle(el);
+      /// only below half (measured on macOS 27.3: 0.495 gets lighter, 0.5 stays). So it gets the half. One whose own colour
+      /// fades would start over each time: that is turned back when it is empty.
+      const shadeMark = (el, style) => {
         if (style.position !== 'fixed' || style.backgroundImage !== 'none') { return null; }
-        const c = parse(style.backgroundColor), own = markOf(el);
-        if (!c || c.a < 0.05 || (c.a >= 0.5 && own !== 'shade') || lightness(c) > 0.35 || (style.filter !== 'none' && own !== 'invert')) { return null; }
+        const c = parse(style.backgroundColor);
+        if (!c || c.a < 0.05 || c.a >= 0.5 || lightness(c) > 0.35) { return null; }
+        // Many are opened and closed by their style="".
+        watcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', ...STATES] });
         if (el.offsetWidth < innerWidth * 0.95 || el.offsetHeight < innerHeight * 0.95) { return null; }
-        if (el.matches(ICONS)) { return 'invert'; }
-        return /all|background/.test(style.transitionProperty) && /[1-9]/.test(style.transitionDuration) ? null : 'shade';
+        if (!/all|background/.test(style.transitionProperty) || !/[1-9]/.test(style.transitionDuration)) { return 'shade'; }
+        const free = (style.filter === 'none' || markOf(el) === 'invert') && (style.backdropFilter || style.webkitBackdropFilter || 'none') === 'none';
+        return free && el.matches(ICONS) ? 'invert' : null;
       };
       /// A dark icon on a ground that WebKit turns dark (not on a dark or a strongly coloured one).
-      const isDarkIcon = (el) => {
-        const style = getComputedStyle(el);
+      const isDarkIcon = (el, style) => {
         if (!isMask(el, style) || el.offsetWidth > 64 || el.offsetHeight > 64) { return false; }
         const c = parse(style.backgroundColor);
         if (!c || c.a < 0.3 || lightness(c) > 0.45 || chroma(c) > 0.35 || (style.filter !== 'none' && markOf(el) !== 'invert')) { return false; }
