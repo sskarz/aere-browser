@@ -51,6 +51,8 @@ final class TabPage: NSObject {
     /// What each of its frames said, by the name the script there gave itself.
     @ObservationIgnored private var videos: [String: FrameVideo] = [:]
     @ObservationIgnored private var isOver = false
+    /// The small window showed this tab, and since then the person didn't.
+    @ObservationIgnored private var cameBack = false
 
     /// It plays, also in the small window, or has the camera or the microphone.
     var isBusy: Bool {
@@ -470,17 +472,12 @@ final class TabPage: NSObject {
         guard videos[id] != nil || videos.count < 50 else { return }
         videos[id] = (news["state"] as? String).flatMap(PhoneVideoScript.State.init(rawValue:)).map { FrameVideo(state: $0, frame: frame) }
         video = .most(videos.values.lazy.map { $0.state })
-        // iOS's button in the small window: back to where it plays.
-        if news["isBack"] as? Bool == true, let model, model.page !== self, model.sidebar[self.id] != nil {
-            model.show(self.id)
-            model.screen = .page
-        }
-    }
-
-    private func tellVideo(_ word: String, in state: PhoneVideoScript.State) {
-        guard let frame = videos.values.first(where: { $0.state == state })?.frame else { return }
-        // (WebKit takes what an app runs in a page as the person's own press, which this is.)
-        web.callAsyncJavaScript("window.aereVideo?.\(word)()", in: frame, in: .corner)
+        guard news["isBack"] as? Bool == true, let model, model.page !== self, model.sidebar[self.id] != nil else { return }
+        // iOS's button in the small window: back to where it plays. A page can end the window itself, and nothing says who did: so it can't bring itself back again and again.
+        guard !cameBack else { return model.say("The video is back in its tab", button: "Show") { [weak model, id = self.id] in model?.show(id) } }
+        model.sheet = nil
+        model.show(self.id)
+        cameBack = true
     }
 
     /// `isLeaving`: another tab comes on screen. iOS only takes a video out of a page that is in a window, so this one goes behind everything for a moment.
@@ -492,13 +489,16 @@ final class TabPage: NSObject {
                 try? await Task.sleep(for: .milliseconds(120))
                 guard let self, !isOver, model?.page !== self else { return }
                 window.insertSubview(web, at: 0)
+                // (It says so when it is asked for, before iOS has begun.)
                 for _ in 0..<20 where video != .small { try? await Task.sleep(for: .milliseconds(100)) }
                 // (iOS's own movement into the corner.)
-                try? await Task.sleep(for: .milliseconds(600))
+                try? await Task.sleep(for: .milliseconds(1500))
                 if web.superview === window { web.removeFromSuperview() }
             }
         }
-        tellVideo("shrink", in: state)
+        guard let frame = videos.values.first(where: { $0.state == state })?.frame else { return }
+        // (WebKit takes what an app runs in a page as the person's own press, which this is.)
+        web.callAsyncJavaScript("window.aereVideo?.shrink()", in: frame, in: .corner)
     }
 
     fileprivate func forgetVideos() {
@@ -506,7 +506,11 @@ final class TabPage: NSObject {
         video = nil
     }
 
-    func growVideo() { tellVideo("grow", in: .small) }
+    /// (Not only the frame that says it has a small one: gone and back at once, that isn't here yet.)
+    func growVideo() {
+        cameBack = false
+        for video in videos.values { web.callAsyncJavaScript("window.aereVideo?.grow()", in: video.frame, in: .corner) }
+    }
 
     // MARK: Finding
 
