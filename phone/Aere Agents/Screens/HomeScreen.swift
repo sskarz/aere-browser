@@ -31,7 +31,7 @@ struct HomeScreen: View {
                 AlertOffer()
                 ForEach(deck.cards) { card in
                     if let link = macs[card.need.mac] {
-                        NeedCard(need: card.need, link: link, isTicked: deck.ticked.contains(card.need.id)).padding(.bottom, 17).transition(isCalm ? AnyTransition.opacity : AnyTransition(SlidesOff()))
+                        NeedCard(need: card.need, link: link, isTicked: deck.ticked.contains(card.need.id), isNo: deck.refused.contains(card.need.id)).padding(.bottom, 17).transition(isCalm ? AnyTransition.opacity : AnyTransition(SlidesOff()))
                     }
                 }
                 ForEach(macs.links) { UndeliveredRows(link: $0) }
@@ -213,6 +213,8 @@ private struct NeedCard: View {
     let need: PhoneNeed
     let link: PhoneLink
     let isTicked: Bool
+    /// The person said no. (Given to it, so that a card on its way out keeps it.)
+    var isNo = false
     @State private var picked: String?
     @State private var problem: String?
     /// What came up under a finger isn't answered by it.
@@ -252,8 +254,7 @@ private struct NeedCard: View {
             if let problem { Text(problem).font(.subheadline).foregroundStyle(Color.signal).padding(.top, 10) }
         }
         .padding(EdgeInsets(top: 13, leading: 14, bottom: 14, trailing: 14))
-        .overlay(alignment: .topTrailing) { 
-            let isNo = app.deck.refused.contains(need.id)
+        .overlay(alignment: .topTrailing) {
             ZStack {
                 DrawnTick(isOn: isTicked && !isNo)
                 if isTicked, isNo { PenMark(.close, side: 21).foregroundStyle(Color.ink).transition(.scale(scale: 0.5).combined(with: .opacity)) }
