@@ -90,11 +90,11 @@ public enum PhoneCornerScript {
       }
       const above = element => element.parentElement ?? (element.getRootNode() instanceof ShadowRoot ? element.getRootNode().host : null);
 
-      /** What can be seen there, down to the first layer that nothing shines through. */
-      function under(root, x, y, found) {
+      /** What can be seen there, down to the first layer that nothing shines through. `roots`: where it has looked. (One shadow root in another finds its way back to the first.) */
+      function under(root, x, y, found, roots = new Set([root])) {
         for (const element of root.elementsFromPoint(x, y)) {
           found.add(element);
-          if (element.shadowRoot && element.shadowRoot !== root) under(element.shadowRoot, x, y, found);
+          if (element.shadowRoot && !roots.has(element.shadowRoot)) under(element.shadowRoot, x, y, found, roots.add(element.shadowRoot));
           const style = getComputedStyle(element);
           if (alpha(style.backgroundColor) > 0.95 && Number(style.opacity) > 0.95) return;
         }
