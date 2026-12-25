@@ -130,7 +130,8 @@ private struct WebHolder: UIViewRepresentable {
         let isCalm = context.environment.accessibilityReduceMotion
         room.arrange = { [page, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
-            let turn = room.keepPicture(of: page.web, isCalm: isCalm)
+            // (Under what says that a page can't be shown there is nothing to see: it gets a new width for every frame.)
+            let turn = page.problem == nil ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
             page.web.frame = room.bounds
             page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
             page.makeRoom(for: corner)

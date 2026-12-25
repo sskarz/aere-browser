@@ -542,7 +542,8 @@ private struct PageCard: View {
                 // Lifted, what was behind the clock is out of the card. (Beside a Duo's camera is the page's header.)
                 .offset(x: -away.width * lift * scale, y: -away.height * lift * scale)
                 .frame(width: frame.width, height: frame.height, alignment: .topLeading)
-                .background(model.page.map { $0.problem == nil ? $0.ground.color : .card } ?? .card)
+                // (With the last tab closed the start page is as narrow as it will be before the card is: its paper goes on beside it.)
+                .background(model.page.map { $0.problem == nil ? $0.ground.color : .card } ?? .paper)
                 .clipShape(shape)
                 .allowsHitTesting(lift < 0.5)
                 // Small, it is one button (below), not a page to go through.

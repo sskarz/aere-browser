@@ -37,11 +37,12 @@ final class BrowserModel {
     let browser: PhoneBrowser
     let isDemo: Bool
     var screen: Screen {
-        willSet {
-            // The keyboard goes first, in one movement. The field is still there while the search fades: it would call the keyboard back, and drop it at the end.
-            if screen == .search, newValue != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        didSet {
+            if screen == .page || screen == .tabs { under = screen }
+            // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
+            // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
+            if oldValue == .search, screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
-        didSet { if screen == .page || screen == .tabs { under = screen } }
     }
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
