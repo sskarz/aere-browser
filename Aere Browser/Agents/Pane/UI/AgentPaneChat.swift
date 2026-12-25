@@ -578,6 +578,8 @@ final class AgentPaneChat {
     var projectSpaceID: UUID?
     /// (PR 3 review) The profile of the window that started it (saved with it, so recent chats stay in their profile).
     var profileID: UUID?
+    /// The Space the person last picked it or wrote to it in: a plain chat is that Space's on its Agents side.
+    var usedInSpace: UUID?
     /// (Agents redesign PR 4) This chat is its project's coordinator (one per project, the same chat from its first
     /// message on): it gets the coordinator's project tools. Set before it starts (the agent reads its tools once).
     var isCoordinator = false

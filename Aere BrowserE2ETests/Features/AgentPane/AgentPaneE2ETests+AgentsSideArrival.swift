@@ -194,6 +194,84 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.view?.composer.string, "Book a table")
     }
 
+    /// The pane opened beside the page with a new chat that was talked in.
+    private func talkBesideThePage(_ controller: BrowserWindowController, _ window: NSWindow, _ text: String) async throws -> AgentPaneChat {
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        panes.openForNewChat(animated: false)
+        try await panePickAgent(.claude, window: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        try await paneSend(text, controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertFalse(panes.isInTab, "beside the page")
+        return try XCTUnwrap(panes.chat)
+    }
+
+    func testClosingAChatNeverBringsAnotherSpacesChat() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (_, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let mine = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        controller.flipProjectSide()
+        controller.switchToSpace(second)
+        controller.openTab(url: fixtureURL("/pane/page"))
+        let beside = try await talkBesideThePage(controller, window, "Sum up this page")
+        XCTAssertFalse(beside === mine)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === beside)
+
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat?.isNewChat == true, "a new chat, not the other Space's")
+        XCTAssertTrue(panes.chats.contains { $0 === mine }, "that one goes on")
+
+        // With another chat of this Space, that one shows.
+        let one = try await talkOnAgentsSide(controller, window, "Fix the login")
+        _ = try await talkOnAgentsSide(controller, window, "Fix the logout")
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))
+        _ = await waitUntil(timeout: 5) { panes.chat === one }
+        XCTAssertTrue(panes.chat === one)
+    }
+
+    func testCommandJLeavesAChatThatCameAlongBesideThePage() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (first, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        controller.switchToSpace(second)
+        let there = try await talkOnAgentsSide(controller, window, "Fix the login")
+        controller.flipProjectSide()
+        controller.switchToSpace(first)
+        let beside = try await talkBesideThePage(controller, window, "Sum up this page")
+
+        // The pane is the window's: its chat comes along beside the other Space's page, but isn't that Space's.
+        controller.switchToSpace(second)
+        XCTAssertTrue(!panes.isInTab && panes.chat === beside)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there, "this Space's own chat")
+        controller.flipProjectSide()
+        XCTAssertTrue(!panes.isInTab && panes.chat === beside)
+        // Written to here, it goes over.
+        try await paneSend("And this one", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === beside)
+    }
+
+    func testClosingTheChatThatFillsTheWindowShowsTheTabsSide() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let chat = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        panes.putAway(animated: false)
+        XCTAssertFalse(panes.isOpen || controller.isShowingAgentChat)
+        XCTAssertEqual(controller.projectSide, .tabs, "the sidebar lists the page that shows")
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === chat)
+    }
+
     func testALinkFromAnotherAppOpenedInASpaceOnItsAgentsSideShowsThePage() async throws {
         _ = paneRig()
         let (controller, _) = try paneWindow()

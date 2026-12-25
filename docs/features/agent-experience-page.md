@@ -67,7 +67,8 @@ A lit project row means this page is on screen:
 - Aere opening, a new window and a switch of Space show the page when that Space has a project open
   (`showAgentsPageSoon`), unless a tab is asked for by name (⌃Tab, a notification, a search result).
   With no project open the Agents side shows the chat that Space had last in this window, else a new one. ⌘J does too, but a
-  chat on screen beside the page goes over with it.
+  chat opened, picked or written to beside the page in that Space goes over with it (one that only came along from another
+  Space doesn't). ⌘W there shows another chat of the same Space, else a new one; × goes to the Tabs side.
 - One coordinator, one window: a second window on the same project has the page too, says "The coordinator is open in
   another window" and starts no agent by itself (+ still starts a thread there).
 - The sidebar follows the chat on screen (`agentsSideFollows`): a plain chat closes the project. The strip of chats over a plain

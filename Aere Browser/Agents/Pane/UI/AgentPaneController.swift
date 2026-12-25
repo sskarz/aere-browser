@@ -77,8 +77,8 @@ final class AgentPaneController {
     private weak var chatBeforeDesk: AgentPaneChat?
     /// The desk came up by itself with its Space's chat (`openAsDesk(for:)`): the chat the pane had always comes back.
     private var deskSwappedChat = false
-    /// The chat that came back so, and the Space whose Agents side was left.
-    private var gaveBack: (space: UUID, chat: DeskChat)?
+    /// The Space the person last opened the pane in beside a page, and the chat it opened with.
+    private var openedBeside: (space: UUID, chat: DeskChat)?
     private struct DeskChat { weak var chat: AgentPaneChat? }
     /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed.
     private var deskChats: [UUID: DeskChat] = [:]
@@ -531,6 +531,7 @@ final class AgentPaneController {
         view = pane
         AgentPaneButton.noteOpened()
         startObserving()
+        if !asDesk { openedBeside = (browser.currentSpaceID, DeskChat(chat: chat)) }
         let placedAsTab = AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab"
         if placedAsTab || asDesk {
             isInTab = true
@@ -600,6 +601,7 @@ final class AgentPaneController {
     func openAsDesk(for space: Space) {
         let before = chat, last = deskChat(in: space), wasDesk = isDesk
         if last !== before { select(last) }
+        last?.usedInSpace = space.id
         openAsDesk()
         if !wasDesk, deskWasBeside || deskWasTab {
             chatBeforeDesk = before
@@ -608,12 +610,12 @@ final class AgentPaneController {
         if let chat, chat.isOnScreen(), browser?.remote.space != space.id { chat.markSeen() }
     }
 
-    /// ⌘J to `space`'s Agents side shows that Space's own chat: the pane is closed (the chat it has can be another Space's), or
-    /// still as leaving that side gave it back. A chat on screen beside the page goes over there instead.
+    /// ⌘J to `space`'s Agents side shows that Space's own chat: the pane is closed, or its chat only came along from another
+    /// Space. A chat the person opened, picked or wrote to here goes over there instead, as do unsent words.
     func opensOwnChat(in space: Space) -> Bool {
         guard isOpen else { return true }
-        guard let gaveBack, gaveBack.space == space.id, let chat else { return false }
-        return gaveBack.chat.chat === chat
+        guard let chat, let home = chat.usedInSpace, home != space.id, !(chat.isNewChat && newChatBoxHasDraft) else { return false }
+        return openedBeside?.space != space.id || openedBeside?.chat.chat !== chat
     }
 
     /// The plain chat `space`'s Agents side shows, or showed when it was left (nil: none, or it ended since).
@@ -665,9 +667,10 @@ final class AgentPaneController {
         deskSwappedChat = false
         guard chat == nil || chat?.projectSpaceID != nil || swapped else { return }
         if swapped, let box = chat, box !== before, box.isNewChat { closeChat(box, ask: false, reselect: false) }
-        defer { if swapped, let space = browser?.currentSpaceID { gaveBack = (space, DeskChat(chat: chat)) } }
         if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }) {
+            let home = back.usedInSpace
             if back !== chat { select(back) }
+            back.usedInSpace = home  // (it came back by itself)
         } else if chat != nil {
             // Nothing of theirs to give back (an empty box went): no coordinator beside a web page, without its header.
             putAway(animated: false)
@@ -712,7 +715,10 @@ final class AgentPaneController {
     func putAway(animated: Bool) {
         // Over the chat the person had beside a page: that one comes back, with the page.
         if isDesk, deskSwappedChat, let browser, browser.projectSide == .agents { return browser.setProjectSide(.tabs) }
-        // (Not one that only came back beside the page after the Space's own.)
+        // A plain chat that fills the window goes with its side: the sidebar lists the page that shows then.
+        let leavesSide = isDesk && browser?.projectSide == .agents && browser?.openProject == nil && browser?.isShowingRemoteProject == false
+        defer { if leavesSide { browser?.setProjectSide(.tabs) } }
+        // (Not one that only came along from another Space.)
         if let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat, (chat.profileID ?? space.profileID) == space.profileID,
            isDesk || !opensOwnChat(in: space) {
             deskChats[space.id] = DeskChat(chat: chat)
@@ -1530,6 +1536,7 @@ final class AgentPaneController {
         let changed = chat !== self.chat || chatOnItsWay != nil
         chatOnItsWay = nil  // what was picked since goes first
         self.chat = chat
+        chat?.usedInSpace = browser?.currentSpaceID
         if let chat, chat.isNewChat {
             if changed {
                 // (Its words are back in the box, so the folder kept with them is too: `showFolder`.)
@@ -1720,10 +1727,15 @@ final class AgentPaneController {
     }
 
     /// (2026-12-16) The chat shown once `closed` (at `index`) is gone: one of its own kind, so ending a plain chat never
-    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other.
+    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other. On the Agents side a
+    /// plain chat gives way only to one of the same Space.
     private func nextChat(after closed: AgentPaneChat, at index: Int) -> AgentPaneChat? {
-        let related = chats.filter { $0.projectSpaceID == closed.projectSpaceID }
-        let place = chats.prefix(index).filter { $0.projectSpaceID == closed.projectSpaceID }.count
+        let space = isDesk && closed.projectSpaceID == nil ? browser?.currentSpaceID : nil
+        func isRelated(_ chat: AgentPaneChat) -> Bool {
+            chat.projectSpaceID == closed.projectSpaceID && (space == nil || chat.usedInSpace == space)
+        }
+        let related = chats.filter(isRelated)
+        let place = chats.prefix(index).filter(isRelated).count
         if !related.isEmpty { return related[min(place, related.count - 1)] }
         return closed.projectSpaceID == nil || chats.isEmpty ? nil : chats[min(index, chats.count - 1)]
     }
@@ -2598,6 +2610,7 @@ final class AgentPaneController {
             chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
             return
         }
+        chat.usedInSpace = browser.currentSpaceID
         // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
         if chat.acceptsQueuedMessage {
             guard !text.isEmpty || hasFiles else { return }
