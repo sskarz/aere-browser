@@ -133,7 +133,7 @@ enum AgentPaneAgentPicking {
     }
 
     static let pickFootnote = "Add more in Settings ▸ AI Agents."
-    static let switchFootnote = "Switching starts a new chat with a short summary of this one."
+    static let switchFootnote = "Switching starts a new chat that carries on from this one."
     static let noAgentLine = "Add an agent in Settings ▸ AI Agents."
 }
 

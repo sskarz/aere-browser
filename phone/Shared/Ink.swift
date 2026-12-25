@@ -209,6 +209,8 @@ nonisolated enum PenIcon: String, CaseIterable {
     case play = "M7.5 4.8C11.5 7 15.3 9.4 18.8 12 15.3 14.6 11.5 17 7.5 19.2Z"
     case sound = "M4 9.5V14.5H7.5L12 18.5V5.5L7.5 9.5ZM15.5 9C17 10.8 17 13.2 15.5 15M18 6.5C21 9.8 21 14.2 18 17.5"
     case open = "M10 5H5V19H19V14M13.5 4.5H19.5V10.5M19 5L11.5 12.5"
+    case note = "M6 3.5H18V20.5H6ZM9 8H15M9 12H15M9 16H12.5"
+    case bin = "M4.5 7H19.5M9.5 7V4.5H14.5V7M6.5 7L7.5 20H16.5L17.5 7M10.3 10.5V16.5M13.7 10.5V16.5"
     case none = "M12 4A8 8 0 1 0 12.1 4M6.5 17.5L17.5 6.5"
 }
 

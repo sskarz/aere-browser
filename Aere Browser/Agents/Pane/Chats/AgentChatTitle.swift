@@ -44,6 +44,8 @@ nonisolated enum AgentChatTitle {
 
     /// The name of a chat that starts with `message`: a short message as it is, else what it asks for, in a few words.
     static func words(of message: String) -> String {
+        // (2026-12-25) A chat that goes on from another keeps its name.
+        if let title = EarlierChats.title(in: message) { return AgentAttentionCaption.singleLine(title, limit: maxCharacters) }
         // Code marks (`cart.py`) read as noise in a title: agents write them a lot.
         let line = AgentAttentionCaption.singleLine(message.replacingOccurrences(of: "`", with: ""), limit: 600)
         var words = line.split(separator: " ").map(String.init)

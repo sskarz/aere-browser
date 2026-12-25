@@ -434,6 +434,47 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(kept, saved, "kept, to try again next time")
     }
 
+    /// (2026-12-25) A chat that carries on from another can't be opened just now: the new chat in its place isn't told of what
+    /// was said before, and the earlier one still has it when it opens again, with Aere's note as Aere's.
+    func testWhatAChatCarriesOnFromStaysItsOwnWhenItCantBeOpened() async throws {
+        let scratch = try makeScratch()
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = scratch.folder.appendingPathComponent("Earlier Chats", isDirectory: true)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                EarlierChats.resetForTests()
+                EarlierChats.folderOverride = nil
+            }
+        }
+        let key = ArtifactCards.chatKey(.claude, sessionID: "real-1")
+        EarlierChats.carry([.init(type: "user", text: "rename the export button")], key: UUID(), kind: .codex, title: "Export", isInProject: false, to: key)
+        let note = "Picking up from \"Export\" (Codex)."
+        let store = try writeHistory([historySession("real-1", cwd: scratch.folder.path, title: "Export", updatedAt: 1_700_000_000,
+                                                     turns: [["user": note, "agent": "On it"]])], scratch: scratch)
+        func opened() async -> AgentPaneChat {
+            let chat = AgentPaneChat(choice: historyChoice(codex: false), resume: AgentPaneResume(id: "real-1", cwd: scratch.folder.path, title: "Export"))
+            chat.savedKey = key
+            addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+            await chat.start()
+            return chat
+        }
+        try await historySetup(codex: false, ["--sessions", store, "--load-error", "The session store is busy"], scratch: scratch)
+        let new = await opened()
+        XCTAssertEqual(new.phase, .ready, "\(historyRows(new))")
+        XCTAssertNotEqual(new.projectKey, key)
+        XCTAssertFalse(EarlierChats.has(new.projectKey), "a new chat")
+        XCTAssertTrue(EarlierChats.has(key))
+        new.close()
+
+        // (Not `historySetup` again: with agents on already, no second socket comes.)
+        AgentPaneServices.testLaunchOverride = { [weak self] _ in try? self?.fakeLaunch(codex: false, ["--sessions", store], scratch: scratch) }
+        let again = await opened()
+        XCTAssertEqual(again.projectKey, key)
+        XCTAssertEqual(historyRows(again).first, "user: " + note)
+        XCTAssertEqual(again.entries.first?.from, "your chat with Codex")
+        XCTAssertTrue(EarlierChats.has(again.projectKey))
+    }
+
     func testAStaleLastChatOfAnAgentWithoutHistoryIsForgottenQuietly() async throws {
         let scratch = try makeScratch()
         try await historySetup(codex: false, ["--no-history"], scratch: scratch)

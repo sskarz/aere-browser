@@ -33,6 +33,12 @@ extension RemoteOption {
         let last = name.range(of: " / ", options: .backwards).map { name[$0.upperBound...] } ?? name[...]
         return String(last.range(of: " (").map { last[..<$0.lowerBound] } ?? last)
     }
+
+    /// How much it thinks, beside the model's name. Nil for the agent's own default: "Opus Default" says nothing.
+    var level: String? { choice.map { Self.level($0.name) }.flatMap { ["", "default"].contains($0.lowercased()) ? nil : $0 } }
+
+    /// "high" as "High", however an agent writes it.
+    static func level(_ name: String) -> String { let name = short(name); return name.prefix(1).uppercased() + name.dropFirst() }
 }
 
 // MARK: - In the box
@@ -44,28 +50,33 @@ struct SetupChips<Mark: View>: View {
     let options: [RemoteOption]
     @Binding var setup: Setup?
     @ViewBuilder var mark: Mark
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
-        // With large letters the names need all the room.
+        // Long names and large letters need the room: the marks that it opens go first, then how much it thinks.
         ViewThatFits(in: .horizontal) {
-            ForEach([true, false], id: \.self) { isWhole in
-                HStack(spacing: 0) {
-                    chip("Picks who does it", isWhole: isWhole) {
-                        mark
-                        Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
-                        if isWhole, let think { ThinkBars(option: think) }
-                    }
-                    .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
-                    if let mode {
-                        chip("Picks what it may do", isWhole: isWhole) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
-                    }
-                }
+            ForEach([2, 1, 0], id: \.self) { room in
+                HStack(spacing: 0) { chips(model, think, mode, room: room) }
             }
+            // Side by side the largest leave "G…" of a name.
+            if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
         }
         .animation(.fade, value: options)
         .animation(.fade, value: name)
+    }
+
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int) -> some View {
+        chip("Picks who does it", isWhole: room == 2) {
+            mark
+            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
+            if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
+        }
+        .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
+        if let mode {
+            chip("Picks what it may do", isWhole: room == 2) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+        }
     }
 
     private func chip(_ hint: String, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {
@@ -83,20 +94,6 @@ struct SetupChips<Mark: View>: View {
         }
         .buttonStyle(.press)
         .accessibilityHint(hint)
-    }
-}
-
-/// How much it thinks, of what it could.
-private struct ThinkBars: View {
-    let option: RemoteOption
-    var body: some View {
-        let all = option.offered, now = all.firstIndex { $0.value == option.value } ?? 0
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(all.indices, id: \.self) { index in
-                Capsule().fill(Color.ink.opacity(index <= now ? 1 : 0.22)).frame(width: 3, height: 5 + 9 * CGFloat(index) / CGFloat(max(1, all.count - 1)))
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -213,11 +210,16 @@ struct SetupCard: View {
     @State private var looks: [String: RemoteFolders?] = [:]
     @State private var tall: CGFloat = 0
     @State private var headTall: CGFloat = 0
+    /// The agent that was pressed for a chat that runs, the first time.
+    @State private var asked: Addressee?
     @FocusState private var hasKeyboard: Bool
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
-    private var options: [RemoteOption] { chat.map { link?.options(in: $0) ?? [] } ?? app.options(of: app.addressee) }
+    /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
+    private var to: Addressee? { chat == nil ? app.addressee : app.nextAgent(of: chat) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(of: to) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
@@ -249,6 +251,16 @@ struct SetupCard: View {
         .animation(Feel.quiet.moving(isCalm), value: room)
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
         .onChange(of: next) { (words, deep) = ("", next) }
+        .background {
+            Color.clear.alert("Go on with \(app.name(of: asked))?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { to in
+                Button("Go On") {
+                    app.knowsWhereItGoes = true
+                    choose(to)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in Text("It can look up this chat, so what was said here goes to its provider too.") }
+                .inkQuestion()
+        }
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         .accessibilityAddTraits(.isModal)
@@ -349,8 +361,7 @@ struct SetupCard: View {
     // MARK: Who, and how
 
     @ViewBuilder private var who: some View {
-        let all = chat == nil ? app.addressedMac.map { app.addressees(on: $0) } ?? [] : [], options = options
-        let looks = chat == nil && app.looksForOptions(of: app.addressee), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
+        let all = everyone(for: chat), options = options, looks = app.looksForOptions(of: to), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
         if all.count > 1 || options.isEmpty {
             // Agents beside each other, projects (an older Aere there) and very large letters below each other.
             if hasAgents {
@@ -362,7 +373,7 @@ struct SetupCard: View {
             } else { ForEach(all, id: \.self) { line($0) } }
         }
         if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
-        if chat == nil, !looks, app.isSignedOut(app.addressee) { nothing("Sign in on your Mac").transition(.inTurn) }
+        if !looks, app.isSignedOut(to) { nothing("Sign in on your Mac").transition(.inTurn) }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             Group {
                 if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
@@ -376,7 +387,20 @@ struct SetupCard: View {
             }
             .transition(.inTurn)
         }
-        if let chat, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+        if let chat, to == nil, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+    }
+
+    /// Whoever can be picked. For a chat that runs only while another one can take it over, or was picked to.
+    private func everyone(for chat: UUID?) -> [Addressee] {
+        guard let chat else { return app.addressedMac.map { app.addressees(on: $0) } ?? [] }
+        guard let link, link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
+        return app.addressees(on: link)
+    }
+
+    /// The agent of a chat that runs.
+    private var ownAgent: Addressee? {
+        guard let chat, let link, let kind = link.chats[chat]?.state.agent ?? link.thread(chat)?.agent else { return nil }
+        return .agent(mac: link.id, kind)
     }
 
     /// The model first, what it may do last, as they are read on the chips.
@@ -391,11 +415,11 @@ struct SetupCard: View {
 
     private func pick(_ value: String, for option: RemoteOption) {
         guard value != option.value else { return }
-        if let chat { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id) }
+        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: to) }
     }
 
     private func tile(_ to: Addressee) -> some View {
-        let isPicked = app.addressee == to
+        let isPicked = to == self.to ?? ownAgent
         return Button { choose(to) } label: {
             VStack(spacing: 5) {
                 WhoMark(to: to, side: 22).overlay(alignment: .topTrailing) { NearlyOut(to: to).offset(x: 17, y: -4) }
@@ -416,12 +440,15 @@ struct SetupCard: View {
     private func scarcity(of to: Addressee) -> String? { app.scarce(to)?.line() }
 
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), note: scarcity(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
+        row(app.name(of: to), note: scarcity(of: to), isPicked: to == self.to ?? ownAgent) { WhoMark(to: to, side: 22) } action: { choose(to) }
     }
 
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
-        withAnimation(.fade) { app.address(to) }
+        if let chat {
+            if to != ownAgent, !app.knowsWhereItGoes { return asked = to }
+            withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
+        } else { withAnimation(.fade) { app.address(to) } }
         if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
     }
 
@@ -429,9 +456,14 @@ struct SetupCard: View {
     private func further(_ option: RemoteOption) -> some View {
         Button { go(.option(option.id)) } label: {
             HStack(spacing: 8) {
-                Text(verbatim: option.name).bold().lineLimit(1)
-                Spacer(minLength: 4)
-                Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                // With very large letters one below the other: side by side both were cut.
+                let isLarge = textSize.isAccessibilitySize, pair = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+                pair {
+                    Text(verbatim: option.name).bold().lineLimit(1).minimumScaleFactor(isLarge ? 0.7 : 1)
+                    if !isLarge { Spacer(minLength: 4) }
+                    Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                }
+                if isLarge { Spacer(minLength: 0) }
                 PenMark(.next, side: 13, weight: 2.8).soft()
             }
             .padding(.horizontal, 9)
@@ -549,9 +581,9 @@ struct SetupCard: View {
     private func row(_ name: String, note: String? = nil, below: String? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                mark().frame(width: 28)
+                mark().frame(minWidth: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: name).bold().lineLimit(1)
+                    Text(verbatim: name).bold().lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading)
                     if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(2).multilineTextAlignment(.leading) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -569,7 +601,7 @@ struct SetupCard: View {
 
     private func deeper(_ name: String, @ViewBuilder mark: () -> some View) -> some View {
         HStack(spacing: 12) {
-            mark().frame(width: 28)
+            mark().frame(minWidth: 28)
             Text(verbatim: name).bold().lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
             PenMark(.next, side: 13, weight: 2.8).soft()
         }
@@ -598,7 +630,7 @@ private struct ThinkLine: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("Think").soft()
-                Text(verbatim: RemoteOption.short(all[now].name)).contentTransition(.opacity)
+                Text(verbatim: RemoteOption.level(all[now].name)).contentTransition(.opacity)
             }
             .font(.system(.subheadline, design: .rounded, weight: .heavy))
             .animation(.fade, value: now)

@@ -66,10 +66,15 @@ private actor Server {
     private var files: [String: Data] = [:]
     private var asked: [String] = []
     private var isOffline = false, isHeld = false
+    private var free: String?
+    private var busy: [String: Int] = [:], outOfReach: Set<String> = []
 
     func isOffline(_ new: Bool) { isOffline = new }
     /// What is asked meanwhile is answered afterwards, as it would have been.
-    func isHeld(_ new: Bool) { isHeld = new }
+    func isHeld(_ new: Bool, but file: String? = nil) { (isHeld, free) = (new, file) }
+    func isOutOfReach(_ files: Set<String>) { outOfReach = files }
+    /// So many times this file isn't given out.
+    func isBusy(_ file: String, times: Int) { busy[file] = times }
     func put(_ plan: FilterListConverter.ShardPlan) throws {
         files = ["index.json": try JSONEncoder().encode(FilterListManager.PlanCache(key: FilterListConverter.hash(plan.hashes.joined()), plan: plan))]
         for (part, hash) in zip(plan.shards, plan.hashes) { files[hash + ".txt"] = Data(part.joined(separator: "\n").utf8) }
@@ -82,8 +87,12 @@ private actor Server {
     func answer(_ url: URL, _ etag: String?) async -> FilterListManager.FetchResult {
         asked.append(url.lastPathComponent)
         let isOffline = isOffline
-        while isHeld { try? await Task.sleep(for: .milliseconds(5)) }
-        guard !isOffline else { return .failure("network error") }
+        while isHeld, url.lastPathComponent != free { try? await Task.sleep(for: .milliseconds(5)) }
+        guard !isOffline, !outOfReach.contains(url.lastPathComponent) else { return .failure("network error") }
+        if let times = busy[url.lastPathComponent], times > 0 {
+            busy[url.lastPathComponent] = times - 1
+            return .failure("HTTP 503")
+        }
         guard url.deletingLastPathComponent().absoluteString == PhoneBrowser.adRules.absoluteString, let file = files[url.lastPathComponent] else { return .failure("HTTP 404") }
         let tag = FilterListConverter.hash(String(decoding: file, as: UTF8.self))
         return etag == tag ? .notModified : .success(file, etag: tag, lastModified: nil)
@@ -104,9 +113,10 @@ private actor Server {
         UserDefaults.standard.removePersistentDomain(forName: suite)
     }
 
-    func start() -> PhoneBlocking {
+    func start(again: Duration = .seconds(61)) -> PhoneBlocking {
         let server = server
-        return PhoneBlocking(folder: kept, store: PhoneStore(folder: folder), defaults: defaults) { url, etag in await server.answer(url, etag) }
+        return PhoneBlocking(folder: kept, store: PhoneStore(folder: folder), defaults: defaults, fetch: { url, etag in await server.answer(url, etag) },
+                             pauses: ([.milliseconds(2), .milliseconds(4)], again))
     }
 
     func page(_ blocking: PhoneBlocking) -> (PhonePageBlocking, WKUserContentController) {
@@ -276,6 +286,46 @@ private actor Server {
         #expect(await eventually { !blocking.isMissing })
     }
 
+    @Test func rulesThatWereMissingComeWithTheNextStart() async throws {
+        let phone = Phone(), new = plan("ads.example")
+        for failures in 1...3 {
+            let blocking = phone.start()
+            blocking.wake()
+            #expect(await eventually { blocking.isMissing })
+            #expect(try phone.asked().failures == failures)
+            try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        }
+        // The index is there, but not its parts: that waits longer each time, also when the index is gone again in between.
+        try await phone.server.put(new)
+        await phone.server.put(new.hashes[0] + ".txt", nil)
+        for failures in 1...2 {
+            let blocking = phone.start()
+            blocking.wake()
+            #expect(await eventually { blocking.isMissing })
+            #expect(try phone.asked().partsFailures == failures)
+            try phone.age { ($0.failed, $0.partsFailed) = (Date(timeIntervalSinceNow: -61), Date(timeIntervalSinceNow: -61)) }
+        }
+        try await phone.server.put(new)
+        _ = await phone.server.take()
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(await phone.server.take().isEmpty)
+        try phone.age { $0.partsFailed = Date(timeIntervalSinceNow: -301) }
+        await phone.server.put("index.json", nil)
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(try phone.asked().partsFailures == 2)
+        try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        try await phone.server.put(new)
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await eventually { (try? phone.asked())?.failures == 0 })
+        #expect(try phone.asked().partsFailed == nil)
+    }
+
     @Test func nothingIsLoadedInTheBackground() async throws {
         let phone = Phone(), blocking = phone.start()
         try await phone.server.put(plan("ads.example"))
@@ -304,6 +354,87 @@ private actor Server {
         await phone.server.isHeld(false)
         #expect(await eventually { blocking.rules != nil })
         #expect(await phone.server.take().first == "index.json")
+    }
+
+    @Test func aBusyServerIsAskedAgain() async throws {
+        let phone = Phone(), new = plan("ads.example"), parts = new.hashes.map { $0 + ".txt" }
+        #expect(parts.count > 1)
+        try await phone.server.put(new)
+        await phone.server.isBusy("index.json", times: 2)
+        await phone.server.isBusy(parts[0], times: 1)
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -61), failures: 4)).write(to: phone.kept.appending(path: "asked.json"))
+        // One that stays busy for all tries of the first time.
+        await phone.server.isBusy(parts[1], times: 3)
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(await phone.server.take() == ["index.json", "index.json", "index.json", parts[0], parts[0], parts[1], parts[1], parts[1]])
+        // A part came, so the pause doesn't grow, and that part isn't loaded again.
+        #expect(try phone.asked().failures == 1)
+        #expect(try phone.asked().partsFailures == nil)
+        blocking.sleep()
+        try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await phone.server.take() == ["index.json"] + parts.dropFirst())
+    }
+
+    @Test func aPartOutOfReachWaitsForAConnection() async throws {
+        let phone = Phone(), new = plan("ads.example")
+        try await phone.server.put(new)
+        await phone.server.isOutOfReach([new.hashes[0] + ".txt"])
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        let old = Date(timeIntervalSinceNow: -7 * 3600)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: old, failures: 2, partsFailed: old, partsFailures: 2)).write(to: phone.kept.appending(path: "asked.json"))
+        let blocking = phone.start(again: .milliseconds(20))
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(try phone.asked().partsFailures == 3)
+        #expect(try phone.asked().wasOffline)
+        _ = await phone.server.take()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await phone.server.take().isEmpty)
+        // Asked at once, and what was counted before still is.
+        blocking.askAgain()
+        #expect(await eventually { await phone.server.take().contains("index.json") })
+        #expect(await eventually { (try? phone.asked())?.wasOffline == true })
+        #expect(try phone.asked().partsFailures == 3)
+        await phone.server.isOutOfReach([])
+        blocking.askAgain()
+        #expect(await eventually { blocking.rules != nil })
+    }
+
+    @Test func withoutRulesItAsksAgainWhileTheAppIsOpen() async throws {
+        let phone = Phone()
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -59), failures: 4)).write(to: phone.kept.appending(path: "asked.json"))
+        try await phone.server.put(plan("ads.example"))
+        let blocking = phone.start(again: .milliseconds(100))
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(await phone.server.take().isEmpty)
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await eventually { !blocking.isMissing })
+    }
+
+    @Test func thePartsAreWrittenDownBeforeTheyAreLoaded() async throws {
+        let phone = Phone(), blocking = phone.start(), new = plan("ads.example")
+        try await phone.server.put(new)
+        await phone.server.isHeld(true, but: "index.json")
+        blocking.wake()
+        #expect(await eventually { await phone.server.take().contains(new.hashes[0] + ".txt") })
+        // (iOS may end the app here, for its memory.)
+        #expect(try phone.asked().partsFailures == 1)
+        blocking.sleep()
+        #expect(try phone.asked().partsFailures == nil)
+        blocking.wake()
+        #expect(try phone.asked().partsFailures == 1)
+        await phone.server.isHeld(false)
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await eventually { (try? phone.asked())?.answered != nil })
+        #expect(try phone.asked().partsFailures == nil)
     }
 
     @Test func aScriptletTheAppDoesntKnowIsLeftOut() async throws {
@@ -395,8 +526,10 @@ private actor Server {
 
     @Test func rulesAreAskedForWhenTheyAreOld() {
         let now = Date()
-        func isDue(_ days: Double?, _ failed: Double? = nil, failures: Int = 1, hasRules: Bool = true) -> Bool {
-            PhoneBlocking.isDue(.init(answered: days.map { now.addingTimeInterval(-86400 * $0) }, failed: failed.map { now.addingTimeInterval(-60 * $0) }, failures: failures), hasRules: hasRules, now: now)
+        func isDue(_ days: Double?, _ failed: Double? = nil, failures: Int = 1, hasRules: Bool = true, parts: Int? = nil) -> Bool {
+            let failed = failed.map { now.addingTimeInterval(-60 * $0) }
+            return PhoneBlocking.isDue(.init(answered: days.map { now.addingTimeInterval(-86400 * $0) }, failed: failed, failures: failures,
+                                             partsFailed: parts == nil ? nil : failed, partsFailures: parts), hasRules: hasRules, now: now)
         }
         #expect(isDue(nil))
         #expect(!isDue(0.9))
@@ -408,10 +541,15 @@ private actor Server {
         // Longer each time, with rules or without.
         #expect(!isDue(4, 0.5))
         #expect(isDue(4, 1))
-        #expect(!isDue(nil, 4, failures: 2, hasRules: false))
-        #expect(isDue(nil, 5, failures: 2, hasRules: false))
-        #expect(!isDue(nil, 300, failures: 99, hasRules: false))
-        #expect(isDue(nil, 361, failures: 99, hasRules: false))
+        #expect(!isDue(4, 4, failures: 2))
+        #expect(isDue(4, 5, failures: 2))
+        #expect(!isDue(nil, 4, failures: 2, hasRules: false, parts: 2))
+        #expect(isDue(nil, 5, failures: 2, hasRules: false, parts: 2))
+        #expect(!isDue(nil, 300, failures: 99, hasRules: false, parts: 99))
+        #expect(isDue(nil, 361, failures: 99, hasRules: false, parts: 99))
+        // No rules, and the last try didn't even find the index.
+        #expect(!isDue(nil, 0.5, failures: 99, hasRules: false))
+        #expect(isDue(nil, 1, failures: 99, hasRules: false))
         // The phone's clock was wrong.
         #expect(isDue(-2))
     }
@@ -420,7 +558,7 @@ private actor Server {
         let phone = Phone()
         try await phone.server.put(plan("ads.example"))
         try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
-        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(), failures: 3)).write(to: phone.kept.appending(path: "asked.json"))
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -300), failures: 3, partsFailed: Date(timeIntervalSinceNow: -300), partsFailures: 3)).write(to: phone.kept.appending(path: "asked.json"))
         let blocking = phone.start()
         blocking.wake()
         blocking.askAgain()
