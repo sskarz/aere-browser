@@ -17,6 +17,8 @@ import SwiftUI
 struct RowButtons: Equatable {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
+    /// Between them there is no room for a name: it has a row of its own, below.
+    var isFull = false
     var isEmpty: Bool { leading == 0 && trailing == 0 }
 }
 
@@ -29,12 +31,14 @@ struct AtTop: ViewModifier {
     static let height: CGFloat = 52
     /// It lies over the page, which starts at the top itself.
     var isOver = false
+    /// Never beside the clock.
+    var isBelow = false
     @Environment(\.topRow) private var row
     @Environment(\.clockStrip) private var strip
 
     func body(content: Content) -> some View {
         // Beside iOS's strip it is at the top already.
-        let up = strip != nil ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
+        let up = strip != nil || isBelow ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
         content
             // As iOS's own title bars: it stays one line, and the page below has the room.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -56,7 +60,7 @@ struct TopLine: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let isAway = isAtRest == true
+        let isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || buttons.isFull)
         HStack(spacing: 9) {
             mark
             Text(verbatim: title).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).contentTransition(.opacity)
@@ -75,13 +79,13 @@ struct TopLine: View {
         .frame(maxWidth: 420)
         // In the middle of what the buttons leave: beside the clock of an iPhone Duo that isn't the page's.
         .frame(maxWidth: .infinity)
-        .padding(.leading, max(14, buttons.leading))
-        .padding(.trailing, max(14, buttons.trailing))
-        .modifier(AtTop(isOver: buttons.isEmpty && isAtRest != nil))
+        .padding(.leading, buttons.isFull ? 14 : max(14, buttons.leading))
+        .padding(.trailing, buttons.isFull ? 14 : max(14, buttons.trailing))
+        .modifier(AtTop(isOver: isOver, isBelow: buttons.isFull))
         // What scrolls away under it fades.
         .background {
             LinearGradient(stops: [.init(color: .paper.opacity(0.96), location: 0), .init(color: .paper.opacity(0.9), location: 0.55), .init(color: .paper.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
-                .padding(.bottom, buttons.isEmpty && isAtRest != nil ? -56 : -10).ignoresSafeArea(edges: [.top, .horizontal]).opacity(isAway ? 0 : 1).allowsHitTesting(false)
+                .padding(.bottom, isOver ? -56 : -10).ignoresSafeArea(edges: [.top, .horizontal]).opacity(isAway ? 0 : 1).allowsHitTesting(false)
         }
     }
 }

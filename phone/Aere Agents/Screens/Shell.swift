@@ -63,7 +63,7 @@ struct Shell: View {
                     .accessibilityHidden(!hasSide && !app.isSideOut)
 
                 TabPages(tab: app.tab)
-                    .environment(\.rowButtons, buttons(ofPanel: false))
+                    .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
                     .environment(\.barWidest, isWide ? 560 : Floating.widest)
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
@@ -80,7 +80,7 @@ struct Shell: View {
 
                 if let panel {
                     PanelPages(threads: panel[0])
-                        .environment(\.rowButtons, buttons(ofPanel: true))
+                        .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width))
                         .frame(width: plan.panel.width)
                         .background(Color.paper.ignoresSafeArea())
                         .overlay(alignment: .leading) { edge }
@@ -129,15 +129,16 @@ struct Shell: View {
     private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
 
     /// What `ShellMarks` puts over each of them, and the clock.
-    private func buttons(ofPanel: Bool) -> RowButtons {
+    private func buttons(ofPanel: Bool, on width: CGFloat) -> RowButtons {
+        func row(_ leading: CGFloat, _ trailing: CGFloat) -> RowButtons { RowButtons(leading: leading, trailing: trailing, isFull: strip == nil && width - max(14, leading) - max(14, trailing) < 170) }
         // (Beside iOS's strip there is no row, only the button of the sidebar.)
         let hasRow = strip == nil, all = app.acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
         let after = (corner?.isLeading == false ? clock : 0) + (hasRow && all > 0 ? CGFloat(all) * 44 + 2 + 14 : 0)
         let trailing = after > 0 ? after + 9 : 0
-        if ofPanel { return RowButtons(trailing: trailing) }
+        if ofPanel { return row(0, trailing) }
         let count = (app.isWide && !app.hasSide ? 1 : 0) + (hasRow && app.lead != nil ? 1 : 0)
         let before = (corner?.isLeading == true && !app.hasSide ? clock : 0) + (count > 0 ? CGFloat(count) * (46 + 9) + 5 : 0)
-        return RowButtons(leading: before > 0 ? before + 9 : 0, trailing: app.panel == nil ? trailing : 0)
+        return row(before > 0 ? before + 9 : 0, app.panel == nil ? trailing : 0)
     }
 
     // MARK: The finger that pulls it out
