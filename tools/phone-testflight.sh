@@ -85,6 +85,8 @@ check() {
   # The extension fetches from iCloud too, so it has to be on the same side as the app.
   for part in "$app[1]" "$app[1]"/PlugIns/*.appex(N); do
     found="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$part/Info.plist")"
+    # codesign adds to a file that is there.
+    rm -f "$box/entitlements.plist"
     codesign -d --entitlements "$box/entitlements.plist" --xml "$part" 2>/dev/null || { echo "error: $found: no entitlements to read" >&2; exit 1; }
     [[ "$(value com.apple.developer.icloud-container-environment)" == Production ]] || { echo "error: $found isn't on iCloud's Production side" >&2; exit 1; }
     [[ "$(value get-task-allow)" != true ]] || { echo "error: $found lets a debugger in" >&2; exit 1; }
