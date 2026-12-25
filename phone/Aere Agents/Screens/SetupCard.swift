@@ -44,6 +44,7 @@ struct SetupChips<Mark: View>: View {
     let options: [RemoteOption]
     @Binding var setup: Setup?
     @ViewBuilder var mark: Mark
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
@@ -51,21 +52,25 @@ struct SetupChips<Mark: View>: View {
         // With large letters the names need all the room.
         ViewThatFits(in: .horizontal) {
             ForEach([true, false], id: \.self) { isWhole in
-                HStack(spacing: 0) {
-                    chip("Picks who does it", isWhole: isWhole) {
-                        mark
-                        Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
-                        if isWhole, let think { ThinkBars(option: think) }
-                    }
-                    .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
-                    if let mode {
-                        chip("Picks what it may do", isWhole: isWhole) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
-                    }
-                }
+                HStack(spacing: 0) { chips(model, think, mode, isWhole: isWhole) }
             }
+            // Side by side the largest leave "G…" of a name.
+            if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, isWhole: false) } }
         }
         .animation(.fade, value: options)
         .animation(.fade, value: name)
+    }
+
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, isWhole: Bool) -> some View {
+        chip("Picks who does it", isWhole: isWhole) {
+            mark
+            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
+            if isWhole, let think { ThinkBars(option: think) }
+        }
+        .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
+        if let mode {
+            chip("Picks what it may do", isWhole: isWhole) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+        }
     }
 
     private func chip(_ hint: String, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {

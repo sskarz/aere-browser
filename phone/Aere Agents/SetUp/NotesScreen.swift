@@ -105,6 +105,7 @@ struct NotesScreen: View {
     @State private var wanted: Bool?
     @State private var problem: String?
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let notes = link.shownNotes, isOn = wanted ?? notes?.isOn ?? true
@@ -183,11 +184,16 @@ struct NotesScreen: View {
         return line(note.name, below: note.line, action: edit) {
             if let changed = note.changed { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(changed)).font(.small).soft() } }
         }
+        .padding(.horizontal, Self.margin)
         .contextMenu {
             Button("Edit", systemImage: "pencil", action: edit)
             Button("Delete", systemImage: "trash", role: .destructive) { deleted.delete(note.file, of: owner, on: link) }
         }
+        .padding(.horizontal, -Self.margin)
     }
+
+    /// Beside the words of a row that is held and lifts out.
+    private static let margin: CGFloat = 12
 
     /// One that was written here and is on its way, or didn't get there.
     private func unsaved(_ draft: PhoneNoteDraft) -> some View {
@@ -197,17 +203,21 @@ struct NotesScreen: View {
         }
         // Nobody knows yet what it is called there: written on now, it could end up there twice.
         .allowsHitTesting(!isOnItsWay)
+        .padding(.horizontal, Self.margin)
         .contextMenu { if !isOnItsWay { Button("Remove", systemImage: "trash", role: .destructive) { link.dropUnsavedNote(draft.id) } } }
+        .padding(.horizontal, -Self.margin)
     }
 
     private func line(_ name: String, below: String, isProblem: Bool = false, action: @escaping () -> Void, @ViewBuilder end: () -> some View) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 10) {
-                    Text(verbatim: name).bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                // With large letters the time would leave no room for the name.
+                let isLarge = textSize.isAccessibilitySize, row = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 10))
+                row {
+                    Text(verbatim: name).bold().lineLimit(isLarge ? 3 : 1).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     end()
                 }
-                if !below.isEmpty { Text(verbatim: below).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).lineLimit(isProblem ? 3 : 1).multilineTextAlignment(.leading) }
+                if !below.isEmpty { Text(verbatim: below).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).lineLimit(isProblem ? 3 : textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading) }
             }
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)

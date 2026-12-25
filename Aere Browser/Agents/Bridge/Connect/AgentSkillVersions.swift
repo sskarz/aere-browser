@@ -56,7 +56,7 @@ nonisolated enum AgentSkillVersions {
             "e09c28c088ff28320a11bee573698214dcfa1fc6b2094d57175309acf609962c",
         ],
         "aere-memory": [
-            "86490dc9dbd8daf91806ea421c204deea4033db3f963f7826e4872971b123db4",
+            "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",
         ],
     ]
 

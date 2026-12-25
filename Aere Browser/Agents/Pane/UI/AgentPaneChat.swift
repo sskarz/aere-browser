@@ -3935,6 +3935,11 @@ final class AgentPaneChat {
             // (#1739) Queued behind the one on screen; one too many is refused at once.
             // The same id again is ignored (answering it would answer the queued one).
             guard !permissionQueue.contains(where: { $0.id == request.id }) else { return }
+            // Its step shows it.
+            if let option = ChatMemory.readingAnswer(for: request, in: self), let client {
+                Task { await client.respond(to: request.id, with: .selected(optionID: option)) }
+                return
+            }
             // (PR 4) Something the person said this project's threads may do without asking: answered at once, said once.
             if let option = ProjectCoordinator.standingAnswer(for: request, in: self), let client {
                 appendEntry(.notice(text: "Allowed without asking (you said this project's threads may: \(ProjectCoordinator.kindName(ProjectCoordinator.rule(for: request, in: self) ?? request.toolCall.kind))): \(AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120))",

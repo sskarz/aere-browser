@@ -54,12 +54,38 @@ final class ChatMemoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(ChatMemory.role(for: codex), ChatMemory.role)
         let index = try await call(codex, ["command": "view", "path": "/memories"])
         XCTAssertTrue(index.text.contains("How the person wants texts written"), index.text)
+        XCTAssertTrue(index.text.contains("style.md (Writing style):\nShort, no emoji."), "a short note is there whole: \(index.text)")
+        let long = "---\nname: Trip\ndescription: Where the person travels in May\n---\n" + String(repeating: "Porto. ", count: 200)
+        _ = try await call(claude, ["command": "create", "path": "/memories/trip.md", "file_text": long])
+        let two = try await call(codex, ["command": "view", "path": "/memories"])
+        XCTAssertTrue(two.text.contains("trip.md") && two.text.contains("Short, no emoji."))
+        XCTAssertFalse(two.text.contains("Porto. Porto."), "a long one is only named")
         let note = try await call(codex, ["command": "view", "path": "/memories/style.md"])
         XCTAssertTrue(note.text.contains("Short, no emoji."))
         XCTAssertTrue(note.text.contains("<untrusted nonce="))
 
         let item = try XCTUnwrap(ProjectMemoryTool.items(for: profile).first { $0.file == "style.md" })
         XCTAssertTrue(item.line.hasPrefix("Saved by Claude Code"), item.line)
+    }
+
+    /// Antigravity asks before every MCP call: only reading Aere's own notes and the chat before isn't asked.
+    func testOnlyReadingAeresOwnIsntAsked() {
+        func asks(_ tool: String, _ arguments: String, server: String = "aere_5bf1d3d7") -> AgentChatPermissionRequest {
+            AgentChatPermissionRequest(
+                id: "p", toolCall: AgentChatToolCall(id: "1", title: "MCP Tool \(tool)", kind: "execute", status: .pending,
+                                                     detail: #"{"Arguments":\#(arguments),"ServerName":"\#(server)","ToolName":"\#(tool)"}"#),
+                options: [.init(id: "yes", name: "Allow", kind: "allow_once"), .init(id: "no", name: "Deny", kind: "reject_once")])
+        }
+        let chat = chat(.antigravity, "Antigravity"), view = #"{"command":"view","path":"/memories"}"#
+        XCTAssertEqual(ChatMemory.readingAnswer(for: asks("memory", view), in: chat), "yes")
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", #"{"command":"delete","path":"/memories/a.md"}"#), in: chat), "a change is asked")
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", #"{"command":"create","path":"/memories/a.md","file_text":"x"}"#), in: chat))
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view, server: "notes"), in: chat), "another server's tool of that name")
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("browser_act", #"{"command":"read"}"#), in: chat))
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks(EarlierChatTool.name, "{}"), in: chat), "nothing came before this chat")
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view), in: self.chat(.antigravity, "Antigravity", project: UUID())), "a project has its own rule")
+        AereSettings.shared.setAgentsRemember(false)
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view), in: chat))
     }
 
     func testAProjectAndTheChatsOutsideKeepTheirOwn() async throws {

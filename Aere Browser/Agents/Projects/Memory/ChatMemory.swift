@@ -68,13 +68,31 @@ enum ChatMemory {
 
     /// Short: Codex shows an agent about the first 330 characters, and what a chat can show comes after it
     /// (`AgentMCPServer.instructions(for:)`). When to save is in the tool's description and the skill.
-    static let role = subject + ": view /memories before you answer (load the tool if it is deferred)."
+    static let role = subject + ": view /memories before you answer, even a simple question (load the tool if it is deferred)."
     static let roleWhenEmpty = subject + ". It is empty so far."
 
     private static let subject = "Aere's memory tool, not your own memory files, keeps what the person wants remembered across chats"
 
+    /// What a note starts with. Its description says the thing itself: the index is all that some agents read.
+    nonisolated static let frontMatterExample = "---\nname: Temperatures\ndescription: In Kelvin, never Celsius or Fahrenheit\n---"
+
+    /// (Mini, 2026-12-25) Antigravity asks before every call of an MCP tool, in every mode: three cards to remember one thing. Reading Aere's
+    /// own notes, or the chat before this one, isn't asked: the person switched the first on and handed over the second. Only
+    /// a call that names Aere's server, and only to read. Nil: the person is asked, as before each change.
+    static func readingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
+        guard request.question == nil, let call = AgentPanePermissionText.mcpEnvelope(request.toolCall),
+              AgentPanePermissionText.aereTool(request.toolCall) == call.tool else { return nil }
+        let onlyReads = switch call.tool {
+        case EarlierChatTool.name: EarlierChats.has(chat.projectKey)
+        case ProjectMemoryTool.name: isOffered(to: chat) && call.arguments["command"] as? String == "view"
+        default: false
+        }
+        return onlyReads ? request.options.first { $0.kind == "allow_once" }?.id : nil
+    }
+
     static func definition() -> [String: Any] {
         ProjectMemoryTool.definition(of: "What the person wants remembered across their chats, shared by every agent they use in Aere",
+                                     look: "view /memories before your first answer in a chat, even to a simple question; it may set units, language or style.",
                                      skill: ChatMemorySkill.folderName)
     }
 }

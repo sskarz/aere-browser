@@ -52,6 +52,11 @@ profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted 
 - **Rules** (`type: rule`) need the person's words from a chat as it runs. What an agent tells again when an old chat is opened
   doesn't count: pasted text and Aere's own notes look typed there.
 - **No background tidy.** Nothing here runs by itself.
+- `view /memories` also shows what the short notes say (≤ 1 KB each, ≤ 6 KB together), and a description says the thing itself ("In Kelvin, never
+  Celsius"). On the Mini Codex read only an index line like "read before stating a temperature", and answered in Celsius. Antigravity sees nothing of
+  the server's instructions, so the skill's description carries "before your first answer".
+- Antigravity asks before every MCP call. Reading these notes, or the earlier chat, is answered without a card (`ChatMemory.readingAnswer`): the person
+  switched the one on and handed over the other. Each save, change and removal is still asked there.
 - A note is signed "Saved by Claude Code". A call doesn't say whose memory it is, so its steps and cards say "Aere's memory".
 
 ## Aere Agents on iPhone

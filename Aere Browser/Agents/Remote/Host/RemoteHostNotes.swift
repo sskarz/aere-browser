@@ -65,7 +65,9 @@ enum RemoteHostNotes {
 
     private static func save(_ name: String, _ text: String, as file: String?, of owner: UUID) -> String? {
         guard let root = root(of: owner) else { return "That profile isn\u{2019}t there any more." }
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only a name is a note too ("Kelvin, never Celsius"): it is what the note says.
+        let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = written.isEmpty ? name.trimmingCharacters(in: .whitespacesAndNewlines) : written
         guard !text.isEmpty else { return "Write something in the note first." }
         // The store counts it too, but after reading all of it.
         guard text.utf8.count <= ProjectMemoryStore.maxNoteBytes else { return "That note is too long. Split it into two." }
