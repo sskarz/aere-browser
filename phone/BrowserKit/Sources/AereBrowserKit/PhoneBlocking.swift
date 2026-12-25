@@ -76,6 +76,10 @@ public final class PhoneBlocking {
     @ObservationIgnored private var hasLooked = false
     /// The app is open: only then anything is loaded.
     @ObservationIgnored private var isAwake = false
+    /// It was put away since the last question.
+    @ObservationIgnored private var wasAway = false
+    /// How things stood before what is asked now.
+    @ObservationIgnored private var before: Asked?
     @ObservationIgnored private let pages = NSHashTable<PhonePageBlocking>.weakObjects()
     @ObservationIgnored private let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
@@ -117,7 +121,12 @@ public final class PhoneBlocking {
     }
 
     /// What is on its way may still arrive, but nothing more is asked for.
-    func sleep() { isAwake = false }
+    func sleep() {
+        isAwake = false
+        // (iOS may cut it off or end the app now. That says nothing about the rules.)
+        if let before, let folder { Self.write(before, in: folder) }
+        wasAway = true
+    }
 
     /// There is a connection again.
     public func askAgain() {
@@ -235,6 +244,8 @@ public final class PhoneBlocking {
         // (Low Power Mode is no time for an update, only for the first load.)
         guard rules == nil || !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         let before = asked
+        (self.before, wasAway) = (before, false)
+        defer { self.before = nil }
         // (Written down first: if iOS ends the app because the rules take too much memory, that counts as a failure too.)
         (asked.failed, asked.failures, asked.wasOffline) = (Date(), asked.failures + 1, false)
         Self.write(asked, in: folder)
@@ -262,7 +273,7 @@ public final class PhoneBlocking {
             // (Put away or turned off in the middle of it is no failure. What is there already isn't loaded twice.)
             let failed = asked
             asked = before
-            if isAwake, isOn { (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline) }
+            if isAwake, !wasAway, isOn { (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline) }
         }
         self.asked = asked
         Self.write(asked, in: folder)

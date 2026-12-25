@@ -65,9 +65,11 @@ import WebKit
 private actor Server {
     private var files: [String: Data] = [:]
     private var asked: [String] = []
-    private var isOffline = false
+    private var isOffline = false, isHeld = false
 
     func isOffline(_ new: Bool) { isOffline = new }
+    /// What is asked meanwhile is answered afterwards, as it would have been.
+    func isHeld(_ new: Bool) { isHeld = new }
     func put(_ plan: FilterListConverter.ShardPlan) throws {
         files = ["index.json": try JSONEncoder().encode(FilterListManager.PlanCache(key: FilterListConverter.hash(plan.hashes.joined()), plan: plan))]
         for (part, hash) in zip(plan.shards, plan.hashes) { files[hash + ".txt"] = Data(part.joined(separator: "\n").utf8) }
@@ -77,8 +79,10 @@ private actor Server {
         defer { asked = [] }
         return asked
     }
-    func answer(_ url: URL, _ etag: String?) -> FilterListManager.FetchResult {
+    func answer(_ url: URL, _ etag: String?) async -> FilterListManager.FetchResult {
         asked.append(url.lastPathComponent)
+        let isOffline = isOffline
+        while isHeld { try? await Task.sleep(for: .milliseconds(5)) }
         guard !isOffline else { return .failure("network error") }
         guard url.deletingLastPathComponent().absoluteString == PhoneBrowser.adRules.absoluteString, let file = files[url.lastPathComponent] else { return .failure("HTTP 404") }
         let tag = FilterListConverter.hash(String(decoding: file, as: UTF8.self))
@@ -282,6 +286,24 @@ private actor Server {
         #expect(!blocking.isMissing)
         blocking.wake()
         #expect(await eventually { blocking.rules != nil })
+    }
+
+    @Test func whatIOSCutOffIsAskedForAgainAtOnce() async throws {
+        let phone = Phone(), blocking = phone.start()
+        try await phone.server.put(plan("ads.example"))
+        await phone.server.isOffline(true)
+        await phone.server.isHeld(true)
+        blocking.wake()
+        #expect(await eventually { await phone.server.take() == ["index.json"] })
+        #expect(try phone.asked().failures == 1)
+        blocking.sleep()
+        // (iOS may end the app here.)
+        #expect(try phone.asked().failures == 0)
+        blocking.wake()
+        await phone.server.isOffline(false)
+        await phone.server.isHeld(false)
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await phone.server.take().first == "index.json")
     }
 
     @Test func aScriptletTheAppDoesntKnowIsLeftOut() async throws {

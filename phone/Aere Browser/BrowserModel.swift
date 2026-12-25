@@ -656,6 +656,9 @@ final class BrowserModel {
 
     private var profile: PhoneProfile? { sidebar.profile(sidebar.space.profile) }
 
+    /// Counts up whenever something of it was taken away.
+    private(set) var siteDataChanges = 0
+
     func sitesWithData() async -> [String] {
         guard let profile else { return [] }
         return await PhoneSiteData.sites(of: profile.website)
@@ -667,6 +670,8 @@ final class BrowserModel {
         func isOne(_ url: URL?) -> Bool { sites.contains { PhonePageRules.isHost(url?.host(), within: $0) } }
         dismissNote()
         await PhoneSiteData.forget(sites, of: profile.website)
+        siteDataChanges += 1
+        browser.icons.forget(profile: profile.id, sites.compactMap { URL(string: "https://\($0)") }, tabs: tabs(of: profile))
         forgetPlaces(of: profile.website, where: isOne)
         for page in pages.values where page.website == profile.website && isOne(page.url) { page.reloadByItself() }
     }
@@ -681,9 +686,11 @@ final class BrowserModel {
         guard cookies || files else { return }
         dismissNote()
         await PhoneSiteData.clear(cookies: cookies, files: files, since: since, of: profile.website)
-        if files, since == nil { browser.icons.forget(profile: profile.id) }
+        siteDataChanges += 1
+        if since == nil { browser.icons.forget(profile: profile.id) }
         guard cookies else { return }
-        forgetPlaces(of: profile.website)
+        // (All of it: then what was typed into a page goes too. A tab of last week isn't part of the last hour.)
+        if since == nil { forgetPlaces(of: profile.website) }
         for page in pages.values where page.website == profile.website { page.reloadByItself() }
     }
 
@@ -693,11 +700,12 @@ final class BrowserModel {
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
-        // (A site the person still has a tab of keeps its icon.)
-        let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
-        browser.icons.forget(profile: profile.id, urls, tabs: tabs)
+        browser.icons.forget(profile: profile.id, urls, tabs: tabs(of: profile))
         forgetPlaces(of: profile.website)
     }
+
+    /// A site the person still has a tab of keeps its icon.
+    private func tabs(of profile: PhoneProfile) -> [URL] { sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 } }
 
     // MARK: One site
 

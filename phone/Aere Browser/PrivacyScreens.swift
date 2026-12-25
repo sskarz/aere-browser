@@ -8,6 +8,7 @@
 import AereBrowserKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct PrivacyCard: View {
     @Environment(BrowserModel.self) private var model
@@ -22,8 +23,11 @@ struct PrivacyCard: View {
             SettingsLink(.drawer, "Cookies and Website Data", stamp: .web, value: sites.map(String.init), to: .websiteData)
             SettingsLink(.broom, "Clear Browsing Data", stamp: .web, to: .clearing)
         }
-        // (Again when one comes back from there.)
-        .onAppear { Task { sites = await model.sitesWithData().count } }
+        // (Also when one comes back from there.)
+        .task(id: model.siteDataChanges) {
+            let count = await model.sitesWithData().count
+            if !Task.isCancelled { sites = count }
+        }
     }
 }
 
@@ -52,7 +56,7 @@ struct SiteDataList: View {
             .onDelete { places in
                 let gone = Set(places.map { shown[$0] })
                 sites?.removeAll(where: gone.contains)
-                play()
+                show.play(picture)
                 Task { await model.forgetData(of: gone) }
             }
         }
@@ -61,17 +65,17 @@ struct SiteDataList: View {
         }
         .task {
             sites = await model.sitesWithData()
-            if !Task.isCancelled { play() }
+            // (With none the picture stays as it was.)
+            if !Task.isCancelled, sites?.isEmpty == false { show.play(picture) }
         }
     }
 
     private static func url(of site: String) -> URL? { URL(string: "https://\(site)") }
 
-    /// Up to five of them, those whose icon is here first. With none left the picture stays as it was.
-    private func play() {
-        let urls = (sites ?? []).compactMap(Self.url), known = urls.filter { model.icon(for: $0) != nil }
-        let first = (known + urls.filter { !known.contains($0) }).prefix(5)
-        if !first.isEmpty { show.play(.sites(Array(first))) }
+    /// Up to five of them, those whose icon is here first.
+    private var picture: SettingsScene {
+        let urls = (sites ?? []).compactMap { Self.url(of: $0) }, known = urls.filter { model.icon(for: $0) != nil }
+        return .sites(Array((known + urls.filter { !known.contains($0) }).prefix(5)))
     }
 }
 
@@ -84,6 +88,7 @@ struct ClearDataPage: View {
     @State private var takesFiles = true
     @State private var isAsking = false
     @State private var isClearing = false
+    @State private var isCleared = false
 
     private var chosen: [Bool] { [takesHistory, takesCookies, takesFiles] }
 
@@ -96,14 +101,19 @@ struct ClearDataPage: View {
                 SettingsTick(.cookie, "Cookies and Site Data", stamp: .web, isOn: $takesCookies)
                 SettingsTick(.folder, "Cached Files", stamp: .web, isOn: $takesFiles)
             }
-            Button("Clear") {
+            Button(isCleared ? "Cleared" : "Clear") {
                 show.play(.clear(chosen, isSwept: false))
                 isAsking = true
             }
             .buttonStyle(.inkPrimary)
-            .disabled(isClearing || !chosen.contains(true))
+            .disabled(isClearing || isCleared || !chosen.contains(true))
+            .animation(.fade, value: isCleared)
         }
-        .onChange(of: chosen) { show.play(.clear(chosen, isSwept: false)) }
+        .onChange(of: chosen) {
+            isCleared = false
+            show.play(.clear(chosen, isSwept: false))
+        }
+        .onChange(of: range) { isCleared = false }
         .background {
             Color.clear.alert(takesCookies ? "Clear browsing data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone." : "Clear browsing data?", isPresented: $isAsking) {
                 Button("Clear") { clear() }
@@ -118,7 +128,8 @@ struct ClearDataPage: View {
         show.play(.clear(chosen, isSwept: true))
         Task {
             await model.clear(range, history: takesHistory, cookies: takesCookies, files: takesFiles)
-            isClearing = false
+            (isClearing, isCleared) = (false, true)
+            UIAccessibility.post(notification: .announcement, argument: "Cleared")
         }
     }
 }
