@@ -66,6 +66,7 @@ Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_ar
 - Each view's `aere-artifact://` handler serves one version of one artifact. Other artifacts, `..`, links and absolute paths are refused. `aere-artifact://kit/notebook.css` is Aere's stylesheet for pages.
 - Every response has a Content-Security-Policy, repeated as a `<meta>` in HTML. Scripts load only from the page, cdn.jsdelivr.net, unpkg.com and cdnjs.cloudflare.com; styles also from fonts.googleapis.com, fonts from fonts.gstatic.com. `connect-src`, `frame-src`, `form-action` and `base-uri` are `'none'`.
 - The CSP doesn't cover WebRTC, WebTransport, preconnect and prefetch, so `ArtifactWebView` switches those WebKit features off.
+- Content rules (`ArtifactSchemeHandler.siteRules`) block every site but those CDNs once more, also where neither of the two has a say.
 - Each view has its own non-persistent store. It doesn't navigate, open windows or download, and camera, microphone and location are refused. A link the person clicks opens in a normal tab; a script's own `click()` doesn't.
 - Aere's script (page errors, the link under the pointer) runs in a content world of its own. The page can't see it or its message handler.
 - **What is left:** a page can put text in the address of a request to one of the allowed CDNs.

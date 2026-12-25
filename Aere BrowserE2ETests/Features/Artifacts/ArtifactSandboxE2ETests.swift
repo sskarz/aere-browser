@@ -176,6 +176,25 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         XCTAssertEqual(opened, [], "a script's own click() opens no tab")
     }
 
+    /// The content rules hold by themselves: a page in the same view, but without the CSP and the navigation rule, still reaches no site. Without
+    /// them it does.
+    func testTheContentRulesKeepSitesAwayByThemselves() async throws {
+        let artifact = try await AereArtifacts.create(title: "Rules", kind: .page, summary: "", payload: ArtifactFiles.payload(content: "<p>x</p>", kind: .page), by: maker)
+        let view = try await show(artifact), web = try XCTUnwrap(view.webView), server = fixtureServer!
+        web.navigationDelegate = nil
+        func tries(_ path: String) async -> String {
+            web.loadHTMLString("<img src=\"\(fixtureURL(path).absoluteString)\" onload=\"window.ended = src\" onerror=\"window.ended = src\">", baseURL: fixtureURL("/"))
+            let ended = await waitUntilAsync(timeout: 10) { (try? await self.evaluateJavaScript("window.ended ?? ''", in: web)) as? String == fixtureURL(path).absoluteString }
+            XCTAssertTrue(ended, path)
+            return server.requestCount(matchingPath: path) > 0 ? "arrived" : "blocked"
+        }
+        let with = await tries("/hit/img")
+        XCTAssertEqual(with, "blocked")
+        web.configuration.userContentController.removeAllContentRuleLists()
+        let without = await tries("/control/hit/img")
+        XCTAssertEqual(without, "arrived", "control")
+    }
+
     func testAPersonsLinkClickGoesToTheOwnerNotTheView() async throws {
         let target = fixtureURL("/hit/click")
         let artifact = try await AereArtifacts.create(title: "Links", kind: .page, summary: "", payload: ArtifactFiles.payload(content: """
