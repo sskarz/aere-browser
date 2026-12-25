@@ -51,7 +51,6 @@ extension BrowserWindowController {
             guard let self else { return false }
             guard self.workspace.liveFolders.createGitHub(source, token: token, in: self.currentSpace) != nil else {
                 card?.showError("That repository couldn't be used.")
-                self.rootView.overlay?.needsLayout = true
                 return false
             }
             self.dismissOverlay()
@@ -61,7 +60,6 @@ extension BrowserWindowController {
             guard let self else { return false }
             guard self.workspace.liveFolders.create(feedURL: address, in: self.currentSpace) != nil else {
                 card?.showError("That address couldn't be used.")
-                self.rootView.overlay?.needsLayout = true
                 return false
             }
             self.dismissOverlay()
@@ -81,7 +79,6 @@ extension BrowserWindowController {
             guard let self else { return false }
             guard let url, self.workspace.liveFolders.setSource(id, to: url, token: token) else {
                 card?.showError("That address couldn't be used.")
-                self.rootView.overlay?.needsLayout = true
                 return false
             }
             self.dismissOverlay()

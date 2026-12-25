@@ -16,6 +16,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
     let urlBox: ScribbleFieldBox
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
     private(set) var createButton: ScribbleNSButton!
+    private(set) var cancelButton: ScribbleNSButton!
     /// The address typed; return true when it became a folder (the card closes), false to keep it open.
     var onCreate: ((String) -> Bool)?
     /// (GitHub) The repository and the token typed (nil = none); true when it became a folder.
@@ -40,11 +41,12 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
         removeTokenButton = .make("Remove Token…", identifier: "aere.liveFolderRemoveToken", target: self, action: #selector(removeTokenClicked))
         createButton = .make(source == nil ? "Create" : "Save", identifier: "aere.liveFolderCreateButton", style: .primary, target: self,
                              action: #selector(createClicked))
+        cancelButton = .make("Cancel", identifier: "aere.liveFolderCancelButton", target: self, action: #selector(cancelClicked))
         onSubmit = { [weak self] in self?.createClicked() }
         tokenHint.maximumNumberOfLines = 4
         tokenHint.lineBreakMode = .byWordWrapping
         stateButton.menuProvider = { [weak self] in self?.stateMenu() ?? NSMenu() }
-        [urlBox, stateButton, tokenBox, tokenHint, removeTokenButton, errorLabel, createButton].forEach(addSubview)
+        [urlBox, stateButton, tokenBox, tokenHint, removeTokenButton, errorLabel, cancelButton, createButton].forEach(addSubview)
         if let github { choose(github.state) }
         updateMode()
         focus(urlBox.field)
@@ -85,6 +87,8 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    @objc private func cancelClicked() { onCancel?() }
+
     @objc private func createClicked() {
         let address = urlBox.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !address.isEmpty else {
@@ -99,7 +103,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
                 return
             }
             if source.state.needsToken, token == nil, !hasSavedToken {
-                showError("\(source.state.label) needs a token: paste one below.")
+                showError("\(source.state.label) needs a token: paste one above.")
                 return
             }
             _ = onCreateGitHub?(source, token)
@@ -152,8 +156,9 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
             errorLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
             y = errorLabel.frame.maxY + 4
         }
-        let size = createButton.intrinsicContentSize
+        let size = createButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
         createButton.frame = NSRect(x: r.maxX - size.width, y: y + 8, width: size.width, height: size.height)
+        cancelButton.frame = NSRect(x: createButton.frame.minX - 8 - cancel.width, y: y + 8, width: cancel.width, height: cancel.height)
     }
 }
 
