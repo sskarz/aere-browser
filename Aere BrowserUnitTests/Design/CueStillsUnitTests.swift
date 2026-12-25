@@ -105,7 +105,9 @@ final class CueStillsUnitTests: AereUnitTestCase {
                 try shoot("new-chat-\(place)\(hasBox ? "" : "-no-box")", size, scale: 2) { paper in
                     let pane = AgentPaneView(frame: paper.bounds)
                     pane.isInTab = isInTab
-                    pane.opening = hasBox ? .empty : nil
+                    // (A new chat is a chat with nothing in it once its agent is there.)
+                    pane.mode = hasBox ? .chat : .newChat
+                    pane.showsEmpty = hasBox
                     paper.addSubview(pane)
                 }
             }
