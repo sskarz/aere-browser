@@ -126,6 +126,8 @@ And in the app:
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
   Mac and folder stay once a chat has started.
+  In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
+  default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
   An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
   time, and closes it with nothing said (`RemoteHostOptions.askAgents`). Meanwhile the phone hears that the list is coming
   (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out stays in the list without one
