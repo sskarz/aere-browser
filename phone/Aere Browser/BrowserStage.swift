@@ -179,7 +179,7 @@ struct BrowserStageView: View {
     var body: some View {
         GeometryReader { space in
             let layout = layout(space)
-            StageParts(layout: layout, side: sideWidth(space), corner: corner, camera: camera, hidesClock: hidesClock)
+            StageParts(layout: layout, side: layout.side, room: model.isWide ? widest(space) : 0, corner: corner, camera: camera, hidesClock: hidesClock)
                 // (As large as the screen, in numbers: otherwise the Space's color ends above the bottom while the card moves.)
                 .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
                 // From here on every place is counted from the corner of the screen.
@@ -228,7 +228,11 @@ struct BrowserStageView: View {
     private func follow() { stage.go(to: model.spaceIndex, isCalm: isCalm) }
 
     private func sideWidth(_ space: GeometryProxy) -> CGFloat {
-        guard model.isBesideTabs else { return 0 }
+        model.isBesideTabs ? widest(space) : 0
+    }
+
+    /// The tabs beside the page, also while they are away.
+    private func widest(_ space: GeometryProxy) -> CGFloat {
         let clear = space.safeAreaInsets.leading
         // Half open like a book: one on each half, and nothing in the bend.
         return space.upright.map { $0.maxX + clear } ?? min(textSize.isAccessibilitySize ? 340 : 304, space.size.width * 0.42) + clear
@@ -260,6 +264,8 @@ extension BrowserModel {
 private struct StageParts: View {
     let layout: StageLayout
     let side: CGFloat
+    /// What the tabs take beside the page, also while they are away. 0: they have no place there.
+    let room: CGFloat
     let corner: ClockCorner?
     let camera: ClockCorner?
     let hidesClock: Bool
@@ -269,37 +275,41 @@ private struct StageParts: View {
 
     var body: some View {
         let isBeside = side > 0, lift = isBeside ? 0 : stage.lift, over = tabsHeight
-        let card = blend(layout.page, layout.card(over: over), lift), list = layout.list(under: layout.card(over: over))
+        let card = blend(layout.page, layout.card(over: over), lift), place = beside, list = place.list(under: place.card(over: over)), tray = place.trayPlace
         // The tabs come up with the page's edge.
-        let shown = isBeside ? 1 : min(1, max(0, lift * 1.6 - 0.2)), behind = isBeside ? 0 : (1 - lift) * 60
+        let shown = isBeside ? 1 : min(1, max(0, lift * 1.6 - 0.2)), behind = room > 0 ? 0 : (1 - lift) * 60
+        // Put away, they go a little to the side while the page comes over them.
+        let aside = room > 0 && !isBeside && !isCalm ? -room * 0.25 : 0
         ZStack(alignment: .topLeading) {
             SpaceGround()
             SpaceLists(width: list.width, clip: list.height)
                 .frame(width: list.width, height: list.height)
-                .offset(x: list.minX, y: list.minY + behind)
+                .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
                 .allowsHitTesting(shown > 0.5 && !isCovered)
                 .accessibilityHidden(!hasTabs || isCovered)
                 .gesture(swipe)
             if layout.hasTray {
-                Tray(width: layout.trayPlace.width)
-                    .frame(width: layout.trayPlace.width, height: StageLayout.tray)
-                    .offset(x: layout.trayPlace.minX, y: layout.trayPlace.minY + (isBeside ? 0 : (1 - lift) * 90))
+                Tray(width: tray.width)
+                    .frame(width: tray.width, height: StageLayout.tray)
+                    .offset(x: tray.minX + aside, y: tray.minY + behind * 1.5)
                     .opacity(shown)
                     .allowsHitTesting(shown > 0.5 && !isCovered)
                     .accessibilityHidden(!hasTabs || isCovered)
                     .transition(.opacity)
             }
-            if isBeside {
-                SpacesRow(width: layout.sideBar.width)
-                    .frame(width: layout.sideBar.width, height: layout.sideBar.height)
-                    .offset(x: layout.sideBar.minX, y: layout.sideBar.minY)
-                    // iOS's box for Find in Page is there then.
-                    .opacity(model.isFinding ? 0 : 1)
-                    .allowsHitTesting(!model.isFinding)
+            if room > 0 {
+                // iOS's box for Find in Page is there then.
+                let bar = place.sideBar, isThere = isBeside && !model.isFinding
+                SpacesRow(width: bar.width)
+                    .frame(width: bar.width, height: bar.height)
+                    .offset(x: bar.minX + aside, y: bar.minY)
+                    .opacity(isThere ? 1 : 0)
+                    .allowsHitTesting(isThere)
+                    .accessibilityHidden(!isThere)
                     .transition(.opacity)
             }
-            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, drag: pull)
+            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull)
                 .accessibilityHidden(isCovered)
             Veil(isOn: isCovered) { model.leaveSearch() }
             Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
@@ -307,12 +317,19 @@ private struct StageParts: View {
                 .gesture(pull)
             Lesson(layout: layout, bar: bar)
         }
-        .animation(Feel.panel.moving(isCalm), value: side)
+        .animation(Feel.page.moving(isCalm), value: side)
         .animation(Feel.far.moving(isCalm), value: kind)
         .animation(Feel.quiet.moving(isCalm), value: stage.heights)
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)
         .animation(Feel.quiet.moving(isCalm), value: stage.searchHeight)
         .background { ClockInk(style: clock, isHidden: hidesClock).accessibilityHidden(true) }
+    }
+
+    /// Put away beside the page, the tabs stay laid out as they were there.
+    private var beside: StageLayout {
+        var place = layout
+        if room > 0 { place.side = room }
+        return place
     }
 
     private var hasTabs: Bool { side > 0 || model.isOnTabs }
@@ -499,6 +516,8 @@ private struct PageCard: View {
     let frame: CGRect
     let lift: Double
     let isBeside: Bool
+    /// The tabs come beside it and go.
+    let hasTabsBeside: Bool
     let drag: FingerPan
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
@@ -510,15 +529,21 @@ private struct PageCard: View {
         // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
         let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
         let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: model.page?.isCornerFree == true && corner != nil ? 0 : (corner?.size.height ?? layout.safe.top) * 0.75)
+        let isWeb = hasTabsBeside && model.page != nil && model.page?.problem == nil
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
                 .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
+                // Beside the tabs or without them, the page has its new width at once, and is drawn as wide as the card is by then: with a new width
+                // for every frame WebKit would still be at it when the card has long stopped.
+                .transaction(value: whole.width) { if isWeb { $0.animation = nil } }
+                .modifier(AsWideAs(isOn: isWeb, card: whole.width, whole: whole.width))
                 .scaleEffect(scale, anchor: .topLeading)
                 // Lifted, what was behind the clock is out of the card. (Beside a Duo's camera is the page's header.)
                 .offset(x: -away.width * lift * scale, y: -away.height * lift * scale)
                 .frame(width: frame.width, height: frame.height, alignment: .topLeading)
-                .background(Color.card)
+                // (With the last tab closed the start page is as narrow as it will be before the card is: its paper goes on beside it.)
+                .background(model.page.map { $0.problem == nil ? $0.ground.color : .card } ?? .paper)
                 .clipShape(shape)
                 .allowsHitTesting(lift < 0.5)
                 // Small, it is one button (below), not a page to go through.
@@ -534,6 +559,21 @@ private struct PageCard: View {
         }
         .frame(width: frame.width, height: frame.height)
         .offset(x: frame.minX, y: frame.minY)
+    }
+}
+
+/// `card` moves, `whole` is where it ends.
+nonisolated private struct AsWideAs: GeometryEffect {
+    let isOn: Bool
+    var card: CGFloat
+    let whole: CGFloat
+    var animatableData: CGFloat {
+        get { card }
+        set { card = newValue }
+    }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let scale = isOn && whole > 0 ? card / whole : 1
+        return ProjectionTransform(CGAffineTransform(scaleX: scale, y: scale))
     }
 }
 
