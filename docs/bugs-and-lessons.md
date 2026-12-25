@@ -6830,3 +6830,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** When a phone connects, the Mac starts each agent it has no list of models of, out of sight, and closes it again. The review added: a phone waits for a look at the agents that runs already, no window is needed, an agent found signed out stays in the lists, and nothing is started that would ask for Touch ID.
 - **Verification:** `testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere`, `testWhatAnAgentOffersMayStillBeComing`.
 - **Lesson:** Try a feature on a Mac where nobody has used it yet. Every Mac it was tried on before had a chat behind it.
+
+### 2449. A git project counted as a plain folder while macOS asked about Documents (2026-12-25)
+- **Area:** Agent chats, "Own copy" of a git project
+- **Symptom:** With macOS's question about the Documents folder open, a project picked for a chat lost its choice "Own copy" / "Your files". A chat started then would have worked in the project itself.
+- **Root Cause:** `AgentWorktrees.kind(of:)` took every failure of `git rev-parse` for "no git project", also a git that had to wait 10 s or wasn't let in.
+- **Files / Symbols:** `AgentWorktrees.kind(of:)`, `projectTop(of:)`.
+- **Fix / Mitigation:** When git fails, a folder with a `.git` in it or above it stays a project. Making its own copy then fails where the person sees it.
+- **Verification:** `testAProjectGitCantReadIsNoPlainFolder`.
+- **Lesson:** "It failed" isn't "no". Where the wrong answer lets an agent into the real files, a failure takes the careful side. And a hand test never searches for or picks folders that may be the person's: this one picked theirs and froze the Mac with the question.
