@@ -199,8 +199,10 @@ private struct WriteBox: View {
     @Binding var draft: String
     let send: (String) -> Void
     @FocusState private var isWriting: Bool
+    /// Which box this is, for `AppModel.writer`.
+    @State private var box = UUID()
     /// The keyboard came for this box, not for one beside it. Until it is gone, which is later than the focus.
-    @State private var isMine = false
+    private var isMine: Bool { app.writer == box }
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
@@ -245,7 +247,7 @@ private struct WriteBox: View {
                     if hasChips {
                         SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends)
-                            .modifier(ComesLate()).transition(.opacity)
+                            .modifier(ComesLate(waits: isMine || setup == .who)).transition(.opacity)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -269,8 +271,8 @@ private struct WriteBox: View {
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
-        .onChange(of: isWriting) { if isWriting { (isMine, setup) = (true, nil) } }
-        .onChange(of: keyboard > 0) { if keyboard == 0 { isMine = false } }
+        .onChange(of: isWriting) { if isWriting { (app.writer, setup) = (box, nil) } }
+        .onChange(of: keyboard > 0) { if keyboard == 0, isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
         // A question opened over this page.
@@ -284,7 +286,7 @@ private struct ComesLate: ViewModifier {
     @State private var isIn: Bool
 
     /// `waits`: not with the page, which brings the mark along.
-    init(waits: Bool = true) { _isIn = State(initialValue: !waits) }
+    init(waits: Bool) { _isIn = State(initialValue: !waits) }
 
     func body(content: Content) -> some View {
         content.opacity(isIn ? 1 : 0).onAppear { withAnimation(.fade.delay(0.12)) { isIn = true } }

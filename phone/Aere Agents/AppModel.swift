@@ -132,6 +132,8 @@ final class AppModel {
     private var askingNow: Asking?
     /// The box of a new chat has the keyboard.
     private(set) var isWriting = false
+    /// The box of a chat that has it: two stand beside each other on a wide phone.
+    var writer: UUID?
     let places = Places()
     let deck = NeedDeck()
     let coach = Coach()

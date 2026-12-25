@@ -10,6 +10,7 @@
 import AereAgentKit
 import AerePhoneKit
 import Foundation
+import GameController
 import SwiftUI
 
 /// From the edge of what iOS leaves the app.
@@ -92,10 +93,11 @@ struct Shell: View {
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
             .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
-            // Until a bar on it is as low as it is without: a finger may pull it down slowly. (Always more than the line that leads home takes:
-            // `homeRoom` is only known after the first moment.)
+            // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
+            // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
-            .environment(\.isOverKeyboard, space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line)
+            .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 1
+                && (space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line || GCKeyboard.coalesced != nil))
             .environment(\.clockRoom, space.safeAreaInsets.top)
             .environment(\.keyboardHeight, max(0, space.safeAreaInsets.bottom - homeRoom))
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
@@ -130,7 +132,7 @@ struct Shell: View {
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat) -> RowButtons {
-        func row(_ leading: CGFloat, _ trailing: CGFloat) -> RowButtons { RowButtons(leading: leading, trailing: trailing, isFull: strip == nil && width - max(14, leading) - max(14, trailing) < 170) }
+        func row(_ leading: CGFloat, _ trailing: CGFloat) -> RowButtons { RowButtons(leading: leading, trailing: trailing, isFull: strip == nil && corner != nil && width - max(14, leading) - max(14, trailing) < 170) }
         // (Beside iOS's strip there is no row, only the button of the sidebar.)
         let hasRow = strip == nil, all = app.acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
         let after = (corner?.isLeading == false ? clock : 0) + (hasRow && all > 0 ? CGFloat(all) * 44 + 2 + 14 : 0)
@@ -154,8 +156,9 @@ struct Shell: View {
     private func ended(_ speed: CGFloat) {
         let isOut = speed > 300 || (speed > -300 && (held ?? 0) > 0.5)
         withAnimation(Feel.page.moving(isCalm) ?? .fade) {
-            held = nil
+            // (This first: it puts the keyboard away, and iOS lays the page out in that.)
             app.isSideOut = isOut
+            held = nil
         }
         if isOut { app.stopWriting() }
     }

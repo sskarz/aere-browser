@@ -116,7 +116,7 @@ private struct StandsAtBottom: ViewModifier {
     func body(content: Content) -> some View {
         // From where iOS wants it to end: down into the room for the line that leads home, or up over what stands below it.
         // A finger may still hold the last of the keyboard: what is above the line below the bar stays on it, until it is where it belongs.
-        let down = isOverKeyboard ? -8 : min(room + keyboard - Floating.belowBar(room) - lift, Floating.line - 8)
+        let rest = room + keyboard - Floating.belowBar(room) - lift, down = isOverKeyboard ? -8 : keyboard > 0 ? min(rest, Floating.line - 8) : rest
         content
             .frame(maxWidth: widest)
             .padding(.horizontal, 14)

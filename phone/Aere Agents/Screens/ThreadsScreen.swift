@@ -74,8 +74,10 @@ private struct ThreadRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
 
-    /// An agent's last words, without the marks of code and bold ones.
-    private static func plain(_ line: String) -> String { line.replacing(/```\w*\s?|`|\*\*/, with: "") }
+    /// An agent's last words, without the marks of code and bold ones. What it asks stays as it is: it may be a command.
+    private var line: String {
+        thread.group == "needsYou" ? thread.line : thread.line.replacing(/```(\w*\n)?/, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
+    }
 
     private var isLarge: Bool { textSize.isAccessibilitySize }
 
@@ -94,7 +96,7 @@ private struct ThreadRow: View {
                     ThreadMark(group: link.isFresh || thread.group != "working" ? thread.group : "idle").alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: thread.title).bold().lineLimit(isLarge ? 4 : 2)
-                        if !thread.line.isEmpty { Text(verbatim: Self.plain(thread.line)).font(.subheadline).soft().lineLimit(isLarge ? 4 : 2) }
+                        if !thread.line.isEmpty { Text(verbatim: line).font(.subheadline).soft().lineLimit(isLarge ? 4 : 2) }
                         // Beside the title they would leave it no room.
                         if isLarge { HStack(alignment: .firstTextBaseline, spacing: 11) { marks } }
                     }
