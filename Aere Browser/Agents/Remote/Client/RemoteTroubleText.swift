@@ -206,8 +206,6 @@ struct RemoteTroubleText: Equatable {
                 : ("\(name) doesn\u{2019}t know this Mac any more", "Connect again: open Settings, Your Machines on both.", .connect)
         case .denied: return ("\(name) said no", "Someone pressed Don\u{2019}t Allow there. Nothing was shared.", .askAgain)
         case .unanswered: return ("Nobody pressed Allow in time", "The number was good for 5 minutes. Nothing was shared.", .askAgain)
-        // A first connection isn't tried again by itself.
-        case .offline where isPairing: return ("This Mac is offline", "Connect it to a network, then press Connect again.", nil)
         case .tryLater where isPairing:
             return ("\(name) can\u{2019}t be asked right now", "It is busy with another request, or it was asked too often. Try again in a few minutes.", .tryAgain)
         case .removed where isPairing: return ("\(name) stopped connecting", "Nothing was shared. Try again when you\u{2019}re both ready.", .tryAgain)
