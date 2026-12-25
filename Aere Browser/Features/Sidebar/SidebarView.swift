@@ -571,6 +571,7 @@ final class SidebarView: FlippedDrawnView {
             old != content.currentSpaceID && content.spaces.contains { $0.id == old }
         } ?? false
         let side = sideLeaving(for: content)
+        let place = listPlace(for: content)
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
         projectSection.apply(content.project, settles: sameSpace && settlesChanges)
@@ -698,6 +699,7 @@ final class SidebarView: FlippedDrawnView {
         newEaselButton.isHidden = content.isIncognito || !showsEaselButton
         needsLayout = true
         layoutSubtreeIfNeeded()
+        if let place { scrollList(to: place) }
         if let side { settleSide(side) } else if sameSpace { blendRows(from: before) }
         fadeGoneRows(goneRows)
         keepTidyThreadsOnTop()
@@ -707,9 +709,30 @@ final class SidebarView: FlippedDrawnView {
         let selectedEasel = (pinnedRows + todayRows).first {
             ($0 as? GlyphItemRowView)?.isSelected == true
         }
-        if let selected = rows.first(where: \.isSelected) ?? selectedEasel {
+        // (Not on the Agents side: the tab rows are hidden there, and the chats would jump to where one was.)
+        if !hidesTabSections, let selected = rows.first(where: \.isSelected) ?? selectedEasel {
             listView.scrollToVisible(selected.convert(selected.bounds, to: listView))
         }
+    }
+
+    /// Where Tabs and Agents were scrolled to in the Space shown.
+    private var listPlaces: [ProjectSide: CGFloat] = [:]
+
+    /// Keeps where the list is when `next` shows its other side; where that side was left (nil: the list stays put).
+    private func listPlace(for next: SidebarContent) -> CGFloat? {
+        guard content.currentSpaceID == next.currentSpaceID else {
+            listPlaces = [:]
+            return next.project?.side == .agents ? 0 : nil  // its chats from the top, as the slide's preview shows them
+        }
+        guard let old = content.project?.side, let new = next.project?.side, old != new else { return nil }
+        listPlaces[old] = scrollView.contentView.bounds.minY
+        return listPlaces[new] ?? 0
+    }
+
+    private func scrollList(to place: CGFloat) {
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: min(max(0, place), max(0, listView.frame.height - clip.bounds.height))))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     private func setSpaces(_ spaces: [SidebarContent.SpaceEntry], current: UUID?, settles: Bool) {

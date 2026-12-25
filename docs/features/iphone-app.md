@@ -19,17 +19,17 @@ names the other or needs it. (The keyboard app has the name Aere already.)
 | Package | `phone/Kit` | `phone/BrowserKit` |
 | May ask for | camera (the setup code), Face ID, local network, notifications | camera, microphone, location and photos for a site, local network for a page there |
 
-Both compile `phone/Shared`: the paper and ink, the floating bar, and how a page is laid out on an iPhone Duo. It may use neither package.
+Both compile `phone/Shared`: the paper, ink and motion ([how they look](iphone-look.md)), the first runs' drawings, and how a page is laid out on an iPhone Duo. It may use neither package.
 Both use the iCloud container of the Mac app, each a zone of its own.
 
 ## What the person sees
 
 | Screen | What |
 |---|---|
-| Agents (`HomeScreen`) | What needs them first, then each Mac with its projects, or what is wrong and how old this is |
+| The first page (`HomeScreen`) | What needs them, short questions answered right there, then the projects, or what is wrong with a Mac. The bar at the bottom writes to any project (`Composer`) |
 | A project (`ProjectScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
-| A question (`AskScreen`) | The exact command or change, who asks and why. Allow Once needs Face ID or the passcode |
+| A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
 
@@ -46,8 +46,7 @@ beside the web page when the person asks for them (`Panes`). The rules, for ever
   list for both. A view that exists only in one of the two forgets what was written in it.
 - **The clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25). Turned off
   (`toolbarVerticalBehavior(.disabled)`, as it was until then) iOS lays them side by side over the page, as on no other app of the phone. iOS keeps every screen clear of the strip (`clockStrip` in
-  `Panes.swift` says on which side it is), so the app only paints what is behind it: paper, or in Aere Browser the web page's color. Everything to press stays in a `FloatingBar`
-  (`phone/Shared/Look.swift`). Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
+  `Panes.swift` says on which side it is), so the app paints what is behind it and puts Back and one or two more buttons below the clock (`StripButtons`, `Strip`). Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
   menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
 - **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.
@@ -74,7 +73,7 @@ And in the app:
 - **Nothing cut is allowed.** The Mac shortens long inputs and changes, and says so where it does (`RemoteTool.isCut`; `input` has
   what `detail` left out). When something isn't there, or a command is only in the title, which has no line breaks, the page
   says so and has no Allow (`PhoneAsk.isCut`).
-- **What is on screen is what is answered.** When the agent asks something else meanwhile, the page says so and doesn't change under
+- **What is on screen is what is answered.** When the agent asks something else meanwhile, the card says so and doesn't change under
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
 - **All of it was on screen.** Until the end of a long command was, the button says Show More and goes on by one screenful. With very large letters the buttons
   come after the text.
@@ -85,7 +84,7 @@ And in the app:
   folder, a site for the browser) opens the chat, which says so (`PhoneText.waitsAtTheMac`).
 - **An agent that failed.** A turn that ended with an error (`AgentPaneChat.turnProblem`) is under "Needs you" with its reason until somebody looks at it or writes again. After a crash the
   chat takes a message as always, and that message starts the agent again (`AgentPaneController.startAgain(forRemote:)`): the same chat, its messages and settings. The Mac shows it where it showed the old one.
-- **"Mac mini has it"** comes only once that Mac said so. Presses carry an id and are done once.
+- **The tick** comes only once that Mac said that it has the answer. Presses carry an id and are done once.
 - Letters that hide or reorder text in a command are shown as their codes (`PhoneText.visible`).
 
 ## How it works
@@ -103,7 +102,7 @@ And in the app:
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are
   kept for as long as the question may come back, but never in the file, and none that must not be seen again (`hidesAnswer`).
-  New Message isn't any one Mac's: what is written there is kept by the app (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
+  What is written in the bar of the first page isn't any one Mac's: the app keeps it (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
   What is written to the pretend Mac is kept nowhere.
 - **Addresses change.** After each start the Mac says where it is now (`RemoteProjects.addresses`), so Tailscale turned on later, or another
   network, needs no new setup. A Mac without Tailscale just then doesn't take its Tailscale names away.

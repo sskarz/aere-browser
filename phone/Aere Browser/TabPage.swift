@@ -167,6 +167,8 @@ final class TabPage: NSObject {
         web.scrollView.delegate = self
         // What is in front of the page is said by `keepClear`.
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        // Or iOS adds what it keeps free beside the page, and the scroll bar runs through the middle of it (an iPhone Duo's strip).
+        web.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         edge.edges = web.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
         edge.addTarget(self, action: #selector(swiped))
         web.addGestureRecognizer(edge)
@@ -247,6 +249,9 @@ final class TabPage: NSObject {
         if isAtEnd, !isAtTop, insets.bottom > old.bottom { scroll.contentOffset.y += insets.bottom - old.bottom }
         if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
     }
+
+    /// What is behind the clock where that lies on the page.
+    func clockGround(inCorner: Bool) -> Ground { (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
 
     func stopReading() {
         reading.show()
@@ -459,11 +464,11 @@ final class TabPage: NSObject {
     private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
-        guard mayAsk, !isAboutToAsk else { return nil }
+        guard mayAsk || model?.screen == .menu && model?.page === self && question == nil && !isSilenced, !isAboutToAsk else { return nil }
         // A menu is open, or the box before this one is still leaving: another one wouldn't come up, or with the old one's words.
         isAboutToAsk = true
         let commit = commits
-        for _ in 0..<50 where BrowserModel.isPresenting && commit == commits { try? await Task.sleep(for: .milliseconds(200)) }
+        for _ in 0..<50 where (BrowserModel.isPresenting || model?.screen == .menu) && commit == commits { try? await Task.sleep(for: .milliseconds(200)) }
         isAboutToAsk = false
         guard mayAsk, commit == commits, !BrowserModel.isPresenting else { return nil }
         asked += 1

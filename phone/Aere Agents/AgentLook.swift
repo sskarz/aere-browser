@@ -5,8 +5,10 @@
 //  What only the agents' screens have. The paper and ink of both apps are in phone/Shared.
 //
 
+import AereAgentKit
 import AerePhoneKit
 import Foundation
+import Observation
 import SwiftUI
 import UIKit
 
@@ -20,8 +22,8 @@ struct ProjectMark: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill()
             } else {
-                Image(systemName: symbol).font(.system(size: side * 0.52, weight: .bold)).foregroundStyle(Color(name))
-                    .frame(width: side, height: side).background(Color.line.opacity(0.6))
+                Image(systemName: symbol).font(.system(size: side * 0.5, weight: .bold)).foregroundStyle(Color.ink)
+                    .frame(width: side, height: side).background(name.map { Color($0).mix(with: .card, by: 0.45) } ?? .line)
             }
         }
         .frame(width: side, height: side)
@@ -43,14 +45,14 @@ struct ProjectMark: View {
         return stamp.count == 3 ? symbols[stamp[1]] ?? "star.fill" : "star.fill"
     }
 
-    private var name: ColorResource {
+    private var name: ColorResource? {
         switch stamp.last {
         case "red": .stampRed
         case "blue": .stampBlue
         case "moss": .stampMoss
         case "ochre": .stampOchre
         case "plum": .stampPlum
-        default: .ink
+        default: nil
         }
     }
 }
@@ -117,7 +119,7 @@ struct WritingBox: View {
         .focused(isWriting)
         .padding(.horizontal, Self.padding)
         .padding(.vertical, room == .compact ? 8 : Self.padding)
-        .paperCard(corner: 14)
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card).strokeBorder(isWriting.wrappedValue ? Color.ink : .line, lineWidth: 2) }
         // Around the field too: it is one line high at its top, however much room the box shows.
         .contentShape(.rect)
         .onTapGesture { isWriting.wrappedValue = true }
@@ -170,7 +172,7 @@ struct BackBar: View {
     let action: () -> Void
     var body: some View {
         FloatingBar {
-            Button(action: action) { BarMark(symbol: "chevron.left").frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(says)
+            Button(action: action) { BarMark(icon: .back).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(says)
         }
     }
 }
@@ -189,13 +191,126 @@ struct TroubleView: View {
             Text(text.title).font(.headline)
             Text(text.detail).font(.subheadline).soft()
             switch text.help {
-            case .tryAgain: Button(isTrying ? "Trying" : "Try Again") { link.wake() }.buttonStyle(.inkSmall).disabled(isTrying)
+            case .tryAgain: if isTrying { WorkingLine(text: "Trying again").font(.subheadline.bold()).frame(minHeight: 44) } else { Button("Try Again") { link.wake() }.buttonStyle(.inkSmall) }
             case .setUp: Button("Connect Again") { app.sheet = .setUp }.buttonStyle(.inkSmall)
             case .settings: Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.buttonStyle(.inkSmall)
             }
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .paperCard()
+        .onInk()
+        .animation(.fade, value: isTrying)
     }
+}
+
+// MARK: - Where things are
+
+/// On the screen: for what grows out of them, and for the finger that shows them.
+@Observable
+final class Places {
+    private(set) var frames: [String: CGRect] = [:]
+    /// Which view said so last: a card that goes doesn't take the place of the one that came for it.
+    @ObservationIgnored private var owners: [String: UUID] = [:]
+
+    func note(_ id: String, _ frame: CGRect, by owner: UUID) { (frames[id], owners[id]) = (frame, owner) }
+    func forget(_ id: String, by owner: UUID) { if owners[id] == owner { (frames[id], owners[id]) = (nil, nil) } }
+}
+
+extension View {
+    func place(_ id: String) -> some View { modifier(Placed(id: id)) }
+    /// A page opens out of this. `page`: as `Zooms` has it.
+    func opens(_ page: Page) -> some View { modifier(Source(page: page)) }
+}
+
+private struct Placed: ViewModifier {
+    let id: String
+    @Environment(AppModel.self) private var app
+    @State private var owner = UUID()
+    @State private var last = Last()
+    /// Not observed: it changes with every frame of a scroll.
+    private final class Last { var frame: CGRect? }
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            last.frame = $0
+            app.places.note(id, $0, by: owner)
+        }
+        // Back from another page it is where it was, and nothing says so again.
+        .onAppear { if let frame = last.frame { app.places.note(id, frame, by: owner) } }
+        .onDisappear { app.places.forget(id, by: owner) }
+    }
+}
+
+extension EnvironmentValues { @Entry var pages: Namespace.ID? }
+
+private struct Source: ViewModifier {
+    let page: Page
+    @Environment(\.pages) private var pages
+    func body(content: Content) -> some View { if let pages { content.matchedTransitionSource(id: page, in: pages) } else { content } }
+}
+
+/// A page that grows out of its row, and goes back into it.
+struct Zooms: ViewModifier {
+    let page: Page
+    let pages: Namespace.ID
+    /// As it was when the page opened: another one would make the page anew.
+    @State var isOn: Bool
+    func body(content: Content) -> some View { if isOn { content.navigationTransition(.zoom(sourceID: page, in: pages)) } else { content } }
+}
+
+// MARK: - What needs the person
+
+/// The cards on the first page. One that was answered here stays until its tick is drawn, whatever the Mac says meanwhile.
+@Observable
+final class NeedDeck {
+    struct Card: Identifiable, Equatable {
+        let need: PhoneNeed
+        /// The next question of the same chat is another card.
+        var id: String { "\(need.id) \(need.thread.question ?? "")" }
+    }
+
+    private(set) var cards: [Card] = []
+    private(set) var ticked: Set<UUID> = []
+    /// Those among them where the person said no: a tick would read like a yes.
+    private(set) var refused: Set<UUID> = []
+    /// An answer is on its way.
+    private var held: Set<UUID> = []
+    @ObservationIgnored private var newest: [PhoneNeed] = []
+
+    static func place(_ chat: UUID) -> String { "need \(chat)" }
+    /// Those that still wait.
+    var count: Int { cards.count { !ticked.contains($0.need.id) } }
+
+    func look(at needs: [PhoneNeed]) {
+        newest = needs
+        var next: [Card] = cards.compactMap { card in
+            held.contains(card.need.id) || ticked.contains(card.need.id) ? card : needs.first { $0.id == card.need.id }.map { Card(need: $0) }
+        }
+        next += needs.filter { need in !next.contains { $0.need.id == need.id } }.map { Card(need: $0) }
+        if next != cards { cards = next }
+    }
+
+    func hold(_ chat: UUID) { held.insert(chat) }
+
+    func release(_ chat: UUID) {
+        held.remove(chat)
+        look(at: newest)
+    }
+
+    /// It was answered.
+    func tick(_ chat: UUID, for shown: Double = 0.85, isNo: Bool = false) {
+        if isNo { refused.insert(chat) }
+        ticked.insert(chat)
+        held.remove(chat)
+        Task {
+            try? await Task.sleep(for: .seconds(shown))
+            // Its Mac may not have said yet that it is over.
+            for _ in 0..<20 where newest.contains(where: { need in cards.contains { $0.id == Card(need: need).id && need.id == chat } }) { try? await Task.sleep(for: .milliseconds(100)) }
+            ticked.remove(chat)
+            refused.remove(chat)
+            look(at: newest)
+        }
+    }
+
+    func clear() { (cards, ticked, refused, held, newest) = ([], [], [], [], []) }
 }

@@ -14,10 +14,10 @@ struct ThreadScreen: View {
     let chat: UUID
 
     var body: some View {
-        let thread = link.thread(chat), place = link.project(project)?.name ?? link.name
+        let thread = link.thread(chat)
         let title = thread?.title ?? link.chats[chat]?.state.title ?? "Thread"
         ChatView(link: link, project: project, chat: chat, placeholder: "Message \(thread?.label ?? "it")")
-            .safeAreaInset(edge: .top, spacing: 0) { TitleLine(title: title, place: place) { StopButton(link: link, chat: chat) } }
+            .safeAreaInset(edge: .top, spacing: 0) { TitleLine(title: title) { ProjectMark(stored: link.project(project)?.icon, side: 30) } trailing: { StopButton(link: link, chat: chat) } }
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
     }

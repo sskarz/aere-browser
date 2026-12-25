@@ -23,7 +23,7 @@ struct FeedScreen: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Above what scrolls: with large letters and the keyboard there is room for little else.
-                TextField("Feed address or GitHub repository", text: $text, prompt: Text("Feed address or GitHub repository").foregroundStyle(Color.inkSoft))
+                TextField("Feed address or GitHub repository", text: $text, prompt: Text("Feed or GitHub address").foregroundStyle(Color.inkSoft))
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                     .padding(14).paperCard().focused($isWriting).onSubmit(add)
                     .padding(.horizontal, 18)
@@ -31,7 +31,6 @@ struct FeedScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if let trouble { Text(trouble).foregroundStyle(Color.signal) }
-                        Text("What is new there comes into a folder in \(model.sidebar.space.name) by itself, the newest first.").font(.subheadline).soft()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18)

@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  Aere's own cards in a chat (`RemoteCard`). A thread's question is only named here: it is read whole and answered on its own
-//  page.
+//  card (`AskStage`).
 //
 
 import AereAgentKit
@@ -26,10 +26,19 @@ struct CardView: View {
         switch card.kind {
         case .started(let thread, let label, let title):
             Button { app.path.append(.chat(mac: link.id, project: project, thread)) } label: {
-                Label { Text("Started \(label.isEmpty ? "a thread" : label), \(title)").multilineTextAlignment(.leading) } icon: { Image(systemName: "arrow.turn.down.right") }
-                    .font(.subheadline).soft().frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(.rect)
+                HStack(spacing: 12) {
+                    if !label.isEmpty { Text(label).font(.footnote.weight(.heavy)).padding(.horizontal, 7).padding(.vertical, 3).background(Color.ink.opacity(0.09), in: .rect(cornerRadius: 7, style: .continuous)) }
+                    Text(title).bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    state(of: thread)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .frame(minHeight: 50)
+                .background { RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.card).strokeBorder(Color.line, lineWidth: 2) }
+                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressRow)
+            .opens(.chat(mac: link.id, project: project, thread))
         case .report(let thread, let from, let text, let how):
             VStack(alignment: .leading, spacing: 8) {
                 Text(how.map { "\(from), \($0.lowercased())" } ?? from).font(.small).soft()
@@ -60,7 +69,17 @@ struct CardView: View {
         if let answer {
             NoticeView(text: "\(title): \(what)\n\(answer)")
         } else {
-            NeedCard(title: title, line: what) { app.path.append(.ask(mac: link.id, project: project, thread)) }
+            AskCard(title: title, line: what, asking: Asking(mac: link.id, project: project, chat: thread, place: "card \(card.id)"))
+        }
+    }
+
+    /// How that thread is now, not when it was started.
+    @ViewBuilder private func state(of thread: UUID) -> some View {
+        switch link.isFresh ? link.thread(thread)?.group : nil {
+        case "working": InkLine().frame(width: 44, height: 14)
+        case "needsYou": NeedDot()
+        case "review": PenMark(.check, side: 18).foregroundStyle(Color.good)
+        default: PenMark(.next, side: 14).opacity(0.5)
         }
     }
 
@@ -96,13 +115,14 @@ struct CardView: View {
 }
 
 /// Something waits for the person; a press shows all of it.
-struct NeedCard: View {
+struct AskCard: View {
     let title: String
     let line: String
-    let open: () -> Void
+    let asking: Asking
+    @Environment(AppModel.self) private var app
 
     var body: some View {
-        Button(action: open) {
+        Button { app.ask(asking) } label: {
             HStack(spacing: 12) {
                 NeedDot()
                 VStack(alignment: .leading, spacing: 1) {
@@ -111,14 +131,15 @@ struct NeedCard: View {
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.footnote.bold()).soft()
+                PenMark(.next, side: 15).soft()
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .paperCard()
+            .padding(.vertical, 12)
+            .onInk()
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressRow)
+        .place(asking.place)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Needs you. Shows exactly what it asks")
     }
@@ -139,8 +160,8 @@ struct NeedNote: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .paperCard()
+        .padding(.vertical, 12)
+        .onInk()
         .accessibilityElement(children: .combine)
     }
 }

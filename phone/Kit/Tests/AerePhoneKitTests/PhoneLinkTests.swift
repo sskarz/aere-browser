@@ -157,7 +157,6 @@ final class PhoneLinkTests: XCTestCase {
         await wait("a need") { !link.needs.isEmpty }
         XCTAssertEqual(link.needs.first?.thread.label, "t4")
         XCTAssertEqual(link.project(project)?.icon, "F")
-        XCTAssertEqual(link.project(project)?.shortLine, "needs you")
         mac.drop()
         await wait("gone") { !link.isFresh }
         XCTAssertTrue(link.needs.isEmpty, "what it asked may be answered by now")
