@@ -145,7 +145,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [benchmark against five browsers: plan](features/benchmark-2026-12-18-plan.md) ·
 [its results](features/benchmark-2026-12-18-results/README.md) ·
 [speed and power, 2026-12-22](features/speed-and-power-2026-12-22/README.md) ·
-[speed and power, 2026-12-23](features/speed-and-power-2026-12-23/README.md)
+[speed and power, 2026-12-23](features/speed-and-power-2026-12-23/README.md) ·
+[everyday workflows, measured every night](features/everyday-workflows.md)
 
 **Building, testing, releasing**
 [build flavors and parallel tests](features/build-flavors-and-parallel-testing.md) ·

@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
     count = proc_listallpids(pids, (count + 64) * sizeof(pid_t));
 
     mach_timebase_info_data_t tb; mach_timebase_info(&tb);
-    unsigned long long footprint = 0, resident = 0, cpu_ns = 0, idle_wakeups = 0, int_wakeups = 0, energy_nj = 0;
+    unsigned long long footprint = 0, resident = 0, cpu_ns = 0, idle_wakeups = 0, int_wakeups = 0, energy_nj = 0, disk_read = 0, disk_written = 0;
     int nprocs = 0, webcontent = 0;
     printf("{\"processes\":[");
     for (int i = 0; i < count; i++) {
@@ -65,14 +65,16 @@ int main(int argc, char **argv) {
         idle_wakeups += ru.ri_pkg_idle_wkups;
         int_wakeups += ru.ri_interrupt_wkups;
         energy_nj += ru.ri_energy_nj;
+        disk_read += ru.ri_diskio_bytesread;
+        disk_written += ru.ri_diskio_byteswritten;
         printf("%s{\"pid\":%d,\"name\":\"%s\",\"footprint\":%llu,\"cpuNs\":%llu,\"idleWakeups\":%llu,"
-               "\"interruptWakeups\":%llu,\"energyNJ\":%llu}", nprocs ? "," : "", pid, name,
+               "\"interruptWakeups\":%llu,\"energyNJ\":%llu,\"diskRead\":%llu,\"diskWritten\":%llu}", nprocs ? "," : "", pid, name,
                ru.ri_phys_footprint, (ru.ri_user_time + ru.ri_system_time) * tb.numer / tb.denom,
-               ru.ri_pkg_idle_wkups, ru.ri_interrupt_wkups, ru.ri_energy_nj);
+               ru.ri_pkg_idle_wkups, ru.ri_interrupt_wkups, ru.ri_energy_nj, ru.ri_diskio_bytesread, ru.ri_diskio_byteswritten);
         nprocs++;
     }
     printf("],\"count\":%d,\"webContent\":%d,\"footprint\":%llu,\"resident\":%llu,\"cpuNs\":%llu,"
-           "\"idleWakeups\":%llu,\"interruptWakeups\":%llu,\"energyNJ\":%llu}\n",
-           nprocs, webcontent, footprint, resident, cpu_ns, idle_wakeups, int_wakeups, energy_nj);
+           "\"idleWakeups\":%llu,\"interruptWakeups\":%llu,\"energyNJ\":%llu,\"diskRead\":%llu,\"diskWritten\":%llu}\n",
+           nprocs, webcontent, footprint, resident, cpu_ns, idle_wakeups, int_wakeups, energy_nj, disk_read, disk_written);
     return 0;
 }

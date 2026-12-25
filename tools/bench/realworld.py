@@ -152,6 +152,49 @@ WORKFLOWS = {
              ("repeat", 4, [("keys", "minus"), ("wait", 3)]),
              ("repeat", 8, [("keys", "left"), ("wait", 1.5), ("keys", "up"), ("wait", 1.5)])],
 }
+# `--workflows everyday`: the nightly's fixed set (everyday.py), the same steps every night. Real public sites, nobody signed in;
+# nothing is posted, bought or sent. More steps: ("tab", url) a new tab | ("text", words) typed into whatever has the keys |
+# ("video",) the video below, in its own tab.
+DOWN, UP = "opt+cmd+down", "opt+cmd+up"      # next and previous tab
+EVERYDAY = {
+    "morning-news": [("nav", "https://www.theverge.com/"), ("wait", 6), ("repeat", 6, [("scroll", 80, 5, 40), ("wait", 1)]),
+                     ("tab", "https://www.bbc.com/news"), ("wait", 6), ("repeat", 6, [("scroll", 80, 5, 40), ("wait", 1)]),
+                     ("tab", "https://news.ycombinator.com/"), ("wait", 4), ("repeat", 3, [("scroll", 60, 5, 40), ("wait", 1)]),
+                     ("repeat", 4, [("keys", UP), ("wait", 1.5), ("keys", DOWN), ("wait", 1.5)])],
+    "compare-shopping": [("nav", "best wireless headphones"), ("wait", 5), ("repeat", 4, [("scroll", 80, 5, 40), ("wait", 1)]),
+                         ("tab", "https://www.amazon.com/s?k=wireless+headphones"), ("wait", 7),
+                         ("repeat", 6, [("scroll", 80, 5, 40), ("wait", 1)]),
+                         ("tab", "https://www.amazon.com/s?k=noise+cancelling+headphones"), ("wait", 7),
+                         ("repeat", 6, [("scroll", 80, 5, 40), ("wait", 1)]),
+                         ("repeat", 4, [("keys", UP), ("wait", 1.5), ("keys", DOWN), ("wait", 1.5)])],
+    "looking-something-up": [("nav", "https://en.wikipedia.org/wiki/Internet"), ("wait", 5),
+                             ("repeat", 5, [("scroll", 60, 5, 40), ("wait", 1)]),
+                             ("keys", "cmd+f"), ("wait", 1), ("text", "protocol"), ("wait", 1),
+                             ("repeat", 5, [("keys", "return"), ("wait", 1)]), ("keys", "escape"),
+                             ("nav", "https://en.wikipedia.org/wiki/World_Wide_Web"), ("wait", 4),
+                             ("repeat", 3, [("keys", "cmd+["), ("wait", 2.5), ("keys", "cmd+]"), ("wait", 2.5)]),
+                             ("tab", "https://github.com/microsoft/vscode"), ("wait", 5),
+                             ("repeat", 5, [("scroll", 80, 5, 40), ("wait", 1)])],
+    "finding-a-place": [("nav", "https://www.google.com/maps/@40.7580,-73.9855,14z"), ("wait", 10), ("click", "center"), ("wait", 2),
+                        ("repeat", 3, [("keys", "equal"), ("wait", 2)]),
+                        ("repeat", 8, [("keys", "right"), ("wait", 1), ("keys", "down"), ("wait", 1)]),
+                        ("repeat", 3, [("keys", "minus"), ("wait", 2)])],
+    "video-while-reading": [("video",), ("wait", 30), ("tab", "https://en.wikipedia.org/wiki/Web_browser"), ("wait", 4),
+                            ("repeat", 12, [("scroll", 60, 5, 40), ("wait", 1.5)]), ("keys", UP), ("wait", 10)],
+    "many-tabs": [("nav", "https://en.wikipedia.org/wiki/Web_browser"), ("wait", 3)]
+                 + [step for url in ("https://www.theverge.com/", "https://www.bbc.com/news", "https://github.com/microsoft/vscode",
+                                     "https://www.reddit.com/r/popular/", "https://www.youtube.com/", "https://www.apple.com/",
+                                     "https://www.amazon.com/", "https://stackoverflow.com/questions", "https://www.imdb.com/",
+                                     "https://developer.mozilla.org/en-US/", "https://www.nasa.gov/")
+                    for step in (("tab", url), ("wait", 3))]
+                 + [("wait", 15), ("repeat", 10, [("keys", UP), ("wait", 1)]), ("wait", 15)],
+    "aere-itself": [("nav", "https://en.wikipedia.org/wiki/Web_browser"), ("wait", 5),
+                    ("repeat", 5, [("keys", "cmd+t"), ("wait", 0.7), ("text", "wiki"), ("wait", 0.8), ("keys", "escape"), ("wait", 0.7),
+                                   ("keys", "escape"), ("wait", 0.5)]),
+                    ("repeat", 6, [("keys", "cmd+s"), ("wait", 1.2)]),
+                    ("tab", "https://en.wikipedia.org/wiki/Internet"), ("wait", 4),
+                    ("repeat", 12, [("keys", UP), ("wait", 0.8), ("keys", DOWN), ("wait", 0.8)])],
+}
 # One long-lived 4K nature video, through YouTube's embed player: muted autoplay starts in every browser without a
 # click (an unmuted watch page is blocked from autoplay in Safari, which would be unfair).
 VIDEO = "https://www.youtube.com/embed/LXb3EKWsInQ?autoplay=1&mute=1&loop=1&playlist=LXb3EKWsInQ&controls=1"
@@ -378,7 +421,7 @@ def parse_visualmetrics(text):
     return out
 
 
-COUNTERS = ("cpuNs", "energyNJ", "idleWakeups", "interruptWakeups")
+COUNTERS = ("cpuNs", "energyNJ", "idleWakeups", "interruptWakeups", "diskRead", "diskWritten")
 
 
 class ProcAccount:
@@ -402,7 +445,7 @@ class ProcAccount:
         for key, p in self.last.items():
             f = self.first.get(key)
             for k in COUNTERS:
-                d = p[k] - (f[k] if f else 0)
+                d = p.get(k, 0) - (f.get(k, 0) if f else 0)
                 tot[k] += max(d, 0)
         b = self.end
         return {"seconds": round(dt, 1),
@@ -412,6 +455,7 @@ class ProcAccount:
                 "energyMilliwatts": round(tot["energyNJ"] / 1e6 / dt, 1),
                 "idleWakeupsPerSec": round(tot["idleWakeups"] / dt, 1),
                 "interruptWakeupsPerSec": round(tot["interruptWakeups"] / dt, 1),
+                "diskReadMB": round(tot["diskRead"] / 2**20, 1), "diskWrittenMB": round(tot["diskWritten"] / 2**20, 1),
                 "processes": b["count"], "processesSeen": len(self.last),
                 "footprintMB": round(b["footprint"] / 2**20)}
 
@@ -1263,6 +1307,13 @@ class RealWorld(bb.Session):
             kind = st[0]
             if kind == "nav":
                 self.nav(root, wid, st[1])
+            elif kind == "tab":
+                self.new_tab(root, wid, st[1])
+            elif kind == "text":
+                self.front(root, wid)
+                self.inp(root, "type", st[1])
+            elif kind == "video":
+                self.nav(root, wid, self.server.url("video", f"video-{time.time_ns() % 10**9}"))
             elif kind == "wait":
                 time.sleep(st[1])
             elif kind == "scroll":
@@ -2679,6 +2730,8 @@ if __name__ == "__main__":
                          f"{ARDIA_PLAN}")
     ap.add_argument("--sites", default="",
                     help="only these SITES keys for loads (comma-separated), e.g. a short dry run: wikipedia,cnn")
+    ap.add_argument("--workflows", default="",
+                    help="everyday: the nightly's set; or names (comma-separated) of either set")
     ap.add_argument("--video-seconds", type=int, default=360)
     ap.add_argument("--tabs-idle", type=int, default=300)
     ap.add_argument("--baseline-seconds", type=int, default=180)
@@ -2736,6 +2789,12 @@ if __name__ == "__main__":
         if unknown:
             sys.exit(f"--sites: unknown {unknown} (known: {', '.join(key for key, _, _ in SITES)})")
         SITES[:] = [site for site in SITES if site[0] in keys]   # in place: the loads suite, estimate and summary share it
+    if a.workflows:
+        named = EVERYDAY if a.workflows == "everyday" else {k: dict(WORKFLOWS, **EVERYDAY).get(k) for k in a.workflows.split(",")}
+        if None in named.values():
+            sys.exit(f"--workflows: unknown name (known: everyday, {', '.join([*WORKFLOWS, *EVERYDAY])})")
+        WORKFLOWS.clear()
+        WORKFLOWS.update(named)
     if a.timing_fps not in (30, 60) or min(a.tabops_n, a.switch_n, a.idle_window, a.power_seconds) < 1:
         sys.exit("--timing-fps is 30 or 60; --tabops-n, --switch-n, --idle-window, --power-seconds at least 1")
     try:
