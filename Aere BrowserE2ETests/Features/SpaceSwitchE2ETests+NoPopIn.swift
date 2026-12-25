@@ -101,8 +101,17 @@ extension SpaceSwitchE2ETests {
         var sidebarPixels = 0
         var cardPixels = 0
         var settledCardPixels = 0
+        /// Where the card changed after landing (empty: nowhere), for the failure's own text.
+        var settledCardWhere = ""
         var claimMs = 0.0
         var landMs = 0.0
+    }
+
+    /// The start pages' marks (also the one a preview borrowed) draw their finished pose. On their own clock they fade
+    /// 0.6 s after they are made: on a busy Mac that falls between two pictures and looks like something popping in.
+    private func holdHeroMarks(in view: NSView, _ held: Bool) {
+        if let mark = view as? AereBrowserMarkView, mark.mode == .hero { mark.reduceMotionOverride = held ? true : nil }
+        view.subviews.forEach { holdHeroMarks(in: $0, held) }
     }
 
     /// A click slide to `target`, held just before it lands: what the preview shows against what the window shows in the
@@ -125,6 +134,8 @@ extension SpaceSwitchE2ETests {
         let previewMarks = shownMarks(of: ghost)
         let sidebarRect = root.sidebar.convert(root.sidebar.bounds, to: content)
         let cardRect = root.container.convert(root.container.cardRect.insetBy(dx: 10, dy: 10), to: content)
+        holdHeroMarks(in: content, true)
+        defer { holdHeroMarks(in: content, false) }
         let before = try await composedWindow(window)
         t = CACurrentMediaTime()
         browser.spaceSlide.advance(toFraction: 1)
@@ -147,8 +158,9 @@ extension SpaceSwitchE2ETests {
         let settledCardPoints = changedPoints(before, settled, in: cardRect, of: content)
         result.settledCardPixels = settledCardPoints.count
         if !settledCardPoints.isEmpty {
-            print("SPACE-POPIN-WHERE case=\(label) settledCard=\(describeViews(at: settledCardPoints, in: content)) "
-                  + "points=\(settledCardPoints.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))")
+            result.settledCardWhere = "\(describeViews(at: settledCardPoints, in: content)) "
+                + "points=\(settledCardPoints.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))"
+            print("SPACE-POPIN-WHERE case=\(label) settledCard=\(result.settledCardWhere)")
         }
         print("SPACE-POPIN-METRIC case=\(label) claimMs=\(String(format: "%.2f", result.claimMs)) landMs=\(String(format: "%.2f", result.landMs)) "
               + "landingDiffs=\(result.landingFrame.count) settledDiffs=\(result.settled.count) sidebarPixels=\(result.sidebarPixels) "
@@ -164,7 +176,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertEqual(r.sidebarPixels, 0, "\(label): the sidebar's pixels don't change at landing", file: file, line: line)
         if cardToo {
             XCTAssertEqual(r.cardPixels, 0, "\(label): the card's pixels don't change at landing", file: file, line: line)
-            XCTAssertEqual(r.settledCardPixels, 0, "\(label): nor after", file: file, line: line)
+            XCTAssertEqual(r.settledCardPixels, 0, "\(label): nor after \(r.settledCardWhere)", file: file, line: line)
         }
     }
 
