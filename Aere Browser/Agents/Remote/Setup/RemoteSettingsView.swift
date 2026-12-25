@@ -60,7 +60,7 @@ final class RemoteSettingsView: SettingsFormView {
             .flat("Turn On", identifier: "aere.settings.machines.looking.help", target: self, action: #selector(lookingPressed)) as ScribbleNSButton,
         ], leading: lookingSpinner)
         ScribbleLabels.identify(lookingRow, "aere.settings.machines.looking")
-        helpGroup = SettingsGroupView("If your other Mac doesn\u{2019}t show up", helpRows())
+        helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup])
@@ -436,14 +436,15 @@ final class RemoteSettingsView: SettingsFormView {
         }
         return [
             row("help.open", "Is Aere open there, on this page?", "Settings, Your Machines. Both need the newest Aere: menu Aere, Check for Updates."),
-            row("help.network", "Are both on the same network?", "A guest Wi-Fi often keeps devices apart. Put both on the same Wi-Fi, or connect them with a cable."),
-            row("tailscale", "Away from each other?", "Tailscale lets your Macs reach each other from anywhere. Install it on both; Aere does the rest.", "Get Tailscale") { RemoteGuideLinks.getTailscale() },
+            row("help.network", "Are both on the same network?", "Put both on the same Wi-Fi, or connect them with a cable. Some networks keep devices apart, a guest Wi-Fi often does."),
+            row("tailscale", "Away from each other, or on a Wi-Fi that keeps devices apart?", "With Tailscale on both they reach each other from anywhere. Sign in with the same account; Aere does the rest.", "Get Tailscale") { RemoteGuideLinks.getTailscale() },
             row("address", RemoteLinuxInstaller.isOffered ? "A server or a Linux machine?" : "A Mac you reach with SSH?", "Connect with the address you use for SSH.", "Use an Address\u{2026}") { [weak self] in
                 RemoteJoinGuide.show(in: self?.window)
             },
-        ] + (RemoteShareGuide.offersPhone ? [
-            row("phone", "Your iPhone?", "Scan a code with Aere Agents.", "Connect an iPhone\u{2026}") { [weak self] in RemoteShareGuide.show(in: self?.window) },
-        ] : [])
+            row("phone", "Your iPhone?", "Aere Agents there finds this Mac by itself. If it doesn\u{2019}t, let it scan this Mac\u{2019}s code.", "Connect an iPhone\u{2026}") { [weak self] in
+                RemotePhoneGuide.show(in: self?.window)
+            },
+        ]
     }
 
     // MARK: Devices that only open this Mac

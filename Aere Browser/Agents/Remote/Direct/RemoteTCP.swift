@@ -97,11 +97,16 @@ final class RemoteDialer {
 
     private var attempts: [Attempt] = []
     private var troubles: [RemoteTrouble] = []
-    private var left = 0
     private var done: ((Result<RemoteDirectLine, RemoteTrouble>) -> Void)?
     private let sign: String?, host: String?
 
     private init(sign: String?, host: String?) { (self.sign, self.host) = (sign, host) }
+
+    private struct Place {
+        let endpoint: NWEndpoint
+        let isTailscale: Bool
+        init(_ endpoint: NWEndpoint, isTailscale: Bool = false) { (self.endpoint, self.isTailscale) = (endpoint, isTailscale) }
+    }
 
     /// `sign`: only the Mac with that one will do (`RemoteDirect.sign`), wherever it answers. Nil: whichever Aere answers first.
     /// `host`: its key, once it is known: then it proves that it is the one, before this Mac says anything of itself.
@@ -109,11 +114,11 @@ final class RemoteDialer {
         if let override { return await override(route, sign) }
         guard RemoteDirectCenter.mayUseTheNetwork else { return .failure(.unreachable) }
         // Found anew on the network, whatever address it has today, then the addresses it had.
-        var places: [NWEndpoint] = []
-        if let bonjour { places.append(bonjour) } else if let sign { places.append(.service(name: sign, type: RemoteDirect.service, domain: "local.", interface: nil)) }
-        for address in route.addresses.prefix(RemoteDirect.maxAddresses) {
-            guard let port = NWEndpoint.Port(rawValue: route.port) else { continue }
-            places.append(.hostPort(host: .init(address), port: port))
+        var places: [Place] = []
+        if let bonjour { places.append(Place(bonjour)) } else if let sign { places.append(Place(.service(name: sign, type: RemoteDirect.service, domain: "local.", interface: nil))) }
+        for one in route.places(everyPort: sign != nil) {
+            guard let port = NWEndpoint.Port(rawValue: one.port) else { continue }
+            places.append(Place(.hostPort(host: .init(one.address), port: port), isTailscale: one.isTailscale))
         }
         guard !places.isEmpty else { return .failure(.unreachable) }
         let dialer = RemoteDialer(sign: sign, host: host)
@@ -127,7 +132,7 @@ final class RemoteDialer {
     }
 
     /// `mayBeAsked`: the person just pressed Connect, and macOS may ask them now whether Aere may look at the network.
-    private func start(_ places: [NWEndpoint], mayBeAsked: Bool, done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
+    private func start(_ places: [Place], mayBeAsked: Bool, done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
         self.done = done
         reach(places)
         if mayBeAsked { return follow(places, asked: false, silent: 0, waited: 0) }
@@ -147,7 +152,7 @@ final class RemoteDialer {
     }
 
     /// While macOS asks, nothing gets through, and that says nothing about the other Mac: its time starts with the answer.
-    private func follow(_ places: [NWEndpoint], asked: Bool, silent: TimeInterval, waited: TimeInterval) {
+    private func follow(_ places: [Place], asked: Bool, silent: TimeInterval, waited: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.done != nil else { return }
@@ -170,10 +175,11 @@ final class RemoteDialer {
     /// question that was open for 46), and the next one was through at once. So it dials every two seconds until something answers.
     private var wasAsked = false
 
-    private func reachAgain(_ places: [NWEndpoint]) {
-        attempts.forEach { $0.cancel() }
-        attempts = []
-        reach(places)
+    /// Not over Tailscale: macOS doesn't ask about that, and the first contact there can take longer than two seconds.
+    private func reachAgain(_ places: [Place]) {
+        attempts.filter { !$0.isTailscale }.forEach { $0.cancel() }
+        attempts.removeAll { !$0.isTailscale }
+        reach(places.filter { !$0.isTailscale })
     }
 
     private func giveUp(unanswered: Bool = false) {
@@ -182,26 +188,22 @@ final class RemoteDialer {
         finish(.failure(why == .unreachable && (unanswered || RemoteNearbyFinder.shared.isDenied) ? .localNetworkOff : why))
     }
 
-    private func reach(_ places: [NWEndpoint]) {
-        troubles = []
-        left = places.count
-        for place in places {
-            let attempt = Attempt(place, sign: sign, host: host)
-            attempts.append(attempt)
+    private func reach(_ places: [Place]) {
+        let new = places.map { Attempt($0.endpoint, sign: sign, host: host, isTailscale: $0.isTailscale) }
+        attempts += new
+        for attempt in new {
             attempt.onDone = { [weak self, weak attempt] result in
                 guard let self, let attempt else { return }
+                self.attempts.removeAll { $0 === attempt }
                 switch result {
-                case .success(let line):
-                    self.attempts.removeAll { $0 === attempt }
-                    self.finish(.success(line))
+                case .success: self.finish(result)
                 case .failure(let why):
                     self.troubles.append(why)
-                    self.left -= 1
-                    if self.left == 0 { self.finish(.failure(Self.best(self.troubles))) }
+                    if self.attempts.isEmpty { self.finish(.failure(Self.best(self.troubles))) }
                 }
             }
-            attempt.start()
         }
+        for attempt in new { attempt.start() }
     }
 
     private func finish(_ result: Result<RemoteDirectLine, RemoteTrouble>) {
@@ -229,11 +231,13 @@ final class RemoteDialer {
         private(set) var soFar: RemoteTrouble?
         private let connection: NWConnection
         private let sign: String?, host: String?
+        let isTailscale: Bool
         private var line: RemoteDirectLine?
         var isAnswered: Bool { line != nil }
 
-        init(_ place: NWEndpoint, sign: String?, host: String?) {
+        init(_ place: NWEndpoint, sign: String?, host: String?, isTailscale: Bool) {
             self.host = host
+            self.isTailscale = isTailscale
             connection = NWConnection(to: place, using: RemoteTCP.parameters)
             self.sign = sign
         }

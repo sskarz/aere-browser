@@ -323,6 +323,62 @@ final class RemoteSecureLineUnitTests: XCTestCase {
         XCTAssertLessThanOrEqual(RemoteDirect.record(of: long)["name"]!.utf8.count, 200)
     }
 
+    /// Where a Wi-Fi keeps devices apart, the record is all that gets through.
+    func testANetworkRecordSaysWhereAMacIsOnTailscale() {
+        let sign = RemoteDirect.sign(of: mac.id)
+        func read(_ addresses: [String]?, _ port: UInt16?) -> RemoteNearby? {
+            RemoteDirect.nearby(service: sign, record: RemoteDirect.record(of: RemoteNearby(name: "mini", kind: "macMini", sign: sign, addresses: addresses, port: port)))
+        }
+        XCTAssertEqual(read(["100.64.0.2", "100.100.1.1"], 47_371)?.route, RemoteDirectRoute(addresses: ["100.64.0.2", "100.100.1.1"], port: 47_371))
+        XCTAssertEqual(read([], 47_370)?.addresses, [], "Tailscale is off there")
+        XCTAssertNil(try XCTUnwrap(read(nil, nil)).addresses, "an older Aere: it doesn't say")
+        let forged = RemoteDirect.nearby(service: sign, record: ["name": "mini", "at": "10.0.0.1,evil.example,evil.ts.net,100.64.0.9,::1", "port": "22"])
+        XCTAssertEqual(forged?.addresses, ["100.64.0.9"], "only numbers of Tailscale")
+        XCTAssertEqual(forged?.route.port, RemoteDirect.ports.lowerBound)
+    }
+
+    func testTheWayOverTailscaleStaysWhileItIsOffThere() {
+        let old = RemoteDirectRoute(addresses: ["mini.local", "192.168.1.4", "mini.tail1.ts.net", "100.64.0.2"], port: 47_370)
+        let off = RemoteDirectRoute(addresses: ["mini.local", "10.0.0.7"], port: 47_371), on = RemoteDirectRoute(addresses: ["mini.local", "100.64.0.3"], port: 47_370)
+        XCTAssertEqual(off.keepingTailscale(of: old), RemoteDirectRoute(addresses: ["mini.local", "10.0.0.7", "mini.tail1.ts.net", "100.64.0.2"], port: 47_371))
+        XCTAssertEqual(on.keepingTailscale(of: old), on)
+        XCTAssertEqual(off.keepingTailscale(of: nil), off)
+        let full = RemoteDirectRoute(addresses: (1...8).map { "10.0.0.\($0)" }, port: 47_370).keepingTailscale(of: old)
+        XCTAssertEqual(full.addresses.count, RemoteDirect.maxAddresses)
+        XCTAssertTrue(full.addresses.contains("100.64.0.2"))
+    }
+
+    func testEveryPortIsTriedOnlyOverTailscale() {
+        let route = RemoteDirectRoute(addresses: ["192.168.1.4", "mini.tail1.ts.net", "100.64.0.2"], port: 47_371)
+        XCTAssertEqual(route.places(everyPort: false).map(\.port), [47_371, 47_371, 47_371])
+        let all = route.places(everyPort: true)
+        XCTAssertEqual(all.filter { $0.address == "100.64.0.2" }.map(\.port), [47_371, 47_370, 47_372, 47_373])
+        XCTAssertEqual(all.count, 6)
+        XCTAssertEqual(all.map(\.isTailscale), [false, true, true, true, true, true])
+    }
+
+    func testTheCodeForAPhoneIsReadWithCare() throws {
+        let sign = RemoteDirect.sign(of: mac.id), route = RemoteDirectRoute(addresses: ["mini.local", "100.64.0.2"], port: 47_371)
+        let invite = RemoteDirectInvite(name: "Sam\u{2019}s MacBook", kind: .macBook, sign: sign, route: route), text = invite.text
+        XCTAssertFalse(text.contains(mac.id), "nothing in it is a key")
+        for pasted in [text, " \n" + text + "\n", "Here: " + text + "\nSent from my Mac", String(text.prefix(40)) + "\n" + text.dropFirst(40), text.replacingOccurrences(of: "aere-mac", with: "Aere-Mac")] {
+            XCTAssertEqual(try RemoteDirectInvite.read(pasted)?.get(), invite, pasted)
+        }
+        XCTAssertNil(RemoteDirectInvite.read("https://example.com"))
+        XCTAssertNil(RemoteDirectInvite.read("aere-setup:abc"), "a setup link is read by its own reader")
+        func problem(_ change: (inout RemoteDirectInvite) -> Void) -> RemoteSetupLink.Problem? {
+            var invite = invite
+            change(&invite)
+            if case .failure(let why)? = RemoteDirectInvite.read(invite.text) { return why }
+            return nil
+        }
+        XCTAssertEqual(problem { $0.version = 2 }, .newer)
+        XCTAssertEqual(problem { $0.sign = "x" }, .unreadable)
+        XCTAssertEqual(problem { $0.route.port = 22 }, .unreadable)
+        XCTAssertEqual(problem { $0.route.addresses = ["-oProxyCommand=x"] }, .unreadable)
+        if case .failure(.unreadable)? = RemoteDirectInvite.read(String(text.dropLast(30))) {} else { XCTFail("half of one") }
+    }
+
     func testARouteFromAnotherMachineIsReadWithCare() {
         func cleaned(_ addresses: [String], _ port: UInt16 = 47_370) -> [String]? { RemoteDirectRoute(addresses: addresses, port: port).cleaned?.addresses }
         XCTAssertEqual(cleaned(["mini.local", "192.168.1.4", "mini.local", "mini.tail1234.ts.net"]), ["mini.local", "192.168.1.4", "mini.tail1234.ts.net"])

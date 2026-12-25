@@ -39,6 +39,10 @@ final class RemoteDirectCenter {
     /// Your Machines pages on screen.
     private var looking = 0
     private var tailscaleNames: [String] = []
+    /// What the listener's Bonjour record says.
+    private var said: [String: String]?
+    /// (Tests) They listen on no port.
+    static var portOverride: UInt16?
 
     private init() {
         // `RemoteMachines` sees to it once there is a machine in its list; this is for the first one, while it is being connected.
@@ -102,6 +106,7 @@ final class RemoteDirectCenter {
         listener?.cancel()
         listener = nil
         port = nil
+        said = nil
     }
 
     private func listen() {
@@ -123,6 +128,7 @@ final class RemoteDirectCenter {
                 switch state {
                 case .ready:
                     self.port = number
+                    self.sayWhoThisIs()
                     self.changed()
                 case .failed:
                     self.stopListening()
@@ -138,18 +144,20 @@ final class RemoteDirectCenter {
     /// No `newConnectionLimit`: that is how many connections it takes in all, not at once, and then it is deaf. `take` sees to how many there are.
     nonisolated static func listener(_ parameters: NWParameters, on port: NWEndpoint.Port) -> NWListener? { try? NWListener(using: parameters, on: port) }
 
-    /// The Bonjour record: a mark of this Mac's key, and its name only while the page is open.
-    private func sayWhoThisIs() {
+    /// The Bonjour record: a mark of this Mac's key, and only while the page is open its name and where it is on Tailscale. Called whenever
+    /// one of these may have changed.
+    func sayWhoThisIs() {
         Task { @MainActor [weak self] in
             guard let identity = await RemoteMac.identity(), let self, let listener = self.listener else { return }
-            let me = self.nearby(identity)
-            listener.service = NWListener.Service(name: me.sign, type: RemoteDirect.service, domain: nil,
-                                                  txtRecord: NWTXTRecord(self.isLooking ? RemoteDirect.record(of: me) : [:]))
+            let me = self.nearby(identity), record = self.isLooking ? RemoteDirect.record(of: me) : [:]
+            guard record != self.said else { return }
+            self.said = record
+            listener.service = NWListener.Service(name: me.sign, type: RemoteDirect.service, domain: nil, txtRecord: NWTXTRecord(record))
         }
     }
 
     private func nearby(_ identity: RemoteIdentity) -> RemoteNearby {
-        RemoteNearby(name: RemoteMac.name, kind: RemoteMac.kind.rawValue, sign: RemoteDirect.sign(of: identity.id))
+        RemoteNearby(name: RemoteMac.name, kind: RemoteMac.kind.rawValue, sign: RemoteDirect.sign(of: identity.id), addresses: RemoteMac.tailscaleAddresses, port: port)
     }
 
     private func lookUpTailscale() {
@@ -161,7 +169,16 @@ final class RemoteDirectCenter {
 
     /// Where the other Mac finds this one from now on.
     var about: RemoteAbout {
-        RemoteAbout(kind: RemoteMac.kind, route: port.map { RemoteDirectRoute(addresses: Array((RemoteMac.localAddresses() + tailscaleNames).prefix(RemoteDirect.maxAddresses)), port: $0) })
+        var addresses = RemoteMac.localAddresses()
+        // The names come from Tailscale's command, which not every Mac has; the numbers are there as soon as Tailscale is on.
+        for one in tailscaleNames + RemoteMac.tailscaleAddresses where !addresses.contains(one) { addresses.append(one) }
+        return RemoteAbout(kind: RemoteMac.kind, route: (Self.portOverride ?? port).map { RemoteDirectRoute(addresses: Array(addresses.prefix(RemoteDirect.maxAddresses)), port: $0) })
+    }
+
+    /// For the code on the page, which a phone scans that can't see this Mac on its network. Nil: this Mac can't be reached now.
+    func invite() async -> RemoteDirectInvite? {
+        guard let identity = await RemoteMac.identity(), let route = about.route else { return nil }
+        return RemoteDirectInvite(name: RemoteMac.name, kind: RemoteMac.kind, sign: RemoteDirect.sign(of: identity.id), route: route)
     }
 
     // MARK: Lines
@@ -323,6 +340,7 @@ final class RemoteDirectCenter {
         tryAgain = nil
         stopListening()
         tailscaleNames = []
+        Self.portOverride = nil
         Self.strangerTime = 20
         Self.idleTime = 20
         RemoteDialer.override = nil

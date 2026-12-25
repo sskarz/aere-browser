@@ -174,7 +174,14 @@ struct RemoteTroubleText: Equatable {
         switch trouble {
         case .unreachable, .unknownName:
             guard !isPairing else {
-                return ("\(name) doesn\u{2019}t answer any more", "Wake it and keep Your Machines open there. A guest Wi-Fi often keeps devices apart.", .tryAgain)
+                let why = "This Wi-Fi may keep devices apart. "
+                let (detail, help): (String, Help) = switch RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) {
+                case .offOnBoth, .older: (why + "Turn on Tailscale on both, or put both on another network.", .tryAgain)
+                case .offHere: (why + "\(name) has Tailscale on. Turn it on here too, then try again.", .tailscale(isInstalled: true))
+                case .offThere: (why + "This Mac has Tailscale on. Turn it on there too, with the newest Aere, then try again.", .tryAgain)
+                case .onBoth: ("Tailscale is on on both. Wake \(name), and check that both use the same Tailscale account.", .tryAgain)
+                }
+                return ("Can\u{2019}t get through to \(name)", detail, help)
             }
             switch RemoteWhere.why(route, own: RemoteMac.localAddresses(), hasTailscale: RemoteMac.isOnTailscale) {
             case .tailscaleOff: return ("Tailscale is off on this Mac", "From here \(name) can only be reached with it.", .tailscale(isInstalled: true))
@@ -183,7 +190,9 @@ struct RemoteTroubleText: Equatable {
             case .asleep:
                 let seen = machine.lastSeen.map { "Last seen " + (Calendar.current.isDateInToday($0) ? "today at " + $0.formatted(date: .omitted, time: .shortened)
                                                                     : $0.formatted(date: .abbreviated, time: .shortened)) + ". " } ?? ""
-                return ("\(name) is asleep or off", seen + "Wake it, and it connects again by itself.", .tryAgain)
+                let apart = RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) == .onBoth ? ""
+                    : " If it is awake, this Wi-Fi may keep devices apart: turn on Tailscale on both."
+                return ("\(name) is asleep or off", seen + "Wake it, and it connects again by itself." + apart, .tryAgain)
             }
         case .lost:
             return isPairing ? ("The connection to \(name) dropped", "Nothing was shared. Try again.", .tryAgain)

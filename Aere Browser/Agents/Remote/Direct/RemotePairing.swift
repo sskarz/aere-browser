@@ -61,7 +61,8 @@ final class RemotePairing {
         reach()
     }
 
-    func tryAgain() { if let target { connect(target) } }
+    /// Where it says it is now: Tailscale may have come on there since.
+    func tryAgain() { if let target { connect(RemoteNearbyFinder.shared.found.first { $0.sign != nil && $0.sign == target.sign } ?? target) } }
 
     private func reach() {
         guard let target else { return }

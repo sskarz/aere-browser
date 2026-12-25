@@ -48,7 +48,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             help = .setUp
         case .unreachable, .lost, .unknownName, .tailscaleCheck:
             title = "Can\u{2019}t reach \(name)"
-            detail = "It may be asleep or off. Away from home, Tailscale has to be on, here and on the Mac."
+            detail = "It may be asleep or off. Away from home, or on a Wi-Fi that keeps devices apart, Tailscale has to be on, here and on the Mac."
         case .remoteLoginOff:
             title = "Remote Login is off on \(name)"
             detail = "Turn it on there: System Settings, General, Sharing, Remote Login."
@@ -110,7 +110,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
         switch problem {
         case .unreadable:
             title = "That isn\u{2019}t a setup code"
-            detail = "On your Mac: Aere, Settings, Your Machines, Connect an iPhone."
+            detail = "On your Mac: Aere, Settings, Your Machines, It Doesn\u{2019}t Show Up, Connect an iPhone."
         case .expired:
             title = "That code ran out"
             detail = "Each one works for 10 minutes. Make a new one on your Mac."
