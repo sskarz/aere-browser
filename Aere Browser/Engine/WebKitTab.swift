@@ -735,8 +735,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func swapWebViewIfExtensionOriginChanged(for url: URL) -> Bool {
         let needed = Self.extensionOrigin(of: url)
         guard needed != boundExtensionOrigin, let engine else { return false }
-        // Not into the view of a page that is leaving or only kept ready: the new one belongs in no window yet.
-        let superview = webView?.superview is PassthroughView ? nil : webView?.superview
+        // Not into the view of a page that is leaving or only kept ready: the new one belongs in no window yet. Nor into
+        // WebKit's full-screen window, which goes with the old page (#2432).
+        let staysOut = webView?.superview is PassthroughView || webView?.fullscreenState != .notInFullscreen
+        let superview = staysOut ? nil : webView?.superview
         let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         tearDownWebView()
         boundExtensionOrigin = needed
@@ -745,6 +747,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             newView.frame = frame
             newView.autoresizingMask = [.width, .height]
             superview.addSubview(newView)
+        } else {
+            AereAppController.shared.pageMayBeFree(self)
         }
         return true
     }

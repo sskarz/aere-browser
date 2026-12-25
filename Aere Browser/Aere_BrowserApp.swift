@@ -761,7 +761,6 @@ final class AereAppController {
         DispatchQueue.main.async { [weak self, weak tab] in
             MainActor.assumeIsolated {
                 guard let self, let tab, !tab.isClosed, !tab.isHostedInMiniplayer, let page = tab.webView,
-                      page.superview == nil || (page as? AereWebView)?.isKeptReady == true,
                       page.fullscreenState == .notInFullscreen else { return }
                 let waiting = self.browserControllers.filter { !$0.isClosingWindow && $0.isMissingPage(of: tab) }
                 let next = waiting.count > 1 ? self.orderedBrowserControllers.first { front in waiting.contains { $0 === front } }

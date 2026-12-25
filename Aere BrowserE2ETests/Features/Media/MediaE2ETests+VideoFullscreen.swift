@@ -190,7 +190,9 @@ extension MediaE2ETests {
             standIn.contentView?.addSubview(webView)
             WebKitTab.elementFullscreenOverride[env.video.id] = true
             NotificationCenter.default.post(name: WebKitTab.elementFullscreenDidChange, object: videoTab)
+            (pane as? TabPaneView)?.show(tab: env.video)  // what a refresh of the card does
             XCTAssertTrue(placeholder.superview === pane, "While its tab is shown the picture stays: WebKit needs its place")
+            XCTAssertTrue(webView.superview === standIn.contentView, "…and the page stays in fullscreen")
 
             browser.jumpToTab(id: env.page.id)
             let other = await self.waitUntil(timeout: 4) { env.pageWV.superview === pane }
@@ -205,6 +207,21 @@ extension MediaE2ETests {
             webView.removeFromSuperview()
             let returned = await self.waitUntil(timeout: 4) { webView.superview === pane }
             XCTAssertTrue(returned, "The page is in its card again")
+
+            // In fullscreen from this window, and its tab chosen in a second one meanwhile: WebKit puts the page back here,
+            // and the window it was chosen in last gets it.
+            pane.replaceSubview(webView, with: placeholder)
+            standIn.contentView?.addSubview(webView)
+            WebKitTab.elementFullscreenOverride[env.video.id] = true
+            let second = try XCTUnwrap(self.app.openBrowserWindow())
+            defer { second.window?.close() }
+            XCTAssertEqual(second.selectedItemID, env.video.id)
+            XCTAssertTrue(webView.superview === standIn.contentView, "A new window doesn't pull it out of fullscreen")
+            WebKitTab.elementFullscreenOverride[env.video.id] = false
+            pane.replaceSubview(placeholder, with: webView)
+            AereAppController.shared.pageMayBeFree(videoTab)  // WebKit's state change says so in the app
+            let taken = await self.waitUntil(timeout: 4) { webView.window === second.window }
+            XCTAssertTrue(taken, "The second window has its page")
         }
     }
 }
