@@ -170,10 +170,24 @@ public final class PhoneIcons {
 
     @concurrent private nonisolated static func guess(_ origin: String, _ read: Read, _ fetch: Fetch) async -> Answer {
         guard let page = URL(string: origin + "/") else { return .none }
-        let start = await read(page)
-        // Sent on to another site, often to sign in: its icons aren't this one's.
-        let said = start.flatMap { isSameSite($0.address, page) ? links(in: $0.html, at: $0.address) : nil } ?? []
-        return await fetch(icons(said, origin: origin))
+        let start = await read(page), isOwn = start.map { isSameSite($0.address, page) } ?? true
+        let own = await fetch(icons(isOwn ? start.map { links(in: $0.html, at: $0.address) } ?? [] : [], origin: origin))
+        guard own == .none else { return own }
+        // Behind a sign-in. Google's all lead to one page with Google's own "G", so its apps' icons are known here.
+        if let app = googleApp(page), case .icon(let png) = await fetch([app]) { return .icon(png) }
+        // Sent on within the family (app.example.com to login.example.com): its icon is the right one. Any other site's isn't.
+        if let start, !isOwn, isSameFamily(start.address, page), let its = Self.origin(start.address), case .icon(let png) = await fetch(icons(links(in: start.html, at: start.address), origin: its)) { return .icon(png) }
+        // Or that of the site it belongs to.
+        guard let host = host(of: page), let whole = family(host), whole != site(host), let home = URL(string: "https://\(whole)/"), let its = await read(home), isSameFamily(its.address, page),
+              let there = Self.origin(its.address), case .icon(let png) = await fetch(icons(links(in: its.html, at: its.address), origin: there)) else { return .none }
+        return .icon(png)
+    }
+
+    /// Where Google itself keeps the icon of an app that shows nothing without an account.
+    nonisolated static func googleApp(_ page: URL) -> URL? {
+        let names = ["calendar": "calendar_2020q4", "mail": "gmail_2020q4", "drive": "drive_2020q4", "docs": "docs_2020q4", "keep": "keep_2020q4", "meet": "meet_2020q4", "chat": "chat_2020q4", "photos": "photos", "tasks": "tasks"]
+        guard let host = host(of: page), host.hasSuffix(".google.com"), let name = names[String(host.dropLast(".google.com".count))] else { return nil }
+        return URL(string: "https://www.gstatic.com/images/branding/product/2x/\(name)_48dp.png")
     }
 
     private func arrived(_ answer: Answer, for key: Key, _ number: Int, now: Date = Date()) {
@@ -336,6 +350,23 @@ public final class PhoneIcons {
     public nonisolated static func page(scheme: String, host: String, port: Int) -> URL? {
         guard ["http", "https"].contains(scheme), !host.isEmpty else { return nil }
         return URL(string: "\(scheme)://\(host)\(port > 0 ? ":\(port)" : "")/")
+    }
+
+    /// "example.com" for app.example.com. Nil: nothing above it, or a site where strangers have theirs side by side.
+    private nonisolated static func family(_ host: String) -> String? {
+        let labels = host.split(separator: ".").map(String.init), count = URLDisplay.registrableLabelCount(labels)
+        guard labels.count >= count else { return nil }
+        let whole = labels.suffix(count).joined(separator: ".")
+        return strangers.contains(whole) ? nil : whole
+    }
+    private nonisolated static let strangers: Set<String> = [
+        "github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "herokuapp.com", "web.app", "firebaseapp.com", "appspot.com", "onrender.com", "fly.dev", "replit.app",
+        "blogspot.com", "wordpress.com", "tumblr.com", "substack.com", "notion.site", "webflow.io", "wixsite.com", "squarespace.com", "myshopify.com", "itch.io", "neocities.org", "amazonaws.com", "cloudfront.net", "ngrok.io", "ngrok.app",
+    ]
+
+    private nonisolated static func isSameFamily(_ one: URL, _ other: URL) -> Bool {
+        guard let one = host(of: one).flatMap(family), let other = host(of: other).flatMap(family) else { return false }
+        return one == other
     }
 
     private nonisolated static func isSameSite(_ one: URL, _ other: URL) -> Bool { host(of: one).map(site) == host(of: other).map(site) }

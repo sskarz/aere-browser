@@ -9,10 +9,14 @@ private actor Site {
     var asked: [String] = []
     var answer = PhoneIcons.Answer.icon(Data([1]))
     var page: (html: String, address: URL)?
+    /// Nil: every host has an icon.
+    var hosts: Set<String>?
+    func only(_ hosts: Set<String>) { self.hosts = hosts }
     init(html: String = "", at address: String? = nil) { page = address.map { (html, url($0)) } }
     func say(_ answer: PhoneIcons.Answer) { self.answer = answer }
     func icon(_ icons: [URL]) -> PhoneIcons.Answer {
         asked += icons.prefix(1).map(\.absoluteString)
+        if let hosts, !icons.contains(where: { hosts.contains($0.host() ?? "") }) { return .none }
         return answer
     }
 }
@@ -76,6 +80,32 @@ private actor Site {
         icons.want(url("https://inbox.mail.com/"), profile: me)
         #expect(await eventually { icons.icon(for: url("https://inbox.mail.com/"), profile: me) != nil })
         #expect(await site.asked == ["https://inbox.mail.com/apple-touch-icon.png"])
+    }
+
+    @Test func aSiteBehindASignInGetsItsFamilysIcon() async {
+        // Its own sign-in page has one.
+        let site = Site(html: "<link rel=icon sizes=96x96 href=/login.png>", at: "https://login.shop.com/"), icons = store(site)
+        await site.only(["login.shop.com"])
+        icons.want(url("https://app.shop.com/"), profile: me)
+        #expect(await eventually { icons.icon(for: url("https://app.shop.com/"), profile: me) != nil })
+        #expect(await site.asked == ["https://app.shop.com/apple-touch-icon.png", "https://login.shop.com/login.png"])
+        // Someone else's doesn't count, and neither does the house where strangers have theirs.
+        let other = Site(html: "<link rel=icon sizes=96x96 href=/login.png>", at: "https://sso.com/"), others = store(other)
+        await other.only(["sso.com", "github.io"])
+        others.want(url("https://app.shop.com/"), profile: me)
+        others.want(url("https://me.github.io/"), profile: me)
+        #expect(await eventually { await other.asked.count == 2 })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(others.icon(for: url("https://app.shop.com/"), profile: me) == nil && others.icon(for: url("https://me.github.io/"), profile: me) == nil)
+    }
+
+    @Test func googlesAppsHaveTheirOwnIconsWithoutAnAccount() async {
+        let site = Site(html: "<link rel=icon href=/g.png>", at: "https://accounts.google.com/signin"), icons = store(site)
+        await site.only(["www.gstatic.com"])
+        icons.want(url("https://calendar.google.com/calendar/u/0/r"), profile: me)
+        #expect(await eventually { icons.icon(for: url("https://calendar.google.com/"), profile: me) != nil })
+        #expect(await site.asked.last?.contains("/calendar_2020q4") == true)
+        #expect(PhoneIcons.googleApp(url("https://calendar.google.com.evil.com/")) == nil && PhoneIcons.googleApp(url("https://www.google.com/")) == nil)
     }
 
     @Test func theOpenPageKnowsBetterThanAGuess() async {
