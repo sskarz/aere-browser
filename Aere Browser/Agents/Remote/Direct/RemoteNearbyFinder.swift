@@ -138,7 +138,9 @@ final class RemoteNearbyFinder {
             MainActor.assumeIsolated {
                 guard let self, let made, self.browser === made else { return }
                 switch state {
-                case .ready: self.setDenied(false)
+                case .ready:
+                    self.setDenied(false)
+                    RemoteDirectCenter.shared.mayBeSaidAgain()
                 case .waiting(.dns(RemoteDialer.policyDenied)), .failed(.dns(RemoteDialer.policyDenied)): self.setDenied(true)
                 case .failed:
                     // The system's Bonjour service was restarted, say.

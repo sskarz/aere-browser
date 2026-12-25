@@ -332,7 +332,8 @@ extension AgentPaneE2ETests {
     }
 
     private func press(_ button: NSButton?, _ name: String = "") throws { try XCTUnwrap(button, name).performClick(nil) }
-    private func pressConnect(_ page: RemoteSettingsView) throws { try press(page.foundRows.first?.controls.first as? NSButton, "Connect") }
+    /// The one that didn't connect stands above the list, with a button that does the same.
+    private func pressConnect(_ page: RemoteSettingsView) throws { try press((page.foundRows.first ?? page.problemRow)?.controls.first as? NSButton, "Connect") }
     private var pairingCode: String? { if case .asks(_, let code, _) = RemotePairing.shared.state { code } else { nil } }
 
     /// Both people press Allow, this one's first or last.
@@ -627,7 +628,8 @@ extension AgentPaneE2ETests {
             XCTAssertFalse(page.problemRow?.notes.first?.stringValue.isEmpty ?? true, what)
             XCTAssertEqual(RemoteMachines.shared.list, [], what)
             XCTAssertEqual(RemoteHost.shared.devices, [], what)
-            XCTAssertEqual((page.foundRows.first?.controls.first as? NSButton)?.isEnabled, true, "\(what): it can be tried again")
+            XCTAssertEqual(page.foundRows.count, ["Try Again", "Ask Again"].contains(button) ? 0 : 1, "\(what): one row for it")
+            XCTAssertEqual(((page.foundRows.first ?? page.problemRow)?.controls.first as? NSButton)?.isEnabled, true, "\(what): it can be tried again")
         }
         for (trouble, title, button) in dialing {
             other.trouble = trouble

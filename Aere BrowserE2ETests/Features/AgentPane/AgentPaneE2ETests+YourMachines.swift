@@ -1855,6 +1855,11 @@ extension AgentPaneE2ETests {
         panes.select(coordinator)
         panes.select(failed)
         XCTAssertTrue(live(key) === failed, "it doesn't give way like an empty new chat")
+        panes.putAway(animated: false)
+        XCTAssertTrue(live(key) === failed, "nor when the pane is closed")
+        panes.open(animated: false)
+        panes.select(failed)
+        window.layoutIfNeeded()
         XCTAssertEqual(waiting(key), "Water the ferns\n\nAnd the moss")
 
         // Try again here: the same chat for the phone.
@@ -1890,11 +1895,45 @@ extension AgentPaneE2ETests {
         let asleep = try XCTUnwrap(live(trip.wireKey))
         panes.select(asleep)
         panes.view?.composer.string = "typed at the Mac"
+        _ = try asleep.attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
         rig.launcher.startErrorsByKind = [:]
         phone.ask(.send(id: "s3", project: RemoteWire.noProject, chat: trip.wireKey, text: "The early one"))
         _ = await waitUntil(timeout: 8) { live(trip.wireKey)?.phase == .ready && !said(trip.wireKey).isEmpty }
         XCTAssertEqual(said(trip.wireKey).last, "Which train?\n\nThe early one")
         XCTAssertEqual(panes.view?.composer.string, "typed at the Mac")
+        XCTAssertEqual(live(trip.wireKey)?.attachments.pending.count, 1, "nor does a file in this Mac's box go with it")
+        XCTAssertEqual(live(trip.wireKey)?.entries.flatMap(\.attachments).count, 0)
+
+        // Opened on the phone to be read, and written in while its agent starts.
+        rig.launcher.historyByKind[.claude]?.append(AgentChatSessionSummary(id: "old-map", title: "", cwd: nil, updatedAt: nil))
+        var map = trip
+        map.sessionID = "old-map"
+        map.title = "A map of the garden"
+        AgentPaneRecentChats.record(map)
+        rig.launcher.holdsStart = true
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        phone.ask(.watch(chat: map.wireKey, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { live(map.wireKey)?.phase == .starting }
+        phone.ask(.send(id: "s4", project: RemoteWire.noProject, chat: map.wireKey, text: "Where is the pond?"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "s4") != nil }
+        XCTAssertEqual(phone.answer(to: "s4"), .some(nil))
+        rig.launcher.holdsStart = false
+        rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 8) { waiting(map.wireKey) == "Where is the pond?" }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(waiting(map.wireKey), "Where is the pond?", "it isn't closed as one that was only read")
+
+        // Its earlier session can't be loaded: the message goes in a new one, and no two chats have the same key.
+        rig.launcher.startErrorsByKind = [:]
+        rig.launcher.loadsFailAfterReplay = true
+        phone.ask(.send(id: "s5", project: RemoteWire.noProject, chat: map.wireKey, text: "Where is the pond?"))
+        func holdsIt(_ chat: AgentPaneChat) -> Bool { chat.phase == .ready && chat.entries.contains { if case .user("Where is the pond?", _) = $0.kind { true } else { false } } }
+        _ = await waitUntil(timeout: 8) { panes.chats.contains(where: holdsIt) }
+        XCTAssertEqual(panes.chats.filter(holdsIt).count, 1)
+        _ = await waitUntil(timeout: 5) { phone.projects.last?.chats?.contains { chat in panes.chats.contains { $0.projectKey == chat.id && holdsIt($0) } } == true }
+        let shown = phone.projects.last?.chats?.map(\.id) ?? []
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertEqual(Set(shown).count, shown.count)
     }
 
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
