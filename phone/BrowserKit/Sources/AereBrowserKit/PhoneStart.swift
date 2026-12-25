@@ -33,6 +33,8 @@ public nonisolated struct PhoneStart: Equatable, Sendable {
     }
 
     public var paint = Paint.coral
+    /// What somebody gets who picks nothing: that alone doesn't make the Space theirs (`isUntouched`).
+    static let plain = Paint.coral.color.encoded
     /// In the order they were picked.
     public private(set) var sites: [Site] = []
 

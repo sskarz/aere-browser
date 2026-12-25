@@ -25,9 +25,9 @@ struct TheBar: View {
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
             if kind == .address || kind == .name { AddressFace(isThin: layout.strip != nil, isName: kind == .name).frame(width: frame.width, height: frame.height).transition(face) }
-            if kind == .tabs { SpacesRow(width: frame.width).frame(width: frame.width, height: frame.height).transition(face) }
-            if kind == .menu { MenuFace().frame(width: frame.width).transition(face) }
-            if kind == .search { SearchFace(most: frame.maxY - max(12, layout.safe.top + 6)).frame(width: frame.width).transition(face) }
+            if kind == .tabs { SpacesRow(width: frame.width, hasPlus: layout.strip == nil).frame(width: frame.width, height: frame.height).transition(face) }
+            if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).transition(face) }
+            if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).transition(face) }
         }
         .frame(width: frame.width, height: frame.height, alignment: .bottom)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
@@ -55,6 +55,8 @@ private struct AddressFace: View {
     let isName: Bool
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+    @ScaledMetric(relativeTo: .callout) private var small = 14.0
 
     var body: some View {
         let page = model.page, isLoading = page?.isLoading == true && page?.problem == nil, hasButtons = !isThin && !isName
@@ -62,7 +64,7 @@ private struct AddressFace: View {
             Button { model.pressTabs() } label: { TabsMark(url: page?.url, isLoading: isLoading, side: 27).frame(width: 52, height: 52) }
                 .buttonStyle(.press).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
             Button { if let page, isName { page.stopReading() } else { model.search() } } label: {
-                PageAddress(url: page?.url).font(.system(size: isName ? 14 : 16, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, hasButtons ? 0 : 14)
+                PageAddress(url: page?.url).font(.system(size: isName ? small : size, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, hasButtons ? 0 : 14)
             }
             .buttonStyle(.pressRow)
             .accessibilityHint(isName ? "Shows the bar" : "Search or enter an address")
@@ -72,16 +74,16 @@ private struct AddressFace: View {
         .overlay(alignment: .bottom) {
             // The ink runs as far as the page has come.
             GeometryReader { space in
-                InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14)
+                // (Only while it loads: it is drawn anew with every frame.)
+                if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
             }
             .frame(height: 9)
-            .opacity(isLoading ? 1 : 0)
             .animation(.easeOut(duration: 0.25), value: isLoading)
             .animation(.easeOut(duration: 0.3), value: page?.progress)
             .allowsHitTesting(false)
         }
         // Read down, the bar is as wide as this.
-        .background { PageAddress(url: page?.url).font(.system(size: 14, weight: .heavy, design: .rounded)).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stage.nameWidth = $0 }.accessibilityHidden(true) }
+        .background { PageAddress(url: page?.url).font(.system(size: small, weight: .heavy, design: .rounded)).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stage.nameWidth = $0 }.accessibilityHidden(true) }
         .id(page?.id)
         .transition(.opacity)
     }
@@ -134,6 +136,8 @@ struct TabsMark: View {
 /// Every Space is a tile in its own color. Only the one the person is in spells its name.
 struct SpacesRow: View {
     let width: CGFloat
+    /// Not where iOS's strip has one already.
+    let hasPlus: Bool
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -145,11 +149,12 @@ struct SpacesRow: View {
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
                 .accessibilityLabel("Settings and more")
-            Switcher(width: max(40, width - 100))
-            Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab")
+            Switcher(width: max(40, width - (hasPlus ? 100 : 54)))
+            if hasPlus { Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab") }
         }
         .padding(.horizontal, 4)
         .foregroundStyle(Color.ink)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
@@ -187,6 +192,7 @@ private struct SpaceTile: View {
     let most: CGFloat
     let go: () -> Void
     @State private var name: CGFloat = 40
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
     @Environment(\.phoneScheme) private var phone
 
     var body: some View {
@@ -194,7 +200,7 @@ private struct SpaceTile: View {
         Button(action: go) {
             HStack(spacing: 0) {
                 SpaceMark(space: space).frame(width: 42, height: 40)
-                Text(space.name).font(.system(size: 16, weight: .heavy, design: .rounded)).lineLimit(1).frame(maxWidth: written, alignment: .leading)
+                Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).frame(maxWidth: written, alignment: .leading)
                     .frame(width: amount * (written + 14), alignment: .leading).clipped().opacity(amount * 2 - 1)
             }
             .foregroundStyle(Color.ink)
@@ -205,7 +211,7 @@ private struct SpaceTile: View {
             .overlay { InkOutline(corner: 13).opacity(amount) }
         }
         .buttonStyle(.press)
-        .background { Text(space.name).font(.system(size: 16, weight: .heavy, design: .rounded)).lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { name = $0 } }
+        .background { Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { name = $0 } }
         .id(space.id)
         .accessibilityLabel(space.name)
         .accessibilityAddTraits(amount > 0.5 ? .isSelected : [])
@@ -294,10 +300,16 @@ struct StripButtons: View {
 // MARK: - The menu
 
 private struct MenuFace: View {
+    /// As high as it may be: with the largest letters it scrolls.
+    let most: CGFloat
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
 
     var body: some View {
+        ScrollView { rows }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).frame(height: max(0, min(stage.menuHeight, most)))
+    }
+
+    private var rows: some View {
         VStack(spacing: 0) {
             if let page = model.page {
                 HStack(spacing: 0) {
@@ -305,7 +317,7 @@ private struct MenuFace: View {
                     if page.canGoForward { Button { act { page.web.goForward() } } label: { PenMark(.forward).frame(width: 52, height: 50) }.buttonStyle(.press).accessibilityLabel("Forward") }
                 }
                 row("Reload", .reload) { page.reload() }
-                if page.url != nil, page.problem == nil { row("Find in Page", .find) { page.find() } }
+                if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
                 Menu {
@@ -328,7 +340,7 @@ private struct MenuFace: View {
     private func line(_ name: String, _ icon: PenIcon) -> some View {
         HStack(spacing: 13) {
             PenMark(icon)
-            Text(name).fontWeight(.bold).lineLimit(1)
+            Text(name).fontWeight(.bold).lineLimit(2)
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)

@@ -40,4 +40,4 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 
 ## First runs
 
-See [their own page](iphone-first-run.md). A tangle becomes the app's mark, and a small drawn Mac shows what to press there (`MacFilm`: no video file, all of it is worked out from the time, so it stays sharp and follows the page). Afterwards `Coach` has the person try a few moves in the real app: one line, a finger that shows how, a tick.
+See [their own page](iphone-first-run.md). A tangle becomes the app's mark, and a small drawn Mac shows what to press there (`MacFilm`: no video file, all of it is worked out from the time, so it stays sharp and follows the page). Afterwards `Coach` has the person try a few moves in the real app: one line, a finger that shows how, a tick. What nobody tries goes by itself after 45 seconds.

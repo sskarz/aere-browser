@@ -207,7 +207,14 @@ struct TroubleView: View {
 
 /// On the screen: for what grows out of them, and for the finger that shows them.
 @Observable
-final class Places { var frames: [String: CGRect] = [:] }
+final class Places {
+    private(set) var frames: [String: CGRect] = [:]
+    /// Which view said so last: a card that goes doesn't take the place of the one that came for it.
+    @ObservationIgnored private var owners: [String: UUID] = [:]
+
+    func note(_ id: String, _ frame: CGRect, by owner: UUID) { (frames[id], owners[id]) = (frame, owner) }
+    func forget(_ id: String, by owner: UUID) { if owners[id] == owner { (frames[id], owners[id]) = (nil, nil) } }
+}
 
 extension View {
     func place(_ id: String) -> some View { modifier(Placed(id: id)) }
@@ -218,9 +225,19 @@ extension View {
 private struct Placed: ViewModifier {
     let id: String
     @Environment(AppModel.self) private var app
+    @State private var owner = UUID()
+    @State private var last = Last()
+    /// Not observed: it changes with every frame of a scroll.
+    private final class Last { var frame: CGRect? }
+
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { app.places.frames[id] = $0 }
-            .onDisappear { app.places.frames[id] = nil }
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            last.frame = $0
+            app.places.note(id, $0, by: owner)
+        }
+        // Back from another page it is where it was, and nothing says so again.
+        .onAppear { if let frame = last.frame { app.places.note(id, frame, by: owner) } }
+        .onDisappear { app.places.forget(id, by: owner) }
     }
 }
 

@@ -21,12 +21,15 @@ final class Coach {
     private(set) var move: Move?
     /// It was done: the tick is drawn, then the next one comes.
     private(set) var isDone = false
+    /// Also between two moves.
+    private(set) var isRunning = false
     @ObservationIgnored private var next: [Move] = []
     @ObservationIgnored private var turning: Task<Void, Never>?
 
     func run(_ moves: [Move], after seconds: Double = 0.6) {
         stop()
         next = moves
+        isRunning = !moves.isEmpty
         turning = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { self?.turn() }
@@ -36,6 +39,13 @@ final class Coach {
     private func turn() {
         isDone = false
         move = next.isEmpty ? nil : next.removeFirst()
+        isRunning = move != nil
+        guard isRunning else { return }
+        // Nobody has to do it. What was left alone goes by itself.
+        turning = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            if !Task.isCancelled { self?.stop() }
+        }
     }
 
     func did(_ id: String) {
@@ -43,6 +53,7 @@ final class Coach {
         next.removeAll { $0.id == id }
         guard move?.id == id, !isDone else { return }
         isDone = true
+        turning?.cancel()
         turning = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
@@ -55,6 +66,7 @@ final class Coach {
     func stop() {
         turning?.cancel()
         next = []
+        isRunning = false
         move = nil
         isDone = false
     }

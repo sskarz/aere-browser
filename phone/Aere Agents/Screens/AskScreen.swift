@@ -115,10 +115,11 @@ struct AskScreen: View {
     }
 
     private func allow(_ option: RemoteAsk.Option) {
+        let asked = shown?.id
         Task {
             switch await Owner.confirm("Allow this on \(link.name)") {
             // While the phone looked at the person's face the agent may have moved on.
-            case .yes: if !isOver { answer(option.id, nil, as: option.id) }
+            case .yes: if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) }
             case .no: break
             // (Nothing real happens on the pretend Mac.)
             case .noPasscode where app.demo != nil: answer(option.id, nil, as: option.id)
@@ -152,11 +153,18 @@ struct AskScreen: View {
                 return
             }
             if let current, follows(current) { return show(current) }
+            // Only looked at another one: nothing was answered.
+            guard isGiven else {
+                app.deck.release(chat)
+                return phase = .asking
+            }
             phase = .done(button)
             app.coach.did("allow")
             app.coach.did("answer")
             // The tick is drawn, then it goes back into its card, which is ticked too.
             try? await Task.sleep(for: .milliseconds(620))
+            // (The form's next question can come late: that one stays.)
+            guard shown?.id == asked, phase == .done(button) else { return }
             app.deck.tick(chat, for: 1.2)
             close()
         }
@@ -199,6 +207,7 @@ private struct PermissionView: View {
     let deny: (RemoteAsk.Option) -> Void
     /// The end of what it wants was on screen once: only then it can be allowed.
     @State private var isRead = false
+    @State private var isAtEnd = false
     @State private var seen = Seen()
     /// Where the next press of "Show More" goes: how far down the page.
     @State private var next: CGFloat = 0
@@ -241,7 +250,9 @@ private struct PermissionView: View {
                         }
                     }
                 }
-                Color.clear.frame(height: 1).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { if $0 { isRead = true } }
+                Color.clear.frame(height: 1).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { isAtEnd = $0 }
+                    // While the card still grows nobody has read anything.
+                    .onChange(of: isAtEnd && fits.isAtRest, initial: true) { if isAtEnd, fits.isAtRest { isRead = true } }
                 if ask.allow.isEmpty, !ask.isCut { Text("This can only be allowed on the Mac.").font(.subheadline.bold()).foregroundStyle(Color.signal) }
                 if ask.isCut {
                     Label("This is only the start of it. Read the rest and allow it on the Mac.", systemImage: "scissors").font(.subheadline.bold()).foregroundStyle(Color.signal)
@@ -266,11 +277,11 @@ private struct PermissionView: View {
     }
 
     @ViewBuilder private func buttons(showMore: @escaping () -> Void) -> some View {
-        if !ask.allow.isEmpty, !isRead, !size.isAccessibilitySize {
+        if !ask.allow.isEmpty, !isRead, !isAtEnd, !size.isAccessibilitySize {
             Button("Show More", action: showMore).buttonStyle(.inkPrimary)
         } else {
             ForEach(ask.allow, id: \.id) { option in
-                Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).place("allow")
+                Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(!isRead).place("allow")
             }
         }
         if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }

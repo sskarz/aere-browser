@@ -43,7 +43,7 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(how.map { "\(from), \($0.lowercased())" } ?? from).font(.small).soft()
                 BlocksView(text: text)
-                if let thread { Button("Open Thread") { app.path.append(.chat(mac: link.id, project: project, thread)) }.buttonStyle(.inkSmall).opens(.chat(mac: link.id, project: project, thread)) }
+                if let thread { Button("Open Thread") { app.path.append(.chat(mac: link.id, project: project, thread)) }.buttonStyle(.inkSmall) }
             }
             .padding(15)
             .paperCard()
@@ -75,7 +75,7 @@ struct CardView: View {
 
     /// How that thread is now, not when it was started.
     @ViewBuilder private func state(of thread: UUID) -> some View {
-        switch link.thread(thread)?.group {
+        switch link.isFresh ? link.thread(thread)?.group : nil {
         case "working": InkLine().frame(width: 44, height: 14)
         case "needsYou": NeedDot()
         case "review": PenMark(.check, side: 18).foregroundStyle(Color.good)

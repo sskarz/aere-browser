@@ -16,15 +16,18 @@ struct SpaceLists: View {
     let clip: CGFloat
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
+    @Environment(\.phoneScheme) private var phone
 
     var body: some View {
         let current = model.sidebar.current
         ZStack(alignment: .topLeading) {
             ForEach(Array(model.sidebar.spaces.enumerated()), id: \.element.id) { index, space in
                 if stage.drawn.contains(index) {
-                    SpaceList(space: space, isCurrent: space.id == current)
+                    SpaceList(space: space)
                         .frame(width: width, height: clip, alignment: .top)
                         .modifier(SpaceInk(look: space.look))
+                        // (As the phone is, not as the Space beside it.)
+                        .environment(\.colorScheme, phone)
                         .offset(x: (Double(index) - stage.across) * width)
                         .accessibilityHidden(space.id != current)
                         .transition(.identity)
@@ -39,7 +42,6 @@ struct SpaceLists: View {
 /// One Space: what stays, then Today. What is on screen lies on a card that glides from row to row.
 private struct SpaceList: View {
     let space: PhoneSpace
-    let isCurrent: Bool
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -70,9 +72,13 @@ private struct SpaceList: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             // Where the person is, in a long list.
-            .onChange(of: stage.rises) { if isCurrent, let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
+            .onAppear { reveal(in: reader) }
+            .onChange(of: stage.rises) { reveal(in: reader) }
+            .onChange(of: model.isBesideTabs) { reveal(in: reader) }
         }
     }
+
+    private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
 
     /// What moves a row when it changes.
     private struct Rows: Equatable {
@@ -184,7 +190,7 @@ private struct SyncNote: View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
             line(trouble.words.title, "Sync Settings", .settings)
-        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 {
+        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac {
             line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join)
         }
     }

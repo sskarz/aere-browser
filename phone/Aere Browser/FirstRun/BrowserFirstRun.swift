@@ -133,6 +133,7 @@ private struct SpacesPage: View {
     let done: () -> Void
     /// It stays while the color grows out of its small phone.
     @State private var wasOwn = false
+    @Environment(BrowserModel.self) private var model
     @Environment(\.scenePhase) private var phase
 
     private var isOwn: Bool { run.page == .own || (run.page == .done && wasOwn) }
@@ -141,7 +142,13 @@ private struct SpacesPage: View {
         FirstRunPage(content: run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, hidesDrawing: isOwn, belowStays: !isOwn, press: run.press, pressOther: run.pressOther) { below } instead: { SmallPhone(start: run.start) }
             .onChange(of: phase, initial: true) { _, phase in if phase == .active { run.active() } }
             .onChange(of: run.page, initial: true) { _, page in if page != .done { wasOwn = page == .own } }
-            .onChange(of: run.page) { _, page in if page == .done { done() } }
+            .onChange(of: run.page) { _, page in
+                if page == .done { done() }
+                // Kept now: the app may be gone before the last page is.
+                guard page == .own else { return }
+                if run.isDeclined { model.declineSpaces() }
+                if run.spaces == .nothing { model.hasNoMac = true }
+            }
     }
 
     /// What only this phone has goes to the Macs as well, or makes room.

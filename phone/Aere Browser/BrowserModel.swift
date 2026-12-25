@@ -97,7 +97,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", noMacKey = "browser.hasNoMac"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -193,6 +193,9 @@ final class BrowserModel {
 
     /// They were on the first run's page, and the person went on without them. Settings still has them.
     func declineSpaces() { UserDefaults.standard.set(true, forKey: Self.askedKey) }
+
+    /// "I Don't Use a Mac": then nothing on screen speaks of one. Settings does, and Spaces that turn up are still offered once.
+    var hasNoMac = UserDefaults.standard.bool(forKey: BrowserModel.noMacKey) { didSet { UserDefaults.standard.set(hasNoMac, forKey: Self.noMacKey) } }
 
     /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {

@@ -249,6 +249,8 @@ private struct NeedCard: View {
         .disabled(isTicked || picked != nil)
         .watching(need.id, on: link)
         .onChange(of: newest, initial: true) { _, new in if let new, picked == nil, !isTicked { ask = new } }
+        // The Mac may still have it when the tick is gone: then it can be answered again.
+        .onChange(of: isTicked) { if !isTicked { picked = nil } }
         .animation(.fade, value: ask?.id)
         .task(id: ask?.id) {
             isReady = false
@@ -268,38 +270,43 @@ private struct NeedCard: View {
                 }
             }
         } else {
-            Text(verbatim: ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line)).font(.headline).lineLimit(textSize.isAccessibilitySize ? 6 : 4)
+            // What can be answered here is here to its last word.
+            Text(verbatim: ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line)).font(.headline).lineLimit(!choices.isEmpty ? nil : textSize.isAccessibilitySize ? 6 : 4).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     @ViewBuilder private var answers: some View {
-        if choices.isEmpty {
+        if choices.isEmpty || ask == nil {
             Button(!need.isQuestion ? "Open" : ask != nil && ask?.question == nil ? "Look at It" : "Answer") { app.open(need) }.buttonStyle(AnswerButton(isPicked: true)).place("look \(need.id)")
-        } else {
+        } else if let ask {
             let isTall = textSize.isAccessibilitySize || choices.count > 2 || choices.contains { $0.choice.shownLabel.count > 18 }
             let layout = isTall ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
             layout {
                 ForEach(choices, id: \.id) { one in
-                    Button { answer(one.id) } label: {
+                    let detail = [one.choice.isRecommended ? "Recommended" : nil, one.choice.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
+                    Button { answer(one.id, to: ask) } label: {
                         HStack(spacing: 9) {
                             VStack(spacing: 1) {
                                 Text(verbatim: one.choice.shownLabel)
-                                if let detail = one.choice.detail, !detail.isEmpty { Text(verbatim: detail).font(.caption.bold()).opacity(0.68).lineLimit(2) }
+                                if !detail.isEmpty { Text(verbatim: detail).font(.caption.bold()).opacity(0.68) }
                             }
                             if picked == one.id, !isTicked { LoopMark(side: 16, color: .card) }
                         }
                     }
                     .buttonStyle(AnswerButton(isPicked: picked == one.id))
+                    // A finger that is down on one question never lands on the next one.
+                    .id("\(ask.id) \(one.id)")
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             .place("answers \(need.id)")
-            .allowsHitTesting(isReady && link.isOn)
+            .disabled(!isReady)
         }
     }
 
-    private func answer(_ option: String) {
-        guard picked == nil, let ask else { return }
+    /// `ask`: the one that was on the card when it was pressed.
+    private func answer(_ option: String, to ask: RemoteAsk) {
+        guard picked == nil, isReady, self.ask?.id == ask.id, newest?.id == ask.id else { return }
         picked = option
         problem = nil
         app.deck.hold(need.id)

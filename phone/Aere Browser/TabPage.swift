@@ -462,11 +462,11 @@ final class TabPage: NSObject {
     private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
-        guard mayAsk, !isAboutToAsk else { return nil }
+        guard mayAsk || model?.screen == .menu && model?.page === self && question == nil && !isSilenced, !isAboutToAsk else { return nil }
         // A menu is open, or the box before this one is still leaving: another one wouldn't come up, or with the old one's words.
         isAboutToAsk = true
         let commit = commits
-        for _ in 0..<50 where BrowserModel.isPresenting && commit == commits { try? await Task.sleep(for: .milliseconds(200)) }
+        for _ in 0..<50 where (BrowserModel.isPresenting || model?.screen == .menu) && commit == commits { try? await Task.sleep(for: .milliseconds(200)) }
         isAboutToAsk = false
         guard mayAsk, commit == commits, !BrowserModel.isPresenting else { return nil }
         asked += 1

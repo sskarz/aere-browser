@@ -78,6 +78,9 @@ final class AppModel {
     private static let messageKey = "newMessage", lastKey = "newMessage.lastProject"
 
     var shown: PhoneMacs { demo ?? macs }
+    var hasProjects: Bool { shown.links.contains { !$0.projects.isEmpty } }
+    /// Its card is over what it is about: the first page, or a question that is open. That one starts below it.
+    var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
     @ObservationIgnored private var leaving: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid

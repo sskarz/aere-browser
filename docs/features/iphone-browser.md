@@ -54,7 +54,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
 - **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
 - **The strip.** Closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery in a strip beside the page (docs/features/iphone-app.md, "iPhone Duo"), as in Safari. The page ends there and its ground, not its header's color, goes on
-  behind them (`StripPaper`). The tabs and the search rise beside the strip, not under it.
+  behind them (`SpaceGround`, the Space's color). The tabs and the search rise beside the strip, not under it.
 - **The corner.** Open and upright, an iPhone Duo has its clock and battery in one corner, so a page starts at the very top of the screen, and what its header has in that corner
   moves beside it (`PhoneCornerScript`: the header gets a padding on that side, so its color goes on to the edge; what is placed by its distance to the edge is
   shifted, and what stands beside it goes just as far). Only the rows beside the clock make room, and only things to read or press move, not pictures. Pages it

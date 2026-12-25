@@ -182,6 +182,8 @@ private struct WriteBox: View {
         }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { isWriting = false }
+        // A question opened over this page.
+        .onChange(of: app.asking) { if app.asking != nil { isWriting = false } }
     }
 }
 

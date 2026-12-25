@@ -43,7 +43,7 @@ struct AskStage: View {
             }
             .animation(isCalm ? .fade : Feel.far.animation, value: whole)
         }
-        .onAppear { withAnimation(isCalm ? .fade : Feel.far.animation) { isOpen = true } }
+        .onAppear { withAnimation(isCalm ? .fade : Feel.far.animation, completionCriteria: .logicallyComplete) { isOpen = true } completion: { fits.isAtRest = true } }
         .onDisappear { app.deck.release(asking.chat) }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -76,8 +76,10 @@ struct AskStage: View {
 
     /// As high as what is in it, and no higher than the screen. On an iPhone it is where the thumb is, on an iPhone Duo in the middle.
     private func whole(_ space: GeometryProxy) -> CGRect {
-        let room = space.size, isLow = strip == nil && room.width < 500, width = min(room.width - 24, 460), height = min(room.height - 16, max(230, fits.height))
-        return CGRect(x: (room.width - width) / 2, y: isLow ? room.height - height - 4 : (room.height - height) / 2, width: width, height: height)
+        // Half open like a book: on one half, and nothing in the bend.
+        let left = space.upright?.maxX ?? 0, top: CGFloat = app.coach.isRunning && app.showsCoach ? 68 : 0, room = CGSize(width: space.size.width - left, height: space.size.height - top)
+        let isLow = strip == nil && space.size.width < 500, width = min(room.width - 24, 460), height = min(room.height - 16, max(230, fits.height))
+        return CGRect(x: left + (room.width - width) / 2, y: top + (isLow ? room.height - height - 4 : (room.height - height) / 2), width: width, height: height)
     }
 }
 
@@ -89,5 +91,7 @@ final class AskFits {
     var content: CGFloat = 2000
     var buttons: CGFloat = 0
     var notice: CGFloat = 0
+    /// It has grown out of its card.
+    var isAtRest = false
     var height: CGFloat { Self.head + content + buttons + notice }
 }

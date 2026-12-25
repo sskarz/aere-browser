@@ -286,4 +286,14 @@ final class SpacesRunTests: XCTestCase {
         XCTAssertTrue(sidebar.today(in: sidebar.current).isEmpty)
         XCTAssertEqual(Set(PhoneStart.Paint.allCases.map { $0.look.dot(dark: false) }).count, PhoneStart.Paint.allCases.count)
     }
+
+    /// Only who picked something has a Space of their own, which goes to the Macs too.
+    @MainActor func testNothingPickedIsNothingOfTheirOwn() {
+        var plain = PhoneSidebar(), green = PhoneSidebar(), start = PhoneStart()
+        plain.begin(with: start)
+        XCTAssertTrue(plain.isUntouched(plain.space))
+        start.paint = .green
+        green.begin(with: start)
+        XCTAssertFalse(green.isUntouched(green.space))
+    }
 }

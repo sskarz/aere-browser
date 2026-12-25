@@ -60,7 +60,12 @@ final class AgentsFirstRun {
         guard let run, let end = run.end else { return }
         self.run = nil
         switch end {
-        case .connected: app.teach(hasQuestions: false)
+        case .connected:
+            Task {
+                // The Mac says what it has a moment later. With no project there is nobody to tell anything.
+                for _ in 0..<30 where !app.hasProjects { try? await Task.sleep(for: .milliseconds(100)) }
+                if app.hasProjects, app.demo == nil { app.teach(hasQuestions: false) }
+            }
         case .lookAround:
             app.lookAround()
             app.teach(hasQuestions: true)

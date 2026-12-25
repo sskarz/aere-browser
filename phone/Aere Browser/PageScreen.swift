@@ -52,6 +52,7 @@ private struct PageRoom {
 /// Nothing is open: what the pen does until somewhere is gone to.
 private struct StartPage: View {
     let top: CGFloat
+    @Environment(BrowserModel.self) private var model
     @State private var drawn = 0.0
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -62,7 +63,9 @@ private struct StartPage: View {
             Text("Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, 24)
-        .padding(.top, top + 26)
+        // Under the card that shows a move.
+        .padding(.top, top + 26 + (model.coach.move == nil ? 0 : 58))
+        .animation(Feel.panel.moving(isCalm), value: model.coach.move == nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { DottedPaper() }
         .onAppear { withAnimation(isCalm ? nil : .easeInOut(duration: 1.1)) { drawn = 1 } }
