@@ -656,6 +656,11 @@ extension View {
     func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil) -> some View { modifier(WithSetupCard(setup: setup, link: link, chat: chat)) }
 }
 
+extension EnvironmentValues {
+    /// What the clock takes at the top.
+    @Entry var clockRoom: CGFloat = 62
+}
+
 private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
@@ -664,6 +669,7 @@ private struct WithSetupCard: ViewModifier {
     @State private var top: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
+    @Environment(\.clockRoom) private var clock
 
     func body(content: Content) -> some View {
         content
@@ -672,7 +678,7 @@ private struct WithSetupCard: ViewModifier {
                 ZStack {
                     if let asks = setup {
                         // Below the clock and the buttons at the top, where they are not in the strip at the side.
-                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? 112 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? clock + 52 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }

@@ -96,6 +96,7 @@ struct Shell: View {
             // `homeRoom` is only known after the first moment.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
             .environment(\.isOverKeyboard, space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line)
+            .environment(\.clockRoom, space.safeAreaInsets.top)
             .environment(\.keyboardHeight, max(0, space.safeAreaInsets.bottom - homeRoom))
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
             .animation(Feel.page.moving(isCalm), value: app.isSideOut)
@@ -312,7 +313,8 @@ private struct ShellMarks: View {
                 if let strip { inStrip(strip, space).offset(x: shift) } else {
                     HStack(spacing: 0) {
                         Pill(acts: app.lead.map { [$0] } ?? [])
-                        Spacer(minLength: 0)
+                        // A press beside a card closes it, here too: iOS's own bar would keep it.
+                        Color.clear.frame(height: 52).contentShape(.rect).onTapGesture { app.setup = nil }.allowsHitTesting(app.setup != nil).accessibilityHidden(true)
                         Pill(acts: app.acts, isTrailing: true)
                     }
                     .modifier(InRow())
