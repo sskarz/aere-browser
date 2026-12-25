@@ -616,8 +616,8 @@ private struct PageCard: View {
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
                 .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
                 // Beside the tabs or without them, the page has its new width at once, and is drawn as wide as the card is by then: with a new width
-                // for every frame WebKit would still be at it when the card has long stopped. The same when the phone is folded and the tabs go.
-                .transaction(value: whole.width) { if isShown { $0.animation = nil } }
+                // for every frame WebKit would still be at it when the card has long stopped. The same when an iPhone Duo is folded and the tabs go.
+                .transaction(value: whole.width) { if isWeb || isShown && model.isDuo { $0.animation = nil } }
                 .modifier(AsWideAs(isOn: isWeb, card: whole.width, whole: whole.width))
                 .scaleEffect(scale, anchor: .topLeading)
                 // Lifted, what was behind the clock is out of the card. (Beside a Duo's camera is the page's header.)

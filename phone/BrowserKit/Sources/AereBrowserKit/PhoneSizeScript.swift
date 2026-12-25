@@ -12,8 +12,8 @@
 import Foundation
 
 public enum PhoneSizeScript {
-    /// The app calls `aereSize.watch(sides)` when the page got another size; `sides` is what it keeps clear at the left and right, in points.
-    /// `aereSize.settle()` says at once what is left to say, for who knows that this is the size and is about to show the page.
+    /// The app calls `aereSize.watch()` when the page got another size, and `aereSize.settle()` when it knows that this is the size and is about to
+    /// show the page: what is left to say is said at once then.
     public static let source = #"""
     (() => {
       if (typeof window.aereSize?.watch === "function") return;
@@ -21,16 +21,24 @@ public enum PhoneSizeScript {
       const patience = 1500;
       /** So long without another width, and it is the one that stays. (Near the end of a fold the same one comes for two or three frames.) */
       const calm = 100;
-      let told = null, last = null, still = 0, until = 0, frame = 0, timer = 0, isOurs = false, isOwed = false, isPinched = false, left = 0, sides = 0, width = 0, movedAt = -Infinity;
+      /** `told`: the size the page knows. `isOwed`: a `resize` was kept from it. */
+      let told = null, isOwed = false, isOurs = false, last = null, still = 0, until = 0, frame = 0, timer = 0, left = 0;
+      let width = outerWidth, movedAt = -Infinity, pinchedUntil = 0;
 
-      const now = () => [innerWidth, innerHeight, document.documentElement?.clientWidth ?? 0, document.documentElement?.clientHeight ?? 0];
-      const isSame = (a, b) => a !== null && b !== null && a.every((each, index) => Math.abs(each - b[index]) < 1);
-      /** What is seen of a page, times how far it is zoomed in, is as wide as its view. Then its numbers belong together. */
+      const root = () => document.documentElement;
+      // (In an old page without a doctype the root is as high as all of the page, and the body as the screen.)
+      const now = () => ({ inner: [innerWidth, innerHeight], client: [root()?.clientWidth ?? 0, (document.compatMode === "BackCompat" ? document.body : root())?.clientHeight ?? 0] });
+      const isSame = (a, b) => a.every((each, index) => Math.abs(each - b[index]) < 1);
+      function isNews() {
+        if (told === null) return isOwed;
+        const size = now();
+        // (Something in the page is wider than it, and WebKit shows all of it: that is the page's own doing. Told, it could grow each time.)
+        return !isSame(size.client, told.client) || (size.inner[0] <= size.client[0] + 1 && !isSame(size.inner, told.inner));
+      }
+      /** What is seen of a page, times how far it is zoomed in, is as wide as its view, or a little less where a camera is at its side. Then its numbers belong together. */
       function isTrue() {
-        const view = window.visualViewport;
-        if (!view || !outerWidth) return true;
-        const seen = view.width * view.scale;
-        return [outerWidth, outerWidth - sides].some(width => Math.abs(seen - width) < 3);
+        const view = window.visualViewport, seen = view ? view.width * view.scale : outerWidth;
+        return !outerWidth || (seen < outerWidth + 3 && seen > outerWidth - 130);
       }
       function isCalm() {
         if (outerWidth !== width) {
@@ -39,49 +47,53 @@ public enum PhoneSizeScript {
         }
         return performance.now() - movedAt >= calm;
       }
-      /** A page made for phones has no zoom that could be the one before: it hears everything at once. */
+      /** A page made for phones has no zoom that could be the one before. */
       const isForPhones = () => Math.abs((window.visualViewport?.scale ?? 1) - 1) < 0.01;
+      const isPinched = () => performance.now() < pinchedUntil;
 
       function say() {
         isOwed = false;
         isOurs = true;
         try { window.dispatchEvent(new Event("resize")); } finally { isOurs = false; }
+        told = now();
       }
       function settle() {
         if (!isTrue()) return;
-        const isNews = told !== null && !isSame(now(), told);
-        if (!isNews) isOwed = false;
-        // (A page that answers by changing its own size could go on forever.)
-        if (!isNews || left <= 0 && !isOwed) return;
-        left -= 1;
-        say();
+        if (!isNews()) isOwed = false; else if (isOwed || left > 0) {
+          // (A page that answers by changing its own size could go on forever.)
+          left -= 1;
+          say();
+        }
       }
       function step() {
         frame = 0;
         const size = now();
-        still = isSame(size, last) ? still + 1 : 0;
+        still = last && isSame(size.inner, last.inner) && isSame(size.client, last.client) ? still + 1 : 0;
         last = size;
-        if (isCalm() && still >= 1 && !isPinched) settle();
+        if (isCalm() && still >= 1 && !isPinched()) settle();
         if (performance.now() < until) frame = requestAnimationFrame(step);
       }
-      function watch(given) {
-        if (typeof given === "number") sides = given;
-        until = performance.now() + patience;
+      function look(time) {
+        until = Math.max(until, performance.now() + time);
+        if (!frame) frame = requestAnimationFrame(step);
+      }
+      function watch() {
         left = 3;
         still = 0;
-        if (!frame) frame = requestAnimationFrame(step);
+        look(patience);
         clearTimeout(timer);
-        // What was kept from the page comes in any case.
-        timer = setTimeout(() => { if (isOwed && !isSame(now(), told)) say(); }, patience + 100);
+        // Whatever the numbers say by then, what was kept from the page comes.
+        timer = setTimeout(() => { if (isOwed && isNews()) say(); }, patience + calm);
       }
 
       window.aereSize = { watch, settle };
-      // First of all listeners, the page's and Aere's own: what they read right after this is `told`.
+      // First of all listeners, the page's and Aere's own.
       addEventListener("resize", event => {
-        if (event.target !== window) return;
-        if (!isOurs && event.isTrusted) {
+        if (event.target !== window || isOurs) return;
+        if (event.isTrusted) {
           watch();
-          if (!isTrue() || isPinched || !isCalm() && !isForPhones()) {
+          const isLate = !isCalm();
+          if (isPinched() || !isForPhones() && (isLate || !isTrue())) {
             isOwed = true;
             event.stopImmediatePropagation();
             return;
@@ -92,26 +104,23 @@ public enum PhoneSizeScript {
       }, true);
       // Two fingers make the page larger or smaller, and WebKit says every size on the way but not always the last one. That one counts.
       function fingers(event) {
-        const wasPinched = isPinched;
-        isPinched = event.type !== "touchcancel" && event.touches.length > 1;
-        if (wasPinched && !isPinched) watch();
+        const was = isPinched();
+        // (For a while only: a page can take away what is touched, and then nobody says that the fingers are gone.)
+        pinchedUntil = event.type !== "touchcancel" && event.touches.length > 1 ? performance.now() + 3000 : 0;
+        if (was && !isPinched()) watch();
       }
       for (const name of ["touchstart", "touchend", "touchcancel"]) addEventListener(name, fingers, { capture: true, passive: true });
       // (It springs back once the fingers are gone, or goes on without a word when WebKit has taken the touch.)
       window.visualViewport?.addEventListener("resize", () => {
-        until = Math.max(until, performance.now() + 300);
-        if (!frame) frame = requestAnimationFrame(step);
+        if (isPinched()) pinchedUntil = performance.now() + 3000;
+        look(300);
       });
       // While it wasn't on screen nothing was drawn. And back to a page that was only put aside: it may have been folded since.
       document.addEventListener("visibilitychange", () => { if (!document.hidden) watch(); });
       addEventListener("pageshow", event => { if (event.persisted) watch(); });
-      // What the page's scripts found as they ran is their first size.
-      function begin() {
-        told ??= now();
-        width ||= outerWidth;
-      }
+      // What the page's scripts found as they ran is its first size, unless they missed one meanwhile.
+      function begin() { if (!isOwed) told ??= now(); }
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", begin); else begin();
-      addEventListener("load", () => watch());
     })();
     """#
 }

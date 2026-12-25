@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- A page whose parts get their size from a script, as old portals do. ?viewport=none|device|1024, ?by=inner|client, ?wait=ms.
+<!-- A page whose parts get their size from a script, as old portals do. ?viewport=none|device|1024, ?by=inner|client, ?wait=ms, ?margin=px.
      It says every size it hears about to serve.py, and draws a red frame where its parts don't fill it. -->
 <html>
 <head>
@@ -23,6 +23,7 @@ iframe { border: 0; display: block; background: #eef; }
 <iframe id="frame" srcdoc="<body style='margin:0;font:16px Arial'><div style='width:100%;box-sizing:border-box;border:3px solid #06c;height:97vh'>The inner page, as wide as its frame<p>Finances<p>Account Inquiry</div>"></iframe>
 <div id="full"></div>
 <script>
+document.body.style.margin = (asked.get("margin") ?? 0) + "px";
 const frame = document.getElementById("frame"), root = document.documentElement;
 const size = () => ({ inner: [innerWidth, innerHeight], client: [root.clientWidth, root.clientHeight], outer: [outerWidth, outerHeight], screen: [screen.width, screen.height],
   view: visualViewport ? [visualViewport.width, visualViewport.height, visualViewport.scale].map(n => Math.round(n * 1000) / 1000) : null, frame: [frame.offsetWidth, frame.offsetHeight] });
@@ -44,7 +45,7 @@ addEventListener("orientationchange", event => say(event.type));
 visualViewport?.addEventListener("resize", () => say("view"));
 new ResizeObserver(() => say("root")).observe(root);
 /** What a test asks: does everything fill the page? */
-window.check = () => ({ ok: innerWidth - root.clientWidth < 2 && Math.abs(frame.offsetWidth - (by === "inner" ? innerWidth : root.clientWidth)) < 2 && Math.abs(frame.offsetTop + frame.offsetHeight - (by === "inner" ? innerHeight : root.clientHeight)) < 2, sets, ...size() });
+window.check = () => ({ ok: innerWidth - root.clientWidth < 2 + 2 * (asked.get("margin") ?? 0) && Math.abs(frame.offsetWidth - (by === "inner" ? innerWidth : root.clientWidth)) < 2 && Math.abs(frame.offsetTop + frame.offsetHeight - (by === "inner" ? innerHeight : root.clientHeight)) < 2, sets, ...size() });
 let before = "";
 setInterval(() => {
   const now = check(), text = JSON.stringify(now);

@@ -290,8 +290,7 @@ final class TabPage: NSObject {
         size = now
         if old.width > 0, now.width > 0, old != now {
             // WebKit can tell a page a wrong size, and never the right one.
-            let sides = web.obscuredContentInsets.left + web.obscuredContentInsets.right
-            web.callAsyncJavaScript("window.aereSize?.watch(sides)", arguments: ["sides": Double(sides)], in: nil, in: .corner)
+            web.callAsyncJavaScript("window.aereSize?.watch()", in: nil, in: .corner)
             // The line that is read stays where it is.
             if abs(old.width - now.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
         }
