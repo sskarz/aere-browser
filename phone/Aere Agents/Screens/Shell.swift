@@ -1,0 +1,492 @@
+//
+//  Shell.swift
+//  Aere Agents
+//
+//  The sidebar, the page and the threads beside it, and the buttons that lie over them (docs/features/iphone-look.md, "Aere Agents"). On an
+//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo two of the three are beside each other. With iOS's strip at the
+//  side the buttons are in there, below the clock.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+/// From the edge of what iOS leaves the app.
+private struct ShellPlan: Equatable {
+    var side: CGFloat
+    var page: (x: CGFloat, width: CGFloat)
+    var panel: (x: CGFloat, width: CGFloat)
+    /// The tabs are in its middle.
+    var tabs: CGFloat
+
+    init(width all: CGFloat, bend: CGRect?, isWide: Bool, hasSide: Bool, hasPanel: Bool, isLarge: Bool) {
+        // Half open like a book: one on each half, and nothing in the bend.
+        let bend = isWide ? bend : nil, wish = isWide ? min(isLarge ? 340 : 312, all * 0.42) : min(isLarge ? 360 : 326, all - 64)
+        let across = hasSide ? bend?.minX ?? wish : wish
+        let start = hasSide ? bend?.maxX ?? across : 0, middle = bend?.minX ?? (all / 2).rounded(), after = bend?.maxX ?? middle
+        side = across
+        page = (start, (hasPanel ? middle : all) - start)
+        panel = (after, all - after)
+        tabs = hasSide || hasPanel ? page.width : bend?.minX ?? all
+    }
+
+    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel && a.tabs == b.tabs }
+}
+
+struct Shell: View {
+    /// How far the sidebar is out while a finger holds it, 0 to 1.
+    @State private var held: CGFloat?
+    /// With a real keyboard iOS shows only a small bar, which stays.
+    @State private var hasSmallBar = false
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.clockCorner) private var corner
+    @Environment(\.clockStrip) private var strip
+    @Environment(\.homeRoom) private var homeRoom
+
+    var body: some View {
+        let isWide = app.isWide, hasSide = app.hasSide, panel = app.panel
+        let out = isWide ? 0 : held ?? (app.isSideOut ? 1 : 0), shift = isCalm ? 0 : out
+        GeometryReader { space in
+            let plan = ShellPlan(width: space.size.width, bend: space.upright, isWide: isWide, hasSide: hasSide, hasPanel: panel != nil, isLarge: textSize.isAccessibilitySize)
+            ZStack(alignment: .topLeading) {
+                Sidebar(isOut: hasSide || app.isSideOut, isSeen: hasSide || app.isSideOut || held != nil)
+                    .frame(width: plan.side)
+                    .background(Color.card.ignoresSafeArea())
+                    .overlay(alignment: .trailing) { if isWide { edge } }
+                    .offset(x: isWide ? (hasSide ? 0 : -plan.side - 90) : (shift - 1) * plan.side * (isCalm ? 0 : 0.3))
+                    // With less motion it only fades in, over the page.
+                    .opacity(isCalm && !isWide ? out : 1)
+                    .zIndex(isCalm && !isWide ? 2 : 0)
+                    .allowsHitTesting(hasSide || app.isSideOut)
+                    .accessibilityHidden(!hasSide && !app.isSideOut)
+
+                TabPages(tab: app.tab)
+                    .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width))
+                    .environment(\.barLift, hasTabs ? TabMarks.room : 0)
+                    .environment(\.barWidest, isWide ? 560 : Floating.widest)
+                    // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
+                    // and all of it be laid out anew on the way.
+                    .frame(width: plan.page.width + (isWide ? 0 : space.safeAreaInsets.trailing))
+                    .background(Color.paper.ignoresSafeArea())
+                    .overlay(alignment: .leading) { if !isWide { edge.opacity(min(1, shift * 8)) } }
+                    .overlay {
+                        Color.black.opacity(0.3 * out).ignoresSafeArea().allowsHitTesting(app.isSideOut).onTapGesture { app.toggleSide() }.accessibilityHidden(true)
+                    }
+                    .offset(x: isWide ? plan.page.x : shift * plan.side)
+                    .zIndex(1)
+                    .accessibilityHidden(out > 0)
+
+                if let panel {
+                    PanelPages(threads: panel[0])
+                        .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width))
+                        .frame(width: plan.panel.width)
+                        .background(Color.paper.ignoresSafeArea())
+                        .overlay(alignment: .leading) { edge }
+                        .offset(x: plan.panel.x)
+                        .transition(isCalm ? .opacity : .offset(x: plan.panel.width + 110))
+                        .zIndex(3)
+                }
+            }
+            // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
+            .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
+            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
+            // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
+            // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
+            .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
+                guard let frame = $0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let screen = $0.object as? UIScreen else { return }
+                hasSmallBar = screen.coordinateSpace.bounds.maxY - frame.minY < 140
+            }
+            .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 1
+                && (space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line || hasSmallBar))
+            .environment(\.clockRoom, space.safeAreaInsets.top)
+            .environment(\.keyboardHeight, max(0, space.safeAreaInsets.bottom - homeRoom))
+            .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
+            .animation(Feel.page.moving(isCalm), value: app.isSideOut)
+            .animation(Feel.page.moving(isCalm) ?? .fade, value: hasSide)
+            .animation(Feel.page.moving(isCalm) ?? .fade, value: panel == nil)
+            // Folded or opened.
+            .animation(Feel.page.moving(isCalm), value: isWide)
+        }
+        // Seen in the bend of a half open phone.
+        .background(Color.paper.ignoresSafeArea())
+        .onChange(of: width == .regular && !app.shown.links.isEmpty, initial: true) { _, isWide in
+            // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
+            let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
+            if moves {
+                Keyboard.putAway()
+                app.searchesThreads = false
+            }
+            // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
+            var now = Transaction()
+            now.disablesAnimations = moves
+            withTransaction(now) { app.isWide = isWide }
+            app.isSideOut = false
+        }
+        .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
+    }
+
+    private var edge: some View { Color.ink.frame(width: Ink.line).ignoresSafeArea().accessibilityHidden(true) }
+
+    /// In a row below the page. With iOS's strip on a phone that isn't wide they are in there, and beside the sidebar it has the same.
+    private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
+
+    /// What `ShellMarks` puts over each of them, and the clock.
+    private func buttons(ofPanel: Bool, on width: CGFloat) -> RowButtons {
+        func row(_ leading: CGFloat, _ trailing: CGFloat) -> RowButtons { RowButtons(leading: leading, trailing: trailing, isFull: strip == nil && corner != nil && width - max(14, leading) - max(14, trailing) < 170) }
+        // (Beside iOS's strip there is no row, only the button of the sidebar.)
+        let hasRow = strip == nil, all = app.acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
+        let after = (corner?.isLeading == false ? clock : 0) + (hasRow && all > 0 ? CGFloat(all) * 44 + 2 + 14 : 0)
+        let trailing = after > 0 ? after + 9 : 0
+        if ofPanel { return row(0, trailing) }
+        let count = (app.isWide && !app.hasSide ? 1 : 0) + (hasRow && app.lead != nil ? 1 : 0)
+        let before = (corner?.isLeading == true && !app.hasSide ? clock : 0) + (count > 0 ? CGFloat(count) * (46 + 9) + 5 : 0)
+        return row(before > 0 ? before + 9 : 0, app.panel == nil ? trailing : 0)
+    }
+
+    // MARK: The finger that pulls it out
+
+    private func begins(_ way: FingerPan.Way, _ direction: CGFloat) -> Bool {
+        guard !app.isWide, way == .sideways, app.setup == nil else { return false }
+        // From any other page the finger goes back.
+        return app.isSideOut ? direction < 0 : direction > 0 && app.path.isEmpty
+    }
+
+    private func moved(_ by: CGFloat) { followFinger { held = min(1, max(0, (app.isSideOut ? 1 : 0) + by)) } }
+
+    private func ended(_ speed: CGFloat) {
+        let isOut = speed > 300 || (speed > -300 && (held ?? 0) > 0.5)
+        withAnimation(Feel.page.moving(isCalm) ?? .fade) {
+            // (This first: it puts the keyboard away, and iOS lays the page out in that.)
+            app.isSideOut = isOut
+            held = nil
+        }
+        if isOut { app.stopWriting() }
+    }
+}
+
+// MARK: - The pages
+
+/// Those of one tab, over each other.
+private struct TabPages: View {
+    let tab: Tab
+    var body: some View {
+        ZStack { TabStack(tab: tab).id(tab).transition(.opacity) }.animation(.easeOut(duration: 0.17), value: tab)
+    }
+}
+
+private struct TabStack: View {
+    let tab: Tab
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        NavigationStack(path: Binding { app.pages(of: tab) } set: { app.setPages($0, of: tab) }) {
+            Group {
+                // Without a Mac the first run is over it.
+                if app.shown.links.isEmpty { Color.clear.onPaper().toolbar(.hidden, for: .navigationBar) } else {
+                    switch tab {
+                    case .chats: ChatsHome()
+                    case .projects: ProjectsScreen()
+                    case .needs: NeedsScreen()
+                    }
+                }
+            }
+            .modifier(Page.Destinations(canGoBack: !app.pages(of: tab).isEmpty))
+        }
+    }
+}
+
+/// A project's threads, and what was opened from them, beside its chat.
+private struct PanelPages: View {
+    let threads: Page
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        NavigationStack(path: Binding { Array((app.panel ?? []).dropFirst()) } set: { app.setPanel($0) }) {
+            PageView(page: threads).modifier(Page.Destinations(canGoBack: (app.panel?.count ?? 0) > 1))
+        }
+        .id(threads)
+    }
+}
+
+extension Page {
+    fileprivate struct Destinations: ViewModifier {
+        let canGoBack: Bool
+        func body(content: Content) -> some View {
+            // On every page: opened from an alert, the first one is never on screen.
+            let swipe = SwipeBack(isOn: canGoBack).accessibilityHidden(true)
+            // What was written for one project never ends up in another.
+            content.background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).background { swipe } }
+        }
+    }
+}
+
+private struct PageView: View {
+    let page: Page
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let link = app.shown[page.mac] {
+            switch page {
+            case .project(_, let project): ProjectScreen(link: link, project: project)
+            case .threads(_, let project): ThreadsScreen(link: link, project: project)
+            case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
+            }
+        } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
+    }
+}
+
+// MARK: - The buttons over them
+
+struct ShellAct: Identifiable, Equatable {
+    enum Kind { case side, back, macs, search, new, threads, find, pulls }
+    let id: Kind
+    let icon: PenIcon
+    let name: String
+    var hasDot = false
+    var links: [URL] = []
+}
+
+extension AppModel {
+    /// The way out of the page. Nil: the first page of a wide phone, whose sidebar has its own button.
+    var lead: ShellAct? {
+        if !path.isEmpty { return ShellAct(id: .back, icon: .back, name: "Back") }
+        return isWide ? nil : ShellAct(id: .side, icon: .lines, name: "Sidebar", hasDot: tab != .needs && needsSomething)
+    }
+
+    /// What there is to do on the page.
+    var acts: [ShellAct] {
+        let new = ShellAct(id: .new, icon: .write, name: "New Chat"), beside = panel == nil ? [] : [ShellAct(id: .threads, icon: .threads, name: "Close Threads")]
+        guard let page = path.last else {
+            return switch tab {
+            case .chats: [ShellAct(id: .macs, icon: .mac, name: "Your Macs")]
+            case .projects: [ShellAct(id: .search, icon: .search, name: "Search")]
+            case .needs: [new]
+            }
+        }
+        switch page {
+        case .project(let mac, let id):
+            guard let threads = shown[mac]?.project(id)?.threads, !threads.isEmpty else { return [] }
+            return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
+        case .threads: return beside + [ShellAct(id: .find, icon: .search, name: "Search")]
+        case .chat(_, RemoteWire.noProject, _): return [new]
+        case .chat(let mac, _, let chat):
+            let pulls = (shown[mac]?.thread(chat)?.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
+            return beside + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
+        }
+    }
+
+    func press(_ act: ShellAct.Kind) {
+        switch act {
+        case .side: toggleSide()
+        case .back: goBack()
+        case .macs: showMacs()
+        case .search: search()
+        case .new: newChat()
+        case .threads: if panel == nil { openThreads() } else { closePanel() }
+        case .find: searchesThreads.toggle()
+        case .pulls: break
+        }
+    }
+
+    /// In the sidebar, which has all of it.
+    func search() {
+        if isWide ? !hasSide : !isSideOut { toggleSide() }
+        isSearching = true
+    }
+}
+
+private struct ShellMarks: View {
+    let plan: ShellPlan
+    let out: CGFloat
+    let hasTabs: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.clockStrip) private var strip
+    @Environment(\.clockCorner) private var corner
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        GeometryReader { space in
+            let safe = space.safeAreaInsets, shift = app.isWide || isCalm ? 0 : out * plan.side
+            ZStack(alignment: .topLeading) {
+                if app.isWide {
+                    // It goes along with the sidebar's edge.
+                    Pill(acts: [ShellAct(id: .side, icon: .sidebar, name: app.hasSide ? "Hide Sidebar" : "Show Sidebar")])
+                        .modifier(InRow())
+                        .offset(x: app.hasSide ? plan.side - 46 - 14 : 14)
+                }
+                if let strip { inStrip(strip, space).offset(x: shift) } else {
+                    HStack(spacing: 0) {
+                        Pill(acts: app.lead.map { [$0] } ?? [])
+                        // A press beside a card closes it, here too: iOS's own bar would keep it.
+                        Color.clear.frame(height: 52).contentShape(.rect).onTapGesture { app.setup = nil }.allowsHitTesting(app.setup != nil).accessibilityHidden(true)
+                        Pill(acts: app.acts, isTrailing: true)
+                    }
+                    .modifier(InRow())
+                    .padding(.leading, plan.page.x + 14 + (app.isWide && !app.hasSide ? 46 + 9 : 0) + clock(isLeading: true))
+                    .padding(.trailing, 14 + clock(isLeading: false))
+                    .offset(x: shift)
+                }
+                TabMarks(isUpright: false)
+                    .frame(width: plan.tabs)
+                    .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height + (hasTabs || isCalm ? 0 : 70))
+                    .opacity(hasTabs ? 1 : 0)
+                    .allowsHitTesting(hasTabs)
+                    .accessibilityHidden(!hasTabs)
+            }
+            // The sidebar lies over them, or takes their place.
+            .opacity(Double(1 - min(1, out * 1.5)))
+            .allowsHitTesting(out == 0)
+            .accessibilityHidden(out > 0)
+        }
+        // What is written is above them.
+        .ignoresSafeArea(.keyboard)
+    }
+
+    /// Of the row at the top.
+    private func clock(isLeading: Bool) -> CGFloat {
+        guard let corner, corner.isLeading == isLeading, !(isLeading && app.hasSide) else { return 0 }
+        return corner.size.width
+    }
+
+    /// Below the clock.
+    private func inStrip(_ edge: HorizontalEdge, _ space: GeometryProxy) -> some View {
+        let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading : safe.trailing
+        return VStack(spacing: 11) {
+            Pill(acts: app.lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
+            Pill(acts: app.acts, isUpright: true)
+            Spacer(minLength: 0)
+            if !app.isWide { TabMarks(isUpright: true) }
+        }
+        .dynamicTypeSize(.large)
+        .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
+        .padding(.bottom, 24)
+        .frame(width: width, height: space.size.height + safe.top + safe.bottom)
+        .offset(x: edge == .leading ? -width : space.size.width, y: -safe.top)
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.lead)
+    }
+}
+
+/// As `AtTop`, for what lies over all of them.
+private struct InRow: ViewModifier {
+    @Environment(\.clockStrip) private var strip
+    @Environment(\.clockCorner) private var corner
+    func body(content: Content) -> some View {
+        content.modifier(AtTop())
+    }
+}
+
+/// One drop of ink with a few buttons. It grows and shrinks with them.
+private struct Pill: View {
+    let acts: [ShellAct]
+    var isUpright = false
+    var isTrailing = false
+    /// Without any, what is below it moves up.
+    var isGoneWhenEmpty = false
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let long = CGFloat(max(1, acts.count)) * 44 + 2, layout = isUpright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout { ForEach(acts) { PillButton(act: $0).transition(isCalm ? AnyTransition.opacity : AnyTransition(.blurReplace)) } }
+            .frame(width: isUpright ? 46 : long, height: isUpright ? long : 46)
+            .clipShape(.rect(cornerRadius: 23, style: .continuous))
+            .onInk(corner: 23, shadow: 3)
+            .geometryGroup()
+            .scaleEffect(acts.isEmpty && !isCalm ? 0.5 : 1)
+            .opacity(acts.isEmpty ? 0 : 1)
+            .frame(height: acts.isEmpty && isGoneWhenEmpty ? 0 : nil)
+            .padding(.bottom, acts.isEmpty && isGoneWhenEmpty ? -11 : 0)
+            .animation(Feel.panel.moving(isCalm) ?? .fade, value: acts)
+            .dynamicTypeSize(.large)
+    }
+}
+
+private struct PillButton: View {
+    let act: ShellAct
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Group {
+            if act.id == .pulls {
+                Menu { ForEach(act.links, id: \.self) { url in Link("#\(url.lastPathComponent)", destination: url) } } label: { mark }
+            } else { Button { app.press(act.id) } label: { mark } }
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel(act.name)
+        .accessibilityValue(act.hasDot ? "Something needs you" : "")
+    }
+
+    private var mark: some View {
+        PenMark(act.icon, side: 22).foregroundStyle(Color.ink).frame(width: 44, height: 44)
+            .overlay(alignment: .topTrailing) { if act.hasDot { TabDot().padding(8).transition(.scale.combined(with: .opacity)) } }
+            .contentShape(.rect)
+    }
+}
+
+/// With a rim, on an icon.
+private struct TabDot: View {
+    var body: some View { Circle().fill(Color.signal).stroke(Color.card, lineWidth: 2).frame(width: 9, height: 9).accessibilityHidden(true) }
+}
+
+/// The three first pages. A blot of ink is behind the one on screen, and runs to the next.
+private struct TabMarks: View {
+    let isUpright: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    static let height: CGFloat = 44
+    /// How much a page's bar gives way.
+    static let room: CGFloat = 52
+
+    var body: some View {
+        let size = isUpright ? CGSize(width: 46, height: 50) : CGSize(width: 58, height: Self.height), gap: CGFloat = isUpright ? 0 : 20
+        let at = CGFloat(Tab.allCases.firstIndex(of: app.tab) ?? 0), step = (isUpright ? size.height : size.width) + gap, inset: CGFloat = isUpright ? 4 : 0
+        let layout = isUpright ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+        layout {
+            ForEach(Tab.allCases, id: \.self) { tab in
+                Button { app.pick(tab) } label: {
+                    PenMark(tab.icon, side: 22).foregroundStyle(tab == app.tab ? Color.card : .inkSoft).frame(width: size.width, height: size.height)
+                        .overlay(alignment: .topTrailing) { if tab == .needs, app.needsSomething { TabDot().padding(isUpright ? 10 : 8).transition(.scale.combined(with: .opacity)) } }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel(tab.name)
+                .accessibilityValue(tab == .needs && app.needsSomething ? "Something needs you" : "")
+                .accessibilityAddTraits(tab == app.tab ? .isSelected : [])
+            }
+        }
+        .background(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.ink)
+                .frame(width: size.width - 2 * inset, height: size.height - 2 * inset)
+                .offset(x: inset + (isUpright ? 0 : at * step), y: inset + (isUpright ? at * step : 0))
+        }
+        .background { if isUpright { InkSurface(corner: 23, shadow: 3) } }
+        .dynamicTypeSize(.large)
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.tab)
+        .animation(.fade, value: app.needsSomething)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
+    }
+}
+
+extension Tab {
+    var name: String {
+        switch self {
+        case .chats: "Chats"
+        case .projects: "Projects"
+        case .needs: "Needs You"
+        }
+    }
+
+    var icon: PenIcon {
+        switch self {
+        case .chats: .chats
+        case .projects: .stack
+        case .needs: .bell
+        }
+    }
+}

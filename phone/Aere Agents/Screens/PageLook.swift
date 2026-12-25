@@ -1,0 +1,258 @@
+//
+//  PageLook.swift
+//  Aere Agents
+//
+//  What every page has: its name at the top in a small card, room for the buttons that lie over it (`ShellMarks`), and the marks of what it is
+//  about (docs/features/iphone-look.md, "Aere Agents").
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+// MARK: - The top
+
+/// How much of the row at the top the buttons take that lie over the page. None beside iOS's strip, which has them.
+struct RowButtons: Equatable {
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+    /// Between them there is no room for a name: it has a row of its own, below.
+    var isFull = false
+    var isEmpty: Bool { leading == 0 && trailing == 0 }
+}
+
+extension EnvironmentValues {
+    @Entry var rowButtons = RowButtons()
+}
+
+/// A row at the very top: beside the clock where there is room for that, else right below it.
+struct AtTop: ViewModifier {
+    static let height: CGFloat = 52
+    /// It lies over the page, which starts at the top itself.
+    var isOver = false
+    /// Never beside the clock.
+    var isBelow = false
+    @Environment(\.topRow) private var row
+    @Environment(\.clockStrip) private var strip
+
+    func body(content: Content) -> some View {
+        // Beside iOS's strip it is at the top already.
+        let up = strip != nil || isBelow ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
+        content
+            // As iOS's own title bars: it stays one line, and the page below has the room.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .frame(height: Self.height)
+            .frame(height: isOver ? 0 : Self.height, alignment: .top)
+            // (A view can't give away more height than it has.)
+            .padding(.top, strip != nil ? 6 : -min(up, isOver ? 0 : Self.height))
+            .offset(y: isOver ? -up : -max(0, up - Self.height))
+    }
+}
+
+/// Where the person is, in the middle of that row.
+struct TopLine: View {
+    let title: String
+    var mark = PageMark.none
+    /// Of a list: the page's own title is still on screen, and says the same. Nil: the page has none.
+    var isAtRest: Bool?
+    @Environment(\.rowButtons) private var buttons
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || buttons.isFull)
+        HStack(spacing: 9) {
+            mark
+            Text(verbatim: title).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).contentTransition(.opacity)
+        }
+        .padding(.leading, mark == .none ? 15 : 7)
+        .padding(.trailing, 15)
+        .frame(height: 40)
+        .onInk(corner: 16, shadow: 3)
+        .opacity(isAway ? 0 : 1)
+        .offset(y: isAway && !isCalm ? -12 : 0)
+        .animation(isCalm ? .fade : Feel.quiet.animation, value: isAway)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHidden(isAway)
+        .frame(maxWidth: 420)
+        // In the middle of what the buttons leave: beside the clock of an iPhone Duo that isn't the page's.
+        .frame(maxWidth: .infinity)
+        .padding(.leading, buttons.isFull ? 14 : max(14, buttons.leading))
+        .padding(.trailing, buttons.isFull ? 14 : max(14, buttons.trailing))
+        .modifier(AtTop(isOver: isOver, isBelow: buttons.isFull))
+        // What scrolls away under it fades.
+        .background {
+            LinearGradient(stops: [.init(color: .paper.opacity(0.96), location: 0), .init(color: .paper.opacity(0.9), location: 0.55), .init(color: .paper.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                .padding(.bottom, isOver ? -56 : -10).ignoresSafeArea(edges: [.top, .horizontal]).opacity(isAway ? 0 : 1).allowsHitTesting(false)
+        }
+    }
+}
+
+/// What a page or a row is about.
+enum PageMark: Equatable, View {
+    case none
+    case project(String?)
+    case agent(String)
+    /// `RemoteThread.group`.
+    case thread(String)
+
+    var body: some View {
+        switch self {
+        case .none: EmptyView()
+        case .project(let icon): ProjectMark(stored: icon, side: 27)
+        case .agent(let kind): AgentMark(kind: kind).frame(width: 26)
+        case .thread(let group): ThreadMark(group: group).frame(width: 26)
+        }
+    }
+}
+
+/// A coding agent's own logo. One this app doesn't know has a pen.
+struct AgentMark: View {
+    let kind: String
+    @ScaledMetric private var side: CGFloat
+
+    init(kind: String, side: CGFloat = 20) {
+        self.kind = kind
+        _side = ScaledMetric(wrappedValue: side, relativeTo: .body)
+    }
+
+    var body: some View {
+        Group {
+            if let mark = AgentBrandMark.forAgent(kind) {
+                PenDrawing(data: mark.pathData, box: CGSize(width: 24, height: 24)).fill(style(of: mark.paint), style: FillStyle(eoFill: true))
+            } else { PenDrawing(data: PenIcon.write.rawValue, box: CGSize(width: 24, height: 24)).stroke(Color.ink, style: .init(lineWidth: side / 11, lineCap: .round, lineJoin: .round)) }
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+
+    private func style(of paint: AgentBrandMark.Paint) -> AnyShapeStyle {
+        func color(_ hex: UInt32) -> Color { Color(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255) }
+        return switch paint {
+        case .color(let hex): AnyShapeStyle(color(hex))
+        case .ink: AnyShapeStyle(Color.ink)
+        case .gradient(let stops, let from, let to):
+            AnyShapeStyle(LinearGradient(stops: stops.map { .init(color: color($0.1), location: $0.0) }, startPoint: UnitPoint(x: from.x / 24, y: from.y / 24), endPoint: UnitPoint(x: to.x / 24, y: to.y / 24)))
+        }
+    }
+}
+
+/// How a thread stands (`RemoteThread.group`).
+struct ThreadMark: View {
+    let group: String
+    var side: CGFloat = 18
+
+    var body: some View {
+        ZStack {
+            switch group {
+            case "needsYou": Capsule().fill(Color.signal).frame(width: 3.4, height: side * 0.52).offset(y: -side * 0.14); Circle().fill(Color.signal).frame(width: 4, height: 4).offset(y: side * 0.34)
+            case "working": LoopMark(side: side - 3)
+            case "review": PenMark(.check, side: side, weight: 3).foregroundStyle(Color.good)
+            case "resolved": PenMark(.check, side: side, weight: 2.4).foregroundStyle(Color.inkSoft)
+            default: Circle().fill(Color.inkSoft.opacity(0.6)).frame(width: 6, height: 6)
+            }
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How something is doing, at the end of its row.
+struct RowState: View {
+    /// `RemoteThread.group`.
+    let group: String
+    var isUnseen = false
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if group == "working" { InkLine().frame(width: 40, height: 13).transition(.opacity) }
+            else if group == "needsYou" || isUnseen { NeedDot().transition(.scale.combined(with: .opacity)) }
+        }
+        .animation(.fade, value: group)
+        .animation(.fade, value: isUnseen)
+    }
+}
+
+// MARK: - Pages that are a list
+
+/// Its title is large, and goes into the small card at the top when it is scrolled away.
+struct ListPage<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    @State private var isScrolled = false
+    @Environment(AppModel.self) private var app
+    @Environment(\.barLift) private var lift
+
+    var body: some View {
+        // (It would move while another page comes over it.)
+        let isUnderCoach = app.coach.move != nil && (app.showsCoach || !app.path.isEmpty)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).contentTransition(.opacity).accessibilityAddTraits(.isHeader)
+                    .padding(.leading, 6)
+                    .padding(.bottom, 14)
+                content
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
+            .padding(.top, isUnderCoach ? 72 : 8)
+            .padding(.bottom, 26 + lift)
+            .animation(.fade, value: title)
+            .animation(Feel.far.animation, value: isUnderCoach)
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 46 } action: { _, now in isScrolled = now }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { app.shown.wake(); try? await Task.sleep(for: .seconds(1)) }
+        .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, isAtRest: !isScrolled) }
+        .overlay(alignment: .bottom) {
+            // Behind the tabs.
+            if lift > 0 { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: .center).frame(height: lift + 44).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false) }
+        }
+        .background { PaperDots().ignoresSafeArea() }
+        .onPaper()
+        .navigationTitle(title)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// The name of a group of rows; a press folds it.
+struct FoldHeading: View {
+    let title: String
+    @Binding var isOpen: Bool
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } label: {
+            HStack(spacing: 7) {
+                Text(title).font(.system(.subheadline, design: .rounded, weight: .heavy))
+                PenMark(.down, side: 12, weight: 3).rotationEffect(.degrees(isOpen ? 0 : -90))
+            }
+            .soft()
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isOpen ? "Open" : "Folded")
+    }
+}
+
+/// What a Mac looks like, small, and whether it can be reached.
+struct MacMark: View {
+    let link: PhoneLink
+    var side: CGFloat = 20
+    var hasLamp = true
+
+    var body: some View {
+        MachinePicture(kind: MachineKind(rawValue: link.mac.picture.rawValue) ?? .mac, line: 2.6)
+            .scaleEffect(side / MachinePicture.size.width).frame(width: side, height: side)
+            .overlay(alignment: .bottomTrailing) {
+                if hasLamp { Circle().fill(link.isOn ? Color.good : .inkSoft).stroke(Color.paper, lineWidth: 1.5).frame(width: 8, height: 8).offset(x: 2, y: 0) }
+            }
+            .animation(.fade, value: link.isOn)
+            .accessibilityHidden(true)
+    }
+}

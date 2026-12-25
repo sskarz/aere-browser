@@ -25,7 +25,7 @@ struct CardView: View {
     var body: some View {
         switch card.kind {
         case .started(let thread, let label, let title):
-            Button { app.path.append(.chat(mac: link.id, project: project, thread)) } label: {
+            Button { app.openThread(thread, of: project, on: link.id) } label: {
                 HStack(spacing: 12) {
                     if !label.isEmpty { Text(label).font(.footnote.weight(.heavy)).padding(.horizontal, 7).padding(.vertical, 3).background(Color.ink.opacity(0.09), in: .rect(cornerRadius: 7, style: .continuous)) }
                     Text(title).bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
@@ -38,12 +38,11 @@ struct CardView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
-            .opens(.chat(mac: link.id, project: project, thread))
         case .report(let thread, let from, let text, let how):
             VStack(alignment: .leading, spacing: 8) {
                 Text(how.map { "\(from), \($0.lowercased())" } ?? from).font(.small).soft()
                 BlocksView(text: text)
-                if let thread { Button("Open Thread") { app.path.append(.chat(mac: link.id, project: project, thread)) }.buttonStyle(.inkSmall) }
+                if let thread { Button("Open Thread") { app.openThread(thread, of: project, on: link.id) }.buttonStyle(.inkSmall) }
             }
             .padding(15)
             .paperCard()
