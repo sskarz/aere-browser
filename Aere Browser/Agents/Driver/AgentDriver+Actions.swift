@@ -692,7 +692,7 @@ extension AgentDriver {
         let target = try await locate(ref, ctx: ctx, scroll: true, hit: false)
         switch target.kind {
         case .select, .value:
-            // A card's end date can be a month field or two dropdowns.
+            // A card's end date can be a date field or two dropdowns. (WebKit on the Mac shows a month field as text.)
             try await refuseIfSecret(target, ctx: ctx)
             return try await setValue(ctx, target, values: values)
         case .file:

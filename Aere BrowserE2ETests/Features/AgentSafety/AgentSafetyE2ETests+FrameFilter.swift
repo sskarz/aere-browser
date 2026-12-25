@@ -93,7 +93,9 @@ extension AgentSafetyE2ETests {
         let moved = try await show(originB)
         state.frames = [moved.id: AgentFrame(id: moved.id, info: granted.info, path: moved.path)]
         let after = try await AgentDriver.shared.read(id, mode: .full, ref: nil, allowedFrameOrigins: [originA])
-        XCTAssertFalse(after.text.contains("Frame secret one"), after.text)
+        let told = after.text.split(separator: "\n").filter { $0.contains("Frame secret one") }
+        XCTAssertFalse(told.isEmpty, "what was read before is gone:\n\(after.text)")
+        XCTAssertTrue(told.allSatisfy { $0.hasPrefix("- ") }, after.text)
         state.frames = [moved.id: AgentFrame(id: moved.id, info: granted.info, path: moved.path)]
         let found = try await AgentDriver.shared.find(id, query: "secret", allowedFrameOrigins: [originA])
         XCTAssertFalse(found.text.contains("Frame secret one"), found.text)

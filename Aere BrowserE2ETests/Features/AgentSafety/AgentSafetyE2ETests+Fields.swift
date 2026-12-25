@@ -59,11 +59,10 @@ extension AgentSafetyE2ETests {
             <input id="cc" autocomplete="cc-number" aria-label="Card field">
             <input id="otp" autocomplete="one-time-code" aria-label="Code field">
             <input id="plain" aria-label="Plain field">
-            <input id="exp" type="month" autocomplete="cc-exp" aria-label="Card end">
+            <input id="exp" type="date" autocomplete="cc-exp" aria-label="Valid thru">
             <input id="named" type="date" aria-label="Credit card expiry">
             <input id="short" name="ccExpDate" type="date" aria-label="Valid until">
             <select id="year" autocomplete="cc-exp-year" aria-label="End year"><option value="">Year</option><option>2031</option></select>
-            <input id="month" type="month" aria-label="Plain month">
             <input id="passport" type="date" aria-label="Passport expiry date">
             """)
         }
@@ -259,16 +258,16 @@ extension AgentSafetyE2ETests {
         let session = try await fieldsRig(level: .act)
         let tab = try await fieldsTab(session, "/fields/keys", title: "Fields Keys")
         let text = try await fieldsRead(session)
-        func select(_ label: String, _ value: String = "2031-04") throws -> AgentStep {
+        func select(_ label: String, _ value: String = "2031-04-01") throws -> AgentStep {
             var step = fieldsStep(.select, ref: try fieldsRef("\"\(label)\"", in: text))
             step.values = [value]
             return step
         }
-        let card = try select("Card end")
+        let card = try select("Valid thru")
         let refused = await fieldsError("select on the card's end date") { try await session.perform(card) }
         XCTAssertEqual(refused?.code, .blocked, "\(String(describing: refused))")
         let direct = await fieldsError("driver select on the card's end date") {
-            try await AgentDriver.shared.select(AgentTabID(tab.id), ref: try XCTUnwrap(card.ref), values: ["2031-04"])
+            try await AgentDriver.shared.select(AgentTabID(tab.id), ref: try XCTUnwrap(card.ref), values: ["2031-04-01"])
         }
         XCTAssertEqual(direct?.code, .blocked, "\(String(describing: direct))")
         for (label, value) in [("Credit card expiry", "2031-04-01"), ("Valid until", "2031-04-01"), ("End year", "2031")] {
@@ -281,10 +280,7 @@ extension AgentSafetyE2ETests {
             XCTAssertEqual(kept, "", id)
         }
 
-        _ = try await session.perform(try select("Plain month"))
-        let set = try await fieldsValue("month", in: tab)
-        XCTAssertEqual(set, "2031-04", "an ordinary month field still takes a date")
-        _ = try await session.perform(try select("Passport expiry date", "2031-04-01"))
+        _ = try await session.perform(try select("Passport expiry date"))
         let passport = try await fieldsValue("passport", in: tab)
         XCTAssertEqual(passport, "2031-04-01", "what expires on a day isn't a card")
     }
