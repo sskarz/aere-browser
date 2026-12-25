@@ -152,7 +152,7 @@ private final class WebRoom: UIView {
     /// The page as it was, over the page that WebKit still lays out for another width. `cover` has all of the room: scaled down, the picture ends above its bottom.
     private var cover: UIView?
     private var picture: UIView?
-    /// Its last line, drawn down to the bottom.
+    /// The color of its lower corner, down to the bottom. (Its whole last line would draw stripes there, wherever that goes through text.)
     private var foot: UIView?
     private var pictured = CGSize.zero
     private var turn = 0
@@ -181,7 +181,7 @@ private final class WebRoom: UIView {
                 cover.backgroundColor = web.underPageBackgroundColor
                 cover.isUserInteractionEnabled = false
                 cover.accessibilityElementsHidden = true
-                let foot = web.resizableSnapshotView(from: CGRect(x: 0, y: old.height - 2, width: old.width, height: 2), afterScreenUpdates: false, withCapInsets: .zero)
+                let foot = web.resizableSnapshotView(from: CGRect(x: 0, y: old.height - 2, width: 2, height: 2), afterScreenUpdates: false, withCapInsets: .zero)
                 if let foot { cover.addSubview(foot) }
                 cover.addSubview(picture)
                 (self.cover, self.picture, self.foot, pictured) = (cover, picture, foot, old)
