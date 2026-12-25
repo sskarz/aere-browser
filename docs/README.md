@@ -133,6 +133,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [queue, steer, interrupt](features/agent-queue-steer.md) ·
 [artifacts](features/artifacts.md) ·
 [project memory](features/project-memory.md) ·
+[earlier chats and memory for every agent](features/earlier-chat-and-memory.md) ·
 [project models](features/project-models.md) ·
 [deleting a project or a thread](features/project-delete.md) ·
 [threads don't overwrite each other](features/thread-safety.md) ·

@@ -636,12 +636,12 @@ final class AgentConnector: AgentConnecting {
         }
     }
 
-    /// Every skill Aere puts in this agent's skills folder: browsing (Connect), projects and artifacts (a chat in Aere).
+    /// Every skill Aere puts in this agent's skills folder: browsing (Connect), projects, artifacts and memory (a chat in Aere).
     nonisolated static func skills(of target: AgentConnectTarget, home: URL) -> [AgentConnectRemoval.Skill] {
         var found = skillFolder(for: target).map { [("aere", $0)] } ?? []
         if let kind = AereAgent(target: target)?.paneKind {
             found += ProjectSkill.relativeFolder(for: kind).map { [(ProjectSkill.folderName, $0)] } ?? []
-            found += ArtifactSkill.relativeFolder(for: kind).map { [(ArtifactSkill.folderName, $0)] } ?? []
+            found += [ArtifactSkill.file, ChatMemorySkill.file].compactMap { skill in skill.relativeFolder(for: kind).map { (skill.name, $0) } }
         }
         return found.map { AgentConnectRemoval.Skill(name: $0.0, folder: home.appendingPathComponent($0.1, isDirectory: true)) }
     }

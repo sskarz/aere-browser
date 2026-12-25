@@ -397,26 +397,58 @@ extension BrowserWindowController {
     // MARK: Hand to (step 3)
 
     /// The note a hand-off starts with: what the thread was asked, where it works and where it got to.
-    static func handOffNote(for chat: AgentPaneChat) -> String {
-        var parts = ["Picking up from \"\(ProjectSpaces.title(of: chat))\" (\(chat.choice.displayName))."]
+    /// `messageFollows`: the person wrote what comes next already.
+    static func handOffNote(for chat: AgentPaneChat, messageFollows: Bool = false) -> String {
+        let title = ProjectSpaces.title(of: chat)
+        var parts = [EarlierChats.noteStart + "\(EarlierChats.title(in: title) ?? title)\" (\(chat.choice.displayName))."]
         if let folder = chat.workplace.workingFolder {
             parts.append("Work in \(folder.path)" + (chat.workplace.branch.map { " (branch \($0))" } ?? "") + ".")
+        }
+        // (Mini, 2026-12-25) It promised the whole chat when there was nothing of it.
+        if chat.isUnread {
+            parts.append("What was said there can't be read: \(chat.choice.displayName) couldn't open it."
+                + (EarlierChats.hasWords(chat.projectKey) ? " " + EarlierChatTool.pointerPastUnread : ""))
+            parts.append(messageFollows ? EarlierChats.messageFollows : "Ask what to go on with.")
+            return parts.joined(separator: "\n\n")
         }
         func clip(_ text: String, _ limit: Int) -> String {
             text.count > limit ? String(text.prefix(limit)) + "…" : text
         }
-        if let asked = chat.entries.lazy.compactMap({ entry -> String? in
-            if case .user(let text, _) = entry.kind { return text } else { return nil }
-        }).first {
-            parts.append("What it was asked:\n" + clip(asked, 800))
+        // A chat that itself carried on from another: what that one was asked, not Aere's note about it.
+        let notes = [AgentPaneChat.aereNoteSource, AgentPaneChat.aereAnswerSource, AgentPaneChat.codexAnswerSource]
+        var note: String?, asked: [String] = []
+        for entry in chat.entries {
+            guard case .user(let text, _) = entry.kind else { continue }
+            if EarlierChats.isNote(from: entry.from) { note = text } else if !notes.contains(entry.from ?? "") { asked.append(text) }
+        }
+        let start = note.flatMap(Self.askedFirst)
+        if let first = start ?? asked.first {
+            parts.append(Self.askedHeading + clip(first, 800))
+            if let last = asked.last, start != nil || asked.count > 1 { parts.append("What it was asked last:\n" + clip(last, 800)) }
         }
         if let answer = chat.entries.reversed().lazy.compactMap({ entry -> String? in
             if case .agent(let text) = entry.kind, !text.isEmpty { return text } else { return nil }
         }).first {
             parts.append("Where it got to:\n" + clip(answer, 1_500))
         }
-        parts.append("Please carry on from here.")
+        parts.append(EarlierChatTool.pointer + " Look there before you ask again, and don't do again what is done.")
+        parts.append(messageFollows ? EarlierChats.messageFollows : "Please carry on from here.")
         return parts.joined(separator: "\n\n")
+    }
+
+    private static let askedHeading = "What it was asked:\n"
+
+    /// What a hand-off note says its chat was asked.
+    private static func askedFirst(_ note: String) -> String? {
+        guard let start = note.range(of: askedHeading)?.upperBound else { return nil }
+        let rest = note[start...]
+        let ends = ["\n\nWhat it was asked last:\n", "\n\nWhere it got to:\n", "\n\n" + EarlierChatTool.pointer].compactMap { rest.range(of: $0)?.lowerBound }
+        return String(rest[..<(ends.min() ?? rest.endIndex)])
+    }
+
+    /// Said once: what another agent gets of a chat.
+    static func handOffPrivacyLine(_ choice: AgentPaneAgentChoice) -> String {
+        "The note goes to \(choice.displayName), and so to its provider. So does whatever it looks up in this chat."
     }
 
     /// "Hand to ▸ <agent>": starts `kind` on the thread's work, in the same folder (or copy), with an editable note as
@@ -434,7 +466,7 @@ extension BrowserWindowController {
                 return
             }
             let privacy = ProjectSpaces.hasToldAboutHandOff(spaceID) ? nil
-                : "The note goes to \(choice.displayName), and so to its provider, like anything you send it."
+                : Self.handOffPrivacyLine(choice)
             Self.lastHandOffPrivacyLine = privacy
             guard let note = await self.askForHandOffNote(Self.handOffNote(for: chat), to: choice, privacy: privacy) else { return }
             ProjectSpaces.noteToldAboutHandOff(spaceID)
@@ -459,13 +491,15 @@ extension BrowserWindowController {
             if source.mode == .ownCopy, place.mode == .sameFolder { place.branch = source.branch }
             // (PR 3) A workbench is shared as it is (the last chat in it to end cleans it up).
             if source.mode == .workbench, source.workbench != nil, sourceLives { place = source }
-            let start = AgentProjectStart(spaceID: spaceID, origin: .handOff, firstMessage: (note, "\(title) (hand-off)"))
+            let start = AgentProjectStart(spaceID: spaceID, origin: .handOff, firstMessage: (note, title + EarlierChats.handOffSource))
             // (Nightly review) Resolved after the note sheet: the source's window may have closed meanwhile, and a chat
             // must never start in a pane that's gone. This window's pane takes it then.
             guard !self.isClosingWindow else { return }
             let owner = ProjectSpaces.controller(of: chat).flatMap { $0.browser.map { !$0.isClosingWindow } == true ? $0 : nil }
                 ?? self.agentPaneController
-            if owner.startChat(choice, workplace: place, project: start, shows: true) == nil {
+            let next = owner.startChat(choice, workplace: place, project: start, shows: true)
+            if let next { EarlierChats.carry(from: chat, to: next) }
+            if next == nil {
                 // (Cleanup review) it didn't start after all; (nightly review H1) only a folder made just now, never
                 // the source thread's own live folder.
                 if madeScratch { AereProjects.removeEmptyThreadScratch(place) }
@@ -476,15 +510,19 @@ extension BrowserWindowController {
     }
 
     /// The editable note sheet of Hand to, and (PR 2 review) of the agent chip's "Switch agent" (`switching`).
-    func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?, switching: Bool = false) async -> String? {
+    func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?, switching: Bool = false,
+                            unreadBy: String? = nil) async -> String? {
         if let answer = Self.testHandOffAnswer { return answer(note) }
         if isTesting { return note }
         guard let window else { return nil }
         let alert = NSAlert()
         alert.messageText = switching ? "Continue in a new chat with \(choice.displayName)" : "Hand to \(choice.displayName)"
         var info = switching
-            ? "\(choice.displayName) starts a new chat with this short summary as its first message, in the same folder. Edit it as you like. This chat stays."
-            : "\(choice.displayName) starts with this note as its first message, in the same folder. Edit it as you like."
+            ? "\(choice.displayName) starts a new chat with this short summary as its first message, in the same folder, and can look up the rest of this chat. Edit it as you like. This chat stays."
+            : "\(choice.displayName) starts with this note as its first message, in the same folder, and can look up the rest of this chat. Edit it as you like."
+        if let unreadBy {
+            info = "\(unreadBy) couldn't open this chat, so \(choice.displayName) can't get what was said in it. It starts a new chat in the same folder. This chat stays."
+        }
         if let privacy { info += "\n\n" + privacy }
         alert.informativeText = info
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 200))
@@ -494,6 +532,7 @@ extension BrowserWindowController {
         text.isRichText = false
         text.font = AereTheme.nsBodyFont(size: 12)
         text.string = note
+        text.setSelectedRange(NSRange(location: 0, length: 0))
         text.autoresizingMask = [.width]
         text.isVerticallyResizable = true
         text.textContainer?.widthTracksTextView = true
@@ -502,8 +541,16 @@ extension BrowserWindowController {
         alert.accessoryView = scroll
         alert.addButton(withTitle: switching ? "Start New Chat" : "Hand Off")
         alert.addButton(withTitle: "Cancel")
+        // (Mini, 2026-12-25) It opened scrolled down: the text gets its height only in the sheet.
+        @MainActor func toTop() {
+            text.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: 0, length: (text.string as NSString).length))
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            toTop()
+            DispatchQueue.main.async { toTop() }
         }
         guard response == .alertFirstButtonReturn else { return nil }
         let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)

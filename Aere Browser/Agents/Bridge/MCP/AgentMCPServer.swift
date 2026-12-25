@@ -37,7 +37,8 @@ final class AgentMCPServer {
     static func toolDefinitions(for paneSession: AgentSessionID?) -> [[String: Any]] {
         // (Project memory, part 3) The background tidy gets only its own three tools: no browser, no artifacts.
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMCPTools.definitions(for: paneSession) }
-        return AgentMCPTools.definitions(otherMacs: RemoteHostBrowsers.shared.names(for: paneSession)) + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
+        return AgentMCPTools.definitions(otherMacs: RemoteHostBrowsers.shared.names(for: paneSession)) + ProjectMCPTools.definitions(for: paneSession)
+            + ArtifactMCPTools.definitions(for: paneSession) + EarlierChatTool.definitions(for: paneSession)
     }
 
     /// `instructions`, with a project chat's role BEFORE it (`ProjectMCPTools.roleInstructions`). (2026-12-17, role
@@ -45,9 +46,11 @@ final class AgentMCPServer {
     static func instructions(for paneSession: AgentSessionID?) -> String {
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMemoryTidy.role }
         guard let paneSession else { return instructions }
-        // (Codex reads only the beginning: a plain chat has the media line there, a project chat its role.)
-        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return chatShows + "\n\n" + instructions }
-        return role + "\n\n" + instructions + "\n\n" + chatShows
+        let role = ProjectMCPTools.roleInstructions(for: paneSession), earlier = EarlierChatTool.instructions(for: paneSession)
+        // (Codex reads only the beginning: a project chat's is its role, a plain one's the memory's short line and the media line.)
+        let isInProject = ProjectSpaces.chat(withSession: paneSession)?.projectSpaceID != nil
+        let parts: [String?] = isInProject ? [role, earlier, instructions, chatShows] : [role, chatShows, earlier, instructions]
+        return parts.compactMap { $0 }.joined(separator: "\n\n")
     }
 
     /// (Media in chats, 2026-12-25) What an answer in Aere's chat can show. Agents answered that they can't display a photo here.
@@ -263,7 +266,7 @@ final class AgentMCPServer {
         if let name = params["name"] as? String, ProjectMCPTools.handles(name) {
             return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
         }
-        if let name = params["name"] as? String, ArtifactMCPTools.handles(name) {
+        if let name = params["name"] as? String, ArtifactMCPTools.handles(name) || name == EarlierChatTool.name {
             return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
         }
         if let name = params["name"] as? String, name == AgentMCPTools.actTool {
@@ -379,8 +382,8 @@ final class AgentMCPServer {
         guard let key = Self.key(id) else { return }
         if let old = calls[key] { old.cancel() }
         calls[key] = Task { @MainActor [weak self] in
-            let result = ArtifactMCPTools.handles(name)
-                ? await ArtifactMCPTools.call(name, arguments: arguments, session: paneSessionID)
+            let result = name == EarlierChatTool.name ? await EarlierChatTool.call(arguments, session: paneSessionID)
+                : ArtifactMCPTools.handles(name) ? await ArtifactMCPTools.call(name, arguments: arguments, session: paneSessionID)
                 : await ProjectMCPTools.call(name, arguments: arguments, session: paneSessionID)
             guard let self, !Task.isCancelled, !self.isClosed, self.calls[key] != nil else { return }
             self.calls[key] = nil

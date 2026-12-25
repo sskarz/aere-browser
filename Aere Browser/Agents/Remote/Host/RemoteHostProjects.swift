@@ -146,7 +146,13 @@ enum RemoteHostProjects {
         case .asleep(let saved)?: return await wake(saved, for: text)
         case .saved?: return nil
         }
-        guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
+        var source: AgentPaneChat?
+        if let earlier = setup?.goesOnFrom {
+            let (chat, problem) = await opened(earlier)
+            guard let chat else { return problem }
+            source = chat
+        }
+        guard let pane = source.flatMap(ProjectSpaces.controller) ?? RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         let ready = pane.readyChoices
         guard let first = AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load()) else { return "No agent is ready on that Mac. Set one up there first." }
@@ -158,15 +164,23 @@ enum RemoteHostProjects {
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
         var place = AgentChatWorkplace.none
-        if let folder, !folder.isEmpty {
+        if let source {
+            guard !source.isBusy, source.pendingPermission == nil else { return "\(source.choice.displayName) is still at work in that chat. Stop it first, or wait until it is done." }
+            place = await AgentPaneController.placeToGoOn(from: source)
+            guard source.phase != .closed else { return RemoteHostActions.gone }
+        } else if let folder, !folder.isEmpty {
             let path = RemoteFolderLook.whole(folder, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
             guard await offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return "There is no folder \(RemoteFolderLook.short(path, home: home)) there." }
             place = await ProjectSpaces.workplace(for: url, ownCopy: setup?.ownCopy ?? (AgentWorkplaceMemory.mode == .ownCopy))
             AgentWorkplaceMemory.noteRecent(url)
         }
-        guard let chat = pane.startChat(choice, workplace: place, shows: false) else { return RemoteHostActions.couldNotStart }
+        guard let chat = pane.startChat(choice, workplace: place, shows: false, profileID: source?.profileID) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
+        if let source {
+            chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName)
+            EarlierChats.carry(from: source, to: chat)
+        }
         _ = chat.takeFromAfar([text])
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
@@ -174,8 +188,30 @@ enum RemoteHostProjects {
         return nil
     }
 
+    /// The chat outside projects that another agent goes on from, with what was said in it: one that isn't open here is opened first. Else why not.
+    private static func opened(_ key: UUID) async -> (AgentPaneChat?, String?) {
+        needed.insert(key)
+        defer { needed.remove(key) }
+        let end = Date().addingTimeInterval(30)
+        repeat {
+            switch RemoteHostChats.find(key) {
+            case .live(let chat)? where chat.projectSpaceID == nil:
+                if ![.idle, .starting].contains(chat.phase) {
+                    guard chat.isUnread else { return (chat, nil) }
+                    return (nil, "\(chat.choice.displayName) can\u{2019}t open the earlier chat, so nothing can go on from it.")
+                }
+            case .asleep(let saved)?:
+                open(saved)
+                if let why = openProblem(of: key) { return (nil, "The earlier chat can\u{2019}t be opened: \(why)") }
+            default: return (nil, RemoteHostActions.gone)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        } while Date() < end
+        return (nil, "The earlier chat is still being opened. Try again in a moment.")
+    }
+
     private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
-        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
+        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { text } else { nil } }.first
         return (said ?? chat.personQueue.items.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
     }
 
@@ -198,6 +234,8 @@ enum RemoteHostProjects {
     private enum Opening { case underWay, failed(String, at: Date) }
     private static var openings: [UUID: Opening] = [:]
     private static var opening = 0
+    /// Another agent waits to go on from them.
+    private static var needed: Set<UUID> = []
     static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }
     static func openProblem(of key: UUID) -> String? { if case .failed(let why, _)? = openings[key] { why } else { nil } }
 
@@ -220,9 +258,9 @@ enum RemoteHostProjects {
 
     private static func start(_ saved: AgentPaneLastChat) async -> String? {
         let key = saved.wireKey
-        /// Not opened, written to, deleted or closed there meanwhile, and somebody still looks.
+        /// Not opened, written to, deleted or closed there meanwhile, and somebody still looks, or needs it.
         func isWanted() -> Bool {
-            RemoteHostChats.isAsleep(key) && RemoteHost.shared.connections.contains { $0.watches(key) }
+            RemoteHostChats.isAsleep(key) && (needed.contains(key) || RemoteHost.shared.connections.contains { $0.watches(key) })
                 && !AgentPaneController.all.contains { $0.chatHolding(saved.sessionID) != nil }
         }
         // Someone who goes through the list doesn't start an agent for each row, and never more than two at once.

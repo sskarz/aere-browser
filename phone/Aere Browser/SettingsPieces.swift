@@ -58,11 +58,11 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     var body: some View {
         GeometryReader { screen in
             // (The keyboard takes from the height: the picture is what gives way.)
-            let isWide = screen.size.width >= 640, hasPicture = !textSize.isAccessibilitySize && (isWide || screen.size.height >= 480), layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let isWide = screen.size.width >= 640, hasRoom = isWide || screen.size.height >= 480, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 VStack(spacing: 0) {
                     heading
-                    if hasPicture { picture(high: isWide ? min(190, screen.size.height * 0.36) : screen.size.height > 700 ? 146 : 116) }
+                    if !textSize.isAccessibilitySize { picture(high: isWide ? min(190, screen.size.height * 0.36) : screen.size.height > 700 ? 146 : 116, hasRoom: hasRoom) }
                     if isWide {
                         ScrollView { beside.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 24) }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).fadesAtTop()
                     }
@@ -75,6 +75,8 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                 .environment(\.headingEdge, isWide ? 0 : screen.safeAreaInsets.leading)
                 .fadesAtTop()
             }
+            // (Around both: on the picture alone, the page below it was in its new place at once as the keyboard went.)
+            .animation(isCalm ? .fade : Feel.page.animation, value: hasRoom)
         }
         .background(Color.paper.ignoresSafeArea())
         .background { SheetWidth().accessibilityHidden(true) }
@@ -106,9 +108,15 @@ struct SettingsSheet<Beside: View, Root: View>: View {
         .animation(isCalm ? .fade : Feel.page.animation, value: path)
     }
 
-    private func picture(high: CGFloat) -> some View {
-        SettingsPicture().frame(height: high).padding(.horizontal, 18).padding(.bottom, 8)
-            .transition(isCalm ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
+    /// Without room for it the page comes up over it while it fades. It is still there then: what is taken away as the keyboard comes is gone at once.
+    private func picture(high: CGFloat, hasRoom: Bool) -> some View {
+        SettingsPicture(isSeen: hasRoom).frame(height: high).padding(.horizontal, 18)
+            .scaleEffect(hasRoom || isCalm ? 1 : 0.9, anchor: .top)
+            // (As one: or the checked paper behind it shows through.)
+            .compositingGroup()
+            .opacity(hasRoom ? 1 : 0)
+            .allowsHitTesting(hasRoom)
+            .frame(height: hasRoom ? high + 8 : 0, alignment: .top)
     }
 }
 

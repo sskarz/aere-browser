@@ -6839,3 +6839,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** When git fails, a folder with a `.git` in it or above it stays a project. Making its own copy then fails where the person sees it.
 - **Verification:** `testAProjectGitCantReadIsNoPlainFolder`.
 - **Lesson:** "It failed" isn't "no". Where the wrong answer lets an agent into the real files, a failure takes the careful side. And a hand test never searches for or picks folders that may be the person's: this one picked theirs and froze the Mac with the question.
+
+### 2450. After a switch the new agent knew only a short summary (2026-12-25)
+- **Area:** Agent chats, Switch agent, Hand to, a coordinator's new agent
+- **Symptom:** The new agent knew the first request and the last answer. It asked again for what had been said in between, and what one agent had saved about the person, the next one didn't know.
+- **Root Cause:** A session's history and a harness's memories stay in that harness's own folder. Aere kept the transcript but gave the new agent only a note cut from it, and a chat outside projects had no memory of Aere's at all.
+- **Files / Symbols:** `EarlierChats`, `EarlierChatTool`, `ChatMemory`, `BrowserWindowController.handOffNote`.
+- **Fix / Mitigation:** Aere keeps the earlier chats for the one that carries on, which looks things up in them with a tool. Chats outside projects share a memory, one for each profile (`docs/features/earlier-chat-and-memory.md`).
+- **Verification:** `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `AgentPaneE2ETests+EarlierChat`.
+- **Lesson:** What belongs to the person is kept by Aere, never only by a harness. For anything new, ask what is left of it when the next chat runs another agent.

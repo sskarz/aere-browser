@@ -499,45 +499,14 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Keyboard
 
-    /// Tab order: every visible focusable control, top to bottom then left to right (stage panels first, bar
-    /// last). Done by hand rather than `selectNextKeyView`: AppKit only builds the key-view loop for a window that
-    /// has been key, and under the test host (and for an onboarding window opened behind others) it never is.
-    func focusableViews() -> [NSView] {
-        var found: [NSView] = []
-        func walk(_ view: NSView) {
-            guard !view.isHidden else { return }
-            if view !== rootView, view.canBecomeKeyView, view.acceptsFirstResponder { found.append(view) }
-            if view is NSTextField { return }
-            view.subviews.forEach(walk)
-        }
-        walk(rootView)
-        func key(_ view: NSView) -> (CGFloat, CGFloat) {
-            let frame = view.convert(view.bounds, to: nil)
-            return ((-frame.maxY / 8).rounded(), frame.minX)
-        }
-        return found.sorted { key($0) < key($1) }
-    }
-
-    private func moveFocus(forward: Bool) {
-        guard let window else { return }
-        let views = focusableViews()
-        guard !views.isEmpty else { return }
-        var current: NSView? = window.firstResponder as? NSView
-        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
-            current = editor.delegate as? NSView
-        }
-        let index = current.flatMap { view in views.firstIndex { $0 === view } }
-        let next: Int
-        if let index { next = (index + (forward ? 1 : views.count - 1)) % views.count } else { next = forward ? 0 : views.count - 1 }
-        window.makeFirstResponder(views[next])
-        views.forEach { $0.needsDisplay = true }
-    }
+    /// Tab order: every visible focusable control (stage panels first, bar last). An onboarding window opened behind others never is key.
+    func focusableViews() -> [NSView] { rootView.tabStops }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard outcome == nil else { return false }
         if event.keyCode == 48, modifiers.isSubset(of: .shift) {  // Tab / Shift-Tab walk the key-view loop
-            moveFocus(forward: !modifiers.contains(.shift))
+            rootView.moveFocus(forward: !modifiers.contains(.shift))
             return true
         }
         guard modifiers.isEmpty else { return false }

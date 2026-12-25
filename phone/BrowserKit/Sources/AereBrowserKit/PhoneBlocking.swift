@@ -40,6 +40,9 @@ public final class PhoneBlocking {
         var failures = 0
         /// Because there was no connection.
         var wasOffline = false
+        /// The same for the big part of the work alone, once the index is there. (Optional: older files don't say it.)
+        var partsFailed: Date?
+        var partsFailures: Int?
     }
 
     nonisolated static let index = "index.json"
@@ -85,21 +88,30 @@ public final class PhoneBlocking {
     @ObservationIgnored private var wasAway = false
     /// How things stood before what is asked now.
     @ObservationIgnored private var before: Asked?
+    /// What is asked now, as it is written down in case the app is ended.
+    @ObservationIgnored private var trying: Asked?
+    /// So many parts came with this question.
+    @ObservationIgnored private var news = 0
     @ObservationIgnored private let pages = NSHashTable<PhonePageBlocking>.weakObjects()
     @ObservationIgnored private let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let source: URL
     @ObservationIgnored private let fetch: Fetch
+    /// Between two questions for the same file while the server is too busy, and before all is asked again while there are no rules.
+    @ObservationIgnored private let pauses: (busy: [Duration], again: Duration)
+    @ObservationIgnored private var again: Task<Void, Never>?
     @ObservationIgnored private let folder: URL?
     @ObservationIgnored private let blocker: ContentBlocker?
 
     private static let onKey = "browser.blocksAds", bannersKey = "browser.rejectsBanners"
 
     /// `folder`: nil loads and blocks nothing (tests, the pretend Mac). `source`: may be a folder too, to try rules nobody has yet.
-    init(folder: URL?, store: PhoneStore, defaults: UserDefaults, source: URL = PhoneBrowser.adRules, fetch: Fetch? = nil) {
+    init(folder: URL?, store: PhoneStore, defaults: UserDefaults, source: URL = PhoneBrowser.adRules, fetch: Fetch? = nil,
+         pauses: (busy: [Duration], again: Duration) = ([.seconds(1), .seconds(3), .seconds(8)], .seconds(61))) {
         self.store = store
         self.defaults = defaults
         self.source = source
+        self.pauses = pauses
         self.folder = folder
         self.fetch = fetch ?? { file, etag in
             guard file.isFileURL else { return await FilterListManager.fetch(file, etag: etag, lastModified: nil) }
@@ -122,12 +134,15 @@ public final class PhoneBlocking {
 
     func wake() {
         isAwake = true
+        // (What `sleep` took back goes on: if iOS ends the app now, that counts again.)
+        if before != nil, let trying, let folder { Self.write(trying, in: folder) }
         work()
     }
 
     /// What is on its way may still arrive, but nothing more is asked for.
     func sleep() {
         isAwake = false
+        again?.cancel()
         // (iOS may cut it off or end the app now. That says nothing about the rules.)
         if let before, let folder { Self.write(before, in: folder) }
         wasAway = true
@@ -135,9 +150,11 @@ public final class PhoneBlocking {
 
     /// There is a connection again.
     public func askAgain() {
-        if asked?.wasOffline == true {
-            asked?.failed = nil
-            asked?.failures = 0
+        if var last = asked, last.wasOffline {
+            // (Only if it was a part that didn't come. What iOS ended still counts.)
+            if let parts = last.partsFailed, let failed = last.failed, parts >= failed { (last.partsFailed, last.partsFailures) = (nil, max((last.partsFailures ?? 0) - 1, 0)) }
+            (last.failed, last.failures) = (nil, 0)
+            asked = last
         }
         if isAwake { work() }
     }
@@ -204,10 +221,12 @@ public final class PhoneBlocking {
     private static func isOver(_ time: TimeInterval, since date: Date?, now: Date = Date()) -> Bool { date.map { now.timeIntervalSince($0) >= time || $0 > now } ?? true }
 
     /// Every day: some sites, YouTube first of all, change what the scripts have to do that often. At once without any rules. After a failure
-    /// it waits, longer each time.
+    /// it waits, longer each time. (Without rules and with nothing but the small index that couldn't be had, never longer than a minute:
+    /// the rules may be there when the person opens the app the next time.)
     static func isDue(_ asked: Asked, hasRules: Bool, now: Date = Date()) -> Bool {
         let pauses: [TimeInterval] = [0, 1, 5, 15, 60, 360]
-        guard isOver(pauses[min(max(asked.failures, 1), pauses.count - 1)] * 60, since: asked.failed, now: now) else { return false }
+        func hasWaited(_ failures: Int, since date: Date?) -> Bool { isOver(pauses[min(max(failures, 1), pauses.count - 1)] * 60, since: date, now: now) }
+        guard hasWaited(hasRules ? asked.failures : 1, since: asked.failed), hasWaited(asked.partsFailures ?? 1, since: asked.partsFailed) else { return false }
         return !hasRules || isOver(24 * 3600, since: asked.answered, now: now)
     }
     /// The parts only every three days: mostly all with rules that block are new then, some two megabytes, and WebKit has work with them.
@@ -229,7 +248,30 @@ public final class PhoneBlocking {
                 if isMissing != new { isMissing = new }
             }
             self?.working = nil
+            self?.workAgain()
         }
+    }
+
+    /// Without rules the app doesn't wait to be opened again. (Whether it is time says `isDue`.)
+    private func workAgain() {
+        again?.cancel()
+        guard isAwake, isMissing else { return }
+        again = Task { [weak self, pauses] in
+            try? await Task.sleep(for: pauses.again)
+            if !Task.isCancelled { self?.work() }
+        }
+    }
+
+    /// A server that is too busy (GitHub's caches, for files that are new to them) often has the answer a moment later.
+    private func ask(_ file: URL, _ etag: String?) async -> FilterListManager.FetchResult {
+        var answer = await fetch(file, etag)
+        for pause in pauses.busy {
+            guard case .failure(let reason) = answer, reason.hasPrefix("HTTP 5") || reason == "HTTP 429", isAwake, isOn else { break }
+            try? await Task.sleep(for: pause)
+            guard isAwake, isOn else { break }
+            answer = await fetch(file, etag)
+        }
+        return answer
     }
 
     private func run() async {
@@ -250,12 +292,14 @@ public final class PhoneBlocking {
         guard rules == nil || !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         let before = asked
         (self.before, wasAway) = (before, false)
-        defer { self.before = nil }
+        defer { (self.before, trying) = (nil, nil) }
+        news = 0
         // (Written down first: if iOS ends the app because the rules take too much memory, that counts as a failure too.)
         (asked.failed, asked.failures, asked.wasOffline) = (Date(), asked.failures + 1, false)
+        trying = asked
         Self.write(asked, in: folder)
         do {
-            switch await fetch(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
+            switch await ask(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
             case .notModified: if rules == nil { throw Problem.other } else { asked.parts = Date() }
             case .failure(let reason): throw reason == "network error" ? Problem.offline : .other
             case .success(let data, let etag, _):
@@ -266,6 +310,10 @@ public final class PhoneBlocking {
                     (new.hashes, new.siteHidingDomains, asked.etag) = (old.hashes, old.siteHidingDomains, nil)
                 } else { asked.parts = Date() }
                 if new.key != rules?.key || new.hashes != rules?.plan.hashes {
+                    (asked.partsFailed, asked.partsFailures) = (Date(), (asked.partsFailures ?? 0) + 1)
+                    trying = asked
+                    // (Put away meanwhile: what `sleep` wrote stands.)
+                    if isAwake { Self.write(asked, in: folder) }
                     let rules = try await install(new, blocker, loads: true)
                     guard isOn else { throw Problem.other }
                     use(rules)
@@ -273,12 +321,16 @@ public final class PhoneBlocking {
                     await blocker.removeFilterShards(keeping: Set(new.hashes.map { "f" + $0 }))
                 }
             }
-            (asked.answered, asked.failed, asked.failures) = (Date(), nil, 0)
+            (asked.answered, asked.failed, asked.failures, asked.partsFailed, asked.partsFailures) = (Date(), nil, 0, nil, nil)
         } catch {
             // (Put away or turned off in the middle of it is no failure. What is there already isn't loaded twice.)
             let failed = asked
             asked = before
-            if isAwake, !wasAway, isOn { (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline) }
+            if isAwake, !wasAway, isOn {
+                (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline)
+                // (With each part that came there is less to do the next time.)
+                if news > 0 { asked.failures = 1 } else { (asked.partsFailed, asked.partsFailures) = (failed.partsFailed, failed.partsFailures) }
+            }
         }
         self.asked = asked
         Self.write(asked, in: folder)
@@ -296,10 +348,11 @@ public final class PhoneBlocking {
                 continue
             }
             guard loads, isAwake, isOn else { throw Problem.other }
-            switch await fetch(source.appending(path: hash + ".txt"), nil) {
+            switch await ask(source.appending(path: hash + ".txt"), nil) {
             case .success(let data, _, _):
                 guard let part = await Self.part(data, named: hash) else { throw Problem.other }
                 shards.append(try await blocker.filterShard(rules: part, hash: "f" + hash))
+                news += 1
             case .failure("network error"): throw Problem.offline
             default: throw Problem.other
             }

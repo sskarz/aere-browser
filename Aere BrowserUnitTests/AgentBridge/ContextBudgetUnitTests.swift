@@ -41,6 +41,11 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let browserTools = 650
         static let otherMac = 70
         static let chatShows = 65
+        /// (Chat memory, 2026-12-25) One line for every chat outside projects while "Remember across chats" is on, and one for
+        /// a chat that carries on from another, with its tool.
+        static let chatMemoryRole = 65
+        static let earlierChatRole = 65
+        static let earlierChatTool = 200
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
@@ -65,6 +70,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         (ArtifactMCPTools.artifactTools + (thread ? [ArtifactMCPTools.statusTool] : [])).map(ArtifactMCPTools.definition)
     }
 
+    /// What a chat outside projects is offered, as Aere is set up at first (memory on).
+    private var plainTools: [[String: Any]] { AgentMCPTools.definitions() + [ChatMemory.definition()] + artifactTools() }
+
     /// The JSON a line carries, written again with sorted keys and no other change.
     private func canonical(_ data: Data) throws -> Data {
         let object = try JSONSerialization.jsonObject(with: data)
@@ -73,7 +81,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
 
     func testWireBytesAreSortedAndTheSameEveryTime() throws {
         let roles: [(String, [[String: Any]])] = [
-            ("plain", AgentMCPTools.definitions() + artifactTools()),
+            ("plain", plainTools),
             ("coordinator", AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
             ("thread", AgentMCPTools.definitions() + projectTools(threadNames(ask: true)) + artifactTools(thread: true)),
         ]
@@ -83,8 +91,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             if line.last == 0x0A { line.removeLast() }
             XCTAssertEqual(line, try canonical(line), "\(role): keys go out sorted, so every launch sends the same bytes")
             // Built again from scratch (new dictionaries): the same bytes.
-            let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": AgentMCPTools.definitions()
-                + (role == "plain" ? [] : projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true),
+            let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": role == "plain" ? plainTools : AgentMCPTools.definitions()
+                + (projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true),
                                                      coordinator: role == "coordinator"))
                 + artifactTools(thread: role == "thread")]]
             var second = AgentBridgeWire.line(again)
@@ -123,6 +131,14 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(browser + tokens(AgentMCPServer.instructions), Budget.browserTools)
         // (Media in chats, 2026-12-25) One line for every chat of Aere's own.
         XCTAssertLessThanOrEqual(tokens(AgentMCPServer.chatShows), Budget.chatShows)
+        // (2026-12-25) The memory of chats outside projects, and what a chat after a switch of agent has on top.
+        let chatMemory = tokens([ChatMemory.definition()]), memoryRole = tokens(ChatMemory.role)
+        let earlier = tokens([EarlierChatTool.definition()]), earlierRole = tokens(EarlierChatTool.role)
+        print("AGENT-METRIC context.tools chatMemory=\(chatMemory) role=\(memoryRole) earlierChat=\(earlier) role=\(earlierRole)")
+        XCTAssertLessThanOrEqual(chatMemory, Budget.memoryTool)
+        XCTAssertLessThanOrEqual(memoryRole, Budget.chatMemoryRole)
+        XCTAssertLessThanOrEqual(earlier, Budget.earlierChatTool)
+        XCTAssertLessThanOrEqual(earlierRole, Budget.earlierChatRole)
         // (Your Machines) A project's chat where another Mac was let in.
         let withOtherMac = tokens(AgentMCPTools.definitions(otherMacs: ["MacBook Pro"])) - browser
         print("AGENT-METRIC context.tools otherMac=\(withOtherMac)")
@@ -167,7 +183,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             .deletingLastPathComponent().appendingPathComponent("tools/context-budget/fixtures", isDirectory: true)
         let base = AgentMCPServer.instructions
         let fixtures: [(String, String, [[String: Any]])] = [
-            ("plain", AgentMCPServer.chatShows + "\n\n" + base, AgentMCPTools.definitions() + artifactTools()),
+            ("plain", ChatMemory.role + "\n\n" + AgentMCPServer.chatShows + "\n\n" + base, plainTools),
             // Claude Code has its own question tool, so no ask_person (`ProjectMCPTools.hasOwnQuestionTool`).
             ("coordinator", ProjectMCPTools.coordinatorRole + "\n\n" + base + "\n\n" + AgentMCPServer.chatShows,
              AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
