@@ -1,0 +1,80 @@
+//
+//  ProjectsScreen.swift
+//  Aere Agents
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct ProjectsScreen: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let links = app.shown.links
+        ListPage(title: "Projects") {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(links) { MacTrouble(link: $0) }
+                ForEach(links) { link in
+                    // With several Macs each has its name over its projects.
+                    if links.count > 1 {
+                        HStack(spacing: 10) {
+                            MacMark(link: link, side: 24)
+                            Text(link.name).font(.headline).accessibilityAddTraits(.isHeader)
+                        }
+                        .padding(.leading, 8).padding(.top, 14).padding(.bottom, 6)
+                    }
+                    ForEach(link.projects) { project in
+                        Button { app.show([.project(mac: link.id, project.id)]) } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.pressRow)
+                    }
+                    .opacity(link.isFresh ? 1 : 0.6)
+                    if link.isFresh, link.projects.isEmpty { Text("Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 8) }
+                }
+            }
+            .motion(value: links.map { "\($0.trouble == nil)\($0.projects.count)" })
+        }
+    }
+}
+
+extension RemoteProject {
+    var isWorking: Bool { chats.contains { $0.group == "working" } }
+    /// Of the chat that matters most right now.
+    var newest: String {
+        let line = (chats.first { $0.group == "needsYou" } ?? chats.first { $0.group == "working" } ?? coordinator ?? threads.first)?.line ?? ""
+        return line.isEmpty && isWorking ? "Working" : line
+    }
+}
+
+private struct ProjectRow: View {
+    let project: RemoteProject
+    let isFresh: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let isLarge = textSize.isAccessibilitySize, needs = project.chats.contains { $0.group == "needsYou" }, line = project.newest
+        HStack(spacing: 13) {
+            ProjectMark(stored: project.icon, side: 38)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(project.name).bold().lineLimit(isLarge ? 2 : 1)
+                if !line.isEmpty { Text(verbatim: line).font(.subheadline).soft().lineLimit(isLarge ? 2 : 1).id(line).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity)) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ZStack(alignment: .trailing) {
+                if isFresh, project.isWorking { InkLine().frame(width: 44, height: 14).transition(.opacity) }
+                else if needs { NeedDot().transition(.scale.combined(with: .opacity)) }
+                else { PenMark(.next, side: 15).opacity(0.5).transition(.opacity) }
+            }
+        }
+        .animation(.easeOut(duration: 0.26), value: line)
+        .animation(Feel.panel.animation, value: "\(needs)\(project.isWorking)")
+        .multilineTextAlignment(.leading)
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .padding(.vertical, 6)
+        .frame(minHeight: 62)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(needs ? "Needs you" : project.isWorking ? "Working" : "")
+    }
+}

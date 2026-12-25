@@ -68,7 +68,7 @@ struct AlertSwitch: View {
     }
 }
 
-/// On the first page, once: that there are alerts.
+/// Where what needs the person is, once: that there are alerts.
 struct AlertOffer: View {
     @Environment(AppModel.self) private var app
     static let key = "alertsOffered"

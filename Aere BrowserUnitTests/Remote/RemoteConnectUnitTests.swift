@@ -71,6 +71,18 @@ final class RemoteConnectUnitTests: XCTestCase {
         XCTAssertNil(unknown)
     }
 
+    /// While macOS asks about the local network, or after Don't Allow, only Bonjour is left out: Tailscale needs no such permission.
+    func testABonjourThatIsRefusedIsNotATakenPort() {
+        for code in [RemoteDialer.policyDenied, -65_563] {
+            XCTAssertTrue(RemoteDirectCenter.isRefusedByBonjour(.failed(.dns(code))))
+            XCTAssertTrue(RemoteDirectCenter.isRefusedByBonjour(.waiting(.dns(code))))
+        }
+        for state: NWListener.State in [.setup, .ready, .cancelled, .failed(.posix(.EADDRINUSE)), .waiting(.posix(.ENETDOWN))] {
+            XCTAssertFalse(RemoteDirectCenter.isRefusedByBonjour(state))
+        }
+        XCTAssertEqual([1, 2, 3, 7, 50].map(RemoteDirectCenter.pauseOfBonjour), [30, 60, 120, 1800, 1800])
+    }
+
     /// On one address of this Mac and no other.
     func testItListensOnOneAddressAlone() async throws {
         let port = try XCTUnwrap(NWEndpoint.Port(rawValue: 47_399)), queue = DispatchQueue(label: "one address")

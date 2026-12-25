@@ -54,6 +54,9 @@ final class RemoteDirectCenter {
     private var tailscaleNames: [String] = []
     /// What the listener's Bonjour record says.
     private var said: [String: String]?
+    /// Bonjour said no, so many times in a row. Until `sayAgain` this Mac listens without it.
+    private var refusals = 0
+    private var sayAgain: DispatchWorkItem?
     /// (Tests) They listen on no port.
     static var portOverride: UInt16?
 
@@ -70,6 +73,9 @@ final class RemoteDirectCenter {
     func startLooking() {
         looking += 1
         guard looking == 1 else { return }
+        refusals = 0
+        sayAgain?.cancel()
+        sayAgain = nil
         RemoteHost.shared.pageOpened()
         follow()
         changed()
@@ -98,6 +104,7 @@ final class RemoteDirectCenter {
 
     /// Whether the person's own machines on Tailscale get an answer while the page is closed. The one place that decides it.
     private var answersOwnMachines: Bool { Self.mayWaitOnTailscale }
+    var answersWithoutThePage: Bool { answersOwnMachines && !RemoteMac.tailscaleAddresses.isEmpty }
 
     /// Not a Dev build beside the person's own Aere, unless it is told to: their other Macs would find the wrong one.
     private static let mayWaitOnTailscale = !AereBuildIdentity.current.isDev || ProcessInfo.processInfo.arguments.contains("--waits-on-tailscale")
@@ -218,6 +225,7 @@ final class RemoteDirectCenter {
                     self.port = number
                     self.sayWhoThisIs()
                     self.changed()
+                case _ where self.said != nil && Self.isRefusedByBonjour(state): self.listenWithoutBonjour()
                 case .failed:
                     self.stopListening()
                     self.listen()
@@ -225,8 +233,44 @@ final class RemoteDirectCenter {
                 }
             }
         }
+        made.serviceRegistrationUpdateHandler = { [weak self, weak made] change in
+            MainActor.assumeIsolated {
+                guard let self, let made, self.listener === made, case .add = change else { return }
+                self.refusals = 0
+            }
+        }
         sayWhoThisIs()
         made.start(queue: .main)
+    }
+
+    /// macOS' question about the local network is open or was answered with Don't Allow, or its Bonjour service just restarts. That ends the
+    /// whole listener, Tailscale too, on every port alike.
+    nonisolated static func isRefusedByBonjour(_ state: NWListener.State) -> Bool {
+        switch state {
+        case .failed(.dns), .waiting(.dns): true
+        default: false
+        }
+    }
+
+    /// Reached at its addresses all the same, and Bonjour is tried again later: each time takes the listener away for a moment.
+    private func listenWithoutBonjour() {
+        refusals += 1
+        sayAgain?.cancel()
+        let work = DispatchWorkItem { MainActor.assumeIsolated { RemoteDirectCenter.shared.mayBeSaidAgain() } }
+        sayAgain = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseOfBonjour(after: refusals), execute: work)
+        move()
+    }
+
+    /// Half a minute, then twice as long each time, up to half an hour: after Don't Allow it stays that way.
+    nonisolated static func pauseOfBonjour(after refusals: Int) -> TimeInterval { min(30 * pow(2, Double(max(refusals, 1) - 1)), 1800) }
+
+    /// The pause is over, or macOS lets Aere look for others: then it lets it be found too.
+    func mayBeSaidAgain() {
+        guard sayAgain != nil else { return }
+        sayAgain?.cancel()
+        sayAgain = nil
+        sayWhoThisIs()
     }
 
     /// No `newConnectionLimit`: that is how many connections it takes in all, not at once, and then it is deaf. `take` sees to how many there are.
@@ -241,7 +285,7 @@ final class RemoteDirectCenter {
     /// listens on Tailscale alone: Bonjour makes macOS ask about the local network. Called whenever one of these may have changed.
     func sayWhoThisIs() {
         Task { @MainActor [weak self] in
-            guard let identity = await RemoteMac.identity(), let self, let listener = self.listener, self.place == .everywhere else { return }
+            guard let identity = await RemoteMac.identity(), let self, let listener = self.listener, self.place == .everywhere, self.sayAgain == nil else { return }
             let me = self.nearby(identity), record = self.isLooking ? RemoteDirect.record(of: me) : [:]
             guard record != self.said else { return }
             self.said = record
@@ -503,6 +547,9 @@ final class RemoteDirectCenter {
         askingTailscale = nil
         held = [:]
         retries = 0
+        refusals = 0
+        sayAgain?.cancel()
+        sayAgain = nil
         isMoving = false
         tryAgain?.cancel()
         tryAgain = nil

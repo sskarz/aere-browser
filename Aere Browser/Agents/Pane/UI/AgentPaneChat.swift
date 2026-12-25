@@ -741,10 +741,20 @@ final class AgentPaneChat {
     /// (iPhone, 2026-12-25) What was written on another device and didn't go: it waits here for the next message from there, or for Try
     /// again, and never lands in this Mac's box.
     private(set) var unsentFromAfar: [String] = []
-    /// The last messages that came from there: a message says nothing of where it was written.
-    private var writtenAfar: [String] = []
-    /// Before `text` is sent or queued.
-    func noteFromAfar(_ text: String) { writtenAfar = writtenAfar.suffix(20) + [text.trimmingCharacters(in: .whitespacesAndNewlines)] }
+    /// Those of them that are in `contentAfterWake`.
+    private var afarAfterWake: [String] = []
+    /// Messages from another device, in the order they were written: sent now, or queued. What waits in the box here stays there.
+    func takeFromAfar(_ texts: [String]) -> Bool {
+        var texts = texts
+        // More than can wait: the oldest go as one.
+        let over = texts.count - AgentPaneMessageQueue.maxItems
+        if over > 0 { texts = [texts[...over].joined(separator: "\n\n")] + texts[(over + 1)...] }
+        return texts.allSatisfy { text in
+            guard acceptsQueuedMessage else { return sendFromPerson(text, context: [], contextNames: nil, takesFiles: false, isFromAfar: true) }
+            let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (queueStyle.delivery(for: .returnKey) ?? .afterTurn)
+            return queue(text, delivery: delivery, takesFiles: false, isFromAfar: true)
+        }
+    }
     func takeUnsentFromAfar() -> [String] {
         defer { unsentFromAfar = [] }
         return unsentFromAfar
@@ -753,18 +763,8 @@ final class AgentPaneChat {
 
     /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
     private func keepUnsentFromAfar() {
-        func isFromAfar(_ text: String) -> Bool { writtenAfar.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        var words: [String] = []
-        if let text = textAfterWake, isFromAfar(text) {
-            words.append(text)
-            textAfterWake = nil
-        }
-        func isWanted(_ message: (text: String, from: String?, forward: AgentPaneForward?, raw: String?)) -> Bool {
-            message.from == nil && message.forward == nil && isFromAfar(message.text)
-        }
-        words += queuedMessages.filter { isWanted($0) }.map(\.text)
-        queuedMessages.removeAll { isWanted($0) }
-        words += personQueue.takeAll { isFromAfar($0.text) }.map(\.text)
+        let words = afarAfterWake + personQueue.takeAll { $0.isFromAfar }.map(\.text)
+        afarAfterWake = []
         guard !words.isEmpty else { return }
         unsentFromAfar += words
         appendEntry(.notice(text: Self.unsentFromAfarNotice, isProblem: true))
@@ -854,6 +854,7 @@ final class AgentPaneChat {
         guard phase == .ready, client != nil, let content = contentAfterWake else { return }
         contentAfterWake = nil
         textAfterWake = nil
+        afarAfterWake = []
         answerAfterWake = false
         filesAfterWake = []
         takeSlot(for: content)
@@ -934,7 +935,7 @@ final class AgentPaneChat {
     /// waits in the box here stays there.
     @discardableResult
     func queue(_ text: String, context: [AgentChatContent] = [], contextNames: String? = nil,
-               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true) -> Bool {
+               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true, isFromAfar: Bool = false) -> Bool {
         guard !holdsMessages, !isSetAside else { return false }
         switch phase {
         case .failed, .closed, .ready, .resting: return false
@@ -949,7 +950,7 @@ final class AgentPaneChat {
         // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
         // (Review) Kept as `.intoTurn` it would sit under "Steering" until a step of the next turn ran.
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
-        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed)
+        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: isFromAfar)
         hasUnseenFinish = false
         if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         onChange?(.queue)
@@ -1124,7 +1125,9 @@ final class AgentPaneChat {
         guard !personQueue.held.isEmpty, personQueue.steering.isEmpty else { return }
         holdQueueForNextMessage = false
         let all = personQueue.takeHeldForSending()
-        let going = queueStyle.sendsQueuedTogether ? all : [all[0]]
+        // One that has to wake its agent first may come back: then each has to go where it was written.
+        let together = phase == .resting ? Array(all.prefix { $0.isFromAfar == all[0].isFromAfar }) : all
+        let going = queueStyle.sendsQueuedTogether ? together : [all[0]]
         for rest in all.dropFirst(going.count).reversed() { personQueue.putFront(rest) }
         let text = going.map(\.text).joined(separator: "\n\n")
         let files = going.flatMap(\.files)
@@ -1134,7 +1137,7 @@ final class AgentPaneChat {
         let typed = going.contains { $0.typed != nil } ? going.map { $0.typed ?? $0.text }.joined(separator: "\n\n") : nil
         onChange?(.queue)
         if !send(text, context: context, contextNames: names.isEmpty ? nil : names, takesFiles: false, queuedFiles: files,
-                 typed: typed) {
+                 typed: typed, fromAfar: going.filter(\.isFromAfar).map(\.text)) {
             // (Review) Couldn't go: back in the queue, nothing lost.
             for message in going.reversed() { personQueue.putFront(message) }
             onChange?(.queue)
@@ -1154,7 +1157,8 @@ final class AgentPaneChat {
             personQueue.markHeld(personQueue.handedOver.map(\.id))
             if !queueStyle.sendsQueuedAfterStop, !sendsQueueAfterStop {
                 // Codex: back into the box, unsent ("restore them into the composer").
-                restoreToBox(personQueue.takeAll())
+                // One from another device has no box here: it goes next.
+                restoreToBox(personQueue.takeAll { !$0.isFromAfar })
             }
         case .failed:
             // Like Antigravity after an error: they wait for the person's next message (or Send now), so a failing turn
@@ -1205,13 +1209,15 @@ final class AgentPaneChat {
     /// The person sends `text` from the box while the chat is ready. Messages still queued (after a failed turn) go
     /// first, the way the harness sends queued ones.
     @discardableResult
-    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true) -> Bool {
+    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true, isFromAfar: Bool = false) -> Bool {
         holdQueueForNextMessage = false
-        guard !personQueue.isEmpty else { return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles) }
+        guard !personQueue.isEmpty else {
+            return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, fromAfar: isFromAfar ? [text] : [])
+        }
         let pending = takesFiles ? attachments.takePending() : []
         let inlined = AgentPastedText.inline(text, files: pending)
         guard personQueue.add(inlined.text, files: inlined.files, context: context, contextNames: contextNames, delivery: .afterTurn,
-                              typed: inlined.typed) != nil else {
+                              typed: inlined.typed, isFromAfar: isFromAfar) != nil else {
             attachments.putBack(pending)
             return false
         }
@@ -1304,6 +1310,8 @@ final class AgentPaneChat {
     /// The earlier session couldn't be reopened and a new one starts: a plain chat drops the earlier chat's name (its
     /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
     private func dropReopenedName() {
+        // Unless the earlier chat is still in the list, under its key.
+        if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) { keepGivenKey(savedKey) }
         reopenFailed = true
         if projectSpaceID == nil, title == reopenedName {
             title = nil
@@ -1433,7 +1441,7 @@ final class AgentPaneChat {
 
     /// (PR 4) Something was said in it (a message, an answer or tool use; notices don't count).
     var hasBeenTalkedIn: Bool {
-        !queuedMessages.isEmpty || entries.contains { entry in
+        !queuedMessages.isEmpty || !unsentFromAfar.isEmpty || personQueue.items.contains(where: \.isFromAfar) || entries.contains { entry in
             switch entry.kind {
             case .user, .agent, .activity: true
             case .notice, .card: false
@@ -1848,6 +1856,9 @@ final class AgentPaneChat {
 
     /// The key it was saved with. Its own again once its session is loaded.
     var savedKey: UUID? { didSet { if let savedKey { projectKey = savedKey } } }
+
+    /// It goes on from one that failed (Try again): also a new session has the saved key, if no other chat does.
+    var keepsSavedKey = false
 
     private var hasSessionKey = false
 
@@ -2452,7 +2463,7 @@ final class AgentPaneChat {
     /// coordinator's note and the person's files go with it (nothing is taken from this chat's composer then).
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
               setsTitle: Bool = true, forward: AgentPaneForward? = nil, queuedFiles: [AgentPaneAttachment] = [],
-              typed: String? = nil, raw: String? = nil, onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              typed: String? = nil, raw: String? = nil, fromAfar: [String] = [], onSettled: ((Bool) -> Void)? = nil) -> Bool {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
@@ -2539,7 +2550,8 @@ final class AgentPaneChat {
             contentAfterWake = content
             let persons = Self.isThePersons(from) && setsTitle
             let wrote = !(files.count > 0 && text == Self.filesOnlyText(files.count))
-            textAfterWake = persons && wrote ? text : nil
+            textAfterWake = persons && wrote && fromAfar.isEmpty ? text : nil
+            afarAfterWake = fromAfar
             answerAfterWake = from == Self.codexAnswerSource
             // (Review) Their files come back too if it can't wake (they stay on disk until the chat closes).
             filesAfterWake = persons ? files : []

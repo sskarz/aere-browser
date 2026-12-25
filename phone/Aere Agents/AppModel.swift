@@ -11,21 +11,29 @@ import Network
 import Observation
 import UIKit
 
+/// What is always one press away (`TabMarks`). Each keeps the pages that were opened from it.
+enum Tab: CaseIterable { case chats, projects, needs }
+
 enum Page: Hashable {
     case project(mac: UUID, UUID)
+    /// A project's threads. With room for both they stand beside its chat, and so do the pages after this one (`AppModel.panel`).
+    case threads(mac: UUID, UUID)
+    /// `project`: `RemoteWire.noProject` for a chat outside projects.
     case chat(mac: UUID, project: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .chat(let mac, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .chat(let mac, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .chat(_, let project, _): project
+        case .project(_, let project), .threads(_, let project), .chat(_, let project, _): project
         }
     }
+
+    var isThreads: Bool { if case .threads = self { true } else { false } }
 }
 
 /// What an agent asks, over whatever page the person is on.
@@ -42,16 +50,28 @@ enum Sheet: Identifiable, Hashable {
     var id: Self { self }
 }
 
-struct ProjectID: Hashable, Codable {
-    var mac: UUID
-    var project: UUID
+/// Who gets a new message: an agent, which starts a chat outside projects with it, or a project's coordinator.
+enum Addressee: Hashable, Codable {
+    case agent(mac: UUID, String)
+    case project(mac: UUID, UUID)
+
+    var mac: UUID {
+        switch self {
+        case .agent(let mac, _), .project(let mac, _): mac
+        }
+    }
 }
 
-/// A message to a project's coordinator that isn't sent yet (`Composer`).
+/// A message that isn't sent yet (`Composer`).
 struct NewMessage: Codable, Equatable {
     var text = ""
-    /// Nil: the person picks the project.
-    var to: ProjectID?
+    /// Nil: the person picks.
+    var addressee: Addressee?
+    /// Where the agent works, and the Mac that folder is on (`AppModel.folder`). Nil: in none of the person's. Never picked for them.
+    var folder: RemoteFolders.Folder?
+    var folderMac: UUID?
+    /// Only for this chat: as in the one it is like. Nil: as `AppModel.ownsCopy`.
+    var ownCopy: Bool?
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
@@ -63,11 +83,57 @@ final class AppModel {
     let macs: PhoneMacs
     /// The pretend Mac, while the person looks around with it.
     private(set) var demo: PhoneMacs?
-    var path: [Page] = []
+    // What takes the page from under the keyboard puts that away before it changes anything. Never while it does (`willSet`): iOS lays the page
+    // out right then, with the old value, and nobody hears of the new one.
+    var tab: Tab {
+        get { tabNow }
+        set { if newValue != tabNow { Keyboard.putAway() }; tabNow = newValue }
+    }
+    private var tabNow = Tab.chats
+    private var paths: [Tab: [Page]] {
+        get { pathsNow }
+        set { if newValue != pathsNow { Keyboard.putAway() }; pathsNow = newValue }
+    }
+    private var pathsNow: [Tab: [Page]] = [:]
+    /// Of the tab on screen.
+    var path: [Page] {
+        get { paths[tab] ?? [] }
+        set { paths[tab] = newValue }
+    }
+    /// An open iPhone Duo: the sidebar and a project's threads have room beside the page.
+    var isWide = false
+    /// The sidebar beside the page, where there is room for both.
+    private(set) var keepsSide = UserDefaults.standard.object(forKey: AppModel.sideKey) as? Bool ?? true
+    /// The sidebar in front, on any other phone.
+    var isSideOut: Bool {
+        get { isSideOutNow }
+        set { if newValue != isSideOutNow { Keyboard.putAway() }; isSideOutNow = newValue }
+    }
+    private var isSideOutNow = false
+    /// Its search has the keyboard.
+    var isSearching = false
+    /// The card over the message box of a new chat (`SetupCard`).
+    var setup: Setup? {
+        get { setupNow }
+        set { if newValue != setupNow, newValue != nil || !isWriting { Keyboard.putAway() }; setupNow = newValue }
+    }
+    private var setupNow: Setup?
+    /// The threads on screen are searched.
+    var searchesThreads: Bool {
+        get { searchesThreadsNow }
+        set { if searchesThreadsNow, !newValue { Keyboard.putAway() }; searchesThreadsNow = newValue }
+    }
+    private var searchesThreadsNow = false
     var sheet: Sheet?
-    var asking: Asking?
-    /// The bar at the bottom of the first page is open for writing.
+    var asking: Asking? {
+        get { askingNow }
+        set { if newValue != askingNow { Keyboard.putAway() }; askingNow = newValue }
+    }
+    private var askingNow: Asking?
+    /// The box of a new chat has the keyboard.
     private(set) var isWriting = false
+    /// The box of a chat that has it: two stand beside each other on a wide phone.
+    var writer: UUID?
     let places = Places()
     let deck = NeedDeck()
     let coach = Coach()
@@ -75,11 +141,12 @@ final class AppModel {
     private(set) var opened = 0
     /// An alert may take its page away, and iOS may end the app in the middle of a word. What is written to the pretend Mac isn't kept.
     var message = NewMessage() { didSet { if demo == nil, message != oldValue { keepMessage() } } }
-    private static let messageKey = "newMessage", lastKey = "newMessage.lastProject"
+    private static let messageKey = "newMessage", lastKey = "newMessage.last", sideKey = "sidebarBeside", picksKey = "newMessage.picks", ownKey = "newMessage.ownCopy"
 
     var shown: PhoneMacs { demo ?? macs }
-    var hasProjects: Bool { shown.links.contains { !$0.projects.isEmpty } }
-    /// Its card is over what it is about: the first page, or a question that is open. That one starts below it.
+    /// What needs the person, as the tab and the sidebar have it.
+    var needsSomething: Bool { deck.count > 0 || shown.links.contains { !$0.undelivered.isEmpty } }
+    /// Its card is over what it is about: a tab's first page, or a question that is open. That one starts below it.
     var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
     @ObservationIgnored private var leaving: Task<Void, Never>?
@@ -138,41 +205,145 @@ final class AppModel {
         UserDefaults.standard.set(message.text.isEmpty ? nil : try? JSONEncoder().encode(message), forKey: Self.messageKey)
     }
 
-    private var projects: [ProjectID] { shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } } }
+    /// Whoever a new message can go to on this Mac. While it hasn't said, only whoever got the last one. One whose Aere doesn't let a phone
+    /// start chats has only its projects.
+    func addressees(on link: PhoneLink) -> [Addressee] {
+        if let agents = link.agents, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
+        if link.isFresh, !link.looksForAgents { return link.projects.map { .project(mac: link.id, $0.id) } }
+        return last.map { $0.mac == link.id ? [$0] : [] } ?? []
+    }
+
+    /// Who gets the message that is being written: whoever was picked, or got the last one. What is written may have been for one that is gone:
+    /// that one isn't swapped.
+    var addressee: Addressee? {
+        let all = shown.links.flatMap { addressees(on: $0) }
+        if let picked = message.addressee, all.contains(picked) || !message.isEmpty { return all.contains(picked) ? picked : nil }
+        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first
+    }
+
+    /// The Mac a new chat runs on.
+    var addressedMac: PhoneLink? { (addressee ?? message.addressee ?? last).flatMap { shown[$0.mac] } ?? shown.links.first }
+
+    private var last: Addressee? { didSet { if demo == nil { UserDefaults.standard.set(last.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.lastKey) } } }
+
+    func address(_ to: Addressee) {
+        message.addressee = to
+        last = to
+    }
+
+    /// The same agent there, if it has it.
+    func address(_ link: PhoneLink) {
+        let all = addressees(on: link)
+        var kind: String?
+        if case .agent(_, let picked)? = addressee { kind = picked }
+        if let to = all.first(where: { $0 == .agent(mac: link.id, kind ?? "") }) ?? all.first { address(to) }
+    }
+
+    /// The folder of the new chat. Of the Mac it runs on: one that was picked on another isn't there.
+    var folder: RemoteFolders.Folder? { message.folderMac == addressedMac?.id ? message.folder : nil }
+
+    func take(_ folder: RemoteFolders.Folder?, on mac: UUID) {
+        holdAddressee()
+        (message.folder, message.folderMac, message.ownCopy) = (folder, folder == nil ? nil : mac, nil)
+    }
+
+    /// From now on it is for this one, whoever comes or goes meanwhile.
+    private func holdAddressee() { if message.addressee == nil { message.addressee = addressee } }
+
+    // MARK: How a new chat works
+
+    /// What was picked for each agent on each Mac. The next chat has it too.
+    private var picks = AppModel.keptPicks {
+        didSet { if demo == nil { UserDefaults.standard.set(picks, forKey: Self.picksKey) } }
+    }
+    /// In a git project's folder the agent has a copy of its own.
+    var ownsCopy = AppModel.keptOwn { didSet { if demo == nil { UserDefaults.standard.set(ownsCopy, forKey: Self.ownKey) } } }
+
+    /// For the chat that is being written.
+    var takesOwnCopy: Bool { message.ownCopy ?? ownsCopy }
+
+    private static var keptPicks: [String: [String: String]] { UserDefaults.standard.dictionary(forKey: picksKey) as? [String: [String: String]] ?? [:] }
+    private static var keptOwn: Bool { UserDefaults.standard.object(forKey: ownKey) as? Bool ?? true }
+
+    /// What that agent offers there, as it was picked here. Empty: its Mac hasn't said.
+    func options(of to: Addressee?) -> [RemoteOption] {
+        guard case .agent(let mac, let kind)? = to, let there = shown[mac]?.options(for: kind) else { return [] }
+        let mine = picks["\(mac) \(kind)"] ?? [:]
+        return there.map { option in
+            var option = option
+            if let value = mine[option.id], RemotePhoneLimits.mayPick(value, for: option) { option.value = value }
+            return option
+        }
+    }
+
+    func pick(_ value: String, for option: String) {
+        guard case .agent(let mac, let kind)? = addressee else { return }
+        picks["\(mac) \(kind)", default: [:]][option] = value
+    }
+
+    /// The mode as it is on screen: that Mac's own may be another by now, and a chat starts in the one that was seen or not at all. Of the
+    /// rest only what is another than there.
+    private func picked(of to: Addressee) -> [String: String] {
+        guard case .agent(let mac, let kind) = to else { return [:] }
+        let there = Dictionary((shown[mac]?.options(for: kind) ?? []).map { ($0.id, $0.value) }) { $1 }
+        let mine = options(of: to).filter { RemotePhoneLimits.mayPick($0.value, for: $0) && ($0.kind == "mode" || $0.value != there[$0.id]) }
+        return Dictionary(mine.map { ($0.id, $0.value) }) { $1 }
+    }
+
+    /// Another one where `chat` runs, with the same agent.
+    func newChat(on link: PhoneLink, like chat: UUID?) {
+        let state = chat.flatMap { link.chats[$0]?.state }
+        if let kind = state?.agent, link.agents?.contains(where: { $0.kind == kind }) == true { address(.agent(mac: link.id, kind)) } else { address(link) }
+        if let chat { for option in link.options(in: chat) ?? [] where RemotePhoneLimits.mayPick(option.value, for: option) { pick(option.value, for: option.id) } }
+        // Without a copy of its own it worked in the folder itself, whether that is a git project or not.
+        take(state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy) }, on: link.id)
+        if message.folder != nil { message.ownCopy = state?.isOwnCopy ?? false }
+        newChat()
+    }
 
     func write() {
         guard !isWriting else { return }
         bringMessageBack()
+        holdAddressee()
         asking = nil
-        let all = projects
-        if let picked = message.to, !all.contains(picked) { message.to = nil }
-        // What is written already may have been for one that is gone: that one isn't swapped.
-        if message.to == nil, message.isEmpty {
-            let last = demo == nil ? UserDefaults.standard.data(forKey: Self.lastKey).flatMap { try? JSONDecoder().decode(ProjectID.self, from: $0) } : nil
-            message.to = last.flatMap { all.contains($0) ? $0 : nil } ?? all.first
-        }
+        // Before the card goes: the keyboard is this box's from now on.
         isWriting = true
+        setup = nil
         coach.did("write")
     }
 
-    /// What was written stays, and is there the next time.
-    func stopWriting() {
+    /// What was written stays, and is there the next time. `isGone`: the keyboard is, or belongs to another field already.
+    func stopWriting(isGone: Bool = false) {
+        if isWriting, !isGone { Keyboard.putAway() }
         isWriting = false
-        if message.isEmpty { message = NewMessage() }
+        if message.isEmpty { message.addressee = nil }
     }
 
     func sendMessage() {
-        guard let to = message.to, !message.isEmpty, let link = shown[to.mac], let project = link.project(to.project) else { return }
-        link.send(message.text, project: to.project, chat: project.coordinator?.id)
-        if demo == nil { UserDefaults.standard.set(try? JSONEncoder().encode(to), forKey: Self.lastKey) }
+        // First: a correction that iOS still has for the last word belongs to it, not to the empty box afterwards.
+        Keyboard.putAway()
+        guard let to = addressee, !message.isEmpty, let link = shown[to.mac] else { return }
+        let page: Page
+        switch to {
+        case .agent(let mac, let kind):
+            let folder = message.folderMac == mac ? message.folder : nil
+            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picked(of: to)))
+        case .project(let mac, let id):
+            guard let project = link.project(id) else { return }
+            link.send(message.text, project: id, chat: project.coordinator?.id)
+            page = .project(mac: mac, id)
+        }
+        last = to
         message = NewMessage()
         isWriting = false
-        path = [.project(mac: to.mac, to.project)]
+        show([page])
     }
 
     /// When it is written in, not when the app starts: for an alert iOS can start it before anything can be read.
-    private func bringMessageBack() {
-        guard demo == nil, message.text.isEmpty, let data = UserDefaults.standard.data(forKey: Self.messageKey), let kept = try? JSONDecoder().decode(NewMessage.self, from: data) else { return }
+    func bringMessageBack() {
+        guard demo == nil else { return }
+        if last == nil, let data = UserDefaults.standard.data(forKey: Self.lastKey), let kept = try? JSONDecoder().decode(Addressee.self, from: data) { last = kept }
+        guard message.text.isEmpty, let data = UserDefaults.standard.data(forKey: Self.messageKey), let kept = try? JSONDecoder().decode(NewMessage.self, from: data) else { return }
         message = kept
     }
 
@@ -181,22 +352,25 @@ final class AppModel {
     func lookAround() {
         startOver()
         demo = PhoneDemo.macs()
-        message = NewMessage()
+        (message, last) = (NewMessage(), nil)
         demo?.wake()
     }
 
     func stopLookingAround() {
         startOver()
         demo?.sleep()
-        message = NewMessage()
+        (message, last) = (NewMessage(), nil)
+        (picks, ownsCopy) = (Self.keptPicks, Self.keptOwn)
         demo = nil
+        bringMessageBack()
         macs.wake()
     }
 
     private func startOver() {
-        path = []
+        goHome()
         asking = nil
         isWriting = false
+        setup = nil
         coach.stop()
         deck.clear()
     }
@@ -204,6 +378,8 @@ final class AppModel {
     /// Tried in the app itself. `hasQuestions`: the pretend Mac's agents ask something, a real one's may not.
     func teach(hasQuestions: Bool) {
         let asks = [Coach.Move(id: "answer", words: "An agent asks. Tap an answer."), .init(id: "review", words: "Bigger questions open up first."), .init(id: "allow", words: "Read it, then allow it once.")]
+        goHome()
+        if hasQuestions { tab = .needs }
         coach.run((hasQuestions ? asks : []) + [.init(id: "write", words: "Tell an agent something.")], after: 1.4)
     }
 
@@ -216,9 +392,18 @@ final class AppModel {
             return
         }
         switch name {
-        case "project": path = [.project(mac: link.id, project.id)]
-        case "chat": if let thread = project.threads.first { path = [.chat(mac: link.id, project: project.id, thread.id)] }
-        case "ask", "question": if let need = shown.needs.first(where: { ($0.projectID == project.id) == (name == "ask") }) { open(need) }
+        case "projects": tab = .projects
+        case "needs": tab = .needs
+        case "side": toggleSide()
+        case "project": show([.project(mac: link.id, project.id)])
+        case "search": search()
+        case "who": setup = .who
+        case "mac": setup = .mac
+        case "folder": setup = .folder
+        case "threads": show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id)])
+        case "thread": if let thread = project.threads.first { show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id), .chat(mac: link.id, project: project.id, thread.id)]) }
+        case "chat": if let chat = link.plainChats?.first { show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
+        case "ask", "question": if let need = shown.needs.first(where: { ($0.projectID == project.id) == (name == "ask") }) { tab = .needs; open(need) }
         case "write": write()
         case "setUp": sheet = .setUp
         case "macs": sheet = .macs
@@ -226,6 +411,111 @@ final class AppModel {
         }
     }
     #endif
+
+    // MARK: Getting around
+
+    /// Every tab at its first page, and the first tab.
+    func goHome() {
+        paths = [:]
+        tab = .chats
+        isSideOut = false
+        setup = nil
+        searchesThreads = false
+    }
+
+    /// From anywhere: in the tab where such pages are, with nothing behind them but its first page.
+    func show(_ pages: [Page]) {
+        stopWriting()
+        tab = pages.first.map { $0.project == RemoteWire.noProject ? .chats : .projects } ?? tab
+        path = pages
+        isSideOut = false
+        setup = nil
+        searchesThreads = false
+    }
+
+    /// The one that is on screen goes back to its first page.
+    func pick(_ new: Tab) {
+        stopWriting()
+        if tab == new { path = [] }
+        tab = new
+        isSideOut = false
+        setup = nil
+        searchesThreads = false
+    }
+
+    /// Its first page.
+    func show(_ new: Tab) {
+        paths[new] = []
+        pick(new)
+    }
+
+    func newChat() { show(.chats) }
+
+    /// The pretend one isn't one of them: there, the way to a real one.
+    func showMacs() { if demo == nil { sheet = .macs } else { AgentsFirstRun.shared.connect(self) } }
+
+    func goBack() {
+        // Back at the threads their search is as it was left.
+        if !path.isEmpty, path.removeLast().isThreads { searchesThreads = false }
+    }
+
+    func toggleSide() {
+        Keyboard.putAway()
+        stopWriting()
+        setup = nil
+        guard isWide else { return isSideOut.toggle() }
+        if hasSide { keepsSide = false } else {
+            // There is no room for all three.
+            closePanel()
+            keepsSide = true
+        }
+        UserDefaults.standard.set(keepsSide, forKey: Self.sideKey)
+    }
+
+    /// The sidebar is beside the page.
+    var hasSide: Bool { isWide && keepsSide && panel == nil }
+
+    private func threadsAt(in tab: Tab) -> Int? { isWide ? paths[tab]?.firstIndex(where: \.isThreads) : nil }
+
+    /// What is beside the page: the threads, and what was opened from them.
+    var panel: [Page]? { threadsAt(in: tab).map { Array(path[$0...]) } }
+
+    /// The pages of a tab that lie over each other: all of them, or those before the panel's.
+    func pages(of tab: Tab) -> [Page] { threadsAt(in: tab).map { Array(paths[tab, default: []][..<$0]) } ?? paths[tab] ?? [] }
+
+    /// What the finger that swipes back, or a link in a page, made of them.
+    func setPages(_ pages: [Page], of tab: Tab) {
+        let old = self.pages(of: tab)
+        guard pages != old else { return }
+        // With the project its threads go too.
+        paths[tab] = pages
+        // (Swiped back.)
+        if tab == self.tab, !pages.contains(where: \.isThreads) { searchesThreads = false }
+    }
+
+    /// `pages`: those after the threads themselves.
+    func setPanel(_ pages: [Page]) {
+        guard let at = threadsAt(in: tab) else { return }
+        path = Array(path[...at]) + pages
+    }
+
+    func closePanel() {
+        if let at = threadsAt(in: tab) { path = Array(path[..<at]) }
+        searchesThreads = false
+    }
+
+    /// Those of the project on screen.
+    func openThreads() {
+        guard case .project(let mac, let project)? = path.last else { return }
+        path.append(.threads(mac: mac, project))
+    }
+
+    /// From its project's chat, or its threads: beside that chat where there is room.
+    func openThread(_ thread: UUID, of project: UUID, on mac: UUID) {
+        let page = Page.chat(mac: mac, project: project, thread)
+        guard path.last != page else { return }
+        if isWide, let at = path.firstIndex(of: .project(mac: mac, project)) { path = Array(path[...at]) + [.threads(mac: mac, project), page] } else { path.append(page) }
+    }
 
     /// A tap on an alert. The question asks the Mac itself and says so if it is over; its chat is behind it.
     func open(_ alert: PhoneAlert?) {
@@ -235,8 +525,8 @@ final class AppModel {
         isWriting = false
         coach.stop()
         AgentsFirstRun.shared.giveWay(self)
-        guard let alert, let place = macs.place(of: alert) else { path = []; return }
-        path = [place.link.project(place.project).map { page(of: place.chat, in: $0, on: place.link.id) } ?? .chat(mac: place.link.id, project: place.project, place.chat)]
+        guard let alert, let place = macs.place(of: alert) else { return goHome() }
+        show([place.link.project(place.project).map { page(of: place.chat, in: $0, on: place.link.id) } ?? .chat(mac: place.link.id, project: place.project, place.chat)])
         ask(Asking(mac: place.link.id, project: place.project, chat: place.chat))
     }
 
@@ -249,20 +539,27 @@ final class AppModel {
 
     func isShowing(_ chat: UUID?) -> Bool {
         if let asking { return asking.chat == chat }
-        return if case .chat(_, _, let shown) = path.last { shown == chat } else { false }
+        // Beside each other: a project's chat and one of its threads.
+        return [path.last, panel.flatMap { _ in pages(of: tab).last }].contains { page in
+            switch page {
+            case .chat(_, _, let shown)?: shown == chat
+            case .project(let mac, let project)?: chat != nil && shown[mac]?.project(project)?.coordinator?.id == chat
+            default: false
+            }
+        }
     }
 
-    /// From the first page.
+    /// From its card.
     func open(_ need: PhoneNeed) {
         // What isn't a question stands in the chat: why it stopped, what its browser waits for.
         if need.isQuestion { ask(Asking(mac: need.mac, project: need.projectID, chat: need.thread.id, place: NeedDeck.place(need.id))) }
-        else { path = [need.project.map { page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)] }
+        else { show([need.project.map { page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)]) }
     }
 
     /// Where a message is that didn't arrive.
     func open(_ message: PhoneLink.Outgoing, on link: PhoneLink) {
-        if let project = link.project(message.project) { path = [message.chat.map { page(of: $0, in: project, on: link.id) } ?? .project(mac: link.id, project.id)] }
-        else if let chat = message.chat { path = [.chat(mac: link.id, project: message.project, chat)] }
+        if let project = link.project(message.project) { show([message.chat.map { page(of: $0, in: project, on: link.id) } ?? .project(mac: link.id, project.id)]) }
+        else if let chat = message.chat { show([.chat(mac: link.id, project: message.project, chat)]) }
     }
 
     func page(of chat: UUID, in project: RemoteProject, on mac: UUID) -> Page {
