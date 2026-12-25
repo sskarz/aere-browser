@@ -48,6 +48,7 @@ extension BrowserWindowController {
     private func showProjectPage(_ id: UUID?) {
         leaveRemoteProject()
         AereProjects.setOpenProject(id, in: currentSpace.id)
+        if id != nil { MachineFolds.unfold(MachineFolds.thisMac) }
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
         let pane = agentPaneController
         pane.openAsDesk()
@@ -140,6 +141,7 @@ extension BrowserWindowController {
             .flatMap { $0.profileID == currentSpace.profileID ? $0.id : nil }
         guard wanted != openProjectID else { return }
         AereProjects.setOpenProject(wanted, in: currentSpace.id)
+        if wanted != nil { MachineFolds.unfold(MachineFolds.thisMac) }
         // At once, so the header and panel never lag the chat by a frame.
         reloadSidebar()
         refreshProjectDesk()
