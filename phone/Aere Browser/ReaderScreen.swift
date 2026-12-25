@@ -18,6 +18,8 @@ struct ReaderScreen: View {
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @ScaledMetric(relativeTo: .body) private var side = 18.0
+    @State private var isTouched = false
+    private struct Way: Equatable { let offset: CGFloat, end: CGFloat }
     /// The site's text size counts here too.
     private var size: CGFloat { side * CGFloat(page.textSize) / 100 }
 
@@ -33,6 +35,8 @@ struct ReaderScreen: View {
                     if !content.byline.isEmpty { Text(content.byline).font(.small).soft() }
                     ForEach(Array(content.blocks.enumerated()), id: \.offset) { index, block in
                         line(block, sentence.flatMap { $0.block == index ? $0.range : nil }).id(index)
+                            // (The app's own rounded letters go before what a font says itself.)
+                            .fontDesign(.serif)
                     }
                 }
                 .textSelection(.enabled)
@@ -42,6 +46,10 @@ struct ReaderScreen: View {
                 .frame(maxWidth: 640)
                 .padding(clear)
                 .frame(maxWidth: .infinity)
+            }
+            .onScrollPhaseChange { _, phase in isTouched = phase == .interacting || phase == .decelerating }
+            .onScrollGeometryChange(for: Way.self) { Way(offset: $0.contentOffset.y + $0.contentInsets.top, end: $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom - $0.containerSize.height) } action: { _, way in
+                page.readerMoved(to: way.offset, end: way.end, isTouched: isTouched)
             }
             .onAppear { if let block = sentence?.block { reader.scrollTo(block, anchor: UnitPoint(x: 0.5, y: 0.35)) } }
             .onChange(of: sentence?.block) { _, block in if let block { withAnimation(Feel.quiet.moving(isCalm)) { reader.scrollTo(block, anchor: UnitPoint(x: 0.5, y: 0.35)) } } }

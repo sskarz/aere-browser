@@ -593,7 +593,18 @@ final class TabPage: NSObject {
         }
     }
 
-    func closeReader() { reader = nil }
+    func closeReader() {
+        guard reader != nil else { return }
+        reader = nil
+        stopReading()
+    }
+    /// Read down, the bar gives way here as over a page.
+    func readerMoved(to offset: CGFloat, end: CGFloat, isTouched: Bool) {
+        guard reader != nil else { return }
+        guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
+        reading.moved(to: offset, end: end, isTouched: isTouched)
+        if isReading != reading.isReading { isReading = reading.isReading }
+    }
     /// The page's words are others now.
     func refreshReader() { if reader != nil { openReader() } }
 
@@ -785,6 +796,8 @@ extension TabPage: UIScrollViewDelegate {
         }
         let isUp = scroll.contentOffset.y < -scroll.contentInset.top / 2 + 1
         if isAtTop != isUp { isAtTop = isUp }
+        // (Under Reader the page may still move by itself.)
+        guard reader == nil else { return }
         // Who can't see the page finds the bar where it always is.
         guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
         let inset = scroll.contentInset
