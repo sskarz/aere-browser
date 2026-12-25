@@ -73,12 +73,17 @@ extension TabPage {
         }
     }
 
+    /// Once the menu is gone: while the page still gets its room back, WebKit prints a long one as empty sheets.
     func printPage() {
-        let printer = UIPrintInteractionController.shared, info = UIPrintInfo.printInfo()
-        info.jobName = web.title ?? ""
-        info.outputType = .general
-        printer.printInfo = info
-        printer.printFormatter = web.viewPrintFormatter()
-        printer.present(animated: true)
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let web = self?.web, web.window != nil else { return }
+            let printer = UIPrintInteractionController.shared, info = UIPrintInfo.printInfo()
+            info.jobName = web.title ?? ""
+            info.outputType = .general
+            printer.printInfo = info
+            printer.printFormatter = web.viewPrintFormatter()
+            printer.present(animated: true)
+        }
     }
 }
