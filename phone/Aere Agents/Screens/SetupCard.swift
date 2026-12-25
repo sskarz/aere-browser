@@ -251,6 +251,8 @@ struct SetupCard: View {
         .animation(Feel.quiet.moving(isCalm), value: room)
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
         .onChange(of: next) { (words, deep) = ("", next) }
+        // A list that got short meanwhile has nothing to change them with.
+        .onChange(of: hasSearch) { if !hasSearch { words = "" } }
         .background {
             Color.clear.alert("Go on with \(app.name(of: asked))?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { to in
                 Button("Go On") {
@@ -274,14 +276,15 @@ struct SetupCard: View {
         VStack(spacing: 0) {
             if !deep.isEmpty || hasSearch {
                 HStack(spacing: 4) {
-                    if !deep.isEmpty { Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back") }
+                    if !deep.isEmpty { Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back").transition(.inTurn) }
                     ZStack(alignment: .leading) {
                         if hasSearch { search.transition(.inTurn) } else if let page = deep.last {
                             Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader).transition(.inTurn)
                         }
                     }
-                    if case .folder(let path?, let name)? = deep.last {
-                        Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall)
+                    // Not beside what is typed: that would read as if it took the one that was found.
+                    if case .folder(let path?, let name)? = deep.last, wanted.isEmpty {
+                        Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall).accessibilityLabel("Choose \(name)").transition(.inTurn)
                     }
                 }
                 .padding(.leading, deep.isEmpty ? 16 : 5)
@@ -292,14 +295,16 @@ struct SetupCard: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .animation(.fade, value: wanted.isEmpty)
     }
 
     private var search: some View {
         let isModel = if case .option(let id)? = deep.last { options.first { $0.id == id }?.kind == "model" } else { false }
-        let hint = isModel ? "Search models" : deep.last.map { "Search \(name(of: $0))" } ?? "Search folders"
+        // A folder's name needs the room, and the mark says the rest.
+        let here = deep.last.map(name(of:)), hint = isModel ? "Search models" : here ?? "Search folders", said = isModel ? hint : here.map { "Search \($0)" } ?? hint
         return HStack(spacing: 8) {
             PenMark(.search, side: 17).soft()
-            TextField(hint, text: $words, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(hint).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+            TextField(hint, text: $words, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(said).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
         }
         .frame(maxHeight: .infinity)
         .contentShape(.rect)
