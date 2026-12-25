@@ -222,6 +222,7 @@ struct SetupCard: View {
     @State private var asked: Addressee?
     @FocusState private var hasKeyboard: Bool
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
@@ -463,9 +464,14 @@ struct SetupCard: View {
     private func further(_ option: RemoteOption) -> some View {
         Button { go(.option(option.id)) } label: {
             HStack(spacing: 8) {
-                Text(verbatim: option.name).bold().lineLimit(1)
-                Spacer(minLength: 4)
-                Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                // With very large letters one below the other: side by side both were cut.
+                let isLarge = textSize.isAccessibilitySize, pair = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+                pair {
+                    Text(verbatim: option.name).bold().lineLimit(1).minimumScaleFactor(isLarge ? 0.7 : 1)
+                    if !isLarge { Spacer(minLength: 4) }
+                    Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                }
+                if isLarge { Spacer(minLength: 0) }
                 PenMark(.next, side: 13, weight: 2.8).soft()
             }
             .padding(.horizontal, 9)
@@ -583,9 +589,9 @@ struct SetupCard: View {
     private func row(_ name: String, note: String? = nil, below: String? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                mark().frame(width: 28)
+                mark().frame(minWidth: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: name).bold().lineLimit(1)
+                    Text(verbatim: name).bold().lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading)
                     if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(2).multilineTextAlignment(.leading) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -603,7 +609,7 @@ struct SetupCard: View {
 
     private func deeper(_ name: String, @ViewBuilder mark: () -> some View) -> some View {
         HStack(spacing: 12) {
-            mark().frame(width: 28)
+            mark().frame(minWidth: 28)
             Text(verbatim: name).bold().lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
             PenMark(.next, side: 13, weight: 2.8).soft()
         }

@@ -107,6 +107,8 @@ struct ChatView: View {
                 .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // The line broke: said at the end, which the box and the keyboard may cover.
                 .onChange(of: link.troubleText != nil) { if link.troubleText != nil { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
+                // It didn't get there: what can be done about it stands below it.
+                .onChange(of: outgoing.last?.problem != nil) { if outgoing.last?.problem != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // Sent from further up: to the new message.
                 .onChange(of: outgoing.map(\.id)) { old, new in
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
@@ -202,16 +204,22 @@ private struct OutgoingView: View {
             Bubble(text: message.text).opacity(message.problem == nil ? 0.6 : 1)
             if let problem = message.problem {
                 Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
-                HStack(spacing: 9) {
-                    Button("Remove") { app.takeBack(message, on: link) }.buttonStyle(.inkSmall)
-                    Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall)
-                    if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
+                // Below each other where the letters are too large.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 9) { buttons }
+                    VStack(alignment: .trailing, spacing: 9) { buttons }
                 }
             } else {
                 LoopMark(side: 15).accessibilityLabel("Sending")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button("Remove") { app.takeBack(message, on: link) }.buttonStyle(.inkSmall)
+        Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall)
+        if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
     }
 }
 
