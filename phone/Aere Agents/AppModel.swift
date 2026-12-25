@@ -395,6 +395,7 @@ final class AppModel {
         startOver()
         demo = PhoneDemo.macs()
         (message, last) = (NewMessage(), nil)
+        knowsWhereItGoes = false
         demo?.wake()
     }
 
@@ -404,6 +405,7 @@ final class AppModel {
         (message, last) = (NewMessage(), nil)
         (picks, ownsCopy) = (Self.keptPicks, Self.keptOwn)
         demo = nil
+        knowsWhereItGoes = UserDefaults.standard.bool(forKey: Self.goesOnKey)
         bringMessageBack()
         macs.wake()
     }

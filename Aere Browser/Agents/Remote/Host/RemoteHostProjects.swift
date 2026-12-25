@@ -148,11 +148,9 @@ enum RemoteHostProjects {
         }
         var source: AgentPaneChat?
         if let earlier = setup?.goesOnFrom {
-            switch RemoteHostChats.find(earlier) {
-            case .live(let chat)? where chat.projectSpaceID == nil: source = chat
-            case .asleep?: return "The earlier chat is still being opened. Try again in a moment."
-            default: return RemoteHostActions.gone
-            }
+            let (chat, problem) = await opened(earlier)
+            guard let chat else { return problem }
+            source = chat
         }
         guard let pane = source.flatMap(ProjectSpaces.controller) ?? RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
@@ -190,6 +188,25 @@ enum RemoteHostProjects {
         return nil
     }
 
+    /// The chat outside projects that another agent goes on from, with what was said in it: one that isn't open here is opened first. Else why not.
+    private static func opened(_ key: UUID) async -> (AgentPaneChat?, String?) {
+        needed.insert(key)
+        defer { needed.remove(key) }
+        let end = Date().addingTimeInterval(30)
+        repeat {
+            switch RemoteHostChats.find(key) {
+            case .live(let chat)? where chat.projectSpaceID == nil:
+                if ![.idle, .starting].contains(chat.phase) { return (chat, nil) }
+            case .asleep(let saved)?:
+                open(saved)
+                if let why = openProblem(of: key) { return (nil, "The earlier chat can\u{2019}t be opened: \(why)") }
+            default: return (nil, RemoteHostActions.gone)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        } while Date() < end
+        return (nil, "The earlier chat is still being opened. Try again in a moment.")
+    }
+
     private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
         let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { text } else { nil } }.first
         return (said ?? chat.personQueue.items.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
@@ -214,6 +231,8 @@ enum RemoteHostProjects {
     private enum Opening { case underWay, failed(String, at: Date) }
     private static var openings: [UUID: Opening] = [:]
     private static var opening = 0
+    /// Another agent waits to go on from them.
+    private static var needed: Set<UUID> = []
     static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }
     static func openProblem(of key: UUID) -> String? { if case .failed(let why, _)? = openings[key] { why } else { nil } }
 
@@ -236,9 +255,9 @@ enum RemoteHostProjects {
 
     private static func start(_ saved: AgentPaneLastChat) async -> String? {
         let key = saved.wireKey
-        /// Not opened, written to, deleted or closed there meanwhile, and somebody still looks.
+        /// Not opened, written to, deleted or closed there meanwhile, and somebody still looks, or needs it.
         func isWanted() -> Bool {
-            RemoteHostChats.isAsleep(key) && RemoteHost.shared.connections.contains { $0.watches(key) }
+            RemoteHostChats.isAsleep(key) && (needed.contains(key) || RemoteHost.shared.connections.contains { $0.watches(key) })
                 && !AgentPaneController.all.contains { $0.chatHolding(saved.sessionID) != nil }
         }
         // Someone who goes through the list doesn't start an agent for each row, and never more than two at once.

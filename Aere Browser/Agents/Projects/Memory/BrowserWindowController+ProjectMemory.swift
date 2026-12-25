@@ -93,7 +93,7 @@ extension BrowserWindowController {
 extension Result where Failure == ProjectMemoryRefusal {
     /// The refusal's sentence (nil: it worked).
     var failureText: String? {
-        if case .failure(let refusal) = self { return refusal.text }
+        if case .failure(let refusal) = self { return refusal.forPerson }
         return nil
     }
 }

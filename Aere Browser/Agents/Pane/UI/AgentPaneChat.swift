@@ -1884,8 +1884,10 @@ final class AgentPaneChat {
 
     /// The agent tells the note that this chat began with as the person's words when it is opened again: it is Aere's.
     private func markReplayedNote() async {
-        guard EarlierChats.has(projectKey), let first = entries.first(where: { if case .user = $0.kind { true } else { false } }),
-              first.isReplayed, first.from == nil, case .user(let text, _) = first.kind, EarlierChats.isNote(text: text),
+        guard EarlierChats.has(projectKey), let first = entries.first(where: { entry in
+                  // (Not always the first message: a command goes before it.)
+                  if case .user(let text, _) = entry.kind { EarlierChats.isNote(text: text) } else { false }
+              }), first.isReplayed, first.from == nil,
               let agent = await EarlierChats.record(projectKey)?.parts.last?.agent,
               let index = entries.firstIndex(where: { $0.id == first.id }) else { return }
         entries[index].from = EarlierChats.switchSource + agent
@@ -4025,7 +4027,7 @@ final class AgentPaneChat {
     private func appendReplayedUserText(_ text: String) {
         guard !text.isEmpty else { return }
         // (iPhone) The note this chat began with and the person's message right after it: two rows, as they were.
-        if EarlierChats.has(projectKey), !entries.contains(where: \.isReplayed), let end = EarlierChats.endOfOpeningNote(in: text) {
+        if EarlierChats.has(projectKey), let end = EarlierChats.endOfOpeningNote(in: text) {
             let message = String(text[end...].drop(while: \.isWhitespace))
             replayUserText(String(text[..<end]), joins: false)
             return replayUserText(message, joins: false)

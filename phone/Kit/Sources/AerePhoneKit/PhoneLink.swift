@@ -169,7 +169,7 @@ public final class PhoneLink: Identifiable {
     /// (PhoneNotes.swift) That Mac's notes can be read and changed from here.
     public private(set) var keepsNotes = false
     var notes: RemoteNotes?
-    /// Those that didn't get there.
+    /// Those on their way there, and those that didn't get there.
     public internal(set) var unsavedNotes: [PhoneNoteDraft] = []
     /// Being deleted.
     var goingNotes: Set<PhoneNotePlace> = []
@@ -330,7 +330,11 @@ public final class PhoneLink: Identifiable {
         drafts = old.drafts
         outgoing = old.undelivered + outgoing
         unstarted = old.unstarted
-        unsavedNotes = old.unsavedNotes
+        unsavedNotes = old.unsavedNotes.map { draft in
+            var draft = draft
+            draft.problem = draft.problem ?? Self.unsureOfNote
+            return draft
+        }
         mac.alertKey = old.mac.alertKey
         old.mac.alertKey = nil
     }
@@ -904,7 +908,7 @@ public final class PhoneLink: Identifiable {
     }
 
     private var unsent: String { "It wasn\u{2019}t sent: \(name) can\u{2019}t be reached now." }
-    private var unsure: String { "The connection dropped, so it may not have arrived. Look at the chat before you try again." }
+    var unsure: String { "The connection dropped, so it may not have arrived. Look at the chat before you try again." }
     public var hasPresses: Bool { !order.isEmpty }
 
     private func finish(_ id: String, _ problem: String?) {

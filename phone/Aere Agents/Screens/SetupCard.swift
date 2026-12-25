@@ -400,7 +400,7 @@ struct SetupCard: View {
     }
 
     /// The agent of a chat that runs.
-    private var own: Addressee? {
+    private var ownAgent: Addressee? {
         guard let chat, let link, let kind = link.chats[chat]?.state.agent ?? link.thread(chat)?.agent else { return nil }
         return .agent(mac: link.id, kind)
     }
@@ -421,7 +421,7 @@ struct SetupCard: View {
     }
 
     private func tile(_ to: Addressee) -> some View {
-        let isPicked = to == self.to ?? own
+        let isPicked = to == self.to ?? ownAgent
         return Button { choose(to) } label: {
             VStack(spacing: 5) {
                 WhoMark(to: to, side: 22).overlay(alignment: .topTrailing) { NearlyOut(to: to).offset(x: 17, y: -4) }
@@ -442,14 +442,14 @@ struct SetupCard: View {
     private func scarcity(of to: Addressee) -> String? { app.scarce(to)?.line() }
 
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), note: scarcity(of: to), isPicked: to == self.to ?? own) { WhoMark(to: to, side: 22) } action: { choose(to) }
+        row(app.name(of: to), note: scarcity(of: to), isPicked: to == self.to ?? ownAgent) { WhoMark(to: to, side: 22) } action: { choose(to) }
     }
 
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
         if let chat {
-            if to != own, !app.knowsWhereItGoes { return asked = to }
-            withAnimation(.fade) { app.hand(chat, to: to == own ? nil : to) }
+            if to != ownAgent, !app.knowsWhereItGoes { return asked = to }
+            withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
         } else { withAnimation(.fade) { app.address(to) } }
         if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
     }

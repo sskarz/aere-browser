@@ -892,12 +892,13 @@ final class PhoneLinkTests: XCTestCase {
         var draft = PhoneNoteDraft(owner: owner, file: "bike.md", name: "Bike", text: "A long story")
         mac[\.refusal] = "That note is too long. Split it into two."
         link.save(draft)
+        XCTAssertEqual(link.unsavedNotes, [draft], "on its way")
         await wait("refused") { link.unsavedNotes.first?.problem == "That note is too long. Split it into two." }
         XCTAssertEqual(link.unsavedNotes.first?.text, "A long story")
         draft.text = "Short"
         link.save(draft)
         await wait("saved") { mac.requests.contains { if case .changeNote(_, .save(owner, "bike.md", "Bike", "Short")) = $0 { true } else { false } } }
-        XCTAssertEqual(link.unsavedNotes, [])
+        await wait("there") { link.unsavedNotes.isEmpty }
         XCTAssertEqual(mac.requests.filter { if case .changeNote = $0 { true } else { false } }.count, 2, "an empty one goes nowhere")
     }
 
@@ -909,9 +910,12 @@ final class PhoneLinkTests: XCTestCase {
         defer { page.cancel() }
         await wait("notes") { link.shownNotes?.count == 2 }
         mac[\.refusal] = "Not now."
-        async let answer = link.deleteNote("bike.md", owner: owner)
-        await wait("gone") { link.shownNotes?.count == 1 || link.goingNotes.isEmpty && !mac.requests.isEmpty }
-        let problem = await answer
+        var problem: String?
+        let deleting = Task { problem = await link.deleteNote("bike.md", owner: owner) }
+        // One turn of the main actor: the answer takes the way over the line.
+        await Task.yield()
+        XCTAssertEqual(link.shownNotes?.count, 1, "gone at once")
+        await deleting.value
         XCTAssertEqual(problem, "Not now.")
         XCTAssertEqual(link.shownNotes?.count, 2)
     }

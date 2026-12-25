@@ -10,7 +10,7 @@ import AereAgentKit
 import Foundation
 
 /// A note as it is being written.
-public struct PhoneNoteDraft: Equatable, Hashable, Identifiable, Sendable {
+public struct PhoneNoteDraft: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: UUID
     /// The profile it belongs to (`RemoteNotes.Group.id`).
     public var owner: UUID
@@ -18,7 +18,7 @@ public struct PhoneNoteDraft: Equatable, Hashable, Identifiable, Sendable {
     public var file: String?
     public var name: String
     public var text: String
-    /// Why it isn't on that Mac.
+    /// Why it isn't on that Mac. Nil in `PhoneLink.unsavedNotes`: it is on its way.
     public var problem: String?
 
     public init(owner: UUID, file: String? = nil, name: String = "", text: String = "") {
@@ -75,15 +75,18 @@ extension PhoneLink {
         }
     }
 
-    /// Saved while the person goes on. One that didn't get there waits in `unsavedNotes`.
+    /// Saved while the person goes on. It is in `unsavedNotes` until that Mac has it, and stays there with the reason if it didn't get there.
     public func save(_ draft: PhoneNoteDraft) {
         unsavedNotes.removeAll { $0.id == draft.id }
         guard !draft.isEmpty else { return }
-        Task {
-            guard let problem = await press({ .changeNote(id: $0, .save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text)) }) else { return }
-            var draft = draft
-            draft.problem = problem
-            unsavedNotes.append(draft)
+        var draft = draft
+        draft.problem = nil
+        unsavedNotes.append(draft)
+        Task { [draft] in
+            let problem = await change(.save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text))
+            // (Written again meanwhile: that one's to say.)
+            guard let at = unsavedNotes.firstIndex(of: draft) else { return }
+            if let problem { unsavedNotes[at].problem = problem } else { unsavedNotes.remove(at: at) }
         }
     }
 
@@ -94,15 +97,22 @@ extension PhoneLink {
         let place = PhoneNotePlace(owner: owner, file: file)
         goingNotes.insert(place)
         defer { goingNotes.remove(place) }
-        return await press { .changeNote(id: $0, .delete(owner: owner, file: file)) }
+        return await change(.delete(owner: owner, file: file))
     }
 
     public func putNoteBack(_ file: String, owner: UUID) async -> String? {
-        await press { .changeNote(id: $0, .putBack(owner: owner, file: file)) }
+        await change(.putBack(owner: owner, file: file))
     }
 
     /// Whether chats there remember.
-    public func setRemembering(_ on: Bool) async -> String? { await press { .changeNote(id: $0, .remember(on)) } }
+    public func setRemembering(_ on: Bool) async -> String? { await change(.remember(on)) }
+
+    private func change(_ change: RemoteNoteChange) async -> String? {
+        let problem = await press { .changeNote(id: $0, change) }
+        return problem == unsure ? Self.unsureOfNote : problem
+    }
+
+    static var unsureOfNote: String { "The connection dropped, so it may not have been saved." }
 
     func askForNotes() { if notePages > 0, keepsNotes { ask(.notes(true)) } }
 

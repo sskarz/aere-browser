@@ -49,8 +49,12 @@ nonisolated struct ProjectMemoryAuthor: Codable, Equatable, Hashable, Sendable {
 
 nonisolated struct ProjectMemoryRefusal: LocalizedError, Equatable, Sendable {
     var text: String
-    init(_ text: String) { self.text = text }
+    /// The note on the same subject that is in the way, by name.
+    var other: String?
+    init(_ text: String, other: String? = nil) { (self.text, self.other) = (text, other) }
     var errorDescription: String? { text }
+    /// `text` is for agents, who have commands for it.
+    var forPerson: String { other.map { "There is a note on this already: \u{201C}\($0)\u{201D}. Add it there." } ?? text }
 }
 
 nonisolated enum ProjectMemoryStore {
@@ -483,7 +487,7 @@ nonisolated enum ProjectMemoryStore {
     private static func sameSubjectRefusal(_ found: (file: String, front: FrontMatter)) -> ProjectMemoryRefusal {
         ProjectMemoryRefusal("A note on this subject already exists: /memories/\(found.file) (\"\(found.front.name)\": "
                              + "\(found.front.description)). Update it with str_replace (view it first) instead of adding "
-                             + "another note; create a note only for a new subject.")
+                             + "another note; create a note only for a new subject.", other: found.front.name)
     }
 
     // MARK: Rules

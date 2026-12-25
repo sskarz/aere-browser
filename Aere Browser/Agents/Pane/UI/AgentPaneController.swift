@@ -3393,6 +3393,8 @@ final class AgentPaneController {
            !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
             place = failed.workplace.mode == .ownCopy ? failed.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
                 : .sameFolder(folder)
+            // (iPhone) A new copy begins where that one did.
+            if place.mode == .ownCopy { place.copyStartPoint = failed.workplace.copyStartPoint }
         }
         retries += 1
         // The files move out before the chat closes (closing removes its folder).

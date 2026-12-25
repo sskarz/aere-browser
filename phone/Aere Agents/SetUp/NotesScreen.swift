@@ -66,7 +66,7 @@ struct NotesRow: View {
                 HStack(spacing: 11) {
                     PenMark(.note, side: 20)
                     Text("Notes").frame(maxWidth: .infinity, alignment: .leading)
-                    if !link.unsavedNotes.isEmpty { NeedDot() }
+                    if hasProblem { NeedDot() }
                     if let count = link.shownNotes?.count, count > 0 { Text(verbatim: "\(count)").soft().monospacedDigit().contentTransition(.numericText()).transition(.opacity) }
                     PenMark(.next, side: 13, weight: 2.8).soft()
                 }
@@ -75,9 +75,25 @@ struct NotesRow: View {
                 .animation(.fade, value: link.shownNotes?.count)
             }
             .buttonStyle(.pressRow)
-            .accessibilityValue(link.unsavedNotes.isEmpty ? "" : "One wasn\u{2019}t saved")
+            .accessibilityValue(!hasProblem ? "" : "One wasn\u{2019}t saved")
             .task { await link.followNotes() }
         }
+    }
+
+    private var hasProblem: Bool { link.unsavedNotes.contains { $0.problem != nil } }
+}
+
+/// A new note that is being written when the app goes: iOS may end it.
+private struct KeptNote: Codable {
+    var mac: UUID
+    var draft: PhoneNoteDraft
+    private static let key = "newNote"
+
+    static func keep(_ draft: PhoneNoteDraft, on mac: UUID) { UserDefaults.standard.set(try? JSONEncoder().encode(KeptNote(mac: mac, draft: draft)), forKey: key) }
+    static func forget() { UserDefaults.standard.removeObject(forKey: key) }
+    static func draft(for owner: UUID, on mac: UUID) -> PhoneNoteDraft? {
+        guard let data = UserDefaults.standard.data(forKey: key), let kept = try? JSONDecoder().decode(KeptNote.self, from: data), kept.mac == mac, kept.draft.owner == owner else { return nil }
+        return kept.draft
     }
 }
 
@@ -99,7 +115,7 @@ struct NotesScreen: View {
                     Toggle(isOn: Binding { isOn } set: { remember($0) }) { Text("Remember across chats").bold() }.frame(minHeight: 50).disabled(!link.isOn)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(link.unsavedNotes) { unsaved($0) }
-                        let shown = notes.groups.filter { !$0.notes.isEmpty }
+                        let shown = shown(of: notes)
                         ForEach(shown) { group in
                             if let name = group.name, notes.groups.count > 1 { Text(verbatim: name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
                             ForEach(group.notes) { row($0, of: group.id) }
@@ -131,6 +147,15 @@ struct NotesScreen: View {
         }
     }
 
+    /// Without those that are on top, changed here.
+    private func shown(of notes: RemoteNotes) -> [RemoteNotes.Group] {
+        notes.groups.map { group in
+            var group = group
+            group.notes.removeAll { note in link.unsavedNotes.contains { $0.owner == group.id && $0.file == note.file } }
+            return group
+        }.filter { !$0.notes.isEmpty }
+    }
+
     private func remember(_ on: Bool) {
         wanted = on
         Task {
@@ -146,10 +171,11 @@ struct NotesScreen: View {
     @ViewBuilder private func new(in groups: [RemoteNotes.Group], _ first: RemoteNotes.Group) -> some View {
         let mark = PenMark(.plus, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect)
         if groups.count > 1 {
-            Menu { ForEach(groups) { group in Button(group.name ?? "") { write(PhoneNoteDraft(owner: group.id)) } } } label: { mark }.accessibilityLabel("New Note")
-        } else { Button { write(PhoneNoteDraft(owner: first.id)) } label: { mark }.accessibilityLabel("New Note") }
+            Menu { ForEach(groups) { group in Button(group.name ?? "") { begin(in: group.id) } } } label: { mark }.accessibilityLabel("New Note")
+        } else { Button { begin(in: first.id) } label: { mark }.accessibilityLabel("New Note") }
     }
 
+    private func begin(in owner: UUID) { write(KeptNote.draft(for: owner, on: link.id) ?? PhoneNoteDraft(owner: owner)) }
     private func write(_ draft: PhoneNoteDraft, by: String? = nil) { pages.append(.note(mac: link.id, draft, by: by)) }
 
     private func row(_ note: RemoteNote, of owner: UUID) -> some View {
@@ -163,10 +189,15 @@ struct NotesScreen: View {
         }
     }
 
-    /// One that was written here and didn't get there.
+    /// One that was written here and is on its way, or didn't get there.
     private func unsaved(_ draft: PhoneNoteDraft) -> some View {
-        line(draft.name.isEmpty ? draft.text : draft.name, below: draft.problem ?? "", isProblem: true) { write(draft) } end: { NeedDot() }
-            .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { link.dropUnsavedNote(draft.id) } }
+        let isOnItsWay = draft.problem == nil
+        return line(draft.name.isEmpty ? draft.text : draft.name, below: draft.problem ?? draft.text, isProblem: !isOnItsWay) { write(draft) } end: {
+            if isOnItsWay { LoopMark(side: 15).accessibilityLabel("Saving") } else { NeedDot() }
+        }
+        // Nobody knows yet what it is called there: written on now, it could end up there twice.
+        .allowsHitTesting(!isOnItsWay)
+        .contextMenu { if !isOnItsWay { Button("Remove", systemImage: "trash", role: .destructive) { link.dropUnsavedNote(draft.id) } } }
     }
 
     private func line(_ name: String, below: String, isProblem: Bool = false, action: @escaping () -> Void, @ViewBuilder end: () -> some View) -> some View {
@@ -224,6 +255,7 @@ struct NoteScreen: View {
     @State private var isDone = false
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var height
     private enum Field { case name, text }
 
@@ -285,6 +317,7 @@ struct NoteScreen: View {
         }
         // Back, or the whole sheet is put away.
         .onDisappear { save() }
+        .onChange(of: phase) { if phase == .background { keep() } }
     }
 
     private func read() async {
@@ -301,10 +334,18 @@ struct NoteScreen: View {
 
     private func save() {
         // One that didn't get there is tried again by looking at it.
-        guard !isDone, let there, draft != there || start.problem != nil else { return }
-        var draft = draft
-        draft.problem = nil
+        if draft.file == nil { KeptNote.forget() }
+        guard !isDone, let there, draft != there || start.problem != nil || start.file == nil else { return }
         link.save(draft)
+    }
+
+    /// iOS may end the app now. A new one isn't saved yet: the person may still be at it, and it would be there twice.
+    private func keep() {
+        guard !isDone, let there, draft != there else { return }
+        if draft.file == nil { KeptNote.keep(draft, on: link.id) } else {
+            link.save(draft)
+            self.there = draft
+        }
     }
 
     private func delete() {
