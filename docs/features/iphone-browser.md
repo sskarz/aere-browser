@@ -11,12 +11,12 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share, and under More the site's own switches for ads and cookie banners. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
 | Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab. A swipe goes to the next Space |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
+| Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
 On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -27,7 +27,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
-"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, extensions, an iPad layout.
+"Put it back" for a Space that a Mac deleted, private tabs, filter lists of one's own, closing old tabs by itself, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -48,6 +48,14 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   with a press, isn't offered on an iPhone without Apple Intelligence, and what it says is applied only if nothing in Today moved meanwhile. It moves
   tabs, never closes one, and Undo puts all of them back (`PhoneSort`). The new folders stay closed, except the one with the page on screen. The Mac's first step for long lists, sorting by meaning,
   needs a second model that the phone app doesn't have.
+- **Ads and trackers are blocked with rules that come finished** (`PhoneBlocking`), on from the first start. The Mac loads the filter lists and converts them itself with AdGuard's SafariConverterLib. That package is under the GPL v3 without an exception for the App Store, whose terms the GPL doesn't allow, so it must never be linked by the phone app. Instead `phone/FilterRules`, a small tool with the Mac's own converting code (`FilterListConversion.swift`, `FilterLists.swift`), makes the rules, has WebKit check them, and `.github/workflows/filter-rules.yml` puts them on the branch `filter-rules` every day: an index, and the rules in parts named by their hash. The lists stand beside them there, as their licences ask.
+  The phone asks raw.githubusercontent.com for the index every day, without cookies, only while the app is open and not in Low Power Mode: which of the app's scripts a page gets, and with what words, is in it, and YouTube changes often. **No script is ever downloaded:** the code is in the app (`ScriptletCatalog`), the index only names it, and a name the app doesn't know is left out. That keeps to App Review 2.5.2 (no downloaded code that changes what the app does), so it has to stay so. The parts it doesn't have are loaded every three days (mostly all with rules that block, some 2 MB on the way: a new exception is in each of them). While it has no rules at all it asks at once, also in Low Power Mode. After a failure it waits, from a minute up to six hours. Every other start finds WebKit's compiled rules in a moment, and the first page waits half a second for them at most. New rules take over once all of them are there. The lists are the Mac's that are on by default, but for Peter Lowe's, whose licence allows no such use, and there is no choice of lists. No list or rule is inside the app. A change of the files' form needs a new `format` (a folder of its own on the branch), or apps that are out lose their updates. GitHub limits downloads, so before the App Store the address (`PhoneBrowser.adRules`) has to be one of our own, with GitHub behind it at first; it stays in the apps that are out.
+  Looked at and left (2026-12-25): uBlock Origin Lite through `WKWebExtension` (the same WebKit rules with more in between, GPL v3), a VPN or DNS filter (Apple doesn't allow it for this, and it can't see into pages), Brave's adblock-rust on the phone (MPL, but its converter turned 526 of 626 `#@#` exceptions around on the real lists).
+  One of the scripts is Aere's own (`ScriptletCatalog.own`, only in the phone's rules): `aere-youtube-no-wait`. With its ads gone, YouTube's server still told the player to wait as long as they would have been, 4 to 24 seconds of black, unless the request says what uBlock Origin's list has the computer's page say. It covers m.youtube.com, not YouTube's videos inside other sites.
+- **What a page gets is decided for its site, before it is loaded** (`PhonePageBlocking.prepare`, from `decidePolicyFor`): WebKit's rules without those that hide something on other sites, the scripts its ads need, and an address without what only follows the person around. Rules are changed only where they differ, never all of them in the middle of a load (the Mac's lesson).
+- **How much was blocked isn't shown, as it is on the Mac:** WebKit only tells that through a call Apple doesn't document.
+- **Cookie banners are only ever rejected, never accepted**, by the Mac's own script (`CookieBannerScript`), which asks before it presses anything.
+- **What the person chose for one site** counts for all of its hosts, in this profile, on this phone (`PhoneSites`). Turning ad blocking off in Settings turns it off everywhere; a site's answer about banners stands above Settings, as on the Mac.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
 - **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), one question for each press. (A link pressed with a hardware keyboard is no touch, and looks like a script's: that one doesn't open another app.) A link to
@@ -88,6 +96,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
     PhoneBrowser ─ PhoneSidebar (Spaces, tabs: a plain value)
          ├─ PhoneStore (SQLite: sidebar, sync's records, History)
          ├─ PhoneSearch (the rows)
+         ├─ PhoneBlocking (ad rules, banners) ─ PhonePageBlocking, one for each TabPage
          └─ PhoneSync ─ SyncLedger, SyncJoin (the Mac's) ─ CloudKitSyncTransport (the Mac's)
 
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
@@ -106,7 +115,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 | The Mac's own files | relative links in `phone/BrowserKit/Sources/AereBrowserKit/Mac/`, never copies |
 
 A shared Mac file says so in its header. It may import only what both systems have, and use nothing of the Mac app that isn't linked too. What
-the few names stand for that aren't linked (the Mac's `AIService`, for one) is at the end of `PhoneSorter.swift`. Files that need Apple's model or a server are left out on Linux
+the few names stand for that aren't linked (the Mac's `AIService`, for one) is at the end of `PhoneSorter.swift`, `PhoneBlocking.swift` and `PhoneSites.swift`. Files that need WebKit, Apple's model or a server are left out on Linux
 (`onlyApple` in Package.swift).
 
 ## Tests
@@ -119,4 +128,6 @@ com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`,
 `folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.
 
 Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
-simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. What is practiced with has a folder of its own on the phone.
+simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. A folder `rules` in it, made with the next command, takes the place of the ad rules everybody gets. What is practiced with has a folder of its own on the phone.
+
+The ad rules by hand, checked by this Mac's WebKit (a few minutes): `swift run --package-path phone/FilterRules -c release FilterRules <folder>`.

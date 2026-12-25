@@ -19,7 +19,9 @@ let macSettings: [SwiftSetting] = [
 /// What talks to a server or to iCloud, or needs Apple's model.
 let onlyApple = ["Mac/CloudKitSyncTransport.swift", "Mac/SearchSuggestionRequest.swift", "Mac/StatelessSession.swift", "Mac/FeedFetcher.swift", "Mac/GitHubSource.swift", "Mac/GitHubPullFetcher.swift",
                  "Mac/AIEngine.swift", "Mac/AITypes.swift", "Mac/AITokenBudget.swift", "Mac/AppleFoundationEngine.swift", "Mac/TidyTabsPlanner.swift", "Mac/TidyTabsModel.swift",
-                 "Mac/TidyClustering.swift", "Mac/VectorMath.swift", "Mac/SiteIconFetch.swift"]
+                 "Mac/TidyClustering.swift", "Mac/VectorMath.swift", "Mac/SiteIconFetch.swift",
+                 "Mac/FilterLists.swift", "Mac/ContentBlocker.swift", "Mac/FilterListSources.swift", "Mac/SiteRuleIndex.swift", "Mac/ScriptletCatalog.swift", "Mac/ExtendedCssEngine.swift",
+                 "Mac/RemoveParamEngine.swift", "Mac/FilterRegexCache.swift", "Mac/BrowsingData.swift"]
 #else
 let onlyApple: [String] = []
 #endif

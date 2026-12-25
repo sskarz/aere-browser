@@ -12,17 +12,21 @@ import SwiftUI
 
 /// A page of Settings that is not its first one.
 enum SettingsPlace: Hashable {
-    case history
+    case history, websiteData, clearing
 
     var title: String {
         switch self {
         case .history: "History"
+        case .websiteData: "Website Data"
+        case .clearing: "Clear Data"
         }
     }
 
     @ViewBuilder var page: some View {
         switch self {
         case .history: HistoryList()
+        case .websiteData: SiteDataList()
+        case .clearing: ClearDataPage()
         }
     }
 }
@@ -192,10 +196,11 @@ struct SettingsPage<Content: View>: View {
 }
 
 /// A page that is one long list, with a field to search it. Its rows can be swiped away (`onDelete`). `end` stays below them while nobody writes.
+/// `scene`: nil where the page plays its own, once it knows what is in it.
 struct SettingsList<Rows: View, End: View>: View {
     let prompt: String
     @Binding var text: String
-    let scene: SettingsScene
+    var scene: SettingsScene?
     @ViewBuilder var rows: Rows
     @ViewBuilder var end: End
     @Environment(SettingsShow.self) private var show
@@ -220,10 +225,14 @@ struct SettingsList<Rows: View, End: View>: View {
                 .contentMargins(.horizontal, 18, for: .scrollContent)
                 .contentMargins(.top, 12, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately)
-                .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping { BottomBar { end } } }
+                .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping, End.self != EmptyView.self { BottomBar { end } } }
         }
-        .onAppear { show.play(scene) }
+        .onAppear { if let scene { show.play(scene) } }
     }
+}
+
+extension SettingsList where End == EmptyView {
+    init(prompt: String, text: Binding<String>, scene: SettingsScene? = nil, @ViewBuilder rows: () -> Rows) { self.init(prompt: prompt, text: text, scene: scene, rows: rows) {} }
 }
 
 private extension View {
@@ -278,11 +287,12 @@ enum SettingsStamp {
     }
 }
 
-/// An icon, a name, and what stands at the end.
+/// An icon, a name, and what stands at the end. `note`: only for what isn't as the row says.
 struct SettingsRow<End: View>: View {
     let icon: PenIcon?
     let name: String
     var stamp = SettingsStamp.browser
+    var note: String?
     @ViewBuilder var end: End
     @Environment(SettingsShow.self) private var show
     @ScaledMetric(relativeTo: .body) private var side = 30.0
@@ -292,7 +302,11 @@ struct SettingsRow<End: View>: View {
             if let icon {
                 PenMark(icon, side: 18, weight: 2.4).foregroundStyle(Color.card).frame(width: side, height: side).background(stamp.color, in: .rect(cornerRadius: side * 0.3, style: .continuous))
             }
-            Text(name).bold().foregroundStyle(Color.ink).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, icon == nil ? 4 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).bold().foregroundStyle(Color.ink)
+                if let note { Text(note).font(.subheadline).soft().transition(.opacity) }
+            }
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, icon == nil ? 4 : 0).animation(.fade, value: note)
             end
         }
         .padding(.leading, 12)
@@ -310,14 +324,16 @@ struct SettingsSwitch: View {
     let icon: PenIcon?
     let name: String
     var stamp: SettingsStamp
+    var note: String?
     @Binding var isOn: Bool
     let scene: (Bool) -> SettingsScene
     @Environment(SettingsShow.self) private var show
 
-    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, isOn: Binding<Bool>, scene: @escaping (Bool) -> SettingsScene) {
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, note: String? = nil, isOn: Binding<Bool>, scene: @escaping (Bool) -> SettingsScene) {
         self.icon = icon
         self.name = name
         self.stamp = stamp
+        self.note = note
         _isOn = isOn
         self.scene = scene
     }
@@ -326,9 +342,14 @@ struct SettingsSwitch: View {
         Button {
             isOn.toggle()
             show.play(scene(isOn), touched: name)
-        } label: { SettingsRow(icon: icon, name: name, stamp: stamp) { InkSwitch(isOn: isOn) } }
+        } label: { SettingsRow(icon: icon, name: name, stamp: stamp, note: note) { InkSwitch(isOn: isOn) } }
             .buttonStyle(SettingsPress())
-            .accessibilityRepresentation { Toggle(name, isOn: Binding { isOn } set: { isOn = $0; show.play(scene($0), touched: name) }) }
+            .accessibilityRepresentation {
+                Toggle(isOn: Binding { isOn } set: { isOn = $0; show.play(scene($0), touched: name) }) {
+                    Text(name)
+                    if let note { Text(note) }
+                }
+            }
             .sensoryFeedback(.selection, trigger: isOn)
     }
 }
@@ -352,9 +373,10 @@ struct SettingsLink: View {
     var body: some View {
         NavigationLink(value: place) {
             SettingsRow(icon: icon, name: name, stamp: stamp) {
-                if let value { Text(value).font(.subheadline).bold().soft() }
+                if let value { Text(value).font(.subheadline).bold().soft().contentTransition(.numericText()).transition(.opacity) }
                 PenMark(.next, side: 14).foregroundStyle(Color.ink.opacity(0.5))
             }
+            .animation(.fade, value: value)
         }
         .buttonStyle(SettingsPress())
     }
@@ -374,6 +396,75 @@ struct SettingsButton: View {
     }
 
     var body: some View { Button(action: action) { SettingsRow(icon: icon, name: name, stamp: stamp) {} }.buttonStyle(SettingsPress()) }
+}
+
+/// One of several things to take along, with a box to tick.
+struct SettingsTick: View {
+    let icon: PenIcon?
+    let name: String
+    var stamp: SettingsStamp
+    @Binding var isOn: Bool
+
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, isOn: Binding<Bool>) {
+        self.icon = icon
+        self.name = name
+        self.stamp = stamp
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Button { isOn.toggle() } label: { SettingsRow(icon: icon, name: name, stamp: stamp) { InkTick(isOn: isOn) } }
+            .buttonStyle(SettingsPress())
+            .accessibilityRepresentation { Toggle(name, isOn: $isOn) }
+            .sensoryFeedback(.selection, trigger: isOn)
+    }
+}
+
+/// The red pen draws the tick.
+private struct InkTick: View {
+    let isOn: Bool
+    var body: some View {
+        PenDrawing(data: PenIcon.check.rawValue, box: CGSize(width: 24, height: 24)).trim(from: 0, to: isOn ? 1 : 0).stroke(Color.signal, style: .init(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            // (A line without length still has its round end.)
+            .opacity(isOn ? 1 : 0)
+            .frame(width: 19, height: 19)
+            .frame(width: 26, height: 26)
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.ink, lineWidth: Ink.line) }
+            .animation(.easeOut(duration: 0.3), value: isOn)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A few short words side by side, one of them chosen. `name`: what is read out.
+struct SettingsChoice<Value: Hashable>: View {
+    let label: String
+    let values: [(value: Value, word: String, name: String)]
+    @Binding var chosen: Value
+    @Namespace private var row
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(values, id: \.value) { one in
+                let isChosen = one.value == chosen
+                Button { chosen = one.value } label: {
+                    Text(one.word).font(.subheadline).fontWeight(.heavy).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 5)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background { if isChosen { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.ink, lineWidth: Ink.line).matchedGeometryEffect(id: isCalm ? one.word : "chosen", in: row) } }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel(one.name)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
+        .settingsPaper(corner: 15)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .animation(isCalm ? .fade : Feel.panel.animation, value: chosen)
+        .sensoryFeedback(.selection, trigger: chosen)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
 }
 
 /// A row darkens under a finger. It fills its card from side to side, so it doesn't get smaller.
