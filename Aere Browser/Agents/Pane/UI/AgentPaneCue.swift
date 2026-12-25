@@ -38,7 +38,7 @@ final class CuePerchView: CueStageView {
     }
 
     /// The room he needs over a box in a chat, beside what the chat leaves free under its last line anyway.
-    static let room: CGFloat = 30
+    static let room: CGFloat = 36
     /// The room between a new chat's heading and its box.
     static func newRoom(isLarge: Bool) -> CGFloat { Ledge(point: .zero, isNew: true, isLarge: isLarge).up + 28 }
     static let happyLength: TimeInterval = 2.4

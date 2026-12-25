@@ -51,6 +51,11 @@ him with it.
 - A ghost or a drag picture has him in it: `cacheDisplay` takes his layers, as long as every transform is flat
   (`CueFigure.set`).
 
+## Pictures
+
+[The button](cue-mascot/button.png), [the pane](cue-mascot/pane.png), [a tab](cue-mascot/tab.png) and
+[the voice helper](cue-mascot/voice.png), light and dark, made by `CueStillsUnitTests` (opt-in, its header has the command).
+
 ## Tests
 
 `CueFigureUnitTests` (states and faces), `AgentPaneE2ETests+Cue` (a real turn: new chat, work, a question),
