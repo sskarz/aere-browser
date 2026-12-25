@@ -52,6 +52,7 @@ struct AskScreen: View {
             try? await Task.sleep(for: .milliseconds(500))
             isReady = !Task.isCancelled
         }
+        .onChange(of: phase) { if case .sending = phase { fits.isSending = true } else { fits.isSending = false } }
         .sensoryFeedback(trigger: phase) { _, new in if case .done = new { .success } else { nil } }
         .sensoryFeedback(.error, trigger: problem) { _, new in new != nil }
     }

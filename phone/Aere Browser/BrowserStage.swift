@@ -213,6 +213,8 @@ struct BrowserStageView: View {
         .onChange(of: model.sidebar.current) { model.coach.did("swipe") }
         .onChange(of: model.sidebar.space.selected) { model.coach.did("open") }
         .onChange(of: model.screen) { _, screen in
+            // (A link from another app can take away what the finger is on.)
+            stage.isHeld = false
             switch screen {
             case .page: model.coach.did("open")
             case .tabs: model.coach.did("pull")

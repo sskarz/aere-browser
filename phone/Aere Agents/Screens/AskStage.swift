@@ -67,6 +67,8 @@ struct AskStage: View {
 
     private func close() {
         guard isOpen else { return }
+        // It stays until the Mac has the answer: if that fails, it says so here.
+        if fits.isSending { return withAnimation(isCalm ? .fade : Feel.far.animation) { pulled = 0 } }
         withAnimation(isCalm ? .fade : .easeIn(duration: 0.16).delay(0.14)) { isSeen = false }
         withAnimation(isCalm ? .fade : Feel.far.animation, completionCriteria: .logicallyComplete) {
             isOpen = false
@@ -100,6 +102,8 @@ final class AskFits {
     var content: CGFloat = 2000
     var buttons: CGFloat = 0
     var notice: CGFloat = 0
+    /// An answer is on its way.
+    var isSending = false
     /// It has grown out of its card.
     var isAtRest = false
     var height: CGFloat { Self.head + content + buttons + notice }

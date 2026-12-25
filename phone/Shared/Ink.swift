@@ -279,7 +279,7 @@ struct LoopMark: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : nil)) { time in
+        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : 1 / 60)) { time in
             let seconds = time.date.timeIntervalSinceReferenceDate, at = isCalm ? 0 : (seconds / 1.1).truncatingRemainder(dividingBy: 1), style = StrokeStyle(lineWidth: side / 9, lineCap: .round)
             ZStack {
                 PenRound().stroke(Color.ink.opacity(0.16), style: style)
@@ -312,7 +312,7 @@ struct InkLine: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : nil)) { time in
+        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : 1 / 60)) { time in
             let seconds = time.date.timeIntervalSinceReferenceDate
             Squiggle(run: isCalm ? 0 : (seconds / 0.62).truncatingRemainder(dividingBy: 1)).stroke(color, style: .init(lineWidth: line, lineCap: .round, lineJoin: .round))
                 .opacity(isCalm ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
