@@ -379,6 +379,15 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(glides(try XCTUnwrap(section.machineViews.first).heading))
             AereMotion.finishAll()
             assertAtRest(window, "no tabs")
+
+            // Another side in the middle of it: nothing of the list stays over the tabs.
+            model.isThisMacFolded = true
+            section.apply(model, settles: true)
+            XCTAssertFalse(ghosts(in: section).isEmpty)
+            var tabs = model
+            tabs.side = .tabs
+            section.apply(tabs)
+            XCTAssertTrue(ghosts(in: section).isEmpty)
         }
     }
 }
