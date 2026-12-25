@@ -612,9 +612,20 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
 
 // MARK: - Tool trail
 
-/// A spinning red arc (Core Animation: no timer on the main thread). Still under Reduce Motion.
+/// A spinning red arc (Core Animation: no timer on the main thread). Under Reduce Motion it stays where it is and fades a
+/// little, on and on: a ring that does nothing at all looks stuck.
+///
+/// Which of the two it is follows the setting while it is on screen. It once asked only when it came into its window, so a ring
+/// made under Reduce Motion stood still for as long as its page lived, also after Settings was closed and opened again.
 final class AgentPaneSpinnerView: NSView {
+    /// How it shows that work goes on.
+    enum Motion: String { case spin, fade }
+
     private let arc = CAShapeLayer()
+    private var windowObserver: NSObjectProtocol?
+    private var settingsObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    /// What runs now (tests).
+    var motion: Motion? { [Motion.spin, .fade].first { arc.animation(forKey: $0.rawValue) != nil } }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -626,6 +637,8 @@ final class AgentPaneSpinnerView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    isolated deinit { stopListening() }
 
     override func layout() {
         super.layout()
@@ -639,14 +652,56 @@ final class AgentPaneSpinnerView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        arc.removeAllAnimations()
-        guard window != nil, !AereTheme.reduceMotion else { return }
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = 0
-        spin.toValue = -2 * Double.pi
-        spin.duration = 0.9
-        spin.repeatCount = .infinity
-        arc.add(spin, forKey: "spin")
+        stopListening()
+        if let window {
+            // A closed, minimised or covered window keeps its views: nothing runs in there until it can be seen again.
+            windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateMotion() }
+            }
+            for (center, name) in [(NotificationCenter.default, AereSettings.didChangeNotification),
+                                   (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)] {
+                settingsObservers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateMotion() }
+                }))
+            }
+        }
+        updateMotion()
+    }
+
+    private func stopListening() {
+        windowObserver.map(NotificationCenter.default.removeObserver)
+        windowObserver = nil
+        settingsObservers.forEach { $0.removeObserver($1) }
+        settingsObservers = []
+    }
+
+    override func viewDidHide() { super.viewDidHide(); updateMotion() }
+    override func viewDidUnhide() { super.viewDidUnhide(); updateMotion() }
+
+    private func updateMotion() {
+        // Test windows never come on screen.
+        let isSeen = window.map { $0.occlusionState.contains(.visible) || AereLaunchOptions.current.isXCTestHost } ?? false
+        let wanted: Motion? = !isSeen || isHiddenOrHasHiddenAncestor ? nil : AereTheme.reduceMotion ? .fade : .spin
+        guard motion != wanted else { return }
+        [Motion.spin, .fade].forEach { arc.removeAnimation(forKey: $0.rawValue) }
+        guard let wanted else { return }
+        let run: CABasicAnimation
+        switch wanted {
+        case .spin:
+            run = CABasicAnimation(keyPath: "transform.rotation.z")
+            run.fromValue = 0
+            run.toValue = -2 * Double.pi
+            run.duration = 0.9
+        case .fade:
+            run = CABasicAnimation(keyPath: "opacity")
+            run.fromValue = 1
+            run.toValue = 0.3
+            run.duration = 1
+            run.autoreverses = true
+            run.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        }
+        run.repeatCount = .infinity
+        arc.add(run, forKey: wanted.rawValue)
     }
 
     override func viewDidChangeEffectiveAppearance() {

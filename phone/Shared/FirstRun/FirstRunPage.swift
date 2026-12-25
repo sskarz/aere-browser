@@ -174,16 +174,21 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     private func title(_ nameWidth: CGFloat?) -> some View {
         // (Its letters are about half as wide as they are high, and the cursor stands behind them.)
         let height = text.isName ? min(66, titleSize * 1.8, nameWidth.map { max(1, $0) / (Double(text.title.count) * 0.53) } ?? .infinity) : min(titleSize, 58)
-        return Text("\(text.title)\u{2060}\(Text(Self.cursor(height)).foregroundStyle(Color.signal).baselineOffset(-height * 0.12))")
-            .font(.system(size: height, weight: .bold, design: .serif).italic())
-            .lineSpacing(-height * 0.08)
-            .minimumScaleFactor(0.6)
-            .lineLimit(size.isAccessibilitySize ? 6 : 3)
-            .fixedSize(horizontal: false, vertical: true)
-            .contentTransition(.opacity)
-            .accessibilityLabel(text.title)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityFocused($titleInFocus, equals: page)
+        let cursor = Self.cursor(height)
+        // While the phone waits the cursor blinks, also with less motion: nothing moves, and the page isn't stuck.
+        return TimelineView(.animation(minimumInterval: 0.25, paused: !shown.scene.isWaiting)) { time in
+            let isLit = !shown.scene.isWaiting || Int(time.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
+            Text("\(text.title)\u{2060}\(Text(cursor).foregroundStyle(isLit ? Color.signal : .clear).baselineOffset(-height * 0.12))")
+                .font(.system(size: height, weight: .bold, design: .serif).italic())
+                .lineSpacing(-height * 0.08)
+                .minimumScaleFactor(0.6)
+                .lineLimit(size.isAccessibilitySize ? 6 : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .accessibilityLabel(text.title)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleInFocus, equals: page)
+        }
     }
 
     /// The red one of Aere's mark, after the last word: it never stands alone on a line.

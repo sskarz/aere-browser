@@ -154,9 +154,11 @@ extension FirstRunScene {
             if all.count > shown { slips.append(slip(shown, all[shown], "and \(all.count - shown) more", 0)) }
             self.slips = .shown(slips)
             macs = [MachineKind(named: mac)]
+            isWaiting = run.isBusy
         case (_, .looking):
             slips = .empty(isLarge: true)
             macs = [.mac]
+            isWaiting = true
         case (_, .nothing), (_, .trouble):
             slips = .empty(isLarge: false)
             macs = [.mac]

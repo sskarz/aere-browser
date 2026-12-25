@@ -240,5 +240,11 @@ extension FirstRunScene {
         case .alerts: self = FirstRunScene(hasAlert: true)
         case .trouble: macs = [kind]
         }
+        isWaiting = switch run.page {
+        // The two troubles go on by themselves: when the Mac is back, and when the app may look.
+        case .find, .wait, .trouble(.gone), .trouble(.refused): true
+        case .mac, .scan, .alerts: run.isBusy
+        default: false
+        }
     }
 }

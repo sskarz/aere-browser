@@ -84,10 +84,12 @@ private struct HomeBar: View {
 private struct Caption: View {
     let text: String
     var note = ""
+    var isBusy = false
     var body: some View {
         HStack {
             Text(text).bold().accessibilityAddTraits(.isHeader)
             Spacer()
+            if isBusy { ProgressView().controlSize(.mini).frame(height: 0).accessibilityHidden(true) }
             Text(note)
         }
         .font(.footnote)
@@ -171,7 +173,7 @@ private struct MacSection: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Caption(text: link.name, note: link.isFresh ? "" : link.trouble == nil ? "Connecting" : "Away")
+        Caption(text: link.name, note: link.isFresh ? "" : link.trouble == nil ? "Connecting" : "Away", isBusy: !link.isFresh && link.trouble == nil)
         if let trouble = link.troubleText {
             TroubleView(link: link, text: trouble).padding(.horizontal, 4)
             if let seen = link.mac.seen, !link.projects.isEmpty {
