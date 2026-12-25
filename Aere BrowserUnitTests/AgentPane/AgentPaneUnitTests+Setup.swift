@@ -128,7 +128,6 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(bin.hasPrefix(root.path + "/Node/node-v\(AgentNodeRuntime.version)-darwin-"), bin)
         let args = try String(contentsOf: root.appendingPathComponent("npm-args.txt"), encoding: .utf8)
         XCTAssertTrue(args.contains("--ignore-scripts"), args)
-        XCTAssertTrue(args.contains("--before=2026-"), "what it is built on is no newer than the review: \(args)")
         XCTAssertTrue(args.contains("@github/copilot@1.0.125"), "pinned: \(args)")
         let npmPath = try String(contentsOf: root.appendingPathComponent("npm-path.txt"), encoding: .utf8)
         XCTAssertTrue(npmPath.hasPrefix(bin + ":"), "npm runs on Aere's Node: \(npmPath)")

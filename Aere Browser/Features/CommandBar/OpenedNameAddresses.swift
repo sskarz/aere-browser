@@ -19,7 +19,7 @@ import Foundation
 
 @MainActor
 enum OpenedNameAddresses {
-    nonisolated static let defaultsKey = "aere.commandBar.openedNames"
+    static let defaultsKey = "aere.commandBar.openedNames"
     static let maxPerProfile = 200
 
     private static var defaults: UserDefaults { AereSettings.shared.defaults }

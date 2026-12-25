@@ -131,11 +131,6 @@ nonisolated final class BackupsTakenOff: Sendable {
     func deleteFolder(at url: URL) -> Bool {
         names.withLock { !$0.contains(url.lastPathComponent) && (try? FileManager.default.removeItem(at: url)) != nil }
     }
-
-    /// `folder` and `other` change places in one step, never while one is being deleted. False: `folder` is gone.
-    func swap(_ folder: URL, with other: URL) -> Bool {
-        names.withLock { _ in renamex_np(other.path, folder.path, UInt32(RENAME_SWAP)) == 0 }
-    }
 }
 
 nonisolated struct DatabaseSnapshotInfo: Sendable, Equatable {
@@ -206,34 +201,6 @@ nonisolated enum BackupFiles {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    static func size(of url: URL) throws -> Int64 {
-        (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-    }
-
-    /// Returns once the file is on the disk itself, where a power cut can't take it any more.
-    static func writeThrough(_ url: URL) throws {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        if fcntl(file.fileDescriptor, F_FULLFSYNC) != 0, fsync(file.fileDescriptor) != 0 { throw CocoaError(.fileWriteUnknown) }
-    }
-
-    /// (Owner 2026-12-24) Lets the file system keep the file compressed, where that saves space. It reads as before, in an older
-    /// Aere too, with the same size and checksum; opened to be written to, as a restored database is, it is a plain file again.
-    static func compress(_ url: URL) {
-        let packed = url.appendingPathExtension("packed")
-        defer { try? FileManager.default.removeItem(at: packed) }
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["--hfsCompression", url.path, packed.path]
-        ditto.standardOutput = FileHandle.nullDevice
-        ditto.standardError = FileHandle.nullDevice
-        guard (try? ditto.run()) != nil else { return }
-        ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0, let hash = try? sha256(of: url), (try? sha256(of: packed)) == hash,
-              (try? writeThrough(packed)) != nil else { return }
-        _ = rename(packed.path, url.path)
-    }
-
     /// Regular files (never symlinks) under `folder`, as paths relative to it.
     static func regularFiles(under folder: URL) -> [String] {
         let root = folder.resolvingSymlinksInPath()
@@ -292,9 +259,9 @@ nonisolated enum BackupFiles {
         var entries: [BackupManifest.Entry] = []
         for relative in regularFiles(under: partial) where relative != BackupManifest.fileName {
             let url = partial.appendingPathComponent(relative)
-            entries.append(.init(path: relative, size: (try? size(of: url)) ?? 0, sha256: try sha256(of: url)))
+            let size = ((try? fileManager.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
+            entries.append(.init(path: relative, size: size, sha256: try sha256(of: url)))
         }
-        compress(partial.appendingPathComponent(databaseName))
         let manifest = BackupManifest(version: BackupManifest.currentVersion, appVersion: appVersion, created: now,
                                       schemaVersion: snapshot.schemaVersion,
                                       counts: .init(spaces: snapshot.spaces, notes: snapshot.notes, easels: snapshot.easels),
@@ -480,8 +447,8 @@ nonisolated enum BackupFiles {
         }
         // (#1222) A restore that crashed leaves its staging copy behind; nothing else ever removed it.
         removeLeftovers(olderThan: 3600) { $0.hasPrefix(stagingPrefix) }
-        // (Security audit 2026-12-12, DA-1) What a restore set aside is kept 30 days, then removed: it holds the
-        // notes and captures of that moment and nothing else ever deleted it.
+        // (Security audit 2026-12-12, DA-1) What a restore set aside is kept 30 days, then removed: it holds the whole
+        // history, notes and captures of that moment and nothing else ever deleted it (Clear History never reached it).
         removeLeftovers(olderThan: replacedKeepSeconds, undated: now) { $0.hasPrefix(replacedPrefix) }
         return removed
     }

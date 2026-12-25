@@ -242,7 +242,6 @@ final class PeekSession: TabHost {
         self.sourceItemID = sourceItemID
         card = PeekCard(tab: tab)
         (tab as? WebKitTab)?.opensNewWindowsInPlace = true
-        (tab as? WebKitTab)?.downloadStarts.openedByPress()
         card.onBack = { [weak tab] in tab?.goBack() }
         card.onForward = { [weak tab] in tab?.goForward() }
     }
@@ -265,19 +264,13 @@ final class PeekSession: TabHost {
         // ⌘-click inside Peek: keep reading in the card.
         let url = newTab.state.url
         newTab.close()
-        if let url { follow(url) }
-    }
-
-    /// A link pressed in the card.
-    private func follow(_ url: URL) {
-        (tab as? WebKitTab)?.downloadStarts.openedByPress()
-        tab.load(url)
+        if let url { self.tab.load(url) }
     }
 
     func tabDidRequestClose(_ tab: BrowserTabHandle) { onRequestClose?() }
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}
-    func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { follow(url) }
+    func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { self.tab.load(url) }
 
     func tab(_ tab: BrowserTabHandle, takesMainFrameNavigationTo url: URL, method: String) -> Bool {
         guard tab === self.tab, method == "GET", returnsToSource(url) else { return false }

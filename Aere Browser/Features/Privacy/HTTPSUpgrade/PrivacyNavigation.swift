@@ -253,9 +253,6 @@ final class PrivacyNavigation {
         markAnswered()
     }
 
-    /// The answer is a file, from whichever host the address led to.
-    func didReceiveFile() { if attempt != nil { markAnswered() } }
-
     /// Returns true when the failure was an upgraded load's and Aere fell back to http (no error card).
     func didFailProvisional(_ navigation: WKNavigation?, error: Error, tab: WebKitTab) -> Bool {
         guard let current = attempt, let navigation, navigation === current.navigation else { return false }
@@ -355,7 +352,6 @@ final class PrivacyNavigation {
         guard !tab.isClosed, let webView = tab.webView else { return }
         lastRewrite = nil
         // Loading the http address also cancels a hanging https load (its -999 failure is ignored).
-        tab.downloadStarts.carriesOn()
         fallbackNavigation = webView.load(URLRequest(url: failed.fallbackURL))
     }
 

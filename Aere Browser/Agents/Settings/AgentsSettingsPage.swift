@@ -56,7 +56,6 @@ final class AgentsSettingsPageView: SettingsFormView {
     let browse = AgentsBrowseRow()
     let sites = AgentsSitesSection()
     let profile = AgentsProfileSection()
-    let strict = AgentsStrictSection()
     /// (M18 Phase 5) The Agent pane's shortcut, history switch and the default for new chats.
     let pane = AgentsPaneSection()
     let monitor = AgentsMonitorSection()
@@ -71,7 +70,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     static let moreSummaryText = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
     let moreSummary = SettingsText.note(AgentsSettingsPageView.moreSummaryText)
     private var sections: [AgentsSectionView] {
-        [connect, keys, browse, sites, profile, strict, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
+        [connect, keys, browse, sites, profile, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
     }
     private var mainGroups: [SettingsGroupView] = []
     /// The groups behind "More", in page order.
@@ -108,7 +107,7 @@ final class AgentsSettingsPageView: SettingsFormView {
         }
         autoConnect.onTurnedOn = { [weak self] in self?.connect.connectFoundAgents() }
         sitesBox = AgentsSectionBox(sites, left: SettingsMetrics.rowInset + SettingsMetrics.indent)
-        let permissions = SettingsGroupView("What agents can do", [browse, sitesBox, monitor, profile, strict, pane])
+        let permissions = SettingsGroupView("What agents can do", [browse, sitesBox, monitor, profile, pane])
         ScribbleLabels.identify(permissions.headingLabel, "aere.settings.agents.permissions")
         mainGroups = [
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],

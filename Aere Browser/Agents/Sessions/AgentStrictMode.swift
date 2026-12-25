@@ -31,9 +31,6 @@ final class AgentStrictMode {
 
     func isEnabled(_ session: AgentSessionID) -> Bool { enabled.contains(session) }
 
-    /// Its list is there: before that nothing is blocked.
-    func isReady(_ session: AgentSessionID) -> Bool { enabled.contains(session) && lists[session] != nil }
-
     /// The rule list JSON: block third-party requests, then let granted origins through again. Pure.
     nonisolated static func rulesJSON(grantedOrigins: [String]) -> String {
         var rules: [[String: Any]] = [[

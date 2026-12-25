@@ -41,7 +41,6 @@ extension AgentSafety {
         if !isCheckout, let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
         if let reason = guestRefusal(url, session: session) { throw Self.blocked(reason) }
         guard let origin = AgentOrigin.string(of: url) else { return .notNeeded }  // about:blank
-        await followStrictSetting(session)
         if let tab { strict.attach(tab, session: session.id) }
         return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: !isCheckout,
                                 lentTab: lentKey(tab), checkout: isCheckout ? .opening : nil)
@@ -67,7 +66,6 @@ extension AgentSafety {
             break
         }
         guard let needed = Self.neededLevel(for: step.tool) else { return .notNeeded }
-        await followStrictSetting(session)
         // (Lend a tab, review) Only that lent tab's grants count on a tab the person lent (`lentKey`).
         let lent = lentKey(tab)
         if step.tool == .run, lent != nil {

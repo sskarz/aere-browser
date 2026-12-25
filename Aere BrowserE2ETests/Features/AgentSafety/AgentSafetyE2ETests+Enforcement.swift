@@ -320,10 +320,7 @@ extension AgentSafetyE2ETests {
         await load("pixel0")
         XCTAssertEqual(hits("pixel0"), 1, "baseline: the third-party image loads")
 
-        // As the switch in Settings does it: the session follows at its next step.
-        AereSettings.shared.setAgentsStrict(true)
-        defer { AereSettings.shared.setAgentsStrict(false) }
-        await safety.followStrictSetting(session)
+        await AgentSafety.setStrictMode(true, for: session.id)
         XCTAssertGreaterThanOrEqual(safety.strict.compileCount, 1)
         XCTAssertTrue(safety.strict.isEnabled(session.id))
         await load("pixel1")
@@ -338,9 +335,7 @@ extension AgentSafetyE2ETests {
         await load("pixel2")
         XCTAssertEqual(hits("pixel2"), 1, "a granted origin is allowed through")
 
-        AereSettings.shared.setAgentsStrict(false)
-        await safety.followStrictSetting(session)
-        XCTAssertFalse(safety.strict.isEnabled(session.id))
+        await AgentSafety.setStrictMode(false, for: session.id)
         await load("pixel3")
         XCTAssertEqual(hits("pixel3"), 1, "off again: nothing is blocked")
     }

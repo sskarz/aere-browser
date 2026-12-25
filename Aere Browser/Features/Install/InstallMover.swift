@@ -57,7 +57,7 @@ nonisolated enum InstallMover {
         // (#2413) It went there first, and with a move that failed no Aere was left.
         let aside = folder.appendingPathComponent(".aere-older-\(UUID().uuidString)", isDirectory: true)
         let older = aside.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
-        var isAside = false, isIn = false, isTrashing = false
+        var isAside = false, isIn = false
         defer { rmdir(aside.path) }  // (only when it is empty)
         do {
             try fileManager.copyItem(at: app, to: staging)
@@ -69,7 +69,6 @@ nonisolated enum InstallMover {
             }
             try fileManager.moveItem(at: staging, to: destination)
             isIn = true
-            isTrashing = true
             if isAside { try trash(older) }
         } catch {
             if isAside {
@@ -78,8 +77,7 @@ nonisolated enum InstallMover {
             }
             try? fileManager.removeItem(at: staging)
             let error = error as NSError
-            // (A Trash that refuses says the same, but Applications let Aere in.)
-            if !isTrashing, error.domain == NSCocoaErrorDomain,
+            if error.domain == NSCocoaErrorDomain,
                [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(error.code) {
                 throw .noPermission
             }
