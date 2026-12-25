@@ -48,6 +48,7 @@ final class RemoteDirectCenter {
     private(set) var port: UInt16?
     private var portsLeft: [UInt16] = []
     private var tryAgain: DispatchWorkItem?
+    private var retries = 0
     /// Your Machines pages on screen.
     private var looking = 0
     private var tailscaleNames: [String] = []
@@ -129,7 +130,8 @@ final class RemoteDirectCenter {
         } else {
             return move()
         }
-        lookUpTailscale()
+        // Its names are for a Mac that gets connected (`about`): just waiting for one starts no program.
+        if wanted == .everywhere { lookUpTailscale() }
     }
 
     private func stopListening() {
@@ -185,13 +187,18 @@ final class RemoteDirectCenter {
         // Also what is being asked just now: it may be about the network from before.
         ownMachines = nil
         askingTailscale = nil
+        retries = 0
         follow()
     }
 
     private func listen() {
         guard let number = portsLeft.first, let port = NWEndpoint.Port(rawValue: number) else {
-            // All taken, or no network at all: again in a while.
+            // All taken, or no network at all: again in a while. While it only waits on Tailscale three times at most, then when something
+            // changes: a Mac that nobody connects to has nothing on a timer.
             tryAgain?.cancel()
+            tryAgain = nil
+            retries += 1
+            guard place == .everywhere || retries <= 3 else { return }
             let work = DispatchWorkItem { MainActor.assumeIsolated { RemoteDirectCenter.shared.follow() } }
             tryAgain = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
@@ -207,6 +214,7 @@ final class RemoteDirectCenter {
                 guard let self, let made, self.listener === made else { return }
                 switch state {
                 case .ready:
+                    self.retries = 0
                     self.port = number
                     self.sayWhoThisIs()
                     self.changed()
@@ -494,6 +502,7 @@ final class RemoteDirectCenter {
         ownMachines = nil
         askingTailscale = nil
         held = [:]
+        retries = 0
         isMoving = false
         tryAgain?.cancel()
         tryAgain = nil
