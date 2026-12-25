@@ -36,6 +36,23 @@ struct SpaceLists: View {
         }
         .frame(width: width, height: clip, alignment: .topLeading)
         .clipped()
+        // (Also where a short list has nothing.)
+        .contentShape(.rect)
+        .modifier(AcrossNow(across: stage.across, now: stage.acrossNow))
+    }
+}
+
+/// Says in every frame how far it has come. (SwiftUI also draws off the main actor: then only the number is set, and `body` isn't asked.)
+nonisolated private struct AcrossNow: ViewModifier, Animatable {
+    var across: Double
+    let now: MovingNumber
+    var animatableData: Double {
+        get { across }
+        set { across = newValue; now.value = newValue }
+    }
+    @MainActor func body(content: Content) -> some View {
+        now.value = across
+        return content
     }
 }
 

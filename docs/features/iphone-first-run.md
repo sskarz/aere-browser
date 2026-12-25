@@ -16,7 +16,7 @@ The logic has no SwiftUI in it and takes its surroundings as a "world" (the Macs
 
 ## Aere Browser
 
-Its name, then the Spaces found in iCloud, then the app with three moves to try. While there are none, a film shows where Sync is on the Mac, and the Spaces come by themselves once it is on.
+Its name, then the Spaces found in iCloud, then the app with a few moves to try, among them pulling the page away and back. While there are none, a film shows where Sync is on the Mac, and the Spaces come by themselves once it is on.
 Who has none makes one of their own: a color, and some sites to pick. It asks no question of iOS.
 
 - The icons of the sites to pick are fetched from those sites when that page opens (`PhoneStart.offered`).

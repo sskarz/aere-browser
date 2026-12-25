@@ -1064,10 +1064,15 @@ final class TabPaneView: FlippedView {
         if !sameTab { bindNotices(to: tab) }
     }
 
-    /// (#2343) The pane shows `tab`, but its page was taken out and is in no view now: `show(tab:)` puts it back.
+    /// (#2432) The tab was chosen here while its page was in full screen.
+    private var waitsOutFullscreen = false
+
+    /// (#2343) The pane shows `tab`, but its page was taken out and is in no view now (or WebKit put it back in the window it
+    /// had before full screen, and this one was chosen since): `show(tab:)` puts it back.
     func isMissingPage(of tab: BrowserTabHandle) -> Bool {
-        isActive && hostedTab === tab
-            && tab.contentView.map { $0.superview == nil || ($0 as? AereWebView)?.isKeptReady == true } == true
+        isActive && hostedTab === tab && tab.contentView.map { page in
+            page.superview == nil || (page as? AereWebView)?.isKeptReady == true || (waitsOutFullscreen && page.superview !== self)
+        } == true
     }
 
     /// Releases the hosted web view / start page and stops watching the tab.
@@ -1079,6 +1084,7 @@ final class TabPaneView: FlippedView {
         wakeCover?.leavePane()
         if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
         placeholder?.removeFromSuperview()
+        removeStandIns()
         hostedContent = nil
         hostedTab = nil
     }
@@ -1094,20 +1100,50 @@ final class TabPaneView: FlippedView {
         }
         let content = hostedTab.map { $0.contentView } ?? placeholder
         guard content !== hostedContent || content?.superview !== self else { return }
+        // (#2432) A page in full screen is in WebKit's own window: taking it out breaks the way back. Chosen here, it leaves
+        // full screen first and comes when that is over (`AereAppController.pageMayBeFree`).
+        let isElsewhere = content?.superview != nil && content?.superview !== self
+            && (hostedTab as? WebKitTab)?.isInElementFullscreen == true
+        if isElsewhere, content === hostedContent { return }
         wakeCover?.leavePane()
         if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
         if hostedTab != nil { placeholder?.removeFromSuperview() }
         hostedContent = content
-        if let content { attach(content) }
+        removeStandIns()
+        waitsOutFullscreen = isElsewhere
+        if isElsewhere {
+            (hostedTab as? WebKitTab)?.leaveElementFullscreen()
+        } else if let content {
+            attach(content)
+        }
+    }
+
+    /// (#2432) While a page is in full screen WebKit leaves a picture of it here, above everything, and takes it away on the
+    /// way back. A page that closed meanwhile may never come back, so the picture goes as soon as the pane shows something
+    /// else: over the next page it hid the site and took every click. Told apart by whose it is: what else is here is Aere's
+    /// own, or a web view (WebKit's docked Web Inspector).
+    private func removeStandIns() {
+        let aere = Bundle(for: TabPaneView.self)
+        for view in subviews where view !== hostedContent && view !== placeholder && !(view is WKWebView)
+            && Bundle(for: type(of: view)) != aere {
+            view.removeFromSuperview()
+        }
     }
 
     /// (Ink Nudge) A subview is about to leave the pane (the back / forward swipe ends at once when its page goes).
     var onContentWillLeave: ((NSView) -> Void)?
 
+    /// (Ink Nudge) In the page card Aere draws the back / forward swipe (HistorySwipeController), not WebKit. Whoever puts the
+    /// page here: after full screen WebKit does (#2432). Moving out of another card pane turned it on again just before.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        if drawsOwnHistorySwipe { (subview as? WKWebView)?.allowsBackForwardNavigationGestures = false }
+    }
+
     override func willRemoveSubview(_ subview: NSView) {
         super.willRemoveSubview(subview)
         // Leaving a card pane: wherever the page goes next (Paper Plane, Peek, a miniplayer), WebKit's own back / forward
-        // swipe is on again; a card pane it moves into turns it off after adding it (`attach`).
+        // swipe is on again; a card pane it moves into turns it off (`didAddSubview`).
         if drawsOwnHistorySwipe { (subview as? WKWebView)?.allowsBackForwardNavigationGestures = true }
         onContentWillLeave?(subview)
     }
@@ -1117,10 +1153,6 @@ final class TabPaneView: FlippedView {
         view.frame = bounds
         view.autoresizingMask = [.width, .height]
         addSubview(view, positioned: .below, relativeTo: noticeView)
-        // (Ink Nudge) In the page card Aere draws the back / forward swipe (HistorySwipeController), not WebKit. Set
-        // after `addSubview`: moving the web view out of another card pane turns it back on in that pane's
-        // `willRemoveSubview` first.
-        if drawsOwnHistorySwipe { (view as? WKWebView)?.allowsBackForwardNavigationGestures = false }
         if let web = view as? AereWebView, let tab = hostedTab as? WebKitTab {
             wakeCover = WakeCover(over: web, of: tab, in: self) { [weak self] in self?.wakeCover = nil }
             // The page is there: a picture of it, taken for a sleep that didn't come, is old.
