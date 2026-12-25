@@ -129,7 +129,8 @@ private extension View {
     }
 
     func settingsPlace(isFirst: Bool = false) -> some View {
-        background(Color.paper).toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
+        // (Also behind the keyboard, whose corners are round.)
+        background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
     }
 }
 
