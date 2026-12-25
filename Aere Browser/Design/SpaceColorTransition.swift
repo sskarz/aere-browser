@@ -25,6 +25,8 @@ struct SpaceLook: Equatable {
 final class SpaceColorTransition {
     /// (Tests) Run real fades under the XCTest host. Off by default: the suite finishes them at once.
     static var animatesUnderTests = false
+    /// (Tests)
+    var now: () -> Date = { Date() }
 
     static let duration: TimeInterval = AereMotion.Timing.spaceColorFade
     static let framesPerSecond: Double = 30
@@ -65,7 +67,7 @@ final class SpaceColorTransition {
         // A fade that is still running hands over: the look it was fading to is now the one fading out.
         from = old
         alpha = 1
-        startedAt = Date()
+        startedAt = now()
         timer?.invalidate()
         let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { [weak self] timer in
             // (M15a QA, #309) Gone without `finish()`: stop, or the timer would tick for nothing forever.
@@ -87,7 +89,7 @@ final class SpaceColorTransition {
     }
 
     private func tick() {
-        let t = min(1, Date().timeIntervalSince(startedAt) / Self.duration)
+        let t = min(1, now().timeIntervalSince(startedAt) / Self.duration)
         frameCount += 1
         if t >= 1 {
             finish()

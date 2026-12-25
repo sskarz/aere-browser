@@ -545,7 +545,6 @@ final class LibraryCard: OverlayCardView {
             ScribbleLabels.identify(createButton, "aere.library.new", label: "New")
             createButton.isHidden = true
         }
-        if noticeText.isEmpty { setNotice("") }
         needsLayout = true
         needsDisplay = true
     }

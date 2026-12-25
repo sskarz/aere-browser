@@ -115,12 +115,14 @@ extension AgentPaneE2ETests {
         try #"{"mcpServers":{"aere-pr3-probe":{"command":"/bin/echo","args":["hi"]}}}"#
             .write(to: folder.appendingPathComponent(".mcp.json"), atomically: true, encoding: .utf8)
         let (controller, window) = try paneWindow()
-        // As in the play-test: the pane beside the page, new chats working in the folder picked last.
-        AgentWorkplaceMemory.remember(folder: folder, mode: .sameFolder)
+        // As in the play-test: the pane beside the page, the new chat working in the folder.
+        AgentPaneController.testFolderPanelResult = folder
         addTeardownBlock { MainActor.assumeIsolated { AgentWorkplaceMemory.resetForTests() } }
         XCTAssertTrue(panePressShortcut(in: window))
         try await panePickAgent(.claude, window: window)
         let panes = controller.agentPaneController
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.workplace.folder != nil }
         func waitingCard() -> AgentPaneEntry? {
             panes.chat?.entries.first { entry in
                 if case .card(let card) = entry.kind, case .projectServers(_, _, nil) = card.kind { return true }

@@ -323,6 +323,18 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         if strictStarts[session.id] == start { strictStarts[session.id] = nil }
     }
 
+    /// The person asked for other sites to be blocked: without the list no step goes on.
+    func followStrictSettingOrStop(_ session: any AgentSessionContext) async throws {
+        await followStrictSetting(session)
+        // (A grant that changes while the first list is made replaces it by a newer one, which isn't there yet.)
+        for _ in 0..<2 where AereSettings.shared.agentsStrict && !strict.isReady(session.id) && strict.isEnabled(session.id) {
+            await followStrictSetting(session)
+        }
+        guard AereSettings.shared.agentsStrict, !strict.isReady(session.id) else { return }
+        throw Self.blocked("Strict mode is on, but Aere couldn't make its list of allowed sites.",
+                           next: "Try again. If it stays, tell the user: they can switch Strict mode off in Settings > AI Agents.")
+    }
+
     func userTyped(_ url: URL, in tab: WebKitTab) {
         guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab),
               AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
@@ -554,6 +566,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func removeStoredGrant(origin: String, profileID: UUID) async {
         await grants.ensureFolderLoaded()
         grants.removeFolderGrant(origin: AgentOrigin.normalized(origin) ?? origin, profileID: profileID)
+        for session in AgentSessionDirectory.sessions() where session.profileID == profileID { strictRefreshIfNeeded(session) }
     }
 
     /// Forget This Site. A running task isn't stopped: its next call on the site shows the card again.

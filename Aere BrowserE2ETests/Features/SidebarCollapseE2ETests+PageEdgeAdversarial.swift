@@ -432,6 +432,7 @@ extension SidebarCollapseE2ETests {
             if args.isEmpty { window.deminiaturize(nil) }
             root.layoutSubtreeIfNeeded()
             assertFillsCard(browser, "instant \(args)")
+            if !args.isEmpty { assertSame(webRect(web), cardRect(browser), "instant \(args)") }
         }
         // The XCTest host without an override is instant, too.
         BrowserRootView.sidebarAnimationOverride = nil

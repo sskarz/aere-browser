@@ -124,8 +124,14 @@ final class CueButtonView: CueStageView {
         color()
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        color()
+    }
+
+    override func updateMotion() {
+        super.updateMotion()
+        guard figure.mayLoop else { return stopPen() }
         if agents == .working { runPen() }
     }
 
@@ -205,6 +211,8 @@ final class CueButtonView: CueStageView {
         }
     }
 
+    private func stopPen() { Self.penKeys.forEach(pen.removeAnimation(forKey:)) }
+
     private var penRest: DispatchWorkItem?
 
     /// The pen stops once it is out of sight.
@@ -213,7 +221,7 @@ final class CueButtonView: CueStageView {
         let rest = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.agents != .working else { return }
-                Self.penKeys.forEach { self.pen.removeAnimation(forKey: $0) }
+                self.stopPen()
             }
         }
         penRest?.cancel()

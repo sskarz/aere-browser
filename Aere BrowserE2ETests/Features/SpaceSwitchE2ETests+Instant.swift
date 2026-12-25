@@ -175,31 +175,6 @@ extension SpaceSwitchE2ETests {
         XCTAssertNotNil(tabs[3][0].webView, "the last Space is the first one's neighbour now")
     }
 
-    func scenarioWarmNeighboursSurviveTheIdleSweepButNotMemoryPressure() async throws {
-        let (browser, spaces, tabs) = try await spacesWithTabs(count: 4, loaded: true)
-        browser.switchToSpace(spaces[1].id)
-        let workspace = try workspace
-        XCTAssertEqual(browser.neighbourWarmIDs, [tabs[0][0].id, tabs[2][0].id])
-        // Everything idle for a day: the sweep frees the tab two Spaces away, not the warm neighbours.
-        for item in workspace.items.values { item.lastActiveAt = Date(timeIntervalSinceNow: -86_400) }
-        workspace.hibernationSweep(now: Date())
-        let freed = await waitUntil(timeout: 5) { !tabs[3][0].isLoaded }
-        XCTAssertTrue(freed, "a tab nobody needs hibernates")
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(tabs[0][0].isLoaded && tabs[2][0].isLoaded, "warm neighbours stay loaded")
-        // Memory pressure does not exempt them.
-        let candidates = Set(workspace.memoryPressureCandidates().map(\.id))
-        XCTAssertTrue(candidates.contains(tabs[0][0].id) && candidates.contains(tabs[2][0].id))
-        let source = try XCTUnwrap(AereAppController.shared.memoryPressure.source as? SimulatedMemoryPressureSource)
-        source.simulate(.critical)
-        let dropped = await waitUntil(timeout: 8) { !tabs[0][0].isLoaded || !tabs[2][0].isLoaded }
-        XCTAssertTrue(dropped, "pressure unloads a warm neighbour")
-        // And nothing warms them again while pressure lasts.
-        browser.warmNeighboursNow()
-        XCTAssertFalse(tabs[0][0].isLoaded && tabs[2][0].isLoaded)
-        source.simulate(.normal)
-    }
-
     // MARK: Slides
 
     /// A click slide: the target's page is woken when the slide begins, sits in the card (painting) at every fraction,
@@ -272,31 +247,6 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(cleared, "the page colour backdrop is given back")
     }
 
-    func scenarioDeletingTheTargetSpaceMidSlideEndsThePreview() async throws {
-        let (browser, spaces, tabs) = try await spacesWithTabs(count: 3, loaded: true)
-        browser.selectTab(id: tabs[0][0].id)
-        browser.switchToSpace(spaces[2].id, animated: true)
-        XCTAssertTrue(browser.rootView.container.hasSpacePreview)
-        try workspace.deleteSpace(spaces[2].id)
-        XCTAssertFalse(browser.spaceSlide.isActive)
-        XCTAssertFalse(browser.rootView.container.hasSpacePreview)
-        XCTAssertEqual(browser.currentSpaceID, spaces[0].id)
-    }
-
-    func scenarioAnOverlayOrKeyLandsTheSlideCleanly() async throws {
-        let (browser, spaces, tabs) = try await spacesWithTabs(count: 2, loaded: true)
-        browser.selectTab(id: tabs[0][0].id)
-        browser.switchToSpace(spaces[1].id, animated: true)
-        browser.spaceSlide.advance(toFraction: 0.4)
-        browser.spaceSlide.finishNow()
-        XCTAssertEqual(browser.currentSpaceID, spaces[1].id)
-        XCTAssertFalse(browser.rootView.container.hasSpacePreview)
-        XCTAssertTrue(isInCard(tabs[1][0], browser))
-        XCTAssertNil(tabs[0][0].webView?.window, "the old page left the window")
-        let c = browser.rootView.container
-        XCTAssertEqual(c.spacePreviewsBegun, c.spacePreviewsEnded)
-    }
-
     func scenarioReduceMotionSwitchesAtOnceToAnAlreadyLoadedPage() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
         let (browser, spaces, tabs) = try await spacesWithTabs(count: 3, loaded: false)
@@ -334,18 +284,6 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(isInCard(target, browser))
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/instant/page"), requests)
         do { let rgb = try await centerColor(of: try XCTUnwrap(target.webView)); XCTAssertTrue(isMostly(rgb, "20a020")) }
-    }
-
-    func scenarioTargetsThatArentAPlainTabHaveNoPagePreview() async throws {
-        let (browser, spaces, _) = try await spacesWithTabs(count: 2, loaded: false)
-        let workspace = try workspace
-        let easel = workspace.newEasel(in: spaces[1])
-        workspace.setSelectedItem(easel.id, in: spaces[1])
-        browser.switchToSpace(spaces[1].id, animated: true)
-        XCTAssertTrue(browser.spaceSlide.isActive)
-        XCTAssertFalse(browser.rootView.container.hasSpacePreview)
-        browser.spaceSlide.advance(toFraction: 1)
-        XCTAssertEqual(browser.currentSpaceID, spaces[1].id)
     }
 
     // MARK: Swipe

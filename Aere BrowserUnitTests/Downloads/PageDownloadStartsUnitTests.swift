@@ -11,18 +11,45 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         case .byItself: break
         }
         decide(&starts)
-        starts.pageDidCommit()
+        starts.pageDidCommit(now: 0)
         return starts
     }
 
     /// A load that goes ahead.
     private func decide(_ starts: inout PageDownloadStarts) {
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil, now: 0)
         starts.wasAllowed()
     }
 
-    private func own(_ starts: inout PageDownloadStarts, press: TimeInterval? = nil) -> PageDownloadStarts.Verdict {
-        starts.verdict(isMainLoad: false, pressed: false, lastPress: press)
+    private func own(_ starts: inout PageDownloadStarts, press: TimeInterval? = nil, now: TimeInterval? = nil) -> PageDownloadStarts.Verdict {
+        starts.verdict(isMainLoad: false, pressed: false, lastPress: press, now: now ?? press ?? 0)
+    }
+
+    func testAnOldPressPaysForNothing() {
+        var starts = page(by: .address)
+        XCTAssertEqual(own(&starts, press: 10, now: 1_200), .ask, "an ad's file, long after a click on the page")
+        starts.decides(redirect: false, history: false, pressed: false, lastPress: 10, now: 1_200)
+        starts.wasAllowed()
+        XCTAssertEqual(starts.verdict(isMainLoad: true, pressed: false, lastPress: 10, now: 1_200), .ask)
+        XCTAssertEqual(own(&starts, press: 1_190, now: 1_200), .start)
+        var arrived = page(by: .press)
+        XCTAssertEqual(own(&arrived, now: 1_200), .ask, "nor the press that led to the page")
+    }
+
+    func testAPageThatReloadsItselfGetsNoNewMinute() {
+        var starts = page(by: .press)
+        for now in [50.0, 100.0] {
+            starts.decides(redirect: false, history: false, pressed: false, lastPress: nil, now: now)
+            starts.wasAllowed()
+            starts.pageDidCommit(now: now)
+        }
+        XCTAssertEqual(own(&starts, now: 110), .ask)
+        // Nor does the first reload after a click on the page.
+        var clicked = page(by: .address)
+        clicked.decides(redirect: false, history: false, pressed: false, lastPress: 10, now: 50)
+        clicked.wasAllowed()
+        clicked.pageDidCommit(now: 50)
+        XCTAssertEqual(own(&clicked, now: 90), .ask)
     }
 
     func testATypedAddressThatIsAFileStarts() {
@@ -50,11 +77,11 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
     func testThePressStillCountsAfterAPageThatGoesOnByItself() {
         var starts = page(by: .press)
         decide(&starts)
-        starts.pageDidCommit()
+        starts.pageDidCommit(now: 0)
         XCTAssertEqual(own(&starts), .start)
         // Spent: the page after this one was not asked for.
         decide(&starts)
-        starts.pageDidCommit()
+        starts.pageDidCommit(now: 0)
         XCTAssertEqual(own(&starts), .ask)
     }
 
@@ -74,9 +101,9 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         XCTAssertEqual(own(&starts, press: 5), .start, "the person's own press after a no")
         starts.answered(true)
         XCTAssertEqual(own(&starts, press: 5), .start)
-        starts.decides(redirect: false, history: true, pressed: false, lastPress: 5)
+        starts.decides(redirect: false, history: true, pressed: false, lastPress: 5, now: 5)
         starts.wasAllowed()
-        starts.pageDidCommit()
+        starts.pageDidCommit(now: 5)
         XCTAssertEqual(own(&starts), .ask, "Back and Reload are no press on a link")
     }
 

@@ -36,7 +36,7 @@ nonisolated enum SyncKind: String, CaseIterable, Sendable {
         case .keyword: ["keyword", "name", "template"]
         case .shortcut: ["keys"]
         case .route: ["match", "pattern", "space", "on"]
-        case .mac: ["name", "seen", "removed"]
+        case .mac: Set(["name", "seen", "removed", SyncTabFields.kind] + SyncTabFields.tabs)
         }
     }
 

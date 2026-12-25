@@ -4,7 +4,7 @@ import Foundation
 import WebKit
 import XCTest
 
-/// (M18b finish) The row dot of an ended session that still needs the person (#1641), finished entries leaving on
+/// (M18b finish) The row dot goes with a live session's need (#1641), finished entries leaving on
 /// schedule with their thumbnails, no blank thumbnail, same-name sessions told apart (#1643, #1644), and an ended
 /// session's card offering only Take over and Expand (#1642).
 extension AgentMonitorE2ETests {
@@ -28,55 +28,7 @@ extension AgentMonitorE2ETests {
         panel.card.thumbnails
     }
 
-    // MARK: #1641 row dot
-
-    /// The agent exits mid hand-over: the tab leaves agent control (its ring goes) but the row keeps its red dot until
-    /// the person looks (a real click on Take over in the monitor); then the dot and the row's slot go.
-    func testFinishEndedNeedsYouKeepsTheRowDotUntilThePersonLooks() async throws {
-        let bridge = try await e2eRig()
-        AgentAttentionModel.idleDoneDelay = 1
-        var expanded: [AgentMonitorExpandRequest] = []
-        AgentMonitorController.expandHandler = { expanded.append($0) }
-        let client = try await e2eMCP(bridge)
-        _ = try await e2eCall(client, "navigate", ["url": e2ePageURL])
-        let session = try XCTUnwrap(e2eSession("Claude Code"))
-        let tab = try XCTUnwrap(session.liveTabs.last)
-        let panel = try await monitorViewPanel()
-        _ = client.send("tools/call", ["name": "handoff", "arguments": [:] as [String: Any]])
-        _ = await waitUntil(timeout: 5) { self.needsYou(AgentMonitorCenter.shared.entry(for: session.id))?.kind == .handoff }
-        _ = await waitUntil(timeout: 3) { !self.finishRowDots(tab: tab.id).isEmpty }
-        XCTAssertEqual(finishRowDots(tab: tab.id).count, 1, "needs you: the row has the red dot")
-        XCTAssertFalse(finishRowRings().isEmpty, "and the agent ring")
-
-        // The agent exits mid hand-over.
-        client.helper.closeInput()
-        client.helper.terminateIfRunning()
-        _ = await waitUntil(timeout: 10) { session.isClosed }
-        XCTAssertTrue(session.isClosed)
-        XCTAssertNil(tab.state.agentControl, "the tab left agent control")
-        _ = await waitUntil(timeout: 3) { self.finishRowRings().isEmpty }
-        XCTAssertTrue(finishRowRings().isEmpty, "the ring goes with the agent's control")
-        // Past every timer: the dot stays.
-        try await Task.sleep(for: .seconds(3))
-        XCTAssertTrue(AgentAttentionModel.shared.isWaitingForLook(session.id))
-        XCTAssertTrue(AgentAttentionModel.shared.isWaitingForLook(tab: tab.id))
-        let dots = finishRowDots(tab: tab.id)
-        XCTAssertEqual(dots.count, 1, "the ended session still needs the person: the row keeps its red dot")
-        XCTAssertEqual(dots.first?.accessibilityValue() as? String, "needs you")
-        if let window = AgentSessionManager.shared.windows.controllers.first?.window {
-            await saveComposedSnapshot(window: window, "agent-monitor-finish-row-dot-ended")
-        }
-
-        // The person looks: a real click on Take over.
-        await monitorViewWaitForPresses(panel)
-        monitorViewClick(try monitorViewButton("aere.agentMonitor.takeOver", in: panel), in: panel)
-        XCTAssertEqual(expanded.last?.tabID, tab.id)
-        XCTAssertEqual(AgentMonitorCenter.shared.entry(for: session.id)?.state, .done)
-        _ = await waitUntil(timeout: 3) { self.finishRowDots(tab: tab.id).isEmpty && self.finishRowSlots().isEmpty }
-        XCTAssertTrue(finishRowDots(tab: tab.id).isEmpty, "looked: the dot goes")
-        XCTAssertTrue(finishRowSlots().isEmpty, "and the kept row slot with it")
-        XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(tab: tab.id))
-    }
+    // MARK: #1641 row dot (an ended session's dot: testEndToEndEndedWhileNeedingYouWaitsForTheUser)
 
     /// A tab that leaves agent control while its live session still needs the person loses its dot (only an ENDED
     /// session's need keeps it), and nothing keeps a slot once the entry is gone.
@@ -133,7 +85,8 @@ extension AgentMonitorE2ETests {
         _ = await waitUntil(timeout: 3) { fake.calls.count > callsBefore }
         AgentSessionManager.shared.closeSession(failed.id)
         let failedAt = Date()
-        guard case .failed? = entry(failed)?.state else { return XCTFail("failed: \(String(describing: entry(failed)))") }
+        guard case .failed(let reason)? = entry(failed)?.state else { return XCTFail("failed: \(String(describing: entry(failed)))") }
+        XCTAssertEqual(reason, "The connection ended mid-task.")
         _ = try? await held.value
         fake.holdsSeconds = 0
 

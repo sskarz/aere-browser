@@ -66,6 +66,9 @@ struct AgentPaneEntry: Equatable {
     /// "Pasted text" chips join the message's text): only these count as their own words for a memory rule. nil: nothing
     /// was pasted (the whole text is theirs).
     var typed: String? = nil
+    /// (Media in chats) A `.user` message as the agent told it when the chat was opened again: pages and files that went with it
+    /// may stand in its text.
+    var isReplayed = false
     /// (Codex's questions) An `.agent` message whose questions are on a card, or were answered on one: the transcript leaves
     /// it out (the card, then "You answered", says it). Only while Aere runs.
     var isOnCard = false
@@ -124,11 +127,18 @@ nonisolated struct AgentPaneResume: Equatable, Sendable {
     /// The folder the session ran in, as the agent reported it.
     var cwd: String?
     var title: String?
+    /// `title` is only how its first message starts (`AgentChatSessionSummary`).
+    var titleIsMessage = false
 
     init(id: String, cwd: String?, title: String?) {
         self.id = id
         self.cwd = cwd
         self.title = title
+    }
+
+    init(_ session: AgentChatSessionSummary) {
+        self.init(id: session.id, cwd: session.cwd, title: session.title)
+        titleIsMessage = session.titleIsMessage
     }
 }
 
@@ -375,9 +385,18 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
-    /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats): its first message (or the reopened chat's
-    /// title), one line.
+    /// The very folder picked for it in the new chat box: an own copy's `workplace` has the top folder of its git project.
+    var pickedFolder: URL?
+    /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats), one line: the best there is (`AgentChatTitle`).
     private(set) var title: String?
+    /// (2026-12-25) Where `title` comes from: a better source replaces it.
+    private(set) var titleSource = AgentChatTitle.Source.words
+    /// (2026-12-25) The first message went and a better name than its first words is on its way: the header and the sidebar show a
+    /// small pen until it is there.
+    private(set) var isNaming = false
+    private var naming: Task<Void, Never>?
+    /// How long the chat waits for the title of an agent that names its chats, before it asks the Mac's model.
+    static var agentTitleWait: TimeInterval = 6
     /// (Project Spaces, step 1) What `.starting` is doing, for the status line ("making its own copy…").
     private(set) var startingNote: String?
     /// (Project Spaces, step 1) The slot of the turn that runs or waits (`AgentRunSlots`).
@@ -407,6 +426,8 @@ final class AgentPaneChat {
     /// there), so its removal is taken from the client when the chat rests and run only when the chat really ends.
     private var keptFolder: URL?
     private var keptFolderCleanup: (@Sendable () -> Void)?
+    /// (2026-12-25) The folder of its own that a chat without a folder has (`AgentChatFolders`).
+    private var ownFolder: URL?
     /// While waking, the agent replays the transcript the chat already shows: those rows are dropped.
     private var isWaking = false
     /// Bumped for every client, so events of a closed one (a rested chat's old program) are never handled.
@@ -492,14 +513,20 @@ final class AgentPaneChat {
     private var usageBeforeWake = AgentChatUsage()
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
+    /// (Media in chats) The pictures, videos and sounds of its answers and steps.
+    private(set) lazy var media = AgentPaneMediaDesk(chat: self)
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
     private(set) var changingOption: String?
     private var appliedRememberedOptions = false
+    /// The same for the permission mode, which can come in a later list than the others.
+    private var appliedMode = false
     /// The chat it was to reopen is gone and this is a new one.
     private var reopenFailed = false
     /// The mode this chat was in and the agent hasn't gone back to yet. No message goes in another one (`goBackToMode`), and
     /// the agent's own default isn't kept as the chat's.
     private var owedMode: String?
+    /// Picked from afar before the agent said what it has (`mustStart`): the first message goes in this mode or not at all.
+    private var modeToStartIn: String?
     /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
     /// or remembered picks on their way to it. The chips show them meanwhile, so nothing flips back and forth.
     private var pendingPicks: [String: String] = [:]
@@ -551,6 +578,8 @@ final class AgentPaneChat {
     var projectSpaceID: UUID?
     /// (PR 3 review) The profile of the window that started it (saved with it, so recent chats stay in their profile).
     var profileID: UUID?
+    /// The Space the person last picked it or wrote to it in: a plain chat is that Space's on its Agents side.
+    var usedInSpace: UUID?
     /// (Agents redesign PR 4) This chat is its project's coordinator (one per project, the same chat from its first
     /// message on): it gets the coordinator's project tools. Set before it starts (the agent reads its tools once).
     var isCoordinator = false
@@ -693,10 +722,15 @@ final class AgentPaneChat {
     var writtenSessionID: String? { sessionOnDisk ? agentSessionID : nil }
     /// (Review) The chat's own settings as its chips show them (model, mode, thinking…): Try again carries them over.
     var shownPicks: [String: String] {
-        var picks = Dictionary(shownOptions.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { _, last in last })
+        // Its agent may have failed before it listed any: then what was picked is all there is.
+        var picks = pendingPicks
+        for option in shownOptions { picks[option.id] = option.currentValue }
         if let owedMode, let id = permissionOption?.id { picks[id] = owedMode }
         return picks
     }
+    /// The mode its first message has to go in, when none went yet: the same goes for the chat that starts in its place. (One the agent
+    /// wrote is reopened in its mode anyway.)
+    var modeOfFirstMessage: String? { modeToStartIn ?? (writtenSessionID == nil ? owedMode : nil) }
     /// (Review) Settings to take over before the agent lists its own (Try again): applied as the person's picks.
     func carryPicks(_ picks: [String: String]) {
         guard beforeFirstList, !picks.isEmpty else { return }
@@ -705,6 +739,44 @@ final class AgentPaneChat {
     }
     /// (Review) What a message with only files says (the person didn't write it: never put back in the box as theirs).
     static func filesOnlyText(_ count: Int) -> String { count == 1 ? "Take a look at this file." : "Take a look at these files." }
+
+    /// (iPhone, 2026-12-25) What was written on another device and didn't go: it waits here for the next message from there, or for Try
+    /// again, and never lands in this Mac's box.
+    private(set) var unsentFromAfar: [String] = []
+    /// Those of them that are in `contentAfterWake`.
+    private var afarAfterWake: [String] = []
+    /// Messages from another device, in the order they were written: sent now, or queued. What waits in the box here stays there.
+    /// `afterNote`: this chat's first message, a note from another chat, goes before them.
+    func takeFromAfar(_ texts: [String], afterNote: Bool = false) -> Bool {
+        defer { if afterNote, !personQueue.isEmpty { holdQueueForNextMessage = true } }
+        var texts = texts
+        // More than can wait: the oldest go as one.
+        let over = texts.count - AgentPaneMessageQueue.maxItems
+        if over > 0 { texts = [texts[...over].joined(separator: "\n\n")] + texts[(over + 1)...] }
+        return texts.allSatisfy { text in
+            guard acceptsQueuedMessage else { return sendFromPerson(text, context: [], contextNames: nil, takesFiles: false, isFromAfar: true) }
+            let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (queueStyle.delivery(for: .returnKey) ?? .afterTurn)
+            return queue(text, delivery: delivery, takesFiles: false, isFromAfar: true)
+        }
+    }
+    func takeUnsentFromAfar() -> [String] {
+        defer { unsentFromAfar = [] }
+        return unsentFromAfar
+    }
+    /// The same, and those that still wait here: another chat goes on in this one's place.
+    func takeWaitingFromAfar() -> [String] { takeUnsentFromAfar() + personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map(\.text) }
+    static let unsentFromAfarNotice = "Your message from another device wasn't sent."
+
+    /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
+    private func keepUnsentFromAfar() {
+        let words = afarAfterWake + personQueue.takeAll { $0.isFromAfar }.map(\.text)
+        afarAfterWake = []
+        guard !words.isEmpty else { return }
+        unsentFromAfar += words
+        appendEntry(.notice(text: Self.unsentFromAfarNotice, isProblem: true))
+        unsentNoticeID = entries.last?.id
+        onChange?(.queue)
+    }
 
     /// The person's words that weren't sent, once: the pane puts them back in its box.
     func takeUnsentText() -> String? {
@@ -788,6 +860,7 @@ final class AgentPaneChat {
         guard phase == .ready, client != nil, let content = contentAfterWake else { return }
         contentAfterWake = nil
         textAfterWake = nil
+        afarAfterWake = []
         answerAfterWake = false
         filesAfterWake = []
         takeSlot(for: content)
@@ -868,7 +941,7 @@ final class AgentPaneChat {
     /// waits in the box here stays there.
     @discardableResult
     func queue(_ text: String, context: [AgentChatContent] = [], contextNames: String? = nil,
-               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true) -> Bool {
+               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true, isFromAfar: Bool = false) -> Bool {
         guard !holdsMessages, !isSetAside else { return false }
         switch phase {
         case .failed, .closed, .ready, .resting: return false
@@ -883,7 +956,7 @@ final class AgentPaneChat {
         // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
         // (Review) Kept as `.intoTurn` it would sit under "Steering" until a step of the next turn ran.
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
-        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed)
+        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: isFromAfar)
         hasUnseenFinish = false
         if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         onChange?(.queue)
@@ -1058,7 +1131,9 @@ final class AgentPaneChat {
         guard !personQueue.held.isEmpty, personQueue.steering.isEmpty else { return }
         holdQueueForNextMessage = false
         let all = personQueue.takeHeldForSending()
-        let going = queueStyle.sendsQueuedTogether ? all : [all[0]]
+        // One that has to wake its agent first may come back: then each has to go where it was written.
+        let together = phase == .resting ? Array(all.prefix { $0.isFromAfar == all[0].isFromAfar }) : all
+        let going = queueStyle.sendsQueuedTogether ? together : [all[0]]
         for rest in all.dropFirst(going.count).reversed() { personQueue.putFront(rest) }
         let text = going.map(\.text).joined(separator: "\n\n")
         let files = going.flatMap(\.files)
@@ -1068,7 +1143,7 @@ final class AgentPaneChat {
         let typed = going.contains { $0.typed != nil } ? going.map { $0.typed ?? $0.text }.joined(separator: "\n\n") : nil
         onChange?(.queue)
         if !send(text, context: context, contextNames: names.isEmpty ? nil : names, takesFiles: false, queuedFiles: files,
-                 typed: typed) {
+                 typed: typed, fromAfar: going.filter(\.isFromAfar).map(\.text)) {
             // (Review) Couldn't go: back in the queue, nothing lost.
             for message in going.reversed() { personQueue.putFront(message) }
             onChange?(.queue)
@@ -1088,7 +1163,8 @@ final class AgentPaneChat {
             personQueue.markHeld(personQueue.handedOver.map(\.id))
             if !queueStyle.sendsQueuedAfterStop, !sendsQueueAfterStop {
                 // Codex: back into the box, unsent ("restore them into the composer").
-                restoreToBox(personQueue.takeAll())
+                // One from another device has no box here: it goes next.
+                restoreToBox(personQueue.takeAll { !$0.isFromAfar })
             }
         case .failed:
             // Like Antigravity after an error: they wait for the person's next message (or Send now), so a failing turn
@@ -1139,13 +1215,15 @@ final class AgentPaneChat {
     /// The person sends `text` from the box while the chat is ready. Messages still queued (after a failed turn) go
     /// first, the way the harness sends queued ones.
     @discardableResult
-    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true) -> Bool {
+    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true, isFromAfar: Bool = false) -> Bool {
         holdQueueForNextMessage = false
-        guard !personQueue.isEmpty else { return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles) }
+        guard !personQueue.isEmpty else {
+            return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, fromAfar: isFromAfar ? [text] : [])
+        }
         let pending = takesFiles ? attachments.takePending() : []
         let inlined = AgentPastedText.inline(text, files: pending)
         guard personQueue.add(inlined.text, files: inlined.files, context: context, contextNames: contextNames, delivery: .afterTurn,
-                              typed: inlined.typed) != nil else {
+                              typed: inlined.typed, isFromAfar: isFromAfar) != nil else {
             attachments.putBack(pending)
             return false
         }
@@ -1189,9 +1267,11 @@ final class AgentPaneChat {
         case .ready, .resting, .failed, .closed: break
         }
         holdsMessages = false
+        // (iPhone) What was written on another device has no box here: it waits for the next message.
+        if personQueue.items.contains(where: \.isFromAfar) { holdQueueForNextMessage = true }
         // (Review) What the person queued goes back into the box, said once.
-        if !personQueue.isEmpty {
-            let mine = personQueue.takeAll()
+        if personQueue.items.contains(where: { !$0.isFromAfar }) {
+            let mine = personQueue.takeAll { !$0.isFromAfar }
             restoreToBox(mine)
             let what = mine.count == 1 ? "Your queued message wasn't sent" : "Your \(mine.count) queued messages weren't sent"
             appendEntry(.notice(text: "\(what): the chat was deleted and brought back. \(mine.count == 1 ? "It's" : "They're") back in the box.",
@@ -1205,6 +1285,7 @@ final class AgentPaneChat {
         let count = queued.count + (contentAfterWake == nil || wokeWithAnswer ? 0 : 1)
         queuedMessages = []
         contentAfterWake = nil
+        afarAfterWake = []
         answerAfterWake = false
         if losesAnswer {
             appendEntry(.notice(text: "Your answer wasn't sent: the chat was deleted and brought back.", isProblem: false))
@@ -1238,8 +1319,13 @@ final class AgentPaneChat {
     /// The earlier session couldn't be reopened and a new one starts: a plain chat drops the earlier chat's name (its
     /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
     private func dropReopenedName() {
+        // Unless the earlier chat is still in the list, under its key.
+        if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) { keepGivenKey(savedKey) }
         reopenFailed = true
-        if projectSpaceID == nil, title == reopenedName { title = nil }
+        if projectSpaceID == nil, title == reopenedName {
+            title = nil
+            titleSource = .words
+        }
     }
 
     /// `isProjectChat`: a project's coordinator or thread (its name comes with `resume`, from its own record).
@@ -1254,6 +1340,7 @@ final class AgentPaneChat {
                                               isProjectChat: isProjectChat)
         self.reopenedName = reopenedName
         self.title = reopenedName
+        if let resume, !isProjectChat, AgentChatNames.name(of: resume.id, kind: choice.kind) != nil { self.titleSource = .person }
         self.queueStyle = AgentPaneQueueStyle.of(choice.kind)
         AgentRunSlots.shared.chatOpened()
     }
@@ -1263,7 +1350,7 @@ final class AgentPaneChat {
     /// under. A project's chats come with their own saved name (`ProjectChatRecord`) and use only that. Either way an
     /// own copy's name ("claude-code-7763", the title Claude Code lists a session that ran in one under) is no name.
     static func reopenedTitle(_ resume: AgentPaneResume?, kind: AgentPaneAgentKind, agentName: String,
-                              isProjectChat: Bool = false) -> String? {
+                              isProjectChat: Bool = false, saved: [String: AgentPaneLastChat]? = nil) -> String? {
         guard let resume else { return nil }
         func usable(_ raw: String?) -> String? {
             guard let raw else { return nil }
@@ -1279,9 +1366,15 @@ final class AgentPaneChat {
         // in `AgentChatNames`.
         if let named = AgentChatNames.name(of: resume.id, kind: kind).map({ AgentAttentionCaption.singleLine($0, limit: 80) }),
            !named.isEmpty { return named }
-        let saved = ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load())
-            .first { $0.sessionID == resume.id && $0.kind == kind && $0.spaceID == nil }
-        return usable(saved?.title) ?? usable(resume.title)
+        let record = saved.map { $0[resume.id] } ?? savedRecords(of: kind).first { $0.sessionID == resume.id }
+        if let name = usable(record?.title) { return name }
+        guard let listed = usable(resume.title), !AgentChatTitle.isPlaceholder(listed) else { return nil }
+        return resume.titleIsMessage ? AgentChatTitle.words(of: listed) : listed
+    }
+
+    /// Aere's own records of an agent's plain chats, the last chat first.
+    static func savedRecords(of kind: AgentPaneAgentKind) -> [AgentPaneLastChat] {
+        ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load()).filter { $0.kind == kind && $0.spaceID == nil }
     }
 
     /// `title` is the name Aere gives an agent's own copy of a folder (`AgentWorktrees.makeCopy`: "claude-code-7763"),
@@ -1361,7 +1454,7 @@ final class AgentPaneChat {
 
     /// (PR 4) Something was said in it (a message, an answer or tool use; notices don't count).
     var hasBeenTalkedIn: Bool {
-        !queuedMessages.isEmpty || entries.contains { entry in
+        !queuedMessages.isEmpty || !unsentFromAfar.isEmpty || personQueue.items.contains(where: \.isFromAfar) || entries.contains { entry in
             switch entry.kind {
             case .user, .agent, .activity: true
             case .notice, .card: false
@@ -1399,7 +1492,16 @@ final class AgentPaneChat {
 
     /// (2026-12-17, forwarded messages) When the person last wrote in this chat themselves (not forwarded), while Aere
     /// runs: a message of theirs is forwarded to a thread only when it's newer than what they last wrote there.
-    private(set) var personWroteAt: Date?
+    private(set) var personWroteAt: Date? {
+        didSet {
+            guard isOnlyRead else { return }
+            isOnlyRead = false
+            if hasBeenReady { AgentPaneLastAgent.save(choice.kind) }
+        }
+    }
+    /// (2026-12-25) Opened because somebody looked at it from another device (`RemoteHostProjects.open`), and nobody wrote in it yet: it is
+    /// that chat or none, never a new one in its place, and its agent isn't the one the person used last.
+    var isOnlyRead = false
     /// (Review) Which message that was (an Inkwell `/context` Aere sends for them comes after it and isn't it).
     private(set) var personWroteEntry: Int?
 
@@ -1768,6 +1870,9 @@ final class AgentPaneChat {
     /// The key it was saved with. Its own again once its session is loaded.
     var savedKey: UUID? { didSet { if let savedKey { projectKey = savedKey } } }
 
+    /// It goes on from one that failed (Try again): also a new session has the saved key, if no other chat does.
+    var keepsSavedKey = false
+
     private var hasSessionKey = false
 
     /// A reopened chat outside projects shows the agent's own replay: its artifact calls get their cards back.
@@ -1839,7 +1944,7 @@ final class AgentPaneChat {
     private(set) var lastRestoredEntry: Int?
     /// The person renamed it, or one of its restored cards was answered.
     private var changedSinceRestored = false
-    private var hasBeenReady = false
+    private(set) var hasBeenReady = false
 
     /// A saved row as it stands after a relaunch.
     static func settled(_ saved: AgentPaneEntry.Kind) -> AgentPaneEntry.Kind {
@@ -1863,7 +1968,8 @@ final class AgentPaneChat {
     var isNewChat: Bool {
         // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
         // (2026-12-22, review) Nor is one whose first message waits for the agent to start: leaving it lost that message.
-        resume == nil && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
+        // (iPhone) Nor one that holds a message from another device.
+        resume == nil && !isBusy && unsentFromAfar.isEmpty && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
             && !entries.contains { entry in
                 switch entry.kind {
                 case .user, .agent, .activity, .card: true
@@ -1977,7 +2083,8 @@ final class AgentPaneChat {
             }
             let kit = await projectKit()
             guard phase == .starting else { return }
-            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
+            if workplace.mode == .none, projectSpaceID == nil { ownFolder = ownFolder ?? AgentChatFolders.folder(for: resume?.cwd) }
+            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder ?? ownFolder,
                                                  profileID: profileID, kit: kit)
             // A fresh start: nothing from an earlier agent stands for this one.
             usageBeforeWake = AgentChatUsage()
@@ -2006,7 +2113,7 @@ final class AgentPaneChat {
                     // (PR 4) A saved project chat shows its own transcript (with Aere's cards) rather than the replay.
                     hidesReplay = showsSavedEntries
                     // (Review) A saved folder that is gone (e.g. its own copy was removed) isn't sent: the chat's
-                    // working folder is (nil = where the agent was started). Aere's own temporary folders are made again.
+                    // working folder is (nil = where the agent was started). Aere's own chat folders are made again.
                     let cwd = resume.cwd.flatMap { path -> String? in
                         let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
@@ -2029,6 +2136,9 @@ final class AgentPaneChat {
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
+                    guard !isOnlyRead || hasMessageWaiting else {
+                        throw AgentChatError.notReady("Couldn\u{2019}t open this chat: \(Self.reopenReason(error, agent: choice.displayName)).")
+                    }
                     if showsSavedEntries || summaryIfFresh != nil {
                         // (PR 4) A saved project chat: its history shows, and the agent carries on from a summary.
                         if !showsSavedEntries { dropReplayedEntries() }
@@ -2054,6 +2164,7 @@ final class AgentPaneChat {
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
             } else {
+                if isOnlyRead, !hasMessageWaiting { throw AgentChatError.notReady("\(choice.displayName) can\u{2019}t reopen its earlier chats.") }
                 if resume != nil, showsSavedEntries || summaryIfFresh != nil {
                     installRestoredEntries()
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
@@ -2098,7 +2209,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             if let why = exitedWhileStarting { throw AgentChatError.launchFailed(why) }
             // (2026-12-13) The chooser's big card and its "Signed out" line (only for a chat that really started).
-            AgentPaneLastAgent.save(choice.kind)
+            if !isOnlyRead || hasMessageWaiting { AgentPaneLastAgent.save(choice.kind) }
             AgentPaneSignInMemory.chatStarted(choice.kind)
             wokenForMessage = false
             hasBeenReady = true
@@ -2365,7 +2476,7 @@ final class AgentPaneChat {
     /// coordinator's note and the person's files go with it (nothing is taken from this chat's composer then).
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
               setsTitle: Bool = true, forward: AgentPaneForward? = nil, queuedFiles: [AgentPaneAttachment] = [],
-              typed: String? = nil, raw: String? = nil, onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              typed: String? = nil, raw: String? = nil, fromAfar: [String] = [], onSettled: ((Bool) -> Void)? = nil) -> Bool {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
@@ -2396,19 +2507,22 @@ final class AgentPaneChat {
         // (Codex's questions) Nor does an answer on a card name the chat, but it is work: it opens a resolved thread again.
         let isWork = setsTitle && !housekeeping
         let namesChat = isWork && from != Self.codexAnswerSource
+        // (2026-12-25) Until there is a better name. What the person typed names it, not what they pasted.
+        let named = typedWords.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? text
+        let firstWords = projectSpaceID == nil ? AgentChatTitle.words(of: named)
+            // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
+            : AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
-            let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
             // (Beta 34 fix) A name the person gave it before the first message stays.
-            if namesChat, !line.isEmpty, last.title?.isEmpty ?? true { last.title = line }
+            if namesChat, !firstWords.isEmpty, last.title?.isEmpty ?? true { last.title = firstWords }
             AgentPaneLastChat.save(last)
         }
-        if namesChat { rememberTitle(text) }
-        if namesChat, title == nil {
-            // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
-            let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
-            if !line.isEmpty { title = line }
+        if namesChat { rememberTitle(firstWords) }
+        if namesChat, title == nil, !firstWords.isEmpty {
+            title = firstWords
+            if projectSpaceID == nil { findName(for: named) }
         }
         // (Coordinator inbox) Cards kept while the coordinator chat wasn't there come first.
         if isCoordinator { ProjectInbox.coordinatorReady(self) }
@@ -2449,7 +2563,8 @@ final class AgentPaneChat {
             contentAfterWake = content
             let persons = Self.isThePersons(from) && setsTitle
             let wrote = !(files.count > 0 && text == Self.filesOnlyText(files.count))
-            textAfterWake = persons && wrote ? text : nil
+            textAfterWake = persons && wrote && fromAfar.isEmpty ? text : nil
+            afarAfterWake = fromAfar
             answerAfterWake = from == Self.codexAnswerSource
             // (Review) Their files come back too if it can't wake (they stay on disk until the chat closes).
             filesAfterWake = persons ? files : []
@@ -2478,14 +2593,14 @@ final class AgentPaneChat {
     }
 
     /// (Instant agent switch) Until the picks the chips show reached the agent (and, for an agent that listed settings
-    /// before, its first list came): at most a few seconds, then the message goes anyway.
+    /// before, its first list came; for a reopened chat also its modes): at most a few seconds, then the message goes anyway.
     private func waitForPicks() async {
         let until = Date().addingTimeInterval(5)
         let listWait = Date().addingTimeInterval(1)
         let listedBefore = !listNeverCame && !AgentPaneOptionsMemory.last(for: choice.kind).isEmpty
         while Date() < until {
             let waitingForList = listedBefore && !appliedRememberedOptions && Date() < listWait
-            guard !pendingPicks.isEmpty || waitingForList, phase == .running, !stopAskedThisTurn else { break }
+            guard !pendingPicks.isEmpty || waitingForList || modeComesLater, phase == .running, !stopAskedThisTurn else { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         // (Review) Never again for this chat: no list came (the picks can't go), or picks the agent never answered.
@@ -2494,6 +2609,7 @@ final class AgentPaneChat {
             pendingPicks = [:]
             onChange?(.options)
         } else if Date() >= until {
+            listNeverCame = modeComesLater
             pendingPicks = [:]
             onChange?(.options)
         }
@@ -2551,7 +2667,10 @@ final class AgentPaneChat {
                     return
                 }
                 guard isInItsMode else {
-                    throw AgentChatError.notReady("\(chat.choice.displayName) didn't go back to the mode this chat was in, so your message wasn't sent. Send it again, or pick a mode first.")
+                    if chat.modeToStartIn != nil {
+                        throw AgentChatError.notReady("\(chat.choice.displayName) hasn’t said which modes it has, so your message wasn’t sent. Start a new chat to go on without the mode you picked.")
+                    }
+                    throw AgentChatError.notReady("\(chat.choice.displayName) didn't switch to this chat's mode, so your message wasn't sent. Send it again, or pick a mode first.")
                 }
                 chat.sessionOnDisk = true
                 chat.keepMode()
@@ -2600,28 +2719,79 @@ final class AgentPaneChat {
         if let session = agentSessionID ?? resume?.id { AgentPaneRecentChats.retitle(session, kind: choice.kind, to: line) }
         if unsavedLastChat != nil { unsavedLastChat?.title = line }
         // (Managing things) Earlier chats, the agent's own list, has only the agent's title: the name is kept beside it.
-        isNamedByPerson = true
+        titleSource = .person
+        endNaming()
         keepName()
         if projectSpaceID != nil { ProjectCoordinator.persist(self) }
         ProjectSpaces.changed()
         onChange?(.name)
     }
 
-    /// (Managing things) The person named it: its first message no longer does.
-    private var isNamedByPerson = false
+    // MARK: Its name (2026-12-25)
+
+    /// The chat was just named by the first words of `message`: looks for a better name. An agent known to name its chats gets a
+    /// little time; without its title (and at once for other agents) the Mac's own model is asked. A short message is a good name.
+    private func findName(for message: String) {
+        namingMessage = message
+        guard message.split(whereSeparator: \.isWhitespace).count > AgentChatTitle.shortWords else { return }
+        let agentNames = AgentChatTitles.namesChats(choice.kind)
+        guard agentNames || AgentChatTitles.canAsk else { return }
+        isNaming = true
+        naming?.cancel()
+        naming = Task { [weak self] in
+            if agentNames { try? await Task.sleep(for: .seconds(Self.agentTitleWait)) }
+            guard !Task.isCancelled else { return }
+            let title = await AgentChatTitles.ask(about: message)
+            guard let self, !Task.isCancelled else { return }
+            // (`take` cancels this task only for a better name.)
+            if let title, self.titleSource < .onDevice {
+                self.take(title, from: .onDevice)
+            } else {
+                self.endNaming()
+                ProjectSpaces.changed()
+                self.onChange?(.name)
+            }
+        }
+    }
+
+    /// The message the chat was named by (an agent's title that only repeats it says nothing new).
+    private var namingMessage: String?
+    /// The first message, in a chat opened again.
+    private var firstWords: String? {
+        for entry in entries { if case .user(let text, _) = entry.kind { return text } }
+        return nil
+    }
+
+    private func endNaming() {
+        isNaming = false
+        naming?.cancel()
+        naming = nil
+    }
+
+    /// A name that isn't the person's: kept unless a better one is there.
+    private func take(_ name: String, from source: AgentChatTitle.Source) {
+        guard projectSpaceID == nil, source >= titleSource else { return }
+        let wasNaming = isNaming
+        titleSource = source
+        endNaming()
+        guard name != title || wasNaming else { return }
+        title = name
+        if let session = agentSessionID ?? resume?.id { AgentPaneRecentChats.retitle(session, kind: choice.kind, to: name) }
+        if unsavedLastChat != nil { unsavedLastChat?.title = name }
+        ProjectSpaces.changed()
+        onChange?(.name)
+    }
 
     /// The name is kept with the agent's id of the chat (`AgentChatNames`, for Earlier chats), as soon as there is one.
     private func keepName() {
-        guard isNamedByPerson, projectSpaceID == nil, let title, let id = agentSessionID ?? resume?.id else { return }
+        guard titleSource == .person, projectSpaceID == nil, let title, let id = agentSessionID ?? resume?.id else { return }
         AgentChatNames.set(title, of: id, kind: choice.kind)
     }
 
-    /// (Session history) The last chat gets the first message as its title when it has none yet.
-    private func rememberTitle(_ text: String) {
+    /// (Session history) The last chat gets the first message's words as its title when it has none yet.
+    private func rememberTitle(_ line: String) {
         guard let agentSessionID, var last = AgentPaneLastChat.load(), last.sessionID == agentSessionID,
-              last.title?.isEmpty ?? true else { return }
-        let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
-        guard !line.isEmpty else { return }
+              last.title?.isEmpty ?? true, !line.isEmpty else { return }
         last.title = line
         AgentPaneLastChat.save(last)
     }
@@ -3331,7 +3501,7 @@ final class AgentPaneChat {
             AgentChatModes.set(value, of: session, kind: kind)
         }
         // Whichever mode the person picks, the chat no longer waits for the one it was in.
-        if owedMode != nil, id == permissionOption?.id { owedMode = nil }
+        if id == permissionOption?.id { (owedMode, modeToStartIn) = (nil, nil) }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
@@ -3384,25 +3554,43 @@ final class AgentPaneChat {
 
     /// The first time the agent lists its settings, the person's earlier picks for this agent are applied (when the
     /// agent still offers them).
-    private func applyRememberedOptions() {
-        guard !appliedRememberedOptions, let client else { return }
+    /// `knownMode`: the mode setting it listed in an earlier chat.
+    private func applyRememberedOptions(knownMode: AgentChatConfigOption?) {
+        let modeOption = AgentPanePermissionDefault.option(in: configOptions), isFirst = !appliedRememberedOptions
+        guard isFirst || (!appliedMode && modeOption != nil), let client else { return }
         appliedRememberedOptions = true
+        appliedMode = modeOption != nil
+        // (A later list that is the first with modes: only the mode is new.)
+        let options = isFirst ? configOptions : [modeOption].compactMap { $0 }
         // Remembered model/thinking picks and Settings' permission mode (`AgentPaneOptionsMemory.startingPicks`), then
         // (Instant agent switch) whatever was picked in the box before the agent answered.
-        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: configOptions)
-        if let ours = projectModel(in: configOptions) { picks[ours.id] = ours.value }
-        if let mode = reopenedMode(in: configOptions) { picks[mode.id] = mode.value }
-        for (id, value) in pendingPicks where configOptions.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
+        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: options)
+        if let ours = projectModel(in: options) { picks[ours.id] = ours.value }
+        // The agent went back to a mode that never asks, and nothing here says another one: as a new chat of its.
+        let neverAsks = modeOption.map { resume != nil && !reopenFailed && AgentPanePermissionDefault.reopened($0.currentValue, in: $0) == nil } ?? false
+        if neverAsks, let modeOption, picks[modeOption.id] == nil {
+            let last = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))?.currentValue
+            picks[modeOption.id] = last.flatMap { AgentPanePermissionDefault.reopened($0, in: modeOption) }
+                ?? AgentPanePermissionDefault.ask.match(modeOption)
+        }
+        if let mode = reopenedMode(in: options) { picks[mode.id] = mode.value }
+        // (A chat that rested: the modes came so late that a message already went.)
+        if let modeOption, let owedMode { picks[modeOption.id] = owedMode }
+        for (id, value) in pendingPicks where options.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
             picks[id] = value
         }
-        let wanted = configOptions.compactMap { option -> (String, String)? in
+        let wanted = options.compactMap { option -> (String, String)? in
             guard let value = picks[option.id], value != option.currentValue, AgentPaneOptionsMemory.isValid(value, for: option)
             else { return nil }
             return (option.id, value)
         }
         // The chips show the picks while they go (no flip to the agent's defaults and back).
-        pendingPicks = Dictionary(wanted, uniquingKeysWith: { _, last in last })
-        if let mode = reopenedMode(in: configOptions), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
+        // One for a mode that isn't listed yet waits for it.
+        let known = Set(options.map(\.id)), laterMode = modeOption == nil ? knownMode?.id : nil
+        pendingPicks = pendingPicks.filter { isFirst ? $0.key == laterMode : !known.contains($0.key) }.merging(wanted) { _, new in new }
+        if let mode = reopenedMode(in: options), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
+        // (In a mode that never asks no message goes before the other one is there.)
+        if neverAsks, let modeOption, let value = pendingPicks[modeOption.id] { owedMode = value }
         guard !wanted.isEmpty else { return }
         let kind = choice.kind
         let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
@@ -3428,6 +3616,16 @@ final class AgentPaneChat {
         }
     }
 
+    /// A reopened chat whose agent listed its settings without the modes it has: no message goes in a mode nobody knows.
+    private var modeComesLater: Bool {
+        guard let resume, appliedRememberedOptions, !appliedMode, !listNeverCame, !reopenFailed else { return false }
+        return AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind)) != nil
+            || AgentChatModes.mode(of: resume.id, kind: choice.kind) != nil
+    }
+
+    /// (iPhone) Nobody sees here that the agent didn't take the mode picked there: no message goes in a freer one then.
+    func mustStart(in mode: String) { if beforeFirstList { modeToStartIn = mode } }
+
     /// The mode a reopened chat was in, for the agent's `options`.
     private func reopenedMode(in options: [AgentChatConfigOption]) -> (id: String, value: String)? {
         guard let resume, !reopenFailed, let option = AgentPanePermissionDefault.option(in: options),
@@ -3438,15 +3636,24 @@ final class AgentPaneChat {
     /// Remembers the mode the chat is in, whoever changed it (an approved plan does), for when it is opened again. Not while
     /// it starts: the agent's list then has its own default.
     private func keepMode() {
-        guard let session = writtenSessionID, phase == .ready || phase == .running, appliedRememberedOptions, owedMode == nil,
+        guard let session = writtenSessionID, phase == .ready || phase == .running, appliedMode, owedMode == nil,
               let option = AgentPanePermissionDefault.option(in: configOptions), pendingPicks[option.id] == nil else { return }
         AgentChatModes.set(option.currentValue, of: session, kind: choice.kind)
     }
 
     /// Before a message goes: once more the mode that the agent didn't take when the chat was opened again. False: still not.
     private func goBackToMode(_ client: any AgentChatClient) async -> Bool {
-        guard let mode = owedMode, let option = AgentPanePermissionDefault.option(in: configOptions),
-              option.choices.contains(where: { $0.value == mode }) else { owedMode = nil; return true }
+        if let mode = modeToStartIn {
+            // (No modes listed yet: nothing goes until they are, or until another one is picked.)
+            guard let option = AgentPanePermissionDefault.option(in: configOptions) else { return false }
+            // Said once. A message after that goes in the mode its chips show.
+            modeToStartIn = nil
+            guard AgentPaneOptionsMemory.isValid(mode, for: option) else { return false }
+            if option.currentValue != mode { owedMode = mode }
+        }
+        // (No modes listed yet: it is still owed when they come.)
+        guard let mode = owedMode, let option = AgentPanePermissionDefault.option(in: configOptions) else { return true }
+        guard option.choices.contains(where: { $0.value == mode }) else { owedMode = nil; return true }
         if let updated = try? await client.setConfigOption(option.id, value: mode), !updated.isEmpty { configOptions = updated }
         onChange?(.options)
         return owedMode == nil
@@ -3557,7 +3764,7 @@ final class AgentPaneChat {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.
             switch event {
-            case .messageChunk, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .turnEnded: return
+            case .messageChunk, .media, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .turnEnded: return
             case .permissionRequest(let request):
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
@@ -3566,7 +3773,7 @@ final class AgentPaneChat {
         }
         if onSettled != nil, phase == .running {
             switch event {
-            case .messageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest, .asked: settleMessage(arrived: true)
+            case .messageChunk, .media, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest, .asked: settleMessage(arrived: true)
             default: break
             }
         }
@@ -3578,6 +3785,8 @@ final class AgentPaneChat {
             let gap = gapBeforeNextMessage
             replyIsWhole = false
             receiveReply(gap + Self.displayText(raw))
+        case .media(let made):
+            show(made)
         case .messageEnded:
             replyIsWhole = true
             guard answeredWhileWriting else { break }
@@ -3622,11 +3831,11 @@ final class AgentPaneChat {
                 if room > 0 { activity.thought += text.utf16.count <= room ? text : String(text.prefix(room)) }
             }
         case .toolCall(let raw):
-            let call = Self.bounded(raw)
+            let call = media.kept(Self.bounded(raw))
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards(); queueSawStep(call) }
+            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
             updateActivity { activity in
@@ -3638,11 +3847,11 @@ final class AgentPaneChat {
                 }
             }
         case .toolCallUpdate(let raw):
-            let call = Self.bounded(raw)
+            let call = media.kept(Self.bounded(raw))
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards(); queueSawStep(call) }
+            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             if updateEarlierTool(call) { return }
@@ -3691,11 +3900,12 @@ final class AgentPaneChat {
             ProjectCoordinator.permissionsChanged(self)
         case .configOptions(let list):
             configOptions = list
+            let knownMode = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))
             // (Review) The agent's own defaults come only from a fresh session's first list; later lists (a pick, a
             // reopened session) refresh what it offers but never stand for its defaults.
             AgentPaneOptionsMemory.remember(list, for: choice.kind, asDefaults: !appliedRememberedOptions && resume == nil && !isWaking
                                                 && model == choice.models.first)
-            applyRememberedOptions()
+            applyRememberedOptions(knownMode: knownMode)
             onChange?(.options)
             // (Project models) The Context tab's Models rows name models from this list.
             if projectSpaceID != nil { ProjectSpaces.changed() }
@@ -3703,6 +3913,10 @@ final class AgentPaneChat {
             commands = list
             startSkillWatch()
             onChange?(.options)
+        case .title(let raw):
+            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? firstWords) else { break }
+            AgentChatTitles.named(choice.kind)
+            take(name, from: .agent)
         case .turnEnded:
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
@@ -3739,7 +3953,10 @@ final class AgentPaneChat {
             // prompt's own failure path returns early and never reaches `endTurn`.
             let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none || holdBeforeMessage != .none
             turnStartedAt = nil
-            if wasInTurn { lastTurnEndedAt = Date() }
+            if wasInTurn {
+                lastTurnEndedAt = Date()
+                lastTurnWentWell = false
+            }
             dropOpenForms()
             forgetForms()
             if !permissionQueue.isEmpty {
@@ -3763,10 +3980,12 @@ final class AgentPaneChat {
             let room = Self.maxReplyCharacters - earlier.utf16.count
             guard room > 0 else { return }
             entries[last].kind = .user(text: earlier + (text.utf16.count <= room ? text : String(text.prefix(room))), context: context)
+            entries[last].isReplayed = true
             markDirty(last)
         } else {
             appendEntry(.user(text: text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters)),
                               context: nil))
+            entries[entries.count - 1].isReplayed = true
         }
     }
 
@@ -3786,6 +4005,23 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Media in chats) A picture, video or sound in the answer, on a line of its own.
+    private func show(_ made: AgentChatMedia) {
+        let picture = media.markdown(for: made)
+        chunkCount += 1
+        queueSawAnswer()
+        finishActivity()
+        receiveReply("\n\n" + picture + "\n\n")
+    }
+
+    /// What a step that makes pictures made stands in the answer too, not only in the step.
+    private func showWhatItMade(_ update: AgentChatToolCall) {
+        guard !update.media.isEmpty, update.status == .completed else { return }
+        let title = update.title.isEmpty ? media.title(ofStep: update.id) : update.title
+        guard AgentPaneMediaDesk.makesMedia(title), media.showsOnce(update.id) else { return }
+        update.media.forEach(show)
+    }
+
     /// Folds a tool call update into the call it updates.
     static func merge(_ call: AgentChatToolCall, into merged: inout AgentChatToolCall) {
         merged.status = call.status
@@ -3796,6 +4032,7 @@ final class AgentPaneChat {
         if !call.paths.isEmpty { merged.paths = call.paths }
         if call.summary != nil { merged.summary = call.summary }
         if call.plan != nil { merged.plan = call.plan }
+        if !call.media.isEmpty { merged.media = call.media }
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 
@@ -4004,7 +4241,7 @@ final class AgentPaneChat {
 
     /// (#1740) The agent's answer as it may be drawn: bidi embedding / override / isolate controls (which can make a
     /// line read backwards or hide what follows), other format characters except the joiners emoji need, and control
-    /// characters other than line breaks and tabs are dropped. Markdown is drawn by `AgentPaneMarkdownView` (no HTML, no images, web and mail links only).
+    /// characters other than line breaks and tabs are dropped. Markdown is drawn by `AgentPaneMarkdownView` (no HTML, web and mail links only; pictures by `AgentPaneMediaDesk`'s rules).
     static func displayText(_ text: String) -> String {
         guard text.unicodeScalars.contains(where: { !isAllowedInReply($0) }) else { return text }
         var out = String.UnicodeScalarView()
@@ -4330,6 +4567,7 @@ final class AgentPaneChat {
         }
         wakeCount += 1
         let settings = shownOptions.map { (id: $0.id, value: $0.currentValue) }  // with what was picked while it rested
+        let modeID = permissionOption?.id
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
@@ -4373,6 +4611,12 @@ final class AgentPaneChat {
                 // The chat's own picks (model, mode…) come back too; the agent may start a reopened session on its defaults.
                 // (Project models) The project's model as it is now: another one picked, or a newer one listed, meanwhile.
                 let ours = self.projectModel(in: self.configOptions)
+                // Its modes can come in a later list than the rest: the chat's own is set then, before any message goes.
+                if AgentPanePermissionDefault.option(in: self.configOptions) == nil, let mode = settings.first(where: { $0.id == modeID }) {
+                    self.appliedMode = false
+                    self.owedMode = mode.value
+                    self.pendingPicks[mode.id] = mode.value
+                }
                 for (id, saved) in settings {
                     let value = ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
                     guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
@@ -4385,7 +4629,7 @@ final class AgentPaneChat {
                     guard self.phase == .starting else { return }
                 }
                 if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
-                self.pendingPicks = [:]
+                self.pendingPicks = self.pendingPicks.filter { !self.appliedMode && $0.key == modeID }
                 self.setStartingNote(nil)
                 self.setPhase(.ready)
                 self.sendContentAfterWake()
@@ -4502,6 +4746,7 @@ final class AgentPaneChat {
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
+        keepUnsentFromAfar()
         if let words = textAfterWake { keepUnsent([words]) }
         // (Review) Their files too: back with the box's files (on disk until the chat closes).
         if !filesAfterWake.isEmpty {
@@ -4525,6 +4770,8 @@ final class AgentPaneChat {
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {
             wokenForMessage = false
+            // (iPhone) What was written there would go with it.
+            guard unsentFromAfar.isEmpty else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.phase != .closed else { return }
                 ProjectSpaces.controller(of: self)?.closeChat(self, ask: false, reselect: false)
@@ -4569,6 +4816,7 @@ final class AgentPaneChat {
     func close() {
         guard phase != .closed else { return }
         closeCount += 1
+        endNaming()
         stopSkillWatch()
         if let waiter = projectServersWaiter {
             // The card stays in the transcript, no longer waiting.
@@ -4623,7 +4871,11 @@ final class AgentPaneChat {
         clientGeneration += 1
         eventsTask?.cancel()
         eventsTask = nil
-        let removal = keptFolderCleanup
+        let earlier = keptFolderCleanup, own = ownFolder
+        let removal: @MainActor () -> Void = {
+            earlier?()
+            if let own { AgentChatFolders.closed(own) }
+        }
         keptFolderCleanup = nil
         if let client {
             self.client = nil
@@ -4640,11 +4892,11 @@ final class AgentPaneChat {
                     limit.cancel()
                 }
                 await client.close()
-                removal?()
+                removal()
                 self.closingClients -= 1
             }
         } else {
-            removal?()
+            removal()
         }
         releaseSession()
     }

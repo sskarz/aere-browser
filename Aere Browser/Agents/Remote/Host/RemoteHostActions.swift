@@ -49,8 +49,11 @@ enum RemoteHostActions {
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
         case .project(_, let change): return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.change(change)
-        case .newChat(_, let chat, let folder, let agent, let text):
-            return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text)
+        case .newChat(_, let chat, let folder, let agent, let text, let setup):
+            return await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text, setup: setup)
+        case .option(_, let key, let option, let value):
+            guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
+            return await RemoteHostOptions.pick(value, for: option, in: chat)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
         case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
@@ -98,21 +101,19 @@ enum RemoteHostActions {
     }
 
     /// As the person's own Return in this chat's box.
-    private static func write(_ text: String, to chat: AgentPaneChat) -> String? {
+    static func write(_ text: String, to chat: AgentPaneChat) -> String? {
         // A resolved thread that a message opens again counts as one more.
         if ProjectCoordinator.isResolved(chat), let project = chat.projectSpaceID, let full = threadsAreFull(project) { return full }
-        var chat = chat
         if case .failed(let why) = chat.phase {
             // Its agent crashed or never started. From afar this message is the only way to start it again.
-            guard let next = ProjectSpaces.controller(of: chat)?.startAgain(forRemote: chat) else { return "This chat stopped: \(why)" }
-            chat = next
+            guard let isTaken = ProjectSpaces.controller(of: chat)?.startAgain(chat, forRemote: text) else { return "This chat stopped: \(why)" }
+            return isTaken ? nil : cantTake
         }
-        if chat.acceptsQueuedMessage {
-            let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (chat.queueStyle.delivery(for: .returnKey) ?? .afterTurn)
-            return chat.queue(text, delivery: delivery, takesFiles: false) ? nil : "Too many messages wait for this agent already."
-        }
-        return chat.sendFromPerson(text, context: [], contextNames: nil, takesFiles: false) ? nil : "This chat can't take a message right now."
+        let isQueued = chat.acceptsQueuedMessage
+        return chat.takeFromAfar([text]) ? nil : isQueued ? "Too many messages wait for this agent already." : cantTake
     }
+
+    private static let cantTake = "This chat can't take a message right now."
 
     private static func threadsAreFull(_ project: UUID) -> String? {
         guard ProjectSpaces.activeThreads(in: project).count >= ProjectSpaces.maxThreadsForCoordinator else { return nil }
@@ -129,9 +130,9 @@ enum RemoteHostActions {
         guard pane.canOpen(record.kind) else { return "\(name) isn't set up on that Mac any more." }
         guard let chat = pane.reopenProjectChat(record, shows: false) else { return couldNotStart }
         chat.wokenForMessage = true  // if its agent can't start, it goes back to sleep
-        guard chat.deliver(text, from: nil) else {
+        guard chat.takeFromAfar([text]) else {
             pane.closeChat(chat, ask: false, reselect: false)
-            return "This chat can't take a message right now."
+            return cantTake
         }
         return nil
     }
@@ -147,8 +148,9 @@ enum RemoteHostActions {
             ?? AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load())
         guard let picked else { return "No agent is ready on that Mac. Set one up there first." }
         guard let place = ProjectCoordinator.workplace(for: project) else { return "This project's folder can't be found on that Mac." }
-        let start = AgentProjectStart(spaceID: project.id, isCoordinator: true, firstMessage: (text, nil))
-        return pane.startChat(picked, workplace: place, project: start, shows: false) == nil ? couldNotStart : nil
+        let start = AgentProjectStart(spaceID: project.id, isCoordinator: true)
+        guard let chat = pane.startChat(picked, workplace: place, project: start, shows: false) else { return couldNotStart }
+        return chat.takeFromAfar([text]) ? nil : cantTake
     }
 
     static let noWindow = "Aere has no window open on that Mac."
@@ -156,13 +158,13 @@ enum RemoteHostActions {
 
     /// The window a chat of `project` starts in: where the project's other chats are, else one of its profile, else any.
     /// With no window open one is opened (the person asked for this from afar).
-    /// Nil: for a chat outside projects.
-    static func pane(for project: UUID?) -> AgentPaneController? {
+    /// Nil: for a chat outside projects. `opensWindow` false: only in a window that is there.
+    static func pane(for project: UUID?, opensWindow: Bool = true) -> AgentPaneController? {
         let app = AereAppController.shared
         let panes = app.browserControllers.filter { !$0.isIncognito && $0.window != nil }.map(\.agentPaneController)
         let profile = project.flatMap(AereProjects.project)?.profileID ?? app.currentBrowser?.currentSpace.profileID
         return panes.first(where: { project != nil && $0.chats.contains { $0.projectSpaceID == project } })
-            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? app.openBrowserWindow()?.agentPaneController
+            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? (opensWindow ? app.openBrowserWindow()?.agentPaneController : nil)
     }
 
     // MARK: Aere's cards

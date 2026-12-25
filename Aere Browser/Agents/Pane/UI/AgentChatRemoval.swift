@@ -140,7 +140,8 @@ enum AgentChatRemoval {
     /// Ends `chat` (the person closed it): it leaves the sidebar's Chats, and `window` (where the person closed it) can
     /// bring it back with ⇧⌘T.
     static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?) {
-        if let id = chat.agentSessionID {
+        // (One that couldn't be reopened has no session, only the one it was to reopen.)
+        if let id = chat.agentSessionID ?? chat.resume?.id {
             AgentPaneClosedChats.add(id)
             if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.choice.kind }) {
                 window?.noteClosedAgentChat(saved)
@@ -265,6 +266,21 @@ enum AgentChatRemoval {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
         let ids = entry.sessionIDs
+        let closing = entry.aside.map(\.chat)
+        let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
+        // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
+        defer {
+            if isQuitting {
+                foldersToRemoveAtQuit.formUnion(folders)
+            } else if closing.isEmpty {
+                AgentChatFolders.deleted(folders)
+            } else {
+                Task { @MainActor in
+                    for chat in closing { await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1) }
+                    AgentChatFolders.deleted(folders)
+                }
+            }
+        }
         for (chat, controller) in entry.aside {
             chat.leavesSessionToDelete = true  // (`forget`, below)
             controller.endSetAside(chat)
@@ -282,7 +298,7 @@ enum AgentChatRemoval {
         let kept = ids.filter { belongsToProject($0, kind: entry.kind) }
         kept.forEach(AgentPaneClosedChats.remove)
         forget(ids.subtracting(kept).map { Session(kind: entry.kind, id: $0) }, profileID: entry.profileID, askAgents: askAgent,
-               told: entry.saidItKeeps ? [entry.kind] : [], after: entry.aside.map(\.chat), window: entry.window)
+               told: entry.saidItKeeps ? [entry.kind] : [], after: entry.aside.map(\.chat), saved: entry.saved, window: entry.window)
     }
 
     /// The window's chats end (it closes, Agents are switched off): those set aside in it end too, so their delete is final.
@@ -299,9 +315,9 @@ enum AgentChatRemoval {
     /// The deletes of these sessions are final: Aere remembers never to list them again and asks their agents to delete
     /// their own copies (`askAgents` false, Aere quits: at the next launch). One that another chat still holds stays.
     /// With Agents off none is started: the requests wait until they are on again. `told`: the agents the person was told
-    /// keep their copy. `after`: chats whose agents must have ended first.
+    /// keep their copy. `after`: chats whose agents must have ended first. `saved`: the record of the one that is deleted.
     static func forget(_ sessions: some Sequence<Session>, profileID: UUID?, askAgents: Bool, told: Set<AgentPaneAgentKind>,
-                       after chats: [AgentPaneChat] = [], window: BrowserWindowController?) {
+                       after chats: [AgentPaneChat] = [], saved: AgentPaneLastChat? = nil, window: BrowserWindowController?) {
         let gone = Set(sessions).filter { session in
             !session.id.isEmpty && !belongsToProject(session.id, kind: session.kind) && !belongsToPlainChat(session.id, kind: session.kind)
                 && !AgentPaneController.all.contains { !Self.chats(holding: session.id, kind: session.kind, in: $0).isEmpty }
@@ -314,6 +330,10 @@ enum AgentChatRemoval {
             AgentPaneClosedChats.remove(session.id)
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
+        // (One that another machine started has the key it got there.)
+        AgentPaneMediaDesk.forget(gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
+            chat.projectSpaceID == nil && chat.agentSessionID.map { gone.contains(Session(kind: chat.choice.kind, id: $0)) } ?? false
+        }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey))
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }
             .map { AgentDeleteQueue.Request(kind: $0.kind, sessionID: $0.id, profileID: profileID) }
@@ -406,6 +426,14 @@ enum AgentChatRemoval {
         isQuitting = true
         for key in Array(pending.keys) { finish(key, askAgent: false) }
     }
+
+    /// The folders of the chats deleted then: called once every agent has ended, so nothing writes there again.
+    static func removeFoldersAtQuit() {
+        AgentChatFolders.deleted(foldersToRemoveAtQuit)
+        foldersToRemoveAtQuit = []
+    }
+
+    private static var foldersToRemoveAtQuit: Set<String> = []
 
     /// Aere ends: nothing starts an agent any more.
     private static var isQuitting = false

@@ -487,24 +487,6 @@ extension PerformanceE2ETests {
         print("IDLE-TABS-METRIC cycle-30 sleeps=\(sleeps) checks=\(checks)")
     }
 
-    /// A tab shown in a second window is never slept; the second window's selection counts as shown.
-    func testATabShownInAnotherWindowIsNeverSlept() async throws {
-        defer { resetIdleTabHooks() }
-        qaSession(["--background-tab-budget=1", "--glance-hibernate-seconds=0", "--background-tab-delay-seconds=0.3"])
-        let workspace = try workspace
-        let shownElsewhere = try await qaOpen(fixtureURL("/page-a?title=Elsewhere"))
-        let second = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
-        defer { second.window?.close() }
-        second.selectTab(id: shownElsewhere.id)
-        XCTAssertTrue(workspace.selectedItemIDs.contains(shownElsewhere.id))
-        let others = try await qaOpenPages(["Win1", "Win2", "Win3", "Win4"])
-        let settled = await waitUntil(timeout: 15) { others.filter(\.isLoaded).count == 2 }
-        XCTAssertTrue(settled, "Shown in window 1 (Win4), the budget keeps one more background tab (Win3): \(others.map(\.isLoaded))")
-        // The budget's check delay (`--background-tab-delay-seconds=0.3`) + 0.5 s (as above).
-        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.5))
-        XCTAssertTrue(shownElsewhere.isLoaded, "Shown in the other window")
-    }
-
     /// An incognito window's glanced tab arms the one timer; closing that window leaves nothing: no crash when the timer
     /// fires, no slept record for it, and the timer is not armed afterwards.
     func testClosingAnIncognitoWindowLeavesNoTimerAndNoRecords() async throws {

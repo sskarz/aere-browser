@@ -999,17 +999,21 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
                          fraction: isHibernated ? 0.55 : 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
             return
         }
-        // Letter badge: a small inked circle with the site's initial (no icon known yet).
+        Self.drawLetter(badgeLetter, in: badge, seed: seed, faded: isHibernated, ctx, dark: dark)
+    }
+
+    /// Letter badge: a small inked circle with the site's initial (no icon known yet).
+    static func drawLetter(_ letter: String, in badge: CGRect, seed: Int, faded: Bool, _ ctx: CGContext, dark: Bool) {
         ctx.addPath(ScribblePen.loop(in: badge, seed: seed, extraTurn: 0.1, tilt: 0, drift: 0.02, wobble: 0.03).cgPath)
-        ctx.setStrokeColor((isHibernated ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).cgColor(dark: dark))
+        ctx.setStrokeColor((faded ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).cgColor(dark: dark))
         ctx.setLineWidth(1.2)
         ctx.strokePath()
         let attributes: [NSAttributedString.Key: Any] = [
             .font: AereTheme.nsBodyFont(size: 10, weight: .bold),
             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
         ]
-        let size = (badgeLetter as NSString).size(withAttributes: attributes)
-        (badgeLetter as NSString).draw(at: CGPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2),
+        let size = (letter as NSString).size(withAttributes: attributes)
+        (letter as NSString).draw(at: CGPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2),
                                        withAttributes: attributes)
     }
 }

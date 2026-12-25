@@ -38,7 +38,8 @@ extension MediaE2ETests {
     }
 
     /// The pointer is given back whichever way the panel ends while the pointer is hidden, armed to hide, or the
-    /// pointer's panel changes under it.
+    /// pointer's panel changes under it. (Hidden while the tab or the window closes, the panel is ordered out or another
+    /// video replaces it: `testMiniplayerQARouterIsRemovedOnEveryEndPathAndNeverTakesAnEventAfterwards`.)
     func testMiniplayerQAPointerIsNeverLeftHiddenUnderEveryInterleaving() async throws {
         let sink = try recordingSink()
         MiniplayerCursorPolicy.enterGrace = 0
@@ -80,23 +81,6 @@ extension MediaE2ETests {
             try await self.settleCursor(env, "resign active", sinceHides: hides0, sinceShows: shows0)
         }
 
-        try await scenario("QA pointer: panel replaced by another tab's session while hidden") {
-            let hides0 = sink.hides, shows0 = sink.shows
-            let env = try await self.firstContactStart()
-            defer { self.firstContactFinish() }
-            let panel = env.auto.miniplayer.panel
-            panel.noteGestureContact()
-            XCTAssertTrue(panel.cursorAutoHide.hidesCursor)
-            let second = try await self.openTabAndWait(self.fixtureURL("/media/spike/overlay?silent=1"))
-            let secondWV = try self.webView(of: second)
-            try await self.startSpikePlayback(second, secondWV)
-            env.browser.selectTab(id: env.page.id)
-            let replaced = await self.waitUntil(timeout: 8) { env.auto.miniplayer.hostedItemID == second.id && env.auto.miniplayer.isPresented }
-            XCTAssertTrue(replaced, "The second video replaces the first")
-            XCTAssertTrue(panel.eventRouter.isInstalled, "The replacement panel is routed")
-            try await self.settleCursor(env, "replacement", sinceHides: hides0, sinceShows: shows0)
-        }
-
         try await scenario("QA pointer: pop out and Back to Tab ten times under a still pointer") {
             let hides0 = sink.hides, shows0 = sink.shows
             let env = try await self.firstContactStart()
@@ -122,45 +106,6 @@ extension MediaE2ETests {
                 XCTAssertTrue(again, "round \(round): pops out again")
             }
             try await self.settleCursor(env, "ten round trips", sinceHides: hides0, sinceShows: shows0)
-        }
-
-        try await scenario("QA pointer: browser window closed while hidden") {
-            let hides0 = sink.hides, shows0 = sink.shows
-            let env = try await self.firstContactStart()
-            defer { self.firstContactFinish() }
-            let panel = env.auto.miniplayer.panel
-            panel.noteGestureContact()
-            XCTAssertTrue(panel.cursorAutoHide.hidesCursor)
-            env.window.close()
-            XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "Closing the window gives the pointer back at once")
-            XCTAssertFalse(panel.eventRouter.isInstalled)
-            try await self.settleCursor(env, "window closed", sinceHides: hides0, sinceShows: shows0)
-        }
-
-        try await scenario("QA pointer: the hosted tab closed while hidden") {
-            let hides0 = sink.hides, shows0 = sink.shows
-            let env = try await self.firstContactStart()
-            defer { self.firstContactFinish() }
-            let panel = env.auto.miniplayer.panel
-            panel.noteGestureContact()
-            XCTAssertTrue(panel.cursorAutoHide.hidesCursor)
-            env.browser.closeTab(id: env.video.id)
-            XCTAssertFalse(panel.isVisible, "Closing the tab takes the panel down")
-            XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "…and the pointer comes back at once")
-            try await self.settleCursor(env, "tab closed", sinceHides: hides0, sinceShows: shows0)
-        }
-
-        try await scenario("QA pointer: ordered out by something else while hidden") {
-            let hides0 = sink.hides, shows0 = sink.shows
-            let env = try await self.firstContactStart()
-            defer { self.firstContactFinish() }
-            let panel = env.auto.miniplayer.panel
-            panel.noteGestureContact()
-            XCTAssertTrue(panel.cursorAutoHide.hidesCursor)
-            panel.orderOut(nil)
-            XCTAssertFalse(panel.cursorAutoHide.hidesCursor)
-            XCTAssertFalse(panel.eventRouter.isInstalled)
-            try await self.settleCursor(env, "orderOut", sinceHides: hides0, sinceShows: shows0)
         }
 
         try await scenario("QA pointer: a gesture hides it, then the panel moves from under the still pointer") {
@@ -229,11 +174,17 @@ extension MediaE2ETests {
 
     // MARK: - Router
 
-    /// The monitor follows the panel on every way it can leave the screen, and gestures follow their owner.
+    /// The monitor follows the panel on every way it can leave the screen, and gestures follow their owner. A pointer
+    /// that is hidden when the panel is taken away comes back at once and is never hidden again.
     func testMiniplayerQARouterIsRemovedOnEveryEndPathAndNeverTakesAnEventAfterwards() async throws {
         enum End: String, CaseIterable { case closeButton, backToTab, tabClosed, windowClosed, teardown, orderedOut, replaced }
+        let sink = try recordingSink()
+        MiniplayerCursorPolicy.enterGrace = 0
+        MiniplayerCursorPolicy.idleDwell = 0.25
         for end in End.allCases {
             try await scenario("QA router: \(end.rawValue)") {
+                let hides0 = sink.hides, shows0 = sink.shows
+                let pointerHidden = [End.tabClosed, .windowClosed, .orderedOut, .replaced].contains(end)
                 let env = try await self.firstContactStart()
                 defer { self.firstContactFinish() }
                 let panel = env.auto.miniplayer.panel
@@ -242,15 +193,28 @@ extension MediaE2ETests {
                 let point = try self.placePageUnderPanel(env)
                 let ready = await self.primePageWheel(env, outside: NSPoint(x: try XCTUnwrap(panel.cardRectOnScreen).minX - 30, y: point.y))
                 XCTAssertTrue(ready, "The page takes wheels before the scenario starts")
+                if pointerHidden {
+                    panel.noteGestureContact()
+                    XCTAssertTrue(panel.cursorAutoHide.hidesCursor)
+                }
                 switch end {
                 case .closeButton:
                     XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerCloseButton", in: panel))
                 case .backToTab:
                     XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerBackToTabButton", in: panel))
-                case .tabClosed: env.browser.closeTab(id: env.video.id)
-                case .windowClosed: env.window.close()
+                case .tabClosed:
+                    env.browser.closeTab(id: env.video.id)
+                    XCTAssertFalse(panel.isVisible, "Closing the tab takes the panel down")
+                    XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "…and the pointer comes back at once")
+                case .windowClosed:
+                    env.window.close()
+                    XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "Closing the window gives the pointer back at once")
+                    XCTAssertFalse(router.isInstalled)
                 case .teardown: env.auto.tearDownAll()
-                case .orderedOut: panel.orderOut(nil)
+                case .orderedOut:
+                    panel.orderOut(nil)
+                    XCTAssertFalse(panel.cursorAutoHide.hidesCursor)
+                    XCTAssertFalse(router.isInstalled)
                 case .replaced:
                     let second = try await self.openTabAndWait(self.fixtureURL("/media/spike/overlay?silent=1"))
                     try await self.startSpikePlayback(second, try self.webView(of: second))
@@ -260,6 +224,7 @@ extension MediaE2ETests {
                 }
                 if end == .replaced {
                     XCTAssertTrue(router.isInstalled, "A replaced session keeps the panel routed")
+                    try await self.settleCursor(env, "replacement", sinceHides: hides0, sinceShows: shows0)
                     return
                 }
                 let gone = await self.waitUntil(timeout: MiniplayerController.closeCap + 2) { !panel.isVisible }
@@ -286,6 +251,7 @@ extension MediaE2ETests {
                     XCTAssertTrue(reached, "After \(end) the page gets its scroll")
                     XCTAssertEqual(router.consumedEvents, consumed, "…and the router took nothing")
                 }
+                if pointerHidden { try await self.settleCursor(env, "\(end)", sinceHides: hides0, sinceShows: shows0) }
             }
         }
     }
@@ -852,9 +818,10 @@ extension MediaE2ETests {
     // MARK: - Fallback B exactness
 
     /// With A unavailable the style sheet comes off exactly on every way out, and every element's computed
-    /// visibility is the original.
+    /// visibility is the original. (One plain Back to Tab: `testMiniplayerFallbackShowsOnlyTheVideoThroughTheStyleSheet`;
+    /// `popRepeatedly` ends with one too.)
     func testMiniplayerQAFallbackStyleSheetLeavesNothingOnEveryExit() async throws {
-        enum Exit: String, CaseIterable { case backToTab, close, navigated, tabClosed, windowClosed, teardown, replaced, popRepeatedly }
+        enum Exit: String, CaseIterable { case close, navigated, tabClosed, windowClosed, teardown, replaced, popRepeatedly }
         for exit in Exit.allCases {
             try await scenario("QA B: \(exit.rawValue)") {
                 let window = self.relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
@@ -879,7 +846,6 @@ extension MediaE2ETests {
                 }
                 XCTAssertTrue(sheeted, "The sheet is on")
                 switch exit {
-                case .backToTab: auto.miniplayer.returnToTab()
                 case .close: auto.miniplayer.closeKeepingAudio()
                 case .navigated:
                     _ = try? await self.evaluateJavaScript("location.reload(); 0", in: wv)

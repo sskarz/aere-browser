@@ -270,7 +270,7 @@ extension BrowserWindowController {
     }
 
     private func titlesCardRect() -> NSRect {
-        rootView.container.convert(rootView.container.cardRect, to: rootView)
+        rootView.toastAnchor
     }
 
     private func presentTitlesUndoNotice(_ text: String) {

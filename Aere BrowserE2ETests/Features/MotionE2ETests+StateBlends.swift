@@ -148,22 +148,6 @@ extension MotionE2ETests {
         XCTAssertEqual(AereMotion.activeCount, 0)
     }
 
-    func overlayReduceMotionIsAShortFadeOnly() async throws {
-        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
-        let browser = try browser
-        let card = present(in: browser)
-        let overlay = try XCTUnwrap(browser.rootView.overlay)
-        let fade = try XCTUnwrap(overlay.layer?.animation(forKey: "aere.motion.opacity"))
-        XCTAssertLessThanOrEqual(fade.duration, AereMotion.reducedMaximum + 0.0001)
-        XCTAssertNil(card.layer?.animation(forKey: "aere.motion.transform"), "no scaling under Reduce Motion")
-        AereMotion.finishAll()
-        browser.dismissOverlay()
-        XCTAssertNil(card.layer?.animation(forKey: "aere.motion.transform"))
-        let out = try XCTUnwrap(overlay.layer?.animation(forKey: "aere.motion.opacity"))
-        XCTAssertLessThanOrEqual(out.duration, AereMotion.reducedMaximum + 0.0001)
-        AereMotion.finishAll()
-    }
-
     func overlayIsInstantByDefaultUnderTheTestHost() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         AereMotion.durationOverride = nil
@@ -230,25 +214,15 @@ extension MotionE2ETests {
         XCTAssertEqual(AereMotion.activeCount, 0)
     }
 
-    func commandBarIsInstantByDefaultAndReduceMotionFadesOnly() async throws {
+    /// (Under Reduce Motion: `reduceMotionEveryBlendIsAShortFadeWithNoScaleOrSlide`, overlays too.)
+    func commandBarIsInstantByDefault() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         AereMotion.durationOverride = nil
-        var browser = try browser
+        let browser = try browser
         browser.showCommandBar(.newTab)
         XCTAssertEqual(browser.commandBar.blendsStarted, 0)
         browser.commandBar.dismiss()
         XCTAssertFalse(browser.commandBar.panel.isVisible, "gone at once")
-
-        AereMotion.durationOverride = 0.4
-        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
-        browser = try self.browser
-        browser.showCommandBar(.newTab)
-        let card = try XCTUnwrap(browser.commandBar.panel.contentView)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(card.layer?.animation(forKey: "aere.motion.opacity")).duration, AereMotion.reducedMaximum + 0.0001)
-        XCTAssertNil(card.layer?.animation(forKey: "aere.motion.transform"))
-        AereMotion.finishAll()
-        browser.commandBar.dismiss()
-        AereMotion.finishAll()
     }
 
     // MARK: Peek
@@ -934,9 +908,8 @@ extension MotionE2ETests {
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
         let instant = try await run(0)
         let blended = try await run(0.16)
-        let rapid = try await run(0.16)
-        print(String(format: "M17-METRIC state-blends tab-switch: instantMedianMs=%.2f blendedMedianMs=%.2f blendedMaxMs=%.2f rapidMedianMs=%.2f",
-                     median(instant), median(blended), blended.max() ?? 0, median(rapid)))
+        print(String(format: "M17-METRIC state-blends tab-switch: instantMedianMs=%.2f blendedMedianMs=%.2f blendedMaxMs=%.2f",
+                     median(instant), median(blended), blended.max() ?? 0))
         XCTAssertLessThan(median(blended), max(250, median(instant) * 3), "the blend does not make a switch slow")
         XCTAssertFalse(browser.rootView.container.hasTabBlend)
         XCTAssertEqual(AereMotion.activeCount, 0)

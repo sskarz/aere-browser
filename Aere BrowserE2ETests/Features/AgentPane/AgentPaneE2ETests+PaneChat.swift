@@ -14,6 +14,9 @@ extension AgentPaneE2ETests {
     func testPaneChatStreamsCondensesToolsAndShowsThePlan() async throws {
         let rig = paneRig()
         rig.launcher.chunkDelay = 0.002
+        // The drawing clock stands still until the test draws: the answer is only two chunks, so on a busy Mac a frame of
+        // its own passed for each. From before the chat exists, so no earlier frame is still on its way.
+        AgentPaneChat.flushDelay = 3_600
         let (controller, window) = try paneWindow()
         let page = try await openTabAndWait(fixtureURL("/pane/page"))
         let client = try await paneOpenChat(rig, in: controller, window: window)
@@ -29,14 +32,20 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(client.sessionOptions?.mcpServer.environment["AERE_SESSION_KEY"], rig.keys.issued[sessionID])
 
         // Typed + Return.
+        chat.flush()
+        let drawnBefore = chat.flushCount, chunksBefore = chat.chunkCount
         try await paneSend("hello pane", controller: controller, window: window)
         let finished = await paneWaitTurn(controller)
         XCTAssertTrue(finished)
+        XCTAssertGreaterThanOrEqual(chat.chunkCount - chunksBefore, 2, "the answer came in pieces")
+        XCTAssertEqual(chat.flushCount, drawnBefore, "a chunk waits for the next frame, it isn't drawn by itself")
+        AgentPaneChat.flushDelay = 1.0 / 60
+        chat.flush()
+        XCTAssertEqual(chat.flushCount, drawnBefore + 1, "one frame draws every chunk that waited")
         let text = paneTranscriptText(controller)
         XCTAssertTrue(text.contains("U: hello pane"), text)
         XCTAssertTrue(text.contains("A: You said: hello pane."), text)
         XCTAssertTrue(pane.composer.string.isEmpty, "the composer empties after sending")
-        XCTAssertLessThan(chat.flushCount, chat.chunkCount, "chunks are drawn per frame, not one redraw each")
         // (2026-12-12) Nothing is spoonfed: the agent asks for the page through its tools.
         XCTAssertFalse(client.allSentText.contains(fixtureURL("/pane/page").absoluteString))
         XCTAssertFalse(client.allSentText.contains("quick brown fox"), "no page text goes with the message")
@@ -58,6 +67,7 @@ extension AgentPaneE2ETests {
         // Tools and thoughts: one line, expanded by a click; the plan as a checklist.
         try await paneSend("[tools] look", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
+        chat.flush()  // its rows come with the next frame: don't race it on a busy Mac
         let activityEntry = try XCTUnwrap(chat.entries.first { if case .activity = $0.kind { true } else { false } })
         guard case .activity(let activity) = activityEntry.kind else { return XCTFail("no activity") }
         XCTAssertEqual(activity.tools.count, 3)

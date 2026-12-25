@@ -121,12 +121,15 @@ extension AgentPaneE2ETests {
         // The chat ends while the card is up.
         AgentPaneKeys.shared.revokeKey(for: session.id)
         AgentServices.shared.sessions?.closeSession(session.id)
-        let reply = await mcp.response(2, timeout: 20)
-        if let reply, let result = reply["result"] as? [String: Any] {
+        // Either an error answer or no answer, and the helper ends with its connection: nothing hangs. (Waiting for an answer
+        // that never came took the whole 20 s.)
+        let over = await waitUntil(timeout: 20) { mcp.helper.outputEnded }
+        XCTAssertTrue(over, "the helper ends with its connection")
+        if let reply = mcp.helper.takeLine(where: { $0["id"] as? Int == 2 }), let result = reply["result"] as? [String: Any] {
             XCTAssertTrue(result.isToolError, "the call ended with an error: \(result.resultText)")
         }
-        // either an error answer or the connection ended: nothing loaded, nothing hangs
-        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/page"), 0)
+        let loaded = await waitUntil(timeout: 1) { self.fixtureServer.requestCount(matchingPath: "/qa/page") > 0 }
+        XCTAssertFalse(loaded, "nothing loads")
         let settled = await waitUntil(timeout: 10) { AgentMCPServer.liveServers.isEmpty }
         XCTAssertTrue(settled, "the connection of a closed chat ends")
     }

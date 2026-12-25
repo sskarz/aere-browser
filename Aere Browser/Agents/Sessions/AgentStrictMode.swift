@@ -24,6 +24,9 @@ final class AgentStrictMode {
     /// Lists compiled (tests).
     private(set) var compileCount = 0
 
+    /// Tests give a list that WebKit refuses.
+    var makeRules: ([String]) -> String = { AgentStrictMode.rulesJSON(grantedOrigins: $0) }
+
     /// The last compile failure (tests read it; nil when every compile worked).
     private(set) var lastCompileError: String?
 
@@ -104,7 +107,7 @@ final class AgentStrictMode {
         let list: WKContentRuleList?
         do {
             list = try await store.compileContentRuleList(forIdentifier: identifier,
-                                                          encodedContentRuleList: Self.rulesJSON(grantedOrigins: grantedOrigins))
+                                                          encodedContentRuleList: makeRules(grantedOrigins))
         } catch {
             list = nil
             lastCompileError = "\(error)"

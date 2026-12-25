@@ -30,6 +30,8 @@ struct CommandBarSuggestion: Equatable {
         case project
         /// (Agent experience PR C) An artifact by its title or id ("a4").
         case artifact
+        /// (Sync) A page open on another of the person's devices.
+        case elsewhere
     }
     enum Action: Equatable {
         case open(URL)
@@ -100,7 +102,8 @@ struct CommandBarSuggestion: Equatable {
                             notes: [NoteHit] = [], askDestination: AskAIDestination? = nil,
                             meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil,
                             webSuggestions: [String] = [], agentsAvailable: Bool = true,
-                            openedName: URL? = nil, moves: [AereMove] = []) -> [CommandBarSuggestion] {
+                            openedName: URL? = nil, moves: [AereMove] = [],
+                            elsewhere: [(device: String, tab: SyncTab)] = []) -> [CommandBarSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows. (Play-test 2026-12-12) Not while
         // agents are off or in a private window, where those rows can only say so: "@github" + Return searches, and the
@@ -250,6 +253,15 @@ struct CommandBarSuggestion: Equatable {
                                                 subtitle: label, action: .switchTab(entry.id), pageURL: entry.url))
             if let url = entry.url { offered.insert(HistorySuggestions.pageKey(url)) }
         }
+        // (Sync) What isn't open or pinned here, but on another device.
+        let here = elsewhere.isEmpty ? [] : Set(entries.compactMap(\.url).map(HistorySuggestions.pageKey))
+        var far: [CommandBarSuggestion] = []
+        for (device, tab) in elsewhere where far.count < 2 && matches(tab.title, tab.url) {
+            let page = HistorySuggestions.pageKey(tab.url)
+            guard !here.contains(page), offered.insert(page).inserted else { continue }
+            far.append(CommandBarSuggestion(kind: .elsewhere, title: tab.shownTitle, subtitle: "On \(device)", action: .open(tab.url), pageURL: tab.url))
+        }
+        results += far
         // (PR 3) Projects whose name matches, and "project" / "projects" lists them (a name match still comes first).
         let asksForProjects = ["project", "projects"].contains { $0.hasPrefix(lowered) && lowered.count >= 4 }
         var projectRows = projects.filter { matches($0.name, nil) }.prefix(2).map { $0 }
@@ -886,6 +898,8 @@ final class CommandBarController: NSObject {
     var isTesting = false
     /// Sidebar items of the window's current Space (Today tabs, pinned items, favorites).
     var entriesProvider: () -> [CommandBarSuggestion.Entry] = { [] }
+    /// (Sync) What is open on the person's other devices.
+    var elsewhereProvider: () -> [(device: String, tab: SyncTab)] = { [] }
     /// Spaces the window can switch to (not the current one).
     var spacesProvider: () -> [(id: UUID, name: String)] = { [] }
     /// (M6) App commands the window offers (Air Traffic Control, content blocking, …).
@@ -1235,7 +1249,7 @@ final class CommandBarController: NSObject {
                                                            askDestination: askProvider(text), meaning: meaningHits,
                                                            answers: answers, webSuggestions: webSuggestions.results,
                                                            agentsAvailable: agentsAvailableProvider(),
-                                                           openedName: openedNameProvider(text), moves: movesProvider(text))
+                                                           openedName: openedNameProvider(text), moves: movesProvider(text), elsewhere: elsewhereProvider())
             suggestions = ArtifactCommandRows.adding(artifactRowsProvider(text), to: suggestions)
         }
         // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.
@@ -1604,7 +1618,7 @@ final class CommandBarRowView: NSView {
         let glyph: ScribbleGlyph = switch suggestion.kind {
         case .address: .forward
         case .search: .reload
-        case .tab: .sidebar
+        case .tab, .elsewhere: .sidebar
         case .pinned, .favorite: .folder
         case .space: .plus
         case .note: .note

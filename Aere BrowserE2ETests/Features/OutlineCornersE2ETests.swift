@@ -102,7 +102,7 @@ final class OutlineCornersE2ETests: AereE2ETestCase {
         return (window, browser)
     }
 
-    /// Outline corners while the sidebar collapses, expands, and collapses with the sidebar on the right. Lessons: #459.
+    /// Outline corners while the sidebar collapses, expands, and collapses with the sidebar on the right; the checker shadow never stretches. Lessons: #459.
     /// Merged from: OutlineCornersE2ETests.testCollapsingTheSidebarKeepsEveryCornerAndOneOutline; OutlineCornersE2ETests.testExpandingTheSidebarKeepsEveryCornerAndOneOutline; OutlineCornersE2ETests.testSidebarOnTheRightKeepsEveryCornerAndOneOutline.
     func testToggleKeepsEveryCornerAndOneOutlineCollapsingExpandingAndOnTheRight() async throws {
         resetHooks()
@@ -139,15 +139,6 @@ final class OutlineCornersE2ETests: AereE2ETestCase {
         scenarioAnchoredPenStartAndClosingOverlapLieInsideTheCornerWindow()
     }
 
-    /// The checker shadow never stretches (settled drawing at every frame of a collapse and expand) and the card edges' redraw is cheap.
-    /// Merged from: AdversarialOutlineCornersE2ETests.testCheckerShadowIsTheSettledDrawingAtEveryFrameOfACollapseAndExpand; AdversarialOutlineCornersE2ETests.testCardEdgesRedrawIsCheap.
-    func testCheckerShadowIsTheSettledDrawingAtEveryFrameAndRedrawIsCheap() async throws {
-        resetHooks()
-        try await scenario("AdversarialOutlineCornersE2ETests.testCheckerShadowIsTheSettledDrawingAtEveryFrameOfACollapseAndExpand") { try await scenarioCheckerShadowIsTheSettledDrawingAtEveryFrameOfACollapseAndExpand() }
-        resetHooks()
-        try await scenario("AdversarialOutlineCornersE2ETests.testCardEdgesRedrawIsCheap") { try await scenarioCardEdgesRedrawIsCheap() }
-    }
-
     /// The settle pop is small; a second toggle and an appearance change mid-transition end on the settled drawing.
     /// Merged from: AdversarialOutlineCornersE2ETests.testSettlePopOfTheOutlineIsSmall; AdversarialOutlineCornersE2ETests.testSecondToggleMidTransitionLandsOnSettledPictures; AdversarialOutlineCornersE2ETests.testAppearanceChangeMidTransitionRedrawsInTheNewLook.
     func testSettlePopSecondToggleAndAppearanceChangeMidTransitionEndOnTheSettledDrawing() async throws {
@@ -179,7 +170,7 @@ final class OutlineCornersE2ETests: AereE2ETestCase {
         try await scenario("AdversarialOutlineCornersE2ETests.testContentsCenterAlwaysFitsAndStripsKeepThePictureSmallerThanTheLayerOrEqual") { try await scenarioContentsCenterAlwaysFitsAndStripsKeepThePictureSmallerThanTheLayerOrEqual() }
     }
 
-    /// Backing scale change, no implicit animation, snapshots / accessibility / hit testing, and the strips' memory.
+    /// Backing scale change, no implicit animation, snapshots / accessibility / hit testing, the strips' memory, and a cheap redraw of the card's edges.
     /// Merged from: AdversarialOutlineCornersE2ETests.testBackingScaleChangeMarksEveryStripForANewPicture; AdversarialOutlineCornersE2ETests.testChangingAStripsPictureNeverStartsAnImplicitAnimation; AdversarialOutlineCornersE2ETests.testSnapshotsDrawThroughDrawAndStripsAreInvisibleToAccessibilityAndClicks; AdversarialOutlineCornersE2ETests.testStripPicturesAreSmall.
     func testStripsScaleChangeNoImplicitAnimationSnapshotsAndMemory() async throws {
         resetHooks()
@@ -190,6 +181,8 @@ final class OutlineCornersE2ETests: AereE2ETestCase {
         try await scenario("AdversarialOutlineCornersE2ETests.testSnapshotsDrawThroughDrawAndStripsAreInvisibleToAccessibilityAndClicks") { try await scenarioSnapshotsDrawThroughDrawAndStripsAreInvisibleToAccessibilityAndClicks() }
         resetHooks()
         try await scenario("AdversarialOutlineCornersE2ETests.testStripPicturesAreSmall") { try await scenarioStripPicturesAreSmall() }
+        resetHooks()
+        try await scenario("AdversarialOutlineCornersE2ETests.testCardEdgesRedrawIsCheap") { try await scenarioCardEdgesRedrawIsCheap() }
     }
 
 }

@@ -2566,21 +2566,32 @@ final class Workspace {
         return await store.deleteHistory(profileID: profileID, since: since)
     }
 
+    /// Whose visits go when the person clears history or forgets a site here: this profile's, and those agents made in the hidden
+    /// Agent profile, which has no History card of its own.
+    private func profilesToClearHistory(with profileID: UUID) -> [UUID] {
+        [profileID] + [agentProfileID].compactMap { $0 }.filter { $0 != profileID }
+    }
+
     /// "Clear Browsing Data": history from the store, cookies and site data and/or cached files from the
     /// profile's WKWebsiteDataStore, all changed at or after `since` (nil: everything). No-op in incognito,
     /// whose data store goes away with its window anyway.
     func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
         guard !isIncognito, let profile = profile(profileID) else { return }
         SleepPictures.shared.dropAll()
+        let historyIDs = history ? profilesToClearHistory(with: profileID) : []
         if history {
             // (Owner 2026-12-16) ⇧⌘T forgets the pages closed in that time, and so does an Undo still on screen.
-            cleared.note(.history(since: since), profileID: profileID)
-            for tabs in windowTabs.allObjects { tabs.clearClosedPages(of: profileID, since: since) }
-            await BackupCenter.shared.clearHistory(.since(since), of: profileID) {
-                await deleteHistory(profileID: profileID, since: since)
-                OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
+            for id in historyIDs {
+                cleared.note(.history(since: since), profileID: id)
+                for tabs in windowTabs.allObjects { tabs.clearClosedPages(of: id, since: since) }
             }
-            engine.downloads.forgetFinished(profileID: profileID, since: since)
+            await BackupCenter.shared.clearHistory(.since(since), of: historyIDs) {
+                for id in historyIDs {
+                    await deleteHistory(profileID: id, since: since)
+                    OpenedNameAddresses.clear(profileID: id, since: since)  // (Decisions 2026-12-13)
+                }
+            }
+            for id in historyIDs { engine.downloads.forgetFinished(profileID: id, since: since) }
         }
         // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
         if siteData {
@@ -2592,12 +2603,15 @@ final class Workspace {
         }
         // (2026-12-10 privacy) Site data or the whole history cleared: the session's http fallbacks are forgotten and
         // the stored answers re-read.
-        if siteData || (history && since == nil) {
-            PrivacyHousekeeping.browsingDataCleared(profileID: profileID, since: since)
-        } else if history {
-            // (Polish 2026-12-13) History for a range: the Privacy Report (a record of the sites visited) loses the
-            // same days.
-            PrivacyReportRecorder.shared.clear(profileID: profileID, since: since)
+        if siteData, !history { PrivacyHousekeeping.browsingDataCleared(profileID: profileID, since: since) }
+        for id in historyIDs {
+            if since == nil || (siteData && id == profileID) {
+                PrivacyHousekeeping.browsingDataCleared(profileID: id, since: since)
+            } else {
+                // (Polish 2026-12-13) History for a range: the Privacy Report (a record of the sites visited) loses the
+                // same days.
+                PrivacyReportRecorder.shared.clear(profileID: id, since: since)
+            }
         }
     }
 
@@ -2607,13 +2621,18 @@ final class Workspace {
         guard !isIncognito, let profile = profile(profileID) else { return }
         let site = Self.site(ofHost: host)
         guard !site.isEmpty else { return }
-        cleared.note(.site(site), profileID: profileID)
-        await BackupCenter.shared.clearHistory(.site(site), of: profileID) {
-            await deleteHistory(profileID: profileID, host: site)
-            OpenedNameAddresses.forgetSite(site, profileID: profileID)
+        let historyIDs = profilesToClearHistory(with: profileID)
+        for id in historyIDs { cleared.note(.site(site), profileID: id) }
+        await BackupCenter.shared.clearHistory(.site(site), of: historyIDs) {
+            for id in historyIDs {
+                await deleteHistory(profileID: id, host: site)
+                OpenedNameAddresses.forgetSite(site, profileID: id)
+            }
         }
-        engine.downloads.forgetFinished(profileID: profileID) { item in
-            item.sourceURL.map { AereStore.host(of: $0, isWithin: site) } ?? false
+        for id in historyIDs {
+            engine.downloads.forgetFinished(profileID: id) { item in
+                item.sourceURL.map { AereStore.host(of: $0, isWithin: site) } ?? false
+            }
         }
         // (Managing things) Every answer for it: permissions, zoom, ad blocking off, auto-play, dark look, the developer bar, …
         // `PrivacyHousekeeping` only re-reads the store, so the rows are cleared here first.
@@ -2627,8 +2646,10 @@ final class Workspace {
         passwords?.forgetExceptions(of: site, profileID: profileID)
         CertificateExceptions.forget(site: site, profileID: profileID)
         await forgetAgentGrants(of: site, profileID: profileID)
-        PrivacyHousekeeping.siteForgotten(host: site, profileID: profileID)
-        cleared.note(.site(site), profileID: profileID)
+        for id in historyIDs {
+            PrivacyHousekeeping.siteForgotten(host: site, profileID: id)
+            cleared.note(.site(site), profileID: id)
+        }
     }
 
     /// What agents may do on the site, or read of the person's own page there, in this profile or in the Agent profile, where

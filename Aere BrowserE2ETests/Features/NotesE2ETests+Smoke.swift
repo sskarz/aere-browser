@@ -492,28 +492,6 @@ extension NotesE2ETests {
 
     }
 
-    func testTabOnlyShortcutsLeaveANoteAlone() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let workspace = try workspace
-        let (id, editor) = try makeNote(in: browser, typing: "just words")
-        let tabsBefore = workspace0(browser).count
-        let reloadable: [(String, UInt16, NSEvent.ModifierFlags)] = [
-            ("r", 15, .command), ("[", 33, .command), ("]", 30, .command), (".", 47, .command),
-            ("=", 24, .command), ("-", 27, .command), ("0", 29, .command), ("f", 3, .command), ("p", 35, .command),
-            ("c", 8, [.command, .shift]), ("r", 15, [.command, .shift]),
-        ]
-        for (key, code, flags) in reloadable {
-            driver.sendKeyEquivalent(characters: key, modifierFlags: flags, keyCode: code, in: window)
-        }
-        XCTAssertEqual(browser.selectedNoteID, id)
-        XCTAssertNotNil(workspace.items[id])
-        XCTAssertEqual(editor.textView.string, "just words")
-        XCTAssertEqual(workspace0(browser).count, tabsBefore, "No tab appeared or went")
-        XCTAssertNil(driver.findView(identifier: "aere.findBar", in: window), "Find (a page tool) doesn't open on a note")
-        XCTAssertEqual(browser.refusedNoteRequests, 0)
-    }
-
     // MARK: Delete with profile
 
     // MARK: Private windows

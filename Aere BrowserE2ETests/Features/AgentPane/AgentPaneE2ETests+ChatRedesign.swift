@@ -560,6 +560,7 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(card.optionsButton.isHidden)
             XCTAssertTrue(card.permissionButton.isHidden, "no permission pill without modes")
             XCTAssertFalse(card.addButton.isHidden, "+ is always there")
+            XCTAssertFalse(card.agentButton.isHidden, "so is the agent")
         }
         // A change the agent refuses leaves a notice and the old value.
         rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions

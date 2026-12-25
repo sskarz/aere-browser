@@ -5,7 +5,7 @@
 //  (Sync) Settings ▸ Sync (`aere.settings.page.sync`), in copies of Aere that can sync.
 //    `aere.settings.sync.enabled`, `.status`, `.newer`       the switch and what it is doing
 //    `aere.settings.sync.trouble`, `.troubleButton`          why it waits, and what helps
-//    `aere.settings.sync.sidebar`, `.choices`                what syncs
+//    `aere.settings.sync.sidebar`, `.tabs`, `.choices`       what syncs
 //    `aere.settings.sync.mac.<n>`, `.remove.<n>`             the person's Macs
 //    `aere.settings.sync.deleteCopy`                         "Delete…"
 //
@@ -42,6 +42,9 @@ final class SyncSettingsView: SettingsFormView {
         troubleRow = SettingsRowView(rowID: "aere.settings.sync.troubleButton", label: "Sync is waiting", notes: [troubleNote], controls: [troubleButton])
         partsGroup = SettingsGroupView("The same on every Mac", [
             part(.sidebar, "aere.settings.sync.sidebar", "Spaces, pinned tabs and Favorites", otherWords: "folders names colours"),
+            rowSet.row(SettingsRowSpec(label: "Open tabs, listed under Today",
+                                       control: .toggle(identifier: "aere.settings.sync.tabs", isOn: { SyncCenter.shared?.sharesTabs ?? false }, set: { SyncCenter.shared?.setSharesTabs($0) }),
+                                       isEnabled: { SyncCenter.shared?.isOn ?? false }, otherWords: "iPhone other devices")),
             part(.choices, "aere.settings.sync.choices", "Choices you’ve made in Settings", otherWords: "search engine keywords shortcuts Flight Paths"),
         ])
         let data = SettingsGroupView("Your data", [

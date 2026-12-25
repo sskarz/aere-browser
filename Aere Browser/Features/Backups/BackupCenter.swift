@@ -81,10 +81,10 @@ final class BackupCenter {
     /// Changes with every (re)schedule, so an older launch check or timer can't fire after a toggle (#1222).
     private var scheduleToken = UUID()
     private var isChecking = false
-    private(set) var isRunning = false
+    private(set) var isRunning = false { didSet { statusChanged() } }
     private(set) var isClearing = false
-    private(set) var lastBackupDate: Date?
-    private(set) var lastFailure: String?
+    private(set) var lastBackupDate: Date? { didSet { statusChanged() } }
+    private(set) var lastFailure: String? { didSet { statusChanged() } }
     /// Backups the timer started (tests read it).
     private(set) var automaticRuns = 0
     private(set) var pendingNotices: [Notice] = []
@@ -120,6 +120,10 @@ final class BackupCenter {
         guard let lastBackupDate else { return "No backups yet" }
         return "Last backup: " + lastBackupDate.formatted(date: .abbreviated, time: .shortened)
     }
+
+    /// `statusText` may read differently: an open Settings window shows it.
+    static let statusDidChangeNotification = Notification.Name("AereBackupStatusDidChange")
+    private func statusChanged() { NotificationCenter.default.post(name: Self.statusDidChangeNotification, object: self) }
 
     // MARK: Session
 
@@ -284,15 +288,21 @@ final class BackupCenter {
 
     /// The person clears history: `clearing` does it in Aere, then the backups lose it too, in the background. Noted first, so that
     /// they do also when Aere quits in the middle of it.
-    func clearHistory(_ pages: HistoryClearing.Pages, of profileID: UUID, _ clearing: () async -> Void) async {
-        let session = sessionToken, noted = HistoryClearing(profileID: profileID, pages: pages)
-        if options != nil { toClear.append(noted) }
+    func clearHistory(_ pages: HistoryClearing.Pages, of profileIDs: [UUID], _ clearing: () async -> Void) async {
+        let session = sessionToken, noted = profileIDs.map { HistoryClearing(profileID: $0, pages: pages) }
+        if options != nil { toClear += noted }
         clearingsUnderWay += 1
         await clearing()
         clearingsUnderWay -= 1
-        guard sessionToken == session, let index = toClear.firstIndex(of: noted) else { return }
+        guard sessionToken == session else { return }
         // A backup that began meanwhile may hold it.
-        toClear[index].date = Date()
+        let now = Date()
+        toClear = toClear.map { owed in
+            guard noted.contains(owed) else { return owed }
+            var owed = owed
+            owed.date = now
+            return owed
+        }
         clearBackups()
     }
     private var clearingsUnderWay = 0

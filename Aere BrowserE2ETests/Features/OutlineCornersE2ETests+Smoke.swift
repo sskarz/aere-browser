@@ -242,6 +242,7 @@ extension OutlineCornersE2ETests {
             window.displayIfNeeded()
             if f > 0, f < 1 { XCTAssertEqual(o.layerPictureCount, picturesBefore, "fraction \(f): no new picture is made while the card moves") }
             checkFrame("fraction \(f)", root: root, previous: &previous, frames: &frames)
+            if [0.25, 0.5, 0.75].contains(f) { checkCheckerShadow("\(collapsing ? "collapse" : "expand") fraction \(f)", root: root) }
         }
         XCTAssertFalse(root.container.isTransitioning)
         writeSheet(frames, name: sheet)

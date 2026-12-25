@@ -2,15 +2,15 @@
 //  BrowserWindowController+ProjectPageSnapshot.swift
 //  Aere Browser
 //
-//  (2026-12-17, "no pop-in when switching Spaces") A project Space on its Agents side shows the project's page, which
+//  (2026-12-17, "no pop-in when switching Spaces") A Space on its Agents side shows its project's page or a chat, which
 //  lives in the window's one desk (`ProjectDeskView`, the agent pane's chat hosted in it). The desk can't come in with the
 //  Space slide (it is set up for one project at a time and moving it would change the agent pane), so the slide used
 //  to bring in the Space's selected web page and swap to the project page a turn after landing.
 //  Now a picture of the project page is taken when its Space is left (at the slide's claim, or in `performSwitch` for a
 //  switch without a slide), and the slide back brings that picture in; the landing shows the real page under it in the
-//  same frame (`showProjectPageNow`). Kept for the last two project Spaces only, dropped once its Space shows again, and
+//  same frame (`showAgentsPageNow`). Kept for the last two project Spaces only, dropped once its Space shows again, and
 //  only used while nothing it shows has changed (the card's size, appearance and scale, the project, its chats' phases
-//  and lengths; no agent working) and it is under two minutes old. None are kept under memory pressure.
+//  and lengths; no agent working) and it is under half an hour old. None are kept under memory pressure.
 //
 
 import AppKit
@@ -29,8 +29,9 @@ struct ProjectPageSnapshot {
         var size: CGSize
         var scale: CGFloat
         var dark: Bool
-        var projectID: UUID
-        /// Each of the project's chats: its id, phase and number of entries.
+        /// Nil: a chat outside projects.
+        var projectID: UUID?
+        /// Each of the project's chats, or the plain one (none: the new chat page): its id, phase, number of entries and name.
         var chats: [String]
     }
 }
@@ -39,19 +40,23 @@ extension BrowserWindowController {
     /// At most this many pictures per window (each is a card-sized bitmap at the screen's scale).
     static let projectPageSnapshotLimit = 2
     /// A picture older than this is not used (what it shows may have changed in ways the key doesn't see).
-    static let projectPageSnapshotMaxAge: CFTimeInterval = 120
+    static let projectPageSnapshotMaxAge: CFTimeInterval = 1800
 
     /// What `spaceID`'s project page shows now, as far as a picture goes (nil: no picture should stand for it, e.g. an
     /// agent is working and its page keeps changing).
     func projectPageKey(for spaceID: UUID) -> ProjectPageSnapshot.Key? {
-        guard let project = AereProjects.openProject(in: spaceID) else { return nil }
+        guard hasAgentPaneController, let space = workspace.space(spaceID) else { return nil }
+        let project = openProject(in: space)?.id
+        let plain = agentPaneController.deskChat(in: space).flatMap { $0.isNewChat ? nil : $0 }
+        // (The new chat box: its words and its Recent list change from other Spaces too. The landing fades it in.)
+        guard project != nil || plain != nil else { return nil }
         var chats: [String] = []
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project {  // a chat names its project's id
+        for chat in ProjectSpaces.allChats where project == nil ? chat === plain : chat.projectSpaceID == project {
             switch chat.phase {
             case .idle, .ready, .resting, .closed, .failed: break
             default: return nil  // working: its page changes while away
             }
-            chats.append("\(ObjectIdentifier(chat).hashValue) \(chat.phase) \(chat.entries.count)")
+            chats.append("\(ObjectIdentifier(chat).hashValue) \(chat.phase) \(chat.entries.count) \(chat.isNaming) \(chat.title ?? "")")
         }
         return .init(size: rootView.container.spacePushContentSize, scale: window?.backingScaleFactor ?? 1,
                      dark: AereTheme.Swatch.isDark(rootView.effectiveAppearance), projectID: project, chats: chats.sorted())

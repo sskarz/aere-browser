@@ -38,6 +38,21 @@ final class CommandBarHistoryUnitTests: AereUnitTestCase {
         rows.map { "\($0.kind.rawValue): \($0.title) [\($0.pageURL?.absoluteString ?? "")]" }.joined(separator: "\n")
     }
 
+    /// (Sync) What is open on another device, once each, and not what is open here.
+    func testPagesOpenOnAnotherDeviceAreOffered() throws {
+        func tab(_ address: String, _ title: String) throws -> SyncTab { try XCTUnwrap(SyncTab(address: address, title: title, space: "")) }
+        let elsewhere = try [("MacBook Pro", tab("https://bread.example/rye", "Rye Bread")), ("iPhone", tab("https://bread.example/rye", "Rye Bread")),
+                             ("iPhone", tab("https://soup.example/", "Winter Soups")), ("iPhone", tab("https://bread.example/spelt", ""))]
+        func far(_ text: String, _ entries: [CommandBarSuggestion.Entry] = []) -> [CommandBarSuggestion] {
+            CommandBarSuggestion.suggestions(for: text, entries: entries, spaces: [], history: [], searchTemplate: Self.template, elsewhere: elsewhere)
+                .filter { $0.kind == .elsewhere }
+        }
+        XCTAssertEqual(far("bread").map(\.title), ["Rye Bread", "bread.example"])
+        XCTAssertEqual(far("bread").map(\.subtitle), ["On MacBook Pro", "On iPhone"])
+        XCTAssertEqual(far("soups").map(\.action), [.open(URL(string: "https://soup.example/")!)])
+        XCTAssertEqual(far("").count, 0)
+    }
+
     func testTheMessengerListIsOneSiteRowThenSearchThenTheConversation() {
         let list = rows("messenger.com", history: messengerHistory)
         XCTAssertEqual(list.map(\.kind), [.address, .search, .history], describe(list))

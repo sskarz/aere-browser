@@ -91,13 +91,15 @@ extension BrowserWindowController {
     private func offerUndoToast(_ message: String, identifier: String, undoIdentifier: String?, link: UndoToastLink?) -> ItemUndoToast {
         let toast = ItemUndoToast(identifier: identifier, undoIdentifier: undoIdentifier)
         if let link { toast.addLink(link.title, identifier: link.identifier, action: link.action) }
-        var anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
+        var anchor = rootView.toastAnchor
         // Deleting many quickly never covers the page, or goes off the top of a small page card.
         let most = min(ItemUndoToast.most, max(1, Int(anchor.height / ItemUndoToast.rowHeight)))
         undoToasts.dropLast(most - 1).forEach { $0.removeFromSuperview() }
         // (Tidy Tabs' and the other toasts with an Undo sit in the first place.)
         let taken = Set(rootView.subviews.compactMap { $0 as? UndoToastView }.map { ($0 as? ItemUndoToast)?.row ?? 0 })
         toast.row = (0...).first { !taken.contains($0) } ?? 0
+        // (A message box can have grown or shrunk since the others came.)
+        for other in undoToasts { other.frame.origin.y = (anchor.maxY - CGFloat(other.row) * ItemUndoToast.rowHeight - other.frame.height - 16).rounded() }
         anchor.size.height -= CGFloat(toast.row) * ItemUndoToast.rowHeight
         toast.offer(message, in: rootView, anchor: anchor)
         return toast

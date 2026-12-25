@@ -99,6 +99,9 @@ const describe = (el) => {
     .replace(/[_\-\[\].:*()\/,#]+/g, ' ').replace(/\s+/g, ' ').trim();
 };
 const CARD_TEXT = /\b(card|cards|cardholder|cc ?(num|number|name|exp|csc|cvv|cvc)|ccnum|ccexp|credit|debit|cvv2?|cvc2?|csc|security code|expir\w*|exp (month|year|date)|mm ?yy|iban|routing|account (number|no)|sort code|bsb)\b/;
+// A card ends in a month. A field with a day in it that only says "expires" is a passport's or a coupon's.
+const DAY_TYPES = new Set(['date', 'datetime-local', 'time', 'week']);
+const EXPIRY_TEXT = /\b(expir\w*|exp (month|year|date)|mm ?yy)\b/g, SHORT_FOR_CARD = /\bcc\b/;
 const OTP_TEXT = /\b(otp|totp|hotp|one time( code| password| pass ?code)?|verification code|2fa|two factor( code)?|mfa code|sms code|auth(entication)? code)\b/;
 const NON_TEXT = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'image', 'file', 'range', 'color', 'hidden']);
 
@@ -122,12 +125,14 @@ const kindOf = (el) => {
     if (tag === 'input') { typable = !NON_TEXT.has(String(el.type || '').toLowerCase()); }
     else if (tag === 'textarea') { typable = true; }
     else if (el.isContentEditable) { typable = true; }
+    if (tag === 'select' && tokens(el).some((t) => t.startsWith('cc-exp'))) { return 'card'; }
     if (!typable) { return 'none'; }
     const toks = tokens(el);
     if (isPasswordType(el) || wasPassword.has(el) || stubSaw(el) || (tag === 'input' && keyWasPassword(el)) || toks.includes('current-password') || toks.includes('new-password')
         || isMasked(el)) { return 'password'; }
     const text = describe(el);
-    if (toks.some((t) => t.startsWith('cc-')) || CARD_TEXT.test(text)) { return 'card'; }
+    const named = tag === 'input' && DAY_TYPES.has(el.type) ? text.replace(EXPIRY_TEXT, ' ') : text;
+    if (toks.some((t) => t.startsWith('cc-')) || CARD_TEXT.test(named) || (named !== text && SHORT_FOR_CARD.test(text))) { return 'card'; }
     if (toks.includes('one-time-code') || OTP_TEXT.test(text)) { return 'oneTimeCode'; }
     return 'text';
 };

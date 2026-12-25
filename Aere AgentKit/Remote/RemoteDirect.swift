@@ -34,6 +34,17 @@ nonisolated public enum RemoteMachineKind: String, Codable, CaseIterable, Equata
             else if says("macpro") { .macPro }
             else { .mac }
     }
+
+    /// A guess, until the machine says what it is: most people leave the kind in the name ("Sam\u{2019}s Mac mini", "sams-macbook-pro").
+    public init(named name: String) {
+        let words = name.lowercased().split { !$0.isLetter }.map(String.init), all = words.joined()
+        self = if all.contains("macbook") { .macBook }
+            else if all.contains("macmini") || words.contains("mini") { .macMini }
+            else if all.contains("macstudio") { .macStudio }
+            else if words.contains(where: { $0.hasPrefix("imac") }) { .iMac }
+            else if all.contains("macpro") { .macPro }
+            else { .mac }
+    }
 }
 
 /// Where a machine can be reached directly.
@@ -92,7 +103,7 @@ nonisolated public struct RemoteAbout: Codable, Equatable, Sendable {
     }
 }
 
-/// What a machine says to whoever asks while its Your Machines page is open, and never otherwise.
+/// What a machine says to whoever asks while its Your Machines page is open, and otherwise only to the person's own machines on Tailscale.
 nonisolated public struct RemoteNearby: Codable, Equatable, Sendable {
     public var name: String
     public var kind: String

@@ -918,7 +918,7 @@ extension NotesE2ETests {
     // MARK: Shortcuts
 
     /// [testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork] 
-    /// [testPageOnlyShortcutsAndCommandsAreSilentOnANote] 
+    /// (Page-only shortcuts: testPageOnlyKeysMenuItemsAndCommandsAreQuietOnANoteLikeOnAnEasel.)
     func testEditorKeysAndPageOnlyShortcuts() async throws {
         try scenario("AdversarialNotesQAE2ETests.testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork") {
             let window = relaunchSession(storageID: nil, arguments: light)
@@ -946,35 +946,6 @@ extension NotesE2ETests {
             XCTAssertEqual(workspace.items.values.filter { $0.kind == .note }.count, 1, "⌘T makes no note")
             browser.commandBar.dismiss()
         }
-
-        try scenario("AdversarialNotesQAE2ETests.testPageOnlyShortcutsAndCommandsAreSilentOnANote") {
-            let window = relaunchSession(storageID: nil, arguments: light)
-            let browser = try browser
-            let workspace = try workspace
-            let id = try XCTUnwrap(browser.newNote())
-            let beeps = AereSound.silencedBeeps
-            let items = workspace.items.count
-            let pageOnly: [BrowserShortcut] = [.reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .zoomIn,
-                                               .zoomOut, .zoomReset, .reader, .print, .savePageAs, .copyURL]
-            for shortcut in pageOnly {
-                XCTAssertTrue(browser.perform(shortcut), "\(shortcut) is swallowed")
-                XCTAssertEqual(browser.selectedNoteID, id, "\(shortcut) leaves the note selected")
-            }
-            // Real key events for a few of them.
-            driver.sendKeyEquivalent(characters: "r", modifierFlags: .command, keyCode: 15, in: window)
-            driver.sendKeyEquivalent(characters: "f", modifierFlags: .command, keyCode: 3, in: window)
-            driver.sendKeyEquivalent(characters: "[", modifierFlags: .command, keyCode: 33, in: window)
-            driver.sendKeyEquivalent(characters: "=", modifierFlags: .command, keyCode: 24, in: window)
-            driver.sendKeyEquivalent(characters: "p", modifierFlags: .command, keyCode: 35, in: window)
-            for command in AppCommand.selectedPageCommands { browser.run(command) }
-            XCTAssertEqual(AereSound.silencedBeeps, beeps, "No beep")
-            XCTAssertEqual(workspace.items.count, items)
-            XCTAssertNil(browser.rootView.overlay, "No card opened")
-            XCTAssertTrue(driver.findView(identifier: "aere.pageNotice", in: window)?.isHidden ?? true)
-            XCTAssertFalse(browser.commandBar.isVisible)
-            XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled)
-        }
-
     }
 
     // MARK: Private windows

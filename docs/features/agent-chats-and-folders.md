@@ -12,7 +12,7 @@ names in code; plain-language settings; anything missing is set up for the perso
 ## What people see
 
 - *(2026-12-16: the chat strip is gone; Sanskar: the sidebar's Chats already lists the chats.)* The pane's header
-  names the chat on screen (its first message, as in the sidebar) after the agent's logo. You switch chats in the
+  names the chat on screen (as in the sidebar) after the agent's logo. You switch chats in the
   sidebar's Chats (or the new chat box's Recent, which lists the open ones with their state: "Working · 6 min",
   "Needs you · Run npm test", "Waiting for a free slot (2nd in line)", "Resting · opens again when you pick it") and
   close one with ⌘W on the Agents side or the row's right-click ▸ Close Chat. *(Before: a strip of chips under the
@@ -24,27 +24,50 @@ names in code; plain-language settings; anything missing is set up for the perso
   sidebar's own scrolling. Opening one to read it doesn't move it. Closed and deleted chats and a project's threads aren't
   listed (`ProjectSpaces.savedChats`). Rows are made as they come into view (`ProjectSectionView.fillChats`).
   Pictures: [top](images/agent-chat-list/01-list-top.png), [end](images/agent-chat-list/02-list-end.png).
-- *(Superseded by Agents redesign PR 2: the "Work in" card is gone; the same choices are in + ▸ Folder (2026-12-16: no
-  longer composer chips), see [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
+- *(Gone: the "Work in" card, later + ▸ Folder; the folder line below has the same choices since 2026-12-25.)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
   folder…", "No folder"). For a git project, two choices: **Its own copy** (default) or **In this folder**. A plain
   folder: the chat works in it. Without Apple's developer tools (no git), a git project can only be worked in
-  directly, and the picker offers Apple's own installer (`xcode-select --install`, no password). The last folder and
-  choice are remembered (`aere.agentPane.workFolder`, `.workMode`, `.recentFolders`: paths only).
-- **The folder line** under the chat's name: a folder icon and the folder's name ("aere-browser"), then the chat's
-  state ("ready", "working · 1:24"). A click opens the folder in Finder; its tooltip has the whole line ("aere-browser ·
-  own copy · aere/claude-code-3f2a"). A project's chats show no folder (the project's settings say where they work); a
-  chat without a folder shows only its state.
+  directly, and the picker offers Apple's own installer (`xcode-select --install`, no password). The recent folders and the
+  choice are remembered (`aere.agentPane.recentFolders`, `.workMode`: paths only).
+- **The chat's name** *(2026-12-25)*: the best there is wins (`AgentChatTitle.Source`): the name the person gave it, the title its
+  agent gives it, a short one from the Mac's on-device model, else the first words of its first message, tidied ("can you
+  please fix the login page. it…" → "Fix the login page"). While a better one is on its way a small pen stands for it, in the
+  header and the sidebar, and then the name writes itself in. A new chat has no name, so its header is empty.
+- **No state in the header** *(2026-12-25)*: "ready", "working" and the clock are gone. The working line in the chat, Cue and the
+  sidebar say it; VoiceOver has it as the pane's value.
+- **The folder line** *(2026-12-25; it was under the chat's name)* is under the message box (`AgentPaneFolderLine`). A new chat says
+  "Add folder"; Aere never picks one by itself, and the last one isn't used again unless it is picked (one picked
+  for words that aren't sent yet comes back with them). Its menu has "No folder", the
+  recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-test it
+  found nothing in Documents, most likely because macOS hadn't let that copy of Aere see it: "Open a Folder…" always works). For a git project a
+  second choice stands beside it: **Own copy** ("You merge it", the default) or **Your files** ("Changes them"); without Apple's
+  developer tools it offers them. Only how the agent works there is remembered.
+- **Once a chat has started its folder stays**: agents keep a session by the folder it ran in, so it can't be moved. The line then has
+  "Show in Finder" and "New Chat in Another Folder", and says when it is an own copy. A chat without a folder, and a project's chats, have no line.
+- **A chat without a folder** works in an empty one of its own (`AgentChatFolders`, `~/.aere/chats/aere-agent-chat-<uuid>`), never among
+  the person's files. What its agent makes there stays until the chat is deleted (it was gone with every close before); an empty
+  folder goes when the chat closes. Its right-click menu in the sidebar has "Show Files in Finder" once there are some.
 - **The pane's ×, ⇧⌘A and the chat tab's ×** put the pane away: chats that were talked in go on (and rest when idle);
-  empty ones end. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
+  empty ones end. A new chat with something written and not sent is what opens again, else the chat used last. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
 - **Settings ▸ AI Agents ▸ Agent chat pane ▸ "Agents working at once"**: Automatic (by this Mac's memory) or 1–8.
 
 ## How it works
 
-- `AgentChatWorkplace` (Agents/Pane/Chats): `none` (a fresh empty temporary folder, as before), `sameFolder(url)`, or
+- `AgentChatWorkplace` (Agents/Pane/Chats): `none` (an empty folder of its own, `AgentChatFolders`), `sameFolder(url)`, or
   `ownCopy` (project folder, copy, branch, base commit). It only decides the agent's working folder: the process's
   current directory and the folder in ACP `session/new` / codex `thread/start`. **Aere offers no file-system
   capability for it** (`AgentPaneLauncher` makes the client with `projectFolder: nil`), so the agent reads and writes
   with its own tools, exactly as in Terminal.
+- **Titles** *(2026-12-25)*: Aere never asks an agent for a title and starts none differently to get one.
+  - Agents that name their sessions say so: ACP's `session_info_update` (Claude Code, OpenCode), Codex's `thread/name/updated`, which
+    comes only when someone names the thread. They arrive as `AgentChatEvent.title`. Placeholders ("New session - …") and the message
+    said again don't count (`AgentChatTitle.fromAgent`).
+  - An agent seen to name a chat once is waited for a little (`AgentPaneChat.agentTitleWait`, 6 s); without its title, and at once
+    for the others, the on-device model is asked (`AgentChatTitles`, feature `chatTitles`, only with "Use on-device AI" on). Its
+    answer must be 2 to 8 words about the message that name nothing the message doesn't.
+  - A project's chats and threads keep their own names.
+  - Earlier chats, the agent's own list, says the names Aere has; a chat Aere doesn't know has its listed title, or its tidied first
+    words where the agent lists the message instead (Codex, `AgentChatSessionSummary.titleIsMessage`).
 - `AgentWorktrees`: `git worktree add -b aere/<agent>-<4 hex> <copy> HEAD` into `~/.aere/copies/<project>-<hash>/`
   (`~/.aere-dev/` for Dev builds). Outside the project, and without spaces in the path (Application Support has one,
   which trips some build tools). Git is Homebrew's when present, else Apple's once `xcode-select -p` finds the tools,
@@ -142,7 +165,8 @@ names in code; plain-language settings; anything missing is set up for the perso
 from Recent, a background chat working, closing one), the pane's × keeping talked-in chats, the run limit (waiting, starting when a
 slot frees, Stop on a waiting message, memory pressure), the automatic limit and Settings row, resting and waking (no
 rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from
-Recent), Work in a plain folder (menu, remembered, recent, gone folders; the folder line under the name), its own copy on a real git project
+Recent), the folder line (none by itself, the menu, recent and gone folders, the search, a started chat's
+menu), the agent's title, its own copy on a real git project
 (worktree, branch, removal when unused, kept with changes, commits kept on the branch), and no git (Apple's installer
 offered). `AgentPaneE2ETests+Playtest.swift`: a removed copy reopened in its copy (`--strict-cwd` fake), quitting
 ending the agent's process group, plain timeout wording, closing waiting for the agent (`--slow-exit-write`), the

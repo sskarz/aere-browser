@@ -39,6 +39,12 @@ nonisolated extension BackupFiles {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return false }
         // (What a crash in the middle of one left holds what was cleared.)
         for name in names where name.hasPrefix(stagingPrefix) { try? FileManager.default.removeItem(at: root.appendingPathComponent(name)) }
+        // (And a backup that never got done. One that began since the clearing is being written.)
+        for name in names where name.hasSuffix(".partial") && isBackupFolderName(String(name.dropLast(".partial".count))) {
+            let url = root.appendingPathComponent(name)
+            let began = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
+            if let began, began < clearing.date { try? FileManager.default.removeItem(at: url) }
+        }
         var isDone = true
         for name in names where isBackupFolderName(name) || name.hasPrefix(replacedPrefix) {
             let folder = root.appendingPathComponent(name, isDirectory: true)
@@ -55,23 +61,31 @@ nonisolated extension BackupFiles {
         return isDone
     }
 
+    private static func modificationDate(of url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
     /// False: the folder held nothing of it and is as it was.
     @discardableResult
     static func clear(_ clearing: HistoryClearing, in folder: URL, takenOff: BackupsTakenOff, compressing: Bool = true) throws -> Bool {
         let fileManager = FileManager.default
         let name = folder.lastPathComponent
         var manifest: BackupManifest?
-        let made: Date
+        /// The earliest and the latest it can be from.
+        let made: (Date, Date)
         if name.hasPrefix(replacedPrefix) {
-            made = date(fromFolderName: String(name.dropFirst(replacedPrefix.count))) ?? clearing.date
+            // (The name is in the time zone the Mac was in then.)
+            let named = date(fromFolderName: String(name.dropFirst(replacedPrefix.count))) ?? clearing.date
+            let modified = modificationDate(of: folder) ?? named
+            made = (min(named, modified), max(named, modified))
         } else {
             let read = try quickCheck(folder)
             manifest = read
-            made = read.created
+            made = (read.created, read.created)
         }
-        if made > clearing.date { return false }
+        if made.0 > clearing.date { return false }
         // (A minute more: the name and the manifest have whole seconds, and the database is copied a little later.)
-        if case .since(let start?) = clearing.pages, made.addingTimeInterval(60) < start { return false }
+        if case .since(let start?) = clearing.pages, made.1.addingTimeInterval(60) < start { return false }
 
         // (Named like a restore's: `rotate` removes what a crash leaves.)
         let copy = folder.deletingLastPathComponent().appendingPathComponent(stagingPrefix + UUID().uuidString, isDirectory: true)
@@ -111,7 +125,7 @@ nonisolated extension BackupFiles {
         if compressing, changed.contains(databaseName) { compress(database) }
         // The old ones are deleted next: a power cut must not find the new ones half written.
         for path in changed { try writeThrough(copy.appendingPathComponent(path)) }
-        let modified = try fileManager.attributesOfItem(atPath: folder.path)[.modificationDate]
+        let modified = modificationDate(of: folder)
         guard takenOff.swap(folder, with: copy) else { throw CocoaError(.fileWriteUnknown) }
         // (`rotate` goes by it for `Replaced-*`.)
         if let modified { try? fileManager.setAttributes([.modificationDate: modified], ofItemAtPath: folder.path) }
@@ -154,6 +168,8 @@ nonisolated extension BackupFiles {
                 }
             }
         }
+        // (Sync) What a restore set aside still has them.
+        if tables.contains("sync_records") { try delete(AereStore.forgetDevices, []) }
         guard removed > 0 else { return false }
         if tables.contains("history_fts") { try db.execute(AereStore.rebuildHistoryIndex) }
         let schema = try db.scalarInt("PRAGMA user_version")

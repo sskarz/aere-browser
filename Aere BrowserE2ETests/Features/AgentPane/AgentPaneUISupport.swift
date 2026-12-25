@@ -226,6 +226,22 @@ final class FakePaneChatClient: AgentChatClient {
         "And the last line closes the answer before the turn comes to an end.\n",
     ]
 
+    /// 320 by 200 pixels.
+    static let samplePicture: Data = {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 320, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for x in 0..<320 { for y in 0..<200 { bitmap.setColor(NSColor(red: CGFloat(x) / 320, green: 0.5, blue: CGFloat(y) / 200, alpha: 1), atX: x, y: y) } }
+        return bitmap.representation(using: .png, properties: [:])!
+    }()
+
+    /// Two seconds of silence (8 kHz, 8 bits).
+    static let sampleSound: Data = {
+        func number(_ value: UInt32, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+        let count: UInt32 = 16_000
+        return Data(Array("RIFF".utf8) + number(36 + count, 4) + Array("WAVEfmt ".utf8) + number(16, 4) + number(1, 2) + number(1, 2) + number(8000, 4)
+            + number(8000, 4) + number(1, 2) + number(8, 2) + Array("data".utf8) + number(count, 4)) + Data(repeating: 128, count: Int(count))
+    }()
+
     static let sampleMarkdown = """
         # Release notes
 
@@ -285,6 +301,16 @@ final class FakePaneChatClient: AgentChatClient {
             emit(.background(tasks: 0, inTurn: true))
             emit(.messageChunk("Working on the goal."))
             emit(.background(tasks: 0, inTurn: false))
+            return .endTurn
+        }
+        if message.contains("[media]") {
+            var step = AgentChatToolCall(id: "media-1", title: "Take a screenshot", kind: "other", status: .completed)
+            step.media = [AgentChatMedia(source: .data(Self.samplePicture), type: .png, name: "screen.png")]
+            emit(.toolCall(step))
+            emit(.messageChunk("Here they are:"))
+            emit(.media(AgentChatMedia(source: .data(Self.samplePicture), type: .png, name: "The keyboard")))
+            emit(.media(AgentChatMedia(source: .data(Self.sampleSound), type: .wav, name: "A beep")))
+            emit(.messageChunk("And ![from the web](https://pictures.aere-test.com/k.png) that waits."))
             return .endTurn
         }
         if message.contains("[markdown]") {
@@ -783,9 +809,16 @@ extension AgentPaneE2ETests {
         let savedKeys = AgentPaneServices.keys
         AgentPaneServices.launcher = launcher
         AgentPaneServices.keys = keys
+        // The folders of chats without one: never among the real ones of this Mac.
+        let chatFolders = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-chats-\(UUID().uuidString)", isDirectory: true)
+        AgentChatFolders.rootOverride = chatFolders
         addTeardownBlock {
             MainActor.assumeIsolated {
+                // No Space left on its Agents side starts a chat with the real launcher on the next turn.
+                AereSettings.shared.defaults.removeObject(forKey: ProjectSides.key)
                 AgentPaneFeature.resetForTests()
+                AgentChatFolders.rootOverride = nil
+                try? FileManager.default.removeItem(at: chatFolders)
                 AgentPaneServices.launcher = savedLauncher
                 AgentPaneServices.keys = savedKeys
                 agentRig.restore()
@@ -864,20 +897,12 @@ extension AgentPaneE2ETests {
         return try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
     }
 
-    /// Opens a composer menu (`add`, `model`, `options`, `agent`, `workIn`) by a real click on its button; returns the
-    /// menu. (2026-12-16) `workIn` has no chip of its own: it is + ▸ Folder.
+    /// Opens a composer menu (`add`, `model`, `options`, `agent`) or one of the folder line's under the box (`workIn` in a new
+    /// chat, `folder` in a started one, `workMode`) by a real click on its button; returns the menu.
     @discardableResult
     func paneOpenMenu(_ name: String, in window: NSWindow) throws -> AgentPaneMenuView {
         if let open = driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, open.name == name { return open }
-        if name == "workIn" {
-            _ = try paneOpenMenu("add", in: window)
-            paneClick(try paneFind("aere.agentPane.add.folder", in: window), in: window)
-            window.layoutIfNeeded()
-            let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the workIn menu opened")
-            XCTAssertEqual(menu.name, name)
-            return menu
-        }
-        let button = ["agent": "agentChip", "model": "modelChip"][name] ?? name
+        let button = ["agent": "agentChip", "model": "modelChip", "workIn": "workplace", "folder": "workplace", "workMode": "workplace.mode"][name] ?? name
         paneClick(try paneFind("aere.agentPane.\(button)", in: window), in: window)
         window.layoutIfNeeded()
         let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the \(name) menu opened")

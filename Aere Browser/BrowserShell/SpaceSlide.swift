@@ -382,18 +382,20 @@ final class SpaceSlideController: NSObject {
             owner.rootView.suppressNextSpaceLookFade = blended
             // (#660) The live page was already blended in: it moves from the preview into the card in this turn.
             owner.rootView.container.suppressNextTabBlend = pageShown
+            let cameBare = owner.rootView.container.spacePreviewBorrowed == nil
             // The target covers the card and what left is back behind it before the page moves in.
             owner.rootView.container.coverCardForLanding()
             owner.videoPushTarget = []  // the landing's own update decides from here
             owner.performSwitch(to: id)
             // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
-            owner.showProjectPageNow()
+            owner.showAgentsPageNow()
             if owner.hasAgentPaneController, let pane = owner.agentPaneController.view, pane.window != nil {
                 (pane.superview ?? pane).layoutSubtreeIfNeeded()
                 pane.cue.arrive()
             }
             owner.rootView.container.suppressNextTabBlend = false
             owner.rootView.container.endSpacePreview()
+            if cameBare, owner.showsProjectDesk { owner.rootView.container.fadeInContent() }
             owner.rootView.suppressNextSpaceLookFade = false
         } else {
             root?.container.endSpacePreview()
@@ -516,6 +518,7 @@ final class SpaceSlideController: NSObject {
         ghost.setAccessibilityLabel("Next Space")
         ghost.setAccessibilityValue(space.name)
         clip.addSubview(ghost)
+        ghost.devicesSection.iconProvider = { [weak owner] in owner?.siteIcon($0, in: space) }
         ghost.apply(inputs.content)
         // (2026-12-13) Downloads shows in the footer only while active: the preview's footer matches the live one.
         ghost.libraryButton.activity = sidebar.libraryButton.activity
@@ -557,7 +560,11 @@ final class SpaceSlideController: NSObject {
     /// it, so then the whole list is built (what it shows has to match after landing).
     static func visiblePart(of content: SidebarContent, height: CGFloat) -> SidebarContent {
         let capacity = Int((height / TabRowView.height).rounded(.up)) + 1
-        guard content.pinned.count + content.today.count > capacity else { return content }
+        guard content.pinned.count + content.today.count > capacity else {
+            var content = content
+            for index in content.devices.indices { content.devices[index].most = capacity }
+            return content
+        }
         let all = content.pinned + content.today
         if let selected = content.selectedID, let index = all.firstIndex(where: { $0.id == selected }), index >= capacity {
             return content
@@ -565,6 +572,7 @@ final class SpaceSlideController: NSObject {
         var trimmed = content
         trimmed.pinned = Array(content.pinned.prefix(capacity))
         trimmed.today = Array(content.today.prefix(max(0, capacity - trimmed.pinned.count)))
+        trimmed.devices = []
         return trimmed
     }
 

@@ -236,6 +236,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         rootView.pane.detachAll()
         (tab as? WebKitTab)?.opensNewWindowsInPlace = false
         if let item = workspace.adoptTab(tab, in: space) {
+            browser.showTabsSide(forOwnTab: item.id)
             browser.selectTab(id: item.id)
         } else {
             // (M15a) Another profile. WebKit can't move a live page between website data stores (a web view's
@@ -252,6 +253,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
             (item.tab as? WebKitTab)?.restoreSkipsURLs = skips
             item.tab?.state.profileMoveNotice = ProfileMoveNotice(url: url, fromProfile: from, toProfile: to)
             reloadedInOtherProfile = true
+            browser.showTabsSide(forOwnTab: item.id)
             browser.selectTab(id: item.id)
         }
         window?.close()
@@ -335,13 +337,19 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     func tab(_ tab: BrowserTabHandle, didOpen newTab: BrowserTabHandle, inBackground: Bool) {
         let url = newTab.state.url
         newTab.close()
-        if let url { self.tab.load(url) }
+        if let url { follow(url) }
+    }
+
+    /// A link pressed in the page.
+    private func follow(_ url: URL) {
+        (tab as? WebKitTab)?.downloadStarts.openedByPress()
+        tab.load(url)
     }
 
     func tabDidRequestClose(_ tab: BrowserTabHandle) { window?.close() }
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}
-    func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { self.tab.load(url) }
+    func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { follow(url) }
 }
 
 /// Paper background, toolbar (address, back/forward, copy, close), the page card, and the Space row.

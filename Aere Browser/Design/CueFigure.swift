@@ -261,11 +261,16 @@ final class CueFigure {
 
     var canMove: Bool { moves == true }
 
-    /// (Not `canMove`: what goes on by itself is there when a covered window comes back, and costs nothing until then.)
+    /// Something may go on by itself: only where he can be seen. (Test windows never come on screen.)
     var mayLoop: Bool {
-        guard view?.window != nil, !AereTheme.reduceMotion else { return false }
-        return AereMotion.durationOverride.map { $0 > 0 } ?? !AereLaunchOptions.current.isXCTestHost
+        guard let view, let window = view.window, !view.isHiddenOrHasHiddenAncestor, !AereTheme.reduceMotion else { return false }
+        let isTest = AereLaunchOptions.current.isXCTestHost
+        guard isTest || window.occlusionState.contains(.visible) else { return false }
+        return AereMotion.durationOverride.map { $0 > 0 } ?? !isTest
     }
+
+    /// He may or may not be seen now.
+    func updateLoop() { mayLoop ? start() : stop(loop) }
 
     // MARK: Drawing
 
@@ -597,6 +602,7 @@ final class CueFigure {
 /// A view he is drawn in. It takes no clicks and says nothing: what he stands on does.
 class CueStageView: FlippedView {
     let figure: CueFigure
+    private var listeners: [(NotificationCenter, NSObjectProtocol)] = []
 
     init(castsShadow: Bool) {
         figure = CueFigure(castsShadow: castsShadow)
@@ -621,8 +627,32 @@ class CueStageView: FlippedView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         figure.layOut()
-        figure.start()
+        stopListening()
+        if let window {
+            for (center, name, object) in [(NotificationCenter.default, NSWindow.didChangeOcclusionStateNotification, window),
+                                           (.default, AereSettings.didChangeNotification, nil),
+                                           (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, nil)]
+                as [(NotificationCenter, Notification.Name, NSWindow?)] {
+                listeners.append((center, center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateMotion() }
+                }))
+            }
+        }
+        updateMotion()
     }
+
+    override func viewDidHide() { super.viewDidHide(); updateMotion() }
+    override func viewDidUnhide() { super.viewDidUnhide(); updateMotion() }
+
+    /// Nothing runs where he can't be seen (hidden, covered, no window) or while Reduce Motion is on.
+    func updateMotion() { figure.updateLoop() }
+
+    private func stopListening() {
+        listeners.forEach { $0.removeObserver($1) }
+        listeners = []
+    }
+
+    isolated deinit { stopListening() }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()

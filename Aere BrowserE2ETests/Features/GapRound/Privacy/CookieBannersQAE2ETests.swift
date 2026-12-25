@@ -378,13 +378,19 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         let shown = try await hidden(web, "#onetrust-consent-sdk")
         XCTAssertFalse(shown)
 
-        // Another profile has its own answer: the same address in a Work Space still rejects.
+        // Another profile has its own answer: the same address in a Work Space still rejects the late banner (2.2 s after
+        // load, on the real schedule), with one press.
         let (work, workSpace) = try makeWorkSpace(in: browser)
         browser.switchToSpace(workSpace.id)
-        let (workTab, _) = try await open("/qa/late-ok")
+        let (workTab, workWeb) = try await open("/qa/late-ok")
         XCTAssertEqual(workTab.profile.id, work.id)
         _ = await waitUntil(timeout: 10) { !manager.results(for: workTab.id).isEmpty }
-        XCTAssertEqual(manager.results(for: workTab.id).first?.outcome, .rejected, "the other profile is unaffected")
+        XCTAssertEqual(manager.results(for: workTab.id).first, CookieBannerManager.Result(cmp: "OneTrust", outcome: .rejected),
+                       "the other profile is unaffected")
+        let seen = try await result(workWeb)
+        XCTAssertEqual(seen, "rejected")
+        let workLog = try await clicks(workWeb)
+        XCTAssertEqual(workLog.count, 1, "\(workLog)")
         settings.setFlag(true, .cookieBanners, profile: tab.profile, url: tab.state.url)
     }
 

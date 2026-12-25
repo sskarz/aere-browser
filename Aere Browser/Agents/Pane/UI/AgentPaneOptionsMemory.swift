@@ -32,17 +32,24 @@ enum AgentPaneOptionsMemory {
 
     /// Keeps `options` as the list `kind` last sent (nothing for an empty list). `asDefaults`: its current values are the
     /// agent's own defaults (a fresh session's first list); otherwise (a chat's picks, a reopened session) the values
-    /// kept earlier stay, so one chat's mode or model never shows as the next chat's.
+    /// kept earlier stay, so one chat's mode or model never shows as the next chat's. Such a list can leave out the modes at
+    /// first (they stay as they were), and a mode that never asks is never taken for the agent's default.
     static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true) {
         guard !options.isEmpty else { return }
         var options = options
         if !asDefaults {
-            let earlier = Dictionary(last(for: kind).map { ($0.id, $0.currentValue) }, uniquingKeysWith: { first, _ in first })
+            let before = last(for: kind), mode = AgentPanePermissionDefault.option(in: options)
+            let earlier = Dictionary(before.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { first, _ in first })
             options = options.map { option in
                 var kept = option
-                if let value = earlier[option.id], isValid(value, for: option) { kept.currentValue = value }
+                if let value = earlier[option.id], isValid(value, for: option) {
+                    kept.currentValue = value
+                } else if option.id == mode?.id, AgentPanePermissionDefault.reopened(option.currentValue, in: option) == nil {
+                    kept.currentValue = AgentPanePermissionDefault.ask.match(option) ?? option.currentValue
+                }
                 return kept
             }
+            if mode == nil, let known = AgentPanePermissionDefault.option(in: before) { options.append(known) }
         }
         let stored = options.map { option in
             Stored(id: option.id, name: option.name, category: option.category, description: option.description,
@@ -62,15 +69,20 @@ enum AgentPaneOptionsMemory {
 
     /// The list `kind` last sent, as it was sent.
     static func last(for kind: AgentPaneAgentKind) -> [AgentChatConfigOption] {
-        guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes,
-              let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
-        return stored.map { s in
+        guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes else { return [] }
+        if let read = read[kind], read.data == data { return read.options }
+        guard let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
+        let options = stored.map { s in
             AgentChatConfigOption(id: s.id, name: s.name, category: s.category, description: s.description,
                                   currentValue: s.currentValue,
                                   choices: s.choices.map { .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group) },
                                   isBoolean: s.isBoolean)
         }
+        read[kind] = (data, options)
+        return options
     }
+    /// As last read: a connected phone hears of these with every change of a chat.
+    private static var read: [AgentPaneAgentKind: (data: Data, options: [AgentChatConfigOption])] = [:]
 
     /// What a new chat with `kind` will show once the agent answers: its last list with the remembered picks (model,
     /// thinking…) and the permission mode new chats start in, then `picks` (made in this box before the agent answered).

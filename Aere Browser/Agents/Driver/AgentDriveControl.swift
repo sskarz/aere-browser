@@ -13,8 +13,8 @@
 //      property changed (loading, URL, dialog, navigation failure, agent control), the driver saw a commit or an upload
 //      answer (`AgentTabEvents.signal`), the deadline passed or the caller was cancelled. `race` runs a page call in a
 //      child task that is cancelled on every way out (none outlives its caller).
-//  Details and the list of waits that still poll: docs/features/m18-agent-driver.md, "Review round (2026-12-11): Stop
-//  halts a running step".
+//  Details: docs/features/m18-agent-driver.md, "Stopping a step"
+//  and "Waiting for the page".
 //
 
 import AppKit

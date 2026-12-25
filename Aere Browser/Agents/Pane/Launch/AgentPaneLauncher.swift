@@ -32,7 +32,7 @@
 //  own bookkeeping (PWD, OLDPWD, SHLVL, _) is left out. When the shell can't be read, the app's own environment with the
 //  login PATH is used. A key Aere delivers goes in the environment of the direct child only (`AgentCredentialLaunch.plan`),
 //  never in the arguments, and only that key may be used to sign the agent in. The working directory is the chat's project
-//  folder, else a fresh empty temporary folder removed when the chat closes.
+//  folder, else the chat's own (`AgentChatFolders`), else a temporary one removed on close.
 //
 
 import AereAgentKit
@@ -489,7 +489,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
     }
 
-    /// The agent's working folder: the project folder, else a new empty temporary one (private, removed on close).
+    /// The agent's working folder: the project folder (a chat without one has its own, `AgentChatFolders`), else a new empty
+    /// temporary one (private, removed on close: an agent started to delete or to sum up something).
     nonisolated static func workingFolder(_ projectFolder: URL?) throws -> (URL, isTemporary: Bool) {
         if let projectFolder {
             guard AgentWorkplaceMemory.isFolder(projectFolder.path) else {

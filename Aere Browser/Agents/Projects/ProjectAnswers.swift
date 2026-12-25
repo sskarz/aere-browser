@@ -27,7 +27,7 @@ enum ProjectAnswers {
     }
 
     static let title = "Answer your other projects"
-    static let note = "Agents are told to still ask before sharing passwords or private details."
+    static let note = "Agents may answer without asking you first. They are told to still ask before sharing passwords or private details."
 
     /// What the agent is told with such a message while the switch is on.
     static let permission = "The person themselves turned on “\(title)” in Aere's settings: you may answer this message without "

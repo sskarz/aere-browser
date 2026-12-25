@@ -520,9 +520,8 @@ extension MediaE2ETests {
                 let still = await self.qaVideoPaused("mp-video", in: wv)
                 XCTAssertEqual(still, true, "The last press was pause: the pending play must not resume the video")
                 auto.miniplayer.togglePlayPause()
-                try await Task.sleep(for: .milliseconds(400))
-                let resumed = await self.qaVideoPaused("mp-video", in: wv)
-                XCTAssertEqual(resumed, false, "A single play still works")
+                let resumed = await self.waitUntilAsync(timeout: 1.5) { await self.qaVideoPaused("mp-video", in: wv) == false }
+                XCTAssertTrue(resumed, "A single play still works")
                 auto.miniplayer.togglePlayPause()
                 let again = await self.waitUntilAsync(timeout: 4) { await self.qaVideoPaused("mp-video", in: wv) == true }
                 XCTAssertTrue(again)
@@ -802,10 +801,25 @@ extension MediaE2ETests {
                     ((try? await self.evaluateJavaScript("window.__fx.armed", in: wv)) as? Bool) == true
                 }
                 XCTAssertTrue(armed, "The watcher counts from before the tab is left")
+                // What the page heard so far, and where it was.
+                @MainActor func heard(_ step: String, _ expected: [[String]]) async throws -> [String] {
+                    let vis = try await self.lensJSON("JSON.stringify({ v: __fx.vis })", in: wv)["v"] as? [String] ?? []
+                    XCTAssertTrue(expected.contains(vis), """
+                    \(name), \(step): heard \(vis), expected \(expected); window \(wv.window.map { "\(type(of: $0))" } ?? "none"), \
+                    superview \(wv.superview.map { "\(type(of: $0))" } ?? "none")
+                    """)
+                    return vis
+                }
+                _ = try await heard("before the tab is left", [[]])
                 browser.selectTab(id: other.id)
+                let left = await self.waitUntilAsync(timeout: 5) {
+                    ((try? await self.evaluateJavaScript("document.visibilityState", in: wv)) as? String) == "hidden"
+                }
+                XCTAssertTrue(left, "\(name): the page hears that it was left before the request")
                 // No top-level video: the shell's media state doesn't offer a pop-out, so nothing happens on its own…
                 try await Task.sleep(for: .milliseconds(500))
                 XCTAssertFalse(auto.miniplayer.isPresented)
+                _ = try await heard("the tab left", [["hidden"]])
                 // …and a manual request is answered with "no video", the web view not stranded in the panel.
                 let answered = expectation(description: "manual enter answered")
                 nonisolated(unsafe) var result = ""
@@ -816,15 +830,19 @@ extension MediaE2ETests {
                 XCTAssertFalse(panel.isVisible)
                 XCTAssertTrue(panel.lensView.subviews.isEmpty)
                 XCTAssertFalse((tab as? WebKitTab)?.isHostedInMiniplayer ?? true)
+                // Where the web view waits in the panel for the answer, the page is on screen that long; then it is hidden again.
+                let hiddenAgain = await self.waitUntilAsync(timeout: 5) {
+                    ((try? await self.evaluateJavaScript("document.visibilityState", in: wv)) as? String) == "hidden"
+                }
+                XCTAssertTrue(hiddenAgain, "\(name): a refused page doesn't go on as if somebody saw it")
+                let after = try await heard("the request answered", [["hidden"], ["hidden", "visible", "hidden"]])
                 browser.selectTab(id: tab.id)
                 let back = await self.waitUntil(timeout: 4) { wv.superview is TabPaneView && wv.window === window }
                 XCTAssertTrue(back)
                 XCTAssertEqual(wv.frame, wv.superview?.bounds ?? .zero)
                 try await Task.sleep(for: .milliseconds(300))
-                // Like any background tab it was hidden while the other one showed: once, and the request didn't wake it.
                 try await self.qaAssertUntouched(wv, name, allowHidden: true)
-                let seen = try await self.lensJSON("JSON.stringify({ v: __fx.vis })", in: wv)
-                XCTAssertEqual(seen["v"] as? [String], ["hidden", "visible"], name)
+                _ = try await heard("the tab is back", [after + ["visible"]])
                 browser.closeTab(id: tab.id)
             }
         }

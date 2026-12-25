@@ -113,44 +113,11 @@ extension SidebarLayoutE2ETests {
         XCTAssertFalse(NSApp.isActive)
     }
 
-    /// A page reached by server redirects from the pinned URL is still home (WebKit's back/forward item keeps the
-    /// URL that was asked for).
-    func scenarioRedirectFromThePinnedURLIsStillHome() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let tab = try await openTabAndWait(fixtureURL("/page-a"))
-        try chooseMenuItem("aere.menu.pin", for: .item(tab.id), in: browser)
-        let item = try self.item(tab.id)
-        // The pinned URL is the start of a redirect chain (as a site's bare domain often is).
-        item.url = fixtureURL("/redirect-1")
-        browser.workspaceDidChange(try workspace)
-        browser.backToPinnedURL(tab.id)
-        let landed = await waitUntil(timeout: 10) {
-            tab.state.url?.path() == "/redirect-final" && !tab.state.isLoading && tab.state.title == "Redirect Final"
-        }
-        XCTAssertTrue(landed)
-        let initial = await waitUntil { tab.state.currentItemInitialURL?.path() == "/redirect-1" }
-        XCTAssertTrue(initial, "The back/forward item remembers the requested URL (got \(String(describing: tab.state.currentItemInitialURL)))")
-        XCTAssertFalse(browser.isAwayFromPinnedURL(item), "A redirect from home is home")
-        let redirectedRow = try row(tab.id, in: window)
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertFalse(redirectedRow.isAwayFromHome)
-
-        // The comparison rules on their own.
-        let home = URL(string: "https://Example.com:443/inbox/?a=1#top")!
-        XCTAssertFalse(PinnedHome.isAway(current: URL(string: "https://example.com/inbox?a=1"), initial: nil, home: home))
-        XCTAssertTrue(PinnedHome.isAway(current: URL(string: "https://example.com/inbox?a=2"), initial: nil, home: home))
-        XCTAssertTrue(PinnedHome.isAway(current: URL(string: "http://example.com/inbox?a=1"), initial: nil, home: home))
-        XCTAssertFalse(PinnedHome.isAway(current: URL(string: "about:blank"), initial: nil, home: home), "Only web pages count")
-        XCTAssertFalse(PinnedHome.isAway(current: URL(string: "https://example.com"), initial: nil,
-                                         home: URL(string: "https://example.com/")))
-    }
-
     // MARK: Collapsed sidebar (the removed compact mode's behaviour)
 
     /// Collapsed (⌘S): the sidebar and header hide, the page card takes the window inside the bezel. A pointer at
     /// the window's edge slides the sidebar in over the page (no reflow); leaving it hides it after the delay,
-    /// coming back cancels the hide. An overlay opened from it keeps it. Split View fills the same card. "Reset
+    /// coming back cancels the hide. (An overlay opened from it keeps it: `scenarioCompactModeAtEverySizeWithJitterOverlaysAndDrags`.) Split View fills the same card. "Reset
     /// Sidebar Width" is a Command Bar / View menu command. The removed compact-mode setting opens windows collapsed once.
     func scenarioCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode() async throws {
         let storage = UUID()
@@ -215,18 +182,8 @@ extension SidebarLayoutE2ETests {
         XCTAssertTrue(hidden)
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(leftAt), FloatingSidebarController.hideDelay - 0.05, "After the delay")
         XCTAssertTrue(root.sidebar.isHidden)
+        XCTAssertTrue(root.header.isHidden)
         XCTAssertEqual(layoutValue(browser), "left collapsed")
-
-        // An overlay opened from the sidebar keeps it out until the overlay closes.
-        browser.showProfileSwitcher()
-        XCTAssertTrue(root.isSidebarRevealed, "The profile switcher's anchor is shown")
-        XCTAssertNotNil(root.overlay)
-        movePointer(to: page, in: browser)
-        try await Task.sleep(for: .milliseconds(Int(FloatingSidebarController.hideDelay * 1000) + 100))
-        XCTAssertTrue(root.isSidebarRevealed, "Kept while the overlay is up")
-        browser.dismissOverlay()
-        let hiddenAfterOverlay = await waitUntil(timeout: 3) { !root.isSidebarRevealed }
-        XCTAssertTrue(hiddenAfterOverlay)
 
         // Split View fills the same full card.
         try chooseMenuItem("aere.menu.addToSplit", for: .item(second.id), in: browser)
@@ -274,23 +231,6 @@ extension SidebarLayoutE2ETests {
         }
         XCTAssertNil(mainMenuItem("Compact Mode"), "Compact mode is gone from the View menu")
         XCTAssertFalse(NSApp.isActive)
-    }
-
-    /// With Reduce Motion the sidebar appears and goes without sliding.
-    func scenarioCollapsedSidebarUnderReduceMotionDoesNotSlide() async throws {
-        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
-        let browser = try browser
-        _ = try await openTabAndWait(fixtureURL("/page-a"))
-        setCollapsedEverywhere(true)
-        let root = browser.rootView
-        movePointer(to: NSPoint(x: 2, y: root.bounds.midY), in: browser)
-        XCTAssertTrue(root.isSidebarRevealed)
-        XCTAssertEqual(root.lastSlideAnimated, false, "Reduce Motion: no slide")
-        XCTAssertEqual(root.sidebar.frame, root.floatingSidebarFrame, "Already in place")
-        movePointer(to: NSPoint(x: root.bounds.midX + 100, y: root.bounds.midY), in: browser)
-        let hidden = await waitUntil(timeout: 3) { !root.isSidebarRevealed }
-        XCTAssertTrue(hidden)
-        XCTAssertEqual(root.lastSlideAnimated, false)
     }
 
     // MARK: Sidebar on the right

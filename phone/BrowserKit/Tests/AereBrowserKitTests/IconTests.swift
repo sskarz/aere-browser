@@ -121,6 +121,23 @@ private actor Site {
         #expect(await site.asked == ["https://a.com/apple-touch-icon.png", "https://cdn.a.com/i.png"])
     }
 
+    #if !os(Linux)
+    /// Bug class (2026-12-25, apod.nasa.gov): an empty picture that was kept leaves the site's tile empty instead of showing its letter.
+    @Test func anEmptyPictureThatWasKeptIsNoIcon() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "AereIcons-\(UUID().uuidString)"), page = url("https://a.com/")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="))
+        let red = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="))
+        for (png, isKept) in [(empty, false), (red, true)] {
+            let site = Site(), icons = store(site, folder: folder)
+            await site.say(.icon(png))
+            icons.said([["href": "https://a.com/i.png", "rel": "icon", "sizes": "64x64"]], page: page, profile: me)
+            #expect(await eventually { icons.icon(for: page, profile: me)?.png == png })
+            #expect((store(site, folder: folder).icon(for: page, profile: me) != nil) == isKept)
+        }
+    }
+    #endif
+
     @Test func aFailureKeepsTheIconAndIsntRepeatedAtOnce() async {
         let site = Site(), icons = store(site), page = url("https://a.com/")
         icons.want(page, profile: me)

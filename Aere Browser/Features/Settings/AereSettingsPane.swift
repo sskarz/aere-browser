@@ -65,10 +65,11 @@ final class AereSettingsPaneView: SettingsFormView {
         }
         setGroups(groups)
         rowSet.onChange = { [weak self] in self?.refresh() }
-        observers.append(NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
-                                                                queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        })
+        for name in [AereSettings.didChangeNotification, BackupCenter.statusDidChangeNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+        }
         refresh()
     }
 

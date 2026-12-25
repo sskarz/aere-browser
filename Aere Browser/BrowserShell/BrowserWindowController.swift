@@ -49,7 +49,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var removedRules: [UUID: RemovedPlaces<String>] = [:]
     /// (2026-12-16) This window had its look at whether it opened on a project's page.
     var showedFirstProjectPage = false
-    /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
+    /// (2026-12-16) Which wait to show a project's page is the newest (`showAgentsPageSoon`; selecting a tab ends it).
     var projectPageRequests = 0
     /// (2026-12-17, no pop-in) Pictures of project pages as they were when their Space was left, for the slide back
     /// (BrowserWindowController+ProjectPageSnapshot.swift).
@@ -224,7 +224,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         if record.isSidebarCollapsed != isSidebarCollapsed { rootView.setSidebarCollapsed(record.isSidebarCollapsed, animated: false) }
-        showProjectPageSoon()  // (2026-12-16, review) restoring the selection above ended the wait for it
+        showAgentsPageSoon()  // (2026-12-16, review) restoring the selection above ended the wait for it
     }
     var browserWindow: BrowserWindow { window as! BrowserWindow }
 
@@ -304,10 +304,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
         commandBar.isTesting = isTesting
         commandBar.entriesProvider = { [weak self] in self?.commandBarEntries() ?? [] }
-        commandBar.faviconProvider = { [weak self] url in
-            guard let self, let profile = self.currentProfile?.tabProfile else { return nil }
-            return self.workspace.engine.favicon(for: url, profile: profile)
-        }
+        commandBar.elsewhereProvider = { [weak self] in self?.commandBarElsewhere ?? [] }
+        commandBar.faviconProvider = { [weak self] url in self.flatMap { $0.siteIcon(url, in: $0.currentSpace) } }
         commandBar.spaceIconProvider = { [weak self] id in self?.workspace.space(id)?.icon }
         commandBar.spaceLookProvider = { [weak self] id in
             self?.workspace.space(id).map { SpaceIcon.Look(color: $0.color, theme: $0.theme) }
@@ -418,6 +416,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onNewEasel = { [weak self] in self?.newEasel() }
         sidebar.onTidyTabs = { [weak self] in self?.tidyToday() }
         sidebar.onCancelTidy = { [weak self] in self?.cancelTidy() }
+        setUpSidebarDevices()
         observeTidySettings()
         beginTidyTitles()
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
@@ -619,10 +618,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let tab = workspace.items[id]?.tab as? WebKitTab, workspace.items[id]?.kind == .tab else {
             return closeTab(id: id)
         }
-        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] answer in
+        let reveal = { [weak self] in _ = self?.reveal(itemID: id) }
+        let completion: @MainActor (LeaveAnswer) -> Void = { [weak self, weak tab] answer in
             guard answer == .leave, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
             self.closeTab(id: id)
         }
+        // Asking already, about a reload or another address: the page can't answer a second question before the person did.
+        if tab.pendingCloseRequest == nil, tab.joinPendingLeaveQuestion(reveal: reveal, completion: completion) { return }
+        tab.requestClose(reveal: reveal, completion: completion)
     }
 
     /// (Pages 2026-12-13) Live tabs whose pages unload when this window closes: all of its workspace's when no other
@@ -1356,7 +1359,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
         scheduleNeighbourWarming()
         if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
-        showProjectPageSoon()
+        showAgentsPageSoon()
     }
 
     private func toggleFolder(_ id: UUID) {
@@ -1844,6 +1847,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
         content.isIncognito = isIncognito
         content.isPractice = workspace.isPractice
+        content.devices = sidebarDevices(in: space)
         return content
     }
 
@@ -2265,6 +2269,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.dismiss()
         let item = workspace.newEasel(in: currentSpace)
         noteMove(.sketchbook)
+        showTabsSide(forOwnTab: item.id)
         selectTab(id: item.id)
         return item.id
     }
@@ -2773,7 +2778,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 return space.id
             } catch {
                 card?.showError(error.localizedDescription)
-                self.rootView.overlay?.needsLayout = true
                 return nil
             }
         }
@@ -2891,7 +2895,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self.switchToSpace(made.space.id)
             } catch {
                 card.showError(error.localizedDescription)
-                self.rootView.overlay?.needsLayout = true
             }
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
@@ -3298,7 +3301,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return }
             let item = await self.workspace.restoreArchived(id, into: space)
             self.dismissOverlay()
-            if let item, self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+            guard let item, self.currentSpaceID == space.id else { return }
+            self.showTabsSide(forOwnTab: item.id)
+            self.selectTab(id: item.id)
         }
     }
 
@@ -3322,7 +3327,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self.dismissOverlay()
             } catch {
                 card?.showError(error.localizedDescription)
-                self.rootView.overlay?.needsLayout = true
             }
         }
         presentCard(card, besides: view)

@@ -200,8 +200,11 @@ extension AgentBridgeE2ETests {
         try await startAgents()
         try await grantFixtureOrigin()
         allowAlways("claude code", name: "Claude Code")
+        // `liveServers` has no order: a connection another test left open could be its first.
+        let earlier = AgentMCPServer.liveServers
         let client = try mcpClient()
         _ = await client.initialize()
+        let server = try XCTUnwrap(AgentMCPServer.liveServers.first { live in !earlier.contains { $0 === live } }, "this client's connection")
         _ = await client.call("navigate", ["url": fixtureURL("/bridge/page").absoluteString])
 
         fake.holds["find"] = 1.5
@@ -221,6 +224,6 @@ extension AgentBridgeE2ETests {
         XCTAssertNotNil(ping?["result"])
         let none = await client.response(cancelled, timeout: 2.5)
         XCTAssertNil(none, "no answer for a cancelled call")
-        XCTAssertEqual(AgentMCPServer.liveServers.first?.cancelledCalls, 1)
+        XCTAssertEqual(server.cancelledCalls, 1, "\(earlier.count) connection(s) were open before this test")
     }
 }

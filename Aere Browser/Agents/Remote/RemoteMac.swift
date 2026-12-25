@@ -65,13 +65,20 @@ enum RemoteMac {
         return name + Array(addresses { $0.hasPrefix("en") }.filter { !$0.hasPrefix("169.254.") }.prefix(3))
     }
 
+    /// "fe80::1%en0" and "::ffff:192.168.1.7" as "fe80::1" and "192.168.1.7".
+    private static func plain(_ address: String) -> String {
+        let bare = address.prefix { $0 != "%" }.lowercased()
+        return bare.hasPrefix("::ffff:") && bare.contains(".") ? String(bare.dropFirst(7)) : bare
+    }
+
+    /// The number on Tailscale of whoever comes from there. Nil: it comes another way.
+    static func tailscaleNumber(_ host: NWEndpoint.Host) -> String? {
+        let there = plain("\(host)")
+        return RemoteWhere.isTailscale(there) || there.hasPrefix("fd7a:115c:a1e0:") ? there : nil
+    }
+
     /// Whether whoever comes from there is on this very Mac.
     static func isOwn(_ host: NWEndpoint.Host) -> Bool {
-        /// "fe80::1%en0" and "::ffff:192.168.1.7" as "fe80::1" and "192.168.1.7".
-        func plain(_ address: String) -> String {
-            let bare = address.prefix { $0 != "%" }.lowercased()
-            return bare.hasPrefix("::ffff:") && bare.contains(".") ? String(bare.dropFirst(7)) : bare
-        }
         let there = plain("\(host)")
         return there.hasPrefix("127.") || there == "::1" || (addresses { _ in true } + addresses(ipv6: true) { _ in true }).contains { plain($0) == there }
     }

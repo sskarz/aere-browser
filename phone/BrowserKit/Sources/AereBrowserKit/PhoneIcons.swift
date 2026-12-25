@@ -3,7 +3,8 @@
 //  AereBrowserKit
 //
 //  (iPhone browser) The sites' own icons. A page says which ones it has once it is open. A tab that came from a Mac was never open here:
-//  its site is asked for its start page, without cookies, and only for tabs the person has, never for what a search or History shows.
+//  its site is asked for its start page, without cookies, and only for tabs the person has (here, or in another device's list they
+//  unfolded), never for what a search or History shows.
 //  Kept for each profile where iOS may clean up by itself. What is fetched and what is refused is decided as on the Mac (`SiteIconFetch`).
 //
 
@@ -226,7 +227,7 @@ public final class PhoneIcons {
     private func entry(_ key: Key) -> Entry? {
         if let entry = known[key] { return entry }
         let entry = file(key).flatMap { file -> Entry? in
-            guard let png = try? Data(contentsOf: file), let date = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date else { return nil }
+            guard let png = try? Data(contentsOf: file), let date = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, !Self.isBlank(png) else { return nil }
             return Entry(icon: Icon(png: png), date: date)
         }
         known[key] = .some(entry)
@@ -388,10 +389,14 @@ public final class PhoneIcons {
 
     #if os(Linux)
     private nonisolated static func fileName(_ site: String) -> String { site.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() }
+    private nonisolated static func isBlank(_ png: Data) -> Bool { false }
     private nonisolated static let askServer: Fetch = { _ in .none }
     private nonisolated static let askSite: Read = { _ in nil }
     #else
     private nonisolated static func fileName(_ site: String) -> String { SiteIconFetch.fileStem(for: site) + ".png" }
+
+    /// (Pictures with nothing in them were kept until 2026-12-25.)
+    private nonisolated static func isBlank(_ png: Data) -> Bool { SiteIconFetch.isBlank(png) }
 
     private nonisolated static let askServer: Fetch = { icons in
         let outcome = await SiteIconFetch.fetchFirst(icons, userAgent: PhoneBrowser.userAgent, redirects: StaysPublic())

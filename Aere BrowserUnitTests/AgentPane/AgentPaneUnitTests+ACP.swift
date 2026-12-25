@@ -28,6 +28,16 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (2026-12-25) The agent's own name for the chat; the session's other facts, and an empty title, name nothing.
+    func testACPAgentsNameTheirChats() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        try await ask(client, "nametitle")
+        _ = await waitUntil { log.text == "named" }
+        XCTAssertEqual(log.events.compactMap { if case .title(let title) = $0 { title } else { nil } }, ["Fix the export button"])
+        await client.close()
+    }
+
     func testACPThoughtsToolCallsAndPlan() async throws {
         let scratch = try makeScratch()
         let (client, log, _) = try await startFake(scratch: scratch)

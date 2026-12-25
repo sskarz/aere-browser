@@ -78,19 +78,15 @@ final class SidebarCollapseE2ETests: AereE2ETestCase {
         try await scenario("PageEdgeCollapseSmokeE2ETests.testExpandSidebarOnTheRight") { try await scenarioExpandSidebarOnTheRight() }
     }
 
-    /// Page edge with the real clock, in Split View, with a tab switch or navigation or window resize mid-move, and under Reduce Motion.
-    /// Merged from: PageEdgeCollapseSmokeE2ETests.testRealClockMovesFromTheFirstFrameAndTheWebViewGrowsEveryFrame; PageEdgeCollapseSmokeE2ETests.testSplitViewPanesKeepTheirOuterEdgesOnTheCard; PageEdgeCollapseSmokeE2ETests.testTabSwitchDuringTheMoveGivesTheNewPageTheCardToo; PageEdgeCollapseSmokeE2ETests.testNavigationAndWindowResizeDuringTheMove; PageEdgeCollapseSmokeE2ETests.testReduceMotionStillChangesAtOnceWithoutBackdrop.
+    /// Page edge with the real clock, and with a navigation and a window resize mid-move. (The other cases of the name: Split View in
+    /// `scenarioEveryLayoutFollowsTheCardInBothDirectionsAndOnBothSides`, a tab switch in `scenarioTabSwitchNavigationAndCloseMidChange`,
+    /// Reduce Motion in `scenarioReduceMotionAndMiniaturizedWindowApplyNoBackdrop`.)
+    /// Merged from: PageEdgeCollapseSmokeE2ETests.testRealClockMovesFromTheFirstFrameAndTheWebViewGrowsEveryFrame; PageEdgeCollapseSmokeE2ETests.testNavigationAndWindowResizeDuringTheMove.
     func testRealClockSplitTabSwitchNavigationAndReduceMotionFollowTheCard() async throws {
         resetHooks()
         try await scenario("PageEdgeCollapseSmokeE2ETests.testRealClockMovesFromTheFirstFrameAndTheWebViewGrowsEveryFrame") { try await scenarioRealClockMovesFromTheFirstFrameAndTheWebViewGrowsEveryFrame() }
         resetHooks()
-        try await scenario("PageEdgeCollapseSmokeE2ETests.testSplitViewPanesKeepTheirOuterEdgesOnTheCard") { try await scenarioSplitViewPanesKeepTheirOuterEdgesOnTheCard() }
-        resetHooks()
-        try await scenario("PageEdgeCollapseSmokeE2ETests.testTabSwitchDuringTheMoveGivesTheNewPageTheCardToo") { try await scenarioTabSwitchDuringTheMoveGivesTheNewPageTheCardToo() }
-        resetHooks()
         try await scenario("PageEdgeCollapseSmokeE2ETests.testNavigationAndWindowResizeDuringTheMove") { try await scenarioNavigationAndWindowResizeDuringTheMove() }
-        resetHooks()
-        try await scenario("PageEdgeCollapseSmokeE2ETests.testReduceMotionStillChangesAtOnceWithoutBackdrop") { try await scenarioReduceMotionStillChangesAtOnceWithoutBackdrop() }
     }
 
     /// Backdrop save / restore races (overlapping collapses, begin during a pending restore, navigation) and the colours for transparent, dark and non-persistent pages. Lessons: #503.
@@ -153,19 +149,19 @@ final class SidebarCollapseE2ETests: AereE2ETestCase {
         try await scenario("AdversarialPageEdgeE2ETests.testPerTickMainThreadCostOnAHeavyPageWithTheRealClock") { try await scenarioPerTickMainThreadCostOnAHeavyPageWithTheRealClock() }
     }
 
-    /// Smooth collapse: the page stays visible and fills the card every step; the shortcut again mid-way reverses; a resize mid-way lands the change.
-    /// Merged from: SmoothSidebarSmokeE2ETests.testShortcutCollapseAndExpandKeepThePageVisibleAndFillingTheCardEveryStep; SmoothSidebarSmokeE2ETests.testPressingTheShortcutAgainMidwayLandsAndReverses; SmoothSidebarSmokeE2ETests.testResizingTheWindowMidwayLandsTheChange.
+    /// Smooth collapse: the page stays visible and fills the card every step; the shortcut again mid-way reverses. (A resize
+    /// mid-way: `scenarioWindowResizedSeveralTimesMidChange`.)
+    /// Merged from: SmoothSidebarSmokeE2ETests.testShortcutCollapseAndExpandKeepThePageVisibleAndFillingTheCardEveryStep; SmoothSidebarSmokeE2ETests.testPressingTheShortcutAgainMidwayLandsAndReverses.
     func testSmoothCollapseShortcutReverseAndResizeKeepThePageVisibleAndFilling() async throws {
         resetHooks()
         try await scenario("SmoothSidebarSmokeE2ETests.testShortcutCollapseAndExpandKeepThePageVisibleAndFillingTheCardEveryStep") { try await scenarioShortcutCollapseAndExpandKeepThePageVisibleAndFillingTheCardEveryStep() }
         resetHooks()
         try await scenario("SmoothSidebarSmokeE2ETests.testPressingTheShortcutAgainMidwayLandsAndReverses") { try await scenarioPressingTheShortcutAgainMidwayLandsAndReverses() }
-        resetHooks()
-        try await scenario("SmoothSidebarSmokeE2ETests.testResizingTheWindowMidwayLandsTheChange") { try await scenarioResizingTheWindowMidwayLandsTheChange() }
     }
 
-    /// Smooth collapse with Split View panes, the start page and an Easel, the floating sidebar's slide, and Reduce Motion.
-    /// Merged from: SmoothSidebarSmokeE2ETests.testSplitViewPanesFollowTheCardEveryStep; SmoothSidebarSmokeE2ETests.testStartPageAndEaselFollowTheCard; SmoothSidebarSmokeE2ETests.testFloatingSidebarSlidesWithTheRealAnimation; SmoothSidebarSmokeE2ETests.testReduceMotionChangesAtOnce.
+    /// Smooth collapse with Split View panes, the start page and an Easel, and the floating sidebar's slide. (Reduce Motion:
+    /// `scenarioReduceMotionIsInstantEvenWithTheOverride`.)
+    /// Merged from: SmoothSidebarSmokeE2ETests.testSplitViewPanesFollowTheCardEveryStep; SmoothSidebarSmokeE2ETests.testStartPageAndEaselFollowTheCard; SmoothSidebarSmokeE2ETests.testFloatingSidebarSlidesWithTheRealAnimation.
     func testSmoothCollapseSplitStartPageEaselFloatingSlideAndReduceMotion() async throws {
         resetHooks()
         try await scenario("SmoothSidebarSmokeE2ETests.testSplitViewPanesFollowTheCardEveryStep") { try await scenarioSplitViewPanesFollowTheCardEveryStep() }
@@ -173,8 +169,6 @@ final class SidebarCollapseE2ETests: AereE2ETestCase {
         try await scenario("SmoothSidebarSmokeE2ETests.testStartPageAndEaselFollowTheCard") { try await scenarioStartPageAndEaselFollowTheCard() }
         resetHooks()
         try await scenario("SmoothSidebarSmokeE2ETests.testFloatingSidebarSlidesWithTheRealAnimation") { try await scenarioFloatingSidebarSlidesWithTheRealAnimation() }
-        resetHooks()
-        try await scenario("SmoothSidebarSmokeE2ETests.testReduceMotionChangesAtOnce") { try await scenarioReduceMotionChangesAtOnce() }
     }
 
     /// Cost of one animation step and latency of the first move (M17-METRIC lines). Lessons: #466, #467, #641.

@@ -442,10 +442,14 @@ final class BackupsE2ETests: AereE2ETestCase {
 
         // Back Up Now, as Settings calls it.
         XCTAssertEqual(SystemServices.backupStatusText, "No backups yet")
+        let pane = AereSettingsPaneView(group: .general)
+        let status = try XCTUnwrap(driver.findView(identifier: "aere.settings.backupStatusLabel", under: pane) as? NSTextField)
+        XCTAssertEqual(status.stringValue, "No backups yet")
         SystemServices.backUpNow()
         let done = await driver.waitForCondition(timeout: 10) { BackupCenter.shared.lastBackupDate != nil && !BackupCenter.shared.isRunning }
         XCTAssertTrue(done)
         XCTAssertTrue(SystemServices.backupStatusText.hasPrefix("Last backup: "))
+        XCTAssertEqual(status.stringValue, SystemServices.backupStatusText, "Settings, open all the while, shows it")
         XCTAssertEqual(BackupFiles.listBackups(in: backupsDirectory).count, 1)
 
         // Restore without choosing a row says so and schedules nothing; an outside click closes the card.

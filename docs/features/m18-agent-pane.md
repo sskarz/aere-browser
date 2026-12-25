@@ -24,7 +24,7 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 | Antigravity (replaced Gemini CLI, beta 21) | `agy acp` | its own Google sign-in (`agy login`); no key |
 | Copilot | `copilot --acp --stdio` | its own CLI sign-in |
 
-(Beta 21, owner: "1:1 parity" with the harness in a terminal) Every agent gets the person's whole login environment, read once with the detection from `$SHELL -l -i -c` (falling back to `-l -c`, then to the app's own environment with the login PATH), minus the shell's PWD / OLDPWD / SHLVL / `_`. Before beta 21 it was built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). Only a key Aere delivers (`AgentChatLaunch.deliveredKeyVariable`) may be used for an ACP `authenticate`; a key in the person's own environment is left to the agent. The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
+(Beta 21, owner: "1:1 parity" with the harness in a terminal) Every agent gets the person's whole login environment, read once with the detection from `$SHELL -l -i -c` (falling back to `-l -c`, then to the app's own environment with the login PATH), minus the shell's PWD / OLDPWD / SHLVL / `_`. Before beta 21 it was built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). Only a key Aere delivers (`AgentChatLaunch.deliveredKeyVariable`) may be used for an ACP `authenticate`; a key in the person's own environment is left to the agent. The working folder is the picked project folder, else an empty folder of the chat's own (0700, `AgentChatFolders`), kept until the chat is deleted. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
 
 ### Claude Code's chat adapter (one-press setup, beta 19)
 
@@ -137,7 +137,7 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 - What is typed and not sent stays with the chat it was typed for (2026-12-22, `AgentPaneDrafts`): through the Tabs side and back, the pane's ×, another chat, another Space, and closing and reopening the chat. The new chat box's words and files wait for the window's next one (a project's new thread has its own place), and a project's coordinator has one place whichever chat it is now. ⌘Z never brings one chat's words into another's box (the composer has its own undo stack). Kept in memory only: unsent words go when Aere quits.
 - Streaming: chunks are appended to the last entry and drawn once per frame (`AgentPaneChat.flushDelay` = 1/60 s); only changed rows re-measure. Thoughts and tool calls of a turn fold into one activity line, "Used N tools · thought S s" (`aere.agentPane.activity.<id>`, value `collapsed` / `expanded`); a click shows each tool's title, input and output (`aere.agentPane.activityDetails.<id>`). The plan is a checklist (`aere.agentPane.plan`, value `done/total`).
 - Ending: New Chat (`aere.agentPane.newChat`), the pane's × (`aere.agentPane.close`), closing the window, or Agents off → `client.close()`, `keys.revokeKey(session)`, `closeSession(session)`. An agent that exits on its own writes a notice ("… exit N"), ends its session and leaves the chat `failed`.
-- Status `aere.agentPane.status` (value `off` / `choose` / `starting` / `ready` / `running` / `failed` / `ended`), beside the title.
+- Status: the pane's own accessibility value ("ready", "working · 1:24", "resting"…). *(2026-12-25: no longer written beside the title.)*
 
 ### Context chips
 
@@ -445,7 +445,7 @@ another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode 
 
 Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
 command that shows nothing, a failed start and Try again, one chat more than run at once, a new agent in the picker) and
-`testASlashCommandInAThreadDoesNotReachTheCoordinator`, `testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
+`testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
 `testAThreadFromThePlanSaysSo`, `testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground`,
 `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:
 `docs/playtest/pr-agent-commands/`.
@@ -694,9 +694,9 @@ lists the harness's OWN sessions and reopens one through the harness's own proto
   notice "Couldn't reopen that chat: <agent> can't reopen its earlier chats. This is a new one." Clients that don't
   implement history (test doubles) inherit default `listSessions` / `loadSession` that throw.
 - **The folder**: agents file sessions by folder (Claude Code under `~/.claude/projects/<folder>`), so a session reopens
-  in the folder it ran in (`AgentChatResumeFolder.resolve`). An Aere chat without a project ran in a temporary
-  `aere-agent-chat-<uuid>` that was removed on close: that exact folder (under the temporary directory, UUID name) is
-  made again, empty, 0700, and removed again when the reopened chat closes (`AgentPaneDeferredClient`). Any other
+  in the folder it ran in (`AgentChatResumeFolder.resolve`). An Aere chat without a project ran in
+  an `aere-agent-chat-<uuid>` folder of its own (`AgentChatFolders`; before 2026-12-25 a temporary one, removed on close): when that
+  exact folder is gone it is made again, empty, 0700. Any other
   folder that's gone, or no folder, falls back to the launch's own working folder.
 - **Fallback**: a failed load (unknown session, the agent's error) starts a new session in the same process and adds the
   notice "Couldn't reopen that chat: <the agent's reason>. This is a new one." (rows replayed before the failure stay

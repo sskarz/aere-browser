@@ -170,7 +170,13 @@ extension SpaceColorE2ETests {
 
         // With fades on (as in the app): the old look starts fully painted over the new one and fades out.
         SpaceColorTransition.animatesUnderTests = true
-        // Every frame's alpha is recorded (the fade has only ~6 frames at 30 fps; polling could miss the middle).
+        // Every frame's alpha is recorded (the fade has only ~6 frames at 30 fps; polling could miss the middle). Its clock goes on by
+        // one frame at a time: on a busy Mac the first tick can come when the time is already up.
+        var frames = 0.0
+        transition.now = {
+            defer { frames += 1 }
+            return Date(timeIntervalSinceReferenceDate: frames / SpaceColorTransition.framesPerSecond)
+        }
         var seenAlphas: [CGFloat] = []
         let previousOnFrame = transition.onFrame
         var midColor: NSColor?
@@ -208,7 +214,8 @@ extension SpaceColorE2ETests {
         XCTAssertLessThan(distance(try frameColor(in: window), paper), 0.02, "It ends on the new look")
         print("M15A-METRIC space colour fade: \(transition.frameCount) frames in \(String(format: "%.3f", elapsed)) s")
 
-        // Applying a preset fades; placing a dot on the pad previews without one.
+        // Applying a preset fades (by the real clock again); placing a dot on the pad previews without one.
+        transition.now = { Date() }
         try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
         let card = try picker(in: window)
         let pad = try XCTUnwrap(card.pad)

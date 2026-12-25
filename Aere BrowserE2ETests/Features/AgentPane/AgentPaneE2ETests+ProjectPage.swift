@@ -70,7 +70,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(header.panelButton.isHidden, "the panel has it")
         XCTAssertTrue(header.needsYouPill.isHidden, "nothing needs the person")
         let pane = try XCTUnwrap(controller.agentPaneController.view)
-        XCTAssertTrue(pane.titleLabel.isHidden || pane.titleLabel.stringValue.isEmpty, "the pane's own title row is gone")
+        XCTAssertTrue(pane.nameView.isHidden && pane.headerLogo.isHidden, "the pane's own title row is gone")
 
         // Empty: the 28 pt heading, Cue on a 640 pt composer.
         XCTAssertFalse(pane.projectHero.isHidden)

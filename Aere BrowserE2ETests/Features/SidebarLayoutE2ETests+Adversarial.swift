@@ -122,6 +122,11 @@ extension SidebarLayoutE2ETests {
         XCTAssertTrue(away("blob:https://example.com/1234", "https://example.com/a"), "A blob: page is away")
         XCTAssertFalse(away("about:blank", "https://example.com/a"))
         XCTAssertFalse(away("https://example.com/a", "javascript:void(0)"), "No home to compare with")
+        XCTAssertFalse(away("https://example.com/inbox?a=1", "https://Example.com:443/inbox/?a=1#top"))
+        XCTAssertTrue(away("https://example.com/inbox?a=2", "https://Example.com:443/inbox/?a=1#top"))
+        XCTAssertTrue(away("http://example.com/inbox?a=1", "https://Example.com:443/inbox/?a=1#top"))
+        XCTAssertFalse(away("about:blank", "https://Example.com:443/inbox/?a=1#top"), "Only web pages count")
+        XCTAssertFalse(away("https://example.com", "https://example.com/"))
         XCTAssertFalse(NSApp.isActive)
     }
 
@@ -141,8 +146,17 @@ extension SidebarLayoutE2ETests {
         redirectItem.url = fixtureURL("/redirect-1")
         browser.workspaceDidChange(workspace)
         browser.backToPinnedURL(redirected.id)
-        let landed = await waitUntil(timeout: 10) { redirected.state.url?.path() == "/redirect-final" && !redirected.state.isLoading }
+        let landed = await waitUntil(timeout: 10) {
+            redirected.state.url?.path() == "/redirect-final" && !redirected.state.isLoading && redirected.state.title == "Redirect Final"
+        }
         XCTAssertTrue(landed)
+        // WebKit's back/forward item keeps the URL that was asked for, so a server redirect from home is still home.
+        let initial = await waitUntil { redirected.state.currentItemInitialURL?.path() == "/redirect-1" }
+        XCTAssertTrue(initial, "The back/forward item remembers the requested URL (got \(String(describing: redirected.state.currentItemInitialURL)))")
+        XCTAssertFalse(browser.isAwayFromPinnedURL(redirectItem), "A redirect from home is home")
+        let redirectedRow = try row(redirected.id, in: window)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(redirectedRow.isAwayFromHome)
         redirected.hibernate()
         XCTAssertTrue(redirected.state.isHibernated)
         XCTAssertFalse(browser.isAwayFromPinnedURL(redirectItem), "Hibernated: still home")

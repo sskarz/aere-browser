@@ -201,6 +201,8 @@ nonisolated public struct AgentChatSessionSummary: Sendable, Equatable, Identifi
     public var cwd: String?
     /// Its last activity, when the agent says.
     public var updatedAt: Date?
+    /// The agent has no title for it: `title` is how its first message starts.
+    public var titleIsMessage = false
 
     public init(id: String, title: String, cwd: String?, updatedAt: Date?) {
         self.id = id
@@ -412,6 +414,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var diffs: [AgentChatDiff]
     /// (Chat redesign) Files the call touches (ACP `locations`), at most 20.
     public var paths: [String]
+    /// (Media in chats) Pictures, videos and sounds in the call's result, at most `AgentChatMedia.maxPerCall`.
+    public var media: [AgentChatMedia] = []
     /// (Friendly steps, 2026-12-16) What the step is for in the agent's own words, when its input carries one (the
     /// `description` a shell call gives: "Show working tree status"). One line, at most 200 characters.
     public var summary: String?
@@ -533,6 +537,8 @@ nonisolated public enum AgentChatStopReason: String, Sendable, Equatable {
 /// Everything the pane renders. Chunks arrive in order; a tool call's later updates carry the same `id`.
 nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case messageChunk(String)
+    /// (Media in chats) A picture, video or sound in the answer itself, at this place in its text.
+    case media(AgentChatMedia)
     /// The message its chunks made is complete; later text is another one (Codex says so, other agents don't).
     case messageEnded
     case thoughtChunk(String)
@@ -547,6 +553,8 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case configOptions([AgentChatConfigOption])
     /// (Chat redesign) The agent's slash commands (the whole list).
     case commands([AgentChatCommand])
+    /// The agent named the chat, or named it anew (one clean line, never empty).
+    case title(String)
     /// (Session history) While a session is reopened (`loadSession`), the person's own earlier message text (chunks of
     /// one message come in order; agent text, thoughts and tool calls of the replay come as the usual events).
     case userMessageChunk(String)
@@ -680,9 +688,14 @@ nonisolated public enum AgentChatSessionParsing {
     /// dropped (as `AgentChatText.line`), one line, ≤ 200 characters.
     public static func summary(id: Any?, title: Any?, cwd: Any?, updatedAt: Any?) -> AgentChatSessionSummary? {
         guard let id = id as? String, !id.isEmpty, id.utf16.count <= maxIDCharacters else { return nil }
-        let line = AgentChatText.line((title as? String) ?? "")
         let path = (cwd as? String).flatMap { $0.isEmpty || $0.utf16.count > maxPathCharacters ? nil : $0 }
-        return AgentChatSessionSummary(id: id, title: String(line.prefix(maxTitleCharacters)), cwd: path, updatedAt: date(updatedAt))
+        return AgentChatSessionSummary(id: id, title: Self.title(title) ?? "", cwd: path, updatedAt: date(updatedAt))
+    }
+
+    /// A title as one clean line, or nil (absent, empty, not text).
+    static func title(_ raw: Any?) -> String? {
+        let line = AgentChatText.line((raw as? String) ?? "")
+        return line.isEmpty ? nil : String(line.prefix(maxTitleCharacters))
     }
 
     /// An ISO 8601 text (with or without fractional seconds) or a number of seconds since 1970.
@@ -715,10 +728,14 @@ nonisolated public enum AgentChatSessionParsing {
 
 /// (Session history) The folder a reopened session runs in. The agents keep a session's history by its folder (Claude
 /// Code under `~/.claude/projects/<folder>`), so it is reopened in the folder it ran in. An Aere chat without a project
-/// ran in a temporary `aere-agent-chat-<uuid>` folder that was removed when it closed: that one is made again (0700,
+/// ran in an `aere-agent-chat-<uuid>` folder of its own, removed when it closed with nothing in it: that one is made again (0700,
 /// empty). Any other folder that is gone (or no folder) → `fallback`, the launch's own working folder.
 nonisolated public enum AgentChatResumeFolder {
     public static let aereChatPrefix = "aere-agent-chat-"
+    /// Where they are, in the home folder (Aere and its Dev build). Before 2026-12-25 they were in the temporary directory.
+    public static let roots = [".aere/chats", ".aere-dev/chats"]
+    /// (Tests) Another place for them.
+    public nonisolated(unsafe) static var testRoot: URL?
 
     public static func resolve(_ cwd: String?, fallback: URL?) -> URL? {
         guard let cwd, !cwd.isEmpty, cwd.hasPrefix("/") else { return fallback }
@@ -729,7 +746,7 @@ nonisolated public enum AgentChatResumeFolder {
         }
         guard isAereChatFolder(url) else { return fallback }
         do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false,
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             return url
         } catch {
@@ -737,14 +754,16 @@ nonisolated public enum AgentChatResumeFolder {
         }
     }
 
-    /// `<temporary directory>/aere-agent-chat-<uuid>` (the temporary directory compared with symlinks resolved:
+    /// `aere-agent-chat-<uuid>` in one of `roots` or the temporary directory (compared with symlinks resolved:
     /// `/var/…` and `/private/var/…` are the same folder).
     public static func isAereChatFolder(_ url: URL) -> Bool {
         let name = url.lastPathComponent
         guard name.hasPrefix(aereChatPrefix), UUID(uuidString: String(name.dropFirst(aereChatPrefix.count))) != nil else { return false }
         let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
-        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
-        return parent == temporary
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let places = [FileManager.default.temporaryDirectory] + roots.map { home.appendingPathComponent($0, isDirectory: true) }
+            + [testRoot].compactMap { $0 }
+        return places.contains { $0.resolvingSymlinksInPath().standardizedFileURL.path == parent }
     }
 }
 

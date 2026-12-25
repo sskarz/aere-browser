@@ -158,6 +158,38 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(try Data(contentsOf: database), junk)
     }
 
+    /// (Sync) What is open on the person's other devices is in no backup, and goes from what a restore set aside.
+    func testWhatIsOpenOnOtherDevicesIsNotKept() async throws {
+        _ = try await makeBackup(at: day(-1))
+        let store = try XCTUnwrap(store)
+        func record(_ name: String, _ field: String, _ value: String) -> SyncRecord {
+            var payload = SyncPayload()
+            payload.set(field, value, SyncStamp(ms: 1, mac: "A"))
+            return SyncRecord(name: name, localID: "A", payload: payload)
+        }
+        store.saveSync([record(SyncKind.mac.recordName("A"), SyncTabFields.tabs[0], "https://wombat.test/"), record(SyncKind.space.recordName("B"), "name", "Garden")])
+        func holds(_ word: String, _ folder: URL) throws -> Bool {
+            try Data(contentsOf: folder.appendingPathComponent(BackupFiles.databaseName)).range(of: Data(word.utf8)) != nil
+        }
+        let backup = try await makeBackup(at: now)
+        XCTAssertFalse(try holds("wombat", backup.url))
+        XCTAssertTrue(try holds("Garden", backup.url))
+        XCTAssertNoThrow(try BackupFiles.verify(backup.url))
+        let kept = await store.syncRecords()
+        XCTAssertEqual(kept.count, 2, "only the copy forgets them")
+
+        // As a restore sets it aside: the file Aere worked with.
+        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        let live = try SQLiteConnection(url: storage.appendingPathComponent("live.sqlite"))
+        try live.execute("VACUUM INTO '\(replaced.appendingPathComponent(BackupFiles.databaseName).path)'")
+        live.close()
+        XCTAssertTrue(try holds("wombat", replaced))
+        XCTAssertTrue(clear(.site("nowhere.test")))
+        XCTAssertFalse(try holds("wombat", replaced))
+        XCTAssertTrue(try holds("Garden", replaced))
+    }
+
     /// The next backup must not get the words of cleared pages from the search index.
     func testABackupMadeAfterClearingHasNoneOfItsWords() async throws {
         _ = try await makeBackup(at: day(-1))
@@ -177,6 +209,30 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(try pages(in: replaced), [])
         let date = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: replaced.path)[.modificationDate] as? Date)
         XCTAssertEqual(date.timeIntervalSince(day(-2)), 0, accuracy: 1)
+    }
+
+    /// Its name says a time in the zone the Mac was in: hours ahead of now after a flight.
+    func testWhatARestoreSetAsideInAnotherTimeZoneLosesItToo() async throws {
+        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(0.6)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        _ = try await makeDatabase(at: replaced.appendingPathComponent(BackupFiles.databaseName))
+        try FileManager.default.setAttributes([.modificationDate: day(-0.01)], ofItemAtPath: replaced.path)
+        XCTAssertTrue(clear(.since(nil)))
+        XCTAssertEqual(try pages(in: replaced), [])
+    }
+
+    /// Aere quit in the middle of a backup: its folder holds the database, and nothing lists it.
+    func testABackupThatNeverGotDoneGoesAndOneBeingWrittenStays() throws {
+        let old = root.appendingPathComponent(BackupFiles.timestampName(day(-1)) + ".partial", isDirectory: true)
+        let new = root.appendingPathComponent(BackupFiles.timestampName(now) + ".partial", isDirectory: true)
+        for (folder, date) in [(old, day(-1)), (new, day(0.001))] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // (Written to after the clearing: what counts is when it began.)
+            try FileManager.default.setAttributes([.creationDate: date, .modificationDate: day(0.002)], ofItemAtPath: folder.path)
+        }
+        XCTAssertTrue(clear(.since(nil)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: new.path))
     }
 
     /// A new checksum must not make a damaged backup look sound.

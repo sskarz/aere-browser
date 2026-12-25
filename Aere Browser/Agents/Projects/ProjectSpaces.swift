@@ -428,7 +428,7 @@ enum ProjectSpaces {
     /// An open chat as the lists show it.
     static func chatRow(of chat: AgentPaneChat, isSelected: Bool = false) -> ProjectSectionModel.ChatRow {
         .init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat), at: chat.lastUsedAt,
-              needsYou: status(of: chat).kind == .needsYou, isSelected: isSelected)
+              needsYou: status(of: chat).kind == .needsYou, isSelected: isSelected, isNaming: chat.isNaming)
     }
 
     /// What one window's sidebar shows: the Tabs | Agents switch (every Space), and on the Agents side the profile's
@@ -445,10 +445,12 @@ enum ProjectSpaces {
         model.side = ProjectSides.side(of: space.id)
         model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
-        // (2026-12-17) The slide's preview of another Space that opens on its project's page: what that page shows, not
+        // (2026-12-17) The slide's preview of another Space that opens on its Agents side: what that page shows, not
         // this Space's chat, thread or selection.
-        let previewsPage = space.id != browser.currentSpaceID && browser.showsProjectPage(space)
-        let shownChat = previewsPage || showsRemote ? nil : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        let previewsPage = space.id != browser.currentSpaceID && browser.showsAgentsPage(space)
+        let previewedChat = previewsPage && open == nil && browser.remote.space != space.id && browser.hasAgentPaneController
+            ? browser.agentPaneController.deskChat(in: space) : nil
+        let shownChat = previewsPage || showsRemote ? previewedChat : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         let panelThread = previewsPage ? nil : browser.projectPageThread
         let selected = previewsPage ? nil : browser.isShowingAgentChat ? nil : browser.selectedItemID  // a page shows no tab
         var waiting = 0
@@ -777,6 +779,8 @@ struct ProjectSectionModel: Equatable {
         var at: Date
         var needsYou: Bool
         var isSelected: Bool
+        /// (2026-12-25) Its name is on its way: a small pen stands for it.
+        var isNaming = false
 
         /// (Managing things) The same for the same chat while it is open and once it is a saved one.
         @MainActor var key: String {

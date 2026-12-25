@@ -155,7 +155,7 @@ extension AgentPaneView {
 
     /// The parts that come, go and move over each other's room.
     private var parts: [NSView] {
-        [projectHero, folderLineLabel, changeInContextButton, empty, recentList, plan, queueView, composerCard] + [permissionCard].compactMap { $0 }
+        [projectHero, folderLineLabel, changeInContextButton, empty, recentList, plan, queueView, folderLine, composerCard] + [permissionCard].compactMap { $0 }
     }
 
     private var whatShows: Laid {
@@ -178,7 +178,7 @@ extension AgentPaneView {
         guard keepsItsSize, laid.chat == transcript.shownChat, InkSettle(in: self) != nil else { return [] }
         // The new chat's heading and Recent go with the first message; the plan and the queue when they are done.
         let going: [NSView] = laid.frames[ObjectIdentifier(composerCard)] == nil || !(mode == .chat && !showsEmpty) ? []
-            : [projectHero, empty, recentList].filter { !$0.isHidden }
+            : [projectHero, empty, recentList, folderLine].filter { !$0.isHidden }
         return going.compactMap { part in picture(of: part).map { (part, $0) } }
     }
 
@@ -208,7 +208,11 @@ extension AgentPaneView {
         let far = abs((before.frames[box]?.maxY ?? 0) - (now.frames[box]?.maxY ?? 0)) > 80 && before.frames[box] != nil && now.frames[box] != nil
         guard let run = InkSettle(in: self, feel: far ? .far : .quiet) else { return }
         edgeFeel = far ? .far : .quiet
-        if before.isNew, !transcript.isHidden { run.fadeIn(transcript) }
+        if before.isNew, !transcript.isHidden {
+            run.fadeIn(transcript)
+            // The chat has a name now (or a pen writing one).
+            if hasName { for view in [headerLogo, nameView, headerRule] as [NSView] where !view.isHidden { run.fadeIn(view) } }
+        }
         for part in parts {
             guard let frame = now.frames[ObjectIdentifier(part)] else { continue }
             if let old = before.frames[ObjectIdentifier(part)] {

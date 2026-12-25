@@ -22,25 +22,21 @@ final class SidebarLayoutE2ETests: AereE2ETestCase {
 
 
     /// Pinned tab home URL: the "/" marker, Back to Pinned URL, Set Pinned URL, redirects, non-web pages, History API, pending loads, hibernation, folders, favorites, Split View and drags. Lessons: #166, #197, #459.
-    /// Merged from: SidebarLayoutSmokeE2ETests.testPinnedTabShowsSlashWhenAwayAndGoesHomeInTheSameTab; SidebarLayoutSmokeE2ETests.testRedirectFromThePinnedURLIsStillHome; AdversarialSidebarLayoutE2ETests.testPinnedHomeOnNonWebPagesHistoryAPIAndPendingLoads; AdversarialSidebarLayoutE2ETests.testPinnedHomeAcrossHibernationFoldersFavoritesSplitAndDrags.
+    /// Merged from: SidebarLayoutSmokeE2ETests.testPinnedTabShowsSlashWhenAwayAndGoesHomeInTheSameTab; AdversarialSidebarLayoutE2ETests.testPinnedHomeOnNonWebPagesHistoryAPIAndPendingLoads; AdversarialSidebarLayoutE2ETests.testPinnedHomeAcrossHibernationFoldersFavoritesSplitAndDrags.
     func testPinnedHomeMarkerRedirectsNonWebPagesAndHibernation() async throws {
         resetHooks()
         try await scenario("SidebarLayoutSmokeE2ETests.testPinnedTabShowsSlashWhenAwayAndGoesHomeInTheSameTab (#166)") { try await scenarioPinnedTabShowsSlashWhenAwayAndGoesHomeInTheSameTab() }
-        resetHooks()
-        try await scenario("SidebarLayoutSmokeE2ETests.testRedirectFromThePinnedURLIsStillHome") { try await scenarioRedirectFromThePinnedURLIsStillHome() }
         resetHooks()
         try await scenario("AdversarialSidebarLayoutE2ETests.testPinnedHomeOnNonWebPagesHistoryAPIAndPendingLoads") { try await scenarioPinnedHomeOnNonWebPagesHistoryAPIAndPendingLoads() }
         resetHooks()
         try await scenario("AdversarialSidebarLayoutE2ETests.testPinnedHomeAcrossHibernationFoldersFavoritesSplitAndDrags") { try await scenarioPinnedHomeAcrossHibernationFoldersFavoritesSplitAndDrags() }
     }
 
-    /// The collapsed (Arc-style) sidebar: card fills the window, edge reveal and hold rules, old compact mode migration, Reduce Motion, outer-edge window drag and double click.
-    /// Merged from: SidebarLayoutSmokeE2ETests.testCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode; SidebarLayoutSmokeE2ETests.testCollapsedSidebarUnderReduceMotionDoesNotSlide; SidebarResizeCollapseSmokeE2ETests.testCollapsedSidebarFillsTheWindowAndFloatsBackAtTheEdge; SidebarResizeCollapseSmokeE2ETests.testTheOuterEdgeDragsTheWindowAndDoubleClickFollowsTheSystemSetting.
+    /// The collapsed (Arc-style) sidebar: card fills the window, edge reveal and hold rules, old compact mode migration, outer-edge window drag and double click.
+    /// Merged from: SidebarLayoutSmokeE2ETests.testCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode; SidebarResizeCollapseSmokeE2ETests.testCollapsedSidebarFillsTheWindowAndFloatsBackAtTheEdge; SidebarResizeCollapseSmokeE2ETests.testTheOuterEdgeDragsTheWindowAndDoubleClickFollowsTheSystemSetting.
     func testCollapsedSidebarFillsTheWindowRevealsAtTheEdgeAndDragsTheWindow() async throws {
         resetHooks()
         try await scenario("SidebarLayoutSmokeE2ETests.testCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode") { try await scenarioCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode() }
-        resetHooks()
-        try await scenario("SidebarLayoutSmokeE2ETests.testCollapsedSidebarUnderReduceMotionDoesNotSlide") { try await scenarioCollapsedSidebarUnderReduceMotionDoesNotSlide() }
         resetHooks()
         try await scenario("SidebarResizeCollapseSmokeE2ETests.testCollapsedSidebarFillsTheWindowAndFloatsBackAtTheEdge") { try await scenarioCollapsedSidebarFillsTheWindowAndFloatsBackAtTheEdge() }
         resetHooks()

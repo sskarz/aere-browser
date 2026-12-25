@@ -142,7 +142,7 @@ extension AgentPaneE2ETests {
         let coordinatorInstructions = ((coordinatorHello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
         // (2026-12-17, role probe) The role comes first: Codex shows only the start of a server's instructions.
         XCTAssertTrue(coordinatorInstructions.hasPrefix(ProjectMCPTools.coordinatorRole), coordinatorInstructions)
-        XCTAssertTrue(coordinatorInstructions.hasSuffix(AgentMCPServer.instructions), "the browser part follows the role")
+        XCTAssertTrue(coordinatorInstructions.hasSuffix(AgentMCPServer.instructions + "\n\n" + AgentMCPServer.chatShows), "the browser part and what a chat shows follow the role")
         XCTAssertTrue(coordinatorInstructions.contains("one per independent part"))
         let names = await projectToolNames(mcp)
         let startTool = await projectRequest(mcp, "tools/list")
@@ -481,15 +481,16 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(driver.findView(identifier: "aere.threads.tab.context", in: window))
         XCTAssertTrue(panel.threadsTab.isSelected)
 
-        // The ink ring plays once for the question, and stays.
-        XCTAssertEqual(panel.animatedRings, 1)
+        // The ink ring plays once for the question, and stays. A ring counts when the table makes its row's view, which it
+        // may put off on a busy Mac: `rows` has it made, so ask for the row before reading a count (here and below).
         let needing = try XCTUnwrap(panel.rows.first { $0.row.group == .needsYou })
+        XCTAssertEqual(panel.animatedRings, 1, "still \(panel.stillRings), question \(needing.row.question ?? "none"), panel \(panel.frame), hidden \(panel.isHiddenOrHasHiddenAncestor)")
         XCTAssertTrue(needing.ringShown)
         controller.refreshProjectDesk()
         ProjectSpaces.changed()
         controller.refreshProjectDesk()
-        XCTAssertEqual(panel.animatedRings, 1, "once")
         XCTAssertTrue(panel.rows.first { $0.row.group == .needsYou }?.ringShown ?? false, "it stays")
+        XCTAssertEqual(panel.animatedRings, 1, "once")
         await paneSnapshot(window, "threads-panel-light")
         await paneSnapshot(window, "threads-panel-dark")
 
@@ -509,6 +510,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(asking.send("[ask] and the cache", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { asking.pendingPermission != nil }
         controller.refreshProjectDesk()
+        XCTAssertTrue(panel.rows.first { $0.row.group == .needsYou }?.ringShown ?? false, "the new question's ring is there")
         XCTAssertEqual(panel.stillRings, 1)
         XCTAssertEqual(panel.animatedRings, 1)
         asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "reject")

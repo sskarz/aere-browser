@@ -451,10 +451,11 @@ final class AgentPaneAgentRow: AgentPaneRowView {
         set { markdown.onOpenLink = newValue }
     }
 
-    init(entry: AgentPaneEntry, linkContext: AgentPaneLinkContext? = nil, style: AgentPaneStyle = .side) {
+    init(entry: AgentPaneEntry, linkContext: AgentPaneLinkContext? = nil, mediaDesk: AgentPaneMediaDesk? = nil, style: AgentPaneStyle = .side) {
         super.init(entry: entry)
         self.style = style
         markdown.style = style
+        markdown.mediaDesk = mediaDesk
         addSubview(markdown)
         // (2026-12-16) Set before the first drawing (the answer is styled once). A thread's or PR's link drawn again
         // (its state changed) can change the answer's height.
@@ -730,6 +731,8 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     private let body = AgentPaneTextBlockView()
     /// (Plan card) The plan the step asked to approve, drawn like an answer above the rest.
     private var planView: AgentPaneMarkdownView?
+    /// (Media in chats) The pictures, videos and sounds of its result, above the rest.
+    private(set) var mediaView: AgentPaneMediaView?
     private(set) var isExpanded = false
     var onHeightChange: (() -> Void)?
     /// The person opened (true) or folded (false) this step.
@@ -763,7 +766,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     }
 
     private var hasDetails: Bool {
-        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty || literal != nil || call.plan != nil
+        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty || literal != nil || call.plan != nil || !call.media.isEmpty
     }
 
     /// The call as the agent sent it, when the sentence doesn't already say it (shown first in the details; worked
@@ -815,6 +818,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
 
     private func showDetails() {
         body.show(details())
+        showMedia()
         guard let plan = call.plan else {
             planView?.removeFromSuperview()
             planView = nil
@@ -830,6 +834,22 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         view.style = style
         view.show(AgentPaneChat.displayText(plan))
         view.isHidden = !isExpanded
+    }
+
+    private func showMedia() {
+        let items = AgentPaneMediaDesk.items(of: call)
+        guard !items.isEmpty || mediaView != nil else { return }
+        let view = mediaView ?? AgentPaneMediaView(frame: .zero)
+        if mediaView == nil {
+            mediaView = view
+            view.onOpenLink = { [weak self] url in
+                (self?.enclosingScrollView as? AgentPaneTranscriptView)?.onOpenLink?(url)
+            }
+            view.onHeightChange = { [weak self] in self?.needsLayout = true }
+            addSubview(view)
+        }
+        view.isHidden = !isExpanded
+        view.show(items)
     }
 
     /// Input, output and file changes as mono text (a diff's lines in red / green).
@@ -884,6 +904,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         isExpanded = open
         body.isHidden = !isExpanded
         planView?.isHidden = !isExpanded
+        mediaView?.isHidden = !isExpanded
         if isExpanded { showDetails() }
         header.setAccessibilityValue(isExpanded ? "expanded" : call.status.rawValue)
         needsLayout = true
@@ -891,8 +912,14 @@ final class AgentPaneToolStepView: FlippedDrawnView {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         var h = Self.headerHeight
-        if isExpanded { h += 4 + planHeight(width - 22) + body.height(forWidth: width - 22) + 10 }
+        if isExpanded { h += 4 + mediaHeight(width - 22) + planHeight(width - 22) + body.height(forWidth: width - 22) + 10 }
         return h
+    }
+
+    /// The pictures and the space under them.
+    private func mediaHeight(_ width: CGFloat) -> CGFloat {
+        guard let height = mediaView?.height(forWidth: width), height > 0 else { return 0 }
+        return height + 8
     }
 
     /// The plan and the space under it.
@@ -906,7 +933,8 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.frame = NSRect(x: 0, y: 2, width: bounds.width - spin, height: 18)
         spinner.frame = NSRect(x: bounds.width - 14, y: 5, width: 12, height: 12)
         if isExpanded {
-            let width = bounds.width - 22, top = Self.headerHeight + 6, plan = planHeight(width)
+            let width = bounds.width - 22, media = mediaHeight(width), top = Self.headerHeight + 6 + media, plan = planHeight(width)
+            mediaView?.frame = NSRect(x: 10, y: Self.headerHeight + 6, width: width, height: max(0, media - 8))
             planView?.frame = NSRect(x: 10, y: top, width: width, height: planView?.height(forWidth: width) ?? 0)
             body.frame = NSRect(x: 10, y: top + plan, width: width, height: body.height(forWidth: width))
         }
@@ -970,7 +998,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     let details = FlippedView()
     private let thought = AgentPaneTextBlockView()
     private let moreLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
-    private var steps: [AgentPaneToolStepView] = []
+    private(set) var steps: [AgentPaneToolStepView] = []
     /// nil until the person clicks: then their choice wins over "open while running". Kept in `memory` too, so a
     /// remade row stays as the person left it.
     private var localExpanded: Bool?
@@ -1257,6 +1285,7 @@ final class AgentPaneWorkingView: FlippedView {
         wantsLayer = true
         layer?.addSublayer(mark)
         layOutMark()  // (laid out before the first layout pass, so it can start as soon as it's shown)
+        label.lineBreakMode = .byTruncatingTail
         [label, elapsed].forEach(addSubview)
         ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
         setAccessibilityElement(true)
@@ -1353,10 +1382,10 @@ final class AgentPaneWorkingView: FlippedView {
         let room = bounds.width - label.frame.maxX - 4
         elapsed.stringValue = fullDetail
         if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
-        // (Play-test) Never half of them ("14" for "14 s"): the header has the clock too.
-        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = "" }
-        let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
-        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
+        // (Play-test) Never half of them ("14" for "14 s"): the phrase is cut then. Nothing else says how long it has been.
+        let detailWidth = elapsed.stringValue.isEmpty ? 0 : ceil(elapsed.attributedStringValue.size().width) + 6
+        label.frame.size.width = min(labelWidth, max(40, bounds.width - label.frame.minX - detailWidth - 8))
+        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: detailWidth, height: 14)
         updateAnimations()
     }
 
@@ -1416,6 +1445,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         guard updatingRows else { return }
         for case let agent as AgentPaneAgentRow in rows { agent.markdown.linkContext = context }
     }
+    /// (Media in chats) Where the shown chat's pictures come from; nil: another Mac's chat. Set with `setLinkContext`.
+    var mediaDesk: AgentPaneMediaDesk?
     /// (PR 4) A button of one of Aere's cards (the controller acts on it).
     var onCardAction: ((AgentPaneCard, String) -> Void)?
     /// (PR agent commands) Try again under "Your message wasn't sent" (nil: the link doesn't show).
@@ -1665,7 +1696,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             row = note
         case _ where hides(entry): row = AgentPaneRelayRow(entry: entry)
         case .user: row = AgentPaneUserRow(entry: entry)
-        case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext, style: style)
+        case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext, mediaDesk: mediaDesk, style: style)
         case .activity: row = AgentPaneActivityRow(entry: entry)
         case .notice:
             let notice = AgentPaneNoticeRow(entry: entry)
@@ -1704,6 +1735,19 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         document.addSubview(row, positioned: .below, relativeTo: working)
         return row
+    }
+
+    /// (Media in chats) A row got another height while nobody touched it, at `y` in the document: the end stays in view, or else
+    /// what the person reads.
+    func remeasure(_ index: Int, from y: CGFloat) {
+        let follow = isAtBottom, top = contentView.bounds.minY, before = heights[index]
+        heights[index] = rows[index].height(forWidth: rowWidth)
+        rows[index].needsLayout = true
+        place()
+        if follow { return scrollToBottom() }
+        guard y < top else { return }
+        contentView.scroll(to: NSPoint(x: 0, y: min(max(0, top + heights[index] - before), max(0, document.frame.height - contentSize.height))))
+        reflectScrolledClipView(contentView)
     }
 
     private var rowX: CGFloat { column.map { max(0, $0.x) } ?? Self.inset }

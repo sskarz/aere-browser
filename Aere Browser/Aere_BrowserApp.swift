@@ -659,11 +659,13 @@ final class AereAppController {
         RemoteDirectCenter.shared.closeAll()
         KeepWorking.shared.takeQuestionsBack()
         endAgentsForTermination()
+        AgentChatRemoval.removeFoldersAtQuit()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
         // ended (nothing writes in their copies any more), and waited for (their files go on background queues).
         ProjectDeletion.finishAll()
         ProjectChatStore.flushNow()
         ProjectInbox.flushNow()
+        AgentPaneMediaDesk.removeDeletedAtQuit()
         engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
         for controller in browserControllers { controller.flushNoteEdits() }
@@ -1680,6 +1682,7 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         }
         #if AERE_DEV
         StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }
+        VideoStatsLog.start { controller.engine.openTabs }
         #endif
         controller.enforceNonIntrusiveWindowState()
     }

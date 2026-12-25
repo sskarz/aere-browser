@@ -26,7 +26,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 **Three kinds of folders, as on the Mac:** in Pinned, which syncs; in Today, which holds tabs that are open and goes with its last one (made by hand, or by Sort Tabs);
 and a feed folder, which fills itself with what a site or a repository has new.
 
-Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), the tabs that are open on the Mac (the Mac doesn't sync them), making or changing a Space, dragging tabs into another order,
+Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
 "Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
@@ -38,6 +38,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **Something lost on the phone is never a deletion on a Mac.** The sidebar and sync's records are written together, in one transaction
   (`PhoneStore.keep`). If either can't be read, both are forgotten on the disk too, and the phone joins again.
 - **Today, History and sign-ins stay on the phone.** What a Mac deletes while it is open here goes on in Today.
+- **What is open on the Macs is a list under Today** (`PhoneOpenTabs`, `DeviceLists`), and what is open here is one there. A press opens the page here; no list
+  opens or closes a tab anywhere. Search offers up to two of them. Settings ▸ Sync ▸ Open Tabs turns it off for this phone. The rules are [sync's](sync-design.md#open-tabs-2026-12-25).
 - **The same rules as the Mac, not similar ones.** What counts as an address, which row is first, what may go to a search engine, how two
   changes of one tab meet: the Mac's own files, by link.
 - **Each profile has its own website data** (`WKWebsiteDataStore(forIdentifier:)`), and search offers only the tabs and History of the profile
