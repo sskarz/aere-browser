@@ -239,6 +239,23 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.draft(project: project, chat: chat), "Third\n\nMeanwhile")
     }
 
+    /// After two minutes, also where the next try to connect is most of a minute away then.
+    @MainActor func testAMessageIsGivenUpOnTimeBetweenTwoTries() async {
+        let mac = FakeMac(), link = known(mac), second = 0.02
+        mac[\.reachable] = false
+        link.wake()
+        await wait("the third try is over") { mac.connections == 3 && link.trouble != nil }
+        try? await Task.sleep(for: .seconds(2 * second))
+        let start = Date()
+        link.send("Fix the login test", project: project, chat: chat)
+        XCTAssertNil(link.outgoing.first?.problem)
+        await wait("given up") { link.outgoing.first?.problem != nil }
+        let took = Date().timeIntervalSince(start) / second
+        XCTAssertGreaterThan(took, 115)
+        XCTAssertLessThan(took, 150, "it waited for the next try")
+        link.sleep()
+    }
+
     /// iOS ends the app when it likes: what was written, and what didn't arrive, is there the next time. Also after setting the Mac up again.
     @MainActor func testWhatWasWrittenIsKept() async throws {
         let mac = FakeMac(), keys = InMemoryPhoneKeys(), file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json"), lead = UUID()
