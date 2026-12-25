@@ -439,11 +439,15 @@ extension LiveFoldersE2ETests {
                 card.urlBox.field.stringValue = "ftp://example.com/feed"
                 XCTAssertTrue(driver.pressElement(identifier: "aere.liveFolderCreateButton", in: window))
                 XCTAssertTrue(card.errorLabel.stringValue.contains("web address"), card.errorLabel.stringValue)
-                card.layoutSubtreeIfNeeded()
+                window.contentView?.layoutSubtreeIfNeeded()
                 XCTAssertTrue(card.errorLabel.frame.maxY <= card.createButton.frame.minY, "The error sits above the button")
+                XCTAssertTrue(card.createButton.frame.maxY <= card.bounds.height, "The card grew with the error")
                 XCTAssertTrue(try workspace.liveFolders.folders.isEmpty)
                 saveSnapshot(of: card, "m14-live-folder-card-\(style.lowercased())")
-                browser.dismissOverlay()
+                XCTAssertTrue(card.cancelButton.frame.minX >= 0 && card.cancelButton.frame.maxX < card.createButton.frame.minX)
+                XCTAssertTrue(driver.pressElement(identifier: "aere.liveFolderCancelButton", in: window))
+                let gone = await waitUntil { self.driver.findView(identifier: "aere.liveFolderCard", in: window) == nil }
+                XCTAssertTrue(gone)
             }
         }
 
