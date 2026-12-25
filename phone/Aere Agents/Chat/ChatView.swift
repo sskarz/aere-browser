@@ -272,7 +272,7 @@ private struct WriteBox: View {
                 }
             }
             .setupCard(asks, link: link, chat: chat)
-            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, setup: asks).transition(.leavesAtOnce) }
+            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()

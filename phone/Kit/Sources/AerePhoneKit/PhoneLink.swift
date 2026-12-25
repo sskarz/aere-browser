@@ -158,6 +158,8 @@ public final class PhoneLink: Identifiable {
     public var takesPicks: Bool { mac.options != nil }
     /// Of the chats on screen.
     private var chatOptions: [UUID: [RemoteOption]] = [:]
+    /// How full they are.
+    private var fullness: [UUID: Double] = [:]
     /// Picked here, and that Mac hasn't said yet that it is so.
     private var picking: [UUID: [String: (value: String, press: Int)]] = [:]
     private var pickProblems: [UUID: String] = [:]
@@ -445,6 +447,7 @@ public final class PhoneLink: Identifiable {
         case .welcome(let host, let hostName, _):
             attempt = 0
             chatOptions = [:]
+            fullness = [:]
             mac.name = hostName
             state = .on
             if meeting != nil { meet(host) } else if !isAdded { register() }
@@ -518,6 +521,7 @@ public final class PhoneLink: Identifiable {
         guard isFresh else { return }
         isFresh = false
         comingOptions = []
+        comingUsage = []
         mac.seen = Date()
         onKeep?()
     }
@@ -656,6 +660,9 @@ public final class PhoneLink: Identifiable {
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
+            mac.usage = new.saysUsage == true ? mac.usage ?? [:] : nil
+            // The page was opened before that Mac said that it can.
+            if usagePages > 0, !isFresh { askForUsage() }
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
                 mac.kind = RemoteMachineKind(said: about.kind).rawValue
@@ -691,6 +698,13 @@ public final class PhoneLink: Identifiable {
                 mac.options?[new.agent] = new.options
                 onKeep?()
             }
+        case .usage(let new):
+            if let chat = new.chat { if watching[chat] != nil { fullness[chat] = new.full } } else {
+                if new.isComing == true { comingUsage.insert(new.agent) } else { comingUsage.remove(new.agent) }
+                // While it asks it may know less than was known here.
+                if new.isComing != true || !new.limits.isEmpty || new.needsSignIn == true { mac.usage?[new.agent] = new }
+                onKeep?()
+            }
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.resume(returning: one)
         case .mediaChanged(let chat): media.changed(chat)
@@ -720,6 +734,7 @@ public final class PhoneLink: Identifiable {
         fetching.remove(chat)
         chats[chat] = nil
         chatOptions[chat] = nil
+        fullness[chat] = nil
         pickProblems[chat] = nil
         gone.remove(chat)
         media.leaves(chat)
@@ -739,6 +754,31 @@ public final class PhoneLink: Identifiable {
 
     /// The person looked at what it did last.
     public func saySeen(_ chat: UUID) { if chats[chat]?.state.isUnseen == true { ask(.seen(chat: chat)) } }
+
+    // MARK: Usage
+
+    /// That Mac says what its agents say about their usage.
+    public var saysUsage: Bool { mac.usage != nil }
+    /// How full a chat on screen is, 0 to 1. Nil: its agent hasn't said.
+    public func fullness(of chat: UUID) -> Double? { fullness[chat] }
+    /// What that agent said last about its plan. Nil: nothing yet.
+    public func usage(of agent: String) -> RemoteUsage? { mac.usage?[agent] }
+    /// It is being asked now.
+    public func looksForUsage(of agent: String) -> Bool { isFresh && (comingUsage.contains(agent) || (usagePages > 0 && mac.usage?[agent] == nil)) }
+    private var comingUsage: Set<String> = []
+    /// Those on screen that show it.
+    private var usagePages = 0
+
+    /// The person looks at it: that Mac asks the agents nobody used there for a while. Until the task is cancelled.
+    public func followUsage() async {
+        usagePages += 1
+        defer { usagePages -= 1 }
+        while !Task.isCancelled {
+            askForUsage()
+            try? await Task.sleep(for: .seconds(300 * world.second))
+        }
+    }
+    private func askForUsage() { if saysUsage { ask(.usage) } }
 
     // MARK: What can be picked
 

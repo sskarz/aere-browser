@@ -20,16 +20,19 @@ enum Page: Hashable {
     case threads(mac: UUID, UUID)
     /// `project`: `RemoteWire.noProject` for a chat outside projects.
     case chat(mac: UUID, project: UUID, UUID)
+    /// Of every agent, beginning with that Mac's.
+    case usage(mac: UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .chat(let mac, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .chat(let mac, _, _), .usage(let mac): mac
         }
     }
 
     var project: UUID {
         switch self {
         case .project(_, let project), .threads(_, let project), .chat(_, let project, _): project
+        case .usage: RemoteWire.noProject
         }
     }
 
@@ -422,6 +425,7 @@ final class AppModel {
         case "chat": if let chat = link.plainChats?.first { show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "ask", "question": if let need = shown.needs.first(where: { ($0.projectID == project.id) == (name == "ask") }) { tab = .needs; open(need) }
         case "write": write()
+        case "usage": show([.usage(mac: link.id)])
         case "setUp": sheet = .setUp
         case "macs": sheet = .macs
         default: break

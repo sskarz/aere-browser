@@ -98,4 +98,22 @@ final class PhoneDemoTests: XCTestCase {
         await wait("taken") { !link.hasPresses }
         XCTAssertEqual(link.options(in: new)?.last?.value, "high")
     }
+
+    @MainActor func testItsAgentsSayTheirUsage() async {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        macs.wake()
+        await wait("Claude Code") { link.usage(of: "claude") != nil }
+        let page = Task { await link.followUsage() }
+        await wait("Codex") { link.usage(of: "codex") != nil }
+        page.cancel()
+        XCTAssertEqual(link.usage(of: "claude")?.tone(), .calm)
+        XCTAssertEqual(link.usage(of: "codex")?.tone(), .low)
+        guard let chat = link.plainChats?.first?.id else { return XCTFail("no chat") }
+        link.watch(chat)
+        await wait("the chat") { link.fullness(of: chat) != nil }
+    }
 }

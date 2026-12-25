@@ -89,20 +89,26 @@ enum RemoteHostOptions {
     private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
         let times = tries[choice.kind]?.times ?? 0
         tries[choice.kind] = (times < 3 ? times + 1 : 1, Date())
-        // In no window's list: nobody here sees it.
-        let chat = AgentPaneChat(choice: choice, model: choice.models.first)
-        chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
-        chat.profileID = profile
-        chat.isOnlyRead = true
-        Task { await chat.start() }
-        var end = Date().addingTimeInterval(60)
-        while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        let chat = await startUnseen(choice, profile: profile)
         // The list comes right behind, if it has one, and the modes may come after the models.
-        end = Date().addingTimeInterval(5)
+        let end = Date().addingTimeInterval(5)
         func isWhole() -> Bool { chat.configOptions.contains(where: \.isModel) && AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
         while chat.phase == .ready, !isWhole(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
         chat.close()
+    }
+
+    /// In no window's list: nobody here sees it. It is ready when this returns, or won't be.
+    static func startUnseen(_ choice: AgentPaneAgentChoice, profile: UUID) async -> AgentPaneChat {
+        let chat = AgentPaneChat(choice: choice, model: choice.models.first)
+        chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
+        chat.profileID = profile
+        chat.isOnlyRead = true
+        chat.isUnseen = true
+        Task { await chat.start() }
+        let end = Date().addingTimeInterval(60)
+        while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        return chat
     }
 
     /// Who is signed in changed on this Mac: the phones hear which agents there are, and one that is signed in now is asked at once.

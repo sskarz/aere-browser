@@ -50,6 +50,12 @@ final class RemoteHostConnection {
     private var lookings = 0
     /// A phone asks for a few at once.
     static let maxLookings = 16
+    /// And of usage, the same way.
+    private var saidUsage: [String: RemoteUsage] = [:]
+    /// It asked for it, so it hears of every agent, also that there is nothing to say.
+    private var askedForUsage: Date?
+    /// It asks again every five minutes while somebody looks.
+    var looksAtUsage: Bool { askedForUsage.map { Date().timeIntervalSince($0) < 330 } ?? false }
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -136,6 +142,10 @@ final class RemoteHostConnection {
                 self?.lookings -= 1
                 self?.send(.media(id: id, media))
             }
+        case .usage:
+            guard isPhone else { return }
+            askedForUsage = Date()
+            Task { await RemoteHostUsage.askAgents() }
         case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
@@ -146,6 +156,7 @@ final class RemoteHostConnection {
             watched.remove(key)
             ends[key] = nil
             saidOptions[key.uuidString] = nil
+            saidUsage[key.uuidString] = nil
             host?.followStreams()
         case .seen(let key):
             guard watched.contains(key) else { return }
@@ -283,6 +294,8 @@ final class RemoteHostConnection {
     func startWatching(_ key: UUID) {
         watched.insert(key)
         sayOptions(of: key)
+        sayUsage(of: key)
+        sayLimits()
     }
     /// All of a chat, or its end where the device asked for that.
     func send(chat: RemoteChat) {
@@ -317,8 +330,31 @@ final class RemoteHostConnection {
         send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [], isComing: isComing ? true : nil)))
     }
 
+    /// How full a chat is that it looks at.
+    func sayUsage(of key: UUID) {
+        guard isPhone, case .live(let chat) = RemoteHostChats.find(key) else { return }
+        let full = chat.usage.contextFraction.map(RemoteUsageText.inSteps)
+        if full != nil || saidUsage[key.uuidString] != nil { say(RemoteUsage(agent: chat.choice.kind.rawValue, chat: key, full: full)) }
+    }
+
+    /// The limits of every agent that is ready here, and of those whose chats it looks at: one that was signed out meanwhile isn't ready.
+    func sayLimits() {
+        guard isPhone else { return }
+        let chats = watched.compactMap { key in if case .live(let chat) = RemoteHostChats.find(key) { chat.choice.kind.rawValue } else { nil } }
+        for agent in Set((RemoteHostProjects.agents ?? []).map(\.kind) + chats) {
+            if let usage = AgentPaneAgentKind(rawValue: agent).flatMap(RemoteHostUsage.limits) ?? (askedForUsage == nil ? nil : RemoteUsage(agent: agent)) { say(usage) }
+        }
+    }
+
+    private func say(_ usage: RemoteUsage) {
+        let key = usage.chat?.uuidString ?? usage.agent
+        guard saidUsage[key] != usage else { return }
+        saidUsage[key] = usage
+        send(.usage(usage))
+    }
+
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats() }
+        defer { sayOptionsOfNewChats(); sayLimits() }
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects

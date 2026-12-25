@@ -244,6 +244,7 @@ private struct PageView: View {
             case .project(_, let project): ProjectScreen(link: link, project: project)
             case .threads(_, let project): ThreadsScreen(link: link, project: project)
             case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
+            case .usage(let mac): UsageScreen(mac: mac)
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
     }
@@ -281,6 +282,7 @@ extension AppModel {
         case .project(let mac, let id):
             guard let threads = shown[mac]?.project(id)?.threads, !threads.isEmpty else { return [] }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
+        case .usage: return beside
         case .threads: return beside + [ShellAct(id: .find, icon: .search, name: "Search")]
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
