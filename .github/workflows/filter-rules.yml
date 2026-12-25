@@ -1,0 +1,75 @@
+name: iPhone Filter Rules
+
+# Turns the lists of ads and trackers into finished rules for the iPhone browser and puts them on the branch `filter-rules`
+# (docs/features/iphone-browser.md, "Ads"). If a list is missing or WebKit refuses a rule it fails, and the old rules stay.
+
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  push:
+    branches: [main]
+    paths: ["phone/FilterRules/**", ".github/workflows/filter-rules.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: filter-rules
+
+jobs:
+  # What comes from elsewhere (the lists, the converter) runs without the right to write anything.
+  make:
+    if: github.repository == 'sskarz/aere-browser'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift run --package-path phone/FilterRules -c release FilterRules "$RUNNER_TEMP/rules"
+      - run: cp phone/FilterRules/BRANCH.md "$RUNNER_TEMP/rules/README.md" && cp LICENSE "$RUNNER_TEMP/rules/LICENSE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rules
+          path: ${{ runner.temp }}/rules
+          retention-days: 3
+
+  publish:
+    needs: make
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rules
+          path: new
+      - name: Push the branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          address="https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git clone -q --depth 1 --branch filter-rules "$address" old; then
+            for folder in old/[0-9]*; do
+              name="$(basename "$folder")"
+              if [ -d "new/$name" ]; then
+                # A phone may have read yesterday's index a moment ago: its parts stay one more day.
+                jq -r '.hashes[]' "$folder/index.json" | grep -xE '[0-9a-f]+' | while read -r hash; do
+                  if [ -f "$folder/$hash.txt" ]; then cp -n "$folder/$hash.txt" "new/$name/" || true; fi
+                done
+              else
+                # For apps that read an older format.
+                cp -R "$folder" new/
+              fi
+            done
+          fi
+          # Always one commit, or the repository would grow by megabytes a day.
+          cd new
+          git init -q -b filter-rules
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Filter rules of $(date -u +%F)" -m "Made from $GITHUB_SHA by .github/workflows/filter-rules.yml"
+          git push -q --force "$address" filter-rules

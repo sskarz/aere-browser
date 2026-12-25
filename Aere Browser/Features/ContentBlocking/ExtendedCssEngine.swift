@@ -8,7 +8,6 @@
 //  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
-import ContentBlockerConverter
 import Foundation
 import WebKit
 
@@ -173,33 +172,6 @@ nonisolated enum ExtendedCssEngine {
         return !(atName && forbiddenAtRules.contains(name))
     }
 
-    static func parse(_ rule: CosmeticRule) -> ExtendedCssRule? {
-        guard rule.isExtendedCss || rule.isInjectCss else { return nil }
-        let content = rule.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return nil }
-        guard rule.isWhiteList || isSafeStyleContent(content) else { return nil }
-
-        // `#$#selector { style }`, or a `#?#` selector ending in `:style(...)`; the style is checked on its own too.
-        var selector = content
-        var style: String?
-        if rule.isInjectCss || content.range(of: ":style(", options: .caseInsensitive) != nil {
-            guard let split = rule.isInjectCss ? splitSelectorAndStyle(content) : splitTrailingStylePseudo(content),
-                  rule.isWhiteList || isSafeStyleContent(split.style) else { return nil }
-            (selector, style) = (split.selector, split.style)
-        }
-
-        return ExtendedCssRule(
-            rawContent: content,
-            selector: selector,
-            style: style,
-            isException: rule.isWhiteList,
-            isExtended: rule.isExtendedCss || containsExtendedSyntax(selector),
-            permittedDomains: rule.permittedDomains.map { $0.lowercased() },
-            restrictedDomains: rule.restrictedDomains.map { $0.lowercased() },
-            pathRegex: rule.pathRegExpSource
-        )
-    }
-
     /// Walks `content` outside quotes (`"` / `'`), backslash escapes and (with `skipsComments`) `/* */` comments,
     /// handing every other character to `visit`, which returns false to stop. True only if the walk reached the end
     /// outside a quote, an escape and a comment without being stopped.
@@ -233,7 +205,7 @@ nonisolated enum ExtendedCssEngine {
 
     /// Requires a single top-level `selector { declarations }` block with no closing-brace breakout,
     /// nested unquoted braces, or trailing content after `}`.
-    private static func splitSelectorAndStyle(_ content: String) -> (selector: String, style: String)? {
+    static func splitSelectorAndStyle(_ content: String) -> (selector: String, style: String)? {
         var openBrace: String.Index?
         var closeBrace: String.Index?
         let clean = scanUnquoted(content, skipsComments: true) { idx, ch in
@@ -262,7 +234,7 @@ nonisolated enum ExtendedCssEngine {
 
     /// Extracts a trailing `:style(declarations)` pseudo-class from `#?#` rules (which `RuleConverter`
     /// leaves unconverted), rejecting unquoted braces or unbalanced parentheses.
-    private static func splitTrailingStylePseudo(_ content: String) -> (selector: String, style: String)? {
+    static func splitTrailingStylePseudo(_ content: String) -> (selector: String, style: String)? {
         guard content.hasSuffix(")") else { return nil }
         var depthParen = 0
         var depthBracket = 0
@@ -298,7 +270,7 @@ nonisolated enum ExtendedCssEngine {
         return (sel, decls)
     }
 
-    private static func containsExtendedSyntax(_ selector: String) -> Bool {
+    static func containsExtendedSyntax(_ selector: String) -> Bool {
         let lower = selector.lowercased()
         let markers = [
             ":has-text(", ":contains(", ":-abp-contains(", ":-abp-has(",

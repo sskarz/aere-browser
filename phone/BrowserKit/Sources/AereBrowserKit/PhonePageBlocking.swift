@@ -23,7 +23,8 @@ public final class PhonePageBlocking {
     private var address: URL?
     /// Whose banner was dealt with on this page: another frame needn't do it again.
     private var handled: Set<String> = []
-    private var lastCleaned: (url: URL, count: Int, at: Date)?
+    /// How often a page's address was cleaned, and since when.
+    private var cleaning: (page: String, count: Int, since: Date)?
 
     /// `controller`: with the page's own scripts in it. `profile`: the tab's.
     public init(_ blocking: PhoneBlocking, controller: WKUserContentController, profile: @escaping () -> UUID?) {
@@ -33,6 +34,7 @@ public final class PhonePageBlocking {
         own = controller.userScripts
         controller.addScriptMessageHandler(BannerMessages(page: self), contentWorld: .banners, name: "aereCookies")
         blocking.add(self)
+        attach()
     }
 
     /// Before the page there is loaded, also after a redirect.
@@ -69,10 +71,11 @@ public final class PhonePageBlocking {
         guard let id = profile(), blocking.blocksAds(on: url, profile: id), let rules = blocking.rules, !rules.plan.removeParamRules.isEmpty,
               !rules.plan.documentExceptions(matching: url, filed: rules.filed).contains(where: \.disablesDocument),
               let cleaned = RemoveParamEngine.clean(url: url, rules: rules.plan.removeParamRules), cleaned != url else { return nil }
-        // A site that puts it back each time gets its way, or this would go on forever.
-        let last = lastCleaned.flatMap { $0.url == url && Date().timeIntervalSince($0.at) < 2 ? $0.count : nil } ?? 0
-        guard last < 2 else { return nil }
-        lastCleaned = (url, last + 1, Date())
+        // A site that puts it back each time, or something new, gets its way, or this would go on forever.
+        let page = (url.host() ?? "") + url.path()
+        if cleaning?.page != page || Date().timeIntervalSince(cleaning!.since) > 30 { cleaning = (page, 0, Date()) }
+        guard cleaning!.count < 3 else { return nil }
+        cleaning!.count += 1
         return cleaned
     }
 

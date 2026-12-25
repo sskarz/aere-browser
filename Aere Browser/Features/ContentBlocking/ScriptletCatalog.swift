@@ -11,8 +11,8 @@
 //  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
-import ContentBlockerConverter
 import Foundation
+import PublicSuffixList
 import WebKit
 
 /// Where a scriptlet or extended-CSS rule applies, and whether it is an exception (`#@#`-style) rule.
@@ -109,22 +109,6 @@ nonisolated enum ScriptletCatalog {
         return aliases[name]
     }
 
-    static func parse(_ rule: CosmeticRule) -> ScriptletRule? {
-        guard rule.isScript, rule.isScriptlet else { return nil }
-        guard let parsed = try? ScriptletParser.parse(cosmeticRuleContent: rule.content),
-              let canonical = canonicalName(for: parsed.name) else {
-            return nil
-        }
-        return ScriptletRule(
-            name: canonical,
-            args: parsed.args,
-            isException: rule.isWhiteList,
-            permittedDomains: rule.permittedDomains.map { $0.lowercased() },
-            restrictedDomains: rule.restrictedDomains.map { $0.lowercased() },
-            pathRegex: rule.pathRegExpSource
-        )
-    }
-
     /// False only when the rule has a path pattern that is valid and doesn't match the URL's path + query
     /// (a broken pattern leaves the rule applying, as it always did).
     static func pathMatches(_ pattern: String?, in url: URL) -> Bool {
@@ -167,7 +151,18 @@ nonisolated enum ScriptletCatalog {
             }
             return FilterRegexCache.matches(regex, host) ?? false
         }
-        return DomainUtils.isDomainOrSubdomain(candidate: host, domain: domain)
+        guard domain.hasSuffix(".*") else { return isHost(host, within: domain) }
+        // "google.*": google.com, google.co.uk and what is below them.
+        let name = domain.dropLast(2)
+        guard !name.isEmpty, let suffix = PublicSuffixList.parsePublicSuffix(host)?.0 else { return false }
+        return isHost(host, within: "\(name).\(suffix)")
+    }
+
+    /// `domain` itself or a name below it.
+    private static func isHost(_ host: String, within domain: String) -> Bool {
+        let host = host.utf8, domain = domain.utf8
+        guard host.suffix(domain.count).elementsEqual(domain) else { return false }
+        return host.count == domain.count || host.dropLast(domain.count).last == UInt8(ascii: ".")
     }
 
     @MainActor

@@ -2,37 +2,42 @@
 //  PhoneBlocking.swift
 //  AereBrowserKit
 //
-//  (iPhone browser) Blocks ads and trackers with the Mac's filter lists and the Mac's converter, and says where cookie banners may be rejected.
-//  WebKit does the blocking: it gets each list once, as finished rules, and never tells what a page asked for.
+//  (iPhone browser) Blocks ads and trackers with the same lists and the same rules as the Mac, and says where cookie banners may be rejected.
+//  WebKit does the blocking: it gets the rules once and never tells what a page asked for.
 //
-//  The lists come from their own servers, without cookies, and are asked for again after a week (one of them daily). Turning them into rules
-//  is a lot of work, so it is done only when a list has changed, never at every start as on the Mac. Until the new rules are all there, the
-//  old ones stay. What a page gets of it: `PhonePageBlocking`.
+//  The Mac makes the rules itself. Here they come finished, from the `filter-rules` branch of Aere's repository, where phone/FilterRules puts
+//  them every day: an index, and beside it the rules in parts named by what is in them, so that only the parts that changed are loaded. Until
+//  the new ones are all there, the old ones stay. What a page gets of it: `PhonePageBlocking`.
 //
 
 #if canImport(WebKit)
-import ContentBlockerConverter
 import Foundation
 import Observation
 import WebKit
 
 @MainActor @Observable
 public final class PhoneBlocking {
-    typealias Fetch = @Sendable (_ list: URL, _ etag: String?, _ lastModified: String?) async -> FilterListManager.FetchResult
+    typealias Fetch = @Sendable (_ file: URL, _ etag: String?) async -> FilterListManager.FetchResult
 
-    public struct List: Identifiable, Equatable, Sendable {
-        public let id: String
-        public let name: String
-        public let isOn: Bool
-    }
-
-    /// The rules of all lists together, ready for WebKit. (`plan` without their text, which is many megabytes.)
+    /// Ready for WebKit. (`plan` without the parts' text, which is many megabytes.)
     struct Rules {
         let key: String
         let plan: FilterListConverter.ShardPlan
         let shards: [WKContentRuleList]
         let filed: SiteRules
     }
+
+    /// When the rules were asked for, kept beside them.
+    struct Asked: Codable, Equatable {
+        /// Of the index that is in use.
+        var etag: String?
+        /// The last answer, whether there was something new or not.
+        var answered: Date?
+        /// Since then nothing came.
+        var failed: Date?
+    }
+
+    nonisolated static let index = "index.json"
 
     /// Ads and trackers, on every site where the person didn't say otherwise.
     public var isOn: Bool {
@@ -52,23 +57,16 @@ public final class PhoneBlocking {
             changed()
         }
     }
-    public private(set) var lists: [List] = []
-    /// Lists are on their way, or being made into rules.
-    public private(set) var isWorking = false
-    /// A list the person wants was never loaded: its server didn't answer.
-    public private(set) var isMissingLists = false
-    /// When the oldest of the lists was last asked for.
-    public private(set) var updated: Date?
+    /// It is on, but its rules couldn't be loaded so far.
+    public private(set) var isMissing = false
 
     @ObservationIgnored private(set) var rules: Rules?
     /// A few rules of Aere's own, there from the first page on.
     @ObservationIgnored private(set) var starter: WKContentRuleList?
-    @ObservationIgnored private var chosen: [String: Bool]
-    @ObservationIgnored private var states: [String: FilterListManager.ListState] = [:]
+    @ObservationIgnored private var asked: Asked?
     @ObservationIgnored private var sites = PhoneSites()
     @ObservationIgnored private var working: Task<Void, Never>?
     @ObservationIgnored private var hasMore = false
-    @ObservationIgnored private var asksAll = false
     /// What was kept is in use, or isn't there.
     @ObservationIgnored private var hasLooked = false
     /// The app is open: only then anything is loaded.
@@ -76,25 +74,25 @@ public final class PhoneBlocking {
     @ObservationIgnored private let pages = NSHashTable<PhonePageBlocking>.weakObjects()
     @ObservationIgnored private let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let sources: [FilterListManager.Source]
+    @ObservationIgnored private let source: URL
     @ObservationIgnored private let fetch: Fetch
-    @ObservationIgnored private let texts: URL?
+    @ObservationIgnored private let folder: URL?
     @ObservationIgnored private let blocker: ContentBlocker?
 
-    private static let onKey = "browser.blocksAds", bannersKey = "browser.rejectsBanners", listsKey = "browser.filterLists", triesKey = "browser.filterTries", triedKey = "browser.filterTried"
-    /// A list whose server didn't answer is asked for again after so long.
-    private nonisolated static let rests: TimeInterval = 15 * 60
+    private static let onKey = "browser.blocksAds", bannersKey = "browser.rejectsBanners"
 
-    /// `folder`: nil loads and blocks nothing (tests, the pretend Mac).
-    init(folder: URL?, store: PhoneStore, defaults: UserDefaults, sources: [FilterListManager.Source] = FilterListManager.defaultSources, fetch: Fetch? = nil) {
+    /// `folder`: nil loads and blocks nothing (tests, the pretend Mac). `source`: may be a folder too, to try rules nobody has yet.
+    init(folder: URL?, store: PhoneStore, defaults: UserDefaults, source: URL = PhoneBrowser.adRules, fetch: Fetch? = nil) {
         self.store = store
         self.defaults = defaults
-        self.sources = sources
-        self.fetch = fetch ?? { await FilterListManager.fetch($0, etag: $1, lastModified: $2) }
-        texts = folder?.appending(path: "Lists", directoryHint: .isDirectory)
+        self.source = source
+        self.folder = folder
+        self.fetch = fetch ?? { file, etag in
+            guard file.isFileURL else { return await FilterListManager.fetch(file, etag: etag, lastModified: nil) }
+            return (try? Data(contentsOf: file)).map { .success($0, etag: nil, lastModified: nil) } ?? .failure("no file")
+        }
         isOn = defaults.object(forKey: Self.onKey) as? Bool ?? true
         rejectsBanners = defaults.object(forKey: Self.bannersKey) as? Bool ?? true
-        chosen = defaults.dictionary(forKey: Self.listsKey) as? [String: Bool] ?? [:]
         if var folder {
             blocker = ContentBlocker(directory: folder.appending(path: "Rules", directoryHint: .isDirectory))
             // All of it can be loaded again.
@@ -103,7 +101,6 @@ public final class PhoneBlocking {
             try? folder.setResourceValues(values)
         } else { blocker = nil }
         readSites()
-        showLists()
         work()
     }
 
@@ -114,14 +111,24 @@ public final class PhoneBlocking {
         work()
     }
 
+    /// What is on its way may still arrive, but nothing more is asked for.
+    func sleep() { isAwake = false }
+
     /// There is a connection again.
     public func askAgain() {
-        for (key, state) in states where state.error != nil { states[key]?.checkedAt = nil }
+        asked?.failed = nil
         if isAwake { work() }
     }
 
-    /// The store can be read now and couldn't before.
-    func readSites() {
+    /// The disk can be read now and couldn't before: the phone wasn't unlocked yet.
+    func readAgain() {
+        isOn = defaults.object(forKey: Self.onKey) as? Bool ?? isOn
+        rejectsBanners = defaults.object(forKey: Self.bannersKey) as? Bool ?? rejectsBanners
+        readSites()
+        changed()
+    }
+
+    private func readSites() {
         guard let data = store.value(PhoneSites.key), var kept = try? JSONDecoder().decode(PhoneSites.self, from: data) else { return }
         kept.add(sites)
         sites = kept
@@ -169,42 +176,14 @@ public final class PhoneBlocking {
         changed()
     }
 
-    // MARK: The lists
-
-    public func setList(_ id: String, isOn: Bool) {
-        guard let source = sources.first(where: { $0.id == id }) else { return }
-        chosen[id] = isOn == source.enabledByDefault ? nil : isOn
-        defaults.set(chosen, forKey: Self.listsKey)
-        showLists()
-        work()
-    }
-
-    /// All of them now, also the ones that aren't due.
-    public func update() {
-        asksAll = true
-        work()
-    }
-
-    private var active: [FilterListManager.Source] { sources.filter { chosen[$0.id] ?? $0.enabledByDefault } }
-    private func state(of source: FilterListManager.Source) -> FilterListManager.ListState? { states[source.url.absoluteString] }
-
-    private func showLists() {
-        let new = sources.map { List(id: $0.id, name: $0.name, isOn: chosen[$0.id] ?? $0.enabledByDefault) }
-        if lists != new { lists = new }
-        let active = active
-        isMissingLists = active.contains { state(of: $0).map { $0.fetchedAt == nil && $0.error != nil } == true }
-        let dates = active.compactMap { state(of: $0).flatMap { $0.fetchedAt == nil ? nil : $0.checkedAt ?? $0.fetchedAt } }
-        updated = dates.min()
-    }
-
-    static func isDue(_ source: FilterListManager.Source, _ state: FilterListManager.ListState?, now: Date = Date()) -> Bool {
-        guard let state else { return true }
-        func isOver(_ time: TimeInterval, since date: Date?) -> Bool { date.map { now.timeIntervalSince($0) >= time || $0 > now } ?? true }
-        if state.error != nil { return isOver(rests, since: state.checkedAt) }
-        return state.fetchedAt == nil || isOver(source.updateInterval ?? FilterListManager.defaultUpdateInterval, since: state.checkedAt ?? state.fetchedAt)
-    }
-
     // MARK: The work, one thing after the other
+
+    /// Once a day, or a while after nothing came. Without any rules: each time the app is opened.
+    static func isDue(_ asked: Asked, hasRules: Bool, now: Date = Date()) -> Bool {
+        func isOver(_ time: TimeInterval, since date: Date?) -> Bool { date.map { now.timeIntervalSince($0) >= time || $0 > now } ?? true }
+        guard hasRules else { return true }
+        return isOver(24 * 3600, since: asked.answered) && isOver(15 * 60, since: asked.failed)
+    }
 
     private func work() {
         guard blocker != nil else { return }
@@ -216,161 +195,106 @@ public final class PhoneBlocking {
                 hasMore = false
                 if isOn { await run() }
                 hasLooked = true
+                // (Turned off while they were on their way.)
+                if !isOn { rules = nil }
+                let new = isOn && rules == nil && asked?.failed != nil
+                if isMissing != new { isMissing = new }
             }
-            guard let self else { return }
-            isWorking = false
-            working = nil
-            showLists()
+            self?.working = nil
         }
     }
 
     private func run() async {
-        guard let blocker, let texts else { return }
+        guard let blocker, let folder else { return }
         if starter == nil {
             starter = try? await blocker.list(source: ContentRuleSource.builtIn, hash: FilterListConverter.hash(ContentRuleSource.builtIn))
             changed()
         }
-        if states.isEmpty {
-            states = await Self.read(texts)
-            showLists()
+        if rules == nil, let kept = await Self.kept(in: folder) {
+            // (iOS throws WebKit's own copies away, for example with an update. Then all is loaded again.)
+            if let rules = try? await install(kept, blocker, loads: false) { use(rules) }
         }
-        await build(blocker, in: texts)
         hasLooked = true
-        guard isAwake else { return }
-        let all = asksAll
-        asksAll = false
-        var hasNews = false
+        var asked = self.asked ?? Self.read(in: folder) ?? Asked()
+        self.asked = asked
+        guard isAwake, isOn, Self.isDue(asked, hasRules: rules != nil) else { return }
         // (Low Power Mode is no time for an update, only for the first load.)
-        let waits = ProcessInfo.processInfo.isLowPowerModeEnabled && !all
-        for source in active where all || Self.isDue(source, state(of: source)) {
-            guard isOn, !waits || state(of: source)?.fetchedAt == nil else { continue }
-            isWorking = true
-            if await load(source, into: texts) { hasNews = true }
-            showLists()
-        }
-        if hasNews { await build(blocker, in: texts) }
-    }
-
-    /// What is on the disk, but only with its text: iOS or a restored backup may have left one without the other.
-    @concurrent private nonisolated static func read(_ texts: URL) async -> [String: FilterListManager.ListState] {
-        FilterListManager.readState(in: texts).filter { key, state in
-            guard state.fetchedAt != nil, let url = URL(string: key) else { return true }
-            return FileManager.default.fileExists(atPath: FilterListManager.textURL(for: .init(name: "", url: url), in: texts).path)
-        }
-    }
-
-    /// Whether there is a new text.
-    private func load(_ source: FilterListManager.Source, into texts: URL) async -> Bool {
-        let key = source.url.absoluteString
-        var state = states[key] ?? FilterListManager.ListState(url: key)
-        let hasText = state.fetchedAt != nil
-        let answer = await fetch(source.url, hasText ? state.etag : nil, hasText ? state.lastModified : nil)
-        state.checkedAt = Date()
-        state.error = nil
-        var isNew = false
-        switch answer {
-        case .notModified: if !hasText { state.error = "no text" }
-        case .failure(let reason): state.error = reason
-        case .success(let data, let etag, let lastModified):
-            state.error = await Self.keep(data, of: source, in: texts)
-            if state.error == nil {
-                isNew = true
-                state.etag = etag
-                state.lastModified = lastModified
-                state.fetchedAt = state.checkedAt
-            }
-        }
-        states[key] = state
-        await Self.write(states, to: texts)
-        return isNew
-    }
-
-    @concurrent private nonisolated static func write(_ states: [String: FilterListManager.ListState], to texts: URL) async { FilterListManager.writeState(states, in: texts) }
-
-    /// Nil: it is a list, and on the disk.
-    @concurrent private nonisolated static func keep(_ data: Data, of source: FilterListManager.Source, in texts: URL) async -> String? {
-        let checked = FilterListManager.validatedText(data)
-        guard let text = checked.text else { return checked.error ?? "not text" }
-        guard isList(text) else { return "no list" }
+        guard rules == nil || !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         do {
-            try FileManager.default.createDirectory(at: texts, withIntermediateDirectories: true)
-            try data.write(to: FilterListManager.textURL(for: source, in: texts), options: .atomic)
-            return nil
-        } catch { return "not kept" }
-    }
-
-    /// Not a page that says "log in to this Wi-Fi", which would take the place of a good list.
-    nonisolated static func isList(_ text: String) -> Bool {
-        let start = text.drop { $0.isWhitespace || $0 == "\u{FEFF}" }
-        return !start.hasPrefix("<") && !start.hasPrefix("{") && ["||", "##", "@@"].contains { text.contains($0) }
-    }
-
-    /// The active lists as rules, all of them or none: until then what was there stays.
-    private func build(_ blocker: ContentBlocker, in texts: URL) async {
-        let ready = active.filter { state(of: $0)?.fetchedAt != nil }
-        guard !ready.isEmpty else {
-            // The person turned the last one off.
-            if active.isEmpty, rules != nil {
-                rules = nil
-                changed()
-                await blocker.removeFilterShards(keeping: [])
+            switch await fetch(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
+            case .notModified: if rules == nil { throw CocoaError(.fileReadCorruptFile) }
+            case .failure: throw CocoaError(.fileReadUnknown)
+            case .success(let data, let etag, _):
+                guard let new = await Self.index(data) else { throw CocoaError(.fileReadCorruptFile) }
+                if new.key != rules?.key {
+                    let rules = try await install(new, blocker, loads: true)
+                    guard isOn else { return }
+                    use(rules)
+                    await Self.keep(data, in: folder)
+                    await blocker.removeFilterShards(keeping: Set(new.hashes.map { "f" + $0 }))
+                }
+                asked.etag = etag
             }
-            return
+            asked.answered = Date()
+            asked.failed = nil
+        } catch {
+            // (Put away in the middle of it: that says nothing about the connection. What is there already isn't loaded twice.)
+            guard isAwake, isOn else { return }
+            asked.failed = Date()
         }
-        let states = states
-        guard let key = await Self.key(of: ready, states, in: texts), key != rules?.key else { return }
-        var new: Rules?
-        if let kept = await Self.kept(ready, in: texts) { new = try? await compile(kept.placeholderPlan, key: key, blocker) }
-        if new == nil {
-            guard isOn, mayConvert else { return }
-            isWorking = true
-            tries = (tries.count + 1, Date())
-            let plan = await Self.convert(ready, states, in: texts)
-            guard !plan.shards.isEmpty, isOn, let made = try? await compile(plan, key: key, blocker) else { return }
-            await Self.keep(plan, key: key, in: texts)
-            tries = (0, Date())
-            new = made
+        self.asked = asked
+        Self.write(asked, in: folder)
+    }
+
+    /// All parts or none.
+    private func install(_ new: FilterListManager.PlanCache, _ blocker: ContentBlocker, loads: Bool) async throws -> Rules {
+        var shards: [WKContentRuleList] = []
+        for hash in new.hashes {
+            // WebKit still has it, or it is loaded now.
+            if let shard = try? await blocker.filterShard(rules: [], hash: "f" + hash) {
+                shards.append(shard)
+                continue
+            }
+            guard loads, isAwake, isOn, case .success(let data, _, _) = await fetch(source.appending(path: hash + ".txt"), nil), let part = await Self.part(data, named: hash) else { throw CocoaError(.fileReadUnknown) }
+            shards.append(try await blocker.filterShard(rules: part, hash: "f" + hash))
         }
-        // (Turned off or chosen otherwise meanwhile: the next round has the last word.)
-        guard isOn, let new else { return }
+        let plan = new.placeholderPlan
+        return Rules(key: new.key, plan: plan, shards: shards, filed: await Self.file(plan))
+    }
+
+    private func use(_ new: Rules) {
+        guard isOn else { return }
         rules = new
         FilterRegexCache.reset()
         changed()
-        await blocker.removeFilterShards(keeping: Set(new.plan.hashes.map { "f" + $0 }))
     }
 
-    /// iOS ends an app that takes too much memory, and this takes the most. After the third time it isn't tried at every start any more.
-    private var mayConvert: Bool { tries.count < 3 || abs(tries.last.timeIntervalSinceNow) > 24 * 3600 }
-    private var tries: (count: Int, last: Date) {
-        get { (defaults.integer(forKey: Self.triesKey), Date(timeIntervalSinceReferenceDate: defaults.double(forKey: Self.triedKey))) }
-        set {
-            defaults.set(newValue.count, forKey: Self.triesKey)
-            defaults.set(newValue.last.timeIntervalSinceReferenceDate, forKey: Self.triedKey)
-        }
+    // MARK: Files
+
+    @concurrent private nonisolated static func kept(in folder: URL) async -> FilterListManager.PlanCache? {
+        guard let data = try? Data(contentsOf: folder.appending(path: index)) else { return nil }
+        return await index(data)
+    }
+    @concurrent private nonisolated static func keep(_ index: Data, in folder: URL) async { try? index.write(to: folder.appending(path: Self.index), options: .atomic) }
+
+    /// Nil: it isn't one, but for example a page that says "log in to this Wi-Fi".
+    @concurrent nonisolated static func index(_ data: Data) async -> FilterListManager.PlanCache? {
+        guard var new = try? JSONDecoder().decode(FilterListManager.PlanCache.self, from: data) else { return nil }
+        // (The Mac may have learned one since this app was made.)
+        new.scriptlets.removeAll { !ScriptletCatalog.vettedNames.contains($0.name) }
+        return !new.hashes.isEmpty && FilterListManager.isPlausible(new) ? new : nil
     }
 
-    private func compile(_ plan: FilterListConverter.ShardPlan, key: String, _ blocker: ContentBlocker) async throws -> Rules {
-        var shards: [WKContentRuleList] = []
-        for (rules, hash) in zip(plan.shards, plan.hashes) { shards.append(try await blocker.filterShard(rules: rules, hash: "f" + hash)) }
-        let bare = FilterListManager.PlanCache(key: key, plan: plan).placeholderPlan
-        return Rules(key: key, plan: bare, shards: shards, filed: await Self.file(bare))
+    /// One rule in each line. Nil: something else came than what the index names.
+    @concurrent nonisolated static func part(_ data: Data, named hash: String) async -> [String]? {
+        let rules = data.split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) }
+        return !rules.isEmpty && FilterListConverter.hash(rules.joined(separator: ",")) == hash ? rules : nil
     }
 
-    // (Generic hiding is off, as on the Mac: those thousands of rules cost every page more than they hide.)
-    @concurrent private nonisolated static func key(of lists: [FilterListManager.Source], _ states: [String: FilterListManager.ListState], in texts: URL) async -> String? {
-        FilterListManager.planCacheKey(active: lists, states: states, directory: texts, genericHiding: false)
-    }
-    @concurrent private nonisolated static func kept(_ lists: [FilterListManager.Source], in texts: URL) async -> FilterListManager.PlanCache? {
-        FilterListManager.readPlanCache(directory: texts, active: lists, genericHiding: false)
-    }
-    @concurrent private nonisolated static func convert(_ lists: [FilterListManager.Source], _ states: [String: FilterListManager.ListState], in texts: URL) async -> FilterListConverter.ShardPlan {
-        let outputs = FilterListManager.convertStored(lists, states: states, directory: texts)
-        return FilterListConverter.plan(FilterListConverter.merge(lists.compactMap { outputs[$0.url.absoluteString] }), genericHiding: false)
-    }
-    @concurrent private nonisolated static func keep(_ plan: FilterListConverter.ShardPlan, key: String, in texts: URL) async {
-        try? JSONEncoder().encode(FilterListManager.PlanCache(key: key, plan: plan)).write(to: FilterListManager.planCacheURL(in: texts), options: .atomic)
-    }
     @concurrent private nonisolated static func file(_ plan: FilterListConverter.ShardPlan) async -> SiteRules { SiteRules(plan) }
+
+    private static func read(in folder: URL) -> Asked? { (try? Data(contentsOf: folder.appending(path: "asked.json"))).flatMap { try? JSONDecoder().decode(Asked.self, from: $0) } }
+    private static func write(_ asked: Asked, in folder: URL) { try? JSONEncoder().encode(asked).write(to: folder.appending(path: "asked.json"), options: .atomic) }
 
     // MARK: The pages
 

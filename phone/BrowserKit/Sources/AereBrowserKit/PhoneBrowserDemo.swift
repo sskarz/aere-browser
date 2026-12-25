@@ -18,6 +18,7 @@ extension PhoneBrowser {
 
     /// `-sync-practice-cloud <folder>`: a pretend iCloud in a file that a Dev Aere on the Mac (`--sync-practice-cloud=<folder>`) or a second simulator shares.
     /// Files in that folder switch it while the app runs: `offline`, `signedout`, `full`. And from the next start on `account2`: another Apple Account, with a copy of its own.
+    /// A folder `rules` in it, made by phone/FilterRules, takes the place of the ad rules everybody gets.
     public static func practice(cloud folder: URL, keptIn kept: URL, phoneName: String, machine: @escaping () -> String) -> PhoneBrowser {
         func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: name).path) }
         let isSecond = has("account2"), cloud = PracticeCloud(file: folder.appending(path: isSecond ? "cloud2.json" : "cloud.json")), transport = PracticeSyncTransport(cloud: cloud, interval: 1)
@@ -34,7 +35,8 @@ extension PhoneBrowser {
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
-        return PhoneBrowser(folder: kept, transport: transport, phoneName: phoneName, machine: machine, icons: PhoneIcons(folder: kept.appending(path: "Site Icons", directoryHint: .isDirectory)), loadsLists: true)
+        let rules = folder.appending(path: "rules/1", directoryHint: .isDirectory)
+        return PhoneBrowser(folder: kept, transport: transport, phoneName: phoneName, machine: machine, icons: PhoneIcons(folder: kept.appending(path: "Site Icons", directoryHint: .isDirectory)), rules: has("rules") ? rules : adRules)
     }
 
     static let demoFeed = ParsedFeed(items: [("Tide tables, explained", "Tide_table"), ("How paper is made", "Papermaking"), ("The first subways", "Rapid_transit"), ("Why the sky is blue", "Rayleigh_scattering")]

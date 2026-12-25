@@ -15,47 +15,16 @@ struct PrivacySection: View {
     var body: some View {
         @Bindable var blocking = model.browser.blocking
         Section {
-            Toggle("Block Ads and Trackers", isOn: $blocking.isOn)
-            NavigationLink { FilterListsScreen() } label: { LabeledContent("Filter Lists", value: "\(blocking.lists.count(where: \.isOn))") }.disabled(!blocking.isOn)
+            Toggle(isOn: $blocking.isOn) {
+                Text("Block Ads and Trackers")
+                // Nothing is blocked yet, whatever the switch says.
+                if blocking.isMissing { Text("Waiting for a connection").soft().transition(.opacity) }
+            }
+            .animation(.default, value: blocking.isMissing)
             Toggle("Reject Cookie Banners", isOn: $blocking.rejectsBanners)
             NavigationLink("Cookies and Website Data") { SiteDataScreen() }
             NavigationLink("Clear Browsing Data") { ClearDataScreen() }
         } header: { Text("Privacy") }
-    }
-}
-
-/// Which lists of ads and trackers are used, and how old they are.
-struct FilterListsScreen: View {
-    @Environment(BrowserModel.self) private var model
-
-    var body: some View {
-        let blocking = model.browser.blocking
-        Form {
-            Section {
-                ForEach(blocking.lists) { list in Toggle(list.name, isOn: Binding { list.isOn } set: { blocking.setList(list.id, isOn: $0) }) }
-            }
-            Section {
-                Button { blocking.update() } label: {
-                    HStack {
-                        Text("Update")
-                        Spacer()
-                        Group {
-                            if blocking.isWorking { LoopMark(side: 18) } else if blocking.isMissingLists { Text("Some didn\u{2019}t load") } else if let date = blocking.updated {
-                                Text(date.formatted(.relative(presentation: .named)))
-                            }
-                        }
-                        .soft()
-                        .transition(.opacity)
-                    }
-                    .animation(.default, value: blocking.isWorking)
-                }
-                .disabled(blocking.isWorking)
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .onPaper()
-        .navigationTitle("Filter Lists")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -109,6 +78,7 @@ struct ClearDataScreen: View {
     @State private var isClearing = false
 
     var body: some View {
+        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
         Form {
             Section {
                 Picker("Time", selection: $range) { ForEach(PhoneSiteData.ranges) { Text($0.name).tag($0) } }
@@ -135,7 +105,7 @@ struct ClearDataScreen: View {
         .navigationTitle("Clear Browsing Data")
         .navigationBarTitleDisplayMode(.inline)
         .background {
-            Color.clear.alert("Clear cookies? You\u{2019}ll be signed out of sites on this iPhone.", isPresented: $isAsking) {
+            Color.clear.alert("Clear cookies? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isAsking) {
                 Button("Clear") { clear() }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Your Macs keep theirs.") }

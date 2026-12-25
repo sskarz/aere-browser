@@ -271,6 +271,20 @@ final class FilterListManager {
         }
     }
 
+    /// The stored text of `sources` converted (off the main actor; lists never downloaded or unreadable are left out).
+    nonisolated static func convertStored(_ sources: [Source], states: [String: ListState],
+                                          directory: URL) -> [String: FilterListConverter.Output] {
+        var outputs: [String: FilterListConverter.Output] = [:]
+        for source in sources {
+            let key = source.url.absoluteString
+            guard states[key]?.fetchedAt != nil,
+                  let data = try? Data(contentsOf: textURL(for: source, in: directory)),
+                  let text = validatedText(data).text else { continue }
+            outputs[key] = FilterListConverter.convert(text, trusted: !source.isCustom)
+        }
+        return outputs
+    }
+
     // MARK: Updates
 
     /// Fetches every active list that's missing or older than its effective update interval (all of them when `force`).

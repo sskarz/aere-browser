@@ -61,45 +61,54 @@ struct SiteAnswerTests {
 #if canImport(WebKit)
 import WebKit
 
-/// Servers with lists, and what they were asked.
-private actor Lists {
-    var texts: [String: String]
-    var asked: [String] = []
-    init(_ texts: [String: String]) { self.texts = texts }
-    func say(_ name: String, _ text: String?) { texts[name] = text }
-    func forget() { asked = [] }
+/// Where the finished rules are, and what it was asked for.
+private actor Server {
+    private var files: [String: Data] = [:]
+    private var asked: [String] = []
+
+    func put(_ plan: FilterListConverter.ShardPlan) throws {
+        files = ["index.json": try JSONEncoder().encode(FilterListManager.PlanCache(key: FilterListConverter.hash(plan.hashes.joined()), plan: plan))]
+        for (part, hash) in zip(plan.shards, plan.hashes) { files[hash + ".txt"] = Data(part.joined(separator: "\n").utf8) }
+    }
+    func put(_ name: String, _ text: String?) { files[name] = text.map { Data($0.utf8) } }
+    func take() -> [String] {
+        defer { asked = [] }
+        return asked
+    }
     func answer(_ url: URL, _ etag: String?) -> FilterListManager.FetchResult {
-        let name = url.lastPathComponent
-        asked.append(name)
-        guard let text = texts[name] else { return .failure("network error") }
-        let tag = "\(text.utf8.count)"
-        return etag == tag ? .notModified : .success(Data(text.utf8), etag: tag, lastModified: nil)
+        asked.append(url.lastPathComponent)
+        guard url.deletingLastPathComponent().absoluteString == PhoneBrowser.adRules.absoluteString, let file = files[url.lastPathComponent] else { return .failure("HTTP 404") }
+        let tag = FilterListConverter.hash(String(decoding: file, as: UTF8.self))
+        return etag == tag ? .notModified : .success(file, etag: tag, lastModified: nil)
     }
 }
 
 @MainActor private final class Phone {
     let folder = FileManager.default.temporaryDirectory.appending(path: "aere-\(UUID().uuidString)", directoryHint: .isDirectory)
     let defaults = UserDefaults(suiteName: "aere-blocking-\(UUID().uuidString)")!
-    let lists: Lists
+    let server = Server()
     let me = UUID()
-    static let sources: [FilterListManager.Source] = [
-        .init(id: "one", name: "One", url: url("https://lists.example/one")),
-        .init(id: "daily", name: "Daily", url: url("https://lists.example/daily"), updateInterval: 24 * 3600),
-        .init(id: "more", name: "More", url: url("https://lists.example/more"), enabledByDefault: false),
-    ]
+    var kept: URL { folder.appending(path: "Blocking") }
 
-    init(_ texts: [String: String]) { lists = Lists(texts) }
     deinit { try? FileManager.default.removeItem(at: folder) }
 
     func start() -> PhoneBlocking {
-        let lists = lists
-        return PhoneBlocking(folder: folder.appending(path: "Blocking"), store: PhoneStore(folder: folder), defaults: defaults, sources: Self.sources) { url, etag, _ in await lists.answer(url, etag) }
+        let server = server
+        return PhoneBlocking(folder: kept, store: PhoneStore(folder: folder), defaults: defaults) { url, etag in await server.answer(url, etag) }
     }
 
     func page(_ blocking: PhoneBlocking) -> (PhonePageBlocking, WKUserContentController) {
         let controller = WKUserContentController(), me = me
         controller.addUserScript(WKUserScript(source: "own", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         return (PhonePageBlocking(blocking, controller: controller) { me }, controller)
+    }
+
+    /// Another day.
+    func age(_ change: (inout PhoneBlocking.Asked) -> Void) throws {
+        let file = kept.appending(path: "asked.json")
+        var asked = try JSONDecoder().decode(PhoneBlocking.Asked.self, from: Data(contentsOf: file))
+        change(&asked)
+        try JSONEncoder().encode(asked).write(to: file)
     }
 }
 
@@ -111,47 +120,145 @@ private actor Lists {
     return false
 }
 
-@MainActor struct BlockingTests {
-    private static let one = """
-    [Adblock Plus 2.0]
-    ||ads.example^
-    a-site.example##.banner
-    b-site.example#@#+js()
-    b-site.example##+js(set-constant, adsLoaded, true)
-    ||free.example^$removeparam=gclid
-    @@||fine.example^$document
-    """
+/// As phone/FilterRules makes them. `ads`: the hosts that are blocked.
+@MainActor private func plan(_ ads: String..., scriptlet: String = "set-constant") -> FilterListConverter.ShardPlan {
+    var output = FilterListConverter.Output()
+    output.blocking = ads.map { #"{"trigger":{"url-filter":"^[^:]+://+([^:/]+\\.)?\#($0.replacing(".", with: #"\\."#))[/:]"},"action":{"type":"block"}}"# }
+    output.cosmetic = [#"{"trigger":{"url-filter":".*","if-domain":["*a-site.example"]},"action":{"type":"css-display-none","selector":".banner"}}"#]
+    output.scriptlets = [ScriptletRule(name: scriptlet, args: ["adsLoaded", "true"], isException: false, permittedDomains: ["b-site.example"], restrictedDomains: [], pathRegex: nil)]
+    output.removeParamRules = [RemoveParamRule(isException: false, isImportant: false, isBadfilter: false, appliesToDocument: true, matchCase: false, urlPattern: "||free.example^",
+                                               urlRegexPattern: #"^[^:]+://+([^:/]+\.)?free\.example[/:]"#, matcher: .exact("gclid", negated: false), permittedDomains: [], restrictedDomains: [])]
+    output.converted = ads.count + 3
+    return FilterListConverter.plan(output, genericHiding: false)
+}
 
-    @Test func blocksWithTheListsAndFindsThemAgainAtTheNextStart() async throws {
-        let phone = Phone(["one": Self.one, "daily": "||quick.example^\n##.x"])
+@MainActor struct BlockingTests {
+    @Test func blocksAndFindsTheRulesAgainAtTheNextStart() async throws {
+        let phone = Phone(), rules = plan("ads.example")
+        try await phone.server.put(rules)
         var blocking = phone.start()
         await blocking.ready()
         // Nothing is loaded before the app is open.
-        #expect(await phone.lists.asked.isEmpty)
+        #expect(await phone.server.take().isEmpty)
+        #expect(blocking.starter != nil)
         blocking.wake()
-        #expect(await eventually { blocking.rules != nil && !blocking.isWorking })
-        #expect(await Set(phone.lists.asked) == ["one", "daily"])
-        #expect(!blocking.isMissingLists)
-        #expect(blocking.updated != nil)
-        let hashes = blocking.rules?.plan.hashes
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await phone.server.take() == ["index.json"] + rules.hashes.map { $0 + ".txt" })
+        #expect(blocking.rules?.plan.hashes == rules.hashes)
+        #expect(!blocking.isMissing)
+        #expect(await eventually { FileManager.default.fileExists(atPath: phone.kept.appending(path: "asked.json").path) })
 
-        await phone.lists.forget()
         blocking = phone.start()
         blocking.wake()
         await blocking.ready()
-        #expect(blocking.rules?.plan.hashes == hashes)
-        #expect(blocking.rules?.shards.count == hashes?.count)
+        #expect(blocking.rules?.shards.count == rules.hashes.count)
         // They are new enough.
         try await Task.sleep(for: .milliseconds(200))
-        #expect(await phone.lists.asked.isEmpty)
-        #expect(!blocking.isWorking)
+        #expect(await phone.server.take().isEmpty)
+    }
+
+    @Test func onlyWhatChangedIsLoaded() async throws {
+        let phone = Phone(), old = plan("ads.example"), new = plan("ads.example", "more.example")
+        try await phone.server.put(old)
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { FileManager.default.fileExists(atPath: phone.kept.appending(path: "asked.json").path) })
+        _ = await phone.server.take()
+
+        // A day later there is nothing new.
+        try phone.age { $0.answered = Date(timeIntervalSinceNow: -25 * 3600) }
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { await phone.server.take() == ["index.json"] })
+        #expect(blocking.rules?.plan.hashes == old.hashes)
+
+        // And then there is.
+        try await phone.server.put(new)
+        #expect(await eventually { (try? phone.age { $0.answered = Date(timeIntervalSinceNow: -25 * 3600) }) != nil })
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.rules?.plan.hashes == new.hashes })
+        let changed = new.hashes.filter { !old.hashes.contains($0) }
+        #expect(changed.count == 1 && new.hashes.count == 2)
+        #expect(await phone.server.take() == ["index.json"] + changed.map { $0 + ".txt" })
+    }
+
+    @Test func whatIsWrongLeavesTheOldRules() async throws {
+        let phone = Phone(), old = plan("ads.example"), new = plan("more.example")
+        try await phone.server.put(old)
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { FileManager.default.fileExists(atPath: phone.kept.appending(path: "asked.json").path) })
+
+        func again(_ name: String, _ text: String?) async throws {
+            try await phone.server.put(new)
+            await phone.server.put(name, text)
+            _ = await phone.server.take()
+            try phone.age { $0 = .init(etag: $0.etag, answered: Date(timeIntervalSinceNow: -25 * 3600)) }
+            blocking = phone.start()
+            blocking.wake()
+            #expect(await eventually { (try? JSONDecoder().decode(PhoneBlocking.Asked.self, from: Data(contentsOf: phone.kept.appending(path: "asked.json"))))?.failed != nil })
+            #expect(blocking.rules?.plan.hashes == old.hashes)
+            #expect(!blocking.isMissing)
+        }
+        // The Wi-Fi's page, a part that is gone, and one that isn't what it says.
+        try await again("index.json", "<html>Log in</html>")
+        try await again(new.hashes[0] + ".txt", nil)
+        try await again(new.hashes[0] + ".txt", "{}")
+
+        // Not asked again at once, but when there is a connection again.
+        try await phone.server.put(new)
+        _ = await phone.server.take()
+        blocking.wake()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await phone.server.take().isEmpty)
+        blocking.askAgain()
+        #expect(await eventually { blocking.rules?.plan.hashes == new.hashes })
+    }
+
+    @Test func itSaysWhenThereAreNoRules() async throws {
+        let phone = Phone(), blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        blocking.isOn = false
+        #expect(await eventually { !blocking.isMissing })
+        blocking.isOn = true
+        try await phone.server.put(plan("ads.example"))
+        // Without any it tries each time the app is opened.
+        #expect(await eventually {
+            blocking.wake()
+            return blocking.rules != nil
+        })
+        #expect(await eventually { !blocking.isMissing })
+    }
+
+    @Test func nothingIsLoadedInTheBackground() async throws {
+        let phone = Phone(), blocking = phone.start()
+        try await phone.server.put(plan("ads.example"))
+        blocking.wake()
+        blocking.sleep()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await phone.server.take().isEmpty)
+        #expect(!blocking.isMissing)
+        blocking.wake()
+        #expect(await eventually { blocking.rules != nil })
+    }
+
+    @Test func aScriptletTheAppDoesntKnowIsLeftOut() async throws {
+        let phone = Phone(), blocking = phone.start()
+        try await phone.server.put(plan("ads.example", scriptlet: "made-next-year"))
+        blocking.wake()
+        #expect(await eventually { blocking.rules != nil })
+        #expect(blocking.rules?.plan.scriptlets.isEmpty == true)
     }
 
     @Test func aPageGetsWhatItsSiteNeeds() async throws {
-        let phone = Phone(["one": Self.one, "daily": "||quick.example^"]), blocking = phone.start()
+        let phone = Phone(), blocking = phone.start()
+        try await phone.server.put(plan("ads.example"))
+        let (page, controller) = phone.page(blocking)
         blocking.wake()
         #expect(await eventually { blocking.rules != nil })
-        let (page, controller) = phone.page(blocking), all = blocking.rules!.shards.count + 1
+        let all = blocking.rules!.shards.count + 1
         page.prepare(for: url("https://a-site.example/"))
         #expect(page.attached.count == all)
         #expect(controller.userScripts.count == 2)
@@ -181,23 +288,26 @@ private actor Lists {
         #expect(phone.start().isOn)
     }
 
-    @Test func addressesLoseWhatFollowsThePerson() async {
-        let phone = Phone(["one": Self.one, "daily": "||quick.example^"]), blocking = phone.start()
+    @Test func addressesLoseWhatFollowsThePerson() async throws {
+        let phone = Phone(), blocking = phone.start()
+        try await phone.server.put(plan("ads.example"))
         blocking.wake()
         #expect(await eventually { blocking.rules != nil })
         let (page, _) = phone.page(blocking), dirty = url("https://free.example/a?gclid=1&b=2")
         #expect(page.cleaned(dirty) == url("https://free.example/a?b=2"))
         #expect(page.cleaned(url("https://free.example/a?b=2")) == nil)
         #expect(page.cleaned(url("https://other.example/a?gclid=1")) == nil)
-        // The site puts it back each time.
-        #expect(page.cleaned(dirty) != nil)
-        #expect(page.cleaned(dirty) == nil)
+        // The site puts it back each time, and never the same.
+        #expect(page.cleaned(url("https://free.example/a?gclid=2")) != nil)
+        #expect(page.cleaned(url("https://free.example/a?gclid=3")) != nil)
+        #expect(page.cleaned(url("https://free.example/a?gclid=4")) == nil)
+        #expect(page.cleaned(url("https://free.example/b?gclid=4")) != nil)
         blocking.setBlocksAds(false, on: dirty, profile: phone.me)
         #expect(phone.page(blocking).0.cleaned(dirty) == nil)
     }
 
     @Test func bannersAreRejectedWhereThePersonWants() async {
-        let phone = Phone([:]), blocking = phone.start(), site = url("https://www.news.example/a")
+        let phone = Phone(), blocking = phone.start(), site = url("https://www.news.example/a")
         let (page, _) = phone.page(blocking)
         func may() -> Bool? { page.answer(["kind": "permit", "cmp": "OneTrust"], page: site)?["allow"] as? Bool }
         #expect(may() == true)
@@ -221,66 +331,32 @@ private actor Lists {
         #expect(isHandled() == false)
     }
 
-    @Test func aListThatDoesntComeLeavesTheOthers() async {
-        let phone = Phone(["one": Self.one]), blocking = phone.start()
-        blocking.wake()
-        #expect(await eventually { blocking.rules != nil && !blocking.isWorking })
-        #expect(blocking.isMissingLists)
-        let first = blocking.rules?.plan.hashes
-        // Not asked again at once, but when there is a connection again.
-        await phone.lists.forget()
-        await phone.lists.say("daily", "||quick.example^")
-        blocking.wake()
-        try? await Task.sleep(for: .milliseconds(200))
-        #expect(await phone.lists.asked.isEmpty)
-        blocking.askAgain()
-        #expect(await eventually { blocking.rules?.plan.hashes != first && !blocking.isWorking })
-        #expect(await phone.lists.asked == ["daily"])
-        #expect(!blocking.isMissingLists)
-
-        // A page to log in to a Wi-Fi doesn't take a good list's place.
-        let good = blocking.rules?.plan.hashes
-        await phone.lists.say("one", "<html>||log in##</html>")
-        blocking.update()
-        #expect(await eventually { !blocking.isWorking && blocking.updated != nil })
-        #expect(await eventually { await phone.lists.asked.count == 3 })
-        try? await Task.sleep(for: .milliseconds(200))
-        #expect(blocking.rules?.plan.hashes == good)
-        #expect(!blocking.isMissingLists)
-    }
-
-    @Test func listsAreChosen() async {
-        let phone = Phone(["one": Self.one, "daily": "||quick.example^", "more": "||more.example^"]), blocking = phone.start()
-        blocking.wake()
-        #expect(await eventually { blocking.rules != nil && !blocking.isWorking })
-        let first = blocking.rules?.key
-        blocking.setList("more", isOn: true)
-        #expect(blocking.lists.map(\.isOn) == [true, true, true])
-        #expect(await eventually { blocking.rules?.key != first && !blocking.isWorking })
-        for source in Phone.sources { blocking.setList(source.id, isOn: false) }
-        #expect(await eventually { blocking.rules == nil && !blocking.isWorking })
-        #expect(phone.start().lists.map(\.isOn) == [false, false, false])
-        blocking.setList("one", isOn: true)
-        #expect(await eventually { blocking.rules != nil })
-    }
-
-    @Test func aListIsAskedForWhenItIsOld() {
-        let now = Date(), week = Phone.sources[0], daily = Phone.sources[1]
-        func state(_ hours: Double, error: String? = nil, hasText: Bool = true) -> FilterListManager.ListState {
-            var state = FilterListManager.ListState(url: "")
-            state.fetchedAt = hasText ? now.addingTimeInterval(-3600 * 24 * 30) : nil
-            state.checkedAt = now.addingTimeInterval(-3600 * hours)
-            state.error = error
-            return state
+    @Test func rulesAreAskedForOnceADay() {
+        let now = Date()
+        func isDue(_ answered: Double?, _ failed: Double? = nil, hasRules: Bool = true) -> Bool {
+            PhoneBlocking.isDue(.init(answered: answered.map { now.addingTimeInterval(-3600 * $0) }, failed: failed.map { now.addingTimeInterval(-3600 * $0) }), hasRules: hasRules, now: now)
         }
-        #expect(PhoneBlocking.isDue(week, nil, now: now))
-        #expect(!PhoneBlocking.isDue(week, state(25), now: now))
-        #expect(PhoneBlocking.isDue(daily, state(25), now: now))
-        #expect(PhoneBlocking.isDue(week, state(24 * 8), now: now))
-        #expect(!PhoneBlocking.isDue(week, state(0.1, error: "x", hasText: false), now: now))
-        #expect(PhoneBlocking.isDue(week, state(0.5, error: "x"), now: now))
+        #expect(isDue(nil))
+        #expect(!isDue(23))
+        #expect(isDue(25))
+        #expect(!isDue(25, 0.1))
+        #expect(isDue(25, 0.5))
+        #expect(isDue(1, 0.1, hasRules: false))
         // The phone's clock was wrong.
-        #expect(PhoneBlocking.isDue(week, state(-48), now: now))
+        #expect(isDue(-48))
+    }
+
+    @Test func sitesAreFoundByTheirNames() {
+        func isOn(_ host: String, _ domain: String) -> Bool { ScriptletCatalog.matchesDomain(host: host, permitted: [domain], restricted: []) }
+        #expect(isOn("example.com", "example.com"))
+        #expect(isOn("www.example.com", "example.com"))
+        #expect(!isOn("notexample.com", "example.com"))
+        #expect(!isOn("example.com", "www.example.com"))
+        #expect(isOn("www.google.co.uk", "google.*"))
+        #expect(isOn("google.com", "google.*"))
+        #expect(!isOn("google.example.com", "google.*"))
+        #expect(!isOn("example.com", ".*"))
+        #expect(isOn("ads.example.com", #"/^ads\./"#))
     }
 
     @Test func theMacsScriptOnlyRejects() {

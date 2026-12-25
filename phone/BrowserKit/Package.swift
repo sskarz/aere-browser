@@ -39,15 +39,12 @@ var targets: [Target] = [
 targets.append(.systemLibrary(name: "SQLite3"))
 #else
 targets[0].dependencies.removeLast()
-// Filter lists into WebKit's rules, as on the Mac.
-targets[0].dependencies.append(.product(name: "ContentBlockerConverter", package: "SafariConverterLib"))
 #endif
 
 let package = Package(
     name: "AereBrowserKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [.library(name: "AereBrowserKit", targets: ["AereBrowserKit"])],
-    dependencies: [.package(url: "https://github.com/ameshkov/swift-psl", from: "1.1.0"),
-                   .package(url: "https://github.com/AdguardTeam/SafariConverterLib", from: "4.3.2")],
+    dependencies: [.package(url: "https://github.com/ameshkov/swift-psl", from: "1.1.0")],
     targets: targets
 )

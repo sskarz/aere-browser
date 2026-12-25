@@ -21,12 +21,12 @@ public final class PhoneBrowser {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing, and blocks no ads.
+    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing. `rules`: where those against ads are, nil blocks none.
     init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: @escaping () -> String, defaults: UserDefaults = .standard,
-         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil, loadsLists: Bool = false) {
+         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil, rules: URL? = nil) {
         store = PhoneStore(folder: folder)
         #if !os(Linux)
-        blocking = PhoneBlocking(folder: loadsLists ? folder?.appending(path: "Blocking", directoryHint: .isDirectory) : nil, store: store, defaults: defaults)
+        blocking = PhoneBlocking(folder: rules == nil ? nil : folder?.appending(path: "Blocking", directoryHint: .isDirectory), store: store, defaults: defaults, source: rules ?? Self.adRules)
         #endif
         self.defaults = defaults
         let kept = store.kept()
@@ -48,9 +48,12 @@ public final class PhoneBrowser {
     #if os(iOS)
     public convenience init(folder: URL, phoneName: String, machine: @escaping () -> String) {
         self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine,
-                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)), loadsLists: true)
+                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)), rules: Self.adRules)
     }
     #endif
+
+    /// Where phone/FilterRules puts the rules against ads, finished for WebKit. "1": its `format`.
+    nonisolated static let adRules = URL(string: "https://raw.githubusercontent.com/sskarz/aere-browser/filter-rules/1/")!
 
     /// What its pages say they are, for what is asked beside them: some servers refuse the system's own name.
     nonisolated static var userAgent: String {
@@ -72,7 +75,7 @@ public final class PhoneBrowser {
             store.keep(sidebar)
             sync.resume(kept)
             #if !os(Linux)
-            blocking.readSites()
+            blocking.readAgain()
             #endif
         }
         sync.wake()
@@ -85,6 +88,9 @@ public final class PhoneBrowser {
     /// Before the app is stopped.
     public func sleep() async {
         saveNow()
+        #if !os(Linux)
+        blocking.sleep()
+        #endif
         await sync.sleep()
         store.finish()
     }

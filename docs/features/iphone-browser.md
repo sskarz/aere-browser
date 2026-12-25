@@ -48,8 +48,8 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   with a press, isn't offered on an iPhone without Apple Intelligence, and what it says is applied only if nothing in Today moved meanwhile. It moves
   tabs, never closes one, and Undo puts all of them back (`PhoneSort`). The new folders stay closed, except the one with the page on screen. The Mac's first step for long lists, sorting by meaning,
   needs a second model that the phone app doesn't have.
-- **Ads and trackers are blocked by the Mac's lists and the Mac's converter** (`PhoneBlocking`: `FilterListConverter`, `ContentBlocker`, `ScriptletCatalog`, `ExtendedCssEngine`, `RemoveParamEngine`), on from the first start. The lists come from their own servers, without cookies, and are asked for again after a week, "uBlock Quick Fixes" after a day, only while the app is open and not in Low Power Mode.
-  Making rules of them is a lot of work, so it is done only when a list has changed (`FilterListManager.PlanCache`); every other start finds WebKit's finished rules in a moment, and the first page waits half a second for them at most. New rules take over once all of them are there. When iOS ended the app three times during that work, it is tried once a day.
+- **Ads and trackers are blocked with rules that come finished** (`PhoneBlocking`), on from the first start. The Mac loads the filter lists and converts them itself with AdGuard's SafariConverterLib. That package is under the GPL v3 without an exception for the App Store, whose terms the GPL doesn't allow, so it must never be linked by the phone app. Instead `phone/FilterRules`, a small tool with the Mac's own converting code (`FilterListConversion.swift`, `FilterLists.swift`), makes the rules, has WebKit check them, and `.github/workflows/filter-rules.yml` puts them on the branch `filter-rules` every day: an index, and the rules in parts named by their hash. The lists stand beside them there, as their licences ask.
+  The phone asks raw.githubusercontent.com for the index once a day, without cookies, only while the app is open and not in Low Power Mode, and loads the parts it doesn't have. Every other start finds WebKit's compiled rules in a moment, and the first page waits half a second for them at most. New rules take over once all of them are there. The lists are the Mac's that are on by default, but for Peter Lowe's, whose licence allows no such use, and there is no choice of lists. No list or rule is inside the app. A change of the files' form needs a new `format` (a folder of its own on the branch), or apps that are out lose their updates.
 - **What a page gets is decided for its site, before it is loaded** (`PhonePageBlocking.prepare`, from `decidePolicyFor`): WebKit's rules without those that hide something on other sites, the scripts its ads need, and an address without what only follows the person around. Rules are changed only where they differ, never all of them in the middle of a load (the Mac's lesson).
 - **How much was blocked isn't shown, as it is on the Mac:** WebKit only tells that through a call Apple doesn't document.
 - **Cookie banners are only ever rejected, never accepted**, by the Mac's own script (`CookieBannerScript`), which asks before it presses anything.
@@ -94,7 +94,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
     PhoneBrowser ─ PhoneSidebar (Spaces, tabs: a plain value)
          ├─ PhoneStore (SQLite: sidebar, sync's records, History)
          ├─ PhoneSearch (the rows)
-         ├─ PhoneBlocking (filter lists, banners) ─ PhonePageBlocking, one for each TabPage
+         ├─ PhoneBlocking (ad rules, banners) ─ PhonePageBlocking, one for each TabPage
          └─ PhoneSync ─ SyncLedger, SyncJoin (the Mac's) ─ CloudKitSyncTransport (the Mac's)
 
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
@@ -119,13 +119,13 @@ the few names stand for that aren't linked (the Mac's `AIService`, for one) is a
 ## Tests
 
     cd phone/BrowserKit && swift test    # Mac or Linux: sync with a pretend iCloud, a lost sidebar, search, History, what a page may do
-    xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation build
-
-`-skipPackagePluginValidation`, also for an archive: SafariConverterLib stamps its version with a build plug-in, which Xcode otherwise asks about first.
+    xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' build
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
 com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
 `folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.
 
 Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
-simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. What is practiced with has a folder of its own on the phone.
+simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. A folder `rules` in it, made with the next command, takes the place of the ad rules everybody gets. What is practiced with has a folder of its own on the phone.
+
+The ad rules by hand, checked by this Mac's WebKit (a few minutes): `swift run --package-path phone/FilterRules -c release FilterRules <folder>`.
