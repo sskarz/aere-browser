@@ -231,8 +231,11 @@ extension AgentPaneE2ETests {
         controller.switchToSpace(first)
         _ = try await talkOnAgentsSide(controller, window, "Book a table")
         controller.switchToSpace(second)
-        _ = await waitUntil(timeout: 3) { panes.chat === one }
-        _ = try await talkOnAgentsSide(controller, window, "Fix the logout")
+        // (Beside the page it is there at once; the Agents side comes up on the next turn.)
+        _ = await waitUntil(timeout: 3) { controller.showsProjectDesk }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === one)
+        let last = try await talkOnAgentsSide(controller, window, "Fix the logout")
+        XCTAssertFalse(last === one)
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))
         _ = await waitUntil(timeout: 5) { panes.chat === one }
         XCTAssertTrue(panes.chat === one)
