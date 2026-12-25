@@ -1136,7 +1136,7 @@ final class SidebarView: FlippedDrawnView {
         if !plan.reduced {
             for (section, y) in [(pinnedSection, before.pinnedSectionY), (todaySection, before.todaySectionY), (devicesSection, before.devicesSectionY)] {
                 let delta = y - section.frame.minY
-                guard abs(delta) > 0.5 else { continue }
+                guard !section.isHidden, abs(delta) > 0.5 else { continue }
                 section.wantsLayer = true
                 if let layer = section.layer {
                     steps.append(.init(layer: layer, keyPath: "transform", from: translation(delta), to: AereMotion.identityTransform))
